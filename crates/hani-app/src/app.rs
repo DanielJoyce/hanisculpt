@@ -2330,7 +2330,6 @@ impl Hani {
             },
             mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
-                picture_in_hand::Bench::Shaping,
                 Brush::default().kind,
             ))),
 

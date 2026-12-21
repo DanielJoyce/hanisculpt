@@ -73,6 +73,16 @@ fn whose(row: Row) -> Row {
     }
 }
 
+/// Whose falloff a row uses: a row of stamps has a size of its own and
+/// Draw's falloff, as one stamp at a time has; every other row uses the
+/// falloff of the tool whose size it uses.
+fn whose_falloff(row: Row) -> Row {
+    match row {
+        Row::StampRow => Row::Draw,
+        row => whose(row),
+    }
+}
+
 /// The rows whose numbers are the brush's they were made from each time
 /// they are set up, and which have none of their own to find again: a part
 /// from the palette, and a brush of Draw given Clay's actions, which is a
@@ -141,7 +151,7 @@ fn each_tool_finds_the_falloff_it_was_left_at() {
         falloff(&mut app, FalloffCurve::Sharp);
         back_to_draw(&mut app);
         let draws =
-            if whose(row) == Row::Draw { FalloffCurve::Sharp } else { FalloffCurve::Linear };
+            if whose_falloff(row) == Row::Draw { FalloffCurve::Sharp } else { FalloffCurve::Linear };
         if app.brush.falloff != draws {
             wrong.push(format!("Draw found {:?} after {row:?}", app.brush.falloff));
         }
@@ -355,4 +365,84 @@ fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
     assert_eq!(app.brush.radius, 2.0, "Draw's own lost at the swap");
     kind(&mut app, BrushKind::Smooth);
     assert_eq!(app.brush.radius, most, "Smooth came out larger than the document allows");
+}
+
+/// A sculpt brush is one tool wherever it is: Smooth's strength and
+/// falloff set in Sculpt are what Shift smooths with in Paint, where no
+/// sculpt brush can be taken up to set them (the review of pull request
+/// 574, H1).
+///
+/// With Smooth kept by its bench as well as its kind, it failed on the
+/// first assertion in Paint: Smooth's first numbers there, which nobody
+/// can set, against (Sharp, 0.6).
+#[test]
+fn smooth_set_in_sculpt_is_what_shift_smooths_with_in_paint() {
+    let mut app = app();
+    kind(&mut app, BrushKind::Smooth);
+    update(&mut app, Message::BrushStrengthChanged(0.6));
+    falloff(&mut app, FalloffCurve::Sharp);
+    kind(&mut app, BrushKind::Draw);
+    falloff(&mut app, FalloffCurve::Wide);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    assert_eq!(app.brush.kind, BrushKind::Paint, "Paint opened on a sculpt brush");
+    modifiers(&mut app, true, false, false);
+    let brush = app.effective_brush();
+    assert_eq!((brush.falloff, brush.strength), (FalloffCurve::Sharp, 0.6), "not Smooth's own");
+    assert_ne!(app.profile_for(brush).shape, Shape::Round);
+    modifiers(&mut app, false, false, false);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    assert_eq!(app.brush.kind, BrushKind::Draw);
+    kind(&mut app, BrushKind::Smooth);
+    assert_eq!((app.brush.falloff, app.brush.strength), (FalloffCurve::Sharp, 0.6));
+}
+
+/// "Scale with model" scales every tool's size with the model, not only
+/// the one in hand: Smooth and Draw both at 2 mm, the model grown under
+/// Draw, and Smooth taken up after is the size Draw became (the review of
+/// pull request 574, H2).
+///
+/// With only the size in hand scaled, it failed on Smooth, still at 2 mm.
+#[test]
+fn scale_with_model_scales_every_tools_size() {
+    let mut app = app();
+    update(&mut app, Message::DynamicRadiusToggled(true));
+    kind(&mut app, BrushKind::Smooth);
+    radius(&mut app, 2.0);
+    kind(&mut app, BrushKind::Draw);
+    radius(&mut app, 2.0);
+    let grown = app.model_radius * 2.0;
+    app.doc.active_volume_mut().seed_sphere(glam::Vec3::ZERO, grown);
+    app.doc.active_volume_mut().mark_everything_dirty();
+    app.remesh_dirty();
+    let draw = app.brush.radius;
+    assert!(draw > 3.0, "Draw did not grow with the model: {draw} mm");
+    kind(&mut app, BrushKind::Smooth);
+    assert_eq!(app.brush.radius, draw, "Smooth kept the size the model had outgrown");
+}
+
+/// With the mask up, Shift is the mask's Blur at the mask's own size,
+/// falloff and strength: the ring (`app/overlay.rs`, by `effective_brush`)
+/// is the brush the mask strokes with (`self.brush`), with none of
+/// Smooth's numbers (the review of pull request 574, T2).
+///
+/// With Smooth's numbers brought out over the mask, it failed on the
+/// falloff: the ring Wide, Smooth's, and the stroke Sharp, the mask's.
+#[test]
+fn with_the_mask_up_the_ring_under_shift_is_the_brush_it_blurs_with() {
+    let mut app = app();
+    kind(&mut app, BrushKind::Smooth);
+    radius(&mut app, 2.0);
+    falloff(&mut app, FalloffCurve::Wide);
+    update(&mut app, Message::BrushStrengthChanged(0.9));
+    kind(&mut app, BrushKind::Draw);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    radius(&mut app, 4.0);
+    falloff(&mut app, FalloffCurve::Sharp);
+    modifiers(&mut app, true, false, false);
+    assert_eq!(app.mask_op(), hani_core::mask_stroke::MaskOp::Blur);
+    let (ring, stroke) = (app.effective_brush(), app.brush);
+    assert_eq!(ring.falloff, stroke.falloff, "the ring's falloff is not the blur's");
+    assert_eq!((ring.radius, ring.strength), (stroke.radius, stroke.strength));
+    assert_eq!(app.profile_for(ring), app.profile_for(stroke));
+    assert_eq!((stroke.radius, stroke.falloff), (4.0, FalloffCurve::Sharp), "not the mask's own");
 }

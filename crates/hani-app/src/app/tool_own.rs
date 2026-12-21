@@ -29,15 +29,15 @@
 //! Every tool that reads a radius has one of its own, and every tool that
 //! reads a falloff one of its own (`ToolInHand::reads`):
 //!
-//! - each sculpt brush, by its kind, Move among them, and by its bench:
-//!   Draw taken up in Paint is Paint's own and leaves Sculpt's Draw as it
-//!   was, as each bench has always found its brush as it was left
-//!   (`app/brush_in_hand.rs`);
+//! - each sculpt brush, by its kind, Move among them: one tool wherever it
+//!   is, so that Smooth set in Sculpt is what Shift smooths with in Paint,
+//!   where no sculpt brush can be taken up;
 //! - the mask, its shapes included, which read none and keep the mask's;
 //! - each paint tool, by its touch (Loaded, Drybrush, Sponge, Wash,
 //!   Contrast, Airbrush, Decal; Fill reads no radius and keeps one unread)
-//!   and, as a sculpt brush is, by its bench: the paint brush taken up in
-//!   Sculpt by the rail is Sculpt's;
+//!   and by its bench: the paint brush taken up in Sculpt by the rail is
+//!   Sculpt's, and leaves Paint's as it was, as each bench has always found
+//!   its brush as it was left (`app/brush_in_hand.rs`);
 //! - a row of stamps, whose radius is the size of each stamp (`StampRow`);
 //! - a cable, whose radius is its thickness, on Sculpt and on Transform's
 //!   Place.
@@ -76,9 +76,9 @@ use crate::message::PaintTouch;
 /// name one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owner {
-    /// A sculpt brush, by the bench it is on and its kind. Never
-    /// `BrushKind::Paint`, which is `Paint` by its touch.
-    Brush(Bench, BrushKind),
+    /// A sculpt brush, by its kind, one tool wherever it is in hand. Never
+    /// `BrushKind::Paint`, which is `Paint` by its bench and touch.
+    Brush(BrushKind),
     /// The mask, with its shapes.
     Mask,
     /// A paint tool, by the bench it is on (the paint brush can be taken
@@ -96,21 +96,21 @@ impl Owner {
     pub(crate) fn of_brush(bench: Bench, kind: BrushKind, touch: PaintTouch) -> Self {
         match kind {
             BrushKind::Paint => Self::Paint(bench, touch),
-            kind => Self::Brush(bench, kind),
+            kind => Self::Brush(kind),
         }
     }
 
     /// Whether its falloff can be the Round shape: a field brush's, which
     /// the dock offers the shapes for (`app/takes.rs`).
     pub(super) fn takes_round(self) -> bool {
-        matches!(self, Self::Brush(_, kind) if kind != BrushKind::Move)
+        matches!(self, Self::Brush(kind) if kind != BrushKind::Move)
     }
 
     /// Its numbers the first time it is in hand, with `in_hand` in hand.
     /// See the module's heading.
     fn first(self, in_hand: Own) -> Own {
         let strength = match self {
-            Self::Brush(_, kind) => kind.default_strength(),
+            Self::Brush(kind) => kind.default_strength(),
             Self::Paint(..) => BrushKind::Paint.default_strength(),
             Self::Mask => MAX_MASK_STRENGTH,
             // Neither reads a strength, so neither is ever whose one is.

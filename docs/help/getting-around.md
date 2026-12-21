@@ -164,10 +164,10 @@ Rest the pointer on a button to see what it does.
   Shift smooths. **Ctrl** or **Alt** held carves instead of adding.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
   brush, Move, the mask, each paint tool, a row of stamps (the size of its
-  stamps) and a cable (its thickness). A brush taken up in Paint keeps
-  numbers apart from the same brush in Sculpt. A tool you have not used
-  yet starts at the
-  size and falloff in hand when you first pick it. The mask's falloff is
+  stamps) and a cable (its thickness). A sculpt brush is one tool wherever
+  it is: Smooth set in Sculpt is what Shift smooths with in Paint. The
+  paint brush taken up in Sculpt keeps numbers apart from the one in
+  Paint. A tool you have not used yet starts at the size and falloff in hand when you first pick it. The mask's falloff is
   its own, and choosing one with the mask in hand leaves the brush's
   Round alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. None of these are kept when the

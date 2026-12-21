@@ -1108,7 +1108,14 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
         // that shapes of the paint brush, which Paint turns back into
         // the paint brush when a tool is next put down: Paint's rule
         // (`Hani::keep_to_the_mode`), and not this test's case.
-        if app.desk.now == Workspace::Paint && matches!(step, Step::Choose(_) | Step::Actions(..)) {
+        // So does the rail's Brush, which Paint's rail has no button for
+        // (`Workspace::rail`) and no key sends: by the message alone it
+        // takes up the brush kept or the palette's first in Paint, and a
+        // sculpt brush is one tool wherever it is (`app/tool_own.rs`), so
+        // that would set Sculpt's brush's numbers by a road no one has.
+        if app.desk.now == Workspace::Paint
+            && matches!(step, Step::Choose(_) | Step::Actions(..) | Step::Rail(Rail::Brush))
+        {
             continue;
         }
         let had = app.inserting();

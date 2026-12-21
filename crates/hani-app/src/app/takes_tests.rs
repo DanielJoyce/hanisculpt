@@ -62,6 +62,9 @@ pub(in crate::app) enum Row {
     MaskGrow,
     MaskShrink,
     Stamp,
+    /// A row of stamps along the stroke, spaced by the stamp's spacing,
+    /// sized by a radius of its own (`Owner::StampRow`).
+    StampRow,
     Cut,
     Part,
     Measure,
@@ -155,6 +158,7 @@ pub(in crate::app) fn every_row() -> Vec<Row> {
     rows.extend(Rail::ALL.into_iter().map(row_of_rail));
     rows.extend([
         Row::Stamp,
+        Row::StampRow,
         Row::SketchedStroke,
         Row::SketchedMask,
         Row::Insert,
@@ -222,6 +226,11 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
             Message::BrushKindChanged(BrushKind::Draw),
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.0)),
+        ],
+        Row::StampRow => vec![
+            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Studio(StudioMessage::StampToggled(true)),
+            Message::Studio(StudioMessage::StampAlongChanged(0.5)),
         ],
         Row::Cut => vec![Message::RailChosen(Rail::Cut)],
         Row::Part => {
@@ -395,6 +404,7 @@ fn today(row: Row) -> &'static str {
         Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
+        Row::StampRow => "LLL++ SGGGx GGGsp -GG - -- GL L+ xx L L L-L+ ---",
         Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
         Row::Part => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
         Row::Measure => "GGGxx SGGGx GGGsp -GG G GG GG Gx xx G - G-Gx ---",
@@ -440,7 +450,7 @@ fn weight_name(shown: Weighs) -> &'static str {
 
 /// Every number and choice a tool keeps, by name, read so that two can be
 /// compared: each probe of [`probes`], the three weights apart, every
-/// other tool's strength, the undo entries, and what else a gesture over
+/// other tool's strength, size and falloff, the undo entries, and what else a gesture over
 /// the view could reach: whether the document is unsaved, Part's key, the
 /// mirror on Y and Z, the view, and how Place sets a part down. Not the
 /// field itself, which no gesture here touches without an undo entry.
@@ -465,6 +475,14 @@ fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
         .map(|(owner, numbers)| (owner, numbers.strength))
         .collect();
     kept.push(("other strengths", format!("{others:?}")));
+    let live = app.owners();
+    let sizes: Vec<_> = app
+        .every_own()
+        .into_iter()
+        .filter(|(owner, _)| *owner != live.radius && *owner != live.falloff)
+        .map(|(owner, numbers)| (owner, numbers.radius, numbers.falloff, numbers.round))
+        .collect();
+    kept.push(("other sizes and falloffs", format!("{sizes:?}")));
     kept.push(("undo entries", app.history.stats().undo_entries.to_string()));
     let mirror = app.symmetry_settings();
     let mirrored = |axis| mirror.axis(axis).to_string();

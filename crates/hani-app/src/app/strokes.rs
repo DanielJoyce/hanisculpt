@@ -38,6 +38,10 @@ impl Hani {
         if (factor - 1.0).abs() > 1.0e-4 {
             self.brush.radius =
                 (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
+            // Every tool's size scales with the model, not only the one in
+            // hand: Smooth left at 2 mm on a model since doubled is 4 mm
+            // when it is taken up again (the review of pull request 574, H2).
+            self.sizes_kept(|radius| radius * factor);
         }
     }
 
@@ -627,7 +631,11 @@ impl Hani {
     /// radius is the one exception, above.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
-        if !self.smoothing() {
+        // With the mask up, Shift is the mask's Blur at the mask's own size,
+        // falloff and strength (`mask_stroke_to` strokes with `self.brush`),
+        // so the ring shows those and none of Smooth's (the review of pull
+        // request 574, T2).
+        if !self.smoothing() || self.tool == Tool::Mask {
             return self.brush;
         }
         let smooth = self.own(self.owner_of(BrushKind::Smooth));
