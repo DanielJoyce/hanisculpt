@@ -123,11 +123,19 @@ pub(super) const MODELS: &str = "Models";
 pub(super) const MOST_BLEND: f32 = hani_core::combine::MOST_BLEND_HALVES as f32 * 0.5;
 
 /// How many straight runs a hung cable is made of.
-const HUNG_RUNS: usize = 24;
+pub(super) const HUNG_RUNS: usize = 24;
 
 /// How far apart the points of a laid cable are, in its own radii: near
 /// enough that the runs read as a curve.
-const LAID_STEP: f32 = 0.6;
+pub(super) const LAID_STEP: f32 = 0.6;
+
+/// Whether a laid cable of `radius` whose last point is `last` takes
+/// `here` as its next: when it is at least [`LAID_STEP`] of the radius on.
+/// Asked by the drag at each move and by a cable along a sketch
+/// (`app/sketch_tube.rs`) at each point of its path.
+pub(super) fn laid_takes(last: Vec3, here: Vec3, radius: f32) -> bool {
+    last.distance(here) >= radius * LAID_STEP
+}
 
 /// How many times the size of a map too big to stamp is halved toward the
 /// largest that can be: to a part in four thousand of what the drag asks
@@ -368,6 +376,9 @@ pub(super) struct AddState {
     /// A coarse mesh of what a drag holds, drawn until it is set down. See
     /// `app/insert_preview.rs`.
     pub(super) preview: Vec<[Vec3; 3]>,
+    /// What the preview of a cable along a sketch was made from, while one
+    /// is drawn. See `app/sketch_tube.rs`.
+    pub(super) sketched: Option<super::sketch_tube::Sketched>,
     /// Which way up a shape or a body goes on, and its picture. See
     /// `app/insert_turn.rs`.
     pub turn: glam::Quat,
@@ -402,6 +413,7 @@ impl Default for AddState {
             cut: false,
             held: false,
             preview: Vec::new(),
+            sketched: None,
             placed: None,
             turn: glam::Quat::IDENTITY,
             view: super::insert_turn::TurnView::default(),
@@ -609,6 +621,11 @@ impl Hani {
                     Insert::Laid => "drag along the model to lay a cable".to_string(),
                     Insert::Hung => "press at one end of the cable, drag to the other".to_string(),
                 };
+                // With a shape on the Stroke strip the cable follows the
+                // line drawn. See `app/sketch_tube.rs`.
+                if what.is_cable() && self.stroke_sketches() {
+                    self.status = "draw the line for the cable to follow".to_string();
+                }
             }
             AddMessage::SeparateToggled(separate) => state.separate = separate,
             AddMessage::BlendChanged(voxels) => {
@@ -647,7 +664,7 @@ impl Hani {
     /// meet the model as it was within a few of the cable's own widths,
     /// which is a pointer over the cable where it overhangs the model's
     /// edge.
-    fn cable_point(&self, pixel: Vec2) -> Option<Vec3> {
+    pub(super) fn cable_point(&self, pixel: Vec2) -> Option<Vec3> {
         let landed = self.surface_under(pixel)?;
         let radius = self.brush.radius;
         let point = self.before_under(pixel, landed, radius * 6.0)?;
@@ -761,33 +778,16 @@ impl Hani {
                 let (Some(from), Some(to)) = (self.inserts.last, self.cable_point(pixel)) else {
                     return;
                 };
-                let radius = self.brush.radius;
                 let points = solid::hang(from, to, self.inserts.sag, -Vec3::Y, HUNG_RUNS);
-                let pieces = &mut self.inserts.pieces;
-                pieces.clear();
-                pieces.extend(
-                    points
-                        .windows(2)
-                        .map(|run| Piece::Step(Step { from: run[0], to: run[1], radius })),
-                );
-                // Each end faces away from the cable it is on the end of.
-                let ends = [
-                    (self.inserts.start, from, points[0] - points[1]),
-                    (self.inserts.end, to, points[HUNG_RUNS] - points[HUNG_RUNS - 1]),
-                ];
-                pieces.extend(
-                    ends.into_iter()
-                        .filter_map(|(end, at, along)| end.piece(at, along, radius))
-                        .map(Piece::Placed),
-                );
-                self.preview_pieces();
+                self.inserts.pieces = self.cable_pieces(&points, false);
+                self.preview_cable(&points, false);
             }
             Insert::Laid => {
                 let (Some(last), Some(here)) = (self.inserts.last, self.cable_point(pixel)) else {
                     return;
                 };
                 let radius = self.brush.radius;
-                if last.distance(here) < radius * LAID_STEP {
+                if !laid_takes(last, here, radius) {
                     return;
                 }
                 let first = self.inserts.pieces.is_empty();
@@ -858,13 +858,108 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// The preview over the model, translucent: the accent to add, red to
-    /// take away.
-    pub(super) fn add_insert_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        if self.inserts.press.is_none() {
-            return;
+    /// What is at the ends of a cable through `points`, each facing away
+    /// from the cable it is the end of: nothing for a round end, and
+    /// nothing for a loop, which has no ends.
+    fn cable_ends(&self, points: &[Vec3], closed: bool) -> Vec<Placed> {
+        let count = points.len();
+        if closed || count < 2 {
+            return Vec::new();
         }
-        let colour = if self.inserts.cut { [0.8, 0.12, 0.08, 0.35] } else { [1.0, 0.2, 0.05, 0.3] };
+        let radius = self.brush.radius;
+        let (first, last) = (points[0], points[count - 1]);
+        [
+            self.inserts.start.piece(first, first - points[1], radius),
+            self.inserts.end.piece(last, last - points[count - 2], radius),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// The pieces of a cable of the brush's radius through `points`: a
+    /// step from each point to the next, and from the last back to the
+    /// first when `closed`, and then its ends.
+    fn cable_pieces(&self, points: &[Vec3], closed: bool) -> Vec<Piece> {
+        let radius = self.brush.radius;
+        let step = |from: Vec3, to: Vec3| Piece::Step(Step { from, to, radius });
+        let mut pieces: Vec<Piece> = points.windows(2).map(|run| step(run[0], run[1])).collect();
+        if closed && let [first, _, _, ..] = points {
+            pieces.push(step(points[points.len() - 1], *first));
+        }
+        pieces.extend(self.cable_ends(points, closed).into_iter().map(Piece::Placed));
+        pieces
+    }
+
+    /// Draw a cable of the brush's radius through `points`, and its
+    /// mirrors, without touching the body: its tube swept along the path
+    /// and its ends on the coarse grid. See `app/insert_preview.rs`.
+    pub(super) fn preview_cable(&mut self, points: &[Vec3], closed: bool) {
+        let mut mesh = super::insert_preview::tube_mesh(points, self.brush.radius, closed);
+        for end in self.cable_ends(points, closed) {
+            mesh.extend(super::insert_preview::coarse_mesh(&[&end]));
+        }
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
+        let one = mesh.len();
+        for flip in twins.copies() {
+            for index in 0..one {
+                let mirrored = mesh[index].map(|corner| flip.point(corner));
+                mesh.push(mirrored);
+            }
+        }
+        self.inserts.preview = mesh;
+        self.refresh_overlay();
+    }
+
+    /// A cable in hand set down along `points` at once, as a drag that
+    /// passed through them would set it down, and as one undo entry: laid,
+    /// joined into the body in hand step by step and its stroke finished;
+    /// hung, placed (`app/placed.rs`); as a body of its own, made one.
+    /// `direction` is the invert key's, as at a press. See
+    /// `app/sketch_tube.rs`.
+    pub(super) fn lay_cable(&mut self, points: &[Vec3], closed: bool, direction: BrushDirection) {
+        let Some(what) = self.inserts.what.filter(|what| what.is_cable()) else {
+            return;
+        };
+        // The shape placed by the last drag is done: joined now, as at a
+        // press.
+        self.finish_placed();
+        let pieces = self.cable_pieces(points, closed);
+        let state = &mut self.inserts;
+        state.press = None;
+        state.last = None;
+        state.pieces.clear();
+        state.held = false;
+        state.preview.clear();
+        state.cut = direction == BrushDirection::Subtract;
+        self.arm_recorder();
+        self.inserts.join.begin();
+        if what == Insert::Laid {
+            for piece in pieces {
+                self.inserts.pieces.push(piece);
+                self.add_piece(piece);
+            }
+            self.remesh_dirty();
+        } else {
+            self.inserts.pieces = pieces;
+        }
+        self.set_down(what);
+        self.finish_stroke();
+        self.refresh_overlay();
+    }
+
+    /// The preview over the model, translucent: the accent to add, red to
+    /// take away. A drag's, or a cable's along a sketch, whose invert key
+    /// is read as it would be at Apply.
+    pub(super) fn add_insert_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
+        let cut = if self.inserts.press.is_some() {
+            self.inserts.cut
+        } else if self.inserts.sketched.is_some() {
+            self.stroke_direction() == BrushDirection::Subtract
+        } else {
+            return;
+        };
+        let colour = if cut { [0.8, 0.12, 0.08, 0.35] } else { [1.0, 0.2, 0.05, 0.3] };
         for [a, b, c] in &self.inserts.preview {
             batch.push_triangle(*a, *b, *c, colour);
         }
@@ -1087,6 +1182,13 @@ impl Hani {
             self.add_piece(Piece::Placed(end));
             self.remesh_dirty();
         }
+        self.set_down(what);
+    }
+
+    /// What a gesture that adds has set down, once it is whole: baked in,
+    /// left for the stroke to finish; placed; or made a body of its own,
+    /// with the body in hand put back as it was.
+    fn set_down(&mut self, what: Insert) {
         // In Sculpt a shape, a body or a hung cable is placed: a body of its
         // own in a folder that joins it to the body in hand, to be moved and
         // then joined when done. See `app/placed.rs`.

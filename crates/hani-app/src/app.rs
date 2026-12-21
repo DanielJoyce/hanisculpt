@@ -59,6 +59,8 @@ mod sketch_mask;
 // A brush's stroke laid along a sketch (issue 390). See
 // `app/sketch_stroke.rs`.
 mod sketch_stroke;
+// A cable laid along a sketch (issue 571). See `app/sketch_tube.rs`.
+mod sketch_tube;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
@@ -2757,6 +2759,9 @@ impl Hani {
         // A sketch up for a tool no longer in hand goes. See
         // `app/sketching.rs`.
         self.sketch_follows_the_tool();
+        // And the preview of a cable along it follows the sketch. See
+        // `app/sketch_tube.rs`.
+        self.tube_follows_the_sketch();
         self.after_a_message(before);
         task
     }
@@ -4316,6 +4321,9 @@ mod sketch_mask_tests;
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]
 mod sketch_stroke_tests;
+// A cable laid along a sketch (issue 571). See `app/sketch_tube_tests.rs`.
+#[cfg(test)]
+mod sketch_tube_tests;
 #[cfg(test)]
 mod stroke_tests;
 #[cfg(test)]

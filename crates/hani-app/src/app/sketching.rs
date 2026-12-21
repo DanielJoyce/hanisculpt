@@ -212,14 +212,17 @@ pub(super) struct Sketching {
     pub clock: Option<Instant>,
 }
 
-/// What a tool takes.
-fn offer(what: CutDrag) -> Offer {
-    match what {
-        CutDrag::Line => sketch::PART_LINE,
-        CutDrag::Carve | CutDrag::Ring => sketch::CUT,
-        CutDrag::Mask => sketch::MASK,
-        CutDrag::Revolve => sketch::REVOLVE,
-        CutDrag::Stroke => sketch::STROKE,
+impl Hani {
+    /// What a tool takes. The Stroke strip's is the brush's, or a cable's
+    /// with a cable in hand (`Hani::stroke_offer`).
+    fn offer(&self, what: CutDrag) -> Offer {
+        match what {
+            CutDrag::Line => sketch::PART_LINE,
+            CutDrag::Carve | CutDrag::Ring => sketch::CUT,
+            CutDrag::Mask => sketch::MASK,
+            CutDrag::Revolve => sketch::REVOLVE,
+            CutDrag::Stroke => self.stroke_offer(),
+        }
     }
 }
 
@@ -417,7 +420,7 @@ impl Hani {
             self.sketch.sketcher.drop_it();
         }
         self.sketch.purpose = Some(what);
-        let offered = offer(what);
+        let offered = self.offer(what);
         let kept = self.sketch_shape(what);
         let shape = if offered.shapes.contains(&kept) { kept } else { offered.shapes[0] };
         let edit = self.sketch_edit(what);
@@ -453,7 +456,7 @@ impl Hani {
         // once: the release does what the press began, and nothing would be
         // left to apply it with.
         let edit = self.sketch_edit(what) && self.sketch_fits(what);
-        let closes = offer(what).closed;
+        let closes = self.offer(what).closed;
         let now = self.sketch_now();
         let steps = self.sketch_steps(what);
         let beside = self.sketch_open_beside(what);
@@ -500,6 +503,7 @@ impl Hani {
             CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),
             CutDrag::Mask => "cancelled the mask".to_string(),
             CutDrag::Revolve => "cancelled the profile".to_string(),
+            CutDrag::Stroke if self.cable_in_hand() => "cancelled the cable".to_string(),
             CutDrag::Stroke => "cancelled the stroke".to_string(),
         };
         true
@@ -550,6 +554,9 @@ impl Hani {
                         self.sketch.sketcher.put_up(sketch);
                         self.sketch.purpose = Some(CutDrag::Revolve);
                     }
+                } else if what == CutDrag::Stroke && self.tube_wanted() {
+                    // A cable laid along the line. See `app/sketch_tube.rs`.
+                    self.lay_tube_along(&sketch);
                 } else if what == CutDrag::Stroke {
                     // The brush laid along the line. See
                     // `app/sketch_stroke.rs`.
@@ -568,6 +575,9 @@ impl Hani {
                     }
                     CutDrag::Mask => "mask cancelled: draw a line across the model".to_string(),
                     CutDrag::Revolve => "nothing revolved: draw a line beside the axis".to_string(),
+                    CutDrag::Stroke if self.cable_in_hand() => {
+                        "no cable: draw a longer line".to_string()
+                    }
                     CutDrag::Stroke => "no stroke: draw a longer line".to_string(),
                 };
             }
@@ -840,6 +850,11 @@ impl Hani {
                     "Revolve",
                     "Spin the line round the axis into a new body (Enter)",
                     "Put the line away without revolving (Escape)",
+                ),
+                CutDrag::Stroke if self.cable_in_hand() => (
+                    "Apply",
+                    "Lay the cable along the line; Shift smooths instead (Enter)",
+                    "Put the line away without a cable (Escape)",
                 ),
                 CutDrag::Stroke => (
                     "Apply",
