@@ -102,6 +102,7 @@ mod tool_tab;
 // What the tool in hand takes, on each surface (issue 441), which the
 // drags and the keys ask (issue 442).
 mod takes;
+mod tool_own;
 // The S and U drags and the `[` and `]` keys (issue 442).
 mod sizing;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
@@ -338,12 +339,6 @@ pub(crate) const MAX_STRENGTH: f32 = 0.80;
 /// literally. It is also the default the mask arrives with, which is
 /// [`BrushKind::default_strength`]'s 0.15 for Draw seen from the other end.
 pub(crate) const MAX_MASK_STRENGTH: f32 = 1.0;
-
-/// Where the mask's own strength lives in [`Hani::strengths`].
-///
-/// One past the last brush, because the table is keyed by brush and the mask is
-/// not one. See the field.
-pub(crate) const MASK_STRENGTH_SLOT: usize = BrushKind::ALL.len();
 
 /// How strongly protection is tinted on the model when the tint is shown.
 ///
@@ -641,22 +636,19 @@ pub struct Hani {
     /// The mask stroke under way: the most each voxel has been given, so a
     /// stroke ends in the brush's falloff. See `hani_core::mask_stroke`.
     mask_stroke: hani_core::mask_stroke::MaskStroke,
-    /// Strength per brush, so switching tools restores what that tool was last
-    /// set to rather than carrying a number that means something different.
+    /// Each tool's own radius, falloff and strength, so switching tools
+    /// restores what that tool was last set to rather than carrying a number
+    /// that means something different (issue 446, `app/tool_own.rs`).
     ///
     /// Strength is not the same quantity for every brush -- for Move it is the
     /// fraction of the drag the surface follows -- so one shared slider value
-    /// made Move look broken at Draw's default. Indexed by `BrushKind::ALL`,
-    /// **plus one slot on the end for the mask**, which is the whole reason the
-    /// length is written as an expression.
-    ///
-    /// The mask's own slot is not a nicety. Draw's default strength is 0.15,
-    /// which barely deposits, so a user painting a mask drags the slider to 1.0
-    /// to get a usable one -- and the very next Draw stroke after leaving mask
-    /// mode would be a gouge at full strength on a scan they were carefully
-    /// repairing, with the slider showing exactly what they set and no memory
-    /// that it belonged to the other tool.
-    strengths: [f32; MASK_STRENGTH_SLOT + 1],
+    /// made Move look broken at Draw's default. And the mask has its own: Draw's
+    /// default strength is 0.15, which barely deposits, so a user painting a
+    /// mask drags the slider to 1.0 to get a usable one -- and the very next
+    /// Draw stroke after leaving mask mode would be a gouge at full strength on
+    /// a scan they were carefully repairing, with the slider showing exactly
+    /// what they set and no memory that it belonged to the other tool.
+    owned: tool_own::Owned,
     /// Where a Move gesture grabbed the surface, fixed for the whole drag.
     ///
     /// The drag target is the pointer projected into the view plane through
@@ -2343,12 +2335,10 @@ impl Hani {
                 scratch
             },
             mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
-            strengths: {
-                let mut seeded = [MAX_MASK_STRENGTH; MASK_STRENGTH_SLOT + 1];
-                seeded[..MASK_STRENGTH_SLOT]
-                    .copy_from_slice(&BrushKind::ALL.map(BrushKind::default_strength));
-                seeded
-            },
+            owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
+                Brush::default().kind,
+            ))),
+
             move_grab: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
@@ -2757,6 +2747,10 @@ impl Hani {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
+        // Each live radius, falloff and strength is the tool's in hand, put
+        // away and brought out on whatever changed the tool. See
+        // `app/tool_own.rs`.
+        self.settle_own();
         // The revolve's axis with another tool taken up goes, and its
         // profile with it. See `app/revolve.rs`.
         self.revolve_follows_the_tool();
@@ -3055,12 +3049,21 @@ impl Hani {
             Message::BrushKindChanged(kind) => {
                 // Remember what the outgoing brush was set to, and restore what
                 // this one was last on. While the MASK tool is live both sides
-                // resolve to the mask's own slot, so choosing a different brush
-                // mid-mask leaves the mask strength exactly where the user put
-                // it -- which is the whole point of the mask having a slot.
-                self.swap_strength(|app| app.brush.kind = kind);
-                // A classic brush chosen is the classic brush wanted.
+                // are the mask's own, so choosing a different brush mid-mask
+                // leaves the mask's numbers exactly where the user put them --
+                // which is the whole point of the mask having its own.
+                self.retool(|app| app.brush.kind = kind);
+                // A classic brush chosen is the classic brush wanted: with
+                // its own curve and not the Round shape, which no classic
+                // brush has. Its own, and not the mask's with the mask up.
+                // The paint brush and Move, which the rail takes up by
+                // this message too, are not classic brushes: each keeps
+                // the shape it was left with.
                 self.studio.put_away();
+                let falloff = self.brush_owners().falloff;
+                if falloff.takes_round() {
+                    self.set_own(falloff, |own| own.round = false);
+                }
                 // And it is the one in hand as. See `app/keeping.rs`.
                 self.kept_as.from = None;
                 self.kept_as.took_up();
@@ -3722,9 +3725,9 @@ impl Hani {
                     self.status = why;
                     return Task::none();
                 }
-                // Through the swap so the mask's own strength is put away and
-                // the brush's is brought back, and vice versa. See `strengths`.
-                self.swap_strength(|app| app.tool = tool);
+                // Through the swap so the mask's own numbers are put away and
+                // the brush's are brought back, and vice versa. See `owned`.
+                self.retool(|app| app.tool = tool);
                 self.status = match tool {
                     Tool::Cut => {
                         // Names all three readings, because the shape is
@@ -3821,7 +3824,7 @@ impl Hani {
                         // line survives and this is only logged.
                         log::info!("the new primitive kept the sculpt tool: {why}");
                     } else {
-                        self.swap_strength(|app| app.tool = Tool::Transform);
+                        self.retool(|app| app.tool = Tool::Transform);
                     }
                 }
             }

@@ -203,8 +203,8 @@ impl Hani {
         // The brush is in millimetres, so without this a resize leaves it the
         // wrong size relative to the model it is about to be used on.
         self.brush.radius = (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
-        // And the brushes kept for the other bench and under the rail's Move
-        // (`app/brush_in_hand.rs`).
+        // And every other tool's size, kept while it is not in hand
+        // (`app/tool_own.rs`).
         self.sizes_kept(|radius| radius * factor);
         self.unsaved = true;
         // Every brick's world position moved, so everything has to be redrawn

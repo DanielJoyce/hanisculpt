@@ -158,12 +158,23 @@ Rest the pointer on a button to see what it does.
 - **Left drag** on the model makes a stroke with the brush in hand.
 - **1** to **8** pick the first eight brushes of the palette, and **P** brings
   the whole palette up under the pointer.
-- **Shift** held smooths, at the Smooth brush's strength and the radius of
-  the brush in hand: choose Smooth and set its strength to change how hard
+- **Shift** held smooths, with the Smooth brush's strength and falloff and
+  the radius of the tool in hand (Smooth's own under a tool that has no
+  size): choose Smooth and set its strength and falloff to change how
   Shift smooths. It smooths with an insert, a cable or the stamp in hand
   too, in place of setting it down; a drag stays what it was when the
   button went down, whatever Shift does after. **Ctrl** or **Alt** held
   carves instead of adding.
+- **Each tool keeps its own size, strength and falloff**: each sculpt
+  brush, Move, the mask, each paint tool, a row of stamps (the size of its
+  stamps) and a cable (its thickness). A sculpt brush is one tool wherever
+  it is: Smooth set in Sculpt is what Shift smooths with in Paint. The
+  paint brush taken up in Sculpt keeps numbers apart from the one in
+  Paint. A tool you have not used yet starts at the size and falloff in
+  hand when you first pick it. The mask's falloff is its own, and choosing
+  one with the mask in hand leaves the brush's Round alone. A brush of the palette sets the size and falloff of the
+  tool it becomes, and no other's. None of these are kept when the
+  application closes.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works
@@ -286,14 +297,16 @@ Rest the pointer on a button to see what it does.
   *Revert* mean what they did. Sculpt, Transform and Print share one
   brush: a brush taken up or changed in Transform is Sculpt's when you go
   back. Paint has its own, which the first time is the Sculpt brush made
-  the paint brush: its size and falloff, the paint brush's strength. The
+  the paint brush, at the size and falloff in hand and the paint brush's
+  strength. The
   tool comes back too, over the brush: Sculpt left with the mask up comes
   back to the mask, and putting it down leaves the brush you had. A stroke
   still under way when you switch ends there. None of this is kept when
   the application closes.
 - **A part in hand does not change the brush under it.** Put the part
-  away and the brush you had comes back as it was. The size is shared
-  with the part. A part goes on whole, with no strength and no falloff:
+  away and the brush you had comes back as it was. A shape shares the
+  brush's size; a cable has a thickness of its own. A part goes on whole,
+  with no strength and no falloff:
   in Sculpt the two are greyed while it is in hand, and dragging with
   **U** held does nothing. In Transform nothing reads a strength: the two
   are not shown, whatever is in hand, and **U** does nothing there.
