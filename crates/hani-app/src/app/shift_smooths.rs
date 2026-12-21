@@ -14,7 +14,7 @@
 //! (`Hani::sculpt_to`), and so do the brush a stamp runs with, what the
 //! tool in hand reads (`Hani::tool_in_hand`, and through it the bar, the
 //! Space card, the ring, the S and U drags and the brackets) and the
-//! prompts, and the release (`Hani::sets_down_at_release`). The Tool tab
+//! prompts, and the release (`Hani::release_the_press`). The Tool tab
 //! stays the tool in hand's, as it stays Draw's under Shift. In Sculpt only: in Transform's Place a part in hand is set down
 //! whatever keys are held, as before.
 //!
@@ -69,7 +69,7 @@ impl Hani {
         self.over = self
             .over_in_hand()
             .then(|| if self.would_smooth_over() { Over::Smooths } else { Over::InHand });
-        if std::env::var("MEND_OUT").as_deref() != Ok("preview") && self.over == Some(Over::Smooths) && !self.inserts.preview.is_empty() {
+        if self.over == Some(Over::Smooths) && !self.inserts.preview.is_empty() {
             self.inserts.preview.clear();
             self.refresh_overlay();
         }
@@ -82,7 +82,7 @@ impl Hani {
     /// whatever road that drag ended. Its stroke was closed on that road,
     /// so nothing is put back.
     pub(super) fn release_the_press(&mut self) {
-        if std::env::var("MEND_OUT").as_deref() != Ok("release") && self.begun_over() == Some(Over::Smooths) {
+        if self.begun_over() == Some(Over::Smooths) {
             self.let_go_of_the_press();
         } else {
             self.add_released();
