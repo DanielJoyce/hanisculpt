@@ -714,6 +714,14 @@ impl Hani {
                         }
                     }
                 };
+                // A second button takes the drag, and the release of the
+                // first then finds nothing: a drag that adds is given up,
+                // nothing set down. See `app/adding.rs`.
+                if self.drag.is_some_and(|drag| {
+                    drag.button != button && matches!(drag.kind, DragKind::Sculpt(_))
+                }) {
+                    if std::env::var("MEND_OUT").as_deref() != Ok("button") { self.give_up_the_insert(); }
+                }
                 self.drag_begun(button, kind, position);
             }
             PointerEvent::Released { button } => {

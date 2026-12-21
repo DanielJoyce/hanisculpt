@@ -250,7 +250,10 @@ fn a_drag_is_what_it_began_as() {
         let entries = early.history_stats.undo_entries;
         keys(&mut early, true);
         lay(&mut early, first, rest, false);
-        assert!(same_field(&early, &by_the_brush), "{what:?}: Shift let go mid-drag set it down");
+        assert!(
+            same_field(&early, &by_the_brush),
+            "{what:?}: Shift let go mid-drag, and the field is not the Smooth brush's"
+        );
         assert_eq!(early.doc.node_count(), nodes, "{what:?}: Shift let go mid-drag added a body");
         assert!(early.inserts.placed.is_none(), "{what:?}: a shape was placed");
         assert_eq!(early.history_stats.undo_entries, entries + 1, "{what:?}: not one entry");
@@ -290,5 +293,137 @@ fn lay(app: &mut Hani, first: &[[f32; 2]], rest: &[[f32; 2]], shift: bool) {
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     for _ in 0..4 {
         update(app, Message::Frame);
+    }
+}
+
+/// How an insert's drag is ended without its button coming up.
+#[derive(Debug, Clone, Copy)]
+enum Abandoned {
+    /// A second button pressed during the drag takes it, as an orbit.
+    BySecondButton,
+    /// The workspace changed during the drag, and back.
+    ByWorkspace,
+}
+
+/// An insert's drag ended `how`, and then Shift and a drag: the drag given
+/// up sets nothing down and leaves no preview, and the Shift drag only
+/// smooths, one undo entry that one undo takes away (the review of pull
+/// request 573). Before, the press was kept, and the smoothing's release
+/// set the shape down where the drag given up had left it and dropped the
+/// smoothing's record for undo.
+fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
+    let by_the_brush = smoothed_by_the_brush();
+    let points = line(CENTRE, [CENTRE[0] + 40.0, CENTRE[1]], 4);
+    let (first, rest) = points.split_at(2);
+    let kinds = every_kind(&opened())
+        .into_iter()
+        .filter(|what| matches!(what, InHand::Insert(insert) if *insert != Insert::Nothing));
+    for what in kinds {
+        let mut app = opened();
+        take_up(&mut app, what);
+        let (nodes, entries, fresh) =
+            (app.doc.node_count(), app.history_stats.undo_entries, digest(&app));
+        // The drag, ended before its button comes up.
+        lay_until(&mut app, first, rest);
+        match how {
+            Abandoned::BySecondButton => {
+                let at = iced::Vector::new(rest[1][0], rest[1][1]);
+                let size = super::super::test_support::SIZE;
+                for event in [
+                    PointerEvent::Pressed { button: PointerButton::Right, position: at, size },
+                    PointerEvent::Released { button: PointerButton::Right },
+                    PointerEvent::Released { button: PointerButton::Left },
+                ] {
+                    update(&mut app, Message::Pointer(event));
+                }
+            }
+            Abandoned::ByWorkspace => {
+                update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                let event = PointerEvent::Released { button: PointerButton::Left };
+                update(&mut app, Message::Pointer(event));
+                update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            }
+        }
+        for _ in 0..4 {
+            update(&mut app, Message::Frame);
+        }
+        assert!(app.inserts.press.is_none(), "{what:?}, {how:?}: the press was kept");
+        assert!(app.inserts.preview.is_empty(), "{what:?}, {how:?}: the preview stayed");
+        assert_eq!(digest(&app), fresh, "{what:?}, {how:?}: the drag given up set something down");
+        assert_eq!(app.doc.node_count(), nodes, "{what:?}, {how:?}: a body was added");
+
+        keys(&mut app, true);
+        drag(&mut app, &across(), 1);
+        keys(&mut app, false);
+        assert!(same_field(&app, &by_the_brush), "{what:?}, {how:?}: not the Smooth brush's");
+        assert_eq!(app.doc.node_count(), nodes, "{what:?}, {how:?}: the Shift drag added a body");
+        assert!(app.inserts.placed.is_none(), "{what:?}, {how:?}: a shape was placed");
+        assert_eq!(app.history_stats.undo_entries, entries + 1, "{what:?}, {how:?}: not one entry");
+        update(&mut app, Message::Undo);
+        assert_eq!(digest(&app), fresh, "{what:?}, {how:?}: one undo is not back to the bit");
+    }
+}
+
+#[test]
+fn a_drag_taken_by_a_second_button_sets_nothing_down() {
+    a_drag_given_up_sets_nothing_down(Abandoned::BySecondButton);
+}
+
+#[test]
+fn a_drag_ended_by_a_change_of_workspace_sets_nothing_down() {
+    a_drag_given_up_sets_nothing_down(Abandoned::ByWorkspace);
+}
+
+/// The press and the moves of a drag through `first` and then `rest`, as
+/// [`lay`] lays one, with its button left down.
+fn lay_until(app: &mut Hani, first: &[[f32; 2]], rest: &[[f32; 2]]) {
+    let moved = |to: [f32; 2]| {
+        Message::Pointer(PointerEvent::Moved {
+            position: iced::Vector::new(to[0], to[1]),
+            size: super::super::test_support::SIZE,
+        })
+    };
+    let (press, between) = first.split_first().expect("a press");
+    update(app, moved(*press));
+    update(app, Message::Frame);
+    update(
+        app,
+        Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: iced::Vector::new(press[0], press[1]),
+            size: super::super::test_support::SIZE,
+        }),
+    );
+    update(app, Message::Frame);
+    for to in between.iter().chain(rest) {
+        update(app, moved(*to));
+        update(app, Message::Frame);
+    }
+}
+
+/// Shift over a part in hand changes the bar, the ring, the prompt and the
+/// preview, and not the Tool tab: that stays the tool in hand's, as Draw's
+/// stays Draw's under Shift. A panel that changed its whole layout for a
+/// key held a moment would be worse than one that stays (the lead's
+/// default on the review of pull request 573, for the maintainer to flip).
+#[test]
+fn under_shift_the_tool_tab_stays_the_tool_in_hands() {
+    for insert in [None, Some(Insert::Shape(Form::Ball)), Some(Insert::Laid)] {
+        let mut app = opened();
+        if let Some(insert) = insert {
+            take_up(&mut app, InHand::Insert(insert));
+        }
+        let tab = |app: &Hani| {
+            (
+                app.holding_a_part(),
+                app.brush_docked(),
+                app.live_brush_name(),
+                app.tool_tab(Workspace::Sculpt).len(),
+            )
+        };
+        let without = tab(&app);
+        keys(&mut app, true);
+        assert_eq!(app.live_tool_label(), "SMOOTH", "{insert:?}: the bar did not give way");
+        assert_eq!(tab(&app), without, "{insert:?}: the Tool tab changed under Shift");
     }
 }

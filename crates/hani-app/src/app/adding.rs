@@ -355,7 +355,7 @@ pub(super) struct AddState {
     join: Join,
     /// Where the gesture in progress began: the point on the surface and
     /// the way the surface faces there.
-    press: Option<(Vec3, Vec3)>,
+    pub(super) press: Option<(Vec3, Vec3)>,
     /// The last point of a cable being laid.
     last: Option<Vec3>,
     /// What the gesture has set down so far.
@@ -1013,6 +1013,27 @@ impl Hani {
             }
         }
         iced::Task::none()
+    }
+
+    /// A drag that adds was ended by something other than its button
+    /// coming up: a second button took the drag (`Hani::on_pointer`), or
+    /// the workspace changed under it (`Hani::end_an_open_stroke`).
+    /// Nothing is set down: the body in hand is put back as it was, its
+    /// stroke is closed with nothing in it, and the preview goes. Without
+    /// this the press was left for the next drag to set down (the review
+    /// of pull request 573).
+    pub(super) fn give_up_the_insert(&mut self) {
+        if self.inserts.press.take().is_none() {
+            return;
+        }
+        self.inserts.held = false;
+        self.inserts.last = None;
+        self.inserts.pieces.clear();
+        self.inserts.preview.clear();
+        self.inserts.join.clear(self.doc.active_volume_mut());
+        drop(self.doc.active_volume_mut().end_stroke());
+        self.remesh_dirty();
+        self.refresh_overlay();
     }
 
     /// The button came up on a drag that adds. A laid cable gets its far

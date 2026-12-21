@@ -33,8 +33,14 @@ stamp down, or did nothing, and smoothed nothing. A drag stays what it
 began as: Shift pressed partway through does not turn an insert into a
 smoothing, and Shift let go partway through a smoothing does not set the
 insert down. While Shift is held the bar shows the Smooth brush's
-controls. In Transform's Place, a drag sets the part down whatever is
-held, as before.
+controls; the Tool tab stays the insert's, as it stays Draw's with Draw in
+hand. In Transform's Place, a drag sets the part down whatever is held, as
+before.
+
+An insert's or a cable's drag that a second button takes over (a right or
+middle press, or a pen's barrel button), or that a change of workspace
+ends, now sets nothing down, and its preview goes. Until now the preview
+stayed drawn and the press was kept for the next drag.
 
 ### Fixed: "Rebuild view" was not heard while a tool was in hand
 
