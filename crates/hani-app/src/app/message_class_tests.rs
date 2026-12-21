@@ -231,6 +231,7 @@ walk! {
     Message::OpenRecent(_) => Message::OpenRecent(std::path::PathBuf::new()),
     Message::RecentCleared => Message::RecentCleared,
     Message::RecoverAutosave => Message::RecoverAutosave,
+    Message::DiscardAutosave => Message::DiscardAutosave,
     Message::WelcomeOpened => Message::WelcomeOpened,
     Message::WelcomeClosed => Message::WelcomeClosed,
     Message::UpdateChecked(_) => Message::UpdateChecked(None),
@@ -440,6 +441,7 @@ fn what_closes_the_file_menu() {
                 | Message::ImportRequested
                 | Message::OpenRecent(_)
                 | Message::RecoverAutosave
+                | Message::DiscardAutosave
                 | Message::SaveRequested
                 | Message::SaveAsRequested
                 | Message::ExportRequested(_)

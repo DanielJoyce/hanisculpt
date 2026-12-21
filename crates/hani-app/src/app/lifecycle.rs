@@ -100,9 +100,27 @@ impl Hani {
                 crate::web::tell_host("close");
                 Task::none()
             }
-            PendingAction::Quit(id) => iced::window::close(id),
+            PendingAction::Quit(id) => self.close_for_good(id),
             PendingAction::Restart(id) => self.install_and_restart(id),
         }
+    }
+
+    /// Close the window, which ends the application, and take this
+    /// session's own crash net away (issue 558): left, it would stand and
+    /// be offered at the next start, and nine such closes would turn the
+    /// autosave off. Only where the person has answered for everything in
+    /// the document. A quit comes by [`Hani::run_pending`], in the same
+    /// call to `update` as the answer (nothing unsaved, a save, or Discard
+    /// in the prompt; a Save As writes and runs it in `SavedThenContinue`),
+    /// so nothing can change between. A restart for an update comes once
+    /// the install is done, and only with nothing unsaved in the document
+    /// ([`Hani::document_unsaved`]); otherwise the window closes and the
+    /// net is left, the work let go at the ask with any done since, to be
+    /// offered at the next start (`Message::UpdateInstalled`). A crash or
+    /// a kill does not come here, and leaves the net.
+    pub(super) fn close_for_good(&mut self, id: iced::window::Id) -> Task<Message> {
+        self.clear_autosave();
+        iced::window::close(id)
     }
 
     /// Swap the binary and relaunch, or say why not.
@@ -290,7 +308,8 @@ impl Hani {
     /// Open is deliberately NOT guarded the same way: it puts a document the
     /// user picked in place of this one, which is what its name promises.
     fn would_lose_work(&self, action: &PendingAction) -> bool {
-        self.unsaved || (matches!(action, PendingAction::Import) && self.doc.body_count() > 1)
+        self.document_unsaved()
+            || (matches!(action, PendingAction::Import) && self.doc.body_count() > 1)
     }
 
     /// Act on the answer to the unsaved-work prompt.

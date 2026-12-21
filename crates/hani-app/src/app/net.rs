@@ -1,84 +1,233 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Where the crash net is written, and what becomes of one this build
-//! refuses (issue 535).
+//! Where the crash net is written, what a start offers, and what becomes of
+//! a net this build refuses (issues 535, 558).
 //!
-//! The net is `autosave.hani` in the state folder. One this build refuses,
-//! because it will not open or because what is read of it does not read, is
-//! the only copy of somebody's work: nothing writes over it or removes it.
-//! It is set aside under the first free `autosave-unreadable-N.hani`
-//! ([`crate::files::set_aside`]), or found there already kept. When it
-//! cannot be taken from its name (every name taken, a folder that takes
-//! neither a link nor a rename, an old name that cannot be taken away once
-//! a copy is kept), it stays there, and the autosave writes beside it, at
-//! `autosave-beside.hani`: [`Net::Beside`]. When a net there is refused and
-//! stays too, the autosave is off for the session: [`Net::Off`]. Where a
-//! net is left, the folder is asked whether it takes the autosave's part
-//! ([`crate::files::takes_a_part`]); one that does not is written nowhere,
-//! and nothing is said to be written there: the autosave is off, and a net
-//! that reads is still offered ([`Net::ReadOnly`]).
+//! The nets are kept in the state folder under [`NET_NAMES`] names:
+//! `autosave.hani`, then `autosave-2.hani` and on. A net that reads, left
+//! by a session that did not save, stands at its name until the person
+//! deals with it: Recover, and the save that follows, or Discard. Until
+//! then it is offered, the newest first by the time it was written, and
+//! nothing writes over it or removes it: this session writes at the first
+//! name that holds nothing. A net put away frees its name, and a net
+//! discarded at a name before this session's takes this session's net to
+//! it, so the names are used from the first. When every name holds a net,
+//! the autosave is off, and the start says so, until Recover or Discard
+//! frees a name: the autosave comes on there. A net discarded is not
+//! destroyed: it is kept under [`DISCARDED`] beside the nets, which is not
+//! a net name and is never offered, until the next Discard replaces it.
+//!
+//! A net this build refuses, because it will not open or because what is
+//! read of it does not read, is the only copy of somebody's work: nothing
+//! writes over it or removes it. It is set aside under the first free
+//! `autosave-unreadable-N.hani` ([`crate::files::set_aside`]), or found
+//! there already kept. When it cannot be taken from its name (every name
+//! taken, a folder that takes neither a link nor a rename, an old name
+//! that cannot be taken away once a copy is kept), it stays there and
+//! holds the name, and the start says where the autosave writes instead. A
+//! folder at a net's name is refused where it is and not moved: this code
+//! made no folder there. Where a net is left, the folder is asked whether
+//! it takes the autosave's part ([`crate::files::takes_a_part`]); one that
+//! does not is written nowhere, and nothing is said to be written there:
+//! the autosave is off, and the nets that read are still offered.
 //!
 //! A link at a net's name is refused without being followed, as one that
 //! will not read is, and is set aside as a link: the file it names is not
 //! the application's, and is neither read as a net nor written through.
 //!
-//! What a start offers, in order: the net at its own name if it reads; if
-//! that name is free, the net beside it if it reads. A net beside one that
-//! reads is left where it is, not offered, and not written; it is offered
-//! once the one at the net's name is saved or set aside. Neither is lost.
-//!
-//! Settled at the start, again when Recover refuses the net it read, and
-//! again when the timer finds a net it would write over refused. The words
-//! said are made here from what was found, not from another line's words.
+//! Settled at the start, again when Recover or Discard finds the net it
+//! was given refused, and again when the timer finds a net it would write
+//! over refused. The words said are made here from what was found, not
+//! from another line's words.
 
 use std::path::{Path, PathBuf};
 
 use crate::files::SetAside;
 
-/// The net's own name, in the state folder.
+/// The first net's name, in the state folder.
 pub(super) const NET: &str = "autosave.hani";
 
-/// Where the autosave writes while a refused net is left at [`NET`].
-const BESIDE: &str = "autosave-beside.hani";
+/// How many names the nets are kept under: this session's, and eight left
+/// by sessions that did not save and were neither recovered nor discarded.
+/// Each start offers what stands, so a ninth is eight starts at which the
+/// offer was passed over.
+pub(super) const NET_NAMES: u32 = 9;
 
 /// How many `autosave-unreadable-N.hani` names are tried. A folder holding
 /// this many refused nets is a bigger problem than the naming, and spinning
 /// here would be worse than leaving the net at its name.
 const ASIDE_NAMES: u32 = 99;
 
-/// Where the autosave writes, and what Recover reads.
+/// What the status line says while a net is offered.
+const OFFERED: &str = "an autosave from a previous session is in File > Recover";
+
+/// What the status line says when Recover or Discard turned the autosave on.
+pub(super) const ON: &str = "autosave is on";
+
+/// Where the net discarded last is kept, beside the nets: not a net name,
+/// so never offered, and replaced by the next one discarded.
+pub(super) const DISCARDED: &str = "autosave-discarded.hani";
+
+/// The net name numbered `number`: [`NET`] for the first, and
+/// `autosave-N.hani` after it.
+pub(super) fn net_name(number: u32) -> String {
+    if number == 1 { NET.to_string() } else { format!("autosave-{number}.hani") }
+}
+
+/// The number of the net name `path` ends in, if it ends in one.
+fn number_of(path: &Path) -> Option<u32> {
+    let name = path.file_name()?.to_str()?;
+    if name == NET {
+        return Some(1);
+    }
+    let number = name.strip_prefix("autosave-")?.strip_suffix(".hani")?;
+    // "02" is not a name this code writes.
+    number
+        .parse()
+        .ok()
+        .filter(|number| (2..=NET_NAMES).contains(number) && net_name(*number) == name)
+}
+
+/// Where this session's autosave writes, and the nets that stand.
+///
+/// Made by [`settle`] and by nothing else in the running application, so
+/// that every path in it is a net name in the state folder: what Discard
+/// takes away is one of them. This session's own net is never one that
+/// stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Net {
-    /// Nowhere, and nothing offered: no state folder (the browser has
-    /// none), a refused net left at each of the two names, or a folder that
-    /// takes no write and holds no net that reads.
-    Off,
-    /// At this path: the net's own name or, while that is free, the name
-    /// beside it, where a net from an earlier session reads.
-    At(PathBuf),
-    /// At this path, beside a refused net left at the net's own name, which
-    /// is not written, removed or offered.
-    Beside(PathBuf),
-    /// Nowhere is written, in a folder that takes no part; Recover reads
-    /// the net at this path, which reads.
-    ReadOnly(PathBuf),
+pub(crate) struct Net {
+    /// Where this session's autosave writes: a name that held nothing, or
+    /// none, when the folder takes no write or every name holds a net.
+    writes: Option<PathBuf>,
+    /// The nets earlier sessions left that read and are not yet recovered
+    /// or discarded, the newest first. The first is offered.
+    standing: Vec<PathBuf>,
 }
 
 impl Net {
+    /// Nowhere written and nothing offered: no state folder (the browser
+    /// has none).
+    pub(crate) const fn off() -> Self {
+        Self { writes: None, standing: Vec::new() }
+    }
+
+    /// Written at `path`, nothing offered: before the start settles it, and
+    /// in a test.
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self { writes: Some(path), standing: Vec::new() }
+    }
+
+    /// Nothing written, and the net at `path` offered: for a test of what
+    /// Recover or Discard does with it.
+    #[cfg(test)]
+    pub(crate) fn offering(path: PathBuf) -> Self {
+        Self { writes: None, standing: vec![path] }
+    }
+
     /// Where the autosave writes, if anywhere.
     pub(crate) fn written(&self) -> Option<&Path> {
-        match self {
-            Self::Off | Self::ReadOnly(_) => None,
-            Self::At(path) | Self::Beside(path) => Some(path),
+        self.writes.as_deref()
+    }
+
+    /// Every net that stands, in the order it is offered.
+    #[cfg(test)]
+    pub(crate) fn standing(&self) -> &[PathBuf] {
+        &self.standing
+    }
+
+    /// What Recover reads and Discard takes away: the newest net that
+    /// stands, if any does.
+    pub(crate) fn read(&self) -> Option<&Path> {
+        self.standing.first().map(PathBuf::as_path)
+    }
+
+    /// The net offered, put away once it is recovered: this session
+    /// writes at its name from now on, and the save that follows takes it
+    /// away. What the session wrote before is let go by the recovery, and
+    /// is taken away here, so that the next start does not offer it. Where
+    /// the autosave was off, it comes on at the recovered net's name if the
+    /// folder takes a part there; one that does not leaves it off, and the
+    /// net to be offered at the next start. Says whether the autosave came
+    /// on. The caller has abandoned any write in flight.
+    #[must_use]
+    pub(super) fn recovered(&mut self) -> bool {
+        if self.standing.is_empty() {
+            return false;
+        }
+        let recovered = self.standing.remove(0);
+        match &mut self.writes {
+            Some(writes) => {
+                take_away(&std::mem::replace(writes, recovered));
+                false
+            }
+            None => self.comes_on_at(recovered),
         }
     }
 
-    /// What Recover reads, if anything.
-    pub(crate) fn read(&self) -> Option<&Path> {
-        match self {
-            Self::Off => None,
-            Self::At(path) | Self::Beside(path) | Self::ReadOnly(path) => Some(path),
+    /// The net offered, put away once it is discarded: its name is free,
+    /// and this session's net moves to it if it is the sooner name. A net
+    /// that cannot be moved stays where it is, and is written there. Where
+    /// the autosave was off, it comes on at the freed name if the folder
+    /// takes a part there. Says whether the autosave came on. The caller
+    /// has abandoned any write in flight.
+    #[must_use]
+    pub(super) fn discarded(&mut self) -> bool {
+        if self.standing.is_empty() {
+            return false;
         }
+        let freed = self.standing.remove(0);
+        let Some(writes) = &self.writes else {
+            return self.comes_on_at(freed);
+        };
+        if number_of(&freed) >= number_of(writes) {
+            return false;
+        }
+        // The move that replaces nothing: whatever came to the freed name
+        // since the look is not written over, and the session stays where
+        // it is.
+        let moved = match crate::files::set_aside(writes, &freed) {
+            Ok(SetAside::Moved) => true,
+            Ok(SetAside::Linked(error)) => {
+                log::warn!("{} is also at {}: {error}", freed.display(), writes.display());
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => {
+                log::warn!("could not move {} to {}: {error}", writes.display(), freed.display());
+                false
+            }
+        };
+        if moved {
+            self.writes = Some(freed);
+        }
+        false
+    }
+
+    /// The autosave, off, comes on at `freed`, a name put away, if its
+    /// folder takes a part. Whether it came on.
+    fn comes_on_at(&mut self, freed: PathBuf) -> bool {
+        let on = freed.parent().is_some_and(crate::files::takes_a_part);
+        if on {
+            self.writes = Some(freed);
+        }
+        on
+    }
+}
+
+/// Keep the net at `path`, discarded, under [`DISCARDED`] beside it, in
+/// place of the one discarded before it, which this code put there
+/// ([`crate::files::put_over_own`]: a link or a folder there is refused,
+/// and the net is not moved).
+pub(super) fn keep_discarded(path: &Path) -> std::io::Result<()> {
+    crate::files::put_over_own(path, &path.with_file_name(DISCARDED))
+}
+
+/// Take away a net this session wrote, if it is there.
+fn take_away(path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!("could not take away {}: {error}", path.display()),
     }
 }
 
@@ -93,19 +242,36 @@ pub(super) enum Found {
 /// Why a net was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Why {
-    /// It is there and will not open: no leave to read it, or a folder.
+    /// It is there and will not open: no leave to read it.
     WillNotOpen,
     /// It is a link, which is not followed.
     IsALink,
+    /// It is a folder, which this code did not make and does not move.
+    IsAFolder,
     /// It opens, and its outline, or at Recover the whole of it, does not
     /// read.
     WillNotRead,
 }
 
+impl Why {
+    /// What is said of a net refused for this.
+    pub(super) fn words(self) -> String {
+        format!(
+            "an autosave from a previous session {}",
+            match self {
+                Self::WillNotOpen => "could not be opened",
+                Self::WillNotRead => "could not be read",
+                Self::IsALink => "is a link",
+                Self::IsAFolder => "is a folder",
+            }
+        )
+    }
+}
+
 /// Look at the net at `path`: nothing there, one whose outline reads, or
 /// one refused. Only a file not found is nothing; a file that is there and
 /// will not open is refused, not taken for absent, and so is a link, which
-/// is not followed.
+/// is not followed, and a folder.
 ///
 /// The outline is a header and a node table, a few hundred bytes of a file
 /// that may be a gigabyte. What it does not reach is refused by Recover's
@@ -114,6 +280,7 @@ pub(super) fn look(path: &Path) -> Found {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Found::Nothing,
         Ok(data) if data.is_symlink() => return Found::Refused(Why::IsALink),
+        Ok(data) if data.is_dir() => return Found::Refused(Why::IsAFolder),
         _ => {}
     }
     match std::fs::File::open(path) {
@@ -133,12 +300,12 @@ enum Became {
     /// A copy kept here; its old name could not be taken away, and holds it
     /// still.
     Linked(PathBuf),
-    /// Left at its name: every name taken, or the folder took neither a
-    /// link nor a rename. Which of the two does not say whether the
-    /// autosave can be written beside it: a folder that cannot be written
-    /// answers that a name is taken before it answers that it cannot be
-    /// written, and a file marked not to be moved refuses a rename in a
-    /// folder that takes a new file. So the folder is asked
+    /// Left at its name: a folder, every name taken, or a folder that took
+    /// neither a link nor a rename. Which of these does not say whether
+    /// the autosave can be written beside it: a folder that cannot be
+    /// written answers that a name is taken before it answers that it
+    /// cannot be written, and a file marked not to be moved refuses a
+    /// rename in a folder that takes a new file. So the folder is asked
     /// ([`crate::files::takes_a_part`]).
     Left,
 }
@@ -146,6 +313,8 @@ enum Became {
 #[derive(Debug)]
 struct Refusal {
     at: PathBuf,
+    /// The number of the net name it is at.
+    number: u32,
     why: Why,
     became: Became,
 }
@@ -159,53 +328,70 @@ enum Place {
     Held,
 }
 
-/// The net settled: where the autosave now writes, what was refused and
-/// where it went, and whether what Recover reads is a net that reads.
+/// The nets settled: where the autosave now writes, what was refused and
+/// where it went, and what stands.
 #[derive(Debug)]
 pub(super) struct Settled {
     pub(super) net: Net,
     refusals: Vec<Refusal>,
-    offered: bool,
 }
 
-/// Settle the net whose own name is in `folder`: look at both names with
+/// Settle the nets whose names are in `folder`: look at every name with
 /// `found`, set aside what is refused with `set_aside`, and say where the
-/// autosave writes. The application passes [`look`] and
-/// [`crate::files::set_aside`]; Recover passes a `found` that knows the net
-/// it read was refused.
+/// autosave writes and what stands. `writing` is where this session's
+/// autosave writes already, if it does: its net is its own and not offered,
+/// and it is written there still while the name is not held. The
+/// application passes [`look`] and [`crate::files::set_aside`]; Recover and
+/// Discard pass a `found` that knows the net they were given was refused.
 pub(super) fn settle(
     folder: &Path,
+    writing: Option<&Path>,
     found: impl Fn(&Path) -> Found,
     set_aside: impl Fn(&Path, &Path) -> std::io::Result<SetAside>,
 ) -> Settled {
-    let own = folder.join(NET);
-    let beside = folder.join(BESIDE);
     let mut refusals = Vec::new();
-    let at_own = place(&own, found(&own), &set_aside, &mut refusals);
-    let at_beside = place(&beside, found(&beside), &set_aside, &mut refusals);
+    let names: Vec<(PathBuf, Place)> = (1..=NET_NAMES)
+        .map(|number| {
+            let path = folder.join(net_name(number));
+            let place = place(number, &path, found(&path), &set_aside, &mut refusals);
+            (path, place)
+        })
+        .collect();
     // A folder that takes no part is written nowhere, whatever the names
     // hold; a net there that reads is still offered. Asked only where a net
     // was left: where none was, nothing has said the folder refuses, and
     // nothing is said of the autosave.
     let folder_refused = refusals.iter().any(|refusal| refusal.became == Became::Left)
         && !crate::files::takes_a_part(folder);
-    let (net, offered) = match (at_own, at_beside) {
-        (Place::Reads, _) if folder_refused => (Net::ReadOnly(own), true),
-        (_, Place::Reads) if folder_refused => (Net::ReadOnly(beside), true),
-        _ if folder_refused => (Net::Off, false),
-        (Place::Reads, _) => (Net::At(own), true),
-        (Place::Free, Place::Reads) => (Net::At(beside), true),
-        (Place::Free, Place::Free | Place::Held) => (Net::At(own), false),
-        (Place::Held, Place::Reads) => (Net::Beside(beside), true),
-        (Place::Held, Place::Free) => (Net::Beside(beside), false),
-        (Place::Held, Place::Held) => (Net::Off, false),
+    let own = |path: &PathBuf| writing == Some(path.as_path());
+    let writes = if folder_refused {
+        None
+    } else {
+        names
+            .iter()
+            .find(|(path, place)| own(path) && *place != Place::Held)
+            .or_else(|| names.iter().find(|(_, place)| *place == Place::Free))
+            .map(|(path, _)| path.clone())
     };
-    Settled { net, refusals, offered }
+    let mut standing: Vec<PathBuf> = names
+        .into_iter()
+        .filter(|(path, place)| *place == Place::Reads && !own(path))
+        .map(|(path, _)| path)
+        .collect();
+    // The newest first, and between two written at one time the sooner
+    // name. A net whose time cannot be read goes last.
+    standing.sort_by_cached_key(|path| {
+        let written = std::fs::metadata(path).and_then(|data| data.modified()).ok();
+        (std::cmp::Reverse(written), number_of(path))
+    });
+    Settled { net: Net { writes, standing }, refusals }
 }
 
-/// What `path` holds once what `found` there has been dealt with: a refused
-/// net is set aside, and the refusal noted.
+/// What `path`, the net name numbered `number`, holds once what `found`
+/// there has been dealt with: a refused net is set aside, or left, and the
+/// refusal noted.
 fn place(
+    number: u32,
     path: &Path,
     found: Found,
     set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAside>,
@@ -216,12 +402,17 @@ fn place(
         Found::Reads => return Place::Reads,
         Found::Refused(why) => why,
     };
-    let became = kept(path, set_aside);
+    let became = if why == Why::IsAFolder {
+        log::warn!("left the folder at {} where it is", path.display());
+        Became::Left
+    } else {
+        kept(path, set_aside)
+    };
     let place = match became {
         Became::Moved(_) => Place::Free,
         Became::Linked(_) | Became::Left => Place::Held,
     };
-    refusals.push(Refusal { at: path.to_path_buf(), why, became });
+    refusals.push(Refusal { at: path.to_path_buf(), number, why, became });
     place
 }
 
@@ -229,10 +420,19 @@ fn place(
 /// `autosave-unreadable-N.hani` beside it. Named by number rather than by
 /// time, so that a test can say the name it lands on. A name that already
 /// holds this very file (a copy kept by an earlier settle whose old name
-/// could not be taken away) is that copy, and no other is made.
+/// could not be taken away) is that copy, and no other is made: every name
+/// is looked at for it first, so that a copy at a later name is found
+/// though a sooner one is free.
 fn kept(path: &Path, set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAside>) -> Became {
+    let aside = |number: u32| path.with_file_name(format!("autosave-unreadable-{number}.hani"));
+    if let Some(copy) =
+        (1..=ASIDE_NAMES).map(aside).find(|copy| crate::files::same_file(path, copy))
+    {
+        log::warn!("a refused autosave is kept already as {}", copy.display());
+        return Became::Linked(copy);
+    }
     for number in 1..=ASIDE_NAMES {
-        let aside = path.with_file_name(format!("autosave-unreadable-{number}.hani"));
+        let aside = aside(number);
         match set_aside(path, &aside) {
             Ok(SetAside::Moved) => {
                 log::warn!("kept a refused autosave as {}", aside.display());
@@ -246,12 +446,7 @@ fn kept(path: &Path, set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAsi
                 );
                 return Became::Linked(aside);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if crate::files::same_file(path, &aside) {
-                    log::warn!("a refused autosave is kept already as {}", aside.display());
-                    return Became::Linked(aside);
-                }
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => {
                 log::error!("could not set {} aside: {error}", path.display());
                 return Became::Left;
@@ -266,28 +461,21 @@ fn kept(path: &Path, set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAsi
 }
 
 impl Settled {
-    /// What the start says of the net, if anything: each refusal and where
-    /// it went, where the autosave writes if not at its own name, and that
-    /// a net is offered.
+    /// What the start says of the nets, if anything: each refusal and where
+    /// it went, where the autosave writes if a refused net holds a name
+    /// before it, that it is off, and that a net is offered.
     pub(super) fn said_at_start(&self) -> Option<String> {
         let mut said = Vec::new();
         for refusal in &self.refusals {
-            said.push(format!(
-                "an autosave from a previous session {}",
-                match refusal.why {
-                    Why::WillNotOpen => "could not be opened",
-                    Why::WillNotRead => "could not be read",
-                    Why::IsALink => "is a link",
-                }
-            ));
+            said.push(refusal.why.words());
             said.push(refusal.became.words(&refusal.at));
         }
         said.extend(self.after_refusals());
         (!said.is_empty()).then(|| said.join("; "))
     }
 
-    /// What follows Recover's refusal, which has said what was refused:
-    /// where it went, and where the autosave writes.
+    /// What follows Recover's or Discard's refusal, which has said what was
+    /// refused: where it went, and where the autosave writes.
     pub(super) fn said_after_refusal(&self) -> String {
         let mut said: Vec<String> =
             self.refusals.iter().map(|refusal| refusal.became.words(&refusal.at)).collect();
@@ -297,18 +485,25 @@ impl Settled {
 
     fn after_refusals(&self) -> Vec<String> {
         let mut said = Vec::new();
-        match &self.net {
-            Net::At(_) => {}
-            Net::Beside(path) => {
-                said.push(format!("autosaving to {}", crate::files::shown_path(path)));
+        match self.net.written() {
+            None => said.push("autosave is off".to_string()),
+            Some(path) => {
+                let at = number_of(path);
+                if self.refusals.iter().any(|refusal| {
+                    !matches!(refusal.became, Became::Moved(_)) && Some(refusal.number) < at
+                }) {
+                    said.push(format!("autosaving to {}", crate::files::shown_path(path)));
+                }
             }
-            Net::Off | Net::ReadOnly(_) => said.push("autosave is off".to_string()),
         }
-        if self.offered {
-            said.push("an autosave from a previous session is in File > Recover".to_string());
-        }
+        said.extend(offered(&self.net));
         said
     }
+}
+
+/// What is said of the nets that stand: that one is offered, if one is.
+pub(super) fn offered(net: &Net) -> Option<String> {
+    net.read().map(|_| OFFERED.to_string())
 }
 
 impl Became {
