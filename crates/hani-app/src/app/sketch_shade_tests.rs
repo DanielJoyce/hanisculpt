@@ -252,15 +252,32 @@ fn what_a_closed_shading_costs() {
 
 #[test]
 fn zz_probe_399() {
-    use super::sketch_cut_tests::{inside_the_ball, judged_for_a_closed_loop, shaded_and_cut_of};
-    let path = the_review_s_u();
-    for how in Drawn::every() {
-        let app = super::sketch_cut_tests::closed_cut_armed(how);
-        let points = inside_the_ball(&app);
-        let (_, deep, _) = shaded_and_cut_of(app, &path, &points);
-        let app = super::sketch_cut_tests::closed_cut_armed(how);
-        let points = judged_for_a_closed_loop(&app, how);
-        let (_, seen, _) = shaded_and_cut_of(app, &path, &points);
-        println!("PROBE {how:?} inside the ball {deep:?} seen {seen:?}");
+    use super::sketch_cut_tests::{distance_to_edges, under_the_surface_seen};
+    for (case, path) in the_ticket_s_loops() {
+        for how in Drawn::in_perspective() {
+            let mut app = super::sketch_cut_tests::closed_cut_armed(how);
+            let points = under_the_surface_seen(&app);
+            press(&mut app, path[0]);
+            for at in &path[1..] {
+                app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+            }
+            let shown = app.sketch_drawing().expect("nothing drawn");
+            release(&mut app);
+            let volume = app.doc.active_volume();
+            let (mut wrong, mut farthest, mut shaded) = (0, 0.0_f32, 0);
+            for (at, pixel) in &points {
+                let gone = volume.sample_world(*at) > 0.0;
+                let says = shown.shades(*pixel);
+                shaded += usize::from(says);
+                if gone != says {
+                    wrong += 1;
+                    farthest = farthest.max(distance_to_edges(&shown.region, *pixel));
+                }
+            }
+            println!(
+                "PROBE {case} {how:?}: {wrong} of {} wrong, {shaded} shaded, farthest {farthest:.1} px",
+                points.len()
+            );
+        }
     }
 }

@@ -215,8 +215,8 @@ fn trace(seen: &Seen, taken: &[bool], sweep: &Sweep) -> Vec<Vec<Vec2>> {
             // Begin at a way in, so the crossings run in, out, in, out.
             let first_in = crossings.iter().position(|(_, into)| *into).unwrap_or(0);
             crossings.rotate_left(first_in);
-            for pair in crossings.chunks_exact(2) {
-                let (into, out) = (place(pair[0].0), place(pair[1].0));
+            for [(into, _), (out, _)] in crossings.as_chunks::<2>().0 {
+                let (into, out) = (place(*into), place(*out));
                 chords.push((out, into));
             }
         }
