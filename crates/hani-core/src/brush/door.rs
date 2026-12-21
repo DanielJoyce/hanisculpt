@@ -40,8 +40,9 @@ use crate::volume::Volume;
 /// a weight past 1 is past what a stamp may do (the head of `brush.rs`).
 #[inline]
 pub(crate) fn gain(strength: f32, pressure: f32) -> f32 {
-    // `max` before `min`: a NaN comes out as nothing, where `clamp` keeps it.
-    (strength * pressure).max(0.0).min(1.0)
+    let gain = strength * pressure;
+    // `clamp` keeps a NaN: one comes out as nothing here.
+    if gain.is_nan() { 0.0 } else { gain.clamp(0.0, 1.0) }
 }
 
 /// The field of a body with no stamp of Smooth held over it: what Move and
