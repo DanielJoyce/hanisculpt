@@ -138,7 +138,7 @@ pub(super) fn shaded_and_cut_of(
         // A point is judged only clear of every edge of the region: the
         // surface between what goes and what stays runs along the edges,
         // and a sliver narrower than the margin is not judged at all.
-        if distance_to_edges(&shown.region, *pixel) <= JUDGE_MARGIN_PX {
+        if !judged(&shown, *pixel) {
             continue;
         }
         let gone = volume.sample_world(*at) > 0.0;
@@ -162,6 +162,18 @@ pub(super) const JUDGE_MARGIN_PX: f32 = 8.0;
 /// sphere, so an image is not exactly on the cutter; a pixel is about a
 /// quarter of a millimetre on the ball here (arithmetic from the view).
 const TWIN_OFF_CUTTER_PX: f32 = 1.0;
+
+/// Whether `pixel` is clear enough of the edge of what `shown` shades to be
+/// judged: further than [`JUDGE_MARGIN_PX`] from every edge of the region
+/// and, for a closed line, from the line itself. A closed region is traced
+/// on a grid ([`super::sketch_shade::STEP_PX`]) and its edge is within a
+/// step of the cut's: a sliver narrower than a step may be traced as
+/// nothing, and then has no edge of its own to be kept clear of. Where the
+/// cut's edge meets the surface it was anchored on, it is the line.
+pub(super) fn judged(shown: &SketchDrawing, pixel: Vec2) -> bool {
+    distance_to_edges(&shown.region, pixel) > JUDGE_MARGIN_PX
+        && (!shown.closed || distance_to_edges(std::slice::from_ref(&shown.line), pixel) > JUDGE_MARGIN_PX)
+}
 
 /// How far `pixel` is from the nearest edge of any of `outlines`, each
 /// closed.

@@ -20,7 +20,7 @@
 
 use super::sketch_cut_tests::{
     Drawn, JUDGE_MARGIN_PX, any_closed_loop, any_open_line, any_way_of_drawing, c_drawn, dense,
-    distance_to_edges, down_the_ball_at, facing_point_at, on_the_cube, pixels,
+    distance_to_edges, down_the_ball_at, facing_point_at, judged, on_the_cube, pixels,
     under_the_surface_seen, v,
 };
 use super::test_support::*;
@@ -146,7 +146,7 @@ fn shaded_and_masked_of(
     release(&mut app);
     let mut agreement = Agreement::default();
     for (at, pixel) in points {
-        if distance_to_edges(&shown.region, *pixel) <= JUDGE_MARGIN_PX {
+        if !judged(&shown, *pixel) {
             continue;
         }
         let masked = protection(&app, *at);
@@ -876,5 +876,50 @@ fn what_a_sketched_mask_costs() {
             status = app.status.clone();
         }
         eprintln!("{name}: {best:.1} ms ({status})");
+    }
+}
+
+#[test]
+fn zz_probe_stray() {
+    let half_off = super::sketch_shade_tests::the_ticket_s_loops().remove(2).1;
+    let cases = [
+        (
+            "U orth",
+            super::sketch_cut_tests::the_review_s_u(),
+            Drawn { flip: false, through: false, orthographic: true },
+        ),
+        ("half off flip", half_off, Drawn { flip: true, through: false, orthographic: false }),
+    ];
+    for (name, path, how) in cases {
+        let mut app = freehand_mask_armed(how);
+        let points = under_the_surface_seen(&app);
+        drawn(&mut app, &path);
+        let shown = app.sketch_drawing().unwrap();
+        release(&mut app);
+        let eye = app.camera.eye();
+        let line = pixels(&path);
+        for (at, pixel) in &points {
+            let d = distance_to_edges(&shown.region, *pixel);
+            if d <= JUDGE_MARGIN_PX || shown.shades(*pixel) {
+                continue;
+            }
+            let masked = protection(&app, *at);
+            if masked > 0 {
+                let to_line = line
+                    .windows(2)
+                    .map(|w| {
+                        let (a, b) = (w[0], w[1]);
+                        let t = ((*pixel - a).dot(b - a) / (b - a).length_squared().max(1e-6))
+                            .clamp(0.0, 1.0);
+                        (a + (b - a) * t).distance(*pixel)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                println!(
+                    "PROBE {name}: pixel {pixel} at {at} masked {masked} edge {d:.1} px line {to_line:.1} px eye {:.1} voxel {}",
+                    at.distance(eye),
+                    app.doc.voxel_size()
+                );
+            }
+        }
     }
 }
