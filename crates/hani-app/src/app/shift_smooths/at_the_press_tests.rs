@@ -118,8 +118,9 @@ fn laid_throughout(with: With, by: By, held: bool) -> Left {
 /// The stroke laid with `by` changed half way, from `pressed` at the press
 /// to its opposite: equal to the bit to the stroke laid with it at
 /// `pressed` throughout, and one undo entry as that is. Mid-stroke, the
-/// ring's brush, the bar and the mask's operation are the stroke's.
-fn changed_half_way(with: With, by: By, pressed: bool) {
+/// ring's brush, the bar and the mask's operation are the stroke's. What
+/// differs, said; nothing if nothing does.
+fn changed_half_way(with: With, by: By, pressed: bool) -> Vec<String> {
     let throughout = laid_throughout(with, by, pressed);
     let mut app = holding(with);
     if pressed {
@@ -139,33 +140,41 @@ fn changed_half_way(with: With, by: By, pressed: bool) {
         hold(&mut app, by, false);
     }
     let what = format!("{with:?}, {by:?}, pressed {pressed}");
-    assert_eq!(left(&mut app), throughout, "{what}: the stroke changed half way");
-    assert_eq!(mid_stroke, at_the_press, "{what}: what is shown left the stroke");
-    if !matches!(with, With::Brush(BrushKind::Smooth)) {
-        assert_ne!(after, at_the_press, "{what}: after the release, not the key's");
+    let mut wrong = Vec::new();
+    if left(&mut app) != throughout {
+        wrong.push(format!("{what}: the stroke changed half way"));
     }
+    if mid_stroke != at_the_press {
+        wrong.push(format!("{what}: what is shown left the stroke"));
+    }
+    if !matches!(with, With::Brush(BrushKind::Smooth)) && after == at_the_press {
+        wrong.push(format!("{what}: after the release, not the key's"));
+    }
+    wrong
+}
+
+/// Every kind of stroke, changed half way by `by` from each of `pressed`.
+fn every_stroke_changed_half_way(by: By, pressed: &[bool]) {
+    let wrong: Vec<String> = EVERY
+        .into_iter()
+        .flat_map(|with| pressed.iter().flat_map(move |&at| changed_half_way(with, by, at)))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
 fn shift_pressed_half_way_through_a_stroke_changes_nothing() {
-    for with in EVERY {
-        changed_half_way(with, By::Shift, false);
-    }
+    every_stroke_changed_half_way(By::Shift, &[false]);
 }
 
 #[test]
 fn shift_let_go_half_way_through_a_stroke_changes_nothing() {
-    for with in EVERY {
-        changed_half_way(with, By::Shift, true);
-    }
+    every_stroke_changed_half_way(By::Shift, &[true]);
 }
 
 #[test]
 fn the_pens_smooth_button_half_way_through_a_stroke_changes_nothing() {
-    for with in EVERY {
-        changed_half_way(with, By::Pen, false);
-        changed_half_way(with, By::Pen, true);
-    }
+    every_stroke_changed_half_way(By::Pen, &[false, true]);
 }
 
 /// A stroke begun under Shift and taken by a second button leaves no
