@@ -212,7 +212,7 @@ fn stamp_along_as_it_was(
             let studio = &mut app.studio;
             studio.gesture.begin();
             let pressed = studio.gesture.apply(
-                app.doc.active_volume_mut(),
+                app.brush_scratch.settle(app.doc.active_volume_mut()),
                 &studio.alpha,
                 &placement,
                 symmetry,

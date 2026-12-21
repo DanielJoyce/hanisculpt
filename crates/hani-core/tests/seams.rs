@@ -160,8 +160,14 @@ fn sculpting_keeps_the_surface_closed() {
             // of its own, pressed here and dragged a millimetre along y.
             if kind == BrushKind::Move {
                 let mut drag = MoveStroke::new();
-                drag.begin(&volume, &brush, centre, Symmetry::OFF, Vec3::ZERO);
-                drag.drag_to(&mut volume, centre + Vec3::Y, 1.0);
+                drag.begin(
+                    BrushScratch::new().settle(&mut volume),
+                    &brush,
+                    centre,
+                    Symmetry::OFF,
+                    Vec3::ZERO,
+                );
+                drag.drag_to(BrushScratch::new().settle(&mut volume), centre + Vec3::Y, 1.0);
                 drag.end();
                 continue;
             }

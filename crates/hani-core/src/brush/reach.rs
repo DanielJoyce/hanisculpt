@@ -1495,6 +1495,9 @@ fn blur(
 mod frame_tests;
 
 #[cfg(test)]
+mod door_tests;
+
+#[cfg(test)]
 mod monotone_tests;
 
 #[cfg(test)]

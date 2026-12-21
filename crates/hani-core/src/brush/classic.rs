@@ -229,7 +229,7 @@ impl Brush {
 
         let voxel_size = volume.voxel_size();
         let inverse_radius = 1.0 / self.radius;
-        let gain = self.strength * stamp.pressure;
+        let gain = super::gain(self.strength, stamp.pressure);
         // Displacement at full weight, in voxels, capped so one stamp can never
         // saturate the narrow band. See MAX_STAMP_VOXELS.
         let displacement =
@@ -588,8 +588,9 @@ impl Brush {
             return;
         }
         let mut gesture = MoveStroke::new();
-        gesture.begin(volume, self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
-        gesture.drag_to_where(volume, stamp.centre + stamp.tangent, stamp.pressure, skipping);
+        gesture.begin(scratch.settle(volume), self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
+        let to = stamp.centre + stamp.tangent;
+        gesture.drag_to_where(scratch.settle(volume), to, stamp.pressure, skipping);
         gesture.end();
     }
 }

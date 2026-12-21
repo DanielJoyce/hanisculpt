@@ -11,7 +11,7 @@ use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp, Symmet
 
 /// A ball of `radius` round a point off the lattice, with a bump `across`
 /// voxels wide on its top, if any.
-fn ball(radius: f32, across: Option<f32>) -> (Volume, Vec3) {
+pub(super) fn ball(radius: f32, across: Option<f32>) -> (Volume, Vec3) {
     let mut volume = Volume::new(1.0);
     let centre = Vec3::new(64.37, 64.21, 64.43);
     volume.seed_sphere(centre, radius);
@@ -27,7 +27,7 @@ fn ball(radius: f32, across: Option<f32>) -> (Volume, Vec3) {
 }
 
 /// How far out from `centre` the surface is, `towards`.
-fn out_along(volume: &Volume, centre: Vec3, towards: Vec3) -> f32 {
+pub(super) fn out_along(volume: &Volume, centre: Vec3, towards: Vec3) -> f32 {
     let at = |t: f32| volume.sample_world(centre + towards * t);
     let mut outer = 1.0;
     while at(outer) <= 0.0 || (0..8).any(|k| at(outer + k as f32) <= 0.0) {
@@ -50,11 +50,11 @@ fn out_along(volume: &Volume, centre: Vec3, towards: Vec3) -> f32 {
     0.5 * (lo + hi)
 }
 
-fn smooth(radius: f32, strength: f32) -> Brush {
+pub(super) fn smooth(radius: f32, strength: f32) -> Brush {
     Brush { kind: BrushKind::Smooth, radius, strength, ..Brush::default() }
 }
 
-fn draw() -> Brush {
+pub(super) fn draw() -> Brush {
     Brush { kind: BrushKind::Draw, radius: 8.0, strength: 1.0, ..Brush::default() }
 }
 
@@ -102,7 +102,7 @@ fn health(volume: &Volume, lo: IVec3, hi: IVec3) -> (usize, usize, usize, usize,
 }
 
 /// How many voxels of a box differ to the bit, and by how much at most.
-fn differ(a: &Volume, b: &Volume, lo: IVec3, hi: IVec3) -> (usize, f32) {
+pub(super) fn differ(a: &Volume, b: &Volume, lo: IVec3, hi: IVec3) -> (usize, f32) {
     let (mut count, mut most) = (0, 0.0_f32);
     for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
@@ -160,7 +160,7 @@ fn stroke(
 }
 
 /// The box round the ball's top that a test compares.
-fn round_top(centre: Vec3, reach: f32) -> (IVec3, IVec3) {
+pub(super) fn round_top(centre: Vec3, reach: f32) -> (IVec3, IVec3) {
     let top = (centre + Vec3::Y * 60.0).as_ivec3();
     (top - IVec3::splat(reach as i32), top + IVec3::splat(reach as i32))
 }

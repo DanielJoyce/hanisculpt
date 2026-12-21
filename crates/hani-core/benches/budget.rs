@@ -310,8 +310,18 @@ fn stamp_once(
         paint.begin();
         paint.stamp(volume, brush, stamp, &lay);
     } else if brush.kind == BrushKind::Move {
-        drag.begin(volume, brush, stamp.centre, Symmetry::OFF, Vec3::ZERO);
-        drag.drag_to(volume, stamp.centre + stamp.tangent, stamp.pressure);
+        drag.begin(
+            BrushScratch::new().settle(volume),
+            brush,
+            stamp.centre,
+            Symmetry::OFF,
+            Vec3::ZERO,
+        );
+        drag.drag_to(
+            BrushScratch::new().settle(volume),
+            stamp.centre + stamp.tangent,
+            stamp.pressure,
+        );
         drag.end();
     } else {
         brush.apply(volume, stamp, scratch);

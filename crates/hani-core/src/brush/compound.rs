@@ -229,6 +229,16 @@ impl Actions {
         Alone { inside: unlevelled && inflating >= 0.0, outside: unlevelled && inflating <= 0.0 }
     }
 
+    /// Whether these amounts do nothing but smooth, if that: what lets a
+    /// stamp's copy of the field serve the next (`brush/reach.rs`).
+    pub(super) fn only_smooths(self) -> bool {
+        self.push == 0.0
+            && self.inflate == 0.0
+            && self.pinch == 0.0
+            && self.gather == 0.0
+            && self.level == 0.0
+    }
+
     /// Whether these amounts do nothing but blend toward the plane, if
     /// that: what lets a brick wholly beyond the plane be left out
     /// (`brush/skip.rs`).
@@ -579,7 +589,7 @@ impl Compound {
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
         let inverse_radius = 1.0 / radius;
-        let gain = self.strength * stamp.pressure;
+        let gain = super::gain(self.strength, stamp.pressure);
         let displacement = (radius / voxel_size * STAMP_FRACTION_OF_RADIUS).min(MAX_STAMP_VOXELS);
         let direction = stamp.direction;
         let normal = stamp.normal;
@@ -849,7 +859,15 @@ impl Compound {
                 },
             },
         );
-        // The kept copy may serve the next stamp. See `brush/reach.rs`.
+        // The kept copy may serve the next stamp, if the stamp did nothing
+        // but smooth toward it. See `brush/reach.rs`. A stamp that also
+        // moved the field another way left it behind the field: a brush that
+        // smoothed and inflated, served its copy, smoothed toward the form
+        // before the inflate, by up to 0.66 voxels against a fresh scratch's
+        // (issue 272, `reach/door_tests.rs`).
+        if !actions.only_smooths() {
+            scratch.reach.smoothing = false;
+        }
         scratch.reach.stamped(volume);
     }
 }
