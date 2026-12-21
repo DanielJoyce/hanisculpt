@@ -125,6 +125,10 @@ pub const PART_LINE: Offer = Offer { shapes: &[Shape::Line], closed: false };
 pub const STROKE: Offer =
     Offer { shapes: &[Shape::Line, Shape::Polyline, Shape::Curve], closed: true };
 
+/// A cable's: every shape, open or closed. A closed one is a loop with no
+/// ends (issue 571).
+pub const CABLE: Offer = Offer { shapes: &Shape::ALL, closed: true };
+
 /// A finished sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sketch {

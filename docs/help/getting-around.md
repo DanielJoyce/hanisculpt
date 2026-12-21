@@ -268,6 +268,26 @@ Rest the pointer on a button to see what it does.
   - Each use is one step to undo. Choosing Drawn, a brush the strip is
     greyed for, another tool or another workspace puts a line that is up
     away. Stroke is Drawn each time the application starts.
+- **A cable along a line.** With a cable in hand (*Cable* or *Hung
+  cable*, in Sculpt), Stroke offers **Freehand** as well, and
+  with a shape chosen the line is the cable's path. While the line is
+  up the cable is drawn along it, at the cable's own thickness, with its
+  ends, and it follows a knot as you drag it and the view as you turn it.
+  **Apply** (or **Enter**) adds it: one step to undo, mirrored as the
+  symmetry says. **Drop** (or **Escape**) adds nothing. With **Shift**
+  held (or a pen's button set to smooth) no cable is drawn, and Apply
+  smooths along the line at the cable's thickness instead, adding
+  nothing.
+  - *Cable* lies on the model under the line, held off it by *Held
+    off*; where the line leaves the model the cable goes straight
+    across to where it comes back.
+  - *Hung cable*, with a Line or a Polyline, hangs from knot to knot
+    with its *Sag*, and every knot must be on the model. With a Curve
+    or Freehand it goes through the air along the line, at the depth of
+    the model under it, without sag.
+  - A closed line makes a loop, with no ends.
+  - What is drawn is the cable's centre and radius; the *Soft join*
+    where it meets the model is not drawn.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,

@@ -30,9 +30,13 @@
 //! inverts. So Shift does not hold a Line to steps of 15 degrees here, as
 //! it does with the cut: the brush's meaning wins, as the mask's does.
 //!
+//! With a cable in hand, laid or hung, the strip is live and offers
+//! Freehand besides (`sketch::CABLE`), and Apply lays the cable along the
+//! line instead (`app/sketch_tube.rs`, issue 571).
+//!
 //! The strip is greyed for a brush that drags one press, for which a line
 //! means nothing: Move, a picture stamped once, a part or a shape being
-//! added; and for the paint brush's Fill, which pours at a press, its
+//! added that is not a cable; and for the paint brush's Fill, which pours at a press, its
 //! Decal, which dabs, its Airbrush, which sprays by the clock, and while
 //! the eyedropper waits for its press. Each can be live again with another
 //! brush, so the strip is greyed and not hidden (issue 333). A picture
@@ -101,7 +105,9 @@ impl Hani {
     /// does not flicker with Shift.
     pub(super) fn stroke_live(&self) -> bool {
         if self.inserting() {
-            return false;
+            // A cable is a tube along a path, and a sketch is a path; a
+            // shape, a body or a model is one press dragged (issue 571).
+            return self.cable_in_hand();
         }
         if self.stamping() {
             // A picture pressed once is one press dragged; a row of them is
@@ -129,6 +135,13 @@ impl Hani {
             && matches!(self.desk.now, Workspace::Sculpt | Workspace::Paint)
             && !self.measure.armed
             && !self.revolve.armed
+    }
+
+    /// The shapes the Stroke strip offers: the three lines for a brush,
+    /// and with a cable in hand every shape, Freehand too, open or closed
+    /// (`app/sketch_tube.rs`).
+    pub(super) fn stroke_offer(&self) -> sketch::Offer {
+        if self.cable_in_hand() { sketch::CABLE } else { sketch::STROKE }
     }
 
     /// Whether a press of the brush draws a sketch to stroke along rather
@@ -198,8 +211,10 @@ impl Hani {
     pub(super) fn stroke_sketch_bar(&self) -> Vec<Element<'_, Message>> {
         let live = self.stroke_live();
         let shape = self.sketch.stroke_shape;
+        let cable = self.cable_in_hand();
+        let offered = self.stroke_offer().shapes;
         let choices = std::iter::once((None, "Drawn", "The brush as the pointer draws it")).chain(
-            sketch::STROKE.shapes.iter().map(|&each| (Some(each), each.name(), stroke_tip(each))),
+            offered.iter().map(move |&each| (Some(each), each.name(), stroke_tip(each, cable))),
         );
         let strip = if live {
             crate::ui::segmented_tips(choices, shape, |shape| {
@@ -208,8 +223,10 @@ impl Hani {
         } else {
             crate::ui::segmented_greyed(choices, shape, self.why_greyed(Greyable::StrokeShape))
         };
+        // The cut's strip is four wide; this one is Drawn and the shapes.
+        let wide = STRIP_WIDTH * (offered.len() + 1) as f32 / 4.0;
         let mut controls: Vec<Element<'_, Message>> =
-            vec![container(strip).width(Length::Fixed(STRIP_WIDTH)).into()];
+            vec![container(strip).width(Length::Fixed(wide)).into()];
         if shape.is_none() {
             return controls;
         }
@@ -228,8 +245,11 @@ impl Hani {
 
 /// What a shape on the Stroke strip is, for its tip: the cut's, but for
 /// the Line, whose tip says what is laid.
-fn stroke_tip(shape: crate::sketch::Shape) -> &'static str {
+fn stroke_tip(shape: crate::sketch::Shape, cable: bool) -> &'static str {
     match shape {
+        crate::sketch::Shape::Line if cable => {
+            "A straight line from the press to the release; the cable is laid along it"
+        }
         crate::sketch::Shape::Line => {
             "A straight line from the press to the release; the brush is laid along it"
         }
