@@ -231,6 +231,7 @@ walk! {
     Message::OpenRecent(_) => Message::OpenRecent(std::path::PathBuf::new()),
     Message::RecentCleared => Message::RecentCleared,
     Message::RecoverAutosave => Message::RecoverAutosave,
+    Message::DiscardAutosave => Message::DiscardAutosave,
     Message::WelcomeOpened => Message::WelcomeOpened,
     Message::WelcomeClosed => Message::WelcomeClosed,
     Message::UpdateChecked(_) => Message::UpdateChecked(None),
@@ -440,6 +441,7 @@ fn what_closes_the_file_menu() {
                 | Message::ImportRequested
                 | Message::OpenRecent(_)
                 | Message::RecoverAutosave
+                | Message::DiscardAutosave
                 | Message::SaveRequested
                 | Message::SaveAsRequested
                 | Message::ExportRequested(_)
@@ -485,7 +487,6 @@ fn by_itself(message: &Message) -> bool {
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
             | Message::KeyPressed {
