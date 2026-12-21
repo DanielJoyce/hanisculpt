@@ -10,7 +10,6 @@ use super::test_support::*;
 use super::*;
 use crate::message::{LayersMessage, PaintingMessage};
 use hani_core::BrushKind;
-use std::time::Duration;
 
 /// The end of every refusal for paint layers: what a person can do.
 const WHAT_TO_DO: &str = "; remove or merge paint layers";
@@ -37,18 +36,6 @@ fn add_a_coated_layer(app: &mut Hani) {
 
 fn layer_count(app: &Hani) -> usize {
     app.doc.active_volume().layers().metas().len()
-}
-
-/// Let the autosave's interval and the pause after the last action go by,
-/// and send the frames a write takes, as a window idle that long would.
-fn wait_out_the_interval(app: &mut Hani) {
-    app.last_autosave = Instant::now() - Duration::from_secs(600);
-    app.last_activity = Instant::now() - Duration::from_secs(60);
-    update(app, Message::Wake);
-    while app.autosave.in_flight() {
-        update(app, Message::Wake);
-    }
-    app.autosave.settle();
 }
 
 /// The reviewer's hold on pull request 555: an autosave the ceiling refuses

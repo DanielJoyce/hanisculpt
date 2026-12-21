@@ -105,16 +105,18 @@ impl Hani {
         }
     }
 
-    /// Close the window, which ends the application: a quit, or a restart
-    /// for an update once it is installed. Both come by
-    /// [`Hani::run_pending`], so with nothing unsaved, after a save, which
-    /// took the net away already, or on the person's answer to let the work
-    /// go. This session's own crash net goes with it (issue 558): left, it
-    /// would stand and be offered at the next start, and nine such quits
-    /// would turn the autosave off. A crash or a kill does not come here,
-    /// and leaves the net. The restart takes it away here and not when it
-    /// is asked for, since the work it let go is still unsaved while the
-    /// update installs, and the autosave would write it again.
+    /// Close the window, which ends the application, and take this
+    /// session's own crash net away (issue 558): left, it would stand and
+    /// be offered at the next start, and nine such closes would turn the
+    /// autosave off. Only where the person has answered for everything in
+    /// the document. A quit comes by [`Hani::run_pending`], in the same
+    /// call to `update` as the answer (nothing unsaved, a save, or Discard
+    /// in the prompt; a Save As writes and runs it in `SavedThenContinue`),
+    /// so nothing can change between. A restart for an update comes once
+    /// the install is done, and only when nothing changed while it ran
+    /// (`Message::UpdateInstalled`); otherwise the window closes and the
+    /// net is left. A crash or a kill does not come here, and leaves the
+    /// net.
     pub(super) fn close_for_good(&mut self, id: iced::window::Id) -> Task<Message> {
         self.clear_autosave();
         iced::window::close(id)
@@ -182,6 +184,12 @@ impl Hani {
             return Task::none();
         };
         self.installing_update = true;
+        // The person has answered for every change so far, in this same
+        // call to `update` (`run_pending`). From here `unsaved` says what
+        // changed since the answer, which decides whether the restart takes
+        // the crash net away (`Message::UpdateInstalled`). Set aside, the
+        // autosave does not write again what was let go.
+        self.let_go_for_the_install = std::mem::take(&mut self.unsaved);
         // Said before the work starts, because the work can take a minute and a
         // button that does nothing visible is indistinguishable from a broken
         // one -- which is how this was reported.

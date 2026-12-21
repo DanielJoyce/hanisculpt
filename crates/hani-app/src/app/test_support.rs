@@ -17,6 +17,18 @@ pub(super) fn update(app: &mut Hani, message: Message) {
     drop(task);
 }
 
+/// Let the autosave's interval and the pause after the last action go by,
+/// and send the frames a write takes, as a window idle that long would.
+pub(super) fn wait_out_the_interval(app: &mut Hani) {
+    app.last_autosave = std::time::Instant::now() - std::time::Duration::from_secs(600);
+    app.last_activity = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    update(app, Message::Wake);
+    while app.autosave.in_flight() {
+        update(app, Message::Wake);
+    }
+    app.autosave.settle();
+}
+
 pub(super) const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
 
 pub(super) fn centre_of_viewport() -> Vector {

@@ -36,7 +36,9 @@ leaves it, so it is offered again at the next start. Several waiting are
 offered the newest first. With nine waiting nothing more is saved aside,
 and the status line says the autosave is off, until a Recover or a
 Discard frees a name. A quit on which you let the work go takes its
-autosave with it (issue 558).
+autosave with it, and so does a restart into an update, unless you work
+on while the update installs: that work is offered at the next start
+(issue 558).
 
 ### Fixed: a small project file could ask for far more memory than it held
 

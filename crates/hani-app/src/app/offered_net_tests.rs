@@ -421,17 +421,89 @@ fn nine_quits_that_let_the_work_go_leave_no_net() {
     assert_eq!(tenth.net.written(), places.state_file(NET).as_deref());
 }
 
-/// A restart for an update, once it is installed, closes the window as a
-/// quit does, and takes the session's own net with it.
+/// Ask for the restart into a downloaded update as the person does, and
+/// answer Discard to the prompt: the install begins, and its task, which
+/// would swap the binary, is dropped unrun. Returns the window's id, for
+/// the install's answer.
+fn restart_letting_the_work_go(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
+    let id = iced::window::Id::unique();
+    app.downloaded_update = Some(scratch.join("staged"));
+    app.offer = Some(crate::update::Offer {
+        build: 2,
+        running: 1,
+        known_bad: false,
+        requires_reinstall: false,
+        payload: None,
+        seq: 2,
+        key_epoch: 1,
+    });
+    app.exe = Some(crate::update::apply::Target {
+        path: scratch.join("hanisculpt"),
+        directory: scratch.join(""),
+    });
+    update(app, Message::UpdateInstallRequested(id));
+    assert!(app.confirm.is_some(), "the restart did not ask about the unsaved work");
+    update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    assert!(app.installing_update, "the install did not begin: {}", app.status);
+    id
+}
+
+/// A restart answered with Discard, and nothing done while the update
+/// installs, closes the window as a quit does, and takes the session's
+/// own net with it. The interval that passes in the install writes no
+/// net of the work let go.
 #[test]
-fn a_restart_once_installed_takes_the_sessions_net_away() {
+fn a_restart_answered_and_installed_with_nothing_done_since_takes_the_net_away() {
     let scratch = Scratch::new("offered-restart");
     let places = scratch.places();
     let mut app = app_over(places.clone());
     stroke_and_autosave(&mut app);
     assert!(wrote_a_net(&app), "the session wrote no net");
-    update(&mut app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)));
+    let id = restart_letting_the_work_go(&mut app, &scratch);
+    wait_out_the_interval(&mut app);
+    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
     assert_eq!(nets_on_disk(&places), Vec::<String>::new(), "the restart left the net");
+}
+
+/// A stroke laid while the update installs was never answered for: the
+/// interval writes it to the net, and the restart leaves the net, to be
+/// offered at the next start as after a crash.
+#[test]
+fn a_stroke_laid_while_the_update_installs_is_left_in_the_net() {
+    let scratch = Scratch::new("offered-restart-stroke");
+    let places = scratch.places();
+    let mut app = app_over(places.clone());
+    stroke_and_autosave(&mut app);
+    let net = app.net.written().expect("the session writes").to_path_buf();
+    let before = std::fs::read(&net).expect("the session wrote no net");
+    let id = restart_letting_the_work_go(&mut app, &scratch);
+
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    assert!(app.unsaved, "the stroke in the install made nothing to keep");
+    wait_out_the_interval(&mut app);
+    let written = std::fs::read(&net).expect("the net is gone before the install's end");
+    assert!(written != before, "the interval in the install did not write the stroke");
+    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+
+    assert_eq!(std::fs::read(&net).ok(), Some(written), "the restart took the stroke's net away");
+    drop(app);
+    let next = app_over(places);
+    assert_eq!(next.net.read(), Some(net.as_path()), "the next start does not offer it");
+}
+
+/// An install that refuses leaves the person where they were: the work
+/// they let go for the restart is unsaved again, so the next quit asks.
+#[test]
+fn an_install_that_refuses_gives_the_unsaved_work_back() {
+    let scratch = Scratch::new("offered-restart-refused");
+    let mut app = app_over(scratch.places());
+    stroke_and_autosave(&mut app);
+    let id = restart_letting_the_work_go(&mut app, &scratch);
+    update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
+    assert!(app.unsaved, "the work let go for the restart is marked saved");
+    update(&mut app, Message::CloseRequested(id));
+    assert!(app.confirm.is_some(), "a quit after the refusal did not ask");
 }
 
 /// Nine kills turn the autosave off at the tenth start, which says so. A
