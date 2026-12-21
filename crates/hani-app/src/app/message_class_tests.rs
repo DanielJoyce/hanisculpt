@@ -530,9 +530,7 @@ fn ends_a_job(message: &Message) -> bool {
 
 #[test]
 fn what_is_an_action() {
-    pin("is_an_action", said::is_an_action, |message| {
-        !by_itself(message) && !ends_a_job(message)
-    });
+    pin("is_an_action", said::is_an_action, |message| !by_itself(message) && !ends_a_job(message));
 }
 
 #[test]
