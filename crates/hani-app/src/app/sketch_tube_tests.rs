@@ -561,7 +561,8 @@ fn two_knots_a_pixel_apart() {
 /// in a new document seen straight on: a Curve of twelve knots looping over
 /// the ball, laid and hung, at a radius of 3 mm and of 12 mm, with the X
 /// and Y mirrors on. The best and the worst of 20 moves of a knot, in
-/// milliseconds, each move one pointer event and the frame after it. Not a
+/// milliseconds, each move one pointer event and the frame after it, and
+/// each seen to make the tube again. Not a
 /// claim: run by hand,
 /// `cargo test --release -p hani-app -- --ignored what_a_move_of_a_knot_costs --nocapture`.
 #[test]
@@ -583,12 +584,18 @@ fn what_a_move_of_a_knot_costs() {
             let pixels = stroke_pixels(&sketch.line(), false).len();
             let knot = points[5];
             pressed(&mut app, knot);
+            // Past the click's slop first, so that each move timed moves the
+            // knot and makes the tube again.
+            moved(&mut app, knot + v(8.0, 0.0));
+            update(&mut app, Message::Frame);
             let (mut best, mut worst) = (f32::INFINITY, 0.0_f32);
             for step in 1..=20 {
+                let before = app.inserts.preview.clone();
                 let started = web_time::Instant::now();
-                moved(&mut app, knot + v(step as f32, 0.5 * step as f32));
+                moved(&mut app, knot + v(8.0 + step as f32, 0.5 * step as f32));
                 update(&mut app, Message::Frame);
                 let took = started.elapsed().as_secs_f32() * 1000.0;
+                assert_ne!(app.inserts.preview, before, "move {step} made no new tube");
                 best = best.min(took);
                 worst = worst.max(took);
             }
