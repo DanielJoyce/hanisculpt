@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Shift over an insert, a cable and the stamp in Sculpt smooths, as the
-//! Smooth brush does at its own strength (issue 570). Driven by the
+//! Smooth brush does at its own strength and falloff (issue 570), at the
+//! size of the tool in hand where it has one and at Smooth's own where it
+//! has none (issue 446). Driven by the
 //! application's messages and pointer events, with a frame between moves
 //! as the window gives them (`row_tests::drag`).
 
@@ -41,20 +43,38 @@ fn every_kind(app: &Hani) -> Vec<InHand> {
     ]
 }
 
-/// An application with the Smooth brush at [`SMOOTH`] and Draw in hand
-/// again, a brush small enough for a row of stamps to be laid along
-/// [`across`], as it opens otherwise.
+/// An application with the Smooth brush at [`SMOOTH`] and [`SMOOTH_RADIUS`]
+/// and Draw in hand again at [`RADIUS`], a brush small enough for a row of
+/// stamps to be laid along [`across`], as it opens otherwise.
 fn opened() -> Hani {
     let mut app = app();
     update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
     update(&mut app, Message::BrushStrengthChanged(SMOOTH));
+    update(&mut app, Message::BrushRadiusChanged(SMOOTH_RADIUS));
     update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
     update(&mut app, Message::BrushRadiusChanged(RADIUS));
     app
 }
 
-/// The brush's radius, in millimetres: a row's (`app/rows/tests.rs`).
+/// The brush's radius, in millimetres: a row's (`app/rows/tests.rs`), and
+/// so the size of every part, cable and row first taken up.
 const RADIUS: f32 = 1.0;
+
+/// The Smooth brush's own radius, set apart from [`RADIUS`] so that a
+/// smoothing at the one is told from a smoothing at the other.
+const SMOOTH_RADIUS: f32 = 2.0;
+
+/// The radius Shift smooths at over `what` (issue 446, as the maintainer
+/// decided it on 2026-12-20: "Radius coming over is fine"): the size of the
+/// tool in hand where it has one, as a part, a cable and a row of stamps
+/// have; the Smooth brush's own where it has none, as a single stamp has
+/// not: its size is its picture's.
+fn shift_radius(what: InHand) -> f32 {
+    match what {
+        InHand::Stamp { along: 0.0 } => SMOOTH_RADIUS,
+        InHand::Insert(_) | InHand::Stamp { .. } => RADIUS,
+    }
+}
 
 fn take_up(app: &mut Hani, what: InHand) {
     match what {
@@ -80,9 +100,10 @@ fn across() -> Vec<[f32; 2]> {
     line(CENTRE, [CENTRE[0] + 60.0, CENTRE[1] + 10.0], 8)
 }
 
-/// The same stroke laid with the Smooth brush itself in hand.
+/// The same stroke laid with the Smooth brush itself in hand, at the size
+/// Shift smooths at over a part or a cable.
 fn smoothed_by_the_brush() -> Hani {
-    smoothed_as(Way::default())
+    smoothed_as(Way::default(), RADIUS)
 }
 
 /// How a stroke is laid: its moves handled `per_frame` to a frame, and
@@ -113,14 +134,38 @@ fn mirror(app: &mut Hani, way: Way) {
     }
 }
 
-/// The stroke laid `way` with the Smooth brush itself in hand.
-fn smoothed_as(way: Way) -> Hani {
+/// The stroke laid `way` with the Smooth brush itself in hand, at
+/// `radius`.
+fn smoothed_as(way: Way, radius: f32) -> Hani {
     let mut app = opened();
     mirror(&mut app, way);
     update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut app, Message::BrushRadiusChanged(radius));
     assert_eq!(app.brush.strength, SMOOTH);
+    assert_eq!(app.brush.radius, radius);
     drag(&mut app, &across(), way.per_frame);
     app
+}
+
+/// The stroke laid `way` by the Smooth brush itself, at each radius
+/// [`shift_radius`] gives.
+struct ByTheBrush {
+    at_the_tools: Hani,
+    at_smooths_own: Hani,
+}
+
+impl ByTheBrush {
+    fn laid(way: Way) -> Self {
+        Self {
+            at_the_tools: smoothed_as(way, RADIUS),
+            at_smooths_own: smoothed_as(way, SMOOTH_RADIUS),
+        }
+    }
+
+    /// What a Shift drag over `what` is to give.
+    fn over(&self, what: InHand) -> &Hani {
+        if shift_radius(what) == SMOOTH_RADIUS { &self.at_smooths_own } else { &self.at_the_tools }
+    }
 }
 
 /// For each insert and the stamp: Shift held, a drag on the ball smooths it
@@ -131,8 +176,9 @@ fn smoothed_as(way: Way) -> Hani {
 #[test]
 fn shift_over_every_insert_and_the_stamp_smooths_at_smooths_own_strength() {
     for way in WAYS {
-        let by_the_brush = smoothed_as(way);
+        let by_the_brush = ByTheBrush::laid(way);
         for what in every_kind(&opened()) {
+            let by_the_brush = by_the_brush.over(what);
             let what = (what, way);
             let mut app = opened();
             mirror(&mut app, way);
@@ -140,11 +186,13 @@ fn shift_over_every_insert_and_the_stamp_smooths_at_smooths_own_strength() {
             let (nodes, entries) = (app.doc.node_count(), app.history_stats.undo_entries);
             let fresh = digest(&app);
             keys(&mut app, true);
+            let brush = app.effective_brush();
+            assert_eq!(brush.radius, shift_radius(what.0), "{what:?}: another radius");
+            assert_eq!(brush.strength, SMOOTH, "{what:?}: another strength");
             drag(&mut app, &across(), way.per_frame);
             keys(&mut app, false);
-            assert_eq!(app.brush.radius, by_the_brush.brush.radius, "{what:?}: another radius");
             assert_ne!(digest(&app), fresh, "{what:?}: Shift and a drag smoothed nothing");
-            assert!(same_field(&app, &by_the_brush), "{what:?}: not the Smooth brush at its own");
+            assert!(same_field(&app, by_the_brush), "{what:?}: not the Smooth brush at its own");
             assert_eq!(app.doc.node_count(), nodes, "{what:?}: something was added");
             assert!(app.inserts.placed.is_none(), "{what:?}: a shape was placed");
             assert_eq!(app.history_stats.undo_entries, entries + 1, "{what:?}: not one entry");
@@ -225,10 +273,11 @@ fn the_pens_smooth_button_smooths_over_an_insert() {
 /// set the insert down: the field is the Smooth brush's.
 #[test]
 fn a_drag_is_what_it_began_as() {
-    let by_the_brush = smoothed_by_the_brush();
+    let by_the_brush = ByTheBrush::laid(Way::default());
     let points = across();
     let (first, rest) = points.split_at(3);
     for what in every_kind(&opened()) {
+        let by_the_brush = by_the_brush.over(what);
         let mut set_down = opened();
         take_up(&mut set_down, what);
         drag(&mut set_down, &points, 1);
@@ -251,7 +300,7 @@ fn a_drag_is_what_it_began_as() {
         keys(&mut early, true);
         lay(&mut early, first, rest, false);
         assert!(
-            same_field(&early, &by_the_brush),
+            same_field(&early, by_the_brush),
             "{what:?}: Shift let go mid-drag, and the field is not the Smooth brush's"
         );
         assert_eq!(early.doc.node_count(), nodes, "{what:?}: Shift let go mid-drag added a body");
@@ -487,4 +536,40 @@ fn a_smoothing_after_a_new_sculpt_mid_drag_sets_nothing_down() {
         update(app, Message::NewSculpt);
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     });
+}
+
+/// Where this pull request's rule meets issue 446's: what Shift smooths
+/// over, and at what size. A cable at a thickness of its own is smoothed
+/// over at that thickness; a Ball, whose size is the brush's, at the
+/// brush's; a single stamp, which has no size but its picture's, at the
+/// Smooth brush's own. The size is asked of the tool in hand Shift aside
+/// (`Hani::tool_in_hand_shift_aside`): asked of the tool in hand, which
+/// under Shift is Smooth's and reads a radius, the stamp would smooth at
+/// the brush's.
+#[test]
+fn shift_smooths_at_the_size_of_the_tool_in_hand_where_it_has_one() {
+    const CABLE: f32 = 1.5;
+    let cases = [
+        (InHand::Insert(Insert::Laid), Some(CABLE), CABLE),
+        (InHand::Insert(Insert::Shape(Form::Ball)), None, RADIUS),
+        (InHand::Stamp { along: 0.0 }, None, SMOOTH_RADIUS),
+    ];
+    for (what, own, smooths_at) in cases {
+        let mut app = opened();
+        take_up(&mut app, what);
+        if let Some(own) = own {
+            update(&mut app, Message::BrushRadiusChanged(own));
+        }
+        let size = app.brush.radius;
+        keys(&mut app, true);
+        assert_eq!(app.tool_in_hand(), ToolInHand::Field { levels: false }, "{what:?}");
+        assert_eq!(app.effective_brush().radius, smooths_at, "{what:?}: Shift's size");
+        drag(&mut app, &across(), 1);
+        keys(&mut app, false);
+        assert_eq!(app.brush.radius, size, "{what:?}: the tool's own size moved");
+        assert!(
+            same_field(&app, &smoothed_as(Way::default(), smooths_at)),
+            "{what:?}: not the Smooth brush at {smooths_at} mm"
+        );
+    }
 }
