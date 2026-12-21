@@ -64,7 +64,7 @@ use crate::message::{Message, PanelSection, Workspace};
 use crate::theme;
 
 /// What "scale with model" does, on hover (`Hani::rescale_radius`).
-pub(super) const SCALE_WITH_MODEL_TIP: &str = "The brush grows and shrinks with the model";
+pub(super) const SCALE_WITH_MODEL_TIP: &str = "Every tool's size grows and shrinks with the model";
 
 impl Hani {
     /// The Tool tab: the head row, when there is one, and then the panels,

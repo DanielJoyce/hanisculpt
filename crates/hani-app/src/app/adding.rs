@@ -363,7 +363,7 @@ pub(super) struct AddState {
     join: Join,
     /// Where the gesture in progress began: the point on the surface and
     /// the way the surface faces there.
-    press: Option<(Vec3, Vec3)>,
+    pub(super) press: Option<(Vec3, Vec3)>,
     /// The last point of a cable being laid.
     last: Option<Vec3>,
     /// What the gesture has set down so far.
@@ -1110,6 +1110,37 @@ impl Hani {
         iced::Task::none()
     }
 
+    /// A drag that adds was ended by something other than its button
+    /// coming up: a second button took the drag (`Hani::on_pointer`), or
+    /// the workspace changed under it (`Hani::end_an_open_stroke`).
+    /// Nothing is set down: the body in hand is put back as it was, its
+    /// stroke is closed with nothing in it, and the preview goes. Without
+    /// this the press was left for the next drag to set down (the review
+    /// of pull request 573).
+    pub(super) fn give_up_the_insert(&mut self) {
+        if !self.let_go_of_the_press() {
+            return;
+        }
+        self.inserts.join.clear(self.doc.active_volume_mut());
+        drop(self.doc.active_volume_mut().end_stroke());
+        self.remesh_dirty();
+        self.refresh_overlay();
+    }
+
+    /// Let go of the press of a drag that adds, and of its preview, as the
+    /// next press would: nothing is set down and nothing put back. Whether
+    /// there was a press. The drawn overlay is the caller's to refresh.
+    pub(super) fn let_go_of_the_press(&mut self) -> bool {
+        if self.inserts.press.take().is_none() {
+            return false;
+        }
+        self.inserts.held = false;
+        self.inserts.last = None;
+        self.inserts.pieces.clear();
+        self.inserts.preview.clear();
+        true
+    }
+
     /// The button came up on a drag that adds. A laid cable gets its far
     /// end. Baked in, the stroke is then finished as any stroke is, by
     /// the caller. As a body of its own, the body in hand is put back as
@@ -1382,6 +1413,10 @@ impl Hani {
         // the prompt hid every status line they wrote (seen on the screen,
         // 2026-11-26, a ring cut's refusal unread under it).
         if self.tool != super::Tool::Sculpt {
+            return None;
+        }
+        // Nor while Shift smooths over it: `app/shift_smooths.rs`.
+        if self.smooths_over() {
             return None;
         }
         let what = self.inserts.what?;

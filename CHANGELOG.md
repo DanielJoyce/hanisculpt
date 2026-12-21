@@ -28,7 +28,7 @@ before it, see the
 With *Cable* or *Hung cable* in hand, the Stroke strip in Sculpt now
 offers Line, Polyline, Curve and Freehand, and the cable
 follows the line drawn instead of a single drag. While the line is up
-the cable itself is drawn along it, at the brush's radius and with its
+the cable itself is drawn along it, at its own thickness and with its
 ends, and it moves as a knot is dragged or the view turns. Apply adds
 it as one step to undo, mirrored with the symmetry; Escape adds
 nothing. A laid cable lies on the model under the line; a hung one
@@ -36,7 +36,46 @@ hangs with its sag from knot to knot of a Line or a Polyline, and
 follows a Curve or Freehand through the air. A closed line makes a
 loop. Before this, the strip was greyed with a cable in hand. A hung
 cable dragged out with no line is drawn the same way, swept along its
-hang, in place of the coarse shape it was drawn as before.
+hang, in place of the coarse shape it was drawn as before. With Shift
+held no cable is drawn, and Apply smooths along the line instead.
+
+### Changed: each tool keeps its own size and falloff
+
+Each sculpt brush, Move, the mask, each paint tool, a row of stamps and a
+cable now keep their own size and falloff, as they kept their own
+strength: setting Draw large no longer makes Smooth large, and a falloff
+chosen with the mask in hand no longer takes the brush's Round shape
+away. A tool not yet used this run starts at the size and falloff in hand
+when it is first picked. Shift smooths at the size of the tool in hand
+(the Smooth brush's own where that tool has none, as a Fill or a single
+stamp has not) with the Smooth brush's own falloff and strength, in
+Paint too; with the
+mask in hand it blurs the mask at the mask's own. *Scale with model*
+scales every tool's size. A brush of the palette sets only the tool it
+becomes. None of it is kept when the application closes.
+
+### Fixed: Shift did not smooth with an insert, a cable or the stamp in hand
+
+In Sculpt, Shift held, or a pen's button set to smooth, now smooths with
+an insert brush, a cable or pipe, or the stamp in hand, as it does with
+every other brush: with the Smooth brush's own falloff and strength, at
+the size of the insert, the cable or the row of stamps in hand, and at
+the Smooth brush's own size with a single stamp, whose size is its
+picture's. Until now a Shift drag set the insert, the cable or the
+stamp down, or did nothing, and smoothed nothing. A drag stays what it
+began as: Shift pressed partway through does not turn an insert into a
+smoothing, and Shift let go partway through a smoothing does not set the
+insert down. While Shift is held the bar shows the Smooth brush's
+controls; the Tool tab stays the insert's, as it stays Draw's with Draw in
+hand. In Transform's Place, a drag sets the part down whatever is held, as
+before.
+
+An insert's or a cable's drag that a right or middle press takes over, or
+that a change of workspace ends, now sets nothing down, and its preview
+goes. Until now the preview stayed drawn and the press was kept for the
+next drag. A Shift drag sets nothing down whatever an earlier drag left
+behind, however that drag ended (a number key, a new sculpt or an opened
+project, a card opened over it), and the preview it left goes.
 
 ### Fixed: an autosave waiting in File > Recover was written over by the next session
 

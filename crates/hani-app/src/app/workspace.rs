@@ -16,7 +16,6 @@
 //! which of its sections are open, so Sculpt, then Paint, then Sculpt again
 //! lands where it was left.
 
-use hani_core::BrushKind;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
@@ -256,12 +255,9 @@ impl Hani {
         // after, over whatever the tool's way in did to it.
         let entering = if crossed {
             // The first time Paint is opened its brush is made from the
-            // shaping brush, at the strength the paint brush was last at.
-            let strength = match was.kind {
-                BrushKind::Paint => was.strength,
-                _ => self.strengths[Self::strength_slot(BrushKind::Paint)],
-            };
-            let first = Held::paint_from(&was, strength);
+            // shaping brush.
+            let first = Held::paint_from(&was);
+
             self.studio.other.replace(was).unwrap_or(first)
         } else {
             was
@@ -550,6 +546,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hani_core::BrushKind;
     use proptest::prelude::*;
 
     fn app() -> Hani {

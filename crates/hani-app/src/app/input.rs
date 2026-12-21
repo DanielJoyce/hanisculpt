@@ -714,6 +714,14 @@ impl Hani {
                         }
                     }
                 };
+                // A second button takes the drag, and the release of the
+                // first then finds nothing: a drag that adds is given up,
+                // nothing set down. See `app/adding.rs`.
+                if self.drag.is_some_and(|drag| {
+                    drag.button != button && matches!(drag.kind, DragKind::Sculpt(_))
+                }) {
+                    self.give_up_the_insert();
+                }
                 self.drag_begun(button, kind, position);
             }
             PointerEvent::Released { button } => {
@@ -754,8 +762,9 @@ impl Hani {
                     // wrote.
                     if matches!(drag.kind, DragKind::Sculpt(_) | DragKind::Masking) {
                         // What a drag that adds does when the button comes
-                        // up: a cable's far end, or a body of its own.
-                        self.add_released();
+                        // up: a cable's far end, or a body of its own. Not
+                        // a smoothing's: see `app/shift_smooths.rs`.
+                        self.release_the_press();
                         self.finish_stroke();
                     }
                     // A right click opens nothing: the tool's own controls are

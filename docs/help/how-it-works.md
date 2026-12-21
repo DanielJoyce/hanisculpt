@@ -45,8 +45,10 @@ changes the numbers in the voxels under it:
   one two thirds of the radius thick hardly moves: thin things want a small
   brush. A brush under about eight voxels only blends.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
-  brush does, at the Smooth brush's strength and the radius of the brush
-  in hand.
+  brush does, at the Smooth brush's strength and falloff and the radius of
+  the brush in hand (Smooth's own under a tool that has no size). With the
+  mask in hand, Shift blurs the mask at the mask's own size, strength and
+  falloff.
 - **Smooth** at the foot of RESHAPE, on the Model tab, smooths the whole body in
   hand once a click, at its *Strength*, less what the mask protects; click
   again for more. A click does to the whole body about what one pass of the

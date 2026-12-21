@@ -25,7 +25,8 @@ use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
     app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
 };
-use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
+use super::super::tool_own::Owner;
+use super::super::{Hani, Tool};
 use super::{Edge, Greyable, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
 use hani_core::solid::Form;
 
@@ -39,7 +40,7 @@ use crate::ui::{Drawn, Greyed, greyed_tips_drawn_by, numbers_drawn_by, tips_draw
 
 /// A tool to ask the description about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Row {
+pub(in crate::app) enum Row {
     Draw,
     Clay,
     Smooth,
@@ -61,6 +62,9 @@ enum Row {
     MaskGrow,
     MaskShrink,
     Stamp,
+    /// A row of stamps along the stroke, spaced by the stamp's spacing,
+    /// sized by a radius of its own (`Owner::StampRow`).
+    Stamps,
     Cut,
     Part,
     Measure,
@@ -142,7 +146,7 @@ fn row_of_rail(rail: Rail) -> Row {
 /// Every row: those of each kind, touch, filter, tool and rail, and the
 /// ones that are a setting of one (a stamp, a sketch, a part held in
 /// Sculpt, a cable on Place, a compound brush).
-fn every_row() -> Vec<Row> {
+pub(in crate::app) fn every_row() -> Vec<Row> {
     let mut rows: Vec<Row> = BrushKind::ALL.into_iter().map(row_of_kind).collect();
     rows.extend(PaintTouch::ALL.into_iter().map(row_of_touch));
     rows.extend(MaskFilter::ALL.into_iter().map(row_of_filter));
@@ -154,6 +158,7 @@ fn every_row() -> Vec<Row> {
     rows.extend(Rail::ALL.into_iter().map(row_of_rail));
     rows.extend([
         Row::Stamp,
+        Row::Stamps,
         Row::SketchedStroke,
         Row::SketchedMask,
         Row::Insert,
@@ -180,7 +185,7 @@ fn set_up(row: Row) -> Hani {
 }
 
 /// `app` with the row's tool in hand, by the messages its clicks send.
-fn set_up_in(mut app: Hani, row: Row) -> Hani {
+pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
     app.welcome = false;
     let kind = |kind| vec![Message::BrushKindChanged(kind)];
     let painting =
@@ -221,6 +226,11 @@ fn set_up_in(mut app: Hani, row: Row) -> Hani {
             Message::BrushKindChanged(BrushKind::Draw),
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.0)),
+        ],
+        Row::Stamps => vec![
+            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Studio(StudioMessage::StampToggled(true)),
+            Message::Studio(StudioMessage::StampAlongChanged(0.5)),
         ],
         Row::Cut => vec![Message::RailChosen(Rail::Cut)],
         Row::Part => {
@@ -394,6 +404,7 @@ fn today(row: Row) -> &'static str {
         Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
+        Row::Stamps => "LLL++ SGGGx GGGsp -GG - -- GL L+ xx L L L-L+ ---",
         Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
         Row::Part => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
         Row::Measure => "GGGxx SGGGx GGGsp -GG G GG GG Gx xx G - G-Gx ---",
@@ -422,14 +433,10 @@ fn what_each_tool_takes_today() {
     assert!(wrong.is_empty(), "the description now says:\n{}", wrong.join("\n"));
 }
 
-/// The mask's strength, in the brush while the mask is in hand and in its
-/// own slot while it is not.
+/// The mask's strength, in the brush while the mask is in hand and kept
+/// with the mask while it is not.
 fn mask_strength(app: &Hani) -> f32 {
-    if app.live_strength_slot() == MASK_STRENGTH_SLOT {
-        app.brush.strength
-    } else {
-        app.strengths[MASK_STRENGTH_SLOT]
-    }
+    app.own(Owner::Mask).strength
 }
 
 /// The name the weight `shown` goes by in [`everything_kept`].
@@ -443,7 +450,7 @@ fn weight_name(shown: Weighs) -> &'static str {
 
 /// Every number and choice a tool keeps, by name, read so that two can be
 /// compared: each probe of [`probes`], the three weights apart, every
-/// other tool's strength, the undo entries, and what else a gesture over
+/// other tool's strength, size and falloff, the undo entries, and what else a gesture over
 /// the view could reach: whether the document is unsaved, Part's key, the
 /// mirror on Y and Z, the view, and how Place sets a part down. Not the
 /// field itself, which no gesture here touches without an undo entry.
@@ -460,14 +467,22 @@ fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
         (weight_name(Weighs::MaskStrength), mask_strength(app).to_string()),
         (weight_name(Weighs::Opacity), app.painting.opacity.to_string()),
     ]);
-    let own = Hani::strength_slot(app.brush.kind);
-    let others: Vec<f32> = (0..MASK_STRENGTH_SLOT)
-        .filter(|slot| *slot != own)
-        .map(|slot| {
-            if app.live_strength_slot() == slot { app.brush.strength } else { app.strengths[slot] }
-        })
+    let own = app.brush_owners().strength;
+    let others: Vec<(Owner, f32)> = app
+        .every_own()
+        .into_iter()
+        .filter(|(owner, _)| *owner != own && *owner != Owner::Mask)
+        .map(|(owner, numbers)| (owner, numbers.strength))
         .collect();
     kept.push(("other strengths", format!("{others:?}")));
+    let live = app.owners();
+    let sizes: Vec<_> = app
+        .every_own()
+        .into_iter()
+        .filter(|(owner, _)| *owner != live.radius && *owner != live.falloff)
+        .map(|(owner, numbers)| (owner, numbers.radius, numbers.falloff, numbers.round))
+        .collect();
+    kept.push(("other sizes and falloffs", format!("{sizes:?}")));
     kept.push(("undo entries", app.history.stats().undo_entries.to_string()));
     let mirror = app.symmetry_settings();
     let mirrored = |axis| mirror.axis(axis).to_string();
