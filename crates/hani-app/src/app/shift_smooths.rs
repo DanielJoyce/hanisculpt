@@ -60,26 +60,33 @@ impl Hani {
     /// insert or stamp in hand, so that Shift over every other brush is
     /// asked at each move as it always was.
     ///
-    /// A drag taken as a smoothing lets go of an insert's press that an
-    /// earlier drag left behind, and of its preview: at a press any press
-    /// still held is stale, left by a drag that ended without its release
-    /// (a number key, a new document, a card opened over it). Its stroke
-    /// was already closed, so nothing is put back.
+    /// A drag taken as a smoothing stops drawing the preview of an insert's
+    /// press that an earlier drag left behind: at a press any press still
+    /// held is stale, left by a drag that ended without its release (a
+    /// number key, a new document, a card opened over it). The press
+    /// itself is let go at the release (`Hani::release_the_press`).
     pub(super) fn take_what_the_drag_is(&mut self) {
         self.over = self
             .over_in_hand()
             .then(|| if self.would_smooth_over() { Over::Smooths } else { Over::InHand });
-        if !matches!(std::env::var("MEND_OUT").as_deref(), Ok("letgo" | "both")) && self.over == Some(Over::Smooths) && self.let_go_of_the_press() {
+        if std::env::var("MEND_OUT").as_deref() != Ok("preview") && self.over == Some(Over::Smooths) && !self.inserts.preview.is_empty() {
+            self.inserts.preview.clear();
             self.refresh_overlay();
         }
     }
 
-    /// Whether the release of the drag that is down sets down what an
-    /// insert's press holds: every drag but one taken as a smoothing. A
-    /// smoothing sets nothing down, whatever press another drag left
-    /// behind, by whatever road that drag ended.
-    pub(super) fn sets_down_at_release(&self) -> bool {
-        matches!(std::env::var("MEND_OUT").as_deref(), Ok("release" | "both")) || self.begun_over() != Some(Over::Smooths)
+    /// What the release of a drag of Sculpt or of the mask does with an
+    /// insert's press: sets down what it holds (`Hani::add_released`),
+    /// unless the drag was taken as a smoothing. A smoothing sets nothing
+    /// down and lets go of whatever press another drag left behind, by
+    /// whatever road that drag ended. Its stroke was closed on that road,
+    /// so nothing is put back.
+    pub(super) fn release_the_press(&mut self) {
+        if std::env::var("MEND_OUT").as_deref() != Ok("release") && self.begun_over() == Some(Over::Smooths) {
+            self.let_go_of_the_press();
+        } else {
+            self.add_released();
+        }
     }
 
     /// An insert, a cable or the stamp in hand, in Sculpt itself: what a
