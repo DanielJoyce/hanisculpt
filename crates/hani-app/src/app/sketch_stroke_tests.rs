@@ -39,7 +39,7 @@ fn vector(at: Vec2) -> Vector {
     Vector::new(at.x, at.y)
 }
 
-fn pressed(app: &mut Hani, at: Vec2) {
+pub(super) fn pressed(app: &mut Hani, at: Vec2) {
     update(
         app,
         Message::Pointer(PointerEvent::Pressed {
@@ -50,16 +50,16 @@ fn pressed(app: &mut Hani, at: Vec2) {
     );
 }
 
-fn moved(app: &mut Hani, at: Vec2) {
+pub(super) fn moved(app: &mut Hani, at: Vec2) {
     update(app, Message::Pointer(PointerEvent::Moved { position: vector(at), size: SIZE }));
 }
 
-fn released(app: &mut Hani) {
+pub(super) fn released(app: &mut Hani) {
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 }
 
 /// A click where the pointer is, as the window gives one.
-fn clicked(app: &mut Hani, at: Vec2) {
+pub(super) fn clicked(app: &mut Hani, at: Vec2) {
     moved(app, at);
     pressed(app, at);
     released(app);
@@ -69,7 +69,7 @@ fn modifiers(app: &mut Hani, shift: bool, control: bool) {
     update(app, Message::Pointer(PointerEvent::Modifiers { shift, control, alt: false }));
 }
 
-fn key(app: &mut Hani, named: Named) {
+pub(super) fn key(app: &mut Hani, named: Named) {
     update(
         app,
         Message::KeyPressed {
@@ -103,7 +103,7 @@ fn stroking(workspace: Workspace, shape: Shape) -> Hani {
 }
 
 /// The ball's middle on the screen and its radius there, in pixels.
-fn ball(app: &Hani) -> (Vec2, f32) {
+pub(super) fn ball(app: &Hani) -> (Vec2, f32) {
     let size = Vec2::new(SIZE.x, SIZE.y);
     let middle = super::measure::to_pixels(&app.camera, Vec3::ZERO, size).expect("off the view");
     let edge = super::measure::to_pixels(&app.camera, Vec3::X * MODEL_RADIUS_MM, size)

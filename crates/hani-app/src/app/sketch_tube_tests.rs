@@ -1,0 +1,576 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A cable laid along a sketch, and its tube drawn while the sketch is up
+//! (issue 571), driven by the application's messages and pointer events,
+//! looking straight down -Z at the ball of a new document, 30 mm across
+//! its radius.
+//!
+//! * With a cable in hand the Stroke strip is live, and Apply lays it.
+//! * For each shape, laid and hung, the cable is where the line says: laid
+//!   on the ball under each pixel (worked out from the sphere, not read
+//!   from the field), hung between the knots with its sag, or through
+//!   space at the depth of the model under the line.
+//! * The tube drawn while the line is up is the surface of what Apply
+//!   adds; it follows a knot dragged and the view turned.
+//! * One undo entry; a closed line is a loop; the mirror; Escape; the strip
+//!   at Drawn is the drag's as it was.
+
+use super::adding::{HUNG_RUNS, Insert};
+use super::sketch_cut_tests::v;
+use super::sketch_stroke::stroke_pixels;
+use super::sketch_stroke_tests::{ball, clicked, key, moved, pressed, released};
+use super::test_support::{app, same_field, update};
+use super::*;
+use crate::message::{AddMessage, SketchMessage};
+use crate::sketch::Shape;
+use hani_core::MirrorAxis;
+use iced::keyboard::key::Named;
+
+/// The cable's radius in these tests, in millimetres: a tenth of the ball's.
+const RADIUS: f32 = 3.0;
+
+/// A new document in Sculpt looking straight down -Z at the ball, with
+/// `cable` in hand at [`RADIUS`].
+fn cabling(cable: Insert) -> Hani {
+    let mut app = app();
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
+    update(&mut app, Message::BrushRadiusChanged(RADIUS));
+    assert_eq!(app.inserts.what, Some(cable), "the cable was not taken up");
+    assert_eq!(app.tool, Tool::Sculpt, "no cable in hand");
+    assert!((app.brush.radius - RADIUS).abs() < 1.0e-4, "the radius is {}", app.brush.radius);
+    app
+}
+
+/// As [`cabling`], with `shape` chosen on the Stroke strip and Edit on, so
+/// that a line drawn stays up until Enter.
+fn sketching(cable: Insert, shape: Shape) -> Hani {
+    let mut app = cabling(cable);
+    update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(shape))));
+    update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+    assert_eq!(app.sketch.stroke_shape, Some(shape), "{shape:?} was not chosen");
+    assert!(app.stroke_sketches(), "{shape:?} was chosen and a press would not sketch");
+    app
+}
+
+/// A point of the screen, as a share of the ball's radius there from its
+/// middle.
+fn on_ball(app: &Hani, x: f32, y: f32) -> Vec2 {
+    let (middle, radius) = ball(app);
+    middle + v(x * radius, y * radius)
+}
+
+/// `shape` drawn through `points` and left up in Edit: a Line pressed at
+/// the first and let go at the last, Freehand dragged through them, a
+/// Polyline or a Curve a click at each, closed by a click on the first
+/// again or ended by Enter.
+fn draw_up(app: &mut Hani, shape: Shape, points: &[Vec2], closed: bool) -> crate::sketch::Sketch {
+    match shape {
+        Shape::Line | Shape::Freehand => {
+            pressed(app, points[0]);
+            for pair in points.windows(2) {
+                for step in 1..=8 {
+                    moved(app, pair[0].lerp(pair[1], step as f32 / 8.0));
+                }
+            }
+            released(app);
+        }
+        Shape::Polyline | Shape::Curve => {
+            for at in points {
+                clicked(app, *at);
+            }
+            if closed {
+                clicked(app, points[0]);
+            } else {
+                key(app, Named::Enter);
+            }
+        }
+    }
+    assert!(app.sketch.sketcher.editing(), "{shape:?}: no line is up in Edit: {}", app.status);
+    let sketch = app.sketch.sketcher.picture().expect("nothing is drawn").sketch;
+    assert_eq!(sketch.closed, closed, "{shape:?}: closed is {}", sketch.closed);
+    sketch
+}
+
+/// Where the ray through `pixel` meets the ball as it was made, worked out
+/// from the sphere and not from the field: the surface, and its normal.
+fn on_sphere(app: &Hani, pixel: Vec2) -> Option<(Vec3, Vec3)> {
+    let (origin, ray) = app.ray_through(pixel);
+    let along = -origin.dot(ray);
+    let near = origin + ray * along;
+    let inside = MODEL_RADIUS_MM * MODEL_RADIUS_MM - near.length_squared();
+    (inside > 0.0).then(|| {
+        let at = origin + ray * (along - inside.sqrt());
+        (at, at / MODEL_RADIUS_MM)
+    })
+}
+
+/// Where a cable's centre is over the ball at `pixel`: the surface lifted
+/// by Lift of the radius.
+fn centre_over(app: &Hani, pixel: Vec2) -> Option<Vec3> {
+    on_sphere(app, pixel).map(|(at, normal)| at + normal * RADIUS * app.inserts.lift)
+}
+
+/// The cable hung, placed as a body of its own beside the ball.
+fn hung_cable(app: &Hani) -> &hani_core::Volume {
+    let node = app.doc.nodes().iter().find(|node| node.name == "Cable");
+    node.and_then(|node| node.volume()).expect("no cable was hung")
+}
+
+fn inside(volume: &hani_core::Volume, at: Vec3) -> bool {
+    volume.sample_world(at) < 0.0
+}
+
+// --- the reproduction ----------------------------------------------------------------
+
+/// **With a cable in hand the strip is live, and a line lays the cable**:
+/// what the maintainer found was the strip greyed with a cable in hand and
+/// a Line drawn laying nothing. A Line across the ball, released, is laid
+/// at once, as one undo entry, and the cable is along it.
+#[test]
+fn a_cable_in_hand_takes_the_strip_and_a_line_lays_it() {
+    let mut app = cabling(Insert::Laid);
+    assert!(app.stroke_live(), "the strip is greyed with a cable in hand");
+    update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
+    assert!(app.stroke_sketches(), "a press with a cable and a Line would not sketch");
+    let (from, to) = (on_ball(&app, -0.6, -0.1), on_ball(&app, 0.6, 0.1));
+    let entries = app.history.stats().undo_entries;
+    pressed(&mut app, from);
+    moved(&mut app, to);
+    released(&mut app);
+    assert!(!app.sketch.sketcher.is_up(), "the Line is still up: {}", app.status);
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "not one undo entry");
+    let middle = centre_over(&app, from.lerp(to, 0.5)).expect("the middle is off the ball");
+    assert!(inside(app.doc.active_volume(), middle), "no cable over the middle of the line");
+}
+
+// --- where the cable is ----------------------------------------------------------------
+
+/// **A laid cable lies on the ball under the line, for every shape**: over
+/// each pixel of the line, the surface lifted by Lift of the radius is
+/// inside the cable after Apply and was outside the ball before it; and
+/// twice the radius further out is still outside, so that the cable is no
+/// thicker than it should be. The surface is worked out from the sphere.
+#[test]
+fn a_laid_cable_lies_on_the_model_under_the_line_for_every_shape() {
+    for shape in Shape::ALL {
+        let mut app = sketching(Insert::Laid, shape);
+        let points =
+            [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.4), on_ball(&app, 0.6, 0.1)];
+        let sketch = draw_up(&mut app, shape, &points, false);
+        key(&mut app, Named::Enter);
+        assert!(!app.sketch.sketcher.is_up(), "{shape:?}: Enter left the line up");
+        let volume = app.doc.active_volume();
+        let mut tried = 0;
+        for pixel in stroke_pixels(&sketch.line(), false) {
+            let Some((surface, normal)) = on_sphere(&app, pixel) else {
+                continue;
+            };
+            let centre = surface + normal * RADIUS * app.inserts.lift;
+            assert!(inside(volume, centre), "{shape:?}: no cable over {pixel} at {centre}");
+            let beyond = centre + normal * RADIUS * 2.0;
+            assert!(!inside(volume, beyond), "{shape:?}: the cable is too thick at {pixel}");
+            tried += 1;
+        }
+        assert!(tried > 50, "{shape:?}: only {tried} pixels of the line over the ball");
+    }
+}
+
+/// **A laid line that leaves the model goes straight on to where it comes
+/// back**, as the drag does: both sides of a Polyline out past the ball's
+/// edge and back are laid, as one undo entry.
+#[test]
+fn a_laid_line_off_the_model_bridges_to_where_it_comes_back() {
+    let mut app = sketching(Insert::Laid, Shape::Polyline);
+    let points = [
+        on_ball(&app, -0.5, -0.2),
+        on_ball(&app, 1.4, -0.2),
+        on_ball(&app, 1.4, 0.2),
+        on_ball(&app, -0.5, 0.25),
+    ];
+    draw_up(&mut app, Shape::Polyline, &points, false);
+    let entries = app.history.stats().undo_entries;
+    key(&mut app, Named::Enter);
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "not one undo entry");
+    let volume = app.doc.active_volume();
+    for (x, y) in [(0.0, -0.2), (0.0, 0.225)] {
+        let centre = centre_over(&app, on_ball(&app, x, y)).expect("off the ball");
+        assert!(inside(volume, centre), "the side at {y} was not laid");
+    }
+}
+
+/// **A hung Line or Polyline hangs between its knots with its sag**: each
+/// knot is a point on the ball lifted by Lift, worked out from the sphere,
+/// and each span is `hani_core::solid::hang` between two of them. Every
+/// point of the hang is inside the cable placed, and twice the radius
+/// toward the view from it is not.
+#[test]
+fn a_hung_cable_hangs_between_the_knots_with_its_sag() {
+    for shape in [Shape::Line, Shape::Polyline] {
+        let mut app = sketching(Insert::Hung, shape);
+        update(&mut app, Message::Add(AddMessage::SagChanged(0.4)));
+        let points: Vec<Vec2> = match shape {
+            Shape::Line => vec![on_ball(&app, -0.6, 0.3), on_ball(&app, 0.6, 0.3)],
+            _ => vec![on_ball(&app, -0.6, 0.3), on_ball(&app, 0.0, -0.3), on_ball(&app, 0.6, 0.3)],
+        };
+        draw_up(&mut app, shape, &points, false);
+        let knots: Vec<Vec3> =
+            points.iter().map(|at| centre_over(&app, *at).expect("off the ball")).collect();
+        key(&mut app, Named::Enter);
+        let cable = hung_cable(&app);
+        for span in knots.windows(2) {
+            let hang = hani_core::solid::hang(span[0], span[1], 0.4, -Vec3::Y, HUNG_RUNS);
+            let low = hang.iter().map(|at| at.y).fold(f32::MAX, f32::min);
+            assert!(low < span[0].y.min(span[1].y) - 1.0, "{shape:?}: the fixture does not sag");
+            for at in hang {
+                assert!(inside(cable, at), "{shape:?}: no cable at {at}");
+                assert!(!inside(cable, at + Vec3::Z * RADIUS * 2.0), "{shape:?}: too thick at {at}");
+            }
+        }
+    }
+}
+
+/// **A hung Curve or Freehand goes through space as drawn**, at the depth
+/// of the model under it: the ray through each pixel of the line passes
+/// through the cable, at a depth between the nearest and the furthest of
+/// the ball under the line, give or take the radius.
+#[test]
+fn a_hung_curve_goes_through_space_at_the_depth_of_the_model_under_it() {
+    for shape in [Shape::Curve, Shape::Freehand] {
+        let mut app = sketching(Insert::Hung, shape);
+        let points =
+            [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.5), on_ball(&app, 0.6, 0.1)];
+        let sketch = draw_up(&mut app, shape, &points, false);
+        let pixels = stroke_pixels(&sketch.line(), false);
+        let depths: Vec<f32> = pixels
+            .iter()
+            .filter_map(|pixel| on_sphere(&app, *pixel))
+            .map(|(at, _)| at.z)
+            .collect();
+        let (low, high) = depths.iter().fold((f32::MAX, f32::MIN), |(low, high), z| {
+            (low.min(*z), high.max(*z))
+        });
+        let rays: Vec<(Vec3, Vec3)> =
+            pixels.iter().step_by(4).map(|pixel| app.ray_through(*pixel)).collect();
+        key(&mut app, Named::Enter);
+        let cable = hung_cable(&app);
+        for (origin, ray) in rays {
+            let along = (0..4000)
+                .map(|step| step as f32 * 0.05)
+                .find(|along| inside(cable, origin + ray * *along))
+                .unwrap_or_else(|| panic!("{shape:?}: the ray from {origin} misses the cable"));
+            let z = (origin + ray * along).z;
+            assert!(
+                z <= high + RADIUS * 1.5 && z >= low - RADIUS * 1.5,
+                "{shape:?}: met at depth {z}, the ball under the line from {low} to {high}"
+            );
+        }
+    }
+}
+
+/// **A hung knot off the model hangs nothing**, and says so.
+#[test]
+fn a_hung_knot_off_the_model_hangs_nothing() {
+    let mut app = sketching(Insert::Hung, Shape::Polyline);
+    let points = [on_ball(&app, -0.5, 0.0), on_ball(&app, 1.5, 0.0)];
+    draw_up(&mut app, Shape::Polyline, &points, false);
+    let nodes = app.doc.node_count();
+    let entries = app.history.stats().undo_entries;
+    key(&mut app, Named::Enter);
+    assert_eq!(app.doc.node_count(), nodes, "a body was added");
+    assert_eq!(app.history.stats().undo_entries, entries, "an undo entry was pushed");
+    assert_eq!(app.status, "no cable: every point of a hung cable must be on the model");
+}
+
+// --- a closed line ---------------------------------------------------------------------
+
+/// **A closed line is a loop**: laid, the ball under the middle of the
+/// step from the last corner back to the first is inside the cable, and an
+/// open line through the same corners leaves it outside; hung, the closing
+/// span hangs.
+#[test]
+fn a_closed_line_lays_a_loop() {
+    let corners = |app: &Hani| {
+        [on_ball(app, -0.5, 0.3), on_ball(app, 0.0, -0.5), on_ball(app, 0.5, 0.3)]
+    };
+    for closed in [true, false] {
+        let mut app = sketching(Insert::Laid, Shape::Polyline);
+        let points = corners(&app);
+        draw_up(&mut app, Shape::Polyline, &points, closed);
+        key(&mut app, Named::Enter);
+        let closing = centre_over(&app, points[2].lerp(points[0], 0.5)).expect("off the ball");
+        assert_eq!(
+            inside(app.doc.active_volume(), closing),
+            closed,
+            "closed {closed}: the step back to the first corner"
+        );
+    }
+    let mut app = sketching(Insert::Hung, Shape::Polyline);
+    let points = corners(&app);
+    draw_up(&mut app, Shape::Polyline, &points, true);
+    let (last, first) = (centre_over(&app, points[2]), centre_over(&app, points[0]));
+    key(&mut app, Named::Enter);
+    let hang = hani_core::solid::hang(
+        last.expect("off the ball"),
+        first.expect("off the ball"),
+        app.inserts.sag,
+        -Vec3::Y,
+        HUNG_RUNS,
+    );
+    let cable = hung_cable(&app);
+    assert!(hang.iter().all(|at| inside(cable, *at)), "the closing span was not hung");
+}
+
+// --- the tube drawn while the line is up ----------------------------------------------
+
+/// How far `point` is from the nearest surface of `volume`, by its field,
+/// in millimetres.
+fn off_the_surface(volume: &hani_core::Volume, point: Vec3) -> f32 {
+    volume.sample_world(point).abs()
+}
+
+/// **The tube drawn is the surface of what Apply adds**: a laid Line, a
+/// laid closed Polyline and a hung Line, each up in Edit with its tube
+/// drawn. After Enter every corner of the tube is on the cable's surface,
+/// to a voxel and a half: the hung cable's own body, and of the ball with
+/// the laid cable, the corners clear of the ball as it was by half the
+/// radius (nearer it the soft join fills in, which the tube does not show).
+#[test]
+fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
+    let cases: [(&str, Insert, Shape, bool); 3] = [
+        ("laid line", Insert::Laid, Shape::Line, false),
+        ("laid loop", Insert::Laid, Shape::Polyline, true),
+        ("hung line", Insert::Hung, Shape::Line, false),
+    ];
+    for (case, cable, shape, closed) in cases {
+        let mut app = sketching(cable, shape);
+        let points: Vec<Vec2> = if closed {
+            vec![on_ball(&app, -0.5, 0.3), on_ball(&app, 0.0, -0.5), on_ball(&app, 0.5, 0.3)]
+        } else {
+            vec![on_ball(&app, -0.6, 0.3), on_ball(&app, 0.6, 0.2)]
+        };
+        draw_up(&mut app, shape, &points, closed);
+        assert!(app.inserts.sketched.is_some(), "{case}: no tube is drawn");
+        let tube = app.inserts.preview.clone();
+        assert!(!tube.is_empty(), "{case}: the tube is empty: {}", app.status);
+        let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+        key(&mut app, Named::Enter);
+        assert!(app.inserts.preview.is_empty(), "{case}: the tube stayed after Apply");
+        assert!(app.inserts.sketched.is_none(), "{case}: the tube's key stayed after Apply");
+        let tolerance = app.doc.voxel_size() * 1.5;
+        let mut tried = 0;
+        for corner in tube.iter().flatten() {
+            let off = if cable == Insert::Hung {
+                off_the_surface(hung_cable(&app), *corner)
+            } else if before.sample_world(*corner) > RADIUS * 0.5 {
+                off_the_surface(app.doc.active_volume(), *corner)
+            } else {
+                continue;
+            };
+            assert!(off < tolerance, "{case}: the tube's corner {corner} is {off} off the cable");
+            tried += 1;
+        }
+        assert!(tried > 200, "{case}: only {tried} corners tried");
+    }
+}
+
+/// **The tube follows the line**: drawn while the Line is still being
+/// dragged out, made again when a knot is dragged in Edit, and when the
+/// view is turned; and the same tube while nothing has changed.
+#[test]
+fn the_tube_follows_the_line_a_knot_dragged_and_the_view() {
+    let mut app = sketching(Insert::Laid, Shape::Line);
+    let (from, to) = (on_ball(&app, -0.6, 0.0), on_ball(&app, 0.2, 0.0));
+    pressed(&mut app, from);
+    moved(&mut app, to);
+    assert!(!app.inserts.preview.is_empty(), "no tube while the Line is dragged out");
+    released(&mut app);
+    let first = app.inserts.preview.clone();
+    update(&mut app, Message::Frame);
+    assert_eq!(app.inserts.preview, first, "the tube changed with nothing else");
+    let furthest = |tube: &[[Vec3; 3]]| {
+        tube.iter().flatten().map(|corner| corner.x).fold(f32::MIN, f32::max)
+    };
+    let reach = furthest(&first);
+    // The end knot dragged further right.
+    let further = on_ball(&app, 0.6, 0.0);
+    pressed(&mut app, to);
+    moved(&mut app, further);
+    let dragging = app.inserts.preview.clone();
+    released(&mut app);
+    assert!(
+        furthest(&dragging) > reach + 5.0,
+        "the tube did not follow the knot while it was dragged: {reach} to {}",
+        furthest(&dragging)
+    );
+    let knotted = app.inserts.preview.clone();
+    app.camera.yaw = 0.3;
+    app.publish_camera();
+    update(&mut app, Message::Frame);
+    assert_ne!(app.inserts.preview, knotted, "the tube stayed when the view turned");
+}
+
+/// **The tube is mirrored as the cable is**: with the X mirror on, a laid
+/// Line on the right of the ball draws a tube on the left too, and lays
+/// its twin there.
+#[test]
+fn the_tube_and_the_cable_are_mirrored() {
+    let mut app = sketching(Insert::Laid, Shape::Line);
+    update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+    let points = [on_ball(&app, 0.2, -0.3), on_ball(&app, 0.7, 0.2)];
+    draw_up(&mut app, Shape::Line, &points, false);
+    let left = app.inserts.preview.iter().flatten().filter(|corner| corner.x < -5.0).count();
+    let right = app.inserts.preview.iter().flatten().filter(|corner| corner.x > 5.0).count();
+    assert!(left > 0 && left == right, "the tube has {left} corners on the left, {right} right");
+    let middle = centre_over(&app, points[0].lerp(points[1], 0.5)).expect("off the ball");
+    key(&mut app, Named::Enter);
+    let twin = Vec3::new(-middle.x, middle.y, middle.z);
+    assert!(inside(app.doc.active_volume(), middle), "no cable");
+    assert!(inside(app.doc.active_volume(), twin), "no twin of the cable");
+}
+
+// --- the gesture ---------------------------------------------------------------------
+
+/// **One undo puts the cable back**: laid, the ball is as it was to the
+/// bit; hung, the body placed is gone.
+#[test]
+fn one_undo_takes_the_cable_back() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        let mut app = sketching(cable, Shape::Polyline);
+        let points =
+            [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.4), on_ball(&app, 0.6, 0.1)];
+        draw_up(&mut app, Shape::Polyline, &points, false);
+        let (field, nodes) =
+            (app.doc.active_volume().duplicated(glam::IVec3::ZERO), app.doc.node_count());
+        key(&mut app, Named::Enter);
+        assert!(
+            !hani_core::testing::same_field(&field, app.doc.active_volume())
+                || app.doc.node_count() > nodes,
+            "{cable:?}: nothing was added"
+        );
+        update(&mut app, Message::Undo);
+        assert!(
+            hani_core::testing::same_field(&field, app.doc.active_volume()),
+            "{cable:?}: one undo did not put the body back"
+        );
+        assert_eq!(app.doc.node_count(), nodes, "{cable:?}: one undo left a body");
+    }
+}
+
+/// **Escape puts the line away and adds nothing**, and says so; and the
+/// cable put down takes the line and its tube with it, and a Freehand only
+/// a cable is offered back to Drawn.
+#[test]
+fn escape_and_the_cable_put_down_add_nothing() {
+    let untouched = sketching(Insert::Laid, Shape::Line);
+    let mut app = sketching(Insert::Laid, Shape::Line);
+    let line = [on_ball(&app, -0.6, 0.0), on_ball(&app, 0.6, 0.0)];
+    draw_up(&mut app, Shape::Line, &line, false);
+    update(&mut app, Message::MenuClosed);
+    assert!(!app.sketch.sketcher.is_up(), "Escape left the line up");
+    assert_eq!(app.status, "cancelled the cable");
+    assert!(app.inserts.preview.is_empty() && app.inserts.sketched.is_none(), "the tube stayed");
+    assert!(same_field(&app, &untouched), "Escape added a cable");
+
+    let mut app = sketching(Insert::Laid, Shape::Freehand);
+    draw_up(&mut app, Shape::Freehand, &line, false);
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert!(!app.inserting(), "the cable is still in hand");
+    assert!(!app.sketch.sketcher.is_up(), "the line stayed up with the cable put down");
+    assert!(app.inserts.preview.is_empty() && app.inserts.sketched.is_none(), "the tube stayed");
+    assert_eq!(app.sketch.stroke_shape, None, "Freehand is still chosen for a brush");
+    assert!(same_field(&app, &untouched), "putting the cable down added one");
+}
+
+/// **With the strip at Drawn the drag is the cable's, as it was**: a
+/// press over the ball draws no line, and the drag lays the cable. Shown
+/// after a Line was chosen and put back.
+#[test]
+fn with_the_strip_at_drawn_the_drag_lays_the_cable() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        let mut app = sketching(cable, Shape::Line);
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(None)));
+        assert!(!app.stroke_sketches(), "{cable:?}: Drawn sketches");
+        let untouched = sketching(cable, Shape::Line);
+        let (nodes, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
+        let (from, to) = (on_ball(&app, -0.5, 0.3), on_ball(&app, 0.5, 0.3));
+        pressed(&mut app, from);
+        assert!(!app.sketch.sketcher.is_up(), "{cable:?}: the press drew a line");
+        for step in 1..=12 {
+            moved(&mut app, from.lerp(to, step as f32 / 12.0));
+        }
+        released(&mut app);
+        assert!(app.inserts.sketched.is_none(), "{cable:?}: a drag drew a sketch's tube");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{cable:?}: not one entry");
+        assert!(
+            !same_field(&app, &untouched) || app.doc.node_count() > nodes,
+            "{cable:?}: the drag laid nothing"
+        );
+    }
+}
+
+/// **Two knots a pixel apart** lay a ball of the cable, or say there is
+/// too little line; nothing worse.
+#[test]
+fn two_knots_a_pixel_apart() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        let mut app = sketching(cable, Shape::Polyline);
+        let at = on_ball(&app, 0.1, 0.1);
+        clicked(&mut app, at);
+        clicked(&mut app, at + v(1.0, 0.0));
+        key(&mut app, Named::Enter);
+        if app.sketch.sketcher.editing() {
+            key(&mut app, Named::Enter);
+        }
+        assert!(!app.sketch.sketcher.is_up(), "{cable:?}: the line stayed up: {}", app.status);
+    }
+}
+
+// --- the cost -----------------------------------------------------------------------
+
+/// What making the tube again costs when a knot of a long line is dragged,
+/// in a new document seen straight on: a Curve of twelve knots looping over
+/// the ball, laid and hung, at a radius of 3 mm and of 12 mm, with the X
+/// and Y mirrors on. The best and the worst of 20 moves of a knot, in
+/// milliseconds, each move one pointer event and the frame after it. Not a
+/// claim: run by hand,
+/// `cargo test --release -p hani-app -- --ignored what_a_move_of_a_knot_costs --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_move_of_a_knot_costs() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        for radius in [3.0, 12.0] {
+            let mut app = sketching(cable, Shape::Curve);
+            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::Y));
+            let points: Vec<Vec2> = (0..12)
+                .map(|step| {
+                    let angle = std::f32::consts::TAU * step as f32 / 13.0;
+                    on_ball(&app, 0.8 * angle.cos(), 0.8 * angle.sin() * (0.5 + step as f32 / 24.0))
+                })
+                .collect();
+            let sketch = draw_up(&mut app, Shape::Curve, &points, false);
+            let pixels = stroke_pixels(&sketch.line(), false).len();
+            let knot = points[5];
+            pressed(&mut app, knot);
+            let (mut best, mut worst) = (f32::INFINITY, 0.0_f32);
+            for step in 1..=20 {
+                let started = web_time::Instant::now();
+                moved(&mut app, knot + v(step as f32, 0.5 * step as f32));
+                update(&mut app, Message::Frame);
+                let took = started.elapsed().as_secs_f32() * 1000.0;
+                best = best.min(took);
+                worst = worst.max(took);
+            }
+            released(&mut app);
+            let triangles = app.inserts.preview.len();
+            eprintln!(
+                "{cable:?} radius {radius} mm: best {best:.2} ms, worst {worst:.2} ms a move, \
+                 {pixels} pixels of line, {triangles} triangles"
+            );
+        }
+    }
+}
