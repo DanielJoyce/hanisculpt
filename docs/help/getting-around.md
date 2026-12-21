@@ -255,7 +255,7 @@ Rest the pointer on a button to see what it does.
     greyed for, another tool or another workspace puts a line that is up
     away. Stroke is Drawn each time the application starts.
 - **A cable along a line.** With a cable in hand (*Cable* or *Hung
-  cable*, in Sculpt or Paint), Stroke offers **Freehand** as well, and
+  cable*, in Sculpt), Stroke offers **Freehand** as well, and
   with a shape chosen the line is the cable's path. While the line is
   up the cable is drawn along it, at the brush's radius, with its ends,
   and it follows a knot as you drag it and the view as you turn it.

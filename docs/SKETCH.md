@@ -687,8 +687,8 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 `app/insert_preview.rs`):
 
 - With a cable in hand, *Cable* (laid) or *Hung cable*, the Stroke strip
-  of K5 is live, in Sculpt and Paint, and offers Freehand besides
-  (`Offer::CABLE`). With Drawn the drag lays or hangs the cable as it
+  of K5 is live, in Sculpt (Paint puts a cable down and takes up the
+  paint brush), and offers Freehand besides (`sketch::CABLE`). With Drawn the drag lays or hangs the cable as it
   always did. With a shape a press draws the sketch, through the same
   state machine, keys and Edit as K5's.
 - What the cable follows is `Hani::cable_line`. Laid: each pixel of the

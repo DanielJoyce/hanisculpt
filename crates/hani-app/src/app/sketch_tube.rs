@@ -167,9 +167,14 @@ impl Hani {
     }
 
     /// What the tube along the sketch up now would be made from: nothing
-    /// without a cable in hand, a sketch for it, or the strip shown.
+    /// where Apply would lay no cable (with no cable in hand, with Shift
+    /// held, or with the active body not drawn, as [`Hani::lay_tube_along`]
+    /// refuses), nor without a sketch for it or the strip shown.
     fn sketched(&self) -> Option<Sketched> {
-        if self.sketch.purpose != Some(CutDrag::Stroke) || !self.cable_in_hand() {
+        if self.sketch.purpose != Some(CutDrag::Stroke) || !self.tube_wanted() {
+            return None;
+        }
+        if !self.active_is_drawn() {
             return None;
         }
         if !self.stroke_sketches() {
