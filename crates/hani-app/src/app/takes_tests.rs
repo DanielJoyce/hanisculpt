@@ -64,7 +64,7 @@ pub(in crate::app) enum Row {
     Stamp,
     /// A row of stamps along the stroke, spaced by the stamp's spacing,
     /// sized by a radius of its own (`Owner::StampRow`).
-    StampRow,
+    Stamps,
     Cut,
     Part,
     Measure,
@@ -158,7 +158,7 @@ pub(in crate::app) fn every_row() -> Vec<Row> {
     rows.extend(Rail::ALL.into_iter().map(row_of_rail));
     rows.extend([
         Row::Stamp,
-        Row::StampRow,
+        Row::Stamps,
         Row::SketchedStroke,
         Row::SketchedMask,
         Row::Insert,
@@ -227,7 +227,7 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.0)),
         ],
-        Row::StampRow => vec![
+        Row::Stamps => vec![
             Message::BrushKindChanged(BrushKind::Draw),
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.5)),
@@ -404,7 +404,7 @@ fn today(row: Row) -> &'static str {
         Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
-        Row::StampRow => "LLL++ SGGGx GGGsp -GG - -- GL L+ xx L L L-L+ ---",
+        Row::Stamps => "LLL++ SGGGx GGGsp -GG - -- GL L+ xx L L L-L+ ---",
         Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
         Row::Part => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
         Row::Measure => "GGGxx SGGGx GGGsp -GG G GG GG Gx xx G - G-Gx ---",

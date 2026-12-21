@@ -31,9 +31,10 @@ strength: setting Draw large no longer makes Smooth large, and a falloff
 chosen with the mask in hand no longer takes the brush's Round shape
 away. A tool not yet used this run starts at the size and falloff in hand
 when it is first picked. Shift smooths at the size of the tool in hand
-with the Smooth brush's own falloff and strength. A brush of the palette
-sets only the tool it becomes. None of it is kept when the application
-closes.
+with the Smooth brush's own falloff and strength, in Paint too; with the
+mask in hand it blurs the mask at the mask's own. *Scale with model*
+scales every tool's size. A brush of the palette sets only the tool it
+becomes. None of it is kept when the application closes.
 
 ### Fixed: "Rebuild view" was not heard while a tool was in hand
 
