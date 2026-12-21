@@ -146,6 +146,9 @@ mod panel;
 mod pattern_controls;
 mod shape_reading;
 mod shelf;
+// Shift smooths over an insert and the stamp in Sculpt (issue 570). See
+// `app/shift_smooths.rs`.
+mod shift_smooths;
 mod snip;
 mod tips;
 mod touch;
@@ -712,6 +715,9 @@ pub struct Hani {
     cursor: Option<Vec2>,
     viewport_size: Vec2,
     shift: bool,
+    /// What the drag of Sculpt down began as, with an insert or the stamp
+    /// in hand. See `app/shift_smooths.rs`.
+    over: Option<shift_smooths::Over>,
     control: bool,
     /// Alt, which inverts the brush the same way control does.
     alt: bool,
@@ -2357,6 +2363,7 @@ impl Hani {
             cursor: None,
             viewport_size: Vec2::new(1280.0, 720.0),
             shift: false,
+            over: None,
             control: false,
             alt: false,
             perf: Perf::default(),

@@ -1282,6 +1282,10 @@ impl Hani {
         if self.tool != super::Tool::Sculpt {
             return None;
         }
+        // Nor while Shift smooths over it: `app/shift_smooths.rs`.
+        if self.smooths_over() {
+            return None;
+        }
         let what = self.inserts.what?;
         // A map dragged out past the largest it can be stamped at, while
         // the drag that holds it there is on.

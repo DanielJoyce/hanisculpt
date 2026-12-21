@@ -158,7 +158,10 @@ Rest the pointer on a button to see what it does.
   the whole palette up under the pointer.
 - **Shift** held smooths, at the Smooth brush's strength and the radius of
   the brush in hand: choose Smooth and set its strength to change how hard
-  Shift smooths. **Ctrl** or **Alt** held carves instead of adding.
+  Shift smooths. It smooths with an insert, a cable or the stamp in hand
+  too, in place of setting it down; a drag stays what it was when the
+  button went down, whatever Shift does after. **Ctrl** or **Alt** held
+  carves instead of adding.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works

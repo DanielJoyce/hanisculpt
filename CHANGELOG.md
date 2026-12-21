@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: Shift did not smooth with an insert, a cable or the stamp in hand
+
+In Sculpt, Shift held, or a pen's button set to smooth, now smooths with
+an insert brush, a cable or pipe, or the stamp in hand, as it does with
+every other brush: at the Smooth brush's strength and the radius of the
+brush in hand. Until now a Shift drag set the insert, the cable or the
+stamp down, or did nothing, and smoothed nothing. A drag stays what it
+began as: Shift pressed partway through does not turn an insert into a
+smoothing, and Shift let go partway through a smoothing does not set the
+insert down. While Shift is held the bar shows the Smooth brush's
+controls. In Transform's Place, a drag sets the part down whatever is
+held, as before.
+
 ### Fixed: a small project file could ask for far more memory than it held
 
 A project's paint and paint layers are now counted against the same limit

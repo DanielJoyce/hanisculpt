@@ -457,7 +457,8 @@ pub(super) struct Takes {
 impl Hani {
     /// What is in hand, as the brush's controls see it. In the order
     /// `rail_lit` asks: measuring over every tool, then the tool, a part
-    /// in hand, the stamp, and the brush's kind.
+    /// in hand, the stamp, and the brush's kind; Shift over a part or the
+    /// stamp in Sculpt is the Smooth brush, before either.
     pub(super) fn tool_in_hand(&self) -> ToolInHand {
         use crate::message::PaintTouch;
         if self.measure.armed {
@@ -472,6 +473,11 @@ impl Hani {
             Tool::Look => return ToolInHand::Look,
             Tool::Transform => return ToolInHand::Gizmo,
             Tool::Sculpt => {}
+        }
+        // Shift over an insert or the stamp is the Smooth brush. See
+        // `app/shift_smooths.rs`.
+        if self.smooths_over() {
+            return ToolInHand::Field { levels: self.levels_to_a_plane() };
         }
         if let Some(what) = self.inserts.what {
             return if what.is_cable() { ToolInHand::Cable } else { ToolInHand::Shape };

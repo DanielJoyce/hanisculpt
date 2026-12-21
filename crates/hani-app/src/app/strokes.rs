@@ -526,9 +526,15 @@ impl Hani {
     }
 
     pub(super) fn sculpt_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
+        // Shift over an insert or the stamp smooths, and what the drag is
+        // is taken at its press. See `app/shift_smooths.rs`.
+        if start {
+            self.take_what_the_drag_is();
+        }
+        let smooths_over = self.smooths_over();
         // A shape or a cable being added is a gesture of its own too. See
         // `app/adding.rs`.
-        if self.inserting() {
+        if self.inserting() && !smooths_over {
             self.add_to(pixel, direction, start);
             return;
         }
@@ -537,7 +543,7 @@ impl Hani {
         // in Sculpt: every touch of the paint brush is reached from here,
         // and with Stamp on each of them pressed the picture into the model
         // (issue 265). See `app/picture_in_hand.rs`.
-        if self.stamping() {
+        if self.stamping() && !smooths_over {
             self.stamp_to(pixel, direction, start);
             return;
         }
@@ -662,9 +668,17 @@ impl Hani {
     /// Smooth is mostly used. Over Paint, whose card has its colour where a
     /// strength would be, it is Smooth's strength too. The strength is set by
     /// choosing Smooth and setting it there; Draw's own is left alone.
+    ///
+    /// A drag of Sculpt begun with an insert or the stamp in hand is what
+    /// it began as, whatever Shift does after the press: see
+    /// `app/shift_smooths.rs`.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
-        if !self.smoothing() {
+        let smoothing = match self.begun_over() {
+            Some(over) => over == shift_smooths::Over::Smooths,
+            None => self.smoothing(),
+        };
+        if !smoothing {
             return self.brush;
         }
         let slot = Self::strength_slot(BrushKind::Smooth);
