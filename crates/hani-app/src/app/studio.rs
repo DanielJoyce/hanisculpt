@@ -623,16 +623,16 @@ impl Hani {
     ///
     /// The amounts decide which classic brush it goes by, and that may be
     /// another than it went by a moment ago: a Draw with its push taken
-    /// out and some smoothing put in is a brush of Smooth's family. It is
-    /// still the brush that was in hand, so it keeps the radius, falloff
-    /// and strength it had and does not take up the ones its new family was
-    /// last used at.
+    /// out and some smoothing put in is a brush of Smooth's family. Then it
+    /// is that family's tool, and its radius, falloff and strength are that
+    /// family's own, put away and brought out as any change of tool's are
+    /// (`app/tool_own.rs`): no tool's numbers are changed by it (issue 578).
+    /// Until then the numbers in hand were carried to the new family, and
+    /// written over the ones it was left at.
     fn actions_changed(&mut self, actions: Actions) {
         let (kind, custom) = super::presets::held(actions);
         if kind != self.brush.kind {
-            let own = self.own(self.brush_owners().falloff);
             self.retool(|app| app.brush.kind = kind);
-            self.set_own(self.brush_owners().falloff, |now| *now = own);
         }
         self.studio.custom = custom;
         self.studio.stamp_on = false;

@@ -24,6 +24,7 @@
 use hani_core::paint::catch::CatchScratch;
 
 use super::Hani;
+use super::takes::ToolInHand;
 use crate::message::PaintTouch;
 
 /// The tint: the brush ring's own orange, so that it reads over any paint.
@@ -46,10 +47,14 @@ pub(super) struct DryPreview {
 }
 
 impl Hani {
-    /// Whether the catch is to be shown: the paint brush with the Drybrush
-    /// or the Sponge touch, over the model, with no stroke under way.
+    /// Whether the catch is to be shown: a stroke of the paint brush is
+    /// what a press would make, with the Drybrush or the Sponge touch, over
+    /// the model, with no stroke under way. Not with another tool over the
+    /// paint brush, the mask's among them (issue 585), and not under Shift,
+    /// which smooths in the paint brush's place.
     pub(super) fn shows_the_catch(&self) -> bool {
-        self.effective_brush().kind == hani_core::BrushKind::Paint
+        self.tool_in_hand() == ToolInHand::PaintStroke
+            && self.effective_brush().kind == hani_core::BrushKind::Paint
             && matches!(self.touch.kind, PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
             && self.hover.is_some()
@@ -210,6 +215,51 @@ mod tests {
         assert_eq!(shown(&mut app), 0, "the face from the light was tinted");
         app.hover = Some(light * half);
         assert!(shown(&mut app) > 0, "the lit face showed nothing wanting the light");
+    }
+
+    /// The catch is drawn only where a press would lay a stroke of the
+    /// drybrush or the sponge: with the paint brush lit on the rail, in
+    /// Paint or taken up in Sculpt, and Shift not held, which smooths in
+    /// its place. Over every other tool of every workspace, with the paint
+    /// brush under it or not, it is not (issue 585).
+    ///
+    /// On `main` it failed at Paint with the mask up, the maintainer's own
+    /// case, and at measuring, Cut, Part, Look and the gizmo with the
+    /// paint brush under them: each drew the catch, which asked only the
+    /// brush's kind.
+    #[test]
+    fn the_catch_is_shown_only_where_a_press_would_paint() {
+        use super::super::test_support::app;
+        use crate::message::{PointerEvent, Rail, Workspace};
+        let mut wrong = Vec::new();
+        for workspace in Workspace::ALL {
+            for rail in Rail::ALL {
+                for touch in [PaintTouch::Drybrush, PaintTouch::Sponge, PaintTouch::Loaded] {
+                    let mut app = app();
+                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                    update(&mut app, Message::PaintTouchChosen(touch));
+                    update(&mut app, Message::WorkspaceChosen(workspace));
+                    update(&mut app, Message::RailChosen(rail));
+                    app.hover = Some(Vec3::ZERO);
+                    for shift in [false, true] {
+                        let modifiers = PointerEvent::Modifiers { shift, control: false, alt: false };
+                        update(&mut app, Message::Pointer(modifiers));
+                        let paints = app.rail_lit() == Rail::Paint
+                            && matches!(touch, PaintTouch::Drybrush | PaintTouch::Sponge)
+                            && !shift;
+                        if app.shows_the_catch() != paints {
+                            wrong.push(format!(
+                                "{workspace:?}, {rail:?} pressed, {:?} lit, {touch:?}, Shift \
+                                 {shift}: the catch {}",
+                                app.rail_lit(),
+                                if paints { "not shown" } else { "shown" },
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// What showing the catch costs a pointer move, on the edge of a box,
