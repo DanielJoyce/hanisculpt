@@ -913,23 +913,33 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
             assert_eq!(whole(&app), left, "{name}, by {by:?}");
         }
     }
-    // Over a part in Transform the change is the part's: put away, the
-    // brush under comes back as it was.
+    // Over a part in Transform the stamp's height is the part's: put away,
+    // the brush under comes back as it was. Round and the strength are the
+    // brush's own, part or none (issue 446), and go to the brush under as
+    // they would with nothing in hand.
     //
     // Since issue 333 (issue 270, piece 3b) no control sends "strength"
     // with a part in hand: Strength is not shown in Transform, is greyed in
-    // Sculpt, and the U drag moves nothing (`app/place/tests.rs`). The
-    // message is still taken, and what it changes still goes with the part,
-    // so this keeps that road whole; it is no longer one a user can take.
-    let over: [Named; 3] = [
-        ("round", |app| set(app, StudioMessage::RoundChosen)),
-        ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
-        ("strength", |app| update(app, Message::BrushStrengthChanged(0.27))),
+    // Sculpt, and the U drag moves nothing (`app/place/tests.rs`); the
+    // falloff and Round are greyed with it. The messages are still taken,
+    // so this keeps those roads whole; they are no longer ones a user can
+    // take.
+    let over: [(Named, bool); 3] = [
+        (("round", |app| set(app, StudioMessage::RoundChosen)), false),
+        (("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))), true),
+        (("strength", |app| update(app, Message::BrushStrengthChanged(0.27))), false),
     ];
-    for (name, change) in over {
+    for ((name, change), the_parts) in over {
         let mut app = app();
         choose(&mut app, "Clay");
-        let clay = whole(&app);
+        let clay = if the_parts {
+            whole(&app)
+        } else {
+            let mut plain = super::super::row_tests::app();
+            choose(&mut plain, "Clay");
+            change(&mut plain);
+            whole(&plain)
+        };
         enter(&mut app, Workspace::Transform);
         update(&mut app, Message::RailChosen(Rail::Place));
         assert!(app.inserting());

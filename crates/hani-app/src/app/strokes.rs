@@ -639,7 +639,7 @@ impl Hani {
         // sense for quickly smoothing on toggle." Smooth's own is held to
         // what the document allows, as it is when Smooth is taken up: a
         // file opened while it was kept may allow less.
-        let radius = if self.tool_in_hand().reads().radius {
+        let radius = if self.tool_in_hand_with(|_| false).reads().radius {
             self.brush.radius
         } else {
             smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())
