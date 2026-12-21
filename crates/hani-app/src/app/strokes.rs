@@ -674,7 +674,7 @@ impl Hani {
     /// `app/shift_smooths.rs`.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
-        let smoothing = match self.begun_over().filter(|_| std::env::var("MEND_OUT").as_deref() != Ok("brush")) {
+        let smoothing = match self.begun_over() {
             Some(over) => over == shift_smooths::Over::Smooths,
             None => self.smoothing(),
         };
