@@ -289,11 +289,11 @@ impl StudioState {
         self.gesture.take_cost()
     }
 
-    /// Back to the classic brush: no amounts of its own, no profile a
-    /// falloff curve does not have, no stamp.
+    /// Back to the classic brush: no amounts of its own, no flat middle,
+    /// no stamp. The Round shape stays, which is the falloff the tool in
+    /// hand was set to and its own (issue 446, `app/tool_own.rs`).
     pub(super) fn put_away(&mut self) {
         self.custom = None;
-        self.round = false;
         self.plateau = 0.0;
         self.tip_on = false;
         self.build_up = true;
@@ -310,7 +310,12 @@ impl StudioState {
     /// The cross-section of the stroke: the ball's or the classic brush's
     /// falloff curve, with the flat middle.
     pub(super) fn profile(&self, falloff: FalloffCurve) -> Profile {
-        let shape = if self.round { Shape::Round } else { Shape::of(falloff) };
+        self.profile_of(falloff, self.round)
+    }
+
+    /// The cross-section with `falloff`, or the ball's if `round`.
+    pub(super) fn profile_of(&self, falloff: FalloffCurve, round: bool) -> Profile {
+        let shape = if round { Shape::Round } else { Shape::of(falloff) };
         Profile { shape, plateau: self.plateau }
     }
 
@@ -607,10 +612,11 @@ impl Hani {
     }
 
     /// The brush's own strength, which with the mask tool up is not the
-    /// one in hand: that one is the mask's.
+    /// one in hand: that one is the mask's. For the tests, which ask it
+    /// of every surface (`app/takes_tests.rs`).
+    #[cfg(test)]
     pub(super) fn own_strength(&self) -> f32 {
-        let slot = Self::strength_slot(self.brush.kind);
-        if self.live_strength_slot() == slot { self.brush.strength } else { self.strengths[slot] }
+        self.own(self.brush_owners().strength).strength
     }
 
     /// Change what the brush in hand does.
@@ -618,16 +624,15 @@ impl Hani {
     /// The amounts decide which classic brush it goes by, and that may be
     /// another than it went by a moment ago: a Draw with its push taken
     /// out and some smoothing put in is a brush of Smooth's family. It is
-    /// still the brush that was in hand, so it keeps the strength it had
-    /// and does not take up the one its new family was last used at.
+    /// still the brush that was in hand, so it keeps the radius, falloff
+    /// and strength it had and does not take up the ones its new family was
+    /// last used at.
     fn actions_changed(&mut self, actions: Actions) {
         let (kind, custom) = super::presets::held(actions);
         if kind != self.brush.kind {
-            let strength = self.own_strength();
-            self.swap_strength(|app| {
-                app.brush.kind = kind;
-                app.strengths[Self::strength_slot(kind)] = strength;
-            });
+            let own = self.own(self.brush_owners().falloff);
+            self.retool(|app| app.brush.kind = kind);
+            self.set_own(self.brush_owners().falloff, |now| *now = own);
         }
         self.studio.custom = custom;
         self.studio.stamp_on = false;
@@ -643,13 +648,17 @@ impl Hani {
             (None, None) => StampOf::InHand,
         };
         let stamp = self.studio.stamp_on.then_some((picture, self.studio.stamp_height));
+        // The brush's own numbers, and not the mask's with the mask up; the
+        // size a cable's or a row of stamps' where that is in hand.
+        let owners = self.brush_owners();
+        let brush = self.own(owners.falloff);
         Preset {
             name,
             kind: self.brush.kind,
             custom: self.studio.custom,
-            profile: self.studio.profile(self.brush.falloff),
-            size_mm: Some(self.brush.radius),
-            strength: Some(self.own_strength()),
+            profile: self.studio.profile_of(brush.falloff, brush.round),
+            size_mm: Some(self.own(owners.radius).radius),
+            strength: Some(brush.strength),
             stamp,
             along: if self.studio.stamp_on { self.studio.stamp_along } else { 0.0 },
             tip: self.studio.tip_on.then_some(picture),
@@ -705,30 +714,15 @@ impl Hani {
                 // not there, the one in hand stays in hand, which a test
                 // of exactly that caught.
                 self.inserts.put_away();
-                // The brush and its strength as `BrushKindChanged` and
-                // `BrushStrengthChanged` set them: the strength goes to the
-                // brush's own slot, so that with the mask tool up it waits
-                // there and does not become the mask's. A brush that says
-                // nothing of its strength takes up what its family was
-                // last used at, as the classic brush's own button does.
-                self.swap_strength(|app| {
-                    app.brush.kind = preset.kind;
-                    if let Some(strength) = preset.strength {
-                        app.strengths[Self::strength_slot(preset.kind)] = strength;
-                    }
-                });
-                if let Some(curve) = preset.profile.shape.curve() {
-                    self.brush.falloff = curve;
-                }
-                if let Some(size) = preset.size_mm {
-                    self.brush.radius = size.clamp(super::MIN_RADIUS_MM, self.max_radius());
-                }
+                // The brush as `BrushKindChanged` sets it. Its radius,
+                // falloff and strength are set last, when what it is in
+                // hand as is settled.
+                self.retool(|app| app.brush.kind = preset.kind);
                 // The rest through the studio block's own setters, which
                 // is what keeps "amounts of its own or the stamp, not
                 // both" in one place.
                 self.studio.put_away();
                 self.studio.custom = preset.custom;
-                self.studio.round = preset.profile.shape == Shape::Round;
                 self.studio.set(StudioMessage::PlateauChanged(preset.profile.plateau));
                 // The picture, for the stamp or for the tip: one of the
                 // application's by name, or whichever is in hand.
@@ -764,6 +758,7 @@ impl Hani {
                     let setup = self.inserts.hold_group(&preset, setup);
                     self.take_up(setup);
                 }
+                self.preset_numbers(&preset);
                 self.status = match missing {
                     Some(why) => format!("brush: {}, but {why}", preset.name),
                     None => format!("brush: {}", preset.name),
@@ -1069,7 +1064,7 @@ impl Hani {
         let in_hand = brush.kind == self.brush.kind;
         let custom = self.studio.custom.filter(|_| in_hand);
         let tip = (in_hand && self.studio.tip_on).then(|| Arc::clone(&self.studio.alpha));
-        let profile = self.studio.profile(brush.falloff);
+        let profile = self.profile_for(brush);
         let one_layer = in_hand && !self.studio.build_up;
         let classic = custom.is_none()
             && tip.is_none()
