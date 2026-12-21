@@ -218,6 +218,18 @@ fn a_layer_added_copied_or_settled_is_refused_at_the_ceiling() {
     }
 }
 
+/// A touch chosen that wants a layer of its own blend, a wash on the
+/// coated Normal layer, adds the layer through `suit_the_layer`: refused at
+/// the ceiling, and added under the shipped one. Every other road to it, a
+/// stroke, a paint of the rack or a varnish taken up, suits the layer by
+/// the same door.
+#[test]
+fn a_layer_suited_to_a_touch_is_refused_at_the_ceiling() {
+    let wash = Message::PaintTouchChosen(PaintTouch::Wash);
+    refused_at_the_charge(coated(), "a new layer", std::slice::from_ref(&wash));
+    goes_through(coated(), "a new layer", &[wash]);
+}
+
 /// What takes the charge down or keeps it is never refused: a layer
 /// deleted, merged, renamed or chosen, at a ceiling under the document.
 #[test]
