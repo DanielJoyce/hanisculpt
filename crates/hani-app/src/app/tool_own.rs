@@ -35,7 +35,9 @@
 //!   (`app/brush_in_hand.rs`);
 //! - the mask, its shapes included, which read none and keep the mask's;
 //! - each paint tool, by its touch (Loaded, Drybrush, Sponge, Wash,
-//!   Contrast, Airbrush, Decal; Fill reads no radius and keeps one unread);
+//!   Contrast, Airbrush, Decal; Fill reads no radius and keeps one unread)
+//!   and, as a sculpt brush is, by its bench: the paint brush taken up in
+//!   Sculpt by the rail is Sculpt's;
 //! - a row of stamps, whose radius is the size of each stamp (`StampRow`);
 //! - a cable, whose radius is its thickness, on Sculpt and on Transform's
 //!   Place.
@@ -79,8 +81,9 @@ pub(crate) enum Owner {
     Brush(Bench, BrushKind),
     /// The mask, with its shapes.
     Mask,
-    /// A paint tool.
-    Paint(PaintTouch),
+    /// A paint tool, by the bench it is on (the paint brush can be taken
+    /// up in Sculpt too) and its touch.
+    Paint(Bench, PaintTouch),
     /// A row of stamps: its radius is the size of each stamp.
     StampRow,
     /// A cable: its radius is the thickness.
@@ -92,7 +95,7 @@ impl Owner {
     /// brush, or the paint tool `touch`.
     pub(crate) fn of_brush(bench: Bench, kind: BrushKind, touch: PaintTouch) -> Self {
         match kind {
-            BrushKind::Paint => Self::Paint(touch),
+            BrushKind::Paint => Self::Paint(bench, touch),
             kind => Self::Brush(bench, kind),
         }
     }
@@ -108,7 +111,7 @@ impl Owner {
     fn first(self, in_hand: Own) -> Own {
         let strength = match self {
             Self::Brush(_, kind) => kind.default_strength(),
-            Self::Paint(_) => BrushKind::Paint.default_strength(),
+            Self::Paint(..) => BrushKind::Paint.default_strength(),
             Self::Mask => MAX_MASK_STRENGTH,
             // Neither reads a strength, so neither is ever whose one is.
             Self::StampRow | Self::Cable => in_hand.strength,
