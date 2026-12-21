@@ -2,9 +2,9 @@
 
 //! How hard a stamp bites is one rule, [`gain`] (issue 430): strength times
 //! pressure, held to `0..=1`, on the classic path, a brush of several
-//! actions, a layer and the mask alike. Until then they had four (none,
-//! none, at most 1, and 0 to 1), so a strength past 1 bit harder on two of
-//! them and not on the others.
+//! actions, a layer, Move and the mask alike. Until then they had four
+//! rules and Move a fifth (none, none, at most 1, 0 to 1, and at least 0),
+//! so a strength past 1 bit harder on three of them and not on the others.
 
 use glam::{IVec3, Vec3};
 
@@ -68,6 +68,18 @@ fn layer(strength: f32) -> Volume {
     volume
 }
 
+/// A drag of Move at `strength`, three voxels across the top of the ball.
+fn moved(strength: f32) -> Volume {
+    let (mut volume, stamp) = ball();
+    let brush = Brush { kind: BrushKind::Move, radius: 8.0, strength, ..Brush::default() };
+    let mut scratch = BrushScratch::new();
+    let mut drag = MoveStroke::new();
+    drag.begin(scratch.settle(&mut volume), &brush, stamp.centre, Symmetry::OFF, Vec3::ZERO);
+    drag.drag_to(scratch.settle(&mut volume), stamp.centre + Vec3::X * 3.0, 1.0);
+    drag.end();
+    volume
+}
+
 /// One stamp of the mask at `strength` and, with `blur`, one of Blur after
 /// it at `strength`: the protection across the top of the ball.
 fn mask(strength: f32, blur: bool) -> Vec<u8> {
@@ -119,6 +131,7 @@ fn past_all_of_its_strength_a_stamp_bites_as_at_all_of_it_on_every_path() {
         ("the classic path", classic as fn(f32) -> Volume),
         ("a brush of actions", compound),
         ("a layer", layer),
+        ("Move", moved),
     ] {
         assert_same_bits(&at(1.5), &at(1.0), path);
         assert!(!crate::testing::same_field(&at(1.0), &at(0.9)), "{path}: 1 is held lower");

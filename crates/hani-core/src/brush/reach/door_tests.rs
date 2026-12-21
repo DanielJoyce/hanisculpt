@@ -159,3 +159,39 @@ fn a_brush_that_smooths_and_inflates_leaves_no_copy_for_the_next_stamp() {
     let (count, most) = differ(&run(true), &run(false), lo, hi);
     assert_eq!(count, 0, "{count} voxels differ, by up to {most}");
 }
+
+/// A writer that did not end the frame (here a stamp given a scratch of
+/// its own) leaves kept stamps of a field that is no longer there: a debug
+/// build stops at them, where they were once forgotten without a word.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a writer, or the stroke's end, did not end the frame")]
+fn a_writer_that_does_not_end_the_frame_stops_a_debug_build() {
+    among_smooth(false, &|volume, point, normal, _, _| {
+        let draw = Brush { kind: BrushKind::Draw, radius: 8.0, strength: 0.8, ..Brush::default() };
+        let stamp = Stamp::new(point, normal, BrushDirection::Add);
+        draw.apply(volume, &stamp, &mut BrushScratch::new());
+    });
+}
+
+/// Kept stamps left at a stroke's end are not the next stroke's to make.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a writer, or the stroke's end, did not end the frame")]
+fn kept_stamps_carried_into_the_next_stroke_stop_a_debug_build() {
+    let (start, centre) = ball(60.0, Some(10.0));
+    let brush = smooth(15.0, 0.8);
+    let mut volume = start.shape_only();
+    let mut scratch = BrushScratch::new();
+    scratch.smooth_by_frames(true);
+    let towards = Vec3::Y;
+    for _ in 0..2 {
+        volume.begin_stroke();
+        for _ in 0..2 {
+            let point = centre + towards * out_along(&volume, centre, towards);
+            let normal = volume.gradient_world(point);
+            brush.apply(&mut volume, &Stamp::new(point, normal, BrushDirection::Add), &mut scratch);
+        }
+        drop(volume.end_stroke());
+    }
+}
