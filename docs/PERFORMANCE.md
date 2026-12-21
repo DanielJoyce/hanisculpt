@@ -3536,6 +3536,48 @@ nor whether it is this branch's: the after side also carries what
 `main` gained from ba33034 to 387b989. A sighting for issue 62, under
 0.04 ms a stamp.
 
+### One door before a write, and a copy not kept (2026-12-21, issues 430 and 272)
+
+Not a change made for speed. Every writer of the field ends Smooth's frame
+before it writes (`brush/door.rs`), and a brush that smooths and does
+something else besides, with build-up on, no longer keeps its copy of the
+field from one stamp to the next (`Compound::run`): the copy was stale,
+since the brush's own write had changed the field under it, and now each
+stamp makes its own. The second is where the cost is.
+
+`what_a_layer_costs` (`brush/compound/layer.rs`, ignored; `cargo test
+--release -p hani-core --lib what_a_layer_costs -- --ignored
+--nocapture`), before (00fdf84) and after (this branch), two runs a side,
+interleaved, on the i7-10850H shared with other agents' builds, load
+(`uptime`) 3.5 to 7.3. Milliseconds a stamp, the runs in the order they
+were taken, for the two brushes that smooth and do more:
+
+| Brush, radius in voxels | Build-up on, before | after | Build-up off, before | after |
+|---|---|---|---|---|
+| Draw that smooths, 8 | 0.246, 0.246 | 0.363, 0.369 | 1.747, 1.770 | 1.941, 1.921 |
+| Draw that smooths, 12 | 0.512, 0.521 | 0.680, 0.678 | 3.473, 3.461 | 3.501, 3.471 |
+| Draw that smooths, 24 | 0.871, 0.839 | 1.268, 1.542 | 12.353, 10.393 | 9.172, 10.855 |
+| Draw that smooths, 48 | 4.995, 3.220 | 4.372, 7.063 | 38.276, 39.704 | 40.054, 38.388 |
+| Clay that smooths, 8 | 0.212, 0.224 | 0.355, 0.365 | 1.898, 1.883 | 1.671, 1.898 |
+| Clay that smooths, 12 | 0.435, 0.438 | 0.605, 0.607 | 3.291, 3.311 | 3.315, 3.309 |
+| Clay that smooths, 24 | 0.744, 0.739 | 1.451, 1.226 | 8.030, 10.208 | 10.264, 7.306 |
+| Clay that smooths, 48 | 3.093, 3.053 | 4.118, 4.138 | 38.932, 38.361 | 38.951, 39.540 |
+
+With build-up on, a stamp of a brush that smooths and does more costs
+0.12 to 0.17 ms more at 8 and 12 voxels, 0.4 to 0.7 ms at 24, and about
+1 ms at 48 (Clay's runs agree; Draw's at 48 spread from 3.2 to 7.1 on
+both sides): the copy each stamp now makes. The other rows (a layer,
+build-up off; every brush that does one thing) move both ways under this
+load: higher after in both runs in some (Draw at 48 with build-up on, by
+0.25 to 0.56 ms; a layer of Draw that smooths at 8, by 0.15 to 0.19),
+lower in others (Clay at 48 with build-up on; a layer of Flatten at 24).
+Neither a layer nor a brush that does one thing uses the copy, and their
+one new call ends a frame that holds nothing, so I read these as the
+load's; the whole table is in the pull request. For issue 62: the copy could be brought up to date over the
+bricks the brush's own write touched, in place of made again.
+
+STROKE
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
