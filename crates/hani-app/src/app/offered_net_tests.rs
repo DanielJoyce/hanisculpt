@@ -8,6 +8,7 @@
 use super::net::{DISCARDED, Found, NET, NET_NAMES, Net, Why, net_name, settle};
 use super::test_support::*;
 use super::*;
+use crate::message::WorkbenchMessage;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -422,10 +423,10 @@ fn nine_quits_that_let_the_work_go_leave_no_net() {
 }
 
 /// Ask for the restart into a downloaded update as the person does, and
-/// answer Discard to the prompt: the install begins, and its task, which
-/// would swap the binary, is dropped unrun. Returns the window's id, for
-/// the install's answer.
-fn restart_letting_the_work_go(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
+/// answer Discard if the prompt asks about unsaved work: the install
+/// begins, and its task, which would swap the binary, is dropped unrun.
+/// Returns the window's id, for the install's answer.
+fn restart(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
     let id = iced::window::Id::unique();
     app.downloaded_update = Some(scratch.join("staged"));
     app.offer = Some(crate::update::Offer {
@@ -442,66 +443,111 @@ fn restart_letting_the_work_go(app: &mut Hani, scratch: &Scratch) -> iced::windo
         directory: scratch.join(""),
     });
     update(app, Message::UpdateInstallRequested(id));
-    assert!(app.confirm.is_some(), "the restart did not ask about the unsaved work");
-    update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    if app.confirm.is_some() {
+        update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    }
     assert!(app.installing_update, "the install did not begin: {}", app.status);
     id
 }
 
-/// A restart answered with Discard, and nothing done while the update
-/// installs, closes the window as a quit does, and takes the session's
-/// own net with it. The interval that passes in the install writes no
-/// net of the work let go.
+/// A restart on which the work was let go keeps the last autosave of it:
+/// the net stands after the install, and the next start offers it, with
+/// its Recover and its Discard. Taking it only for what was let go waits
+/// for the close to ask again (issue 568).
 #[test]
-fn a_restart_answered_and_installed_with_nothing_done_since_takes_the_net_away() {
+fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     let scratch = Scratch::new("offered-restart");
     let places = scratch.places();
     let mut app = app_over(places.clone());
     stroke_and_autosave(&mut app);
-    assert!(wrote_a_net(&app), "the session wrote no net");
-    let id = restart_letting_the_work_go(&mut app, &scratch);
+    let net = app.net.written().expect("the session writes").to_path_buf();
+    let bytes = std::fs::read(&net).expect("the session wrote no net");
+    let id = restart(&mut app, &scratch);
+    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+
+    assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the restart took the net away");
+    drop(app);
+    let next = app_over(places);
+    assert_eq!(next.status, "an autosave from a previous session is in File > Recover");
+    assert_eq!(next.net.read(), Some(net.as_path()), "the next start does not offer it");
+}
+
+/// The install can end with the workbench up, where `unsaved` is the
+/// piece's and the model's is set aside. A stroke on the model, written by
+/// an interval, and the workbench opened before the install's end: the net
+/// stands, and holds the stroke.
+#[test]
+fn an_install_that_ends_on_the_workbench_leaves_the_models_net() {
+    let scratch = Scratch::new("offered-restart-bench");
+    let places = scratch.places();
+    let mut app = app_over(places.clone());
+    let id = restart(&mut app, &scratch);
+    assert!(app.confirm.is_none(), "the restart asked with nothing unsaved");
+
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
     wait_out_the_interval(&mut app);
+    let net = app.net.written().expect("the session writes").to_path_buf();
+    let written = std::fs::read(&net).expect("the interval wrote no net of the stroke");
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    assert!(app.on_the_bench() && !app.unsaved, "the piece is not what is in hand");
+    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+
+    assert_eq!(std::fs::read(&net).ok(), Some(written), "the restart took the stroke's net away");
+}
+
+/// With nothing unsaved in the document, the restart closes as a quit
+/// does, and takes the session's own net with it.
+#[test]
+fn a_restart_with_nothing_unsaved_takes_the_sessions_net_away() {
+    let scratch = Scratch::new("offered-restart-clean");
+    let places = scratch.places();
+    let mut app = app_over(places.clone());
+    stroke_and_autosave(&mut app);
+    assert!(wrote_a_net(&app), "the session wrote no net");
+    // The fixture's shortcut to a net of the session's own on disk with
+    // nothing unsaved.
+    app.unsaved = false;
+    let id = restart(&mut app, &scratch);
+    assert!(app.confirm.is_none(), "the restart asked with nothing unsaved");
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
     assert_eq!(nets_on_disk(&places), Vec::<String>::new(), "the restart left the net");
 }
 
-/// A stroke laid while the update installs was never answered for: the
-/// interval writes it to the net, and the restart leaves the net, to be
-/// offered at the next start as after a crash.
+/// An install that refuses changes nothing of what is unsaved: off the
+/// workbench, after the work let go, and after a save while it ran.
 #[test]
-fn a_stroke_laid_while_the_update_installs_is_left_in_the_net() {
-    let scratch = Scratch::new("offered-restart-stroke");
-    let places = scratch.places();
-    let mut app = app_over(places.clone());
-    stroke_and_autosave(&mut app);
-    let net = app.net.written().expect("the session writes").to_path_buf();
-    let before = std::fs::read(&net).expect("the session wrote no net");
-    let id = restart_letting_the_work_go(&mut app, &scratch);
-
-    press(&mut app, centre_of_viewport());
-    release(&mut app);
-    assert!(app.unsaved, "the stroke in the install made nothing to keep");
-    wait_out_the_interval(&mut app);
-    let written = std::fs::read(&net).expect("the net is gone before the install's end");
-    assert!(written != before, "the interval in the install did not write the stroke");
-    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
-
-    assert_eq!(std::fs::read(&net).ok(), Some(written), "the restart took the stroke's net away");
-    drop(app);
-    let next = app_over(places);
-    assert_eq!(next.net.read(), Some(net.as_path()), "the next start does not offer it");
-}
-
-/// An install that refuses leaves the person where they were: the work
-/// they let go for the restart is unsaved again, so the next quit asks.
-#[test]
-fn an_install_that_refuses_gives_the_unsaved_work_back() {
+fn an_install_that_refuses_changes_nothing_unsaved() {
     let scratch = Scratch::new("offered-restart-refused");
     let mut app = app_over(scratch.places());
     stroke_and_autosave(&mut app);
-    let id = restart_letting_the_work_go(&mut app, &scratch);
+    let id = restart(&mut app, &scratch);
+    assert!(app.unsaved, "Discard marked the work saved");
     update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
-    assert!(app.unsaved, "the work let go for the restart is marked saved");
+    assert!(app.unsaved, "the refusal marked the work saved");
+
+    let id = restart(&mut app, &scratch);
+    app.save_project(&scratch.join("mine.hani"));
+    assert!(!app.unsaved, "the save failed: {}", app.status);
+    update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
+    assert!(!app.unsaved, "the refusal marked a saved document unsaved");
+}
+
+/// The same on the workbench: the refusal leaves the person on it, the
+/// piece clean, and the model's work unsaved, so leaving and quitting
+/// asks.
+#[test]
+fn an_install_that_refuses_on_the_workbench_changes_nothing_unsaved() {
+    let scratch = Scratch::new("offered-restart-refused-bench");
+    let mut app = app_over(scratch.places());
+    stroke_and_autosave(&mut app);
+    let id = restart(&mut app, &scratch);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
+
+    assert!(app.on_the_bench(), "the refusal threw the person off the workbench");
+    assert!(!app.unsaved, "the refusal marked the piece unsaved");
+    assert!(app.document_unsaved(), "the refusal marked the model's work saved");
     update(&mut app, Message::CloseRequested(id));
     assert!(app.confirm.is_some(), "a quit after the refusal did not ask");
 }

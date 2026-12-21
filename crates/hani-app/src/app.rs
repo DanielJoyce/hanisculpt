@@ -575,12 +575,6 @@ pub struct Hani {
     /// waiting for antivirus to let go of the staged file, so a second press
     /// during that window would start a second swap.
     installing_update: bool,
-    /// Whether the document had unsaved work when the install began, which
-    /// the person had answered for (let go, or saved, or there was none):
-    /// `unsaved` starts again from the answer while an install runs, so
-    /// that it says only what changed since. Given back to `unsaved` if
-    /// the install refuses (issue 558).
-    let_go_for_the_install: bool,
     /// The last update FAILURE, shown ON the welcome card rather than only in
     /// the status line.
     ///
@@ -2318,7 +2312,6 @@ impl Hani {
             update_settings: crate::update::Settings::default(),
             downloading_update: false,
             installing_update: false,
-            let_go_for_the_install: false,
             update_failure: None,
             downloaded_update: None,
             exe: None,
@@ -3273,17 +3266,16 @@ impl Hani {
             }
             Message::UpdateInstalled(id, outcome) => {
                 self.installing_update = false;
-                let let_go = std::mem::take(&mut self.let_go_for_the_install);
                 match outcome {
                     // What changed while the update was put in place is
                     // paid as the close pays it (`app/flush.rs`).
                     Ok(_) => {
                         let flushed = self.flush_settings();
-                        // Changed since the person answered: nobody has let
-                        // that go, so the net is left and offered at the next
-                        // start, as after a crash (issue 558). That the
-                        // window closes without asking is issue 568.
-                        if self.unsaved {
+                        // Work unsaved, let go at the ask or done since: the
+                        // net is left, to be offered at the next start
+                        // (issue 558). Taking it only for what was let go
+                        // waits for the close to ask again (issue 568).
+                        if self.document_unsaved() {
                             return flushed.chain(iced::window::close(id));
                         }
                         return flushed.chain(self.close_for_good(id));
@@ -3294,10 +3286,7 @@ impl Hani {
                     // build with the reason behind the welcome card. Already
                     // written to the journal by the task that raised it, which
                     // is the only place that knows which step refused.
-                    Err(why) => {
-                        self.unsaved |= let_go;
-                        self.update_shows(why);
-                    }
+                    Err(why) => self.update_shows(why),
                 }
             }
             Message::UpdateInstallPressed => {

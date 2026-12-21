@@ -582,10 +582,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   first. With nine waiting nothing more is saved aside, and the status line
   says the autosave is off until you recover or discard one. Quitting
   without saving, when you choose to let the work go, leaves no autosave
-  of that session, and nor does a restart into an update, unless you work
-  on while the update installs: that work is offered at the next start.
-- The copy discarded last is kept as `autosave-discarded.hani` until the
-  next is discarded, in `~/.local/state/hanisculpt` on Linux,
+  of that session. A restart into an update on which you let unsaved work
+  go keeps its last autosave, and the next start offers it.
+- The copy discarded last is kept as `autosave-discarded.hani`, one
+  autosave's size on disk, until the next is discarded, in
+  `~/.local/state/hanisculpt` on Linux,
   `~/Library/Application Support/hanisculpt/State` on macOS and
   `%LOCALAPPDATA%\hanisculpt` on Windows.
 - A copy saved aside that this build cannot read, or a link put where it

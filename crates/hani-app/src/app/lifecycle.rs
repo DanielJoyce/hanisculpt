@@ -113,10 +113,11 @@ impl Hani {
     /// call to `update` as the answer (nothing unsaved, a save, or Discard
     /// in the prompt; a Save As writes and runs it in `SavedThenContinue`),
     /// so nothing can change between. A restart for an update comes once
-    /// the install is done, and only when nothing changed while it ran
-    /// (`Message::UpdateInstalled`); otherwise the window closes and the
-    /// net is left. A crash or a kill does not come here, and leaves the
-    /// net.
+    /// the install is done, and only with nothing unsaved in the document
+    /// ([`Hani::document_unsaved`]); otherwise the window closes and the
+    /// net is left, the work let go at the ask with any done since, to be
+    /// offered at the next start (`Message::UpdateInstalled`). A crash or
+    /// a kill does not come here, and leaves the net.
     pub(super) fn close_for_good(&mut self, id: iced::window::Id) -> Task<Message> {
         self.clear_autosave();
         iced::window::close(id)
@@ -184,12 +185,6 @@ impl Hani {
             return Task::none();
         };
         self.installing_update = true;
-        // The person has answered for every change so far, in this same
-        // call to `update` (`run_pending`). From here `unsaved` says what
-        // changed since the answer, which decides whether the restart takes
-        // the crash net away (`Message::UpdateInstalled`). Set aside, the
-        // autosave does not write again what was let go.
-        self.let_go_for_the_install = std::mem::take(&mut self.unsaved);
         // Said before the work starts, because the work can take a minute and a
         // button that does nothing visible is indistinguishable from a broken
         // one -- which is how this was reported.
@@ -313,7 +308,8 @@ impl Hani {
     /// Open is deliberately NOT guarded the same way: it puts a document the
     /// user picked in place of this one, which is what its name promises.
     fn would_lose_work(&self, action: &PendingAction) -> bool {
-        self.unsaved || (matches!(action, PendingAction::Import) && self.doc.body_count() > 1)
+        self.document_unsaved()
+            || (matches!(action, PendingAction::Import) && self.doc.body_count() > 1)
     }
 
     /// Act on the answer to the unsaved-work prompt.
