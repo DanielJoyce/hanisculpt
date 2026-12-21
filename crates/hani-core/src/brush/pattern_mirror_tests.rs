@@ -347,31 +347,13 @@ proptest::proptest! {
         let (name, symmetry) = &all[which % all.len()];
         let stamps = stroke(Vec3::from(towards).normalize());
         proptest::prop_assume!(nearest_copy(*symmetry, &stamps) > CLEAR);
+        println!("CASE {writer:?} {kind} {name}");
         let pattern = Pattern { kind, scale_mm: scale, depth };
         let volume = laid(writer, pattern, *symmetry, &stamps);
         let (count, most) = off_its_image(writer, &volume, *symmetry, &stamps, tolerance(writer));
         proptest::prop_assert_eq!(
             count, 0, "{:?} {} under {}: off its image by {} at most", writer, kind, name, most
         );
-    }
-}
-
-// TEMPORARY diagnostic.
-#[test]
-#[ignore]
-fn temporary_plain_under_every_symmetry() {
-    let stamps = stroke(Vec3::splat(0.45).normalize());
-    for (name, symmetry) in symmetries() {
-        for writer in WRITERS {
-            let plain = laid(writer, Pattern::default(), symmetry, &stamps);
-            let (count, most) = off_its_image(writer, &plain, symmetry, &stamps, tolerance(writer));
-            let pattern = Pattern { kind: PatternKind::Noise, scale_mm: 4.0, depth: 0.3 };
-            let noisy = laid(writer, pattern, symmetry, &stamps);
-            let (c2, m2) = off_its_image(writer, &noisy, symmetry, &stamps, tolerance(writer));
-            if count > 0 || c2 > 0 {
-                println!("DIAG {writer:?} under {name}: plain {count} by {most}; noise {c2} by {m2}");
-            }
-        }
     }
 }
 
