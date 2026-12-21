@@ -2745,8 +2745,9 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// Handle one message, and keep what it said if it is an action. See
-    /// `app/said.rs`, and [`Hani::update_once`] for the rest.
+    /// Handle one message, and keep what it said if it is an action or the
+    /// end of a job. See `app/said.rs`, and [`Hani::update_once`] for the
+    /// rest.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.before_a_message(&message);
         let task = self.update_once(message);

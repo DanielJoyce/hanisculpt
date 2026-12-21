@@ -40,15 +40,24 @@
 //! - Any other message that is an action ([`is_an_action`]): what it
 //!   wrote, if it left the same thing in hand. One that changes the tool,
 //!   the part or the workspace brings the prompt back instead, which is
-//!   what the prompt is for.
+//!   what the prompt is for. A file dialog's answer is an action: it ends
+//!   the person's own.
+//! - The end of a background job ([`ends_a_job`]), which is not an
+//!   action (decided by the maintainer on 2026-12-20, issue 488: "Jobs
+//!   no, dialogs yes"): what it wrote, judged as an action's is, so that a
+//!   download's or a printer's own line, or why it failed, is seen over a
+//!   prompt. One that writes nothing leaves what an action said, as an
+//!   action that writes nothing does: a job that ends while the person is
+//!   doing something else does not take their last line down.
 //! - What a drag said as it went, where the moves are taken on the frame
 //!   and not as an action: a stamp too big to press ([`Hani::say`]).
 //!
 //! Never the frame, a wake of the clock, the pointer moving, a pen's
-//! sample, the wheel, or an answer that came back by itself (an update
-//! offered, the graphics adapter named): "smoothing N%", written each
-//! frame by `app/smooth_body.rs`, does not win over a prompt.
+//! sample, the wheel, or news that came by itself (an update offered, the
+//! graphics adapter named): "smoothing N%", written each frame by
+//! `app/smooth_body.rs`, does not win over a prompt.
 
+use super::message_class::Whose;
 use super::{Hani, Insert, Tool};
 use crate::message::{Message, Workspace};
 use hani_core::BrushKind;
@@ -89,10 +98,16 @@ pub(super) struct Said {
 /// Whether a message is somebody's action, whose status line may win over
 /// a prompt. What is not: the frame and what it does (the moves taken,
 /// autosave, a smoothing's progress), a wake of the clock, a pen's sample,
-/// the pointer moving or turning the wheel, the modifier keys, and answers
-/// that come back by themselves.
+/// the pointer moving or turning the wheel, the modifier keys, news that
+/// comes by itself, and the end of a background job ([`ends_a_job`]).
 pub(super) fn is_an_action(message: &Message) -> bool {
-    message.class().is_an_action
+    message.class().whose == Whose::Action
+}
+
+/// Whether a message is the end of a background job: what it writes is
+/// judged as an action's is, and wins over a prompt.
+pub(super) fn ends_a_job(message: &Message) -> bool {
+    message.class().whose == Whose::Job
 }
 
 /// A press or a release on the view, of the mouse or a finger: what it
@@ -183,10 +198,11 @@ impl Hani {
     }
 
     /// Before a message: what is kept to judge it by, if it is the
-    /// outermost and an action.
+    /// outermost and an action or the end of a job.
     pub(super) fn before_a_message(&mut self, message: &Message) -> Option<Before> {
         self.said.depth += 1;
-        (self.said.depth == 1 && is_an_action(message)).then(|| Before {
+        let judged = is_an_action(message) || ends_a_job(message);
+        (self.said.depth == 1 && judged).then(|| Before {
             status: self.status.clone(),
             hand: self.in_hand(),
             press: is_a_press_or_release(message),
@@ -194,7 +210,7 @@ impl Hani {
     }
 
     /// After a message: what it wrote is what an action said, if it wrote
-    /// something and is one.
+    /// something and is an action or the end of a job.
     pub(super) fn after_a_message(&mut self, before: Option<Before>) {
         self.said.depth -= 1;
         if let Some(before) = before {
