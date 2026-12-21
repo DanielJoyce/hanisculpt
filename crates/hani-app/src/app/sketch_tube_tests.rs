@@ -18,10 +18,11 @@
 use super::adding::{HUNG_RUNS, Insert};
 use super::sketch_cut_tests::v;
 use super::sketch_stroke::stroke_pixels;
-use super::sketch_stroke_tests::{ball, clicked, key, moved, pressed, released};
-use super::test_support::{self, app, same_field, update};
+use super::sketch_stroke_tests::{ball, brushing, clicked, key, moved, pressed, released};
+use super::test_support::{self, same_field, update};
 use super::*;
-use crate::message::{AddMessage, SketchMessage};
+use crate::message::{AddMessage, SketchMessage, Workspace};
+use crate::pen::{PenAction, PenButton};
 use crate::sketch::Shape;
 use hani_core::MirrorAxis;
 use iced::keyboard::key::Named;
@@ -32,10 +33,7 @@ const RADIUS: f32 = 3.0;
 /// A new document in Sculpt looking straight down -Z at the ball, with
 /// `cable` in hand at [`RADIUS`].
 fn cabling(cable: Insert) -> Hani {
-    let mut app = app();
-    app.camera.yaw = 0.0;
-    app.camera.pitch = 0.0;
-    app.publish_camera();
+    let mut app = brushing(Workspace::Sculpt);
     update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
     update(&mut app, Message::BrushRadiusChanged(RADIUS));
     assert_eq!(app.inserts.what, Some(cable), "the cable was not taken up");
@@ -536,8 +534,8 @@ fn the_tube_follows_each_setting_changed_with_the_line_up() {
     assert!(stale.is_empty(), "the tube is not the one the settings make after: {stale:?}");
 }
 
-/// **No tube with Shift held**: Shift with a cable in hand is the brush's,
-/// and Apply would lay no cable, so none is drawn; let go, it is again.
+/// **No tube with Shift held**: Shift with a cable in hand smooths, and
+/// Apply would lay no cable, so none is drawn; let go, it is again.
 #[test]
 fn shift_held_draws_no_tube_and_let_go_draws_it_again() {
     let shift = |app: &mut Hani, down: bool| {
@@ -554,6 +552,88 @@ fn shift_held_draws_no_tube_and_let_go_draws_it_again() {
         assert!(app.inserts.preview.is_empty(), "{cable:?}: a tube is drawn with Shift held");
         shift(&mut app, false);
         assert_eq!(app.inserts.preview, tube, "{cable:?}: the tube did not come back");
+    }
+}
+
+/// **Shift at Apply smooths along the line** (issue 570), as a Shift drag
+/// over a cable does, and so does the pen's button set to smooth: the
+/// field is what the Smooth brush itself, at the cable's own thickness,
+/// lays along the same line; no body is added and nothing placed; and it
+/// is one undo entry, which takes the smoothing away to the bit.
+#[test]
+fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
+    fn smoothing(app: &mut Hani, pen: bool, down: bool) {
+        if pen {
+            update(app, Message::PenButton(PenButton::Upper, down));
+        } else {
+            let event = PointerEvent::Modifiers { shift: down, control: false, alt: false };
+            update(app, Message::Pointer(event));
+        }
+    }
+    let line =
+        |app: &Hani| [on_ball(app, -0.6, 0.3), on_ball(app, 0.0, -0.5), on_ball(app, 0.6, 0.25)];
+    // The Smooth brush itself laid along the line by the brush's road.
+    let mut by_the_brush = brushing(Workspace::Sculpt);
+    update(&mut by_the_brush, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut by_the_brush, Message::BrushRadiusChanged(RADIUS));
+    update(&mut by_the_brush, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
+    update(&mut by_the_brush, Message::Sketch(SketchMessage::StrokeEdit(true)));
+    let points = line(&by_the_brush);
+    draw_up(&mut by_the_brush, Shape::Polyline, &points, false);
+    update(&mut by_the_brush, Message::Sketch(SketchMessage::Apply));
+    for (cable, pen) in [(Insert::Laid, false), (Insert::Hung, false), (Insert::Laid, true)] {
+        let cable = (cable, if pen { "the pen's button" } else { "Shift" });
+        let mut app = sketching(cable.0, Shape::Polyline);
+        update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
+        let points = line(&app);
+        draw_up(&mut app, Shape::Polyline, &points, false);
+        let (nodes, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
+        let fresh = super::row_tests::digest(&app);
+        smoothing(&mut app, pen, true);
+        update(&mut app, Message::Sketch(SketchMessage::Apply));
+        smoothing(&mut app, pen, false);
+        assert!(!app.sketch.sketcher.is_up(), "{cable:?}: Apply left the line up");
+        assert_ne!(super::row_tests::digest(&app), fresh, "{cable:?}: nothing was smoothed");
+        assert!(same_field(&app, &by_the_brush), "{cable:?}: not the Smooth brush along the line");
+        assert_eq!(app.doc.node_count(), nodes, "{cable:?}: a body was added");
+        assert!(app.inserts.placed.is_none(), "{cable:?}: a cable was placed");
+        assert!(app.inserts.press.is_none(), "{cable:?}: a press is held");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{cable:?}: not one entry");
+        update(&mut app, Message::Undo);
+        assert_eq!(super::row_tests::digest(&app), fresh, "{cable:?}: the undo left a change");
+        assert_eq!(app.doc.node_count(), nodes, "{cable:?}: the undo took away a body");
+    }
+}
+
+/// **The cable's thickness is its own** (issue 446): with another tool
+/// taken up and given another size, and the cable taken up again, the tube
+/// is drawn and Apply adds the cable at the cable's own thickness, as where
+/// nothing else was taken up.
+#[test]
+fn the_tube_and_apply_keep_the_cables_own_thickness_past_another_tool() {
+    let line =
+        |app: &Hani| [on_ball(app, -0.6, 0.3), on_ball(app, 0.0, -0.5), on_ball(app, 0.6, 0.25)];
+    fn applied(app: &Hani, cable: Insert) -> &hani_core::Volume {
+        if cable == Insert::Hung { hung_cable(app) } else { app.doc.active_volume() }
+    }
+    for cable in [Insert::Laid, Insert::Hung] {
+        let mut kept = sketching(cable, Shape::Polyline);
+        let points = line(&kept);
+        draw_up(&mut kept, Shape::Polyline, &points, false);
+        let mut app = cabling(cable);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert!(!app.cable_in_hand(), "{cable:?}: the cable was not put down");
+        update(&mut app, Message::BrushRadiusChanged(RADIUS * 3.0));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+        draw_up(&mut app, Shape::Polyline, &points, false);
+        assert!(!app.inserts.preview.is_empty(), "{cable:?}: no tube is drawn");
+        assert!(app.inserts.preview == kept.inserts.preview, "{cable:?}: another tube");
+        update(&mut kept, Message::Sketch(SketchMessage::Apply));
+        update(&mut app, Message::Sketch(SketchMessage::Apply));
+        let (one, other) = (applied(&app, cable), applied(&kept, cable));
+        assert!(hani_core::testing::same_field(one, other), "{cable:?}: another cable added");
     }
 }
 

@@ -27,8 +27,9 @@
 //!   it, as a cut's outline is put, `Hani::sketch_anchor`), with no sag: a
 //!   curve already says how it bends.
 //!
-//! A closed sketch is a loop with no ends. Thick as the brush's radius,
-//! lifted by Lift, with the ends and the join of the card: what the drag
+//! A closed sketch is a loop with no ends. Of the cable's own thickness
+//! (`self.brush.radius` while it is in hand, `app/tool_own.rs`), lifted
+//! by Lift, with the ends and the join of the card: what the drag
 //! makes of the same points.
 //!
 //! **The tube is drawn as the sketch is**: while it is drawn, while it is
@@ -42,8 +43,10 @@
 //!
 //! Apply sets the cable down as one gesture and one undo entry
 //! ([`Hani::lay_cable`]); Escape puts the line away and adds nothing.
-//! Shift at Apply is the brush's Shift, as for any brush: the line is laid
-//! as a drag along it would lay it (`Hani::lay_stroke_along`).
+//! Shift at Apply smooths along the line, as a Shift drag over a cable
+//! does (`app/shift_smooths.rs`): the line is laid as a drag along it
+//! would lay it (`Hani::lay_stroke_along`), which smooths and sets
+//! nothing down; and no tube is drawn while Shift is held.
 
 use glam::{Mat4, Vec2, Vec3};
 use hani_core::solid::{self, End};
@@ -110,9 +113,10 @@ impl Hani {
     }
 
     /// Whether Apply sets a cable down along the sketch: a cable in hand,
-    /// and not Shift, which is the brush's.
+    /// and not smoothed over (Shift, or a pen's button set to smooth:
+    /// [`Hani::smooths_over`]).
     pub(super) fn tube_wanted(&self) -> bool {
-        self.cable_in_hand() && !self.shift
+        self.cable_in_hand() && !self.smooths_over()
     }
 
     /// The path the cable in hand follows along `sketch`. See the module's

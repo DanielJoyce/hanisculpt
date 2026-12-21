@@ -81,7 +81,7 @@ pub(super) fn key(app: &mut Hani, named: Named) {
 
 /// A new document in `workspace`, its brush in hand, looking straight down
 /// -Z at the ball.
-fn brushing(workspace: Workspace) -> Hani {
+pub(super) fn brushing(workspace: Workspace) -> Hani {
     let mut app = app();
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;

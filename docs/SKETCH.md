@@ -694,8 +694,8 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 - What the cable follows is `Hani::cable_line`. Laid: each pixel of the
   line, in steps of 2 px (`stroke_pixels`), is dropped onto the model
   along the view as the drag's pointer is (`Hani::cable_point`), and a
-  point kept each `LAID_STEP` of the radius, as the drag keeps them, with
-  the line's last. Off the model nothing is found and the cable runs
+  point kept each `LAID_STEP` of the radius, as the drag keeps them
+  (`laid_takes`, which both ask), with the line's last. Off the model nothing is found and the cable runs
   straight to where the line comes back, as the drag's does; it begins
   where the line first meets the model. Hung, a Line or a Polyline: each
   knot is an end on the model and between each two the cable hangs by
@@ -718,9 +718,14 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 - Apply (Enter) is `Hani::lay_cable`: the drag's own pieces, join and
   setting down (`set_down`, taken out of `add_released` without change),
   so one gesture and one undo entry. Escape adds nothing.
-- Shift at Apply is the brush's Shift, as in K5: the line goes to
-  `lay_stroke_along`, which lays it as a drag along it would. Whether a
-  key should mean something else with a sketch is issue 570.
+- The cable's thickness is its own (`Owner::Cable`, `app/tool_own.rs`,
+  issue 446): `self.brush.radius` while the cable is in hand, which both
+  the tube and Apply read.
+- Shift at Apply, or a pen's button set to smooth, smooths along the
+  line (issue 570): `Hani::tube_wanted` asks `Hani::smooths_over`, the
+  rule's home, and the line goes to `lay_stroke_along`, which lays it as
+  a Shift drag along it would, the Smooth brush at the cable's
+  thickness, setting nothing down. No tube is drawn while it is held.
 - A move of a knot remakes the tube in 1 to 2.5 ms in release, measured
   with `what_a_move_of_a_knot_costs` on a Curve of twelve knots; the
   table and the load are under "A move of a knot with a cable in hand"
@@ -729,9 +734,9 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 
 Not done: the soft join is not drawn by the tube, as for every insert;
 where a path doubles back tighter than the radius, or crosses itself,
-the tube's mesh overlaps itself (what is added is right); Transform has
-no Stroke strip, so a cable along a line is in Sculpt and Paint only. It
-was not seen on a screen.
+the tube's mesh overlaps itself (what is added is right); a cable is
+held in Sculpt only (Paint puts it down), so a cable along a line is in
+Sculpt only. It was not seen on a screen.
 
 ## 7. Not in any stage
 

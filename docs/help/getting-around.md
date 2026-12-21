@@ -271,10 +271,13 @@ Rest the pointer on a button to see what it does.
 - **A cable along a line.** With a cable in hand (*Cable* or *Hung
   cable*, in Sculpt), Stroke offers **Freehand** as well, and
   with a shape chosen the line is the cable's path. While the line is
-  up the cable is drawn along it, at the brush's radius, with its ends,
-  and it follows a knot as you drag it and the view as you turn it.
+  up the cable is drawn along it, at the cable's own thickness, with its
+  ends, and it follows a knot as you drag it and the view as you turn it.
   **Apply** (or **Enter**) adds it: one step to undo, mirrored as the
-  symmetry says. **Drop** (or **Escape**) adds nothing.
+  symmetry says. **Drop** (or **Escape**) adds nothing. With **Shift**
+  held (or a pen's button set to smooth) no cable is drawn, and Apply
+  smooths along the line at the cable's thickness instead, adding
+  nothing.
   - *Cable* lies on the model under the line, held off it by *Held
     off*; where the line leaves the model the cable goes straight
     across to where it comes back.

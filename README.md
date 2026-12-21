@@ -876,9 +876,11 @@ With *Cable* or *Hung cable* in hand the Stroke strip offers Freehand as
 well, and the line drawn is the cable's path: laid on the model under the
 line, or hung with its sag from knot to knot of a Line or Polyline, or
 through the air along a Curve or Freehand. While the line is up the tube
-that Apply will add is drawn along it, with its ends and its mirror twins,
-and follows a knot dragged and the view turned. Apply is one step to
-undo, as the drag is; a closed line makes a loop.
+that Apply will add is drawn along it, at the cable's own thickness, with
+its ends and its mirror twins, and follows a knot dragged and the view
+turned. Apply is one step to undo, as the drag is; a closed line makes a
+loop. With Shift held no cable is drawn, and Apply smooths along the line
+and adds nothing.
 
 **How fast clay builds up is the strength's to say** (issue 179, since
 2026-11-27, `brush/build_up.rs`). Clay's plane used to sit 0.35 of the radius
