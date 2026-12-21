@@ -499,13 +499,22 @@ fn the_tube_follows_each_setting_changed_with_the_line_up() {
     for (case, cable, change) in cases {
         let mut app = cabling(cable);
         if case == "undo" {
-            // A cable laid by a drag across the ball, under the line.
+            // A groove cut by a drag across the ball with the invert key,
+            // under the line. A groove leaves the ball's bounds as they
+            // were, and with them the view's depth, which is in the key:
+            // only the document's revision says that the undo changed it.
+            let invert = |app: &mut Hani, down: bool| {
+                let event = PointerEvent::Modifiers { shift: false, control: down, alt: false };
+                update(app, Message::Pointer(event));
+            };
             let (from, to) = (on_ball(&app, -0.6, 0.0), on_ball(&app, 0.6, 0.0));
+            invert(&mut app, true);
             pressed(&mut app, from);
             for step in 1..=10 {
                 moved(&mut app, from.lerp(to, step as f32 / 10.0));
             }
             released(&mut app);
+            invert(&mut app, false);
         }
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
         update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
@@ -513,8 +522,12 @@ fn the_tube_follows_each_setting_changed_with_the_line_up() {
         draw_up(&mut app, Shape::Polyline, &points, false);
         let before = app.inserts.preview.clone();
         assert!(!before.is_empty(), "{case}: no tube is drawn");
+        let bounds = app.doc.active_volume().world_bounds();
         change(&mut app);
         assert!(app.sketch.sketcher.editing(), "{case}: the line was taken down");
+        if case == "undo" {
+            assert_eq!(app.doc.active_volume().world_bounds(), bounds, "the undo moved the bounds");
+        }
         let followed = app.inserts.preview != before;
         if !followed || !tube_is_fresh(&mut app) {
             stale.push(case);

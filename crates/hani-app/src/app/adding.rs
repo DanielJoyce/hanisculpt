@@ -129,6 +129,14 @@ pub(super) const HUNG_RUNS: usize = 24;
 /// enough that the runs read as a curve.
 pub(super) const LAID_STEP: f32 = 0.6;
 
+/// Whether a laid cable of `radius` whose last point is `last` takes
+/// `here` as its next: when it is at least [`LAID_STEP`] of the radius on.
+/// Asked by the drag at each move and by a cable along a sketch
+/// (`app/sketch_tube.rs`) at each point of its path.
+pub(super) fn laid_takes(last: Vec3, here: Vec3, radius: f32) -> bool {
+    last.distance(here) >= radius * LAID_STEP
+}
+
 /// How many times the size of a map too big to stamp is halved toward the
 /// largest that can be: to a part in four thousand of what the drag asks
 /// for (arithmetic: two to the twelfth), which at the largest a drag may
@@ -779,7 +787,7 @@ impl Hani {
                     return;
                 };
                 let radius = self.brush.radius;
-                if last.distance(here) < radius * LAID_STEP {
+                if !laid_takes(last, here, radius) {
                     return;
                 }
                 let first = self.inserts.pieces.is_empty();

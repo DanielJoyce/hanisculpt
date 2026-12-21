@@ -50,7 +50,7 @@ use hani_core::solid::{self, End};
 use hani_core::{NodeId, Symmetry};
 
 use super::Hani;
-use super::adding::{HUNG_RUNS, Insert, LAID_STEP};
+use super::adding::{HUNG_RUNS, Insert, LAID_STEP, laid_takes};
 use super::part_tool::CutDrag;
 use super::sketch_stroke::stroke_pixels;
 use crate::sketch::{Shape, Sketch};
@@ -120,7 +120,7 @@ impl Hani {
     pub(super) fn cable_line(&self, sketch: &Sketch) -> Result<CableLine, NoCable> {
         let line = sketch.line();
         let closed = sketch.closed && line.len() > 2;
-        let gap = self.brush.radius * LAID_STEP;
+        let radius = self.brush.radius;
         let points = match (self.inserts.what, sketch.shape) {
             (Some(Insert::Hung), Shape::Line | Shape::Polyline) => {
                 let knots: Option<Vec<Vec3>> =
@@ -149,13 +149,13 @@ impl Hani {
                     stroke_pixels(&line, closed)
                         .iter()
                         .filter_map(|pixel| self.onto_facing_plane(&axes, *pixel, depth)),
-                    gap,
+                    radius,
                     closed,
                 )
             }
             _ => spaced(
                 stroke_pixels(&line, closed).iter().filter_map(|pixel| self.cable_point(*pixel)),
-                gap,
+                radius,
                 closed,
             ),
         };
@@ -255,29 +255,30 @@ impl Hani {
     }
 }
 
-/// Of `points` along a path, one each `gap`: the first, each after it at
-/// least `gap` from the last kept, and the path's last (in place of the
-/// last kept, when that is nearer it than a quarter of `gap`). Closed, the
-/// points at the end within `gap` of the first go, for the loop's last
-/// step is back to it.
-fn spaced(points: impl Iterator<Item = Vec3>, gap: f32, closed: bool) -> Vec<Vec3> {
+/// Of `points` along a path, those a cable of `radius` takes, as a laid
+/// drag takes them ([`laid_takes`], a gap of [`LAID_STEP`] of the radius):
+/// the first, each after it that the last kept takes, and the path's last
+/// (in place of the last kept, when that is nearer it than a quarter of
+/// the gap). Closed, the points at the end that the first would not take
+/// go, for the loop's last step is back to it.
+fn spaced(points: impl Iterator<Item = Vec3>, radius: f32, closed: bool) -> Vec<Vec3> {
     let mut kept: Vec<Vec3> = Vec::new();
     let mut seen = None;
     for point in points {
         seen = Some(point);
-        if kept.last().is_none_or(|last| last.distance(point) >= gap) {
+        if kept.last().is_none_or(|last| laid_takes(*last, point, radius)) {
             kept.push(point);
         }
     }
     if let (Some(seen), Some(&last)) = (seen, kept.last())
         && seen != last
     {
-        if kept.len() > 1 && last.distance(seen) < gap * 0.25 {
+        if kept.len() > 1 && last.distance(seen) < radius * LAID_STEP * 0.25 {
             kept.pop();
         }
         kept.push(seen);
     }
-    while closed && kept.len() > 2 && kept[kept.len() - 1].distance(kept[0]) < gap {
+    while closed && kept.len() > 2 && !laid_takes(kept[0], kept[kept.len() - 1], radius) {
         kept.pop();
     }
     kept
@@ -291,12 +292,14 @@ mod tests {
     /// none at the end that is nearer the start than a gap.
     #[test]
     fn a_path_is_spaced_a_gap_apart_and_keeps_its_end() {
+        // A cable whose gap is 1.
+        let radius = 1.0 / LAID_STEP;
         let along = |count: usize| (0..=count).map(|step| Vec3::X * step as f32 * 0.1);
-        let open = spaced(along(25), 1.0, false);
+        let open = spaced(along(25), radius, false);
         assert_eq!(open.len(), 4, "{open:?}");
         assert!(open[3].distance(Vec3::X * 2.5) < 1.0e-5, "{open:?}");
         // The end a twentieth of a gap past a kept point takes its place.
-        let close = spaced(along(21), 1.0, false);
+        let close = spaced(along(21), radius, false);
         assert_eq!(close.len(), 3, "{close:?}");
         assert!(close[2].distance(Vec3::X * 2.1) < 1.0e-5, "{close:?}");
         let square = [Vec3::ZERO, Vec3::X * 4.0, Vec3::new(4.0, 4.0, 0.0), Vec3::Y * 4.0];
@@ -309,7 +312,7 @@ mod tests {
             .collect();
         // Round a square of side 4 in steps of 0.4: each third step kept,
         // a corner cut short, and none at the end within a gap of the start.
-        let looped = spaced(walk.into_iter(), 1.0, true);
+        let looped = spaced(walk.into_iter(), radius, true);
         assert_eq!(looped.len(), 12, "{looped:?}");
         for (at, point) in looped.iter().enumerate() {
             let next = looped[(at + 1) % looped.len()];
