@@ -110,7 +110,8 @@ moment late, as it would have been at once; the status line says
 *reading the shape* meanwhile. An undo, a save or anything else done
 while a stroke waits lays it first.
 
-With a drybrush or a sponge in hand and no button down, the part of the
+With a drybrush or a sponge in hand, no other tool over it, Shift not held
+and no button down, the part of the
 surface under the ring is tinted by what one dab there would leave: the
 brush's falloff, the paint's opacity and what the ball catches, so the tint
 fades to nothing at the ring as a dab does. Where a sponge's specks will
