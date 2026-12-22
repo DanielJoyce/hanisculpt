@@ -12,7 +12,8 @@ that went wrong.
 | What | Where | What it is for |
 |---|---|---|
 | `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine and one check beside it, with the build directories worktrees share and state folders of their own for tests |
-| `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts |
+| `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts; with `--changed`, the steps a change can reach; with `--tests NAME...`, the lints and the tests named |
+| `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
 | `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |
@@ -49,13 +50,13 @@ were already running. The lead's own cache is not this setting's.
    whether a fixer could start on it, and suggests a queue. That is the one
    place the lead waits for an answer, and the queue starts on a yes.
 2. A `fixer` takes the first: a test that fails as the maintainer saw, the
-   cause, the mend, the gate, a pull request.
+   cause, the mend, the whole gate, a pull request.
 3. A `reviewer` attacks the pull request with probes of its own and posts a
    report: what holds the merge, what is a ticket, what it could not break.
-4. What holds the merge goes back to the same fixer as a second commit, and
-   the same reviewer re-checks it. A third failed round goes to a Fable
-   agent.
-5. `/land`: CI green, a merge commit, the session's branch and `pages`
+4. What holds the merge goes back to the same fixer as a second commit,
+   gated by `scripts/gate.sh --changed`, and the same reviewer re-checks it.
+   A third failed round goes to a Fable agent.
+5. `/land`: CI green on the pull request's head, a merge commit, the session's branch and `pages`
    brought forward, the on-screen checks added to issue 299, the agents
    shut down, the worktrees removed.
 6. The next ticket.
@@ -63,6 +64,39 @@ were already running. The lead's own cache is not this setting's.
 State is kept on GitHub and nowhere else: the brief as a comment on the
 ticket, the review as a comment on the pull request, a parked branch's
 standing as a comment on either. A new session can pick up from there.
+
+## What runs when
+
+| When | What |
+|---|---|
+| while working | `scripts/cargo-serial.sh check`, a test by name |
+| before a pull request opens | `scripts/gate.sh`, the whole gate, on the tree as committed |
+| on a further commit | `scripts/gate.sh --changed` |
+| on a further commit, where `--changed` is still the whole gate and the review touched little | `scripts/gate.sh --tests NAME...`, which says of itself that it is not the gate before a merge |
+| at the merge | CI, green on the commit that is the pull request's head |
+
+Each gate prints which it was, on a line to quote: what it was compared
+with, what it left out and why. Whoever reads a pull request reads that line
+and not "gate passed".
+
+`--changed` answers for the whole branch and not for its last commit: it
+compares the files as they stand with the newest commit of `main` that the
+branch has in it. It fetches nothing. A `main` that has moved on since is
+not in it, and is CI's to test, which builds the branch merged into `main`.
+What a file that differs makes run is `ROWS` in `scripts/gate_reach.py`, the
+one table of it, and for a crate `cargo metadata`'s answer to which others
+need it. What no row names runs every step. Run by itself the script says
+what it answers for the files as they stand, and runs nothing.
+
+The gate's `reach` step holds that table to the crates' sources: it fails
+when a path written in one leads to a file outside the crate that no row
+gives to the crate, or when it cannot tell where such a path leads and no
+line of `BY_HAND` says. The head of `scripts/gate_reach_test.py` says which
+paths it sees, and which ways of reading a file it does not.
+
+A gate with `--changed` or `--tests` fails if a file was written while it
+ran, though it was put back; the whole gate says so and does not fail. A
+file made and taken away again meanwhile is not seen by either.
 
 ## Why each rule
 
@@ -86,6 +120,15 @@ standing as a comment on either. A new session can pick up from there.
   measured: the 8 threads of a test run and the 4 of a check are the
   machine's 12. The first check in the new directory compiles every
   dependency's metadata once.
+- **A gate runs what the change can reach.** Measured on 2026-12-22 on a
+  quiet machine (issue 613): the whole gate is 1095 s, of which the core's
+  tests are 375 s, the application's 561 s, the renderer's 94 s, and the
+  lints, the release check and the rest the other 65 s. A change to the
+  application alone paid 469 s of that for the tests of two crates it does
+  not reach, on every round, holding the machine's one build lock. The table
+  lets through only what it knows, and the scan of the sources is there
+  because a document can be compiled into a crate: every page of
+  `docs/help/` is.
 - **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
   the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
   twenty were found, some eleven hours old.
