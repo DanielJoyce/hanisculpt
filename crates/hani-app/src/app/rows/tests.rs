@@ -235,9 +235,9 @@ fn stamp_along_as_it_was(
 /// leaves, called a move at a time as it was.
 ///
 /// Held here on any machine. That the core's stamp is the stamp it was is
-/// its own test's to hold
-/// (`a_press_that_passes_over_bricks_is_the_press_that_visits_them_all`),
-/// and the two together against the fields of `fb60a0f` itself is
+/// its own tests' to hold
+/// (`passing_over_bricks_changes_nothing_of_a_press` and those by it), and
+/// the two together against the fields of `fb60a0f` itself is
 /// `what_the_rows_come_to`, run at both commits.
 #[test]
 fn a_row_is_the_row_it_was() {

@@ -738,9 +738,10 @@ mod tests {
         ));
         let mut ghosts_left = 0;
         for (what, make, seed, how) in cases {
+            let volume = make();
             let poured = |keep: bool| {
                 KEEP_GHOSTS.with(|kept| kept.set(keep));
-                let mut volume = make();
+                let mut volume = volume.duplicated(IVec3::ZERO);
                 let filled = pour(&mut volume, seed, how);
                 KEEP_GHOSTS.with(|kept| kept.set(false));
                 (filled, painted(&volume), drawn_pieces(&volume))
@@ -748,7 +749,6 @@ mod tests {
             let (before, painted_before, drawn_before) = poured(true);
             let (now, painted_now, drawn_now) = poured(false);
             assert!(before.voxels > 20, "{what}: the fill painted only {before:?}");
-            let volume = make();
             let differ: Vec<_> = painted_now.symmetric_difference(&painted_before).collect();
             let not_ghosts = differ
                 .iter()
@@ -861,21 +861,12 @@ mod tests {
 
     /// Every voxel of `volume` that can be painted and holds [`POURED`].
     fn painted(volume: &Volume) -> HashSet<IVec3> {
-        let side = crate::brick::BRICK_DIM as i32;
-        let mut out = HashSet::new();
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..side * side * side {
-                let voxel =
-                    origin + IVec3::new(index % side, index / side % side, index / (side * side));
-                if PaintField::paintable(volume.sample_voxel(voxel))
-                    && volume.paint().at(voxel) == POURED
-                {
-                    out.insert(voxel);
-                }
-            }
-        }
-        out
+        crate::testing::painted_cells(volume, volume.paint())
+            .into_iter()
+            .filter(|(_, rgba)| *rgba == POURED)
+            .map(|(voxel, _)| voxel)
+            .filter(|voxel| PaintField::paintable(volume.sample_voxel(*voxel)))
+            .collect()
     }
 
     /// The drawn surface's pieces, as joined by its triangles: for each
@@ -887,14 +878,18 @@ mod tests {
         volume.mesh_bricks(&coords, &mut meshes);
         let mut parent: HashMap<IVec3, IVec3> = HashMap::new();
         fn root(parent: &mut HashMap<IVec3, IVec3>, at: IVec3) -> IVec3 {
-            let mut at = at;
-            while let Some(&up) = parent.get(&at) {
-                if up == at {
-                    break;
-                }
-                at = up;
+            let mut top = at;
+            while parent[&top] != top {
+                top = parent[&top];
             }
-            at
+            // Every cell on the way is put straight under the top, or the
+            // chains grow with the surface and most of the test is walking
+            // them (issue 195).
+            let mut at = at;
+            while at != top {
+                at = parent.insert(at, top).expect("a cell on the way");
+            }
+            top
         }
         let mut shown = HashMap::new();
         for mesh in &meshes {

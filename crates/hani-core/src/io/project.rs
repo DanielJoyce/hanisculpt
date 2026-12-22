@@ -3416,9 +3416,13 @@ mod tests {
         use crate::brush::Symmetry;
         use crate::combine::{BoolOp, BoolState};
         use crate::reference::References;
-        let mut doc = sculpted_doc();
+        // Two bodies, each a small ball in one brick: every byte of the
+        // sections is a file to read, bodies and all (issue 195).
+        let mut first = Volume::new(0.5);
+        first.seed_sphere(Vec3::splat(8.0), 4.0);
+        let mut doc = Document::from_volume(first);
         let body = doc.active();
-        // A second body, small and in one brick, whose paint stays one plain
+        // A second body, whose paint stays one plain
         // layer: the paint of a body with a stack is in the layers' section,
         // so the paint's own section needs a body without one.
         let mut second = Volume::new(0.5);
@@ -3439,7 +3443,7 @@ mod tests {
         // second layer over it, so that the paint and its layers have
         // sections too: small ones, so that a test can cut every byte.
         let volume = doc.volume_mut(body).expect("the body");
-        let (low, high) = (IVec3::new(36, -3, -3), IVec3::new(44, 3, 3));
+        let (low, high) = (IVec3::new(20, 13, 13), IVec3::new(28, 19, 19));
         volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
         volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
         volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);
@@ -3557,8 +3561,9 @@ mod tests {
     #[test]
     fn a_file_cut_anywhere_in_its_sections_is_refused_as_cut_short() {
         let Sectioned { plain, bytes: sectioned, at } = sectioned();
+        let sections = sections_from(&sectioned, at);
         for end in at + 1..sectioned.len() {
-            let boundary = sections_from(&sectioned, at).iter().any(|(_, range)| range.end == end);
+            let boundary = sections.iter().any(|(_, range)| range.end == end);
             let result = read(&mut &sectioned[..end]);
             if boundary {
                 result.unwrap_or_else(|error| panic!("cut after a whole section: {error:?}"));
