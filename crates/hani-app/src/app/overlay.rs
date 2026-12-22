@@ -145,7 +145,7 @@ impl Hani {
             return;
         }
         let owns_the_ring = self.tool == Tool::Mask
-            || matches!(self.drag.map(|drag| drag.kind), Some(DragKind::Sculpt(_)));
+            || matches!(self.drag.map(|drag| drag.kind), Some(DragKind::Sculpt(..)));
         if !owns_the_ring {
             self.update_hover(pixel);
             return;

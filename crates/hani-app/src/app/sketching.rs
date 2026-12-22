@@ -41,6 +41,7 @@ use iced::{Element, Length, Point};
 use web_time::Instant;
 
 use super::part_tool::CutDrag;
+use super::shift_smooths::Begun;
 use super::sketch_twin::SketchTwin;
 use super::{CLICK_SLOP_PX, DragKind, Hani, Tool};
 use crate::message::{Message, SketchMessage};
@@ -428,7 +429,7 @@ impl Hani {
         let beside = self.sketch_open_beside(what);
         self.sketch.sketcher.set_open_beside(beside);
         let event = self.sketch.sketcher.press(at, now, shape, edit, CLICK_SLOP_PX);
-        self.sketch_event(event, what);
+        self.sketch_event(event, what, self.begun_now());
     }
 
     /// Whether Shift holds a Line for `what` to steps of 15 degrees. Not
@@ -449,8 +450,10 @@ impl Hani {
     }
 
     /// The left button up after a press of the cut or Part's Line. `origin`
-    /// is where it went down, for a release no move came before.
-    pub(super) fn sketch_released(&mut self, origin: Vec2, what: CutDrag) {
+    /// is where it went down, for a release no move came before. `begun` is
+    /// what the drag recorded at its press, what an Apply of this release
+    /// smooths with (`app/shift_smooths.rs`).
+    pub(super) fn sketch_released(&mut self, origin: Vec2, what: CutDrag, begun: Begun) {
         let at = self.cursor.unwrap_or(origin);
         // A sketch whose tool a key put down during the drag is applied at
         // once: the release does what the press began, and nothing would be
@@ -462,7 +465,7 @@ impl Hani {
         let beside = self.sketch_open_beside(what);
         self.sketch.sketcher.set_open_beside(beside);
         let event = self.sketch.sketcher.release(at, now, steps, edit, closes, CLICK_SLOP_PX);
-        self.sketch_event(event, what);
+        self.sketch_event(event, what, begun);
     }
 
     /// Enter: a Polyline or Curve ended open, or the sketch up applied.
@@ -472,7 +475,7 @@ impl Hani {
         };
         let edit = self.sketch_edit(what) && self.sketch_fits(what);
         let event = self.sketch.sketcher.enter(edit, CLICK_SLOP_PX);
-        self.sketch_event(event, what);
+        self.sketch_event(event, what, self.begun_now());
     }
 
     /// Backspace: the last point placed taken back, or the knot under the
@@ -482,7 +485,7 @@ impl Hani {
             return;
         };
         let event = self.sketch.sketcher.backspace();
-        self.sketch_event(event, what);
+        self.sketch_event(event, what, self.begun_now());
     }
 
     /// Escape with a sketch drawn or up: it goes, and the tool stays in
@@ -495,7 +498,7 @@ impl Hani {
             return false;
         }
         let what = self.sketch.purpose.take().unwrap_or(CutDrag::Carve);
-        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_))) {
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..))) {
             self.drag = None;
         }
         self.status = match what {
@@ -532,14 +535,17 @@ impl Hani {
             self.sketch.purpose = None;
             return;
         }
-        let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+        let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
         if !held && !self.sketch_fits(what) {
             self.drop_the_sketch();
         }
     }
 
-    /// What came of an event of the sketch.
-    fn sketch_event(&mut self, event: Event, what: CutDrag) {
+    /// What came of an event of the sketch. `begun` is whether an Apply
+    /// smooths: what the drag recorded at its press when the Apply is that
+    /// drag's release, and the keys now when it is a press of its own
+    /// (`app/shift_smooths.rs`).
+    fn sketch_event(&mut self, event: Event, what: CutDrag, begun: Begun) {
         match event {
             Event::Nothing | Event::Changed | Event::PutDown => {}
             Event::Apply(sketch) => {
@@ -554,15 +560,15 @@ impl Hani {
                         self.sketch.sketcher.put_up(sketch);
                         self.sketch.purpose = Some(CutDrag::Revolve);
                     }
-                } else if what == CutDrag::Stroke && self.tube_wanted() {
+                } else if what == CutDrag::Stroke && self.tube_wanted(begun) {
                     // A cable laid along the line. See `app/sketch_tube.rs`.
                     self.lay_tube_along(&sketch);
                 } else if what == CutDrag::Stroke {
                     // The brush laid along the line. See
                     // `app/sketch_stroke.rs`.
-                    self.lay_stroke_along(&sketch);
+                    self.lay_stroke_along(&sketch, begun);
                 } else {
-                    self.apply_sketch(sketch, what);
+                    self.apply_sketch(sketch, what, begun);
                 }
             }
             Event::Refused => {
@@ -594,7 +600,7 @@ impl Hani {
             SketchMessage::Shape(shape) => {
                 self.sketch.settings.cut_shape = shape;
                 // What was being drawn was drawn as the other shape.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Carve) && !held && shape != before.cut_shape
                 {
                     self.drop_the_sketch();
@@ -608,7 +614,7 @@ impl Hani {
                 self.sketch.settings.mask_shape = shape;
                 // What was being drawn was drawn as the other shape; and
                 // Brush puts the sketch down with the shapes.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Mask) && !held && shape != before.mask_shape
                 {
                     self.drop_the_sketch();
@@ -620,7 +626,7 @@ impl Hani {
             SketchMessage::RevolveShape(shape) => {
                 self.sketch.settings.revolve_shape = shape;
                 // What was being drawn was drawn as the other shape.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Revolve)
                     && !held
                     && shape != before.revolve_shape
@@ -634,7 +640,7 @@ impl Hani {
                 self.sketch.stroke_shape = shape;
                 // What was being drawn was drawn as the other shape; and
                 // Drawn puts the sketch down with the shapes.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Stroke) && !held && shape != was {
                     self.drop_the_sketch();
                 }
@@ -643,7 +649,7 @@ impl Hani {
             SketchMessage::Apply => {
                 if let Some(what) = self.sketch.purpose {
                     let event = self.sketch.sketcher.apply(CLICK_SLOP_PX);
-                    self.sketch_event(event, what);
+                    self.sketch_event(event, what, self.begun_now());
                 }
             }
             SketchMessage::Drop => {

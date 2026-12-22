@@ -55,6 +55,7 @@ use hani_core::{NodeId, Symmetry};
 use super::Hani;
 use super::adding::{HUNG_RUNS, Insert, LAID_STEP, laid_takes};
 use super::part_tool::CutDrag;
+use super::shift_smooths::Begun;
 use super::sketch_stroke::stroke_pixels;
 use crate::sketch::{Shape, Sketch};
 
@@ -112,11 +113,11 @@ impl Hani {
         self.inserts.what.is_some_and(Insert::is_cable)
     }
 
-    /// Whether Apply sets a cable down along the sketch: a cable in hand,
-    /// and not smoothed over (Shift, or a pen's button set to smooth:
-    /// [`Hani::smooths_over`]).
-    pub(super) fn tube_wanted(&self) -> bool {
-        self.cable_in_hand() && !self.smooths_over()
+    /// Whether an Apply that smooths as `begun` sets a cable down along the
+    /// sketch: a cable in hand, and not smoothed over (Shift, or a pen's
+    /// button set to smooth: `app/shift_smooths.rs`).
+    pub(super) fn tube_wanted(&self, begun: Begun) -> bool {
+        self.cable_in_hand() && begun != Begun::SmoothsOver
     }
 
     /// The path the cable in hand follows along `sketch`. See the module's
@@ -175,7 +176,7 @@ impl Hani {
     /// held, or with the active body not drawn, as [`Hani::lay_tube_along`]
     /// refuses), nor without a sketch for it or the strip shown.
     fn sketched(&self) -> Option<Sketched> {
-        if self.sketch.purpose != Some(CutDrag::Stroke) || !self.tube_wanted() {
+        if self.sketch.purpose != Some(CutDrag::Stroke) || !self.tube_wanted(self.begun_or_now()) {
             return None;
         }
         if !self.active_is_drawn() {

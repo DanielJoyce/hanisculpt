@@ -1160,7 +1160,7 @@ fn the_ring_stays_on_the_body_a_live_stroke_is_carving() {
     press(&mut app, beside);
     assert_eq!(app.doc.active(), first, "the press beside the second ball chose a body");
     assert!(
-        matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Sculpt(_))),
+        matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Sculpt(..))),
         "the press beside the second ball did not start a stroke: {:?}",
         app.drag.map(|drag| drag.kind)
     );

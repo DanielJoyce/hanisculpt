@@ -575,7 +575,7 @@ fn a_line_up_is_put_down_when_the_brush_strip_workspace_or_document_changes() {
     let (middle, _) = ball(&app);
     pressed(&mut app, middle);
     assert!(
-        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(_))),
+        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..))),
         "after Drawn a press did not stroke"
     );
 }
@@ -779,7 +779,7 @@ fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
     pressed(&mut app, middle);
     assert!(!app.sketch.sketcher.is_up(), "Move drew a line");
     assert!(
-        app.drag.is_some_and(|drag| !matches!(drag.kind, DragKind::Cutting(_))),
+        app.drag.is_some_and(|drag| !matches!(drag.kind, DragKind::Cutting(..))),
         "Move's press is not Move's"
     );
     released(&mut app);

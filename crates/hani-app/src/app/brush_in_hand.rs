@@ -309,7 +309,7 @@ impl Hani {
             return;
         };
         match drag.kind {
-            super::DragKind::Sculpt(_) | super::DragKind::Masking => {
+            super::DragKind::Sculpt(..) | super::DragKind::Masking(_) => {
                 // A drag that adds sets nothing down without its release.
                 self.give_up_the_insert();
                 self.finish_stroke();
@@ -320,7 +320,7 @@ impl Hani {
             // nothing is cut, and the sketch goes from the screen (issue 270,
             // piece 3c; `app/sketching.rs`). A ring being dragged is dropped
             // with the ring (`Hani::drop_the_ring`).
-            super::DragKind::Cutting(_) => {
+            super::DragKind::Cutting(..) => {
                 self.drop_the_sketch();
                 self.drag = None;
             }

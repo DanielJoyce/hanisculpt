@@ -46,7 +46,7 @@ fn every_kind(app: &Hani) -> Vec<InHand> {
 /// An application with the Smooth brush at [`SMOOTH`] and [`SMOOTH_RADIUS`]
 /// and Draw in hand again at [`RADIUS`], a brush small enough for a row of
 /// stamps to be laid along [`across`], as it opens otherwise.
-fn opened() -> Hani {
+pub(super) fn opened() -> Hani {
     let mut app = app();
     update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
     update(&mut app, Message::BrushStrengthChanged(SMOOTH));
@@ -90,13 +90,13 @@ fn take_up(app: &mut Hani, what: InHand) {
     }
 }
 
-fn keys(app: &mut Hani, shift: bool) {
+pub(super) fn keys(app: &mut Hani, shift: bool) {
     update(app, Message::Pointer(PointerEvent::Modifiers { shift, control: false, alt: false }));
 }
 
 /// The stroke of every case: across the middle of the ball, in moves a
 /// frame apart.
-fn across() -> Vec<[f32; 2]> {
+pub(super) fn across() -> Vec<[f32; 2]> {
     line(CENTRE, [CENTRE[0] + 60.0, CENTRE[1] + 10.0], 8)
 }
 
@@ -235,9 +235,9 @@ fn while_shift_is_held_the_hand_is_smooths() {
         let mut app = opened();
         take_up(&mut app, what);
         let (in_hand, prompt) = (app.tool_in_hand(), app.prompt());
-        assert_ne!(in_hand, ToolInHand::Field { levels: false }, "{what:?}");
+        assert_ne!(in_hand, ToolInHand::Field, "{what:?}");
         keys(&mut app, true);
-        assert_eq!(app.tool_in_hand(), ToolInHand::Field { levels: false }, "{what:?}");
+        assert_eq!(app.tool_in_hand(), ToolInHand::Field, "{what:?}");
         assert_eq!(app.live_tool_label(), "SMOOTH", "{what:?}");
         assert_eq!(app.prompt(), None, "{what:?}: the prompt of the thing in hand stayed");
         keys(&mut app, false);
@@ -312,6 +312,20 @@ fn a_drag_is_what_it_began_as() {
 /// A drag through `first` and then `rest`, as `row_tests::drag` lays one,
 /// with Shift set to `shift` between the two.
 fn lay(app: &mut Hani, first: &[[f32; 2]], rest: &[[f32; 2]], shift: bool) {
+    lay_then(app, first, rest, 1, |app| keys(app, shift));
+}
+
+/// A drag through `first` and then `rest`, as `row_tests::drag` lays one
+/// with `per_frame` moves between two frames, with `midway` done between
+/// the two, its button down. The frames are counted through `midway`, so
+/// it can come between two moves of one frame.
+pub(super) fn lay_then(
+    app: &mut Hani,
+    first: &[[f32; 2]],
+    rest: &[[f32; 2]],
+    per_frame: usize,
+    midway: impl FnOnce(&mut Hani),
+) {
     let moved = |to: [f32; 2]| {
         Message::Pointer(PointerEvent::Moved {
             position: iced::Vector::new(to[0], to[1]),
@@ -330,13 +344,23 @@ fn lay(app: &mut Hani, first: &[[f32; 2]], rest: &[[f32; 2]], shift: bool) {
         }),
     );
     update(app, Message::Frame);
+    let per_frame = per_frame.max(1);
+    let mut moves = 0;
+    let mut move_to = |app: &mut Hani, to: [f32; 2]| {
+        update(app, moved(to));
+        moves += 1;
+        if moves % per_frame == 0 {
+            update(app, Message::Frame);
+        }
+    };
     for to in between {
-        update(app, moved(*to));
-        update(app, Message::Frame);
+        move_to(app, *to);
     }
-    keys(app, shift);
+    midway(app);
     for to in rest {
-        update(app, moved(*to));
+        move_to(app, *to);
+    }
+    if moves % per_frame != 0 {
         update(app, Message::Frame);
     }
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
@@ -545,7 +569,9 @@ fn a_smoothing_after_a_new_sculpt_mid_drag_sets_nothing_down() {
 /// Smooth brush's own. The size is asked of the tool in hand Shift aside
 /// (`Hani::tool_in_hand_shift_aside`): asked of the tool in hand, which
 /// under Shift is Smooth's and reads a radius, the stamp would smooth at
-/// the brush's.
+/// the brush's size (issue 590; before it, that road never returned: the
+/// tool in hand asked the brush whether it levels, and the brush asked
+/// the tool in hand for its radius).
 #[test]
 fn shift_smooths_at_the_size_of_the_tool_in_hand_where_it_has_one() {
     const CABLE: f32 = 1.5;
@@ -562,7 +588,7 @@ fn shift_smooths_at_the_size_of_the_tool_in_hand_where_it_has_one() {
         }
         let size = app.brush.radius;
         keys(&mut app, true);
-        assert_eq!(app.tool_in_hand(), ToolInHand::Field { levels: false }, "{what:?}");
+        assert_eq!(app.tool_in_hand(), ToolInHand::Field, "{what:?}");
         assert_eq!(app.effective_brush().radius, smooths_at, "{what:?}: Shift's size");
         drag(&mut app, &across(), 1);
         keys(&mut app, false);

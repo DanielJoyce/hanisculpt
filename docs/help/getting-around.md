@@ -162,9 +162,14 @@ Rest the pointer on a button to see what it does.
   the radius of the tool in hand (Smooth's own under a tool that has no
   size): choose Smooth and set its strength and falloff to change how
   Shift smooths. It smooths with an insert, a cable or the stamp in hand
-  too, in place of setting it down; a drag stays what it was when the
-  button went down, whatever Shift does after. **Ctrl** or **Alt** held
-  carves instead of adding.
+  too, in place of setting it down; in Transform's Place, Shift does not
+  smooth, nor show Smooth on the bar, and a drag sets the part down. A
+  stroke stays what it was when the button went down, whatever Shift or
+  the pen's Smooth button does after, with every brush, the mask and the
+  paint brush, and so does a line drawn on the Stroke strip or the mask's
+  strip that is used as its button comes up: the ring and the bar show
+  what the stroke is doing until the button comes up. **Ctrl** or **Alt**
+  held carves instead of adding.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
   brush, Move, the mask, each paint tool, a row of stamps (the size of its
   stamps) and a cable (its thickness). A sculpt brush is one tool wherever
@@ -242,7 +247,10 @@ Rest the pointer on a button to see what it does.
   two voxels.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
-    *Blur*. The pen's eraser and its Smooth button do the same.
+    *Blur*. The pen's eraser and its Smooth button do the same. A line
+    used as its button comes up softens if Shift or the Smooth button was
+    held when that drag began; one used by **Apply**, **Enter** or the
+    click that finishes it, if it is held at that press.
   - The brush's radius, strength, falloff and pattern are greyed while a
     shape is chosen, and the pen's pressure and tilt go by. With a mirror on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
@@ -259,7 +267,11 @@ Rest the pointer on a button to see what it does.
   - Held when the line is used: **Shift** smooths, as one quick pass of
     the brush would, which is a little different from a slow one;
     **Ctrl** or **Alt**, or the pen's eraser, carves instead of adding,
-    or with the paint brush takes paint off.
+    or with the paint brush takes paint off. A line used as its button
+    comes up (a Line with Edit off) smooths if Shift or the pen's Smooth
+    button was held when that drag began; one used by **Apply**,
+    **Enter** or the click that finishes it, if it is held at that
+    press.
   - **Edit** keeps the line up until **Apply** (or **Enter**); **Drop**
     (or **Escape**) puts it away with nothing laid. Edit is off to begin
     with.

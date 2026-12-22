@@ -436,23 +436,24 @@ const CLICK_SLOP_PX: f32 = 4.0;
 enum DragKind {
     Orbit,
     Pan,
-    Sculpt(BrushDirection),
+    /// A stroke of the brush in hand, its direction and whether it smooths
+    /// taken at the press and held to the release (`app/shift_smooths.rs`).
+    Sculpt(BrushDirection, shift_smooths::Begun),
     /// The pointer is resizing the brush, not using it.
     Sizing,
     /// The pointer is dragging the line of a plane cut. Nothing happens to the
     /// model until the button comes back up, so the line can be adjusted.
     /// What it does when it comes up was settled at the press, by the tool
-    /// in hand then (`part_tool::CutDrag`).
-    Cutting(part_tool::CutDrag),
+    /// in hand then (`part_tool::CutDrag`), and so is whether Shift smooths
+    /// what a release that applies lays down (`app/shift_smooths.rs`).
+    Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
-    /// **No payload, where [`DragKind::Sculpt`] carries its direction.** That
-    /// is deliberate: the mask has three operations rather than two, and one of
-    /// them -- blur, on shift -- has to be live within a gesture because shift
-    /// is live for Smooth on the field side and one rule is better than two. So
-    /// mask mode reads all of its modifiers per event, through
-    /// [`Hani::mask_op`], and there is nothing to lock at the press.
-    Masking,
+    /// **Whether it blurs is taken at the press**, as whether a stroke of
+    /// Sculpt smooths is: Shift is held to the release on both sides, one
+    /// rule for the two (issue 576). Raise or Lower is still read per event
+    /// from the invert modifiers, through [`Hani::mask_op`].
+    Masking(shift_smooths::Begun),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
     ///
@@ -466,7 +467,7 @@ enum DragKind {
     /// The pointer is dragging a gizmo handle, locked at the press.
     ///
     /// **The handle is a payload for the same reason [`DragKind::Sculpt`]
-    /// carries its direction and [`DragKind::Masking`] deliberately does not.**
+    /// carries its direction.**
     /// Which handle is being dragged is decided once, by where the button went
     /// down, and re-picking it per motion event would hand the gesture to a
     /// different axis the moment the pointer wandered off the shaft -- which it
@@ -713,9 +714,6 @@ pub struct Hani {
     cursor: Option<Vec2>,
     viewport_size: Vec2,
     shift: bool,
-    /// What the drag of Sculpt down began as, with an insert or the stamp
-    /// in hand. See `app/shift_smooths.rs`.
-    over: Option<shift_smooths::Over>,
     control: bool,
     /// Alt, which inverts the brush the same way control does.
     alt: bool,
@@ -2360,7 +2358,6 @@ impl Hani {
             cursor: None,
             viewport_size: Vec2::new(1280.0, 720.0),
             shift: false,
-            over: None,
             control: false,
             alt: false,
             perf: Perf::default(),
@@ -2873,8 +2870,9 @@ impl Hani {
         }
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
-        // `pointer_in`.
-        if !matches!(message, Message::Pointer(PointerEvent::Moved { .. })) {
+        // `pointer_in`. A key or the pen's Smooth or Invert changing in a
+        // stroke of Sculpt lets them wait (`Hani::moves_wait_for`).
+        if !self.moves_wait_for(&message) {
             self.handle_moves();
         }
         // What a row of stamps still owes is laid, and its stroke ended if

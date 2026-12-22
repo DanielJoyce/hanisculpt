@@ -224,7 +224,7 @@ impl Hani {
     /// The sketch up or half drawn goes, and its drag with it, so that no
     /// release still to come spins it.
     fn revolve_put_down_sketch(&mut self) {
-        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_))) {
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..))) {
             self.drag = None;
         }
         self.drop_the_sketch();
@@ -265,7 +265,7 @@ impl Hani {
         self.sketch_pressed(pixel, CutDrag::Revolve);
         self.drag = Some(Drag {
             button,
-            kind: DragKind::Cutting(CutDrag::Revolve),
+            kind: DragKind::Cutting(CutDrag::Revolve, self.begun_now()),
             origin: pixel,
             pivot: None,
         });
