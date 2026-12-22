@@ -345,11 +345,13 @@ prism.
   after the view rests, is longer than a frame: about 200 to 250 ms on
   the starting ball at 1080p and 400 to 500 ms on the review's finer one,
   measured in `docs/PERFORMANCE.md`. Not on a thread, as the smoothing of
-  a body is: that owns a copy of each body, 5 to 11 ms of the frame on the
-  starting ball and about 80 ms on the finer one. So it is done 256 rays at a time for as long as
-  the frame has (`Sketching::look_budget`, the 8 ms a row of stamps has,
-  `rows::A_FRAMES_WORTH`), frames are asked for until it is done
-  (`Why::Look`), and until then the line is drawn alone. Whatever it was
+  a body is: that owns a copy of each body, 9 to 11 ms of the frame on the
+  starting ball and about 88 ms on the finer one. So it is done 256 rays
+  at a time for as long as the frame has (`Sketching::look_budget`, the
+  8 ms a row of stamps has, `rows::A_FRAMES_WORTH`), frames are asked for
+  until it is done (`Why::Look`), and until then the line is drawn alone.
+  A frame that spent half its budget on the look leaves the shading,
+  which costs a few milliseconds more, to the next. Whatever it was
   looking at that changes meanwhile (the view, the viewport, the history,
   the bodies drawn) begins it again.
 - **While the view moves** (a drag that turns, pans or zooms it, two
