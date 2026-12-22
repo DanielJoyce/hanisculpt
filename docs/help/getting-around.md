@@ -167,9 +167,9 @@ Rest the pointer on a button to see what it does.
   stroke stays what it was when the button went down, whatever Shift or
   the pen's Smooth button does after, with every brush, the mask and the
   paint brush, and so does a line drawn on the Stroke strip or the mask's
-  strip that is used as its button comes up: the ring and the bar show what the stroke is
-  doing until the button comes up. **Ctrl**
-  or **Alt** held carves instead of adding.
+  strip that is used as its button comes up: the ring and the bar show
+  what the stroke is doing until the button comes up. **Ctrl** or **Alt**
+  held carves instead of adding.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
   brush, Move, the mask, each paint tool, a row of stamps (the size of its
   stamps) and a cable (its thickness). A sculpt brush is one tool wherever

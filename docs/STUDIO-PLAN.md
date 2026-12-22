@@ -214,8 +214,8 @@ brush is in hand (`brush/reach.rs`), an insert, a cable and the stamp in
 Sculpt too (issue 570, `app/shift_smooths.rs`). Whether a stroke smooths
 is taken at its press and held to its release, for every tool, and a
 line of the Stroke strip or the mask's strip used at its release is laid
-with what its drag began as (issue 576). The maintainer, 2026-12-21: *"In general shift should be disabled
-while in a stroke."*
+with what its drag began as (issue 576). The maintainer, 2026-12-21:
+*"In general shift should be disabled while in a stroke."*
 
 ### The maintainer's words that still rule a tool
 
