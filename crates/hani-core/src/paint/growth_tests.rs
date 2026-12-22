@@ -49,3 +49,71 @@ fn a_brick_wholly_under_the_mask_is_not_counted() {
         "paint laid on an empty layer under Mask All was counted"
     );
 }
+
+/// What each ask of the memory ceiling costs before a write (issue 557):
+/// the press's census, a coat's, an empty layer's, a whole-surface Fill's
+/// and a coat's under Mask All, on the ball a new document opens with at
+/// three voxel sizes. An instrument, cited by `docs/PERFORMANCE.md`;
+/// `cargo test --release -p hani-core --lib what_the_ceiling_asks_cost --
+/// --ignored --nocapture`.
+#[test]
+#[ignore = "an instrument: docs/PERFORMANCE.md, issue 557"]
+fn what_the_ceiling_asks_cost() {
+    fn each(mut f: impl FnMut()) -> (f64, u32) {
+        let start = web_time::Instant::now();
+        let mut n = 0;
+        while start.elapsed().as_millis() < 500 {
+            f();
+            n += 1;
+        }
+        (start.elapsed().as_secs_f64() * 1000.0 / f64::from(n), n)
+    }
+    for voxel in [0.25_f32, 0.125, 0.0625] {
+        let mut volume = crate::volume::Volume::new(voxel);
+        volume.seed_sphere(Vec3::ZERO, 30.0);
+        volume.base_coat([200, 20, 20]);
+        volume.add_layer("Two", super::layers::Blend::Normal).expect("room");
+        let doc = crate::body::Document::from_volume(volume);
+        let paintable: Vec<BrickCoord> = doc.active_volume().paintable_bricks().collect();
+        // A Fill over the whole surface: one brick for each voxel it
+        // reaches, about 128 a brick (8 by 8 by a band of 2).
+        let reached: Vec<BrickCoord> =
+            paintable.iter().flat_map(|coord| std::iter::repeat_n(*coord, 128)).collect();
+        let guard = doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES);
+        let (press, n0) = each(|| {
+            std::hint::black_box(doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(0));
+        });
+        let (coat, n1) = each(|| {
+            let bricks: Vec<BrickCoord> = doc.active_volume().paintable_bricks().collect();
+            let growth = doc.active_volume().paint_growth(&PaintChange::Laid(bricks));
+            std::hint::black_box(doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(growth));
+        });
+        let meta = doc.active_volume().layers().metas()[0].clone();
+        let (layer, n2) = each(|| {
+            let change = PaintChange::Added { metas: vec![meta.clone()], laid: Vec::new() };
+            std::hint::black_box(guard.past_the_ceiling(doc.active_volume().paint_growth(&change)));
+        });
+        let (fill, n3) = each(|| {
+            let growth = doc.active_volume().paint_growth(&PaintChange::Laid(reached.clone()));
+            std::hint::black_box(guard.past_the_ceiling(growth));
+        });
+        let mut masked = crate::volume::Volume::new(voxel);
+        masked.seed_sphere(Vec3::ZERO, 30.0);
+        masked.base_coat([200, 20, 20]);
+        masked.mask_mut().set_inverted(true);
+        let (masked_coat, n4) = each(|| {
+            let bricks: Vec<BrickCoord> = masked.paintable_bricks().collect();
+            std::hint::black_box(masked.paint_growth(&PaintChange::Laid(bricks)));
+        });
+        println!("voxel {voxel}: coat under Mask All {masked_coat:.3} ms ({n4})");
+        println!(
+            "voxel {voxel}: {} bricks, {} paintable, two layers, {} B: press {press:.3} ms ({n0}), \
+             coat {coat:.3} ms ({n1}), empty layer {layer:.3} ms ({n2}), whole-surface fill \
+             ({} bricks named) {fill:.3} ms ({n3})",
+            doc.active_volume().brick_coords().count(),
+            paintable.len(),
+            crate::project::charged(&doc),
+            reached.len(),
+        );
+    }
+}
