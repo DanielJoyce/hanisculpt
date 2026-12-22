@@ -242,8 +242,7 @@ mod round_trip_tests {
     /// calling the readers directly would skip the thing under test.
     #[test]
     fn a_model_exported_and_read_back_lands_exactly_where_it_started() {
-        let directory = std::env::temp_dir().join(format!("hani-orient-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = crate::testing::Scratch::new("orient");
 
         // Deliberately lopsided, so a swapped pair of axes cannot hide.
         let mut volume = Volume::new(0.5);
@@ -328,8 +327,6 @@ mod round_trip_tests {
                 "{name} came back at {back_low:?} instead of {expected_low:?}"
             );
         }
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A name with no reader is refused by its name, whatever the bytes.
@@ -345,9 +342,7 @@ mod round_trip_tests {
     /// round trip above would also pass if neither side rotated at all.
     #[test]
     fn the_written_file_is_z_up_even_though_the_sculpt_is_y_up() {
-        let directory =
-            std::env::temp_dir().join(format!("hani-orient-zup-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = crate::testing::Scratch::new("orient-zup");
 
         // A shape whose tallest axis in sculpt space is Y.
         let mut volume = Volume::new(0.5);
@@ -386,7 +381,5 @@ mod round_trip_tests {
             file_extent.z > file_extent.y,
             "the exported file is tallest in {file_extent:?} -- a slicer would lay it on its back"
         );
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 }

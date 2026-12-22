@@ -1432,7 +1432,7 @@ mod tests {
     /// and one never changed is kept by its name alone.
     #[test]
     fn a_preset_changed_is_remembered_through_a_restart() {
-        let scratch = super::super::test_support::scratch("presets-remember");
+        let scratch = super::super::test_support::Scratch::new("presets-remember");
         let path = scratch.join(FILE);
         let mut app = app();
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
@@ -1464,7 +1464,6 @@ mod tests {
         // Read back, pressed and come back to as before.
         back.choose(Preset::Overhead);
         assert_eq!(back.lights(), overhead);
-        std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// The presets as drawn: pressing the lit one, by its button on the
@@ -1692,7 +1691,7 @@ mod tests {
     /// now it is Lightbox's lights, Lightbox lit, and kept with Sky lit.
     #[test]
     fn what_is_kept_is_read_back_the_same() {
-        let scratch = std::env::temp_dir().join(format!("hani-lighting-{}", std::process::id()));
+        let scratch = super::super::test_support::Scratch::new("lighting");
         let path = scratch.join(FILE);
         let mut app = app();
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
@@ -1719,7 +1718,6 @@ mod tests {
         let back = Setting::read_from(Some(&path));
         assert_eq!(back, app.lighting.setting);
         assert_eq!(back.lights_of(Preset::Lightbox), lightbox, "Lightbox's lights were lost");
-        std::fs::remove_dir_all(&scratch).ok();
 
         assert_eq!(Setting::read_from(Some(&scratch.join("not-there"))), Setting::default());
         assert_eq!(Setting::read_from(None), Setting::default());
@@ -1825,7 +1823,7 @@ mod tests {
         if super::super::pressing::stands_down("LIGHTING's Reset") {
             return;
         }
-        let scratch = super::super::test_support::scratch("lights-reset");
+        let scratch = super::super::test_support::Scratch::new("lights-reset");
         let path = scratch.join(FILE);
         let mut app = app();
         all_changed(&mut app);
@@ -1851,7 +1849,6 @@ mod tests {
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
         assert_eq!(app.lighting.setting.preset, Preset::Lightbox);
         assert_eq!(material_of(&app.lighting.setting), material);
-        std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// UNPAINTED MATERIAL's Reset, pressed on the dock, puts back the clay
@@ -1864,7 +1861,7 @@ mod tests {
         if super::super::pressing::stands_down("material's Reset") {
             return;
         }
-        let scratch = super::super::test_support::scratch("material-reset");
+        let scratch = super::super::test_support::Scratch::new("material-reset");
         let path = scratch.join(FILE);
         let mut app = app();
         all_changed(&mut app);
@@ -1890,7 +1887,6 @@ mod tests {
         light(&mut app, LightingMessage::Preset(Preset::Sky));
         assert_eq!(app.lighting.setting.preset, Preset::Sky);
         assert_eq!(material_of(&app.lighting.setting), material_of(&Setting::default()));
-        std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// LIGHTING's Reset hands the renderer the lit preset as shipped.

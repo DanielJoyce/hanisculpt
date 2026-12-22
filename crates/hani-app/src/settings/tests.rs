@@ -1040,9 +1040,12 @@ proptest! {
 #[test]
 #[ignore = "a measurement, not a test"]
 fn what_a_write_of_the_settings_costs() {
-    let folder = std::env::var_os("HANI_MEASURE_IN")
-        .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
-        .join(format!("hani-settings-measured-{}", std::process::id()));
+    let folder = match std::env::var_os("HANI_MEASURE_IN") {
+        Some(parent) => {
+            hani_core::testing::Scratch::under(std::path::Path::new(&parent), "settings-measured")
+        }
+        None => hani_core::testing::Scratch::new("settings-measured"),
+    };
     let places = crate::paths::Places::under(&folder);
     let mut settings = Settings::load(&places);
     let millis = |mut times: Vec<f64>| {
@@ -1078,5 +1081,4 @@ fn what_a_write_of_the_settings_costs() {
     let (least, middle, most) = millis(plain);
     println!("a plain write, as before: {least:.3} ms least, {middle:.3} median, {most:.3} most");
     println!("a read of the settings:    {read:.3} ms mean of {writes}");
-    let _ = std::fs::remove_dir_all(&folder);
 }

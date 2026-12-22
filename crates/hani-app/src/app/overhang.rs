@@ -275,8 +275,7 @@ mod tests {
     /// nothing about it when the view is off.
     #[test]
     fn an_export_says_how_much_overhangs_only_when_the_view_is_on() {
-        let directory = std::env::temp_dir().join(format!("hani-leaning-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("scratch directory");
+        let directory = hani_core::testing::Scratch::new("leaning");
         // (Not a path with the word in it: the status names the path.)
         let path = directory.join("ball.stl");
         let mut app = app();
@@ -302,6 +301,5 @@ mod tests {
             "{}",
             app.status
         );
-        std::fs::remove_dir_all(&directory).ok();
     }
 }

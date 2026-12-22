@@ -167,9 +167,10 @@ standing as a comment on either. A new session can pick up from there.
   next call removes the folders of runs that were killed or outlived their
   trap, knowing them by a lock their processes hold and never by age. So a
   run leaves nothing there wherever its trap or a later call runs. The
-  gate's `temporary` line reports what its runs' tests left in their
-  `TMPDIR` and what else appeared there during the gate. The first becomes
-  a failure in stage two of the issue, once the tests tidy after themselves.
+  gate's `temporary` line fails on what its runs' tests left in their
+  `TMPDIR`, and notes what else appeared there during the gate. Every test
+  keeps its files in a `hani_core::testing::Scratch`, removed however the
+  test ends; a scan of the sources refuses any other.
 - **A merge is asked of the checks themselves.** On 2026-12-05 the lead
   merged pull request 300 while its "Format, lint and test" was red: it had
   watched the run through a pipe that ended in `tail` and read `tail`'s exit

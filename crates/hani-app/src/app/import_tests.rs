@@ -14,7 +14,7 @@ use super::*;
 /// it belongs to the STL it came from.
 #[test]
 fn importing_a_mesh_replaces_the_model_without_claiming_its_file() {
-    let directory = scratch("import");
+    let directory = Scratch::new("import");
     let path = directory.join("cube.stl");
 
     // Write a real STL through this project's own writer, so the test
@@ -57,15 +57,13 @@ fn importing_a_mesh_replaces_the_model_without_claiming_its_file() {
 
     let (_, after) = app.doc.active_volume().export_mesh();
     assert!(after.is_printable(), "the imported model is not printable: {}", after.summary());
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A file that cannot be read must leave the sculpt on screen alone, and
 /// must say so in a way the header renders as an error.
 #[test]
 fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
-    let directory = scratch("import-bad");
+    let directory = Scratch::new("import-bad");
     let path = directory.join("broken.stl");
     std::fs::write(&path, b"this is not an STL of any flavour").unwrap();
 
@@ -90,8 +88,6 @@ fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
         "a failed import changed the model"
     );
     assert!(app.history.can_undo(), "a failed import cleared history");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// What an import says while it reads is up for the whole of it, so it
@@ -99,7 +95,8 @@ fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
 #[test]
 fn importing_says_the_path_clean_with_its_name_whole() {
     let name = format!("dragon\u{202e}lnk.stl\n{}.stl", "n".repeat(30));
-    let path = std::env::temp_dir().join("a folder with a long name of its own").join(&name);
+    let folder = Scratch::new("a folder with a long name of its own");
+    let path = folder.join(&name);
     let mut app = app();
     update(&mut app, Message::ImportChosen(Some(path.clone())));
     let said = app.status.strip_prefix("importing ").and_then(|said| said.strip_suffix('…'));

@@ -4,12 +4,20 @@
 //!
 //! The format modules check the bytes they produce. This checks the step after
 //! that: that a sculpt can be written to disk, and that what lands there is the
-//! size and shape expected. It also leaves the files behind so they can be
-//! opened in a slicer or picked apart by another tool, which is the only way to
-//! find out whether a reader that is not ours accepts them.
+//! size and shape expected. With `HANI_EXPORT_TO` naming a folder, the files
+//! are written there and left, so they can be opened in a slicer or picked
+//! apart by another tool, which is the only way to find out whether a reader
+//! that is not ours accepts them; else they go when the test is done (issue
+//! 528).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The engine's one maker of a test's folder, `hani_core::testing::Scratch`.
+/// This test links the crate without the `test-support` feature under
+/// `cargo test -p hani-core`, so it takes the file itself.
+#[path = "../src/testing/scratch.rs"]
+mod scratch;
 
 use glam::Vec3;
 use hani_core::export::{obj, stl, threemf};
@@ -35,10 +43,34 @@ fn sculpted() -> Volume {
     volume
 }
 
-fn output_directory() -> PathBuf {
-    let directory = std::env::temp_dir().join("hani-export-test");
-    fs::create_dir_all(&directory).expect("could not make an output directory");
-    directory
+/// Where the files are written: see the head of this file.
+enum Output {
+    /// The folder `HANI_EXPORT_TO` names, which is the person's and is left.
+    Named(PathBuf),
+    /// A folder of the test's own.
+    Own(scratch::Scratch),
+}
+
+impl std::ops::Deref for Output {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        match self {
+            Self::Named(folder) => folder,
+            Self::Own(scratch) => scratch,
+        }
+    }
+}
+
+fn output_directory() -> Output {
+    match std::env::var_os("HANI_EXPORT_TO") {
+        Some(folder) => {
+            let folder = PathBuf::from(folder);
+            fs::create_dir_all(&folder).expect("could not make the folder HANI_EXPORT_TO names");
+            Output::Named(folder)
+        }
+        None => Output::Own(scratch::Scratch::new("export-test")),
+    }
 }
 
 #[test]
@@ -103,7 +135,8 @@ fn an_unprintable_mesh_is_something_a_caller_can_refuse() {
     assert!(!mesh.validate().is_printable());
 }
 
-/// A banded sphere, written where a slicer can be pointed at it.
+/// A banded sphere, written where a slicer can be pointed at it when
+/// `HANI_EXPORT_TO` names a folder.
 ///
 /// This is the fixture for the one question the whole colour feature rests on:
 /// **does OrcaSlicer actually read `paint_color`?** Everything downstream --
@@ -155,7 +188,8 @@ fn a_banded_sphere_is_written_for_a_slicer_to_judge() {
         "the fixture must exercise every code path including the escape ones"
     );
 
-    let path = output_directory().join("bands.3mf");
+    let directory = output_directory();
+    let path = directory.join("bands.3mf");
     let mut file = fs::File::create(&path).expect("could not create the banded 3MF");
     threemf::write(&mesh, &mut file).expect("could not write the banded 3MF");
     drop(file);

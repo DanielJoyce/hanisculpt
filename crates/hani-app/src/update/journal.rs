@@ -294,16 +294,11 @@ fn read_from(path: Option<&Path>) -> String {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir()
-            .join(format!("hani-journal-test-{name}-{}", std::process::id()))
-            .join(LOG_FILE)
-    }
-
-    fn clean(path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
+    /// A folder of the test's own, and where the log goes in it.
+    fn scratch(name: &str) -> (hani_core::testing::Scratch, std::path::PathBuf) {
+        let folder = hani_core::testing::Scratch::new(&format!("journal-test-{name}"));
+        let path = folder.join(LOG_FILE);
+        (folder, path)
     }
 
     fn entry<'a>(step: Step, outcome: Outcome, detail: Option<&'a str>) -> Entry<'a> {
@@ -408,8 +403,7 @@ mod tests {
     /// Appending twice leaves two records, in the order they happened.
     #[test]
     fn two_outcomes_leave_two_records_in_the_order_they_happened() {
-        let path = scratch("order");
-        clean(&path);
+        let (_folder, path) = scratch("order");
 
         append_to(&path, &entry(Step::Download, Outcome::Ok, None), 10).expect("first append");
         append_to(&path, &entry(Step::Relaunch, Outcome::Failed, Some("os error 5")), 20)
@@ -419,7 +413,6 @@ mod tests {
         let first = text.find("download").expect("the download record is missing");
         let second = text.find("relaunch").expect("the relaunch record is missing");
         assert!(first < second, "the records are out of order:\n{text}");
-        clean(&path);
     }
 
     /// **A log that cannot be written never breaks an update.**
@@ -435,8 +428,7 @@ mod tests {
     /// changed to unwrap that very `Err`.
     #[test]
     fn a_log_that_cannot_be_written_is_dropped_rather_than_breaking_the_update() {
-        let blocked = scratch("blocked");
-        clean(&blocked);
+        let (_folder, blocked) = scratch("blocked");
         if let Some(parent) = blocked.parent() {
             std::fs::create_dir_all(parent).expect("scratch directory");
         }
@@ -452,14 +444,12 @@ mod tests {
         record_to(&blocked, &entry(Step::Relaunch, Outcome::Failed, Some("os error 5")), 2);
 
         assert!(blocked.is_dir(), "the blocking directory should still be in the way");
-        clean(&blocked);
     }
 
     /// No log is an empty report section, not a missing file error.
     #[test]
     fn a_report_from_a_machine_that_has_never_updated_carries_an_empty_log() {
-        let missing = scratch("never");
-        clean(&missing);
+        let (_folder, missing) = scratch("never");
         assert!(read_from(Some(&missing)).is_empty());
         assert!(read_from(None).is_empty());
     }

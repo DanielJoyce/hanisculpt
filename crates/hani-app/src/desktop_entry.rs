@@ -120,17 +120,11 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("hanisculpt-desktop-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        path
-    }
+    use hani_core::testing::Scratch;
 
     #[test]
     fn the_icon_and_entry_go_in_once_and_then_are_left() {
-        let home = scratch("once");
+        let home = Scratch::new("desktop-once");
         let exe = Path::new("/opt/Hani Sculpt/hanisculpt");
         let first = install_into(&home, exe).expect("writable");
         assert_eq!(first.len(), 3, "two icons and the entry: {first:?}");
@@ -147,18 +141,16 @@ mod tests {
         // A move of the binary rewrites the entry and nothing else.
         let moved = install_into(&home, Path::new("/usr/bin/hanisculpt")).expect("writable");
         assert_eq!(moved, vec![home.join("applications/hanisculpt.desktop")]);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn an_entry_someone_else_installed_is_left_alone() {
-        let home = scratch("theirs");
+        let home = Scratch::new("desktop-theirs");
         let entry = home.join("applications/hanisculpt.desktop");
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
         std::fs::write(&entry, "[Desktop Entry]\nName=Packaged\n").unwrap();
         install_into(&home, Path::new("/tmp/hanisculpt")).expect("writable");
         assert_eq!(std::fs::read_to_string(&entry).unwrap(), "[Desktop Entry]\nName=Packaged\n");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
