@@ -2135,6 +2135,9 @@ impl Hani {
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
         app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
+        // And what the view shows under a closed sketch is looked at a
+        // frame's worth to a frame, for the same reason: `app/sketch_shade.rs`.
+        app.sketch.look_budget = Some(rows::A_FRAMES_WORTH);
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.

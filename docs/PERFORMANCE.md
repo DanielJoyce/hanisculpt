@@ -3205,12 +3205,81 @@ first hits for its cap that Through on does not (arithmetic from the
 constants of `depth_cap`), which was not timed alone. An open line is shaded as
 before (0.52 ms against 0.51).
 
-Not done, for a ticket: the first move that shades looks at the view, a
-hitch of 84 to 91 ms once a sketch at 800 by 600. That look is 30,351
-rays there (arithmetic: 201 by 151); a view of 1600 by 1000 is 100,651
-(arithmetic: 401 by 251), so a hitch of about 0.3 s there if it grows
-with the rays (arithmetic, not measured). It could be looked at in the
-background from the press, or more coarsely while the line is drawn.
+The first move that shades looked at the view, a hitch of 84 to 91 ms
+once a sketch at 800 by 600 and, at 1920 by 1080, of 0.3 s, then again
+at every frame of a turn of the view. Round two of the review made it
+cheap and took it off the frame; the next part says how and what it
+measured.
+
+#### Round two: the look, cheaper, a frame's worth to a frame, and not while the view moves
+
+The review of pull request 606 measured the look at 1920 by 1080 with a
+probe of its own (`probe606_cost`, not in the tree) and held the pull
+request for it. Round two, by the lead's decisions on it:
+
+- each ray stops at its first surface (`hani_core::first_crossing`, the
+  march `raycast_with` uses) where it read every solid span along it;
+- only the points of the grid where the loop's prism can meet the boxes
+  of the drawn bodies are looked at (`shading_window`), and, with Flip
+  on, all the points over those boxes, for the outside of the loop is
+  then taken; the prism widens with depth in perspective, and on the
+  ball of a new document at 1080p it and the box cover about the whole
+  view, so both windows are about the whole grid there (509 pieces of 256 points against
+  481 by 271 = 130,351: arithmetic), and the gain below is the first
+  crossing's;
+- the look is done 256 rays at a time for 8 ms of a frame
+  (`rows::A_FRAMES_WORTH`), the line drawn alone until it is finished,
+  and the frame that finishes it past half that leaves the shading to
+  the next;
+- nothing is looked at while the view turns, pans or zooms
+  (`Hani::view_moving`): the line is drawn alone, and one look when the
+  view rests.
+
+A job on another thread, the road the smoothing takes, was not taken: it
+needs a copy of each body, which the same probe timed at 9 to 11 ms on
+the frame's thread for the ball of a new document (worst 28) and 88 ms
+for the review's ball of 0.1 mm voxels, a stall of its own at each rest.
+
+Measured with the review's probes in release, `probe606_cost` (a whole
+look at once, as round one did it) and `probe606_cost_more` (each frame
+with the 8 ms budget), on the i7-10850H shared with other agents' builds.
+The ball is that of a new document at 0.25 mm voxels (408 bricks) and the
+review's at 0.1 mm (4,437 bricks); the loop is a circle of 0.45 of the
+view's height round its middle, 0.2 with Flip on. Load (`uptime`) 1.96
+before the run of round one and 12.35 after it; 3.85 and 10.08 for the
+whole look of round two; 7.62 and 5.72 for its frames.
+
+| 1920 by 1080, Through on | round one | round two |
+|---|---|---|
+| The whole look, the ball of 0.25 mm (median) | 307 ms | 245 ms (best 221) |
+| The same, the ball of 0.1 mm | 691 ms | 433 ms |
+| The same at 3840 by 2160, 0.25 and 0.1 mm | 1,206 and 2,458 ms | 903 and 1,776 ms |
+| The same at 800 by 600, 0.25 mm | 74 ms | 59 ms |
+| A move while the line is drawn, 0.25 and 0.1 mm (median, worst) | | 0.04 and 0.06 ms; 10.2 and 13.0 ms |
+| A move of a closed line in Edit, looked at, 0.25 mm (median, worst) | 5.9 ms, 13.8 ms | 6.1 ms, 7.3 ms |
+| The same, 0.1 mm | | 8.7 ms, 19.7 ms |
+| The first frame that shades the closed line, 0.25 mm | 349 ms | a frame of the look, below |
+| A frame while the view turns, a line up | 312 ms | 0.01 to 0.03 ms |
+| A frame of the look, 0.25 mm (median, worst; frames to land) | | 10.6 ms, 15.7 ms; 23 to 31 |
+| The same, Flip on | | 9.4 ms, 12.9 ms; 25 to 30 |
+| The same, 0.1 mm | | 12.0 ms, 30.1 ms; 45 to 64 |
+| The same, 0.1 mm, Flip on | | 9.9 ms, 14.2 ms; 50 to 59 |
+
+A frame of the look is the 8 ms of rays and the drawing of the line
+round them; one of 267 frames of the fine ball took 30 ms, and why was
+not found (the frames round it took 8 to 15). At 60 frames a second the
+shading lands about half a second after the view rests on the ball of a
+new document and about a second on the fine one (arithmetic from the
+frames to land). In the browser the rays are cast on one thread, so each
+piece of 256 costs about twelve times what it does here (arithmetic from
+the twelve threads rayon has on this machine), and the shading lands as
+many times later; it was not measured there. The wheel zooms by steps,
+and each step is looked at once.
+
+Not done, for a ticket: a ray costs about 40 microseconds of a core on
+the fine ball (arithmetic: 433 ms over about 130,000 rays on twelve
+threads), most of it in the sampler; a cheaper ray would land the shading
+sooner everywhere.
 
 ### Test time in the core (2026-12-15, issue 197)
 

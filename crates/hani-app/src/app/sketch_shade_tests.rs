@@ -563,8 +563,9 @@ fn the_cut_does_not_shade_what_the_mask_spares() {
 }
 
 /// **The look is done a frame's worth to a frame, the line drawn alone
-/// until it is finished and frames asked for by it until then, and a change
-/// of view meanwhile begins it again.** With no time to a frame each
+/// until it is finished and frames asked for by it until then, the shading
+/// drawn in the frame after the last piece, and a change of view meanwhile
+/// begins it again.** With no time to a frame each
 /// drawing looks at one piece, so the pieces are counted without the clock
 /// deciding anything. What is shaded at the end is what the whole look at
 /// once shades in the turned view.
@@ -590,12 +591,17 @@ fn the_look_is_done_a_piece_a_frame_and_begun_again_when_the_view_changes() {
     app.on_pointer(PointerEvent::Moved { position: Vector::new(70.0, 30.0), size: SIZE });
     app.on_pointer(PointerEvent::Released { button: PointerButton::Right });
     let mut pieces = 0;
+    let mut looked = app.sketch.seen.looked_at();
     let turned = loop {
         let drawing = app.sketch_drawing().expect("the line went down");
         pieces += 1;
         if !drawing.region.is_empty() {
+            // The frame that finished the look left the shading, which costs
+            // more, to the next, which looked at nothing.
+            assert_eq!(app.sketch.seen.looked_at(), looked, "the shading came with the last piece");
             break drawing.region;
         }
+        looked = app.sketch.seen.looked_at();
         assert!(app.frames_for(Why::Look), "no frame is asked for the look under way");
         assert!(pieces < 10_000, "the look never finished");
     };

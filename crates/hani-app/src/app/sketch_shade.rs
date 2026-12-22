@@ -185,6 +185,15 @@ impl SeenCache {
     pub(super) fn owe(&self, owed: bool) {
         self.owed.store(owed, Ordering::Relaxed);
     }
+
+    /// How many points have been looked at, for a test.
+    #[cfg(test)]
+    pub(super) fn looked_at(&self) -> usize {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.as_ref().map_or(0, |seen| {
+            seen.points.iter().filter(|shows| **shows != Shows::Unlooked).count()
+        })
+    }
 }
 
 impl Clone for SeenCache {
