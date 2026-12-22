@@ -13,7 +13,8 @@
 //! Before it, the tests made 13 folders that nothing removed, by hand, in
 //! the temporary directory, named for the process: 2,234 of them filled the
 //! temporary volume's quota on 2026-12-17. A scan in the application's
-//! tests (`app/scratch_tests.rs`) refuses `temp_dir` anywhere else.
+//! tests (`app/scratch_tests.rs`) refuses `temp_dir`, a string `"/tmp..` and a string `"TMPDIR"` anywhere
+//! else, but for strings it allows by name.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
