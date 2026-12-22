@@ -24,11 +24,12 @@
 //!   [`LOOK_PIECE`] rays at a time for as long as the frame has
 //!   (`Sketching::look_budget`, a row of stamps' `A_FRAMES_WORTH`), the line
 //!   drawn alone until it is done, and frames asked for until then
-//!   (`Why::Look`). Not on a thread with a copy of the bodies, as the smoothing
-//!   is: a copy of the starting ball is 5 to 11 ms on the frame's thread and
-//!   of the review's finer one about 80, and the
-//!   key above already drops what was looked at for a view or a document
-//!   that has gone. In a test it is whole at once.
+//!   (`Why::Look`); a frame that spent half its budget on the look leaves
+//!   the shading to the next. Not on a thread with a copy of the bodies, as
+//!   the smoothing is: a copy of the starting ball is 9 to 11 ms on the
+//!   frame's thread and of the review's finer one about 90, and the key
+//!   above already drops what was looked at for a view or a document that
+//!   has gone. In a test it is whole at once.
 //! * **Not while the view moves** (`Hani::view_moving`): what was seen is
 //!   then of another view, and a shading of it would lie. The layer shows
 //!   the line alone until the view rests, and looks once then.
@@ -190,9 +191,8 @@ impl SeenCache {
     #[cfg(test)]
     pub(super) fn looked_at(&self) -> usize {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.as_ref().map_or(0, |seen| {
-            seen.points.iter().filter(|shows| **shows != Shows::Unlooked).count()
-        })
+        kept.as_ref()
+            .map_or(0, |seen| seen.points.iter().filter(|shows| **shows != Shows::Unlooked).count())
     }
 }
 
