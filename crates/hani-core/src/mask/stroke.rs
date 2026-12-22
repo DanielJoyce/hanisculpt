@@ -37,7 +37,6 @@ use glam::{IVec3, Vec3};
 use crate::brick::{BRICK_VOXELS, BrickCoord, brick_index};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::{PROTECTED, UNMASKED};
-use crate::pattern::Prepared;
 use crate::volume::Volume;
 
 /// What a mask stroke does to the protection under the brush.
@@ -132,11 +131,7 @@ impl MaskStroke {
         let gain = crate::brush::gain(brush.strength, stamp.pressure);
         let extent = Vec3::splat(brush.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
-        let pattern = if brush.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            brush.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-        };
+        let pattern = brush.pattern.prepare(voxel_size, stamp);
         let falloff = brush.falloff;
         let middle = stamp.centre;
         let radius_squared = brush.radius * brush.radius;
@@ -271,11 +266,7 @@ impl Brush {
         volume.snapshot_mask(lo, hi, &mut scratch.region);
         let region = &scratch.region;
 
-        let pattern = if self.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            self.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-        };
+        let pattern = self.pattern.prepare(voxel_size, stamp);
 
         let falloff = self.falloff;
         let centre = stamp.centre;

@@ -60,7 +60,6 @@ use crate::paint::field::{PaintVisit, Rgba, bricks_between};
 
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::{Finish, linear, srgb};
-use crate::pattern::Prepared;
 use crate::surface;
 use crate::volume::Volume;
 
@@ -627,11 +626,7 @@ impl PaintStroke {
         });
         let region = &scratch.region;
 
-        let pattern = if brush.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            brush.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-        };
+        let pattern = brush.pattern.prepare(voxel_size, stamp);
         let frame = Frame::of(source, lay.origin);
         let falloff = brush.falloff;
         // Which way the brush is travelling over this stamp, for the lee

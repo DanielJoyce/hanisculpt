@@ -3617,6 +3617,41 @@ with creases on before and 15.1 to 24.5 after, and 10.7 to 20.2 for Draw
 over a mask before and 10.7 to 18.6 after: the spread of one row on
 one side is wider than the difference. I read no change in a stroke.
 
+### A mirrored stroke's pattern (2026-12-21, issue 432)
+
+Not a change made for speed. A copy that symmetry makes of a stamp now
+reads the pattern through the copy's flip (`Pattern::prepare`,
+`Prepared::weight` in `brush/pattern.rs`): one more matrix and offset a
+voxel, on copies only. The stroke's own stamp takes the path it took.
+`benches/budget.rs` gains a row for each pattern with the X mirror on
+("cost of one stamp and its mirror by pattern").
+
+`cargo bench -p hani-core --bench budget`, before (c58194b, with this
+branch's bench file) and after (this branch), three runs a side, in the order before, after, before,
+after, after, before, on the i7-10850H shared with other agents' builds,
+load (`uptime`) 3.4 to 7.1. Medians in milliseconds, in the runs' order;
+the second run before was slower in every row, unpatterned ones too:
+
+| Row | before | after |
+|---|---|---|
+| None, mirrored | 0.413, 0.495, 0.410 | 0.419, 0.408, 0.370 |
+| Noise, mirrored | 1.234, 1.624, 1.406 | 1.381, 1.233, 1.234 |
+| Scales, mirrored | 0.838, 1.078, 0.930 | 0.994, 0.900, 0.899 |
+| Hair, mirrored | 1.086, 1.386, 1.094 | 1.266, 1.154, 1.153 |
+| Weave, mirrored | 0.862, 1.067, 0.843 | 1.026, 0.936, 0.937 |
+| Cracks, mirrored | 1.033, 1.271, 1.010 | 1.065, 1.018, 1.013 |
+| Hair, one stamp | 0.613, 0.758, 0.615 | 0.644, 0.613, 0.604 |
+| fast drag, hair pattern, edit | 3.266, 4.263, 3.221 | 3.262, 3.271, 3.270 |
+
+A stamp and its mirror with Scales, Hair or Weave cost about 0.06 to
+0.08 ms more, set against the faster two runs before; Noise and Cracks
+spread as widely on each side as any difference. A stamp with no
+symmetry is unchanged, with or without a pattern. The unpatterned fast
+drag's edit had a p95 of 4.6 ms in the first two runs after (1.6 to 2.1
+before) and 1.7 in the third; its median was 1.1 to 1.8 after and 1.1
+to 1.4 before, and nothing it runs is changed beyond a `Stamp` larger by
+one `Flip`, so I read that as the load's.
+
 ### The memory ceiling asked (2026-12-21, issue 557)
 
 What a stroke's press, a coat, a new layer and a Fill cost to ask of the
