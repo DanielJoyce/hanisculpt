@@ -3854,6 +3854,9 @@ line added inside `Volume::voxel_size`, which the whole engine calls, cost
 110 s for the same command after the engine's own tests were built (load
 6.50).
 
+- **Again on the script as it landed**, which asks where each unit's sources
+  were: a new worktree's first build held the lock for 145 s and compiled the
+  four crates of ours alone, the second 7 s (load 5.68 and 3.18 after them).
 - **The clones** took 1.1 s for three profiles (`time`, three runs, 1.08 to
   1.13 s, load 3.64). Choosing them is 0.24 s of it, where reading `Cargo.lock`
   in place of what each unit was compiled from was 0.15 s (five runs each). The
