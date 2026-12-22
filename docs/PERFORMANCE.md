@@ -3322,9 +3322,9 @@ says which.
 
 Measured with `/usr/bin/time` round `scripts/cargo-serial.sh test -p hani-core`
 (the dev profile), on the i7-10850H shared with other agents, each tree
-built in a target directory of its own: the shared one can hand one
-worktree's `cargo test` another worktree's test binary, which happened
-here once. Before is `d4245ae`, after `768785d`. Load (`uptime`, one
+built in a target directory of its own: the one that worktrees then shared
+could hand one worktree's `cargo test` another worktree's test binary, which
+happened here once. Before is `d4245ae`, after `768785d`. Load (`uptime`, one
 minute) 6.00 before the whole run and 9.77 after it for the before, 5.53
 and 8.50 for the after.
 
@@ -3824,6 +3824,56 @@ seconds, against an ask of a tenth of a millisecond), so the estimate is
 kept and said: a spongechop is refused early by up to a quarter of what
 it adds. The coat's own time is the coat's, not the ask's, and is not
 changed here.
+
+### A build folder for each worktree (2026-12-22, issue 610)
+
+A worktree builds in a `target/` of its own, which starts with the main
+checkout's dependencies as copy-on-write clones (`scripts/seed-target.sh`).
+Before, all worktrees shared one folder, and a change of checkout built the
+workspace's own crates again.
+
+`scripts/cargo-serial.sh test -p hani-app --no-run`, the time the build lock
+was held (`hani-cargo.log`), on the i7-10850H laptop under btrfs, two
+worktrees of one commit taking turns, another agent's builds in between.
+"Before" is the lead's measurement on the ticket, the same day and command.
+
+| | Before | After |
+|---|---:|---:|
+| First build of a new worktree | 149 s | 148 s |
+| The second worktree's first | 152 s | 153 s |
+| The first again, nothing changed, after the other built | 151 s | 9 s |
+| The second again, nothing changed | not noted | 9 s |
+| The first, after an edit in the application | not noted | 8 s |
+
+Load (`uptime`, one minute) 13.41 at the start, 6.45 and 5.68 after the two
+first builds, 6 to 8 at the rest. The 9 s with nothing changed is not the
+folder's: in a worktree `.git` is a file, `crates/hani-app/build.rs` asks cargo to
+watch `.git/HEAD`, cargo finds no such file and builds the application's
+crate each time. The edit is an added comment, the cheapest there is: a
+line added inside `Volume::voxel_size`, which the whole engine calls, cost
+110 s for the same command after the engine's own tests were built (load
+6.50).
+
+- **Again on the script as it landed**, which asks where each unit's sources
+  were: a new worktree's first build held the lock for 145 s and compiled the
+  four crates of ours alone, the second 7 s (load 5.68 and 3.18 after them).
+- **The clones** took 1.1 s for three profiles (`time`, three runs, 1.08 to
+  1.13 s, load 3.64). Choosing them is 0.24 s of it, where reading `Cargo.lock`
+  in place of what each unit was compiled from was 0.15 s (five runs each). The
+  disk's used bytes rose by 65 MB, which is their metadata (`df`; another
+  agent was at work, so it is no better than that).
+- **With no clones** the first build is 416 s and 266 crates, against 4. That
+  is what a new worktree pays when the main checkout has nothing that fits,
+  after a change of toolchain. A change of `Cargo.lock` costs the packages
+  that changed.
+- **A new worktree's first check** (`check -p hani-app`) held its lock for
+  12 s and compiled 8 crates, the second 1 s (load 6.56).
+- **The disk** (`btrfs filesystem du -s`): after its first build a worktree's
+  folder reads 10.5 GiB, 7.7 of it shared with the main checkout and 2.85 its
+  own. After a whole gate and the edits before it, its own part was
+  15.41 GiB, 9.34 of it `incremental`. The two shared folders held 50.8 GiB of
+  their own that day (36.9 and 13.9), whatever the number of worktrees; so from
+  the fourth busy worktree on (arithmetic) this takes more disk than they did.
 
 ## One table of sections (issue 436, 2026-12-17)
 

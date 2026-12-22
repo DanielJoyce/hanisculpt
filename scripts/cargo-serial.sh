@@ -24,24 +24,23 @@
 #   of a check are the machine's 12.
 # * CARGO_BUILD_JOBS and RUST_TEST_THREADS of 8 (4 jobs for a check that
 #   runs beside a build), unless already set.
-# * In a worktree, one build directory shared by all worktrees
-#   (`target-agents/` beside the main checkout's own `target/`), unless
-#   CARGO_TARGET_DIR is already set. The main checkout keeps `target/`, so
-#   an editor's own checks there are not disturbed. A check or clippy from a
-#   worktree has a shared directory of its own (`target-agents-check/`):
-#   cargo locks a build directory for as long as it uses it, so in one
-#   directory the check would wait for the test run all the same.
-# * A build directory used by one checkout at a time, and forgotten by the
-#   next. cargo names what it builds of the workspace after the crate's place
-#   in the workspace, not after where the workspace is, and calls it fresh
-#   when no source file is newer than it. So in a shared directory a worktree
-#   whose files were last edited before another worktree's build ran that
-#   other worktree's code, and a check passed on code that does not compile
-#   (found by the fixer of issue 197 on 2026-12-15; shown that day in a toy
-#   workspace of two worktrees). Now each build directory records which
-#   checkout built in it last, and a different checkout first removes the
-#   fingerprints of the workspace's own crates there, so cargo builds them
-#   again from this checkout's files. What the dependencies built is kept.
+# * In a worktree, build folders of the worktree's own: `target/`, and
+#   `target/check/` for a check or clippy, which may run beside a build and
+#   would wait in one folder for as long as the build compiles (cargo locks a
+#   folder while it writes there). The main checkout has `target/` for both.
+#   Nothing is shared, so nothing is built again because another worktree
+#   built something else, and no worktree can run another's code: cargo names
+#   what it builds of a workspace after the crate's place in it, not after
+#   where the workspace is, and calls it fresh when no source file is newer.
+#   Until 2026-12-22 all worktrees shared one folder, and each change of
+#   checkout built the workspace's crates again: 151 s for a worktree in
+#   which nothing had changed (issue 610, measured there). A new folder is
+#   given the main checkout's dependencies as clones: `seed-target.sh`.
+# * With CARGO_TARGET_DIR set, that folder in their place, not seeded, for one
+#   checkout: the first to be given it is written in it, and any other is
+#   refused (`given_folder` below). `--target-dir` is not looked at.
+# * A line for each lock taken, in `hani-cargo.log` beside the locks:
+#   `lane_let_go` below. `scripts/lock-log.sh` reads it back.
 # * For a test or bench run, a folder of its own in the temporary directory
 #   (`hani-test-home.XXXXXX` under ${TMPDIR:-/tmp}), removed when the run
 #   ends. The run's TMPDIR is a folder inside it, so whatever a test makes
@@ -64,7 +63,7 @@
 # its first step that builds, holds it to the end and calls cargo under it).
 #
 # Sourced (`. scripts/cargo-serial.sh`, as gate.sh does for its logs), it
-# defines the run_folder_* functions and does nothing else.
+# defines the run_folder_* and lane_* functions and does nothing else.
 
 # A folder of a run's own in the temporary directory: makes
 # ${TMPDIR:-/tmp}/PREFIX.XXXXXX and sets run_folder to it, an absolute path.
@@ -143,6 +142,67 @@ run_folder_remove() {
     fi
 }
 
+# Takes the lock of a lane, `build` or `check`, waiting for it if it must,
+# and holds it on descriptor 9 until `lane_let_go` or the end of the process
+# and of all that it started. COMMON is the repository's own folder (`.git` of
+# the main checkout); CHECKOUT and COMMAND are for the log.
+#
+#   lane_take COMMON LANE CHECKOUT COMMAND
+lane_log=""
+lane_times=""
+lane_whose=""
+lane_take() {
+    local file waiting asked got name command
+    case "$2" in
+        check)
+            file="$1/hani-cargo-check.lock"
+            waiting="another check or clippy"
+            ;;
+        *)
+            file="$1/hani-cargo.lock"
+            waiting="another cargo"
+            ;;
+    esac
+    printf -v asked '%(%s)T' -1
+    exec 9>"$file"
+    if ! flock --nonblock 9; then
+        echo "$(basename "$0" .sh): $waiting is running here or in a worktree; waiting for it" >&2
+        flock 9
+    fi
+    printf -v got '%(%s)T' -1
+    # The worktree's name and not its path, and of the command one plain word:
+    # the first argument that is no flag may be a flag's value, and a path.
+    name=${3##*/}
+    command=$4
+    [[ $command =~ ^[a-z][a-z-]*$ ]] || command="?"
+    lane_log="$1/hani-cargo.log"
+    lane_times="$asked"$'\t'"$got"
+    lane_whose="$2"$'\t'"${name//[[:cntrl:]]/?}"$'\t'"$command"
+}
+
+# Lets the lane's lock go, if this process took one, and writes its line in
+# the log: when it asked for the lock, when it got it and when it let go
+# (seconds since 1970), the lane, the worktree's name and cargo's subcommand
+# (`gate` for a whole gate), with tabs between. The log is cut to its last
+# 2,000 lines when it passes 256 KiB, some 3,500 lines (arithmetic). A run
+# killed with SIGKILL writes no line, and one whose cargo outlives it writes
+# when it ended itself, though that cargo still holds the lock.
+lane_let_go() {
+    [ -n "$lane_log" ] || return 0
+    local let_go kept
+    printf -v let_go '%(%s)T' -1
+    (
+        flock 7
+        printf '%s\t%s\t%s\n' "$lane_times" "$let_go" "$lane_whose" >&7
+        if [ "$(stat -c %s "$lane_log")" -gt 262144 ]; then
+            kept=$(tail -n 2000 "$lane_log")
+            printf '%s\n' "$kept" >"$lane_log"
+        fi
+    ) 2>/dev/null 7>>"$lane_log" || true
+    lane_log=""
+    exec 9>&-
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
     return 0
 fi
@@ -166,7 +226,7 @@ for argument in "$@"; do
     esac
 done
 
-# Which lock, and which shared build directory: see the head of this file.
+# Which lock, and which build folder: see the head of this file.
 lane="build"
 case "$subcommand" in
     check | c | clippy) lane="check" ;;
@@ -177,12 +237,48 @@ if [ "$lane" = check ] && [ -z "${HANI_CARGO_NO_LOCK:-}" ]; then
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
-if [ "$here" != "$main" ] && [ -z "${CARGO_TARGET_DIR:-}" ]; then
-    if [ "$lane" = check ]; then
-        export CARGO_TARGET_DIR="$main/target-agents-check"
-    else
-        export CARGO_TARGET_DIR="$main/target-agents"
+
+# Refuses a CARGO_TARGET_DIR that is another checkout's: cargo would call that
+# one's crates fresh and run its code (see the head of this file). A folder is
+# a checkout's if it is in its `target/`, or if `.hani-checkout` in it names
+# it. That file is linked into place whole, so of two that come at once one is
+# written and both read it. A folder that cargo has built in and that names
+# nobody may be anyone's.
+given_folder() {
+    local folder=$1 tree whose="" mark
+    folder=$(realpath -m -- "$folder")
+    while IFS= read -r -d '' tree; do
+        case "$tree" in "worktree "*) tree=$(realpath -m -- "${tree#worktree }") ;; *) continue ;; esac
+        case "$folder/" in "$tree/target/"*) whose=$tree ;; esac
+    done < <(git worktree list --porcelain -z)
+    if [ -z "$whose" ]; then
+        if [ ! -e "$folder/.hani-checkout" ] && [ -e "$folder/.rustc_info.json" ]; then
+            whose="a checkout it does not name"
+        else
+            mkdir -p "$folder"
+            mark=$(mktemp "$folder/.hani-checkout.XXXXXX")
+            printf '%s\n' "$here" >"$mark"
+            ln -T "$mark" "$folder/.hani-checkout" 2>/dev/null || true
+            rm -f "$mark"
+            whose=$(cat "$folder/.hani-checkout")
+        fi
     fi
+    if [ "$whose" != "$here" ]; then
+        echo "cargo-serial: CARGO_TARGET_DIR is the build folder of $whose, whose code cargo would run here; give another" >&2
+        return 1
+    fi
+}
+
+seed=""
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    given_folder "$CARGO_TARGET_DIR"
+elif [ "$here" != "$main" ]; then
+    if [ "$lane" = check ]; then
+        export CARGO_TARGET_DIR="$here/target/check"
+    else
+        export CARGO_TARGET_DIR="$here/target"
+    fi
+    seed=yes
 fi
 
 # The folders of runs that were killed: see the head of this file.
@@ -198,6 +294,7 @@ done < <(run_folders_ended hani-test-home)
 # turns a run that passed into one that failed.
 cleanup() {
     local status=$?
+    lane_let_go
     if [ -z "$run_folder" ]; then
         return "$status"
     fi
@@ -234,58 +331,13 @@ case "$subcommand" in
 esac
 
 if [ -z "${HANI_CARGO_NO_LOCK:-}" ]; then
-    if [ "$lane" = check ]; then
-        exec 9>"$common/hani-cargo-check.lock"
-        waiting="another check or clippy"
-    else
-        exec 9>"$common/hani-cargo.lock"
-        waiting="another cargo"
-    fi
-    if ! flock --nonblock 9; then
-        echo "cargo-serial: $waiting is running here or in a worktree; waiting for it" >&2
-        flock 9
-    fi
+    lane_take "$common" "$lane" "$here" "$subcommand"
 fi
 
-# Whose code is in the build directory: see the head of this file. The lock
-# is the directory's own and is taken whatever HANI_CARGO_NO_LOCK says, since
-# the gate holds the build lock alone and runs clippy in the check lane's
-# directory too. Nothing that holds it waits for either lock above.
-target_dir="${CARGO_TARGET_DIR:-$here/target}"
-if [ ! -d "$target_dir" ]; then
-    mkdir -p "$target_dir"
-    # cargo writes this only into a directory it makes itself.
-    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n' \
-        >"$target_dir/CACHEDIR.TAG"
-fi
-exec 8>"$target_dir/.hani-owner.lock"
-if ! flock --nonblock 8; then
-    echo "cargo-serial: another cargo is using $(basename "$target_dir"); waiting for it" >&2
-    flock 8
-fi
-owner=""
-if [ -f "$target_dir/.hani-owner" ]; then
-    owner=$(cat "$target_dir/.hani-owner")
-fi
-if [ "$owner" != "$here" ]; then
-    # The names of the workspace's own crates. If cargo cannot say, the
-    # owner is left as it was, so the next call asks again.
-    names=$(cargo metadata --no-deps --format-version 1 2>/dev/null |
-        python3 -I -c 'import json, sys
-for package in json.load(sys.stdin)["packages"]:
-    print(package["name"])' 2>/dev/null) || names=""
-    if [ -n "$names" ]; then
-        # <directory>/<profile>/.fingerprint/<crate>-<hash>, and the same
-        # under a target's name for a cross build.
-        while IFS= read -r -d '' fingerprint; do
-            crate=$(basename "$fingerprint")
-            crate="${crate%-*}"
-            if grep -qxF -- "$crate" <<<"$names"; then
-                rm -rf "$fingerprint"
-            fi
-        done < <(find "$target_dir" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' -print0)
-        printf '%s\n' "$here" >"$target_dir/.hani-owner"
-    fi
+# A build that starts without the dependencies is slow and right, so nothing
+# that fails in there stops the run.
+if [ -n "$seed" ]; then
+    "$(dirname "${BASH_SOURCE[0]}")/seed-target.sh" "$main" "$here" "$CARGO_TARGET_DIR" || true
 fi
 
 status=0
