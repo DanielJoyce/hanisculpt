@@ -394,7 +394,13 @@ impl Hani {
         let size = seen.looked.size;
         let reach = camera.reach();
         let began = Instant::now();
-        for piece in unlooked.chunks(LOOK_PIECE) {
+        let spent = |part: u32| {
+            self.sketch.look_budget.is_some_and(|budget| began.elapsed() >= budget / part)
+        };
+        for (count, piece) in unlooked.chunks(LOOK_PIECE).enumerate() {
+            if count > 0 && spent(1) {
+                return false;
+            }
             let shown: Vec<Shows> = piece
                 .par_iter()
                 .map(|index| {
@@ -410,12 +416,8 @@ impl Hani {
             for (index, shows) in piece.iter().zip(shown) {
                 seen.points[*index] = shows;
             }
-            if self.sketch.look_budget.is_some_and(|budget| began.elapsed() >= budget) {
-                return false;
-            }
         }
-        unlooked.is_empty()
-            || !self.sketch.look_budget.is_some_and(|budget| began.elapsed() >= budget / 2)
+        unlooked.is_empty() || !spent(2)
     }
 }
 
