@@ -244,7 +244,9 @@ impl Hani {
     /// model itself so that direct manipulation acts on what is drawn. A press
     /// over a HIDDEN body picks nothing, because `Document::pick` never marches
     /// one.
-    pub(super) fn sculpt_press(&mut self, position: Vec2) -> DragKind {
+    /// `begun` is what the stroke begins as: whether it smooths
+    /// (`app/shift_smooths.rs`).
+    pub(super) fn sculpt_press(&mut self, position: Vec2, begun: shift_smooths::Begun) -> DragKind {
         match self.pick(position) {
             Some((body, _)) if body != self.doc.active() => {
                 self.select_body(body);
@@ -252,7 +254,7 @@ impl Hani {
             }
             Some(_) => {
                 self.warn_if_masked(position);
-                DragKind::Sculpt(self.stroke_direction(), self.begun_now())
+                DragKind::Sculpt(self.stroke_direction(), begun)
             }
             // Nothing drawn under the pointer. That is normally a press beside
             // the model, which is allowed to become a stroke the moment it is
@@ -279,7 +281,7 @@ impl Hani {
                 };
                 DragKind::Refused
             }
-            None => DragKind::Sculpt(self.stroke_direction(), self.begun_now()),
+            None => DragKind::Sculpt(self.stroke_direction(), begun),
         }
     }
 

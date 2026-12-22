@@ -11,13 +11,21 @@
 //! "Shift should switch to the smooth brush in sculpt while active."
 //!
 //! A stroke is what it began as. Whether it smooths is taken at its press,
-//! carried in its drag (`Begun`, in `DragKind::Sculpt` and
-//! `DragKind::Masking`) and held until the button comes up: Shift going
+//! carried in its drag (`Begun`, in `DragKind::Sculpt`, `DragKind::Masking`
+//! and the sketch's `DragKind::Cutting`) and held until the button comes
+//! up: Shift going
 //! down in the middle of a stroke of Draw does not make it a smoothing, and
 //! let go in the middle of a smoothing does not make it Draw again. The
 //! maintainer, 2026-12-21: "In general shift should be disabled while in a
 //! stroke." Carried in the drag, the choice goes with it, by whatever road
 //! the drag ends.
+//!
+//! A line drawn on the Stroke strip or the mask's strip that applies at its
+//! release (Edit off: a Line, Freehand, the mask's shapes) is laid with
+//! what its drag began as: the key is read at the press of the gesture
+//! that ends in the Apply. An Apply that is a press of its own (the button,
+//! Enter, the closing click of a Polyline or a Curve, Edit on) reads the
+//! keys at that press.
 //!
 //! Here is the rule, once: [`Hani::smoothing`] and [`Hani::smooths_over`],
 //! each the stroke's while one is under way and the keys' otherwise. They
@@ -28,10 +36,11 @@
 //! stays the tool in hand's, as it stays Draw's under Shift.
 //!
 //! In Sculpt only: in Transform's Place a part in hand is set down whatever
-//! keys are held, as before.
+//! keys are held, as before, and Shift begins nothing else there
+//! ([`Hani::begun_now`]).
 
 use super::{DragKind, Hani, Tool};
-use crate::message::Workspace;
+use crate::message::{PointerEvent, Workspace};
 
 /// Whether a stroke smooths, taken at its press and held to its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,27 +57,42 @@ pub(super) enum Begun {
 
 impl Hani {
     /// What a press now would begin: asked of the keys and the pen's
-    /// buttons, and of what is in hand.
+    /// buttons, and of what is in hand. An insert, a cable or the stamp in
+    /// hand outside Sculpt is set down whatever is held (`Hani::sculpt_to`),
+    /// so there nothing smooths and nothing says it does.
     pub(super) fn begun_now(&self) -> Begun {
-        match (self.smooth_held(), self.over_in_hand()) {
-            (false, _) => Begun::AsItIs,
-            (true, false) => Begun::Smooths,
-            (true, true) => Begun::SmoothsOver,
+        if !self.smooth_held() {
+            Begun::AsItIs
+        } else if !self.sets_down_in_hand() {
+            Begun::Smooths
+        } else if self.desk.now == Workspace::Sculpt {
+            Begun::SmoothsOver
+        } else {
+            Begun::AsItIs
         }
     }
 
-    /// What the stroke under way began as, if one is.
+    /// What the stroke or the sketch's drag under way began as, if one is.
     fn begun(&self) -> Option<Begun> {
         match self.drag?.kind {
-            DragKind::Sculpt(_, begun) | DragKind::Masking(begun) => Some(begun),
+            DragKind::Sculpt(_, begun) | DragKind::Masking(begun) | DragKind::Cutting(_, begun) => {
+                Some(begun)
+            }
             _ => None,
         }
+    }
+
+    /// What the drag under way began as; with none, what a press now would
+    /// begin. What a line of the Stroke strip is laid with at its Apply
+    /// (`Hani::lay_stroke_along`).
+    pub(super) fn begun_or_now(&self) -> Begun {
+        self.begun().unwrap_or_else(|| self.begun_now())
     }
 
     /// Whether a stroke smooths: the stroke under way's, taken at its
     /// press; with none, whether a press now would.
     pub(super) fn smoothing(&self) -> bool {
-        self.begun().unwrap_or_else(|| self.begun_now()) != Begun::AsItIs
+        self.begun_or_now() != Begun::AsItIs
     }
 
     /// Whether a stroke of Sculpt smooths in place of the insert, cable or
@@ -76,7 +100,7 @@ impl Hani {
     /// whether a press now would. False with nothing of the kind in hand,
     /// where Shift smooths by `Hani::effective_brush` alone.
     pub(super) fn smooths_over(&self) -> bool {
-        self.begun().unwrap_or_else(|| self.begun_now()) == Begun::SmoothsOver
+        self.begun_or_now() == Begun::SmoothsOver
     }
 
     /// At the press of a stroke that smooths over what is in hand: stop
@@ -106,12 +130,25 @@ impl Hani {
         }
     }
 
-    /// An insert, a cable or the stamp in hand, in Sculpt itself: what a
-    /// press sets down unless Shift is held.
-    fn over_in_hand(&self) -> bool {
-        self.tool == Tool::Sculpt
-            && self.desk.now == Workspace::Sculpt
-            && (self.inserting() || self.stamping())
+    /// Whether the pointer's moves kept for the frame (`Hani::pointer_in`)
+    /// go on waiting for it past `event`: a move, and the keys changing
+    /// while a stroke of Sculpt is under way. That stroke reads no key until
+    /// its release, and handling its moves early, in two lots where the
+    /// frame would have made one, lays a different stroke.
+    pub(super) fn moves_wait_for(&self, event: &PointerEvent) -> bool {
+        match event {
+            PointerEvent::Moved { .. } => true,
+            PointerEvent::Modifiers { .. } => {
+                self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..)))
+            }
+            _ => false,
+        }
+    }
+
+    /// An insert, a cable or the stamp in hand: what a press of Sculpt sets
+    /// down, in Sculpt unless Shift is held.
+    fn sets_down_in_hand(&self) -> bool {
+        self.tool == Tool::Sculpt && (self.inserting() || self.stamping())
     }
 }
 

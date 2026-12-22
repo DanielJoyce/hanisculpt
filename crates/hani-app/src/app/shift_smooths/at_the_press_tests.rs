@@ -4,28 +4,43 @@
 //! release, for every tool (issue 576). The maintainer, 2026-12-21: "In
 //! general shift should be disabled while in a stroke." Driven by the
 //! application's messages and pointer events.
+//!
+//! A line of the Stroke strip or the mask's strip drawn by a drag that
+//! applies at its release is laid with what that drag began as (pull
+//! request 594's review), so its cases are here beside the strokes.
+
+use std::sync::Mutex;
 
 use super::super::row_tests::{CENTRE, digest, drag, line};
 use super::super::test_support::{mask_bytes, painted, update};
 use super::tests::{across, keys, lay_then, opened};
 use super::*;
 use crate::app::adding::Insert;
-use crate::message::{AddMessage, Message, PointerButton, PointerEvent, Workspace};
+use crate::message::{AddMessage, Message, PointerButton, PointerEvent, SketchMessage, Workspace};
 use crate::pen::{PenAction, PenButton};
+use crate::sketch::Shape;
 use hani_core::BrushKind;
 use hani_core::solid::Form;
 
 /// What a case strokes with.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum With {
     Brush(BrushKind),
     Mask,
     Insert(Insert),
     /// The paint brush, in Paint, where Shift smooths the shape.
     Paint,
+    /// Draw laid along a Line drawn on its Stroke strip, Edit off: the
+    /// line's release is its Apply.
+    SketchDraw,
+    /// A laid cable set down along a Line of the Stroke strip, or smoothed
+    /// over.
+    SketchCable,
+    /// The mask's Line, Edit off, over a stroke of the mask already laid.
+    SketchMask,
 }
 
-const EVERY: [With; 7] = [
+const EVERY: [With; 10] = [
     With::Brush(BrushKind::Draw),
     With::Brush(BrushKind::Clay),
     With::Brush(BrushKind::Smooth),
@@ -33,7 +48,24 @@ const EVERY: [With; 7] = [
     With::Mask,
     With::Insert(Insert::Shape(Form::Ball)),
     With::Paint,
+    With::SketchDraw,
+    With::SketchCable,
+    With::SketchMask,
 ];
+
+/// How a drag is laid: so many moves between two frames, and the key
+/// changed before the move numbered `split`, counted from the press.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pace {
+    per_frame: usize,
+    split: usize,
+}
+
+/// A move a frame, the key between two frames.
+const A_MOVE_A_FRAME: Pace = Pace { per_frame: 1, split: 4 };
+/// Three moves a frame, as a mouse sends them, the key between the first
+/// and the second of one frame's.
+const THREE_A_FRAME: Pace = Pace { per_frame: 3, split: 5 };
 
 /// What smooths: Shift, or the pen's upper button set to smooth.
 #[derive(Debug, Clone, Copy)]
@@ -68,6 +100,19 @@ fn holding(with: With) -> Hani {
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
             assert_eq!(app.brush.kind, BrushKind::Paint, "{with:?}");
         }
+        With::SketchDraw | With::SketchCable => {
+            if with == With::SketchCable {
+                update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Laid))));
+            }
+            update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
+            assert!(app.stroke_sketches() && !app.sketch.settings.stroke_edit, "{with:?}");
+        }
+        With::SketchMask => {
+            update(&mut app, Message::ToolChanged(Tool::Mask));
+            drag(&mut app, &across(), 1);
+            update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Line))));
+            assert!(!app.sketch.settings.mask_edit, "{with:?}");
+        }
     }
     app
 }
@@ -78,7 +123,7 @@ fn down() -> Vec<[f32; 2]> {
 }
 
 /// Everything a stroke leaves, once a part set down is finished.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Left {
     field: u64,
     mask: Vec<u8>,
@@ -96,41 +141,60 @@ fn left(app: &mut Hani) -> Left {
     }
 }
 
-/// The stroke laid with `by` held from before its press to after its
-/// release, or not at all.
-fn laid_throughout(with: With, by: By, held: bool) -> Left {
+/// The stroke laid at `pace` with Shift held from before its press to after
+/// its release, or nothing at all. Shift and the pen's Smooth hold the same
+/// stroke, so either key's half-way case is held to this.
+fn laid_throughout(with: With, held: bool, pace: Pace) -> Left {
     let mut app = holding(with);
     let before = app.history_stats.undo_entries;
     if held {
-        hold(&mut app, by, true);
+        keys(&mut app, true);
     }
-    drag(&mut app, &down(), 1);
+    let points = down();
+    let (first, rest) = points.split_at(pace.split);
+    lay_then(&mut app, first, rest, pace.per_frame, |_| {});
     if held {
-        hold(&mut app, by, false);
+        keys(&mut app, false);
     }
     let left = left(&mut app);
-    if !matches!(with, With::Insert(_)) {
-        assert_eq!(left.undo_entries, before + 1, "{with:?}, {by:?}, held {held}: not one entry");
+    if !matches!(with, With::Insert(_) | With::SketchCable) {
+        assert_eq!(left.undo_entries, before + 1, "{with:?}, held {held}: not one entry");
     }
     left
 }
 
-/// The stroke laid with `by` changed half way, from `pressed` at the press
-/// to its opposite: equal to the bit to the stroke laid with it at
-/// `pressed` throughout, and one undo entry as that is. Mid-stroke, the
+/// [`laid_throughout`], laid once for all the tests of this file: only
+/// what is in hand, the key and the moves a frame make it, and not the test
+/// that asks or where its key changes.
+fn throughout(with: With, held: bool, pace: Pace) -> Left {
+    type Laid = Vec<((With, bool, usize), Left)>;
+    static LAID: Mutex<Laid> = Mutex::new(Vec::new());
+    let key = (with, held, pace.per_frame);
+    let known = |laid: &Laid| laid.iter().find(|(of, _)| *of == key).map(|(_, left)| left.clone());
+    if let Some(left) = known(&LAID.lock().unwrap()) {
+        return left;
+    }
+    let left = laid_throughout(with, held, pace);
+    LAID.lock().unwrap().push((key, left.clone()));
+    left
+}
+
+/// The stroke laid at `pace` with `by` changed half way, from `pressed` at
+/// the press to its opposite: equal to the bit to the stroke laid with it
+/// at `pressed` throughout, and one undo entry as that is. Mid-stroke, the
 /// ring's brush, the bar and the mask's operation are the stroke's. What
 /// differs, said; nothing if nothing does.
-fn changed_half_way(with: With, by: By, pressed: bool) -> Vec<String> {
-    let throughout = laid_throughout(with, by, pressed);
+fn changed_half_way(with: With, by: By, pressed: bool, pace: Pace) -> Vec<String> {
+    let throughout = throughout(with, pressed, pace);
     let mut app = holding(with);
     if pressed {
         hold(&mut app, by, true);
     }
     let points = down();
-    let (first, rest) = points.split_at(4);
+    let (first, rest) = points.split_at(pace.split);
     let shown = |app: &Hani| (app.effective_brush(), app.live_tool_label(), app.mask_op());
     let (mut at_the_press, mut mid_stroke) = (None, None);
-    lay_then(&mut app, first, rest, |app| {
+    lay_then(&mut app, first, rest, pace.per_frame, |app| {
         at_the_press = Some(shown(app));
         hold(app, by, !pressed);
         mid_stroke = Some(shown(app));
@@ -139,7 +203,7 @@ fn changed_half_way(with: With, by: By, pressed: bool) -> Vec<String> {
     if !pressed {
         hold(&mut app, by, false);
     }
-    let what = format!("{with:?}, {by:?}, pressed {pressed}");
+    let what = format!("{with:?}, {by:?}, pressed {pressed}, {pace:?}");
     let mut wrong = Vec::new();
     if left(&mut app) != throughout {
         wrong.push(format!("{what}: the stroke changed half way"));
@@ -153,28 +217,59 @@ fn changed_half_way(with: With, by: By, pressed: bool) -> Vec<String> {
     wrong
 }
 
-/// Every kind of stroke, changed half way by `by` from each of `pressed`.
-fn every_stroke_changed_half_way(by: By, pressed: &[bool]) {
+/// Every kind of stroke, changed half way by `by` from each of `pressed`
+/// at each of `paces`.
+fn every_stroke_changed_half_way(by: By, pressed: &[bool], paces: &[Pace]) {
     let wrong: Vec<String> = EVERY
         .into_iter()
-        .flat_map(|with| pressed.iter().flat_map(move |&at| changed_half_way(with, by, at)))
+        .flat_map(|with| {
+            pressed.iter().flat_map(move |&at| {
+                paces.iter().flat_map(move |&pace| changed_half_way(with, by, at, pace))
+            })
+        })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
 fn shift_pressed_half_way_through_a_stroke_changes_nothing() {
-    every_stroke_changed_half_way(By::Shift, &[false]);
+    every_stroke_changed_half_way(By::Shift, &[false], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
 }
 
 #[test]
 fn shift_let_go_half_way_through_a_stroke_changes_nothing() {
-    every_stroke_changed_half_way(By::Shift, &[true]);
+    every_stroke_changed_half_way(By::Shift, &[true], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
 }
 
 #[test]
 fn the_pens_smooth_button_half_way_through_a_stroke_changes_nothing() {
-    every_stroke_changed_half_way(By::Pen, &[false, true]);
+    every_stroke_changed_half_way(By::Pen, &[false, true], &[A_MOVE_A_FRAME]);
+}
+
+/// In Transform's Place a part in hand is set down whatever is held, so a
+/// drag begun with Shift held shows no smoothing before its press or along
+/// it, and sets the part down.
+#[test]
+fn in_place_shift_shows_no_smoothing_while_a_part_is_set_down() {
+    let mut app = opened();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert_eq!(app.tool, Tool::Sculpt, "{}", app.status);
+    let nodes = app.doc.node_count();
+    keys(&mut app, true);
+    let shown = |app: &Hani| (app.effective_brush().kind, app.live_tool_label());
+    let before = shown(&app);
+    let points = down();
+    let (first, rest) = points.split_at(4);
+    let mut along = None;
+    lay_then(&mut app, first, rest, 1, |app| along = Some(shown(app)));
+    keys(&mut app, false);
+    for (when, (kind, label)) in [("before the press", before), ("along the drag", along.unwrap())]
+    {
+        assert!(kind != BrushKind::Smooth && label != "SMOOTH", "{when}: {kind:?}, {label}");
+    }
+    app.finish_placed();
+    assert_eq!(app.doc.node_count(), nodes + 1, "the part was not set down");
 }
 
 /// A stroke begun under Shift and taken by a second button leaves no
@@ -185,7 +280,7 @@ fn a_stroke_given_up_leaves_no_choice_behind() {
     keys(&mut app, true);
     let points = down();
     let (first, rest) = points.split_at(4);
-    lay_then(&mut app, first, &[], |_| {});
+    lay_then(&mut app, first, &[], 1, |_| {});
     let at = iced::Vector::new(rest[0][0], rest[0][1]);
     let size = super::super::test_support::SIZE;
     for event in [

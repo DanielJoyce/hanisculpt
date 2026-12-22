@@ -184,7 +184,10 @@ impl Hani {
         // The press, as `on_pointer`'s: what it begins, then the drag
         // held and its first stamp.
         self.cursor = Some(first);
-        let kind = self.sculpt_press(first);
+        // What it smooths is the line's: taken at the press of its drag
+        // when this is that drag's release, or now at an Apply of its own.
+        // See `app/shift_smooths.rs`.
+        let kind = self.sculpt_press(first, self.begun_or_now());
         self.drag_begun(PointerButton::Left, kind, first);
         for pixel in &pixels[1..] {
             self.pointer_in(PointerEvent::Moved { position: Vector::new(pixel.x, pixel.y), size });

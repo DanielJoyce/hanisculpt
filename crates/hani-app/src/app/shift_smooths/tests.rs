@@ -312,15 +312,18 @@ fn a_drag_is_what_it_began_as() {
 /// A drag through `first` and then `rest`, as `row_tests::drag` lays one,
 /// with Shift set to `shift` between the two.
 fn lay(app: &mut Hani, first: &[[f32; 2]], rest: &[[f32; 2]], shift: bool) {
-    lay_then(app, first, rest, |app| keys(app, shift));
+    lay_then(app, first, rest, 1, |app| keys(app, shift));
 }
 
-/// A drag through `first` and then `rest`, as `row_tests::drag` lays one,
-/// with `midway` done between the two, its button down.
+/// A drag through `first` and then `rest`, as `row_tests::drag` lays one
+/// with `per_frame` moves between two frames, with `midway` done between
+/// the two, its button down. The frames are counted through `midway`, so
+/// it can come between two moves of one frame.
 pub(super) fn lay_then(
     app: &mut Hani,
     first: &[[f32; 2]],
     rest: &[[f32; 2]],
+    per_frame: usize,
     midway: impl FnOnce(&mut Hani),
 ) {
     let moved = |to: [f32; 2]| {
@@ -341,13 +344,23 @@ pub(super) fn lay_then(
         }),
     );
     update(app, Message::Frame);
+    let per_frame = per_frame.max(1);
+    let mut moves = 0;
+    let mut move_to = |app: &mut Hani, to: [f32; 2]| {
+        update(app, moved(to));
+        moves += 1;
+        if moves % per_frame == 0 {
+            update(app, Message::Frame);
+        }
+    };
     for to in between {
-        update(app, moved(*to));
-        update(app, Message::Frame);
+        move_to(app, *to);
     }
     midway(app);
     for to in rest {
-        update(app, moved(*to));
+        move_to(app, *to);
+    }
+    if moves % per_frame != 0 {
         update(app, Message::Frame);
     }
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));

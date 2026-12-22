@@ -440,8 +440,9 @@ enum DragKind {
     /// The pointer is dragging the line of a plane cut. Nothing happens to the
     /// model until the button comes back up, so the line can be adjusted.
     /// What it does when it comes up was settled at the press, by the tool
-    /// in hand then (`part_tool::CutDrag`).
-    Cutting(part_tool::CutDrag),
+    /// in hand then (`part_tool::CutDrag`), and so is whether Shift smooths
+    /// what a release that applies lays down (`app/shift_smooths.rs`).
+    Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
     /// **Whether it blurs is taken at the press**, as whether a stroke of
@@ -2864,8 +2865,9 @@ impl Hani {
         }
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
-        // `pointer_in`.
-        if !matches!(message, Message::Pointer(PointerEvent::Moved { .. })) {
+        // `pointer_in`. A key changing in a stroke of Sculpt lets them wait
+        // (`Hani::moves_wait_for`).
+        if !matches!(&message, Message::Pointer(event) if self.moves_wait_for(event)) {
             self.handle_moves();
         }
         // What a row of stamps still owes is laid, and its stroke ended if

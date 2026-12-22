@@ -779,7 +779,7 @@ fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
     pressed(&mut app, middle);
     assert!(!app.sketch.sketcher.is_up(), "Move drew a line");
     assert!(
-        app.drag.is_some_and(|drag| !matches!(drag.kind, DragKind::Cutting(_))),
+        app.drag.is_some_and(|drag| !matches!(drag.kind, DragKind::Cutting(..))),
         "Move's press is not Move's"
     );
     released(&mut app);

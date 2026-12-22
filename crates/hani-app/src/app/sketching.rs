@@ -495,7 +495,7 @@ impl Hani {
             return false;
         }
         let what = self.sketch.purpose.take().unwrap_or(CutDrag::Carve);
-        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_))) {
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..))) {
             self.drag = None;
         }
         self.status = match what {
@@ -532,7 +532,7 @@ impl Hani {
             self.sketch.purpose = None;
             return;
         }
-        let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+        let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
         if !held && !self.sketch_fits(what) {
             self.drop_the_sketch();
         }
@@ -594,7 +594,7 @@ impl Hani {
             SketchMessage::Shape(shape) => {
                 self.sketch.settings.cut_shape = shape;
                 // What was being drawn was drawn as the other shape.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Carve) && !held && shape != before.cut_shape
                 {
                     self.drop_the_sketch();
@@ -608,7 +608,7 @@ impl Hani {
                 self.sketch.settings.mask_shape = shape;
                 // What was being drawn was drawn as the other shape; and
                 // Brush puts the sketch down with the shapes.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Mask) && !held && shape != before.mask_shape
                 {
                     self.drop_the_sketch();
@@ -620,7 +620,7 @@ impl Hani {
             SketchMessage::RevolveShape(shape) => {
                 self.sketch.settings.revolve_shape = shape;
                 // What was being drawn was drawn as the other shape.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Revolve)
                     && !held
                     && shape != before.revolve_shape
@@ -634,7 +634,7 @@ impl Hani {
                 self.sketch.stroke_shape = shape;
                 // What was being drawn was drawn as the other shape; and
                 // Drawn puts the sketch down with the shapes.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
                 if self.sketch.purpose == Some(CutDrag::Stroke) && !held && shape != was {
                     self.drop_the_sketch();
                 }

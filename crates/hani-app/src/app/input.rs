@@ -37,7 +37,9 @@ impl Hani {
             }
             return;
         }
-        self.handle_moves();
+        if !self.moves_wait_for(&event) {
+            self.handle_moves();
+        }
         self.note_a_stroke();
         self.on_pointer(event);
         self.note_a_stroke();
@@ -616,7 +618,8 @@ impl Hani {
                                     | CutDrag::Line
                                     | CutDrag::Mask
                                     | CutDrag::Revolve
-                                    | CutDrag::Stroke
+                                    | CutDrag::Stroke,
+                                _
                             )
                         )
                 }) {
@@ -652,7 +655,7 @@ impl Hani {
                             } else {
                                 self.sketch_pressed(position, what);
                             }
-                            DragKind::Cutting(what)
+                            DragKind::Cutting(what, self.begun_now())
                         }
                         // Deliberately does NOT pick: masking paints the ACTIVE
                         // body, and a press that silently moved the target
@@ -666,7 +669,7 @@ impl Hani {
                         // `app/sketch_mask.rs`.
                         Tool::Mask if self.sketch.settings.mask_shape.is_some() => {
                             self.sketch_pressed(position, CutDrag::Mask);
-                            DragKind::Cutting(CutDrag::Mask)
+                            DragKind::Cutting(CutDrag::Mask, self.begun_now())
                         }
                         Tool::Mask => DragKind::Masking(self.begun_now()),
                         // With a shape chosen on the brush's Stroke strip,
@@ -675,9 +678,9 @@ impl Hani {
                         // `app/sketch_stroke.rs`.
                         Tool::Sculpt if self.stroke_sketches() => {
                             self.sketch_pressed(position, CutDrag::Stroke);
-                            DragKind::Cutting(CutDrag::Stroke)
+                            DragKind::Cutting(CutDrag::Stroke, self.begun_now())
                         }
-                        Tool::Sculpt => self.sculpt_press(position),
+                        Tool::Sculpt => self.sculpt_press(position, self.begun_now()),
                         // Nothing in hand, Print's: the left drag moves the
                         // camera as the right does (issue 270, piece 3c).
                         Tool::Look if self.shift => DragKind::Pan,
@@ -735,13 +738,13 @@ impl Hani {
                 }
                 if let Some(drag) = self.drag.filter(|drag| drag.button == button) {
                     match drag.kind {
-                        DragKind::Cutting(CutDrag::Ring) => {
+                        DragKind::Cutting(CutDrag::Ring, _) => {
                             // The ring let go. See `app/ring_cut.rs`.
                             self.ring_released();
                         }
                         // The drag recorded what it was begun as. See
                         // `app/sketching.rs`.
-                        DragKind::Cutting(what) => self.sketch_released(drag.origin, what),
+                        DragKind::Cutting(what, _) => self.sketch_released(drag.origin, what),
                         _ => {}
                     }
                     // **The one place the field is rebuilt**, and it is the
@@ -851,11 +854,11 @@ impl Hani {
                         self.publish_camera();
                     }
                     // A ring's radius. See `app/ring_cut.rs`.
-                    Some(DragKind::Cutting(CutDrag::Ring)) => self.ring_moved(position),
+                    Some(DragKind::Cutting(CutDrag::Ring, _)) => self.ring_moved(position),
                     // The sketch followed the pointer above, before a size
                     // being set could take the move. The model is not touched
                     // until the sketch is applied.
-                    Some(DragKind::Cutting(_))
+                    Some(DragKind::Cutting(..))
                     | Some(DragKind::Sizing)
                     | Some(DragKind::Selecting)
                     | Some(DragKind::Refused)
