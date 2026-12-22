@@ -480,7 +480,10 @@ impl Hani {
         // See `app/ceiling.rs`.
         let (change, what) = if empty && !meta.locked {
             let metal = keep_metal != Metal::No;
-            (PaintChange::Meta(active, LayerMeta { blend, metal, ..meta.clone() }), "the layer's setting")
+            (
+                PaintChange::Meta(active, LayerMeta { blend, metal, ..meta.clone() }),
+                "the layer's setting",
+            )
         } else {
             let metal = metal != Metal::No;
             let new = LayerMeta { blend, metal, ..LayerMeta::plain(0, name) };

@@ -112,7 +112,9 @@ fn section_words(section: Section) -> &'static str {
 fn what_to_do(section: Option<Section>) -> &'static str {
     let layers = matches!(section, Some(Section::Paint | Section::Layers));
     match (layers, super::in_browser::BROWSER) {
-        (true, false) => "; remove or merge paint layers, or raise the memory ceiling in Preferences",
+        (true, false) => {
+            "; remove or merge paint layers, or raise the memory ceiling in Preferences"
+        }
         (false, false) => "; raise the memory ceiling in Preferences",
         (true, true) => "; remove or merge paint layers",
         (false, true) => "",

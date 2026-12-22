@@ -15,7 +15,8 @@ use crate::message::{LayersMessage, PaintingMessage};
 use hani_core::BrushKind;
 
 /// The end of every refusal for paint layers: what a person can do.
-const WHAT_TO_DO: &str = "; remove or merge paint layers, or raise the memory ceiling in Preferences";
+const WHAT_TO_DO: &str =
+    "; remove or merge paint layers, or raise the memory ceiling in Preferences";
 
 /// A 10 mm ball coated on one layer and on a second over it, and a ceiling
 /// half way between what it is charged with the one layer and with both.

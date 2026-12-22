@@ -440,7 +440,9 @@ fn a_fill_is_refused_at_the_ceiling() {
 /// the ceiling, and what lets a stroke be taken again.
 fn refused_a_stroke(status: &str) -> bool {
     status.starts_with("no stroke is taken: the document comes to about ")
-        && status.ends_with(" GB memory ceiling, until it is smaller or the ceiling raised in Preferences")
+        && status.ends_with(
+            " GB memory ceiling, until it is smaller or the ceiling raised in Preferences",
+        )
 }
 
 /// A press of each touch that lays paint as it is dragged, and of the

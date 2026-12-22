@@ -143,35 +143,31 @@ impl Hani {
     /// time, so two are not the same.
     pub(super) fn coat_of(&mut self, message: CoatsMessage) -> Option<Coat> {
         let coats = &mut self.painting.coats;
-        let (name, blends, lay): (_, &[Blend], Box<dyn FnOnce(&mut hani_core::Volume) -> bool>) =
-            match message {
-                CoatsMessage::BaseCoat => {
-                    let colour = self.painting.colour;
-                    ("base coat", &[Blend::Normal], Box::new(move |volume| volume.base_coat(colour)))
-                }
-                CoatsMessage::Zenithal => {
-                    let zenithal = Zenithal { light: coats.light(), ..coats.zenithal };
-                    ("zenithal", &[Blend::Normal], Box::new(move |volume| volume.zenithal(&zenithal)))
-                }
-                CoatsMessage::VarnishCoat => {
-                    let finish = coats.varnish;
-                    ("varnish", &[Blend::Varnish], Box::new(move |volume| volume.varnish_coat(finish)))
-                }
-                CoatsMessage::Spongechop => {
-                    coats.chop.seed = coats.chop.seed.wrapping_add(1);
-                    let chop = Spongechop {
-                        light: coats.light(),
-                        sponge: self.touch.sponge,
-                        ..coats.chop
-                    };
-                    let blends: &[Blend] = match chop.contrast {
-                        Some(_) => &[Blend::Normal, Blend::Normal, Blend::Normal, Blend::Contrast],
-                        None => &[Blend::Normal, Blend::Normal, Blend::Normal],
-                    };
-                    ("spongechop", blends, Box::new(move |volume| volume.spongechop(&chop)))
-                }
-                _ => return None,
-            };
+        let (name, blends, lay): (_, &[Blend], Lay) = match message {
+            CoatsMessage::BaseCoat => {
+                let colour = self.painting.colour;
+                ("base coat", &[Blend::Normal], Box::new(move |volume| volume.base_coat(colour)))
+            }
+            CoatsMessage::Zenithal => {
+                let zenithal = Zenithal { light: coats.light(), ..coats.zenithal };
+                ("zenithal", &[Blend::Normal], Box::new(move |volume| volume.zenithal(&zenithal)))
+            }
+            CoatsMessage::VarnishCoat => {
+                let finish = coats.varnish;
+                ("varnish", &[Blend::Varnish], Box::new(move |volume| volume.varnish_coat(finish)))
+            }
+            CoatsMessage::Spongechop => {
+                coats.chop.seed = coats.chop.seed.wrapping_add(1);
+                let chop =
+                    Spongechop { light: coats.light(), sponge: self.touch.sponge, ..coats.chop };
+                let blends: &[Blend] = match chop.contrast {
+                    Some(_) => &[Blend::Normal, Blend::Normal, Blend::Normal, Blend::Contrast],
+                    None => &[Blend::Normal, Blend::Normal, Blend::Normal],
+                };
+                ("spongechop", blends, Box::new(move |volume| volume.spongechop(&chop)))
+            }
+            _ => return None,
+        };
         Some(Coat { name, blends: blends.to_vec(), lay })
     }
 
@@ -420,8 +416,12 @@ impl Hani {
 pub(super) struct Coat {
     name: &'static str,
     blends: Vec<Blend>,
-    lay: Box<dyn FnOnce(&mut hani_core::Volume) -> bool>,
+    lay: Lay,
 }
+
+/// How a coat is laid on a body: false, and nothing laid, where the body
+/// already holds as many layers as it may.
+type Lay = Box<dyn FnOnce(&mut hani_core::Volume) -> bool>;
 
 #[cfg(test)]
 mod tests {
