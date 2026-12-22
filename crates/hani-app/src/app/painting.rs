@@ -616,7 +616,17 @@ mod tests {
     /// The application with the paint brush in hand, as it starts: in
     /// colour.
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The same over a 10 mm ball, for a test that coats the whole body or
+    /// asks what holds whatever its size
+    /// ([`with_ball`](crate::app::test_support::with_ball)).
+    fn app_on_a_small_ball() -> Hani {
+        set_up(crate::app::test_support::with_ball(10.0))
+    }
+
+    fn set_up(mut app: Hani) -> Hani {
         update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
         app
     }
@@ -960,7 +970,7 @@ mod tests {
         ];
         let mut arms = BTreeSet::new();
         for (name, on_varnish, erasing, setup) in cases {
-            let mut app = app();
+            let mut app = app_on_a_small_ball();
             set(&mut app, PaintingMessage::Colour([120, 40, 200]));
             set(&mut app, PaintingMessage::Opacity(0.3));
             setup(&mut app);
@@ -1461,7 +1471,7 @@ mod tests {
     fn erase_changes_no_layer_and_the_mode_shown_follows_the_layer() {
         use crate::message::LayersMessage;
         use hani_core::paint::layers::Blend;
-        let mut app = app();
+        let mut app = app_on_a_small_ball();
         set(&mut app, PaintingMessage::Coated);
         set(&mut app, PaintingMessage::Mode(PaintMode::Glaze));
         stroke_seen(&mut app);

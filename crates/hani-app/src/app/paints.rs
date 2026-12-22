@@ -719,7 +719,17 @@ mod tests {
 
     /// The paint brush in hand.
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The same over a 10 mm ball, for a test that coats the whole body or
+    /// asks what holds whatever its size
+    /// ([`with_ball`](crate::app::test_support::with_ball)).
+    fn app_on_a_small_ball() -> Hani {
+        set_up(crate::app::test_support::with_ball(10.0))
+    }
+
+    fn set_up(mut app: Hani) -> Hani {
         update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
         app
     }
@@ -981,7 +991,7 @@ mod tests {
     fn a_varnished_body_exports_its_roughness_in_the_glb() {
         let directory = Scratch::new("glb-varnish");
         let path = directory.join("figure.glb");
-        let mut app = app();
+        let mut app = app_on_a_small_ball();
         update(&mut app, Message::TextureSizeChanged(512));
         update(
             &mut app,
