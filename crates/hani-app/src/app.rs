@@ -2870,9 +2870,9 @@ impl Hani {
         }
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
-        // `pointer_in`. A key changing in a stroke of Sculpt lets them wait
-        // (`Hani::moves_wait_for`).
-        if !matches!(&message, Message::Pointer(event) if self.moves_wait_for(event)) {
+        // `pointer_in`. A key or the pen's Smooth or Invert changing in a
+        // stroke of Sculpt lets them wait (`Hani::moves_wait_for`).
+        if !self.moves_wait_for(&message) {
             self.handle_moves();
         }
         // What a row of stamps still owes is laid, and its stroke ended if

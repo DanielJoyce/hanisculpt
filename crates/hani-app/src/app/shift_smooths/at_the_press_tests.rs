@@ -7,7 +7,9 @@
 //!
 //! A line of the Stroke strip or the mask's strip drawn by a drag that
 //! applies at its release is laid with what that drag began as (pull
-//! request 594's review), so its cases are here beside the strokes.
+//! request 594's review), so its cases are here beside the strokes. An
+//! Apply that is a press of its own, Enter, reads the keys at that press,
+//! with a knot of the line held or not.
 
 use std::sync::Mutex;
 
@@ -243,7 +245,69 @@ fn shift_let_go_half_way_through_a_stroke_changes_nothing() {
 
 #[test]
 fn the_pens_smooth_button_half_way_through_a_stroke_changes_nothing() {
-    every_stroke_changed_half_way(By::Pen, &[false, true], &[A_MOVE_A_FRAME]);
+    every_stroke_changed_half_way(By::Pen, &[false, true], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
+}
+
+/// The sketch kinds, set to Edit: a line drawn stays up until its Apply.
+const SKETCHED: [With; 3] = [With::SketchDraw, With::SketchCable, With::SketchMask];
+
+/// A Line of `with`'s strip drawn with Edit on and nothing held, then Enter
+/// with `by` at `at_enter`. With `knot` set, Enter comes while the line's
+/// end knot is held under the pointer, pressed with `by` at `knot`.
+fn entered(with: With, by: By, at_enter: bool, knot: Option<bool>) -> Left {
+    let mut app = holding(with);
+    let edit = match with {
+        With::SketchMask => SketchMessage::MaskEdit(true),
+        _ => SketchMessage::StrokeEdit(true),
+    };
+    update(&mut app, Message::Sketch(edit));
+    let points = down();
+    lay_then(&mut app, &points[..1], &points[1..], 1, |_| {});
+    assert!(app.sketch.sketcher.is_up(), "{with:?}: no line up to edit");
+    let end = *points.last().unwrap();
+    let pointer = |event| Message::Pointer(event);
+    let (at, size) = (iced::Vector::new(end[0], end[1]), super::super::test_support::SIZE);
+    if let Some(at_the_knot) = knot {
+        hold(&mut app, by, at_the_knot);
+        update(&mut app, pointer(PointerEvent::Moved { position: at, size }));
+        update(&mut app, Message::Frame);
+        let pressed = PointerEvent::Pressed { button: PointerButton::Left, position: at, size };
+        update(&mut app, pointer(pressed));
+        assert!(app.drag.is_some(), "{with:?}: the knot was not taken");
+    }
+    hold(&mut app, by, at_enter);
+    super::super::sketch_stroke_tests::key(&mut app, iced::keyboard::key::Named::Enter);
+    if knot.is_some() {
+        update(&mut app, pointer(PointerEvent::Released { button: PointerButton::Left }));
+    }
+    for _ in 0..4 {
+        update(&mut app, Message::Frame);
+    }
+    assert!(!app.sketch.sketcher.is_up(), "{with:?}: Enter applied nothing");
+    hold(&mut app, by, false);
+    left(&mut app)
+}
+
+/// Enter is a press of its own and reads the keys as they are at it, even
+/// with a knot of the line held under the pointer since a press made with
+/// them otherwise (the review of pull request 594, round two). Before, the
+/// Apply took the knot's press.
+#[test]
+fn enter_with_a_knot_held_reads_the_keys_at_enter() {
+    let mut wrong = Vec::new();
+    for with in SKETCHED {
+        for by in [By::Shift, By::Pen] {
+            let plain = entered(with, by, false, None);
+            let smoothed = entered(with, by, true, None);
+            assert_ne!(plain, smoothed, "{with:?}, {by:?}: the key at Enter changes nothing");
+            for (at_the_knot, at_enter, want) in [(false, true, &smoothed), (true, false, &plain)] {
+                if entered(with, by, at_enter, Some(at_the_knot)) != *want {
+                    wrong.push(format!("{with:?}, {by:?}: knot {at_the_knot}, Enter {at_enter}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "the Apply took the knot's press:\n{}", wrong.join("\n"));
 }
 
 /// In Transform's Place a part in hand is set down whatever is held, so a

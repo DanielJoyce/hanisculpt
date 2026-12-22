@@ -102,11 +102,28 @@ impl Hani {
         self.control || self.alt || self.pen_buttons.holding(Doing::Invert)
     }
 
+    /// Whether `button`, pressed or let go, changes only what a press would
+    /// take from the keys: held as Smooth or Invert, or, not held, set to
+    /// one of them. Asked by `Hani::moves_wait_for`.
+    pub(super) fn pen_button_is_a_key(&self, button: PenButton) -> bool {
+        match self.pen_buttons.held.iter().find(|(down, _)| *down == button) {
+            Some((_, doing)) => matches!(doing, Doing::Smooth | Doing::Invert),
+            None => matches!(
+                self.pen_buttons.bindings.get(button),
+                PenAction::Smooth | PenAction::Invert
+            ),
+        }
+    }
+
     /// A button of the pen or the tablet pressed or let go. See the top of
     /// this file.
     pub(super) fn pen_button(&mut self, button: PenButton, pressed: bool) {
-        // What the pointer did before this, it did with the button as it was.
-        self.handle_moves();
+        // What the pointer did before this, it did with the button as it
+        // was, unless a stroke under way reads no button until its release
+        // (`Hani::moves_wait_for`).
+        if !self.moves_wait_for(&Message::PenButton(button, pressed)) {
+            self.handle_moves();
+        }
         self.pen_buttons.heard(button);
         let held = self.pen_buttons.held.iter().position(|(down, _)| *down == button);
         let doing = match (pressed, held) {

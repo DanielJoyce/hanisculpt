@@ -25,7 +25,10 @@
 //! what its drag began as: the key is read at the press of the gesture
 //! that ends in the Apply. An Apply that is a press of its own (the button,
 //! Enter, the closing click of a Polyline or a Curve, Edit on) reads the
-//! keys at that press.
+//! keys at that press, even with a knot of the sketch held. Which it is,
+//! `Hani::sketch_event` is told by its caller, and passes on as a `Begun`:
+//! the Apply asks no drag. While the sketch's drag is held, the ring and
+//! the bar show what its release would apply.
 //!
 //! Here is the rule, once: [`Hani::smoothing`] and [`Hani::smooths_over`],
 //! each the stroke's while one is under way and the keys' otherwise. They
@@ -40,7 +43,7 @@
 //! ([`Hani::begun_now`]).
 
 use super::{DragKind, Hani, Tool};
-use crate::message::{PointerEvent, Workspace};
+use crate::message::{Message, PointerEvent, Workspace};
 
 /// Whether a stroke smooths, taken at its press and held to its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,8 +86,7 @@ impl Hani {
     }
 
     /// What the drag under way began as; with none, what a press now would
-    /// begin. What a line of the Stroke strip is laid with at its Apply
-    /// (`Hani::lay_stroke_along`).
+    /// begin.
     pub(super) fn begun_or_now(&self) -> Begun {
         self.begun().unwrap_or_else(|| self.begun_now())
     }
@@ -131,16 +133,18 @@ impl Hani {
     }
 
     /// Whether the pointer's moves kept for the frame (`Hani::pointer_in`)
-    /// go on waiting for it past `event`: a move, and the keys changing
-    /// while a stroke of Sculpt is under way. That stroke reads no key until
+    /// go on waiting for it past `message`: a move, and, while a stroke of
+    /// Sculpt is under way, the keys changing or a button of the pen set to
+    /// Smooth or Invert pressed or let go. That stroke reads neither until
     /// its release, and handling its moves early, in two lots where the
-    /// frame would have made one, lays a different stroke.
-    pub(super) fn moves_wait_for(&self, event: &PointerEvent) -> bool {
-        match event {
-            PointerEvent::Moved { .. } => true,
-            PointerEvent::Modifiers { .. } => {
-                self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..)))
-            }
+    /// frame would have made one, lays a different stroke. Any other button
+    /// of the pen may run an action, so the moves are handled first.
+    pub(super) fn moves_wait_for(&self, message: &Message) -> bool {
+        let stroking = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..)));
+        match message {
+            Message::Pointer(PointerEvent::Moved { .. }) => true,
+            Message::Pointer(PointerEvent::Modifiers { .. }) => stroking,
+            Message::PenButton(button, _) => stroking && self.pen_button_is_a_key(*button),
             _ => false,
         }
     }

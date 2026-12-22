@@ -26,6 +26,7 @@ use iced::Length;
 use iced::widget::container;
 
 use super::cutting::Depth;
+use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{HALFSPACE_FEATHER_VOXELS, Hani, Tool};
 use crate::message::{Message, SketchMessage};
@@ -47,10 +48,11 @@ impl Hani {
     }
 
     /// What the mask's shape does, read as the brush reads its modifiers
-    /// (`mask_op`): Shift, or the pen's Smooth, softens; otherwise Ctrl or
-    /// Alt, or the pen's eraser, takes away, and both together add.
-    pub(super) fn mask_sketch_op(&self) -> RegionOp {
-        if self.smoothing() {
+    /// (`mask_op`): an Apply begun smoothing (Shift, or the pen's Smooth:
+    /// `begun`, `Hani::sketch_event`) softens; otherwise Ctrl or Alt, or
+    /// the pen's eraser, takes away, and both together add.
+    pub(super) fn mask_sketch_op(&self, begun: Begun) -> RegionOp {
+        if begun != Begun::AsItIs {
             RegionOp::Soften
         } else if self.inverting() != self.eraser_in_use() {
             RegionOp::Erase
@@ -60,19 +62,19 @@ impl Hani {
     }
 
     /// The mask's sketch applied: `cutters` (the one drawn and its twins)
-    /// laid onto the mask of every drawn body as one undo entry.
+    /// laid onto the mask of every drawn body by `op`, as one undo entry.
     ///
     /// `region` names what was drawn ("inside the Curve"), and is `None`
     /// for a Line. `depth`, `mirrored` and `name` are for the status line.
     pub(super) fn mask_sketch_applied(
         &mut self,
+        op: RegionOp,
         cutters: &[hani_core::Cutter],
         region: Option<&str>,
         depth: Depth,
         mirrored: &str,
         name: &str,
     ) {
-        let op = self.mask_sketch_op();
         let feather_mm = HALFSPACE_FEATHER_VOXELS * self.doc.voxel_size();
         let drawn = self.drawn_nodes();
         let bodies: Vec<NodeId> = self

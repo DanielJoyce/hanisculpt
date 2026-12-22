@@ -37,7 +37,7 @@ impl Hani {
             }
             return;
         }
-        if !self.moves_wait_for(&event) {
+        if !self.moves_wait_for(&Message::Pointer(event)) {
             self.handle_moves();
         }
         self.note_a_stroke();
@@ -742,9 +742,11 @@ impl Hani {
                             // The ring let go. See `app/ring_cut.rs`.
                             self.ring_released();
                         }
-                        // The drag recorded what it was begun as. See
-                        // `app/sketching.rs`.
-                        DragKind::Cutting(what, _) => self.sketch_released(drag.origin, what),
+                        // The drag recorded what it was begun as, and
+                        // whether it smooths. See `app/sketching.rs`.
+                        DragKind::Cutting(what, begun) => {
+                            self.sketch_released(drag.origin, what, begun)
+                        }
                         _ => {}
                     }
                     // **The one place the field is rebuilt**, and it is the
