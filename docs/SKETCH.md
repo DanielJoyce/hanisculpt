@@ -358,8 +358,11 @@ prism.
   seen the old shading of the U agreed, as the U is anchored on what it
   was drawn over; what the surface seen showed wrong was a loop half off
   the body, a part standing in front of another, a rod seen nearly end
-  on, and Through off. Two tolerances: a loop narrower than a step may be
-  cut and shade nothing, and the mask is judged outside its feather of 2
+  on, and Through off. Nothing is shaded where no body is seen, with Flip
+  on as off. Three tolerances: a loop narrower than a step may be cut and
+  shade nothing; a point within a voxel of the cut's wall is not judged,
+  as the wall is written into voxels and the surface seen can graze it
+  well inside the 8 px; and the mask is judged outside its feather of 2
   voxels and one voxel more, as it is read at the nearest voxel.
 - A mirror's twin stays a faint line (K2, round three); an open line is
   shaded as before, the very region its cut takes (`Hani::open_region`).

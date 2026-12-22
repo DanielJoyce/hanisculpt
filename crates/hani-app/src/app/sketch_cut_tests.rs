@@ -131,14 +131,26 @@ pub(super) fn shaded_and_cut_of(
         app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
     }
     let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
+    let wall = shown
+        .closed
+        .then(|| {
+            let (flip, through) =
+                (app.sketch_flip(CutDrag::Carve), app.sketch_through(CutDrag::Carve));
+            app.closed_cutter(&shown.line, flip, through).ok()
+        })
+        .flatten()
+        .map(|(sweep, _)| sweep);
+    let near = NEAR_THE_WALL_VOXELS * app.doc.voxel_size();
     release(&mut app);
     let volume = app.doc.active_volume();
     let mut agreement = Agreement::default();
     for (at, pixel) in points {
         // A point is judged only clear of every edge of the region: the
         // surface between what goes and what stays runs along the edges,
-        // and a sliver narrower than the margin is not judged at all.
-        if !judged(&shown, *pixel) {
+        // and a sliver narrower than the margin is not judged at all. And
+        // only clear of a closed cut's wall.
+        if !judged(&shown, *pixel) || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= near)
+        {
             continue;
         }
         let gone = volume.sample_world(*at) > 0.0;
@@ -155,6 +167,15 @@ pub(super) fn shaded_and_cut_of(
 
 /// How far from every edge of the region a point must be to be judged.
 pub(super) const JUDGE_MARGIN_PX: f32 = 8.0;
+
+/// How near a closed cut's wall, in voxels, a point is not judged. The
+/// wall is written into a field of voxels, so a point within a voxel of it
+/// may go or stay. Most such points are inside [`JUDGE_MARGIN_PX`] of the
+/// region's edge already; not where the surface seen grazes the wall, as
+/// the edge of a spur off the middle of a perspective view can: there two
+/// points 8.4 and 8.9 px from the edge were 0.017 and 0.027 mm from the
+/// wall, and one of them, outside, went.
+const NEAR_THE_WALL_VOXELS: f32 = 1.0;
 
 /// How far a twin point's mirror image may be seen from the cutter's
 /// surface. The surface is found by stepping the volume's samples along

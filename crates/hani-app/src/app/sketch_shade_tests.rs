@@ -138,20 +138,39 @@ fn a_body_seen_at_a_grazing_angle_is_cut_as_shaded() {
 
 /// The body of `app` made the cut's spur in front of a wall, seen straight
 /// on: a ball of 30 mm 34 mm behind the point the view turns round, and one
-/// of 7 mm 6 mm in front of it.
-fn a_spur_before_a_wall(app: &mut Hani) {
+/// of 7 mm 6 mm in front of it, both `aside` mm to the right of it.
+fn a_spur_before_a_wall(app: &mut Hani, aside: f32) {
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;
     app.publish_camera();
-    let toward_camera = (app.camera.eye() - app.camera.target).normalize();
+    let axes = app.view_axes().expect("the view has no direction");
+    let (toward_camera, right) = (-axes.forward, axes.right * aside);
     {
         let volume = app.doc.active_volume_mut();
         *volume = hani_core::Volume::new(volume.voxel_size());
-        volume.seed_sphere(-toward_camera * 34.0, 30.0);
-        super::cut_tests::union_sphere(volume, toward_camera * 6.0, 7.0);
+        volume.seed_sphere(right - toward_camera * 34.0, 30.0);
+        super::cut_tests::union_sphere(volume, right + toward_camera * 6.0, 7.0);
         volume.mark_everything_dirty();
     }
     app.rebuild_everything();
+}
+
+/// What is seen through each pixel of the middle row of `app`'s view: how
+/// far from the point the view turns round towards the camera its first
+/// surface lies, or nothing.
+fn the_middle_row_seen(app: &Hani) -> Vec<Option<f32>> {
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let bodies = app.drawn_bodies();
+    let volumes: Vec<&hani_core::Volume> =
+        bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+    let toward_camera = (app.camera.eye() - app.camera.target).normalize();
+    (0..SIZE.x as i32)
+        .map(|x| {
+            let (origin, ray) = app.camera.ray_through_pixel(Vec2::new(x as f32, middle().y), size);
+            super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
+                .map(|along| (origin + ray * along - app.camera.target).dot(toward_camera))
+        })
+        .collect()
 }
 
 /// **A body partly behind itself is cut as it is shaded**: the spur in
@@ -171,9 +190,71 @@ fn a_body_partly_behind_itself_is_cut_as_shaded() {
         for how in Drawn::in_perspective() {
             let mut app = cut_armed(Shape::Freehand);
             armed_as(&mut app, how);
-            a_spur_before_a_wall(&mut app);
+            a_spur_before_a_wall(&mut app, 0.0);
             closed_loop_cut_as_shaded_in(app, case, path, how).unwrap();
         }
+    }
+}
+
+/// **With Through off, what is seen behind the cut's depth is not
+/// shaded**: the spur in front of a wall 36 mm to the right of the middle
+/// of the view, in perspective, under a loop of 24 px round the spur's edge
+/// nearest the middle. Every ray along the view under the loop meets the
+/// spur, so the cut stops behind it; but from the eye the wall is seen just
+/// past that edge, and some of what is seen there is inside the prism and
+/// behind where the cut stops. Shaded as if Through were on, about 1000 px
+/// of it were shaded and not cut.
+#[test]
+fn with_through_off_what_is_seen_behind_the_cut_s_depth_is_not_shaded() {
+    for how in Drawn::in_perspective() {
+        let mut app = cut_armed(Shape::Freehand);
+        a_spur_before_a_wall(&mut app, 36.0);
+        armed_as(&mut app, how);
+        let edge = the_middle_row_seen(&app)
+            .iter()
+            .position(|seen| seen.is_some_and(|toward| toward > -1.5))
+            .expect("the spur is not seen on the middle row");
+        let path = circle(Vec2::new(edge as f32, middle().y), 24.0);
+        closed_loop_cut_as_shaded_in(app, "round the spur's edge", &path, how).unwrap();
+    }
+}
+
+/// **Nothing is shaded where nothing is seen**: the loop half off the
+/// body, each of the eight ways. A pixel of the view whose ray, and the
+/// rays 8 px each side of it, meet no body is not shaded, with Flip on as
+/// with it off: nothing is there to go.
+#[test]
+fn nothing_is_shaded_where_nothing_is_seen() {
+    let path = circle(right_edge_of_the_body(&app()), 90.0);
+    for how in Drawn::every() {
+        let mut app = cut_armed(Shape::Freehand);
+        armed_as(&mut app, how);
+        let size = Vec2::new(SIZE.x, SIZE.y);
+        let bodies = app.drawn_bodies();
+        let empty: Vec<Vec2> = {
+            let volumes: Vec<&hani_core::Volume> =
+                bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+            let missed = |at: Vec2| {
+                let (origin, ray) = app.camera.ray_through_pixel(at, size);
+                super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
+                    .is_none()
+            };
+            let around = [Vec2::ZERO, Vec2::X * 8.0, -Vec2::X * 8.0, Vec2::Y * 8.0, -Vec2::Y * 8.0];
+            (0..SIZE.y as i32 / 10)
+                .flat_map(|row| (0..SIZE.x as i32 / 10).map(move |column| (row, column)))
+                .map(|(row, column)| Vec2::new(column as f32 * 10.0 + 5.0, row as f32 * 10.0 + 5.0))
+                .filter(|at| around.iter().all(|by| missed(*at + *by)))
+                .collect()
+        };
+        assert!(empty.len() > 500, "{how:?}: only {} pixels see nothing", empty.len());
+        press(&mut app, path[0]);
+        for at in &path[1..] {
+            app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+        }
+        let shown = app.sketch_drawing().expect("nothing was drawn");
+        assert!(shown.closed && !shown.region.is_empty(), "{how:?}: the loop shaded nothing");
+        let shaded = empty.iter().filter(|at| shown.shades(**at)).count();
+        assert_eq!(shaded, 0, "{how:?}: {shaded} of {} pixels that see nothing shaded", empty.len());
     }
 }
 
@@ -256,82 +337,49 @@ fn what_a_closed_shading_costs() {
 }
 
 #[test]
-fn zz_probe_through() {
-    let shaded = |region: &[Vec<Vec2>], at: Vec2| {
-        region.iter().filter(|outline| hani_core::outline::contains(outline, at)).count() % 2 == 1
-    };
-    for aside in [24.0_f32, 30.0, 36.0] {
-        let mut app = cut_armed(Shape::Freehand);
-        armed_as(&mut app, Drawn { flip: false, through: false, orthographic: false });
-        app.camera.yaw = 0.0;
-        app.camera.pitch = 0.0;
-        app.publish_camera();
-        let axes = app.view_axes().unwrap();
-        let toward = -axes.forward;
-        {
-            let volume = app.doc.active_volume_mut();
-            *volume = hani_core::Volume::new(volume.voxel_size());
-            volume.seed_sphere(-toward * 34.0 + axes.right * aside, 30.0);
-            super::cut_tests::union_sphere(volume, toward * 6.0 + axes.right * aside, 7.0);
-            volume.mark_everything_dirty();
+fn zz_probe_lost() {
+    let how = Drawn { flip: false, through: false, orthographic: false };
+    let mut app = cut_armed(Shape::Freehand);
+    a_spur_before_a_wall(&mut app, 36.0);
+    armed_as(&mut app, how);
+    let edge = the_middle_row_seen(&app)
+        .iter()
+        .position(|seen| seen.is_some_and(|toward| toward > -1.5))
+        .unwrap();
+    let path = circle(Vec2::new(edge as f32, middle().y), 24.0);
+    let points = super::sketch_cut_tests::judged_for_a_closed_loop(&app, how);
+    press(&mut app, path[0]);
+    for at in &path[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+    let shown = app.sketch_drawing().unwrap();
+    let (sweep, depth) = app.closed_cutter(&shown.line, false, false).unwrap();
+    eprintln!("PROBE edge {edge} depth {depth:?} voxel {}", app.doc.voxel_size());
+    let toward = (app.camera.eye() - app.camera.target).normalize();
+    let before: Vec<f32> =
+        points.iter().map(|(at, _)| app.doc.active_volume().sample_world(*at)).collect();
+    release(&mut app);
+    let volume = app.doc.active_volume();
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    for ((at, pixel), was) in points.iter().zip(before) {
+        if !super::sketch_cut_tests::judged(&shown, *pixel) || shown.shades(*pixel) {
+            continue;
         }
-        app.rebuild_everything();
-        let size = Vec2::new(SIZE.x, SIZE.y);
-        app.viewport_size = size;
-        let bodies = app.drawn_bodies();
-        let volumes: Vec<&hani_core::Volume> =
-            bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
-        let spur_at = |x: f32| {
-            let (origin, ray) = app.camera.ray_through_pixel(Vec2::new(x, middle().y), size);
-            super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
-                .is_some_and(|t| (origin + ray * t).dot(toward) > -1.5)
-        };
-        let spur: Vec<f32> =
-            (0..SIZE.x as i32).map(|x| x as f32).filter(|x| spur_at(*x)).collect();
-        let (left, right) = (spur[0], spur[spur.len() - 1]);
-        println!("PROBE aside {aside}: spur from {left} to {right} px");
-        let spans = hani_core::first_solid_spans(
-            volumes[0],
-            axes.on_front(Vec2::new(aside, 0.0)),
-            axes.forward,
-            app.camera.reach(),
-        );
-        println!(
-            "PROBE spans {:?} next {:?}, eye {}, front {}, reach {}, bodies {}",
-            spans.first.map(|span| (span.enter, span.exit)),
-            spans.next_enter,
-            axes.eye,
-            axes.front,
-            app.camera.reach(),
-            volumes.len()
-        );
-        let middle_line: Vec<Vec2> = circle(Vec2::new((left + right) / 2.0, middle().y), 20.0)
-            .iter()
-            .map(|at| Vec2::new(at.x, at.y))
-            .collect();
-        println!(
-            "PROBE middle of the spur: {:?}",
-            app.closed_cutter(&middle_line, false, false).map(|(_, depth)| depth)
-        );
-        for offset in [-6.0_f32, -3.0, 0.0, 3.0, 6.0] {
-            for radius in [10.0_f32, 12.0, 14.0, 16.0, 20.0, 24.0] {
-                let centre = Vec2::new(left + offset, middle().y);
-                let line: Vec<Vec2> =
-                    circle(centre, radius).iter().map(|at| Vec2::new(at.x, at.y)).collect();
-                let depth = app.closed_cutter(&line, false, false).map(|(_, depth)| depth);
-                let off = app.closed_shading(&line, false, false);
-                let on = app.closed_shading(&line, false, true);
-                let mut differ = 0;
-                for y in (centre.y - radius) as i32..=(centre.y + radius) as i32 {
-                    for x in (centre.x - radius) as i32..=(centre.x + radius) as i32 {
-                        let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                        differ += usize::from(shaded(&off, at) != shaded(&on, at));
-                    }
-                }
-                println!(
-                    "PROBE aside {aside} offset {offset} radius {radius}: {differ} px differ, {depth:?}"
-                );
-            }
+        if volume.sample_world(*at) > 0.0 {
+            let (origin, ray) = app.camera.ray_through_pixel(*pixel, size);
+            let surface = origin + ray * ((*at - origin).length() - 1.5 * app.doc.voxel_size());
+            eprintln!(
+                "PROBE lost at {pixel} toward {:.2} was {was:.3} now {:.3} value at {:.3} at surface {:.3} region edge {:.1} line {:.1}",
+                (*at - app.camera.target).dot(toward),
+                volume.sample_world(*at),
+                sweep.value(*at),
+                sweep.value(surface),
+                super::sketch_cut_tests::distance_to_edges(&shown.region, *pixel),
+                super::sketch_cut_tests::distance_to_edges(
+                    std::slice::from_ref(&shown.line),
+                    *pixel
+                ),
+            );
         }
     }
 }
