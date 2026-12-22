@@ -19,7 +19,7 @@ that went wrong.
 | `scout` | `.claude/agents/` | answers a question by reading; builds nothing |
 | `guard-bash.py` | `.claude/hooks/` | before a shell command: refuses a waiting loop, cargo outside the serial script, a bare `git stash`, a capture of the whole screen; puts a forced push, a push to `main`, or a merge whose checks are not green to the person |
 | `session-report.sh` | `.claude/hooks/` | at the start of a session: says so if finished worktrees are on disk, work has gone stale or the disk is filling |
-| `agent-stop.py` | `.claude/hooks/` | when an agent stops: sends it back once if it is leaving uncommitted files in its worktree |
+| `agent-stop.py` | `.claude/hooks/` | when an agent starts: tells it where temporary files go; when it stops: sends it back once if it is leaving uncommitted files in its worktree, or files of its own in the temporary directory or the session's scratchpad |
 | `guide-on-read.py` | `.claude/hooks/` | when a file is opened: shows the design guide of its component, once to each agent of a session, and again after a compaction |
 | `docs/guidelines/` | documents | a guide for each component: what is so there, what is there to use, which ticket holds what is not yet so |
 | `/pick` | `.claude/skills/` | finds tickets by number, title or subject, reports what each is and whether it is ready, suggests a queue, and starts `/fix-queue` on the maintainer's yes |
@@ -171,6 +171,15 @@ standing as a comment on either. A new session can pick up from there.
   `TMPDIR`, and notes what else appeared there during the gate. Every test
   keeps its files in a `hani_core::testing::Scratch`, removed however the
   test ends; a scan of the sources refuses any other.
+- **An agent clears its own temporary files.** On 2026-12-22 the session's
+  scratchpad held 5.2 GB, in memory: eight copies of test binaries that
+  agents had set aside to run again, and their probe folders. The rule (use
+  `.claude/scratch/` of your worktree) was in the fixer's and the reviewer's
+  definitions, but Claude Code's own instructions tell every agent to always
+  use the scratchpad, and nobody looked. `agent-stop.py` now gives every
+  agent the rule at its start, saying which of the two holds, and at its stop
+  lists what its own commands made there. It never deletes: which agent made
+  a file is worked out from the commands, and can be wrong.
 - **A merge is asked of the checks themselves.** On 2026-12-05 the lead
   merged pull request 300 while its "Format, lint and test" was red: it had
   watched the run through a pipe that ended in `tail` and read `tail`'s exit
