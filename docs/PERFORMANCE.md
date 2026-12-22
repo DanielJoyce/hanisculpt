@@ -3169,6 +3169,49 @@ A laid cable costs about twice a hung one: each sample of its line is
 cast onto the model. Uploading the mesh to the graphics card is not in
 these numbers (the build machine draws offscreen in the tests, not here).
 
+### A closed sketch shades what goes (2026-12-21, issue 399)
+
+Not a change made for speed: the layer of a closed sketch in perspective
+shades each surface point seen that the cut or the mask will take
+(`app/sketch_shade.rs`), where it shaded the outline on the glass. It
+looks at the view once a sketch, a ray to the first surface every 4 px,
+and at each move builds the cutter and asks it of each point seen. What a
+move costs (`what_a_closed_shading_costs`, `app/sketch_shade_tests.rs`,
+and `what_a_move_costs`, `app/sketch_cut_tests.rs`, both ignored;
+`cargo test --release -p hani-app -- --ignored --exact <name>
+--nocapture --test-threads=1`), in the tests' viewport of 800 by 600 over
+the ball of a new document, in perspective. Before is the same branch
+with the outline put back by hand. One run each on the i7-10850H, shared
+with other agents' builds; load (`uptime`) 4.88 before the run of before
+and 5.42 after it, 5.01 and 5.50 for after.
+
+| Drawn | before | after |
+|---|---|---|
+| A loop of 40 px, Through on: the first move that shades | 0.01 ms | 84.3 ms |
+| The same, each move after, best to worst of 227 | 0.00 to 0.02 ms | 0.99 to 2.90 ms |
+| The same, Through off, each move after | 0.00 to 0.20 ms | 2.27 to 3.55 ms |
+| A loop of 300 px round the model, Through on: the first move | 0.01 ms | 88.9 ms |
+| The same, each move after, of 29 | 0.00 to 0.07 ms | 1.96 to 2.44 ms |
+| The same, Through off, each move after | 0.00 to 0.07 ms | 3.35 to 5.26 ms |
+| A wiggly loop of 1583 points, closed, a move (best of the last ten) | 0.54 ms | 13.70 ms |
+| The same, Mirror X | 2.59 ms | 14.99 ms |
+
+Each move after the first follows the pointer inside the 15 to 20 ms a
+feature may land at. The wiggly loop costs most: its cutter is built
+from 1583 points at each move. How its 13.7 ms divides between building
+the cutter and asking it was not measured. Through off costs about a
+millisecond more than on; the cutter with Through off reads up to 128
+first hits for its cap that Through on does not (arithmetic from the
+constants of `depth_cap`), which was not timed alone. An open line is shaded as
+before (0.52 ms against 0.51).
+
+Not done, for a ticket: the first move that shades looks at the view, a
+hitch of 84 to 91 ms once a sketch at 800 by 600. That look is 30,351
+rays there (arithmetic: 201 by 151); a view of 1600 by 1000 is 100,651
+(arithmetic: 401 by 251), so a hitch of about 0.3 s there if it grows
+with the rays (arithmetic, not measured). It could be looked at in the
+background from the press, or more coarsely while the line is drawn.
+
 ### Test time in the core (2026-12-15, issue 197)
 
 Not a change to the engine: the slowest tests of `hani-core` cut to what
