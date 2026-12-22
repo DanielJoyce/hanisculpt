@@ -48,6 +48,17 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-stop.py\" ] && \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-stop.py\" --start || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [
