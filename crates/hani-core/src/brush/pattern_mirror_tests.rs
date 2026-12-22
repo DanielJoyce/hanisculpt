@@ -364,6 +364,52 @@ fn every_writer_under_every_symmetry_carries_the_image_of_its_pattern() {
     assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
 }
 
+/// A pattern with a feature size of 0 or less is off (`Pattern::is_off`):
+/// every writer lays with it, mirrored or not, exactly what it lays with
+/// no pattern at all, as each writer's own check did before the twin was
+/// carried into `Pattern::prepare`.
+#[test]
+fn a_pattern_with_no_feature_size_lays_what_no_pattern_lays() {
+    let stamps = stroke(Vec3::new(0.62, 0.5, 0.6).normalize());
+    let mut wrong = Vec::new();
+    for symmetry in [Symmetry::OFF, Symmetry::X] {
+        for writer in WRITERS {
+            let plain = laid(writer, Pattern::default(), symmetry, &stamps);
+            for scale_mm in [0.0, -1.0] {
+                for kind in [PatternKind::Hair, PatternKind::Weave] {
+                    let pattern = Pattern { kind, scale_mm, depth: 1.0 };
+                    assert!(pattern.is_off());
+                    let volume = laid(writer, pattern, symmetry, &stamps);
+                    let reach = RADIUS.ceil() as i32 + 3;
+                    let mut count = 0;
+                    for flip in symmetry.twins(CENTRE).iter() {
+                        for stamp in &stamps {
+                            let middle = flip.point(stamp.centre).round().as_ivec3();
+                            for z in -reach..=reach {
+                                for y in -reach..=reach {
+                                    for x in -reach..=reach {
+                                        let voxel = middle + IVec3::new(x, y, z);
+                                        let one = reading(writer, &volume, voxel);
+                                        let other = reading(writer, &plain, voxel);
+                                        count += usize::from(one.to_bits() != other.to_bits());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if count > 0 {
+                        wrong.push(format!(
+                            "{writer:?} {kind} at {scale_mm} mm, {}: {count} voxels",
+                            symmetry.label()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "laid a pattern that is off:\n{}", wrong.join("\n"));
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
 
