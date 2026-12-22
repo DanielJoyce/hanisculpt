@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The gate's `reach` step: `gate_reach.py` answers as it should, its rows
+name what the crates' sources read, and `gate.sh` runs what it answers.
+
+    scripts/gate_reach_test.py
+
+Builds nothing and takes no lock. The cases are asked of this workspace as it
+is. What git is asked, and the gate itself, are run in small repositories of
+their own, the gate with a `cargo` that only says it ran a test.
+
+**What the scan of the sources sees** is a path as it is written: the argument
+of an `include_str!` or its like, a `#[path]`, what is joined to
+`CARGO_MANIFEST_DIR`, and any string with a `..` between its slashes that
+leads out of the crate from the crate's folder or from its `src`. One that
+leads to no file it can name (dots alone, a name put in by `format!`, a
+made-up path) fails until a line of `BY_HAND` says what is read there.
+
+**What it does not see** is a way out with no such string in it: `.parent()`
+or `.ancestors()` of a folder that was joined first, `".."` as an item of a
+list or under a name of its own, `file!()`, the current directory, and a
+folder that git or another program answers with. Nor does it see a path from
+some other folder that, read from the crate's or its `src`, stays inside.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True  # no scripts/__pycache__
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+import gate_reach  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+FREE, BUILD = gate_reach.steps_of_the_gate(ROOT)
+WHOLE = FREE + BUILD
+APP = FREE + ["clippy", "wasm", "app", "release"]
+APP_AND_GPU = FREE + ["clippy", "wasm", "gpu", "app", "release"]
+
+# The files that differ, and the steps that run.
+CASES = [
+    ([], FREE),
+    # Documents and the agents' tools.
+    (["README.md", "docs/STUDIO-PLAN.md", "docs/images/hani-paint.jpg"], FREE),
+    ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
+    # Read by the application from outside its crate.
+    (["docs/help/paints.md"], APP),
+    (["docs/help/paints.md", "README.md"], APP),
+    (["assets/paints/index.tsv"], APP),
+    (["scripts/paint_overrides.tsv"], APP),
+    # The crates, and what depends on each.
+    (["crates/hani-app/src/main.rs"], APP),
+    (["crates/hani-app/proptest-regressions/x.txt"], APP),
+    (["crates/hani-evdev/src/lib.rs"], APP),
+    (["crates/hani-gpu/src/shaders/sculpt.wgsl"], APP_AND_GPU),
+    (["crates/hani-gpu/src/lib.rs", "docs/WEB.md"], APP_AND_GPU),
+    (["crates/hani-core/src/lib.rs"], WHOLE),
+    (["crates/hani-core/tests/fixtures/README.md"], WHOLE),
+    (["crates/hani-core/benches/budget.rs", "crates/hani-app/src/main.rs"], WHOLE),
+    # What every crate is built by, and the gate.
+    (["Cargo.toml"], WHOLE),
+    (["Cargo.lock"], WHOLE),
+    (["crates/hani-app/Cargo.toml"], WHOLE),
+    (["rust-toolchain.toml"], WHOLE),
+    (["clippy.toml"], WHOLE),
+    ([".cargo/config.toml"], WHOLE),
+    ([".github/workflows/ci.yml"], WHOLE),
+    (["scripts/gate.sh"], WHOLE),
+    (["scripts/gate_reach.py"], WHOLE),
+    (["scripts/cargo-serial.sh"], WHOLE),
+    # What no row names, beside something that one does.
+    (["README.md", "scripts/trees.sh"], WHOLE),
+    (["new-folder/x.md"], WHOLE),
+    (["crates/hani-new/src/lib.rs"], WHOLE),
+    (["crates/hani-app-two/src/lib.rs"], WHOLE),
+    (["build.rs"], WHOLE),
+]
+
+# Lines with a way out of their crate that the scan below cannot follow, and
+# what they read there. Most are names a test makes up to see them refused.
+BY_HAND = {
+    (
+        "crates/hani-app/src/app/scratch_tests.rs",
+        'let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");',
+    ): ["crates/"],
+    # An ignored test that writes the icons and their sheet, and reads nothing.
+    (
+        "crates/hani-app/src/icon.rs",
+        'let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");',
+    ): [],
+    # Git's own file, for the commit's name on the About page.
+    (
+        "crates/hani-app/build.rs",
+        'println!("cargo:rerun-if-changed=../../.git/HEAD");',
+    ): [],
+    ("crates/hani-app/src/app/maps.rs", 'assert!(MapName::new(" ../ ").is_none());'): [],
+    (
+        "crates/hani-app/src/app/presets.rs",
+        r'''for name in ["../../etc/passwd", "a\0b", "CON", "x".repeat(80).as_str(), "*?<>|\""] {''',
+    ): [],
+    (
+        "crates/hani-app/src/links.rs",
+        'assert!(!may_be_opened(&format!("{ISSUES}/../../x")));',
+    ): [],
+    (
+        "crates/hani-app/src/links.rs",
+        'assert!(!may_be_opened(&format!("{NEW_ISSUE}s/../../x")));',
+    ): [],
+    ("crates/hani-app/src/update.rs", '"../../etc/passwd",'): [],
+    (
+        "crates/hani-app/src/update.rs",
+        '"linux-x86_64.name = ../../../home/thomash/.bashrc",',
+    ): [],
+}
+
+INCLUDE = re.compile(r"\binclude(?:_[a-z0-9_]+)?!\s*[(\[{]\s*(?:r?#*\"([^\"]*)\")?")
+MODULE = re.compile(r"#!?\[[^\]]*\bpath\s*=\s*\"([^\"]*)\"")
+FROM_THE_CRATE = re.compile(r"CARGO_MANIFEST_(?:DIR|PATH)(?:\"\)\s*\)?\s*\.join\(\s*\"([^\"]*)\")?")
+# From any quote to the next, so that no string is missed for where another
+# one ended.
+STRING = re.compile(r"\"(?=([^\"]*)\")")
+# `".."` alone is as often a name that is refused, so it counts where a path
+# is made of it.
+MAKES_A_PATH = re.compile(r"(?:join|push|new|from|read_dir)\(\s*$")
+
+
+def reads(file: str, text: str, crate: str, files: set) -> list:
+    """What a source file names that is outside its crate's folder: for each,
+    the line and the path, or None if the scan cannot tell. A path ending in
+    `/` is a folder. Whole-line comments are passed over. The head of this
+    file says what is not seen."""
+    code = "\n".join("" if line.lstrip().startswith("//") else line for line in text.split("\n"))
+    found = []
+
+    def there(path: str) -> str | None:
+        if path in files:
+            return path
+        return path + "/" if any(name.startswith(path + "/") for name in files) else None
+
+    def note(at: int, named: str | None, *folders: str, only_a_file: bool = True) -> None:
+        """A path, from the folders it may be meant from."""
+        line = code[code.rfind("\n", 0, at) + 1 :].split("\n", 1)[0].strip()
+        paths = [os.path.normpath(os.path.join(folder, named or "")) for folder in folders]
+        out = [path for path in paths if not path.startswith(crate + "/")]
+        # Dots alone are the start of a path that is put together.
+        if named is None or (out and set(named) <= {".", "/"}):
+            found.append((line, None))
+            return
+        led = [there(path) for path in out if there(path)]
+        if led and only_a_file and led[0].endswith("/"):
+            found.append((line, None))
+        elif led:
+            found.extend((line, path) for path in led)
+        elif out and not any(there(path) for path in paths):
+            found.append((line, None))
+
+    beside = os.path.dirname(file)
+    included = set()
+    for one in INCLUDE.finditer(code):
+        included.add(one.start(1))
+        note(one.start(), one.group(1), beside)
+    for one in MODULE.finditer(code):
+        included.add(one.start(1))
+        note(one.start(), one.group(1), beside)
+    for one in FROM_THE_CRATE.finditer(code):
+        included.add(one.start(1))
+        note(one.start(), one.group(1), crate)
+    # A test and a build script run in their crate's folder, and a path is
+    # often joined to its `src`. What stands before the first `..` with no
+    # slash (`rerun-if-changed=`) is not of the path, and a name put in at the
+    # head of a string is a folder that is not known: both are passed over.
+    for one in STRING.finditer(code):
+        if ".." not in one.group(1):
+            continue
+        named = re.sub(r"^\{[^}]*\}/", "", one.group(1))
+        named = re.sub(r"^[^/]*\.\.(?=/)", "..", named)
+        parts = named.split("/")
+        if one.start(1) in included or ".." not in parts:
+            continue
+        if parts == [".."] and not MAKES_A_PATH.search(code, max(0, one.start() - 40), one.start()):
+            continue
+        note(one.start(), named, crate, crate + "/src", only_a_file=False)
+    return found
+
+
+def missed(path: str, crate: str, crates: dict, files: set) -> list:
+    """The files at a path, or under it, that the rule does not say reach the
+    crate: a new one there is asked of too."""
+    under = [path]
+    if path.endswith("/"):
+        under = [name for name in files if name.startswith(path)] + [path + "a-new-file"]
+    lost = []
+    for name in under:
+        what, _ = gate_reach.reached(name, crates)
+        if what != gate_reach.EVERYTHING and crate not in what:
+            lost.append(name)
+    return sorted(lost)
+
+
+class TheRule(unittest.TestCase):
+    crates = gate_reach.workspace(ROOT)
+
+    def test_the_cases(self):
+        for paths, steps in CASES:
+            with self.subTest(paths=paths):
+                self.assertEqual(gate_reach.choose(paths, self.crates, FREE, BUILD).steps, steps)
+
+    def test_what_is_left_out_is_named_with_its_reason(self):
+        why = gate_reach.choose(["crates/hani-app/src/main.rs"], self.crates, FREE, BUILD).why
+        self.assertEqual(why, "left out core, gpu: nothing that differs reaches hani-core or hani-gpu")
+        why = gate_reach.choose(["README.md", "x.sh"], self.crates, FREE, BUILD).why
+        self.assertEqual(why, "every step, for x.sh (no row of scripts/gate_reach.py names it)")
+
+    def test_every_crate_a_row_names_is_there(self):
+        for _, reaches, _ in gate_reach.ROWS:
+            if reaches != gate_reach.EVERYTHING:
+                self.assertLessEqual(set(reaches), self.crates.keys())
+
+    def test_a_row_for_a_crate_that_is_gone_runs_everything(self):
+        crates = {name: crate for name, crate in self.crates.items() if name != "hani-app"}
+        self.assertEqual(gate_reach.choose(["assets/x"], crates, FREE, BUILD).steps, WHOLE)
+
+
+class WhatTheSourcesRead(unittest.TestCase):
+    crates = gate_reach.workspace(ROOT)
+    files = set(
+        gate_reach.git(ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        .strip("\0")
+        .split("\0")
+    )
+
+    def test_the_rule_names_every_file_a_crate_reads_outside_itself(self):
+        read = set()
+        by_hand = set()
+        for name, crate in self.crates.items():
+            for file in sorted(self.files):
+                whole = os.path.join(ROOT, file)
+                if not (file.startswith(crate.folder + "/") and file.endswith(".rs")):
+                    continue
+                if not os.path.exists(whole):
+                    continue  # deleted, and not yet from the index
+                with open(whole, encoding="utf-8") as source:
+                    found = reads(file, source.read(), crate.folder, self.files)
+                for line, path in found:
+                    paths = [path]
+                    if (file, line) in BY_HAND:
+                        by_hand.add((file, line))
+                        paths = BY_HAND[file, line]
+                    for path in paths:
+                        with self.subTest(file=file, line=line):
+                            self.assertIsNotNone(path, "say in BY_HAND what this line reads")
+                            lost = missed(path, name, self.crates, self.files)
+                            self.assertEqual(lost, [], f"a row of gate_reach.py must name {name}")
+                            read.add(path)
+        self.assertEqual(BY_HAND.keys() - by_hand, set(), "lines of BY_HAND that are gone")
+        # The scan sees what is known to be read, so it is not one of nothing.
+        self.assertIn("docs/help/paints.md", read)
+        self.assertIn("assets/paints/index.tsv", read)
+        self.assertIn("scripts/paint_overrides.tsv", read)
+
+    def test_the_scan_sees_each_way_out_of_a_crate(self):
+        files = {"docs/WEB.md", "crates/a/src/b/c.rs", "crates/z/src/lib.rs"}
+        for text, path in [
+            ('include_str!("../../../../docs/WEB.md")', "docs/WEB.md"),
+            ('include_bytes!(\n    "../../../../docs/WEB.md"\n)', "docs/WEB.md"),
+            ('include_str!(r"../../../../docs/WEB.md")', "docs/WEB.md"),
+            ('#![doc = include_str!("../../../../docs/WEB.md")]', "docs/WEB.md"),
+            ('#[path = "../../../z/src/lib.rs"]', "crates/z/src/lib.rs"),
+            ('#[cfg_attr(unix, path = "../../../z/src/lib.rs")]', "crates/z/src/lib.rs"),
+            ('include_str!(concat!("a", "b"))', None),
+            ('include_str!("../../../../not-there.txt")', None),
+            ('read("../../docs/WEB.md")', "docs/WEB.md"),
+            ('read_dir("../../docs")', "docs/"),
+            ('read_dir("../..")', None),
+            ('Path::new("src").join("..").join("..").join("docs")', None),
+            ('Path::new("src").join("../../..").join("docs")', None),
+            ('Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/WEB.md")', "docs/WEB.md"),
+            ('Path::new(env!("CARGO_MANIFEST_DIR")).join("../z").join("src")', None),
+            ('Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("../docs")', None),
+            ('Path::new(env!("CARGO_MANIFEST_DIR")).parent()', None),
+            ('source.join("../../../docs/WEB.md")', "docs/WEB.md"),
+            ('format!("{}/new", env!("CARGO_MANIFEST_DIR"))', None),
+            ('source.join("../../../docs/new.md")', None),
+            ('format!("../../docs/{name}.md")', None),
+            ('format!("{root}/../../docs/WEB.md")', "docs/WEB.md"),
+            ('read("./../../docs/WEB.md")', "docs/WEB.md"),
+            ('read("src/../../../docs/WEB.md")', "docs/WEB.md"),
+            ('read("a", &x[1..], "../../docs/WEB.md")', "docs/WEB.md"),
+            ('println!("cargo:rerun-if-changed=../../docs/WEB.md")', "docs/WEB.md"),
+            ('PathBuf::from("..").join("docs")', None),
+            ('refuse("../../etc/passwd")', None),
+        ]:
+            with self.subTest(text=text):
+                found = reads("crates/a/src/b/c.rs", text, "crates/a", files)
+                self.assertEqual({path for _, path in found}, {path})
+        for text in [
+            'include_str!("c.rs")',
+            'Path::new(env!("CARGO_MANIFEST_DIR")).join("src")',
+            'read("../src/b/c.rs")',
+            'read("src/../src/b")',
+            'say("wait.. /..x")',
+            'name != ".."',
+            '// include_str!("../../../../docs/WEB.md")',
+        ]:
+            with self.subTest(text=text):
+                files_too = files | {"crates/a/src/b/c.rs"}
+                self.assertEqual(reads("crates/a/src/b/c.rs", text, "crates/a", files_too), [])
+
+
+# A cargo that builds nothing: it says what crates there are, passes a check,
+# and "runs" the one test each crate has if a name given is in its name.
+CARGO = """#!/usr/bin/env python3
+import os, sys
+arguments = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join(arguments) + "\\n")
+if arguments[0] == "metadata":
+    print(open(os.environ["FAKE_METADATA"]).read())
+if arguments[0] == "test":
+    if os.environ.get("FAKE_EDIT"):
+        was = open(os.environ["FAKE_EDIT"]).read()
+        open(os.environ["FAKE_EDIT"], "a").write("edited\\n")
+        if os.environ.get("FAKE_BACK"):
+            open(os.environ["FAKE_EDIT"], "w").write(was)
+    test = arguments[2] + "::only"
+    names = arguments[4:]
+    ran = not names or any(name in test for name in names)
+    if arguments[2] == "hani-gpu":
+        print("     Running tests/offscreen.rs (x)")
+    if ran:
+        how = " - should panic" if arguments[2] == "hani-core" else ""
+        print(f"test {test}{how} ... ok")
+    print(f"test result: ok. {int(ran)} passed; 0 failed; 0 ignored; 0 measured")
+"""
+
+
+class ARepository(unittest.TestCase):
+    """A small repository with the three crates, and a branch of `main`."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="gate-reach-test.")
+        self.addCleanup(folder.cleanup)
+        self.top = os.path.realpath(folder.name)
+        self.root = os.path.join(self.top, "tree")
+        kept = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "LANG")}
+        os.makedirs(os.path.join(self.top, "temporary"))
+        self.environment = kept | {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_AUTHOR_NAME": "a",
+            "GIT_AUTHOR_EMAIL": "a@example.com",
+            "GIT_COMMITTER_NAME": "a",
+            "GIT_COMMITTER_EMAIL": "a@example.com",
+            "TMPDIR": os.path.join(self.top, "temporary"),
+        }
+        os.makedirs(self.root)
+        self.git("init", "--quiet", "--initial-branch=main")
+        self.write("README.md", "one\n")
+        for crate in ("hani-core", "hani-gpu", "hani-app"):
+            self.write(f"crates/{crate}/src/lib.rs", f"// {crate}\n" * 9)
+        self.base = self.commit("the first")
+        self.main_is(self.base)
+        self.git("checkout", "--quiet", "-b", "claude/x")
+
+    def git(self, *arguments):
+        done = subprocess.run(
+            ["git", *arguments], cwd=self.root, env=self.environment, capture_output=True, text=True
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def write(self, path, text):
+        whole = os.path.join(self.root, path)
+        os.makedirs(os.path.dirname(whole), exist_ok=True)
+        with open(whole, "w", encoding="utf-8") as file:
+            file.write(text)
+
+    def commit(self, message):
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def main_is(self, commit):
+        self.git("update-ref", "refs/remotes/origin/main", commit)
+
+
+class WhatDiffers(ARepository):
+    """What git is asked."""
+
+    def differing(self):
+        base = gate_reach.compared_with(self.root)
+        return gate_reach.differing(self.root, base, gate_reach.working_tree(self.root))
+
+    def test_a_rename_counts_both_names(self):
+        self.git("mv", "crates/hani-core/src/lib.rs", "docs.md")
+        self.commit("moved")
+        self.assertEqual(self.differing(), ["crates/hani-core/src/lib.rs", "docs.md"])
+
+    def test_a_deleted_file_counts_committed_or_not(self):
+        os.remove(os.path.join(self.root, "crates/hani-core/src/lib.rs"))
+        self.assertEqual(self.differing(), ["crates/hani-core/src/lib.rs"])
+        self.commit("gone")
+        self.assertEqual(self.differing(), ["crates/hani-core/src/lib.rs"])
+
+    def test_what_is_not_committed_counts_and_the_index_is_left_alone(self):
+        self.write(".gitignore", "ignored\n")
+        self.commit("ignore")
+        self.write("README.md", "staged\n")
+        self.git("add", "README.md")
+        self.write("crates/hani-gpu/src/lib.rs", "changed\n")
+        self.write("new \u00e9\n.txt", "untracked\n")
+        self.write("ignored", "ignored\n")
+        before = self.git("status", "--porcelain")
+        self.assertEqual(
+            self.differing(),
+            [".gitignore", "README.md", "crates/hani-gpu/src/lib.rs", "new \u00e9\n.txt"],
+        )
+        self.assertEqual(self.git("status", "--porcelain"), before)
+
+    def test_a_branch_with_main_merged_into_it_counts_its_own_files(self):
+        self.write("README.md", "mine\n")
+        self.commit("mine")
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.write("crates/hani-core/src/lib.rs", "main's\n")
+        newer = self.commit("main's")
+        self.git("checkout", "--quiet", "claude/x")
+        self.git("merge", "--quiet", "--no-edit", newer)
+        # A stale origin/main: main's own files count too.
+        self.assertEqual(self.differing(), ["README.md", "crates/hani-core/src/lib.rs"])
+        self.main_is(newer)
+        self.assertEqual(self.differing(), ["README.md"])
+
+    def test_a_branch_cut_from_another_that_merged_is_compared_with_main(self):
+        self.write("crates/hani-core/src/lib.rs", "half done\n")
+        half = self.commit("WIP: another branch's")
+        self.write("README.md", "mine\n")
+        self.commit("mine")
+        # The other branch goes on, and merges.
+        self.git("checkout", "--quiet", "--detach", half)
+        self.write("crates/hani-core/src/lib.rs", "whole\n")
+        whole = self.commit("whole")
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.git("merge", "--quiet", "--no-ff", "--no-edit", whole)
+        self.main_is(self.git("rev-parse", "HEAD"))
+        self.git("checkout", "--quiet", "claude/x")
+        self.assertEqual(self.git("merge-base", "HEAD", "origin/main"), half)
+        self.assertEqual(gate_reach.compared_with(self.root), self.base)
+        self.assertEqual(self.differing(), ["README.md", "crates/hani-core/src/lib.rs"])
+
+    def test_no_main_and_an_unrelated_main_have_no_answer(self):
+        self.git("checkout", "--quiet", "--orphan", "other")
+        other = self.commit("unrelated")
+        self.git("checkout", "--quiet", "claude/x")
+        self.main_is(other)
+        self.assertIsNone(gate_reach.compared_with(self.root))
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assertIsNone(gate_reach.compared_with(self.root))
+
+
+class TheGate(ARepository):
+    """gate.sh itself, with a cargo that builds nothing."""
+
+    def setUp(self):
+        super().setUp()
+        for script in ("gate.sh", "gate_reach.py", "cargo-serial.sh"):
+            os.makedirs(os.path.join(self.root, "scripts"), exist_ok=True)
+            shutil.copy2(os.path.join(ROOT, "scripts", script), os.path.join(self.root, "scripts"))
+        for free in ("scripts/no-dashes.sh", ".claude/hooks/guide-on-read.py"):
+            self.write(free, "")
+            os.chmod(os.path.join(self.root, free), 0o755)
+        self.write("scripts/gate_reach_test.py", "")
+        self.write(".gitignore", "target\n")
+        self.main_is(self.commit("the gate"))
+
+        needs = {"hani-core": [], "hani-gpu": ["hani-core"], "hani-app": ["hani-core", "hani-gpu"]}
+        folder = {name: os.path.join(self.root, "crates", name) for name in needs}
+        packages = [
+            {
+                "name": name,
+                "manifest_path": os.path.join(folder[name], "Cargo.toml"),
+                "dependencies": [{"path": folder[need]} for need in needs[name]],
+            }
+            for name in needs
+        ]
+        tools = os.path.join(self.top, "tools")
+        os.makedirs(tools)
+        with open(os.path.join(tools, "cargo"), "w", encoding="utf-8") as file:
+            file.write(CARGO)
+        os.chmod(os.path.join(tools, "cargo"), 0o755)
+        with open(os.path.join(self.top, "metadata"), "w", encoding="utf-8") as file:
+            json.dump({"packages": packages}, file)
+        self.environment |= {
+            "PATH": tools + os.pathsep + self.environment["PATH"],
+            "FAKE_LOG": os.path.join(self.top, "log"),
+            "FAKE_METADATA": os.path.join(self.top, "metadata"),
+        }
+
+    def gate(self, *arguments, **environment):
+        """The exit status, what it printed, and the crates it tested."""
+        log = self.environment["FAKE_LOG"]
+        open(log, "w", encoding="utf-8").close()
+        done = subprocess.run(
+            ["bash", "scripts/gate.sh", *arguments],
+            cwd=self.root,
+            env=self.environment | environment,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        with open(log, encoding="utf-8") as file:
+            asked = file.read().splitlines()
+        return done.returncode, done.stdout + done.stderr, [
+            line.split(" ", 1)[1] for line in asked if line.startswith("test ")
+        ]
+
+    def test_with_no_argument_it_is_the_whole_gate(self):
+        status, said, tested = self.gate()
+        self.assertEqual((status, len(tested)), (0, 3), said)
+        self.assertIn("gate: the whole gate\n", said)
+        for step in WHOLE:
+            self.assertIn(f"  ok      {step}  ", said)
+
+    def test_changed_runs_what_is_reached_and_names_what_it_stood_on(self):
+        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        status, said, tested = self.gate("--changed")
+        self.assertEqual((status, tested), (0, ["-p hani-app"]), said)
+        at = self.git("rev-parse", "--short", "HEAD")
+        self.assertIn(f"gate: {at} and 1 uncommitted file, load", said)
+        line = f"gate: --changed, against main at {at}, 1 file differs: left out core, gpu: "
+        self.assertEqual(said.count(line), 2, said)
+        self.commit("changed")
+        self.assertIn(f"gate: {self.git('rev-parse', '--short', 'HEAD')}, load", self.gate("--changed")[1])
+
+    def test_changed_without_a_main_runs_every_step(self):
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        status, said, tested = self.gate("--changed")
+        self.assertEqual((status, len(tested)), (0, 3), said)
+        self.assertIn("gate: --changed, no commit of origin/main to compare with: every step\n", said)
+
+    def test_a_rule_that_fails_runs_every_step_and_fails_a_chosen_gate(self):
+        self.write("scripts/gate_reach.py", "raise SystemExit(1)\n")
+        self.commit("a rule that fails")
+        status, said, tested = self.gate("--changed")
+        self.assertEqual((status, len(tested)), (1, 3), said)
+        self.assertIn("gate: --changed, scripts/gate_reach.py gave no answer: every step\n", said)
+        for step in WHOLE:
+            self.assertIn(f"  ok      {step}  ", said)
+        self.assertIn("FAILED  tree  the files changed while the gate ran, or git could not say", said)
+
+    def test_a_tree_that_changes_while_the_gate_runs_fails_a_chosen_gate(self):
+        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
+        status, said, _ = self.gate("--changed", FAKE_EDIT=edit)
+        self.assertEqual(status, 1, said)
+        self.assertIn("FAILED  tree  the files changed", said)
+
+    def test_a_file_edited_and_put_back_while_the_gate_runs_fails_it_too(self):
+        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
+        status, said, _ = self.gate("--changed", FAKE_EDIT=edit, FAKE_BACK="yes")
+        self.assertEqual(status, 1, said)
+        self.assertIn("FAILED  tree  written while the gate ran, though now as it was: crates/hani-core", said)
+        # The whole gate says so, and does not fail for it.
+        status, said, _ = self.gate(FAKE_EDIT=edit, FAKE_BACK="yes")
+        self.assertEqual(status, 0, said)
+        self.assertIn("note    tree  written while the gate ran", said)
+
+    def test_the_tests_named_run_in_the_crates_reached(self):
+        self.write("crates/hani-gpu/src/lib.rs", "changed\n")
+        status, said, tested = self.gate("--tests", "app::only")
+        self.assertEqual(status, 0, said)
+        self.assertEqual(tested, ["-p hani-gpu -- app::only", "-p hani-app -- app::only"])
+        self.assertIn("  ok      tests  app::only: 1 ran", said)
+        self.assertNotIn("ok      release", said)
+        self.assertIn(
+            ", 1 file differs: of the tests only those named; left out release,"
+            " and what nothing that differs reaches: core\n",
+            said,
+        )
+        # Where every step is reached, the line does not say that they all ran.
+        self.write("crates/hani-core/src/lib.rs", "changed\n")
+        said = self.gate("--tests", "app::only")[1]
+        self.assertIn(": of the tests only those named; left out release\n", said)
+        self.assertNotIn("every step", said)
+
+    def test_a_name_that_no_test_has_fails(self):
+        self.write("crates/hani-gpu/src/lib.rs", "changed\n")
+        status, said, _ = self.gate("--tests", "app::only", "nothing")
+        self.assertEqual(status, 1, said)
+        self.assertIn("FAILED  tests  nothing: no test of that name ran", said)
+        # The core's is not reached, so it is not run, and that is said.
+        self.assertEqual(self.gate("--tests", "core::only")[0], 1)
+        # What the test runner writes after a name is not in the name.
+        self.write("crates/hani-core/src/lib.rs", "changed\n")
+        status, said, _ = self.gate("--tests", "core::only", "panic")
+        self.assertEqual(status, 1, said)
+        self.assertIn("  ok      tests  core::only: 1 ran", said)
+        self.assertIn("FAILED  tests  panic: no test of that name ran", said)
+
+    def test_what_it_does_not_take_is_refused(self):
+        for arguments in (["--tests"], ["--tests", ""], ["--tests", "--ignored"]):
+            self.assertEqual(self.gate(*arguments)[0], 64, arguments)
+        for arguments in (["--changed", "core"], ["--other"], ["nothing"]):
+            self.assertEqual(self.gate(*arguments)[0], 64, arguments)
+
+
+if __name__ == "__main__":
+    unittest.main()

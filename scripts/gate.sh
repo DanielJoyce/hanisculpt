@@ -6,16 +6,32 @@
 #
 #   scripts/gate.sh                 the whole gate
 #   scripts/gate.sh fmt clippy      only the steps named
+#   scripts/gate.sh --changed       only the steps that the files which differ
+#                                   from main can reach
+#   scripts/gate.sh --tests NAME... the same less `release`, and of the tests
+#                                   only those whose name holds a NAME
 #
-# Steps: dashes guides fmt clippy wasm core gpu app release
+# Steps: dashes guides reach fmt clippy wasm core gpu app release
+#
+# `--changed` and `--tests` are for a further commit on an open pull request
+# (issue 611; docs/AGENT-WORKFLOW.md says what runs when). Which steps a
+# change reaches is answered by `scripts/gate_reach.py`, which run by itself
+# prints the answer and runs nothing; what it does not know runs everything.
+# The gate says on a line of its own, at its start and its end, which gate
+# this was, what it was compared with and what was left out. With `--tests`
+# each NAME must have run a test, in whichever crate it is, or the gate
+# fails. Both fail if the files at the end are not those at the start, or if
+# one was written or moved between (its change time says so), put back or
+# not: some of the steps ran on other files. A file that was made and taken
+# away again while they ran is not seen.
 #
 # From its first step that builds to its end, the gate holds the machine's
 # cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
 # it starts until the gate is done: its steps do not each queue again, and
 # what appears in the temporary directory meanwhile (below) is not another
-# worktree's test run. The dashes, guides and fmt steps build nothing and do
-# not take it, so `scripts/gate.sh dashes guides fmt` never waits behind
-# another worktree's build.
+# worktree's test run. The dashes, guides, reach and fmt steps build
+# nothing and do not take it, so `scripts/gate.sh dashes guides reach fmt`
+# never waits behind another worktree's build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
 # checkout's last gate is kept, passed or failed: the next gate of the same
@@ -61,6 +77,12 @@
 # The dashes step is `scripts/no-dashes.sh`: no text file of the checkout
 # outside `assets/` holds an em-dash or an en-dash, or an HTML entity that
 # draws one (issue 530). It needs no cargo either.
+#
+# The reach step is `scripts/gate_reach_test.py`: the rule of `--changed`
+# answers a table of cases as it should, and its rows name the files outside
+# a crate whose paths are written in the crate's sources (the head of that
+# script says which ways of reading a file it does not see). It builds
+# nothing.
 
 set -uo pipefail
 
@@ -71,8 +93,86 @@ cd "$(git rev-parse --show-toplevel)" || exit 70
 serial="$(pwd)/scripts/cargo-serial.sh"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
-all_steps="dashes guides fmt clippy wasm core gpu app release"
-steps="${*:-$all_steps}"
+# `gate_reach.py` reads these two lines. The first are the steps that build
+# nothing: they take no lock, and every gate but one of named steps runs them.
+free_steps="dashes guides reach fmt"
+build_steps="clippy wasm core gpu app release"
+all_steps="$free_steps $build_steps"
+
+# What gate_reach.py says of the tree as it stands: sets reach_steps,
+# reach_against, reach_why, reach_at, reach_tree and reach_touched. If it
+# cannot say, every step runs.
+ask_reach() {
+    reach_steps=$all_steps
+    reach_against="scripts/gate_reach.py gave no answer"
+    reach_why="every step"
+    reach_at=$(git rev-parse --short HEAD)
+    reach_tree=""
+    reach_touched=""
+    local said key value
+    said=$(python3 scripts/gate_reach.py) || return
+    while IFS=$'\t' read -r key value; do
+        case "$key" in
+            steps) reach_steps=$value ;;
+            against) reach_against=$value ;;
+            why) reach_why=$value ;;
+            at) reach_at=$value ;;
+            tree) reach_tree=$value ;;
+            touched) reach_touched=$value ;;
+        esac
+    done <<<"$said"
+}
+ask_reach
+tree_at_start=$reach_tree
+touched_at_start=$reach_touched
+at_start=$reach_at
+
+chosen=""
+wanted=()
+case "${1:-}" in
+    --changed)
+        if [ $# -ne 1 ]; then
+            echo "gate: --changed takes nothing after it" >&2
+            exit 64
+        fi
+        chosen=yes
+        steps=$reach_steps
+        which="--changed, $reach_against: $reach_why"
+        ;;
+    --tests)
+        shift
+        wanted=("$@")
+        # An empty name is in every test's, and one that begins with a dash
+        # is an option to the test binary.
+        for name in "${wanted[@]:-}"; do
+            case "$name" in
+                "" | -*)
+                    echo "gate: --tests wants names of tests, or parts of them" >&2
+                    exit 64
+                    ;;
+            esac
+        done
+        chosen=yes
+        steps=${reach_steps% release}
+        unreached=""
+        for step in $build_steps; do
+            case " $reach_steps release " in
+                *" $step "*) ;;
+                *) unreached="$unreached $step" ;;
+            esac
+        done
+        which="--tests ${wanted[*]}, not the gate before a merge, $reach_against: of the tests only those named"
+        which="$which; left out release${unreached:+, and what nothing that differs reaches:$unreached}"
+        ;;
+    "")
+        steps=$all_steps
+        which="the whole gate"
+        ;;
+    *)
+        steps="$*"
+        which="only the steps named: $steps"
+        ;;
+esac
 for step in $steps; do
     case " $all_steps " in
         *" $step "*) ;;
@@ -100,7 +200,8 @@ done < <(run_folders_ended hani-gate)
 run_folder_make hani-gate "$here"
 # shellcheck disable=SC2154 # set by run_folder_make
 logs=$run_folder
-echo "gate: $(git rev-parse --short HEAD) on $(git branch --show-current), output in $logs"
+echo "gate: $reach_at on $(git branch --show-current), output in $logs"
+echo "gate: $which"
 
 # What each run's tests left: see the head of this file.
 export HANI_RUN_LEFT="$logs/temporary-left"
@@ -147,6 +248,18 @@ ran_offscreen() {
          END { exit !ran }' "$1"
 }
 
+# How many tests whose name holds NAME ran, in the logs of the test steps.
+ran_by_name() {
+    cat "$logs"/{core,gpu,app}.log 2>/dev/null |
+        name=$1 awk '/^test .* \.\.\. (ok|FAILED)$/ {
+                sub(/^test /, "")
+                sub(/ \.\.\. (ok|FAILED)$/, "")
+                sub(/ - should panic$/, "")
+                if (index($0, ENVIRON["name"])) ran += 1
+            }
+            END { print ran + 0 }'
+}
+
 run() {
     local step=$1
     shift
@@ -156,13 +269,13 @@ run() {
     local status=0
     "$@" >"$log" 2>&1 || status=$?
     local note=""
-    if [ "$step" = gpu ] && [ "$status" -eq 0 ] && ! ran_offscreen "$log"; then
+    if [ "$step" = gpu ] && [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! ran_offscreen "$log"; then
         status=1
         note="$note (no test of tests/offscreen.rs ran)"
     fi
     case "$step" in
         core | gpu | app)
-            if [ "$status" -eq 0 ] && ! awk '/^test result:/ && $4 > 0 { ran = 1 } END { exit !ran }' "$log"; then
+            if [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! awk '/^test result:/ && $4 > 0 { ran = 1 } END { exit !ran }' "$log"; then
                 status=1
                 note="$note (no test ran)"
             fi
@@ -180,21 +293,31 @@ run() {
 }
 
 for step in $steps; do
-    case "$step" in
-        dashes | guides | fmt) ;;
+    case " $free_steps " in
+        *" $step "*) ;;
         *) take_the_lock ;;
     esac
     case "$step" in
         dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
+        reach) run reach python3 scripts/gate_reach_test.py ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
-        core) run core "$serial" test -p hani-core ;;
-        gpu) run gpu "$serial" test -p hani-gpu ;;
-        app) run app "$serial" test -p hani-app ;;
+        core | gpu | app) run "$step" "$serial" test -p "hani-$step" ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
+done
+
+# Each name given to --tests ran a test, in one crate or another.
+for name in ${wanted[@]+"${wanted[@]}"}; do
+    ran=$(ran_by_name "$name")
+    if [ "$ran" -gt 0 ]; then
+        summary+=("ok      tests  $name: $ran ran")
+    else
+        failed=$((failed + 1))
+        summary+=("FAILED  tests  $name: no test of that name ran")
+    fi
 done
 
 # What was left in the temporary directory: see the head of this file. An
@@ -219,8 +342,27 @@ else
     summary+=("FAILED  temporary  left by its tests: $entries $noun, $(numfmt --to=iec "$bytes"): $names$seen  see $logs/temporary-*")
 fi
 
+# Whether the files are those the gate began with, and were all along. No step
+# writes to one. A commit made while the gate ran changes none, and the gate
+# is then that commit's.
+ask_reach
+moved=""
+if [ -z "$tree_at_start" ] || [ "$reach_tree" != "$tree_at_start" ]; then
+    reach_at=$at_start
+    moved="the files changed while the gate ran, or git could not say"
+elif [ "$reach_touched" != "$touched_at_start" ]; then
+    moved="written while the gate ran, though now as it was: ${reach_touched#* }"
+fi
+if [ -n "$moved" ] && [ -n "$chosen" ]; then
+    failed=$((failed + 1))
+    summary+=("FAILED  tree  $moved")
+elif [ -n "$moved" ]; then
+    summary+=("note    tree  $moved")
+fi
+
 echo
-echo "gate: $(git rev-parse --short HEAD), load average $(cut -d' ' -f1-3 /proc/loadavg)"
+echo "gate: $reach_at, load average $(cut -d' ' -f1-3 /proc/loadavg)"
+echo "gate: $which"
 printf '  %s\n' "${summary[@]}"
 if [ "$failed" -eq 0 ]; then
     echo "gate: passed"
