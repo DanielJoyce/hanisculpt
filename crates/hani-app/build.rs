@@ -15,10 +15,16 @@
 use std::process::Command;
 
 fn main() {
-    // Only rerun when the checked-out commit actually moves. Without this the
-    // whole crate rebuilds on every `cargo build`, because a build script with
-    // no declared inputs is assumed to depend on everything.
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
+    // Only rerun when the checked-out commit actually moves. Git says where the
+    // files are: in a worktree `.git` is a file, and a path under it that is not
+    // there makes cargo build the crate again at every run (issue 622). `HEAD`
+    // changes with the branch and its log with every commit made on it. With
+    // neither, outside a checkout, the variables below are what is watched.
+    for name in ["HEAD", "logs/HEAD"] {
+        if let Some(path) = git_path(name) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
     println!("cargo:rerun-if-env-changed=HANI_COMMIT");
 
     // **The build ordinal, and it MUST be emitted before the early return
@@ -72,4 +78,11 @@ fn main() {
         .is_ok_and(|out| out.status.success() && !out.stdout.is_empty());
 
     println!("cargo:rustc-env=HANI_COMMIT={commit}{}", if dirty { "-dirty" } else { "" });
+}
+
+/// Where git keeps `name` for this checkout, if the file is there.
+fn git_path(name: &str) -> Option<String> {
+    let output = Command::new("git").args(["rev-parse", "--git-path", name]).output().ok()?;
+    let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && std::path::Path::new(&path).is_file()).then_some(path)
 }
