@@ -182,7 +182,6 @@ use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::pattern::Prepared;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// How far a push at full strength moves the surface in the middle of a
@@ -703,11 +702,7 @@ impl Compound {
         let smooths = actions.smooth != 0.0;
         let margin = if smooths { laid_margin(radius / voxel_size) } else { 0 };
 
-        let pattern = if self.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            self.pattern.prepare(voxel_size, normal, stamp.tangent)
-        };
+        let pattern = self.pattern.prepare(voxel_size, stamp);
         let slope = self.profile.slope();
         let frame = Frame::of(stamp);
         let read_voxels = (reach / voxel_size).ceil() as i32 + 1;

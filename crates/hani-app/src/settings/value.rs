@@ -77,20 +77,25 @@ impl Value for bool {
     }
 }
 
-/// From one to what a function gives: the range of a count whose most is
-/// known only on the machine, as the worker threads' is.
+/// From a least to what a function gives: the range of a count whose most
+/// is known only on the machine, as the worker threads' is (from one) and
+/// the memory ceiling's (from what a new ball needs, issue 557).
 #[derive(Debug, Clone, Copy)]
-pub struct Most(pub fn() -> usize);
+pub struct Most {
+    pub least: usize,
+    pub most: fn() -> usize,
+}
 
 impl Most {
     /// Every count of the range: what a list of choices offers, and what a
-    /// count is held to.
+    /// count is held to. A machine whose most is under the least has the
+    /// least alone.
     pub fn counts(&self) -> RangeInclusive<usize> {
-        1..=(self.0)().max(1)
+        self.least..=(self.most)().max(self.least)
     }
 }
 
-/// A count: a whole number, of one or more.
+/// A count: a whole number, held to its least and its most.
 impl Value for usize {
     type Range = Most;
 

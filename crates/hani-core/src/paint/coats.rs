@@ -21,7 +21,7 @@ use super::field::PaintField;
 use super::field::Rgba;
 use super::layers::{Blend, LayerId, crease_from, voxel_of};
 use super::stroke::{Lays, Mode, Pigment, laid};
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
+use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::mask::free;
 use crate::volume::Volume;
 
@@ -176,14 +176,9 @@ impl Volume {
     /// Fill the active layer: `paint` says, for each voxel of the band,
     /// what colour or finish and how much of it. The mask holds it back.
     fn fill_active(&mut self, paint: impl Fn(&Volume, IVec3, Surface) -> Option<(Lays, f32)>) {
-        let coords: Vec<BrickCoord> = self.brick_coords().collect();
+        let coords: Vec<BrickCoord> = self.paintable_bricks().collect();
         let mut wanted: Vec<Option<(Lays, f32)>> = vec![None; BRICK_VOXELS];
         for coord in coords {
-            if let Some(Brick::Uniform(value)) = self.brick(coord)
-                && !PaintField::paintable(*value)
-            {
-                continue;
-            }
             let origin = coord.origin();
             let mut any = false;
             for (index, slot) in wanted.iter_mut().enumerate() {

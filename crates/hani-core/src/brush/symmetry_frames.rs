@@ -199,16 +199,31 @@ impl Flip {
         self.linear.transpose() * (at - self.offset)
     }
 
+    /// The copy that undoes this one: `self.inverse().point(self.point(p))`
+    /// is `p`, to within rounding. The transpose, as for
+    /// [`Flip::source_of`].
+    pub fn inverse(self) -> Flip {
+        let linear = self.linear.transpose();
+        Flip { linear, offset: -(linear * self.offset) }
+    }
+
+    /// `self` after `first`: where `first` takes a point, and then `self`.
+    pub fn after(self, first: Flip) -> Flip {
+        Flip { linear: self.linear * first.linear, offset: self.point(first.offset) }
+    }
+
     /// A stamp carried to this copy's place. Its surface normal and the
     /// direction the stroke is travelling turn with it: a twin that kept the
     /// original tangent would comb its pattern, and drag its material, the
-    /// wrong way round.
+    /// wrong way round. It keeps the copy it was carried by, through which
+    /// its pattern is read (issue 432).
     #[inline]
     pub fn carry(self, stamp: &Stamp) -> Stamp {
         Stamp {
             centre: self.point(stamp.centre),
             normal: self.direction(stamp.normal),
             tangent: self.direction(stamp.tangent),
+            twin: self.after(stamp.twin),
             ..*stamp
         }
     }

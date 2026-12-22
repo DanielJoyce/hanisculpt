@@ -651,6 +651,39 @@ fn main() {
     }
     println!();
 
+    // The same under a mirror, where the twin reads its pattern through the
+    // mirror (issue 432). Two stamps a row, so its budget is two of the one
+    // above.
+    println!("  cost of one stamp and its mirror by pattern, on top of a draw brush:");
+    for kind in PatternKind::ALL {
+        let each = Brush {
+            pattern: Pattern { kind, scale_mm: 2.0, depth: 1.0 },
+            ..Brush { kind: BrushKind::Draw, ..brush }
+        };
+        let mut samples = Samples::new();
+        for step in 0..60 {
+            let angle = step as f32 / 60.0 * std::f32::consts::TAU;
+            let at = centre + Vec3::new(angle.cos(), 0.0, angle.sin()) * radius;
+            let normal = volume.gradient_world(at);
+            let started = Instant::now();
+            each.apply_symmetric(
+                volume,
+                &Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::new(
+                    -angle.sin(),
+                    0.0,
+                    angle.cos(),
+                )),
+                Symmetry::X,
+                centre,
+                &mut brush_scratch,
+            );
+            samples.0.push(started.elapsed());
+            volume.take_dirty(&mut dirty);
+        }
+        passed &= report(&format!("  {kind}, mirrored"), &mut samples, EDIT_BUDGET * 2);
+    }
+    println!();
+
     // How the cost of one stamp grows with the radius.
     //
     // A brush covers a fixed world radius, so doubling it is eight times the

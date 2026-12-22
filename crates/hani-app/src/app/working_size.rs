@@ -112,15 +112,16 @@ impl Hani {
         // has fixed area, so halving the voxel quadruples the shell.
         let growth = (self.doc.voxel_size() / wanted).powi(2) as f64;
         let bytes = self.doc_stats.resident_bytes as f64 * growth;
-        if bytes > MAX_VOLUME_BYTES {
-            let headroom = MAX_VOLUME_BYTES / self.doc_stats.resident_bytes.max(1) as f64;
+        let ceiling = self.ceiling as f64;
+        if bytes > ceiling {
+            let headroom = ceiling / self.doc_stats.resident_bytes.max(1) as f64;
             let finest = self.doc.voxel_size() / headroom.sqrt() as f32 * 1.03;
             return Some((
                 format!(
                     "could not resample to {wanted:.3} mm: it needs about {} of memory \
                      against a {:.0} ceiling -- {finest:.3} mm is the finest that fits",
                     hani_core::Gigabytes(bytes),
-                    hani_core::Gigabytes(MAX_VOLUME_BYTES),
+                    hani_core::Gigabytes(ceiling),
                 ),
                 finest,
             ));

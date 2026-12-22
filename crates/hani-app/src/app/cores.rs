@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn the_choices_are_the_counts_of_the_settings_range() {
         use crate::settings::Most;
-        for most in [Most(|| 3), Most(|| 5)] {
+        for most in [Most { least: 1, most: || 3 }, Most { least: 1, most: || 5 }] {
             let row = WORKER_THREADS.ranged(most);
             let offered: Vec<Option<usize>> =
                 choices(&row).into_iter().map(|choice| choice.0).collect();

@@ -157,6 +157,30 @@ pub fn tell_host(action: &str) {
     let _ = action;
 }
 
+/// How many bytes of memory there are to hold a document, read once:
+/// natively, the machine's (`sysinfo`); in a browser, the four gibibytes a
+/// 32-bit address space holds, all of it, of which a document can have
+/// only a part. `None` where the platform does not say. What the memory
+/// ceiling's range runs up to (`app/ceiling.rs`).
+pub fn memory() -> Option<u64> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Some(4 << 30)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+        static HAS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let has = *HAS.get_or_init(|| {
+            System::new_with_specifics(
+                RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+            )
+            .total_memory()
+        });
+        (has > 0).then_some(has)
+    }
+}
+
 /// A name for a sculpt saved before it was given one: the date and time.
 pub fn fresh_name() -> String {
     #[cfg(target_arch = "wasm32")]

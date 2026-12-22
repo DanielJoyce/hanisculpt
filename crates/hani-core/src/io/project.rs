@@ -818,6 +818,16 @@ fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
     Ok(charge.total())
 }
 
+/// What the document is charged, as the writer charges it, with no ceiling.
+///
+/// The one measure the memory ceiling is held to (issue 557): the growth
+/// guard ([`Document::growth_guard`]) starts from it, so a stroke, a layer
+/// or a body the guard admits is one [`write_under`] writes under the same
+/// ceiling. The arithmetic saturates, so there is no limit to pass.
+pub fn charged(doc: &Document) -> u64 {
+    refuse_bytes(doc, u64::MAX).unwrap_or(u64::MAX)
+}
+
 /// Where the active body sits in the node table.
 ///
 /// The search can fail, which is why this is not an `expect`: deleting a folder

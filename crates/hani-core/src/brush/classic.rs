@@ -15,7 +15,6 @@ use super::{
     compound, reach, runs,
 };
 use crate::brick::{INSIDE, OUTSIDE};
-use crate::pattern::Prepared;
 use crate::volume::{BrickPreview, Volume};
 
 impl Brush {
@@ -255,11 +254,7 @@ impl Brush {
             // its wider move at the frame's end: every stamp of a frame but
             // its first, which is made whole. See `brush/reach/frame.rs`.
             BrushKind::Smooth if scratch.reach.frame.on && scratch.reach.frame.begun => {
-                let pattern = if self.pattern.is_off() {
-                    Prepared::OFF
-                } else {
-                    self.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-                };
+                let pattern = self.pattern.prepare(voxel_size, stamp);
                 scratch.reach.defer(
                     volume,
                     stamp.centre,
@@ -305,11 +300,7 @@ impl Brush {
 
         // Resolved once per stamp rather than per voxel: the projection axes
         // and the reciprocal scale do not vary inside one stamp.
-        let pattern = if self.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            self.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-        };
+        let pattern = self.pattern.prepare(voxel_size, stamp);
 
         let kind = self.kind;
         let falloff = self.falloff;
