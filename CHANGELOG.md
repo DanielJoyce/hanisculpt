@@ -33,7 +33,8 @@ button comes up. Until now Shift pressed partway through a stroke of
 Draw, of Move or of paint smoothed the rest of it, and with the mask in
 hand blurred the rest of the stroke; let go partway through a smoothing,
 the rest was laid by the brush in hand. A Smooth stroke changed a little
-when Shift went down between two moves of the pointer. The ring, the bar
+when Shift or the pen's Smooth button went down or came up between two
+moves of the pointer. The ring, the bar
 and the brush's name show what the stroke is doing until the button
 comes up, and then what a press would do. In Transform's Place, where a
 drag sets the part down whatever is held, Shift no longer shows Smooth.
