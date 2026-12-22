@@ -483,14 +483,14 @@ impl Document {
     /// the source's slots in the same frame it marks the outputs dirty, so the
     /// pool's demand afterwards is what it already holds. The memory ceiling is
     /// the one that binds, and it is the one that was measured.
-    pub fn split_guard(&self, source: NodeId) -> Option<String> {
+    pub fn split_guard(&self, source: NodeId, ceiling: u64) -> Option<String> {
         let bytes = self.volume(source)?.stats().resident_bytes as f64;
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
         // Zero vertices asks `GrowthGuard` for the memory ceiling alone, so the
         // pool headroom it is handed is never read.
-        split_refusal(&self.growth_guard(0), bytes, self.voxel_size())
+        split_refusal(&self.growth_guard(0, ceiling), bytes, self.voxel_size())
     }
 
     /// Find the loose parts of one body without changing anything.
@@ -808,8 +808,8 @@ impl Document {
     /// mask. That is stricter than 2.5 R at the boundary-heavy end and it is
     /// the side to err on, because the thing being predicted is an
     /// out-of-memory kill and not a slow frame.
-    pub fn split_masked_guard(&self, source: NodeId) -> Option<String> {
-        self.split_masked_guard_against(source, &self.growth_guard(0))
+    pub fn split_masked_guard(&self, source: NodeId, ceiling: u64) -> Option<String> {
+        self.split_masked_guard_against(source, &self.growth_guard(0, ceiling))
     }
 
     /// [`Document::split_masked_guard`] against a stated budget.
@@ -1200,7 +1200,7 @@ mod tests {
     use super::*;
     use crate::export::ExportMesh;
     use crate::paint::field::{Rgba, tone};
-    use crate::project::MAX_VOLUME_BYTES;
+    use crate::project::{MAX_DOCUMENT_BYTES, MAX_VOLUME_BYTES};
     use crate::undo::History;
     use crate::voxelise::{VoxeliseOptions, voxelise};
 
@@ -1839,12 +1839,17 @@ mod tests {
 
             let plan = doc.split_plan(id).expect("the body is there");
             if cap == 0 {
-                let why = doc.split_guard(id).expect("a document at the ceiling has to refuse");
+                let why = doc
+                    .split_guard(id, MAX_DOCUMENT_BYTES)
+                    .expect("a document at the ceiling has to refuse");
                 assert!(why.contains("two free rows"), "the refusal does not say why: {why}");
                 assert!(doc.split(plan).is_none(), "a document at the ceiling split anyway");
                 assert_eq!(doc.body_count(), held, "a refused split changed the document");
             } else {
-                assert!(doc.split_guard(id).is_none(), "{held} bodies has room and was refused");
+                assert!(
+                    doc.split_guard(id, MAX_DOCUMENT_BYTES).is_none(),
+                    "{held} bodies has room and was refused"
+                );
                 assert_eq!(plan.kept, cap, "the cap did not bite at {held} bodies");
                 assert_eq!(plan.bodies(), cap + 1, "one part and one fragments body");
                 doc.split(plan).expect("four parts is a split");
@@ -1872,7 +1877,10 @@ mod tests {
     #[test]
     fn an_ordinary_body_is_not_refused_and_the_walk_runs() {
         let (doc, id) = document_of(four_loose_parts());
-        assert!(doc.split_guard(id).is_none(), "a four ball fixture was refused");
+        assert!(
+            doc.split_guard(id, MAX_DOCUMENT_BYTES).is_none(),
+            "a four ball fixture was refused"
+        );
         assert_eq!(doc.split_plan(id).expect("the body is there").found(), 4);
     }
 
@@ -1897,7 +1905,10 @@ mod tests {
     #[test]
     fn splitting_along_a_mask_makes_two_bodies_and_consumes_the_source() {
         let (mut doc, id) = document_of(half_masked_sphere());
-        assert!(doc.split_masked_guard(id).is_none(), "a half masked sphere was refused");
+        assert!(
+            doc.split_masked_guard(id, MAX_DOCUMENT_BYTES).is_none(),
+            "a half masked sphere was refused"
+        );
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
 
         assert_eq!(doc.body_count(), 2, "a masked split makes exactly two bodies");
@@ -2126,7 +2137,9 @@ mod tests {
         let mut volume = Volume::new(VOXEL);
         volume.seed_sphere(Vec3::ZERO, 8.0);
         let (doc, id) = document_of(volume);
-        let why = doc.split_masked_guard(id).expect("an unmasked body cannot be split by mask");
+        let why = doc
+            .split_masked_guard(id, MAX_DOCUMENT_BYTES)
+            .expect("an unmasked body cannot be split by mask");
         assert!(why.contains("no mask"), "the refusal does not say what is wrong: {why}");
 
         let mut volume = Volume::new(VOXEL);
@@ -2134,7 +2147,9 @@ mod tests {
         let all = volume.mask().cleared(true);
         volume.replace_mask(all);
         let (doc, id) = document_of(volume);
-        let why = doc.split_masked_guard(id).expect("a fully masked body cannot be split by mask");
+        let why = doc
+            .split_masked_guard(id, MAX_DOCUMENT_BYTES)
+            .expect("a fully masked body cannot be split by mask");
         assert!(why.contains("covers all"), "the refusal does not say what is wrong: {why}");
     }
 

@@ -36,6 +36,8 @@ pub(super) enum Control {
     WelcomeOnStartup,
     /// *Worker threads* and *Measure*.
     WorkerThreads,
+    /// *Memory ceiling*.
+    MemoryCeiling,
     /// SLICER AND PRINTER: *Host*, *Port*, *Presets*, *Check the printer*
     /// and *Open in OrcaSlicer*, with the File menu's two of the same names
     /// (`Hani::top_menu_panel_in`).
@@ -48,7 +50,7 @@ pub(super) enum Control {
 
 impl Control {
     #[cfg(test)]
-    pub(super) const ALL: [Control; 10] = [
+    pub(super) const ALL: [Control; 11] = [
         Control::Pen,
         Control::TabletButtons,
         Control::SpaceMouse,
@@ -56,6 +58,7 @@ impl Control {
         Control::CheckForUpdates,
         Control::WelcomeOnStartup,
         Control::WorkerThreads,
+        Control::MemoryCeiling,
         Control::SlicerAndPrinter,
         Control::SyncFilaments,
         Control::FilamentSlots,
@@ -89,6 +92,9 @@ impl Control {
 /// - **WorkerThreads**: no. The browser build has one core and no pool
 ///   (`docs/WEB.md`), and the count is read only at the next start, from
 ///   the settings, which are not kept there.
+/// - **MemoryCeiling**: no. Nothing is kept there, so the number would be
+///   lost at the next start, and the ceiling is the browser's fixed top,
+///   four gibibytes (`app/ceiling.rs`).
 /// - **SlicerAndPrinter** and **SyncFilaments**: no. A browser can start no
 ///   slicer and reach no printer (`printer.rs`'s `query` refuses there), and
 ///   `printer.conf` and `slicer.conf` are not kept.
@@ -104,6 +110,7 @@ pub(super) fn drawn(control: Control, browser: bool) -> bool {
         | Control::CheckForUpdates
         | Control::WelcomeOnStartup
         | Control::WorkerThreads
+        | Control::MemoryCeiling
         | Control::SlicerAndPrinter
         | Control::SyncFilaments => !browser,
     }

@@ -245,8 +245,19 @@ impl Hani {
     /// over a HIDDEN body picks nothing, because `Document::pick` never marches
     /// one.
     /// `begun` is what the stroke begins as: whether it smooths
-    /// (`app/shift_smooths.rs`).
+    /// (`app/shift_smooths.rs`). A press the ceiling refuses begins no
+    /// stroke, so it carries no `begun`.
     pub(super) fn sculpt_press(&mut self, position: Vec2, begun: shift_smooths::Begun) -> DragKind {
+        let kind = self.press_on(position, begun);
+        // Paint on a document already past its ceiling. See `app/ceiling.rs`.
+        if matches!(kind, DragKind::Sculpt(..)) && self.no_room_for_a_stroke() {
+            return DragKind::Refused;
+        }
+        kind
+    }
+
+    /// What a press of the brush becomes, before the ceiling is asked.
+    fn press_on(&mut self, position: Vec2, begun: shift_smooths::Begun) -> DragKind {
         match self.pick(position) {
             Some((body, _)) if body != self.doc.active() => {
                 self.select_body(body);

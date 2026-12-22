@@ -65,6 +65,7 @@ mod sketch_tube;
 mod explode;
 pub use ring_cut::CutWay;
 // How many worker threads, and a measurement of it. See `app/cores.rs`.
+pub(crate) mod ceiling;
 pub(crate) mod cores;
 pub use cores::ThreadsChoice;
 // The card a paint is made or changed in. See `app/designer.rs`.
@@ -225,10 +226,13 @@ use web_time::Instant;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
-    DropRefusal, DropTarget, Entry, History, HistoryStats, MAX_VOLUME_BYTES, MaskField, MaskFilter,
-    MaskOp, MaskRecipe, MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry,
-    UndoOutcome, Volume, VolumeStats, lean_normal,
+    DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskOp,
+    MaskRecipe, MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome,
+    Volume, VolumeStats, lean_normal,
 };
+// The tests of the body guards fill the pool to the shipped ceiling.
+#[cfg(test)]
+use hani_core::MAX_VOLUME_BYTES;
 use iced::{Subscription, Task};
 
 use crate::camera::OrbitCamera;
@@ -999,10 +1003,11 @@ pub struct Hani {
     /// project this application writes or reads is held to: Save, the
     /// autosave, Open and Recover.
     ///
-    /// Carried rather than read from `hani_core::project::MAX_DOCUMENT_BYTES`
-    /// at each door so that a test can set one small enough to reach by
-    /// painting (`test_support::with_ceiling`); six gigabytes cannot be built
-    /// in a test. Nothing in a shipped build sets it.
+    /// Every road that grows the document asks it too, bodies and paint
+    /// alike. It is the Preference's (`settings::MEMORY_CEILING`), set as
+    /// the application starts and as the number is moved; a test can set
+    /// one smaller than a gibibyte (`test_support::with_ceiling`). See
+    /// `app/ceiling.rs`.
     ceiling: u64,
     /// When the crash net was last written. See [`Hani::maybe_autosave`].
     last_autosave: Instant,
@@ -2425,7 +2430,7 @@ impl Hani {
             tool: Tool::Sculpt,
             recent: crate::recent::Recent::load(&places),
             net: Self::default_autosave_path(&places).map_or(net::Net::off(), net::Net::at),
-            ceiling: hani_core::project::MAX_DOCUMENT_BYTES,
+            ceiling: ceiling::bytes(settings.get(&crate::settings::MEMORY_CEILING)),
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
@@ -3926,6 +3931,7 @@ impl Hani {
             Message::Designer(message) => self.designer_changed(message),
             // See `app/cores.rs`.
             Message::Cores(message) => return self.cores_changed(message),
+            Message::Ceiling(message) => self.ceiling_changed(message),
             // See `app/ring_cut.rs`.
             Message::Ring(message) => self.ring_changed(message),
             Message::Sketch(message) => self.sketch_changed(message),
@@ -4298,6 +4304,10 @@ mod prompt_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
 #[cfg(test)]
 mod ceiling_tests;
+// The memory ceiling as a Preference, and every road of paint held to it
+// (issue 557). See `app/ceiling.rs`.
+#[cfg(test)]
+mod ceiling_preference_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]

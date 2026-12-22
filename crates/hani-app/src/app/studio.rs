@@ -1446,7 +1446,7 @@ impl Hani {
             };
             // A picture of a stroke of it, made by the brush itself, over
             // its name. See `app/swatch.rs`.
-            let picture = iced::widget::image(super::swatch::handle(preset))
+            let picture = iced::widget::image(super::swatch::handle(preset, self.ceiling))
                 .width(Length::Fill)
                 .height(Length::Fixed(SWATCH_HEIGHT))
                 .content_fit(iced::ContentFit::Contain);
