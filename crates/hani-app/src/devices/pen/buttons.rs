@@ -307,16 +307,7 @@ pub struct Routing {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Somewhere of the test's own, never the settings directory.
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!(
-            "hani-pen-buttons-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        directory.join(name)
-    }
+    use hani_core::testing::Scratch;
 
     #[test]
     fn the_buttons_start_as_the_right_and_the_middle_and_nothing_else() {
@@ -331,7 +322,8 @@ mod tests {
 
     #[test]
     fn the_buttons_survive_their_file() {
-        let path = scratch("pen.conf");
+        let folder = Scratch::new("pen-buttons");
+        let path = folder.join("pen.conf");
         let mut buttons = PenButtons::default();
         buttons.set(PenButton::Lower, PenAction::Run(ButtonAction::Undo));
         buttons.set(PenButton::Upper, PenAction::Smooth);
@@ -340,7 +332,6 @@ mod tests {
         buttons.set(PenButton::Pad(5), PenAction::Middle);
         buttons.write_to(Some(&path)).expect("the scratch file writes");
         assert_eq!(PenButtons::read_from(Some(&path)), buttons);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -361,8 +352,9 @@ mod tests {
     #[test]
     fn no_file_and_an_old_file_read_as_the_defaults() {
         assert_eq!(PenButtons::read_from(None), PenButtons::default());
+        let folder = Scratch::new("pen-buttons-never");
         assert_eq!(
-            PenButtons::read_from(Some(&scratch("never-written.conf"))),
+            PenButtons::read_from(Some(&folder.join("never-written.conf"))),
             PenButtons::default()
         );
         assert_eq!(PenButtons::from_text("# a comment\n\n"), PenButtons::default());

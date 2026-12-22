@@ -195,24 +195,7 @@ pub(super) fn taken_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let directory = std::env::temp_dir()
-                .join(format!("hani-brush-pictures-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&directory);
-            Self(directory)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use hani_core::testing::Scratch;
 
     /// A picture file: white in its top right quarter, black elsewhere.
     pub(crate) fn png() -> Vec<u8> {
@@ -233,21 +216,21 @@ mod tests {
     #[test]
     fn a_picture_taken_in_is_kept_listed_and_found_again() {
         let scratch = Scratch::new("kept");
-        let mut library = Library::open(scratch.0.clone());
+        let mut library = Library::open(scratch.to_path_buf());
         let (name, alpha) =
             take_in_to(&mut library, "Brick wall.png", &png()).expect("a PNG is a brush picture");
         assert_eq!(name.as_str(), "Brick wall");
         assert!(alpha.sample(0.5, 0.5) > 0.9, "the white quarter is not top right");
         let hash = Hash::of(&png());
         assert!(
-            scratch.0.join("items").join(format!("{}.png", hash.hex())).is_file(),
+            scratch.join("items").join(format!("{}.png", hash.hex())).is_file(),
             "the file was not kept under its hash"
         );
         assert_eq!(library.labels(Kind::Height), vec![name]);
 
         // Read again from its file, as on the next start.
         pictures().remove(&hash);
-        let again = Library::open(scratch.0.clone());
+        let again = Library::open(scratch.to_path_buf());
         let (label, read) = found_in(&again, name).expect("the kept picture reads");
         assert_eq!((label, &*read), (name, &*alpha));
 
@@ -256,7 +239,7 @@ mod tests {
         let copy = take_in_to(&mut library, "Brick copy.png", &png()).expect("taken in again");
         assert_eq!(copy.0, name, "the picture taken in twice is not the one it was");
         assert_eq!(library.labels(Kind::Height), vec![name], "it is listed twice");
-        assert_eq!(files_in(&scratch.0), 1);
+        assert_eq!(files_in(&scratch), 1);
         let other = MapName::new("Brick copy").unwrap();
         assert_eq!(found_in(&library, other).expect("its second name").0, name);
 
@@ -279,7 +262,7 @@ mod tests {
         assert_eq!(found_in(&library, name).unwrap().1.size(), 8, "the name is not the JPEG's");
         assert_eq!(found_in(&library, other).unwrap().0, other);
         assert_eq!(library.labels(Kind::Height).len(), 2);
-        assert!(scratch.0.join("items").join(format!("{}.jpg", Hash::of(&jpeg).hex())).is_file());
+        assert!(scratch.join("items").join(format!("{}.jpg", Hash::of(&jpeg).hex())).is_file());
     }
 
     #[test]
@@ -294,10 +277,10 @@ mod tests {
     #[test]
     fn what_is_not_a_picture_is_refused_and_not_kept() {
         let scratch = Scratch::new("refused");
-        let mut library = Library::open(scratch.0.clone());
+        let mut library = Library::open(scratch.to_path_buf());
         let refused = take_in_to(&mut library, "notes.png", b"this is not a picture");
         assert!(refused.is_err());
-        assert_eq!(files_in(&scratch.0), 0);
+        assert_eq!(files_in(&scratch), 0);
         assert!(library.labels(Kind::Height).is_empty());
         assert!(found_in(&library, MapName::new("nothing here").unwrap()).is_err());
     }

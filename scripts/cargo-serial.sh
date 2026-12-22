@@ -57,7 +57,8 @@
 #   `run_folder_make`; never by its age, and nothing else is ever taken.
 #   With HANI_RUN_LEFT set to a file (the gate sets it), the trap first
 #   appends to it what the run's TMPDIR still held: the bytes and the name of
-#   each entry, a line each. That is what the tests did not tidy.
+#   each entry, each ended by a NUL (a name may hold a newline). That is what
+#   the tests did not tidy.
 #
 # Set HANI_CARGO_NO_LOCK=1 to skip the lock (the gate takes it once, before
 # its first step that builds, holds it to the end and calls cargo under it).
@@ -85,7 +86,7 @@
 run_folder=""
 run_folder_make() {
     run_folder=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX")
-    run_folder=$(cd "$run_folder" && pwd)
+    run_folder=$(cd -P "$run_folder" && pwd -P)
     exec {run_folder_lock}<"$run_folder"
     flock --nonblock "$run_folder_lock"
     printf '%s\t%s\n' "$$" "$2" >"$run_folder/owner"
@@ -98,9 +99,11 @@ run_folder_free() {
     { flock --nonblock 3; } 2>/dev/null 3<"$1"
 }
 
-# The temporary directory these functions list, as an absolute path.
+# The temporary directory these functions list, as an absolute path with no
+# link in it: `mktemp` resolves `..` through a link, and a parent that did
+# not would refuse every folder it made.
 run_folder_parent() {
-    (cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd)
+    (cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)
 }
 
 # The folders of PREFIX in the temporary directory whose run has ended: for
@@ -121,10 +124,13 @@ run_folders_ended() {
 
 # Removes FOLDER only if it is what this code makes: a directory, not a
 # link, this user's, directly inside PARENT, named PREFIX and six letters or
-# digits. Anything else is left, and said on standard error.
+# digits, of the ASCII ones alone (in another locale a range of bash's
+# collates, and takes accented letters too). Anything else is left, and said
+# on standard error.
 #
 #   run_folder_remove PREFIX FOLDER PARENT
 run_folder_remove() {
+    local LC_ALL=C
     local prefix=$1 folder=$2 parent=$3 name
     name=${folder##*/}
     if [ "$folder" = "$parent/$name" ] &&
@@ -187,19 +193,23 @@ done < <(run_folders_ended hani-test-home)
 
 # What the run's TMPDIR still holds is reported (see the head of this file),
 # and the folder is removed only if nothing of the run still holds it: else
-# it is left, with its `owner`, for the sweep of a later call.
+# it is left, with its `owner`, for the sweep of a later call. The status is
+# cargo's: nothing that fails in here (under `set -e`, a removal refused)
+# turns a run that passed into one that failed.
 cleanup() {
+    local status=$?
     if [ -z "$run_folder" ]; then
-        return
+        return "$status"
     fi
     if [ -n "${HANI_RUN_LEFT:-}" ] && [ -d "$run_folder/tmp" ]; then
-        find "$run_folder/tmp" -mindepth 1 -maxdepth 1 -exec du -sb -- {} + 2>/dev/null |
-            sed 's|\t.*/|\t|' >>"$HANI_RUN_LEFT" || true
+        find "$run_folder/tmp" -mindepth 1 -maxdepth 1 -exec du -sb --null -- {} + 2>/dev/null |
+            sed -z 's|\t.*/|\t|' >>"$HANI_RUN_LEFT" || true
     fi
-    exec {run_folder_lock}<&-
+    exec {run_folder_lock}<&- || true
     if run_folder_free "$run_folder"; then
-        run_folder_remove hani-test-home "$run_folder" "$parent"
+        run_folder_remove hani-test-home "$run_folder" "$parent" || true
     fi
+    return "$status"
 }
 trap cleanup EXIT
 

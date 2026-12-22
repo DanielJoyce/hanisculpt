@@ -265,7 +265,7 @@ pub(super) async fn pick() -> Option<Result<MapName, String>> {
 mod tests {
     use super::*;
     use glam::Vec3;
-    use std::path::PathBuf;
+    use hani_core::testing::Scratch;
 
     /// An OpenEXR file of `width` by `height`, each pixel from `pixel`.
     pub(crate) fn exr_of(
@@ -281,24 +281,6 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write().non_parallel().to_buffered(&mut bytes).expect("writing");
         bytes.into_inner()
-    }
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let directory =
-                std::env::temp_dir().join(format!("hani-maps-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&directory);
-            std::fs::create_dir_all(&directory).expect("a scratch directory");
-            Self(directory)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
     }
 
     /// A map file is read as it was written: red across, green up, blue
@@ -341,7 +323,7 @@ mod tests {
     #[test]
     fn a_map_taken_in_is_kept() {
         let scratch = Scratch::new("kept");
-        let mut library = Library::open(scratch.0.join("library"));
+        let mut library = Library::open(scratch.join("library"));
         let bytes = exr_of(33, 33, |x, y| {
             let (u, v) = (x as f32 / 16.0 - 1.0, y as f32 / 16.0 - 1.0);
             (0.0, 0.0, 0.25 * (1.0 - (u * u + v * v) / 0.5).max(0.0))
@@ -351,9 +333,9 @@ mod tests {
         assert_eq!(name.as_str(), "My ear left");
         assert_eq!(library.labels(Kind::Vector), vec![name]);
         let file = format!("{}.exr", Hash::of(&bytes).hex());
-        assert!(scratch.0.join("library").join("items").join(file).is_file());
+        assert!(scratch.join("library").join("items").join(file).is_file());
         forget_kept();
-        let again = Library::open(scratch.0.join("library"));
+        let again = Library::open(scratch.join("library"));
         let shape = relief_in(&again, MapOf::Named(name)).expect("its shape");
         assert!((shape.span().1 - 0.25).abs() < 0.02);
 

@@ -4316,6 +4316,8 @@ mod offered_net_tests;
 mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
+mod scratch_tests;
+#[cfg(test)]
 mod sketch_mask_tests;
 // A brush's stroke laid along a sketch (issue 390). See
 // `app/sketch_stroke_tests.rs`.

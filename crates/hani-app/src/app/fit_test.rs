@@ -85,6 +85,7 @@ mod tests {
     use super::*;
     use crate::message::KeySetting;
     use hani_core::part::KeyKind;
+    use hani_core::testing::Scratch;
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -92,12 +93,6 @@ mod tests {
 
     fn app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
-    }
-
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("scratch directory");
-        directory
     }
 
     /// How many triangles a binary STL says it holds, and whether it is as
@@ -114,7 +109,7 @@ mod tests {
     /// peg in it, so it is a smaller file.
     #[test]
     fn a_fit_test_is_written_for_the_key_as_set_and_the_document_is_left_alone() {
-        let directory = scratch("fit");
+        let directory = Scratch::new("fit");
         let path = directory.join("fit-test.stl");
         let mut app = app();
         let bodies = app.doc.body_count();
@@ -155,14 +150,13 @@ mod tests {
         // Somewhere it cannot be written is said, and is not a panic.
         update(&mut app, Message::FitTestChosen(Some(directory.join("no/such/place.stl"))));
         assert!(app.status.starts_with("could not write"), "{}", app.status);
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A key too narrow for the document's lattice gets no fit test, and
     /// is told the voxel size that would give it one.
     #[test]
     fn a_key_too_narrow_for_the_lattice_gets_no_fit_test_and_is_told_why() {
-        let directory = scratch("narrow");
+        let directory = Scratch::new("narrow");
         let path = directory.join("fit-test.stl");
         let mut app = app();
         // The narrowest the panel allows, on a lattice too coarse for it.
@@ -173,6 +167,5 @@ mod tests {
         assert!(app.status.starts_with("no fit test: that key is too narrow"), "{}", app.status);
         assert!(app.status.contains("0.33 mm"), "{}", app.status);
         assert!(!path.exists(), "a fit test was written anyway");
-        std::fs::remove_dir_all(&directory).ok();
     }
 }

@@ -28,18 +28,18 @@
 #
 # At its end the gate says, on a line called `temporary`, what was left in
 # the temporary directory (issue 528: the tests had left 8.4 GB there and
-# filled its quota). It reports and does not fail: today every test that
-# does not tidy after itself would fail it, and that is stage two of the
-# issue, after which the first count becomes a failure.
+# filled its quota).
 # * What its runs' tests left: what each run's own TMPDIR still held when
 #   the run ended, which cargo-serial.sh appends to `temporary-left` here
-#   before it removes the run's folder. This is the gate's alone.
+#   before it removes the run's folder. This is the gate's alone, and fails
+#   it, with the names: every test keeps its files in a
+#   `hani_core::testing::Scratch`, which removes them however the test ends.
 # * What appeared in the temporary directory outside the runs' folders:
 #   entries called `hani-*` there and in /tmp that were not there when the
 #   gate took the build lock, in `temporary-seen`. Holding the lock, no other
 #   test run starts, but another process may still write there, so this is
-#   what was seen during the gate, not what the gate left. A gate that takes
-#   no lock (no step of it builds) does not count it.
+#   what was seen during the gate, not what the gate left, and a note only.
+#   A gate that takes no lock (no step of it builds) does not count it.
 #
 # Every test runs with HANI_REQUIRE_ADAPTER=1, as on CI
 # (`.github/workflows/ci.yml`): a test that needs a graphics adapter and
@@ -199,17 +199,27 @@ for step in $steps; do
     esac
 done
 
-# What was left in the temporary directory: see the head of this file.
-entries=$(wc -l <"$logs/temporary-left")
-bytes=$(awk -F'\t' '{ bytes += $1 } END { print bytes + 0 }' "$logs/temporary-left")
-largest=$(sort -t$'\t' -k1,1nr "$logs/temporary-left" | head -3 | cut -f2 | paste -sd' ')
+# What was left in the temporary directory: see the head of this file. An
+# entry of `temporary-left` is ended by a NUL; a newline in a name is shown
+# as `?`.
+left=$(tr '\n\0' '?\n' <"$logs/temporary-left")
+entries=$(printf '%s' "$left" | grep -c '^' || true)
+bytes=$(printf '%s\n' "$left" | awk -F'\t' '{ bytes += $1 } END { print bytes + 0 }')
+names=$(printf '%s\n' "$left" | sort -t$'\t' -k1,1nr | cut -f2- | head -10 | paste -sd' ')
 if [ -n "$locked" ]; then
     tests_folders | comm -13 "$logs/temporary-before" - >"$logs/temporary-seen"
-    seen="$(wc -l <"$logs/temporary-seen") seen beside them during the gate"
+    seen="; $(wc -l <"$logs/temporary-seen") seen beside them during the gate (a note)"
 else
-    seen="nothing counted beside them (no step took the build lock)"
+    seen="; nothing counted beside them (no step took the build lock)"
 fi
-summary+=("note    temporary  left by its tests: $entries entries, $(numfmt --to=iec "$bytes")${largest:+ (largest: $largest)}; $seen  see $logs/temporary-*")
+if [ "$entries" -eq 0 ]; then
+    summary+=("ok      temporary  nothing left by its tests$seen")
+else
+    failed=$((failed + 1))
+    noun=entries
+    [ "$entries" -eq 1 ] && noun=entry
+    summary+=("FAILED  temporary  left by its tests: $entries $noun, $(numfmt --to=iec "$bytes"): $names$seen  see $logs/temporary-*")
+fi
 
 echo
 echo "gate: $(git rev-parse --short HEAD), load average $(cut -d' ' -f1-3 /proc/loadavg)"

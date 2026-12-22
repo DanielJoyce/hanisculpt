@@ -696,8 +696,7 @@ fn cancel_leaves_everything_exactly_as_it_was() {
 /// Save-then-continue, for a document that already has a file.
 #[test]
 fn saving_from_the_prompt_writes_the_file_and_then_acts() {
-    let directory = std::env::temp_dir().join(format!("hani-confirm-save-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = hani_core::testing::Scratch::new("confirm-save");
     let path = directory.join("sculpt.hani");
 
     let mut app = app_with_unsaved_work();
@@ -718,8 +717,6 @@ fn saving_from_the_prompt_writes_the_file_and_then_acts() {
     let mut reopened = Hani::with_tablet(crate::tablet::Tablet::inert());
     reopened.open_project(&path);
     assert!(reopened.status.starts_with("opened"), "open reported: {}", reopened.status);
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A save that fails must not be treated as a save. Continuing here would
@@ -728,12 +725,8 @@ fn saving_from_the_prompt_writes_the_file_and_then_acts() {
 #[test]
 fn a_failed_save_from_the_prompt_does_not_continue() {
     let mut app = app_with_unsaved_work();
-    app.project_path = Some(
-        std::env::temp_dir()
-            .join(format!("hani-absent-{}", std::process::id()))
-            .join("nope")
-            .join("sculpt.hani"),
-    );
+    let directory = hani_core::testing::Scratch::new("absent");
+    app.project_path = Some(directory.join("nope").join("sculpt.hani"));
 
     update(&mut app, Message::NewSculpt);
     update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));

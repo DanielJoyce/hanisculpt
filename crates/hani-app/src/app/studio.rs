@@ -2410,8 +2410,7 @@ mod tests {
 
         // A picture, written here and read back by the same function the
         // dialog uses: white in the top right quarter, black elsewhere.
-        let directory = std::env::temp_dir().join(format!("hani-stamp-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("scratch directory");
+        let directory = super::super::test_support::Scratch::new("stamp");
         let path = directory.join("corner mark.png");
         // And mid grey in the bottom left, at a level only sixteen bits
         // can hold: 32768 is half way, and read as eight bits it is white.
@@ -2460,7 +2459,6 @@ mod tests {
         let status = app.status.clone();
         update(&mut app, Message::Studio(StudioMessage::StampImageLoaded(None)));
         assert_eq!(app.status, status);
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// The stamp, amounts of a brush's own and a classic brush are three
@@ -3491,7 +3489,7 @@ mod tests {
     /// `app/library.rs`.
     #[test]
     fn a_brush_kept_before_the_library_takes_its_picture_up_after_it() {
-        let scratch = super::super::test_support::scratch("brush-before-the-library");
+        let scratch = super::super::test_support::Scratch::new("brush-before-the-library");
         let (pictures, maps) = (scratch.join("brush-pictures"), scratch.join("maps"));
         std::fs::create_dir_all(&pictures).unwrap();
         let bytes = picture_of(0x5a);
@@ -3523,7 +3521,6 @@ mod tests {
         choose(&mut app, "Twice");
         assert_eq!(app.studio.own_in_hand, Some(name));
         assert_eq!(app.studio.alpha_name, "Kept before");
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     /// The same picture taken in twice, under two names, is one picture

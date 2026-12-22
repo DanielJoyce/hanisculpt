@@ -1091,7 +1091,9 @@ The tests worth knowing about:
   and Fedora, and in `vulkan-swrast` on Arch.
 - **No test reads or writes HaniSculpt's own settings, autosave, crash report
   or recent list in your folders.** An application a test builds keeps its
-  files in a folder of its own under the temporary directory (issue 194). Some
+  files in a folder of its own under the temporary directory (issue 194),
+  and a test's own folder there is removed when the test ends, passed or
+  failed (issue 528). Some
   tests still look through your folders for an installed OrcaSlicer, reading
   and never writing, as the application does.
 - **`export.rs`** asserts that seeded, sculpted, carved and patterned models all

@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 
@@ -18,31 +17,16 @@ use super::index::tests::a_name;
 use super::moving::{Moved, OldFolder, interrupt_after};
 use super::*;
 use crate::app::presets::{Presets, StampOf};
+use hani_core::testing::Scratch;
 
-/// A directory of its own for one test, gone when it is done.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "hani-library-{name}-{}-{}",
-            std::process::id(),
-            COUNT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-        Self(directory)
-    }
-
-    fn library(&self) -> PathBuf {
-        self.0.join("library")
-    }
+/// Where a test's library is, in its own folder.
+trait LibraryIn {
+    fn library(&self) -> PathBuf;
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+impl LibraryIn for Scratch {
+    fn library(&self) -> PathBuf {
+        self.join("library")
     }
 }
 
@@ -354,7 +338,7 @@ struct Before {
 impl Before {
     fn new(name: &str) -> Self {
         let scratch = Scratch::new(name);
-        let (pictures, maps) = (scratch.0.join("brush-pictures"), scratch.0.join("maps"));
+        let (pictures, maps) = (scratch.join("brush-pictures"), scratch.join("maps"));
         std::fs::create_dir_all(&pictures).unwrap();
         std::fs::create_dir_all(&maps).unwrap();
         let put =
@@ -567,7 +551,7 @@ fn a_library_held_for_the_session_takes_in_the_same() {
 #[ignore = "a measurement, not a test"]
 fn what_the_library_costs_a_start() {
     let scratch = Scratch::new("cost");
-    let (pictures, maps) = (scratch.0.join("brush-pictures"), scratch.0.join("maps"));
+    let (pictures, maps) = (scratch.join("brush-pictures"), scratch.join("maps"));
     std::fs::create_dir_all(&pictures).unwrap();
     std::fs::create_dir_all(&maps).unwrap();
     // 300 pictures of 256 pixels a side, a tenth of them the same as
@@ -662,7 +646,7 @@ fn what_the_library_costs_a_start() {
         median(note)
     );
     let started = std::time::Instant::now();
-    let none = Library::open(scratch.0.join("empty"));
+    let none = Library::open(scratch.join("empty"));
     drop(none);
     println!("opening no library at all: {:.3} ms", started.elapsed().as_secs_f64() * 1000.0);
 }

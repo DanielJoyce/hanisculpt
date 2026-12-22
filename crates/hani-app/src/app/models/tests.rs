@@ -1,34 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use super::*;
-use hani_core::testing::same_field;
+use hani_core::testing::{Scratch, same_field};
 use proptest::prelude::*;
-
-/// A directory of this test's own, empty, and gone when it is dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "hani-models-{name}-{}-{}",
-            std::process::id(),
-            COUNT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-        Self(directory)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// An OBJ of a gear: `teeth` teeth round a disc `thick` millimetres
 /// thick, lying on the bed as a print would (OBJ is Z up). Watertight,
@@ -262,14 +236,14 @@ proptest! {
     ) {
         let scratch = Scratch::new("exemplar");
         let mut held = Library::session();
-        let mut kept = Library::open(scratch.0.clone());
+        let mut kept = Library::open(scratch.to_path_buf());
         for library in [&mut held, &mut kept] {
             let model = keep_in(library, &name, &bytes, extension).expect("kept");
             let located = library.locate(library::Kind::Shape, model).expect("found");
             prop_assert_eq!(located.hash, Hash::of(&bytes));
             prop_assert_eq!(&*located.at.bytes().expect("read"), &bytes[..]);
         }
-        let opened = Library::open(scratch.0.clone());
+        let opened = Library::open(scratch.to_path_buf());
         let labels = opened.labels(library::Kind::Shape);
         prop_assert_eq!(labels.len(), 1);
         let located = opened.locate(library::Kind::Shape, labels[0]).expect("found again");
