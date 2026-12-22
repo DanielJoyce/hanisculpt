@@ -10,12 +10,13 @@
 
 use hani_core::BrushKind;
 use hani_core::FalloffCurve;
-use hani_core::brush::compound::Shape;
+use hani_core::brush::compound::{Actions, Shape};
 use iced::Vector;
 
 use super::super::takes::takes_tests::{Row, every_row, set_up_in};
 use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, key_up, update};
 use super::super::{Hani, Tool};
+use super::{Own, Owner};
 use crate::message::{
     AddMessage, MeasureMessage, Message, PointerEvent, Rail, SketchMessage, StudioMessage,
     Workspace,
@@ -68,6 +69,9 @@ fn back_to_draw(app: &mut Hani) {
 fn whose(row: Row) -> Row {
     match row {
         Row::SketchedStroke | Row::Stamp | Row::Place => Row::Draw,
+        // Draw given Clay's actions is a brush of Clay's family, with
+        // Clay's numbers (issue 578).
+        Row::Compound => Row::Clay,
         Row::MaskBlur | Row::MaskSharpen | Row::MaskGrow | Row::MaskShrink => Row::Mask,
         row => row,
     }
@@ -85,10 +89,13 @@ fn whose_falloff(row: Row) -> Row {
 
 /// The rows whose numbers are the brush's they were made from each time
 /// they are set up, and which have none of their own to find again: a part
-/// from the palette, and a brush of Draw given Clay's actions, which is a
-/// brush of Clay's family still at Draw's numbers (`Hani::actions_changed`).
+/// from the palette.
+///
+/// A brush of Draw given Clay's actions was one too until issue 578, a
+/// brush of Clay's family at Draw's numbers, written over Clay's. With it
+/// taken out of here, both walks below failed on it: Clay found Draw's.
 fn carried(row: Row) -> bool {
-    matches!(row, Row::Insert | Row::Compound)
+    matches!(row, Row::Insert)
 }
 
 /// Every row of `app/takes_tests.rs` that reads a radius, each set to a
@@ -448,4 +455,156 @@ fn with_the_mask_up_the_ring_under_shift_is_the_brush_it_blurs_with() {
     assert_eq!((ring.radius, ring.strength), (stroke.radius, stroke.strength));
     assert_eq!(app.profile_for(ring), app.profile_for(stroke));
     assert_eq!((stroke.radius, stroke.falloff), (4.0, FalloffCurve::Sharp), "not the mask's own");
+}
+
+/// What `act` did to the tools: those of the ones in hand before it whose
+/// numbers it changed, each with its numbers before and after; and the
+/// tools in hand for the first time after it, each with its numbers.
+fn owns_changed_by(
+    app: &mut Hani,
+    act: impl FnOnce(&mut Hani),
+) -> (Vec<String>, Vec<(Owner, Own)>) {
+    let before = app.every_own();
+    act(app);
+    let changed = before
+        .iter()
+        .filter_map(|(owner, own)| {
+            let now = app.own(*owner);
+            (now != *own).then(|| format!("{owner:?} was {own:?} and is {now:?}"))
+        })
+        .collect();
+    let first = app
+        .every_own()
+        .into_iter()
+        .filter(|(owner, _)| !before.iter().any(|(was, _)| was == owner))
+        .collect();
+    (changed, first)
+}
+
+/// A change of workspace is one change of tool: the tool in hand in the
+/// workspace left is put away with its numbers as they were, the one in
+/// hand in the workspace entered is brought out with its own, and no tool
+/// is taken up on the way. A tool in hand for the first time after it is
+/// the one in hand, and starts with the size and falloff that were in
+/// hand before it (issue 585). Every row, into every other workspace.
+///
+/// On `main` it failed at every paint tool taken from Paint to Sculpt:
+/// the paint brush of Sculpt, never in hand, was taken up on the way, for
+/// a moment of Sculpt with Paint's brush still in hand, and kept Paint's
+/// numbers as its own.
+#[test]
+fn a_change_of_workspace_is_one_change_of_tool() {
+    let mut wrong = Vec::new();
+    for row in every_row() {
+        for to in Workspace::ALL {
+            let mut app = set_up_in(app(), row);
+            if app.desk.now == to {
+                continue;
+            }
+            let in_hand = (app.brush.radius, app.brush.falloff);
+            let (changed, first) =
+                owns_changed_by(&mut app, |app| update(app, Message::WorkspaceChosen(to)));
+            let said = format!("{row:?} into {to:?}");
+            wrong.extend(changed.into_iter().map(|changed| format!("{said}: {changed}")));
+            let live = app.owners();
+            for (owner, own) in first {
+                if ![live.radius, live.falloff, live.strength].contains(&owner) {
+                    wrong.push(format!("{said}: {owner:?} taken up on the way, at {own:?}"));
+                } else if (own.radius, own.falloff) != in_hand {
+                    wrong.push(format!("{said}: {owner:?} started at {own:?}, not {in_hand:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The reviewer's case on issue 585: the paint brush first taken up in
+/// Sculpt starts with Sculpt's numbers in hand, not with Paint's; and
+/// each bench's paint brush then finds its own.
+///
+/// On `main` it failed at "not the numbers in hand": 1.25 mm and Sharp,
+/// Paint's.
+#[test]
+fn the_paint_brush_first_taken_up_in_sculpt_starts_with_sculpts_numbers() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    radius(&mut app, 1.25);
+    falloff(&mut app, FalloffCurve::Sharp);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    let sculpts = (app.brush.radius, app.brush.falloff);
+    assert_ne!(sculpts, (1.25, FalloffCurve::Sharp), "Sculpt came back at Paint's numbers");
+    update(&mut app, Message::RailChosen(Rail::Paint));
+    assert_eq!(app.brush.kind, BrushKind::Paint);
+    assert_eq!((app.brush.radius, app.brush.falloff), sculpts, "not the numbers in hand");
+    radius(&mut app, 6.0);
+    falloff(&mut app, FalloffCurve::Wide);
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!((app.brush.radius, app.brush.falloff), sculpts, "Draw's own lost");
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    assert_eq!((app.brush.radius, app.brush.falloff), (1.25, FalloffCurve::Sharp), "Paint's");
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::RailChosen(Rail::Paint));
+    assert_eq!((app.brush.radius, app.brush.falloff), (6.0, FalloffCurve::Wide), "Sculpt's");
+}
+
+/// The maintainer's case on issue 578: Clay left at 1 mm and Linear, Draw
+/// at 3 mm and Wide, and Draw given Clay's actions. The brush made is of
+/// Clay's family and comes out with Clay's own numbers, by the door every
+/// change of tool goes through; Draw keeps its own, and Clay its own.
+///
+/// On `main` it failed on the first assertion: the brush made kept
+/// Draw's size and falloff, 3 mm and Wide, and wrote them over Clay's.
+#[test]
+fn a_brush_given_another_familys_actions_takes_that_familys_numbers() {
+    let mut app = app();
+    kind(&mut app, BrushKind::Clay);
+    radius(&mut app, 1.0);
+    falloff(&mut app, FalloffCurve::Linear);
+    kind(&mut app, BrushKind::Draw);
+    radius(&mut app, 3.0);
+    falloff(&mut app, FalloffCurve::Wide);
+    let clay = Actions::of(BrushKind::Clay).expect("Clay is made of actions");
+    studio(&mut app, StudioMessage::ActionsChosen(clay));
+    assert_eq!(app.brush.kind, BrushKind::Clay);
+    assert_eq!((app.brush.radius, app.brush.falloff), (1.0, FalloffCurve::Linear), "not Clay's");
+    kind(&mut app, BrushKind::Draw);
+    assert_eq!((app.brush.radius, app.brush.falloff), (3.0, FalloffCurve::Wide), "Draw's");
+    kind(&mut app, BrushKind::Clay);
+    assert_eq!((app.brush.radius, app.brush.falloff), (1.0, FalloffCurve::Linear), "Clay's");
+}
+
+/// A brush's actions changed, to Clay's and to Draw's, with each row in
+/// hand: every tool that had been in hand before has the numbers it had,
+/// and the change of tool, where it is one, only puts one tool's away and
+/// brings another's out (issue 578). Clay and Draw are each other's other
+/// family, so every row changes family under one of the two.
+///
+/// On `main` it failed at every row with a sculpt brush of the other
+/// family in hand or under the tool: the new family's size, falloff and
+/// strength became the old's.
+#[test]
+fn a_change_of_actions_changes_no_tools_numbers() {
+    let mut wrong = Vec::new();
+    for row in every_row() {
+        for family in [BrushKind::Clay, BrushKind::Draw] {
+            let actions = Actions::of(family).expect("made of actions");
+            let mut app = app();
+            for (brush, mm, curve) in [
+                (BrushKind::Clay, 1.0, FalloffCurve::Linear),
+                (BrushKind::Draw, 3.0, FalloffCurve::Wide),
+            ] {
+                kind(&mut app, brush);
+                radius(&mut app, mm);
+                falloff(&mut app, curve);
+            }
+            app = set_up_in(app, row);
+            let (changed, _) = owns_changed_by(&mut app, |app| {
+                studio(app, StudioMessage::ActionsChosen(actions));
+            });
+            let said = format!("{row:?} given {family:?}'s actions");
+            wrong.extend(changed.into_iter().map(|changed| format!("{said}: {changed}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

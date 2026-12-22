@@ -24,7 +24,11 @@
 //! or of the stamp's spacing cannot be missed by a handler that forgot;
 //! and before and after a change that must set the new tool's numbers in
 //! the same message (a brush from the palette, a bench's brush taken back:
-//! [`Hani::retool`]).
+//! [`Hani::retool`]). A change of workspace is one such change, and
+//! nothing is settled inside one: it passes through other tools on its
+//! way, and none of them is put away or first brought out (issue 585).
+//! A brush whose actions make it go by another family is that family's
+//! tool, with that family's numbers, by the same door (issue 578).
 //!
 //! Every tool that reads a radius has one of its own, and every tool that
 //! reads a falloff one of its own (`ToolInHand::reads`):
@@ -153,12 +157,14 @@ pub(crate) struct Owned {
     of: Owners,
     /// A handful at most, one for each tool: looked through, not hashed.
     kept: Vec<(Owner, Own)>,
+    /// Within [`Hani::retool`]: nothing is settled until it is done.
+    held: bool,
 }
 
 impl Owned {
     /// The table at the start, with the live numbers `of`'s.
     pub(crate) fn new(of: Owners) -> Self {
-        Self { of, kept: Vec::new() }
+        Self { of, kept: Vec::new(), held: false }
     }
 
     /// `owner`'s numbers as last put away, if it has been in hand.
@@ -268,7 +274,7 @@ impl Hani {
     pub(super) fn settle_own(&mut self) {
         let now = self.owners();
         let was = self.owned.of;
-        if now == was {
+        if now == was || self.owned.held {
             return;
         }
         let live = self.live_own();
@@ -300,11 +306,25 @@ impl Hani {
     /// Make a change that may change whose the live numbers are, with the
     /// old tool's put away before it and the new tool's brought out after
     /// it: for a handler that sets the new tool's numbers in the same
-    /// message.
-    pub(super) fn retool(&mut self, change: impl FnOnce(&mut Self)) {
+    /// message, and for a change of workspace.
+    ///
+    /// It is one change of tool, however many tools it takes up and puts
+    /// down on the way: nothing is settled inside it, by a message sent
+    /// from it or a `retool` within it, so that no tool it passes through
+    /// is put away or first brought out. A change of workspace passes
+    /// through several: the workspace changes before the brush its bench
+    /// has, and for that moment the paint brush of Paint was Sculpt's,
+    /// which was brought out for the first time with Paint's numbers and
+    /// kept them as its own (issue 585). While it is held, the live numbers
+    /// stay the old tool's, and [`Hani::set_own`] changes the new tool's
+    /// where they are kept.
+    pub(super) fn retool<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
         self.settle_own();
-        change(self);
+        let outer = std::mem::replace(&mut self.owned.held, true);
+        let done = change(self);
+        self.owned.held = outer;
         self.settle_own();
+        done
     }
 
     /// A brush from the palette taken up, the rest of it set: its size,
