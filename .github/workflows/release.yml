@@ -220,7 +220,7 @@ jobs:
       # **Read the ordinal back out of the binary that was just built.**
       #
       # This step exists because of one specific, silent failure. `build.rs`
-      # returns early when `HANI_COMMIT` is set -- which this workflow sets --
+      # returns early when `HANI_COMMIT` is set -- which a workflow may do --
       # so a `HANI_BUILD` emission placed after that guard never runs; and
       # `Swatinem/rust-cache` will happily serve a warm build-script output, so
       # a binary can be published reporting the PREVIOUS run's ordinal with

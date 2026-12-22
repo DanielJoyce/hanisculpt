@@ -25,6 +25,11 @@ fn main() {
             println!("cargo:rerun-if-changed={path}");
         }
     }
+    // An edit makes the stamp say `-dirty`, so it is asked again after one.
+    // Each of these compiles the application again anyway.
+    for sources in ["src", "../hani-core/src", "../hani-gpu/src", "../hani-evdev/src"] {
+        println!("cargo:rerun-if-changed={sources}");
+    }
     println!("cargo:rerun-if-env-changed=HANI_COMMIT");
 
     // **The build ordinal, and it MUST be emitted before the early return
@@ -34,8 +39,8 @@ fn main() {
     // and `None` is what makes the updater structurally inert on a developer's
     // machine rather than one keystroke away from overwriting their own binary.
     //
-    // The ordering is not stylistic. CI sets `HANI_COMMIT`, so an emission
-    // placed after that guard would never run in exactly the case that needs
+    // The ordering is not stylistic. A workflow may set `HANI_COMMIT`, and an emission
+    // placed after that guard would then never run in exactly the case that needs
     // it, and `Swatinem/rust-cache` would then serve a warm build-script output
     // and publish a binary reporting the PREVIOUS run's ordinal -- silently,
     // and self-perpetuating from then on. `release.yml` reads the ordinal back
