@@ -214,7 +214,7 @@ sudo usermod -aG input $USER
 | --- | --- |
 | left drag | sculpt |
 | ctrl left drag | invert the brush |
-| hold shift | smooth, whatever brush is selected |
+| hold shift | smooth, whatever brush is selected, as held when the stroke begins |
 | right or middle drag | orbit |
 | shift right drag | pan |
 | space | the current tool's settings, at the cursor; again, or escape, puts it away |

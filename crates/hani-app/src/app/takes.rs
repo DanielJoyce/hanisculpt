@@ -259,12 +259,13 @@ pub(super) struct Lazy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolInHand {
     /// A brush on the field, Move aside: Draw, Clay and the rest, and one
-    /// made of actions. `levels` for one that levels to a plane, Flatten
-    /// and its kin, which the pen's lean does not steer
-    /// ([`Hani::levels_to_a_plane`]).
-    Field {
-        levels: bool,
-    },
+    /// made of actions. Whether it levels to a plane, Flatten and its kin,
+    /// which the pen's lean does not steer, is asked of the brush by the
+    /// one reader that wants it, the pen's tilt in [`Hani::takes`]
+    /// ([`Hani::levels_to_a_plane`]): asked here, it put the brush a stroke
+    /// lays, and so `Hani::effective_brush`, under the tool in hand, which
+    /// that brush asks for its radius (issue 590).
+    Field,
     Move,
     /// The mask brush, with any of its filters.
     Mask,
@@ -342,8 +343,8 @@ impl ToolInHand {
         let nothing = Reads::NOTHING;
         match self {
             // A brush that levels to a plane is not steered by the lean
-            // (`Hani::stroke_lean`).
-            ToolInHand::Field { levels } => Reads {
+            // (`Hani::stroke_lean`): asked of the brush in `Hani::takes`.
+            ToolInHand::Field => Reads {
                 radius: true,
                 weight: true,
                 falloff: true,
@@ -352,7 +353,7 @@ impl ToolInHand {
                 size_from_pressure: true,
                 lazy: true,
                 pressure: true,
-                tilt: !levels,
+                tilt: true,
                 stamp: true,
                 effect: true,
             },
@@ -465,21 +466,18 @@ impl Hani {
         // in hand, Shift aside, is that part or the stamp. Measuring is
         // before it, as before every tool.
         if !self.measure.armed && self.smooths_over() {
-            return ToolInHand::Field { levels: self.levels_to_a_plane() };
+            return ToolInHand::Field;
         }
-        self.tool_in_hand_shift_aside(Self::levels_to_a_plane)
+        self.tool_in_hand_shift_aside()
     }
 
     /// [`Self::tool_in_hand`], Shift aside: the insert, cable or stamp in
-    /// hand even while Shift smooths over it, with `levels` asked only of a
-    /// brush of the field. For [`Self::effective_brush`], which wants the
-    /// radius of the tool in hand under Shift, and which `levels_to_a_plane`
-    /// asks in turn: it passes `|_| false`, since whether a tool reads a
-    /// radius is the same whether it levels or not.
-    pub(super) fn tool_in_hand_shift_aside(
-        &self,
-        levels: impl FnOnce(&Self) -> bool,
-    ) -> ToolInHand {
+    /// hand even while Shift smooths over it. For
+    /// [`Self::effective_brush`], which wants the radius of the tool in hand
+    /// under Shift: asked of the tool in hand, which under Shift is Smooth's
+    /// and reads a radius, a single stamp would smooth at the brush's size
+    /// and not at Smooth's own.
+    pub(super) fn tool_in_hand_shift_aside(&self) -> ToolInHand {
         use crate::message::PaintTouch;
         if self.measure.armed {
             return ToolInHand::Measure;
@@ -516,7 +514,7 @@ impl Hani {
                 | PaintTouch::Wash
                 | PaintTouch::Contrast => ToolInHand::PaintStroke,
             },
-            _ => ToolInHand::Field { levels: levels(self) },
+            _ => ToolInHand::Field,
         }
     }
 
@@ -729,7 +727,12 @@ impl Hani {
             scale_with_model,
             lazy,
             pressure: Pen { heeds: heeded(reads.pressure), kept: Kept::Not },
-            tilt: Pen { heeds: heeded(reads.tilt), kept: Kept::Not },
+            tilt: Pen {
+                heeds: heeded(
+                    reads.tilt && !(in_hand == ToolInHand::Field && self.levels_to_a_plane()),
+                ),
+                kept: Kept::Not,
+            },
             stamp,
             stroke_shape,
             symmetry,

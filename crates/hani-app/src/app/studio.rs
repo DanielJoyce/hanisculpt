@@ -936,7 +936,9 @@ impl Hani {
 
     /// Whether the brush a stroke would lay now levels to a plane, Flatten
     /// and its kin, and so takes no lean: what [`Hani::stroke_lean`] and
-    /// what the tool in hand reads ([`Hani::takes`]) both ask.
+    /// the pen's tilt in [`Hani::takes`] both ask. Not asked by
+    /// [`Hani::tool_in_hand`], which `Hani::effective_brush` asks in turn
+    /// (issue 590).
     pub(super) fn levels_to_a_plane(&self) -> bool {
         let brush = self.effective_brush();
         let in_hand = brush.kind == self.brush.kind;
@@ -1736,7 +1738,7 @@ impl Hani {
         // A stamp dragged out past the largest it can be pressed at, while
         // the drag that holds it there is on: not after it, and not under
         // a drag that turns the view. See `stamp_to`.
-        let stamping = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(_)));
+        let stamping = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(..)));
         if self.stamping() && self.studio.held && stamping {
             // A row's stamps are the brush's size, and no drag makes them
             // smaller.

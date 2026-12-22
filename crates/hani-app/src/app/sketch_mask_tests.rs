@@ -725,7 +725,7 @@ fn a_line_up_is_put_down_when_the_tool_strip_workspace_or_document_changes() {
     update(&mut app, Message::Sketch(SketchMessage::MaskShape(None)));
     press(&mut app, Vector::new(400.0, 300.0));
     assert!(
-        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Masking)),
+        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Masking(_))),
         "after Brush, a press did not paint with the brush"
     );
 }

@@ -50,6 +50,7 @@ use glam::Vec2;
 use iced::widget::container;
 use iced::{Element, Length, Vector};
 
+use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::takes::Greyable;
 use super::{Hani, Tool};
@@ -163,7 +164,7 @@ impl Hani {
         self.moves.is_empty() && !self.rows_owed() && self.painting.waiting.is_empty(),
         "a stroke before the line is not finished"
     )]
-    pub(super) fn lay_stroke_along(&mut self, sketch: &Sketch) {
+    pub(super) fn lay_stroke_along(&mut self, sketch: &Sketch, begun: Begun) {
         // A key may have put the brush down while the line's button was
         // held: the release applies what the press began, and there is no
         // brush left to lay.
@@ -184,7 +185,9 @@ impl Hani {
         // The press, as `on_pointer`'s: what it begins, then the drag
         // held and its first stamp.
         self.cursor = Some(first);
-        let kind = self.sculpt_press(first);
+        // What it smooths is `begun`, the Apply's (`Hani::sketch_event`).
+        // See `app/shift_smooths.rs`.
+        let kind = self.sculpt_press(first, begun);
         self.drag_begun(PointerButton::Left, kind, first);
         for pixel in &pixels[1..] {
             self.pointer_in(PointerEvent::Moved { position: Vector::new(pixel.x, pixel.y), size });
