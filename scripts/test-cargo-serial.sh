@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The rules of cargo-serial.sh, seed-target.sh, lock-log.sh and the removal in
+# trees.sh, tried on a toy: a repository of two crates and one dependency with
+# a build script, and worktrees of it, in `.claude/scratch/` of this checkout.
+# It has a lock, a log and a CARGO_HOME of its own, needs no network, and
+# takes about ten seconds.
+#
+#   scripts/test-cargo-serial.sh
+#
+# Run by hand after a change to any of the four: the gate does not run it. It
+# wants a filesystem with copy-on-write clones, and fails without one.
+
+set -euo pipefail
+
+scripts=$(cd "$(dirname "$0")" && pwd)
+scratch="$(dirname "$scripts")/.claude/scratch"
+mkdir -p "$scratch"
+toy=$(mktemp -d "$scratch/toy.XXXXXX")
+trap 'rm -rf "$toy"' EXIT
+
+echo x >"$toy/one"
+if ! cp --reflink=always "$toy/one" "$toy/two" 2>/dev/null; then
+    echo "test-cargo-serial: no copy-on-write clones in $scratch: the seeding cannot be tried here" >&2
+    exit 1
+fi
+
+# A caller's own settings are not the toy's.
+unset CARGO_TARGET_DIR HANI_CARGO_NO_LOCK HANI_RUN_LEFT RUSTFLAGS
+export CARGO_HOME="$toy/cargo-home"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=toy GIT_AUTHOR_EMAIL=toy@localhost
+export GIT_COMMITTER_NAME=toy GIT_COMMITTER_EMAIL=toy@localhost
+
+failed=0
+rule() { # NAME COMMAND...: the rule holds when the command succeeds
+    local name=$1
+    shift
+    if "$@"; then
+        echo "ok      $name"
+    else
+        echo "FAILED  $name"
+        failed=$((failed + 1))
+    fi
+}
+not() { ! "$@"; }
+
+# cargo through the wrapper in worktree $1; standard output in $out, standard
+# error in the file $err.
+err="$toy/err"
+serial() {
+    local tree=$1
+    shift
+    out=$(cd "$tree" && scripts/cargo-serial.sh "$@" 2>"$err") || out="exit $?: $(cat "$err")"
+}
+compiled() { grep -qE "^ *(Compiling|Checking) $1 " "$err"; }
+prints() { [ "$out" = "$1" ]; }
+
+crate() { # FOLDER NAME DEPENDENCIES
+    mkdir -p "$1/src"
+    printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\n%b' "$2" "$3" >"$1/Cargo.toml"
+}
+speaks() { printf 'pub fn says() -> &%sstatic str { "%s" }\n' "'" "$2" >"$1/src/lib.rs"; }
+
+# The dependency: from a repository, so that Cargo.lock gives it a source.
+crate "$toy/dep" some-dep ''
+printf 'include!(concat!(env!("OUT_DIR"), "/made.rs"));\n' >"$toy/dep/src/lib.rs"
+cat >"$toy/dep/build.rs" <<'EOF'
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(format!("{out}/made.rs"), "pub fn dep() -> u32 { 1 }").unwrap();
+}
+EOF
+git -C "$toy/dep" init -q -b main
+git -C "$toy/dep" add .
+git -C "$toy/dep" commit -qm dep
+
+# The main checkout, with an origin for trees.sh.
+main="$toy/main"
+mkdir -p "$main/scripts"
+printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$main/Cargo.toml"
+crate "$main/crates/engine" engine "some-dep = { git = \"file://$toy/dep\" }\n"
+speaks "$main/crates/engine" main
+crate "$main/crates/app" app 'engine = { path = "../engine" }\n'
+printf 'fn main() { println!("{}", engine::says()); }\n#[test]\nfn passes() {}\n' >"$main/crates/app/src/main.rs"
+cp "$scripts"/{cargo-serial,seed-target,lock-log,trees}.sh "$main/scripts/"
+printf '/target\n' >"$main/.gitignore"
+git init -q --bare -b main "$toy/origin"
+git -C "$main" init -q -b main
+git -C "$main" remote add origin "$toy/origin"
+(cd "$main" && cargo generate-lockfile -q)
+git -C "$main" add .
+git -C "$main" commit -qm toy
+git -C "$main" push -q origin main
+
+# What the main checkout's `target/` holds: this checkout's build, and that of
+# a crate that was on a branch once and that Cargo.lock no longer names, in one
+# profile without the file that says what it was compiled from.
+crate "$main/crates/extra" extra ''
+speaks "$main/crates/extra" "main's extra"
+serial "$main" test
+serial "$main" check
+serial "$main" build --release
+rm "$main"/target/release/deps/extra-*.d
+rm -rf "$main/crates/extra"
+git -C "$main" checkout -q .
+serial "$main" run
+rule "the main checkout builds in its own target/" prints main
+rule "and is not seeded" not test -e "$main/target/.hani-seeded"
+
+worktree() { # NAME: a worktree whose files are older than any build
+    git -C "$main" worktree add -q -b "$1" "$toy/$1" main
+    speaks "$toy/$1/crates/engine" "$1"
+    find "$toy/$1" -type f -not -path '*/.git' -exec touch -d 2001-01-01 {} +
+}
+
+worktree a
+serial "$toy/a" run
+rule "a seeded worktree runs its own code, though its files are older" prints a
+rule "and builds its own crates" compiled engine
+rule "and not the dependency" not compiled some-dep
+rule "every profile is seeded" test -n "$(find "$toy/a/target/release/deps" -name '*some_dep*' -print -quit)"
+rule "nothing of ours was cloned" not test -n "$(find "$toy/a/target" \( -name '*extra*' -o -path '*release*engine*' \) -print -quit)"
+
+worktree b
+serial "$toy/b" run
+rule "a second worktree runs its own code" prints b
+serial "$toy/a" run
+rule "the first runs its own again after it" prints a
+rule "and compiles nothing" not compiled '.*'
+
+mkdir -p "$toy/a/crates"
+crate "$toy/a/crates/extra" extra ''
+speaks "$toy/a/crates/extra" "a's extra"
+printf 'extra = { path = "../extra" }\n' >>"$toy/a/crates/app/Cargo.toml"
+printf 'fn main() { println!("{}", extra::says()); }\n' >"$toy/a/crates/app/src/main.rs"
+find "$toy/a/crates" -type f -exec touch -d 2001-01-01 {} +
+serial "$toy/a" run
+rule "a crate it gains later is not taken from the main checkout's old build" prints "a's extra"
+
+serial "$toy/b" check
+rule "a check has a folder of its own" test -d "$toy/b/target/check/debug/deps"
+rule "and does not check the dependency again" not compiled some-dep
+rule "but does check the worktree's crates" compiled engine
+printf 'broken' >"$toy/b/crates/engine/src/lib.rs"
+touch -d 2001-01-01 "$toy/b/crates/engine/src/lib.rs"
+worktree c
+printf 'broken' >"$toy/c/crates/engine/src/lib.rs"
+touch -d 2001-01-01 "$toy/c/crates/engine/src/lib.rs"
+serial "$toy/c" check
+rule "code that does not compile fails its first check" grep -q 'could not compile' "$err"
+
+worktree given
+out=$(cd "$toy/given" && CARGO_TARGET_DIR="$toy/elsewhere" scripts/cargo-serial.sh run 2>"$err")
+rule "a CARGO_TARGET_DIR that is given is used" test -d "$toy/elsewhere/debug"
+rule "and nothing else is made" not test -e "$toy/given/target"
+given() { # TREE FOLDER: runs in the worktree with that CARGO_TARGET_DIR
+    out=$(cd "$toy/$1" && CARGO_TARGET_DIR="$2" scripts/cargo-serial.sh run 2>"$err") || out="exit $?"
+}
+given b "$toy/elsewhere"
+rule "a second checkout is refused it" prints "exit 1"
+rule "and told whose it is" grep -q "build folder of $toy/given," "$err"
+given given "$toy/elsewhere"
+rule "and the first goes on using it" prints given
+given given "$main/target"
+rule "the main checkout's own is refused" prints "exit 1"
+given given "$toy/b/target/check"
+rule "and another worktree's" prints "exit 1"
+given given "$toy/c/target/later"
+rule "though nothing is built there yet" prints "exit 1"
+given b "$toy/b/target"
+rule "but its own is not" prints b
+rm "$toy/elsewhere/.hani-checkout"
+given given "$toy/elsewhere"
+rule "and one that was built in and names nobody" prints "exit 1"
+
+# A cargo is writing the main checkout's folder, here a lock held as cargo
+# holds it. The worktree waits, saying so, and has taken nothing until then.
+worktree waits
+mkfifo "$toy/said"
+exec {writing}<"$main/target/debug/.cargo-build-lock"
+flock "$writing"
+(cd "$toy/waits" && exec {writing}<&- && exec scripts/cargo-serial.sh run >"$toy/ran" 2>"$toy/said") &
+exec {said}<"$toy/said"
+heard=""
+while IFS= read -r line <&"$said"; do
+    case "$line" in *"a cargo is writing the main checkout's debug"*) heard=yes && break ;; esac
+done
+rule "a seed waits for a cargo that is writing the main checkout's folder" test -n "$heard"
+rule "and has taken nothing by then" not test -e "$toy/waits/target/debug"
+exec {writing}<&-
+cat <&"$said" >"$err"
+exec {said}<&-
+wait
+rule "then it is taken" not compiled some-dep
+rule "and the code is the worktree's" test "$(cat "$toy/ran")" = waits
+
+# Stand-ins for cp, first on the PATH.
+mkdir "$toy/killed" "$toy/refuses"
+cat >"$toy/killed/cp" <<EOF
+#!/bin/bash
+$(command -v cp) "\$@"
+find "\${@: -2:1}" "$toy/cut/target/.hani-seed" -path '*/deps/*' -delete 2>/dev/null
+kill -9 0
+EOF
+# As cp is on a filesystem without clones: it copies, unless told to clone.
+cat >"$toy/refuses/cp" <<EOF
+#!/bin/bash
+case " \$* " in *" --reflink=always "*)
+    echo "cp: failed to clone: Operation not supported" >&2
+    exit 1 ;;
+esac
+exec $(command -v cp) "\$@"
+EOF
+# One that notes a seed under way without a lock of its own.
+mkdir "$toy/looks" "$toy/old-python"
+cat >"$toy/looks/cp" <<EOF
+#!/bin/bash
+touch "$toy/looked"
+flock --nonblock "$toy/looks-on/target/.hani-seed.lock" touch "$toy/unlocked"
+exec $(command -v cp) "\$@"
+EOF
+cat >"$toy/old-python/python3" <<'EOF'
+#!/bin/bash
+printf '%s\n' "Traceback (most recent call last):" "SyntaxError: invalid syntax" >&2
+exit 1
+EOF
+chmod +x "$toy"/{killed,refuses,looks}/cp "$toy/old-python/python3"
+
+worktree cut
+(cd "$toy/cut" && PATH="$toy/killed:$PATH" setsid --wait scripts/cargo-serial.sh run >/dev/null 2>&1) || true
+rule "a run killed in the middle of its seed leaves it aside" test -d "$toy/cut/target/.hani-seed/debug"
+rule "and not in place" not test -e "$toy/cut/target/debug"
+serial "$toy/cut" run
+rule "the next run takes a whole one" not compiled some-dep
+rule "and runs the worktree's code" prints cut
+rule "and clears the half" not test -e "$toy/cut/target/.hani-seed"
+
+worktree plain
+out=$(cd "$toy/plain" && PATH="$toy/refuses:$PATH" scripts/cargo-serial.sh run 2>"$err")
+rule "without clones nothing is copied and the dependency is built" compiled some-dep
+rule "and that is said" grep -q 'could not clone' "$err"
+rule "and the code is right" prints plain
+out=$(cd "$toy/plain" && PATH="$toy/refuses:$PATH" scripts/cargo-serial.sh run 2>"$err")
+rule "and it is said once" not grep -q 'could not clone' "$err"
+
+worktree looks-on
+(cd "$toy/looks-on" && PATH="$toy/looks:$PATH" scripts/cargo-serial.sh run >/dev/null 2>&1)
+rule "a seed keeps a second one of the same folder out" test -e "$toy/looked" -a ! -e "$toy/unlocked"
+
+worktree unchosen
+out=$(cd "$toy/unchosen" && PATH="$toy/old-python:$PATH" scripts/cargo-serial.sh run 2>"$err")
+rule "when the choosing fails, the reason is given" grep -q "seed-target: .*SyntaxError: invalid syntax" "$err"
+rule "and the code is right all the same" prints unchosen
+
+worktree tagged
+mkdir "$toy/tagged/target"
+serial "$toy/tagged" check
+rule "a build folder is tagged as a cache, though it was there" test -e "$toy/tagged/target/CACHEDIR.TAG"
+rule "and so is the one for checks" test -e "$toy/tagged/target/check/CACHEDIR.TAG"
+
+# As a later cargo might, whose locks have other names.
+for lock in "$main"/target/debug/.cargo-{lock,build-lock}; do mv "$lock" "$lock.away"; done
+worktree no-locks
+serial "$toy/no-locks" run
+rule "a profile with none of cargo's locks is not taken" compiled some-dep
+rule "and that is said" grep -q "seed-target: nothing says whether a cargo is writing the main checkout's debug" "$err"
+rule "and the others are" test -d "$toy/no-locks/target/release/deps"
+for lock in "$main"/target/debug/.cargo-{lock,build-lock}; do mv "$lock.away" "$lock"; done
+
+# The log of the locks.
+log="$main/.git/hani-cargo.log"
+before=$(wc -l <"$log")
+serial "$toy/a" check
+serial "$toy/a" --config "$toy/cargo-home" run
+(cd "$toy/a" && HANI_CARGO_NO_LOCK=1 scripts/cargo-serial.sh run >/dev/null 2>&1)
+rule "each run that takes a lock writes one line, and no other does" test "$(($(wc -l <"$log") - before))" -eq 2
+tab=$'\t'
+rule "of six fields, with no path" not grep -qvE "^[0-9]+${tab}[0-9]+${tab}[0-9]+${tab}(build|check)${tab}[^/${tab}]+${tab}([a-z-]+|\?)$" "$log"
+# shellcheck disable=SC2016 # the dollars are awk's
+rule "asked, got and let go in that order" awk -F'\t' '$1 > $2 || $2 > $3 { bad = 1 } END { exit bad }' "$log"
+rule "with the lane and the worktree" grep -qE "${tab}check${tab}a${tab}check$" "$log"
+for ((i = 0; i < 6000; i++)); do printf '1\t2\t3\tbuild\tolder-worktree-with-a-name\ttest\n'; done >>"$log"
+serial "$toy/b" check
+rule "it is cut to its last lines" test "$(wc -l <"$log")" -eq 2000
+rule "and the newest is among them" grep -qE "${tab}check${tab}b${tab}check$" "$log"
+
+printf '%s\n' "0${tab}60${tab}100${tab}build${tab}x${tab}test" "100${tab}100${tab}4000${tab}build${tab}x${tab}gate" \
+    "10${tab}15${tab}20${tab}check${tab}y${tab}clippy" >"$log"
+cp "$log" "$toy/whole"
+cat >"$toy/expected" <<'EOF'
+from 1970-01-01 00:00 to 1970-01-01 00:00
+WORKTREE                 LANE    RUNS     WAITED    LONGEST       HELD    LONGEST
+x                        build      2    0:01:00    0:01:00    1:05:40    1:05:00
+y                        check      1    0:00:05    0:00:05    0:00:05    0:00:05
+(all)                    build      2    0:01:00    0:01:00    1:05:40    1:05:00
+(all)                    check      1    0:00:05    0:00:05    0:00:05    0:00:05
+EOF
+rule "lock-log.sh adds it up" diff "$toy/expected" <(cd "$main" && TZ=UTC scripts/lock-log.sh)
+
+{ printf '%s\n' "5${tab}ld${tab}test"; cat "$toy/whole"; printf %s "17${tab}18"; } >"$log"
+rule "and passes over a line cut short, first or last" diff "$toy/expected" <(cd "$main" && TZ=UTC scripts/lock-log.sh)
+printf %s "17${tab}18" >"$log"
+rule "and says so when there is no other" grep -q 'nothing whole' <(cd "$main" && scripts/lock-log.sh)
+
+# A dependency that Cargo.lock gives a source, but that the main checkout built from
+# a path when it was on some branch. The worktree has it from a path too, with
+# other code, and files older than the main checkout's build. From here on the
+# main checkout's build of it is no dependency's, so this comes last.
+patched() { # TREE WORD: a vendored copy in place of the repository's
+    crate "$1/vendor/some-dep" some-dep ''
+    printf '[workspace]\n' >>"$1/vendor/some-dep/Cargo.toml"
+    printf 'fn main() { println!("cargo::rerun-if-changed=build.rs"); }\n' >"$1/vendor/some-dep/build.rs"
+    printf 'pub fn dep() -> &%sstatic str { "%s" }\n' "'" "$2" >"$1/vendor/some-dep/src/lib.rs"
+    printf '[patch."file://%s"]\nsome-dep = { path = "vendor/some-dep" }\n' "$toy/dep" >>"$1/Cargo.toml"
+    printf 'pub fn says() -> String { some_dep::dep().to_string() }\n' >"$1/crates/engine/src/lib.rs"
+}
+named() { # TREE WORD: a crate of ours with the dependency's name, beside it
+    crate "$1/crates/some-dep" some-dep ''
+    sed -i 's/0\.1\.0/0.2.0/' "$1/crates/some-dep/Cargo.toml"
+    speaks "$1/crates/some-dep" "$2"
+    printf 'ours = { path = "../some-dep", package = "some-dep" }\n' >>"$1/crates/app/Cargo.toml"
+    printf 'fn main() { println!("{}", ours::says()); }\n' >"$1/crates/app/src/main.rs"
+}
+built_from_a_path() { # HOW: then a worktree called HOW does the same
+    "$1" "$main" "main's $1"
+    serial "$main" run
+    cp "$main/Cargo.lock" "$toy/lock"
+    git -C "$main" checkout -q .
+    git -C "$main" clean -qfd
+    worktree "$1"
+    "$1" "$toy/$1" "$1"
+    [ "$1" = patched ] || cp "$toy/lock" "$toy/$1/Cargo.lock"
+    find "$toy/$1" -type f -not -path '*/.git' -exec touch -d 2001-01-01 {} +
+    serial "$toy/$1" run
+}
+built_from_a_path named
+rule "a crate of ours with a dependency's name is not taken" prints named
+rm -rf "$main/target"
+serial "$main" run
+built_from_a_path patched
+rule "nor a dependency that the main checkout built from a path" prints patched
+"$main/scripts/seed-target.sh" "$main" "$toy/b" "$toy/bare" 2>"$err"
+rule "and nothing of it is, its build script's work among it" not test -n "$(find "$toy/bare" -name '*some[-_]dep*' -print -quit)"
+
+# trees.sh: the build folder is no untracked file, and goes with the worktree.
+git -C "$toy/plain" checkout -q .
+(cd "$main" && scripts/trees.sh --remove "$toy/plain" >/dev/null) || true
+rule "trees.sh removes a worktree with its build folder" not test -e "$toy/plain"
+(cd "$main" && scripts/trees.sh --remove "$toy/a" >/dev/null 2>&1) || true
+rule "and not one with work in it" test -d "$toy/a/target"
+
+if [ "$failed" -ne 0 ]; then
+    echo "test-cargo-serial: $failed FAILED"
+    exit 1
+fi
+echo "test-cargo-serial: passed"

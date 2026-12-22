@@ -22,10 +22,5 @@ plan.md
 !.claude/hooks/
 !.claude/settings.json
 
-# The build directories that worktrees share (scripts/cargo-serial.sh): one
-# for builds and tests, one for checks and clippy.
-/target-agents
-/target-agents-check
-
 # Python leaves these beside the hooks when one is compiled by hand.
 __pycache__/

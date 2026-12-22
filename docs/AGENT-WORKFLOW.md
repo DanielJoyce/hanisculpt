@@ -11,7 +11,10 @@ that went wrong.
 
 | What | Where | What it is for |
 |---|---|---|
-| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine and one check beside it, with the build directories worktrees share and state folders of their own for tests |
+| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine and one check beside it, in build folders of the worktree's own, with state folders of their own for tests |
+| `scripts/seed-target.sh` | script | gives a worktree's new build folder the main checkout's dependencies, as copy-on-write clones; `cargo-serial.sh` calls it |
+| `scripts/lock-log.sh` | script | what each worktree waited for cargo's locks and how long it held them |
+| `scripts/test-cargo-serial.sh` | script | the rules of those three, tried on a toy repository |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts; with `--changed`, the steps a change can reach; with `--tests NAME...`, the lints and the tests named |
 | `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
@@ -113,13 +116,12 @@ file made and taken away again meanwhile is not seen by either.
   compiles. That day six fixers were queued behind it and the maintainer
   asked: "Now is that a full build lock or on checks too? Because they only
   need full builds on tests." `check` and `clippy` now take a second lock of
-  their own, at 4 jobs, and from a worktree use a second shared directory
-  (`target-agents-check/`), because cargo locks a build directory for as long
-  as it uses it. So an agent finds out whether its change compiles with a
+  their own, at 4 jobs, and from a worktree use a folder of their own
+  (`target/check/`), because cargo locks a build folder for as long as it
+  compiles into it. So an agent finds out whether its change compiles with a
   check, and takes the build lock only to run tests. Worked out, not
   measured: the 8 threads of a test run and the 4 of a check are the
-  machine's 12. The first check in the new directory compiles every
-  dependency's metadata once.
+  machine's 12.
 - **A gate runs what the change can reach.** Measured on 2026-12-22 on a
   quiet machine (issue 613): the whole gate is 1095 s, of which the core's
   tests are 375 s, the application's 561 s, the renderer's 94 s, and the
@@ -132,37 +134,30 @@ file made and taken away again meanwhile is not seen by either.
 - **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
   the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
   twenty were found, some eleven hours old.
-- **One build directory for all worktrees** (`target-agents/`, beside the
-  main checkout's own `target/`). Each worktree used to have its own, 10 to
-  24 GB apiece: on 2026-12-05 thirty-one worktrees held about 390 GB and the
-  disk was 96 in a hundred full. Measured that day on the maintainer's
-  i7-10850H with `cargo test --workspace --no-run`: a second fresh worktree
-  built in 171 s at a load average of 5, compiling the four crates of the
-  workspace and nothing else, and took 18 MB of disk; the shared directory
-  grew by about 2 GB. The main checkout keeps `target/`, so an editor's own
-  checks there are not disturbed.
-- **A shared build directory is one checkout's at a time.** The paragraph
-  above used to end "the crates of the workspace are still built once for
-  each worktree's path". With cargo 1.98 they are not: cargo names what it
-  builds of the workspace after the crate's place in the workspace, and
-  calls it fresh when no source file is newer than it. On 2026-12-15, with
-  six agents taking turns in one directory, the fixer of issue 197 found its
-  test run executing a test binary built from another worktree, so that
-  every fault it planted seemed to go unnoticed. Shown the same day in a toy
-  workspace of two worktrees: a worktree edited before the other one's build
-  ran the other's code, and its `check` passed on code that did not compile.
-  A gate run in that state says nothing about the branch it was run on; CI
-  on the pull request was the only run that could be believed. So
-  `cargo-serial.sh` now writes into each build directory which checkout
-  built there last, under a lock of the directory's own, and a different
-  checkout first removes the fingerprints of the workspace's own crates, so
-  that cargo builds them again from its own files. The dependencies' output
-  is kept, which is what the shared directory is for. What it costs: every
-  change of checkout builds the workspace's crates again, which until then
-  happened only when it happened to.
+- **A build folder for each worktree, with cloned dependencies.** Each worktree
+  first had its own with nothing shared, 10 to 24 GB apiece: on 2026-12-05
+  thirty-one of them held about 390 GB and the disk was 96 in a hundred full.
+  Then all shared one. That had two faults. cargo names what it builds of a
+  workspace after the crate's place in it, not after where the workspace is,
+  and calls it fresh when no source file is newer, so on 2026-12-15 the fixer
+  of issue 197 found its test run executing another worktree's binary, and a
+  check passed on code that did not compile. The mend for that, building the
+  workspace's crates again at every change of checkout, cost 151 s each time
+  for a worktree in which nothing had changed (issue 610, 2026-12-22). Now
+  each has its own `target/`, given the main checkout's dependencies as
+  copy-on-write clones (`seed-target.sh`), which take no disk until one side
+  changes, and never given what was built from a path, which any crate of
+  ours is. The numbers are in
+  `docs/PERFORMANCE.md`, "A build folder for each worktree". A compiler cache
+  (kache) was measured on the ticket and gave nothing more to someone who
+  edits.
 - **A reviewer has a worktree of its own.** While a worktree cost 20 GB and
   twenty minutes, reviewers borrowed the author's and had to leave it as
   they found it.
+- **What the locks cost is written down.** Whether to let more than one build
+  run (issue 612) was argued from what agents remembered of their waiting.
+  Each run that takes a lock now leaves a line in `hani-cargo.log` beside it,
+  and `lock-log.sh` adds them up.
 - **A worktree lives until its pull request merges or closes,** and `/land`
   removes it. Work that is set aside keeps its branch on origin and loses
   its folder (`/park`). Nothing removes a worktree with uncommitted files or

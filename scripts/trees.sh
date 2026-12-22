@@ -25,8 +25,18 @@
 # branch on origin. A local branch is deleted only when its worktree was
 # removed and all of it is in origin/main.
 #
-# 2026-12-05: thirty-one worktrees, each with a build directory of its own,
-# had taken 390 GB and the disk to 96 in a hundred before anyone looked.
+# A worktree's build folders (`target/`, scripts/cargo-serial.sh) are inside it
+# and go with it. The table's FREES is what removing it would give back at
+# least. On btrfs that is what the filesystem calls exclusive: the dependencies
+# in there are clones of the main checkout's, and are not counted. Nor is what
+# only `target/` and `target/check/` share between them, which does come back:
+# once the main checkout has built its dependencies anew, that is the clones
+# both were given. btrfs says of an extent that it is shared, not with whom.
+# Elsewhere it is all the worktree holds.
+#
+# 2026-12-05: thirty-one worktrees, each with a build directory of its own and
+# no clones, had taken 390 GB and the disk to 96 in a hundred before anyone
+# looked.
 
 set -euo pipefail
 
@@ -124,24 +134,15 @@ remove() {
     fi
 }
 
-# Build output in the shared directory that no worktree has used for a
-# week: the incremental caches and the workspace's own crates, which are
-# built once for each worktree's path. What comes from the registry is
-# shared by all of them and is left.
-sweep_shared_target() {
-    local shared
-    # The builds' directory, and the one checks and clippy have to themselves.
-    for shared in "$main/target-agents" "$main/target-agents-check"; do
-        [ -d "$shared" ] || continue
-        local before after
-        before=$(du -sm "$shared" | cut -f1)
-        find "$shared" -type d -path '*/incremental/*' -prune -mtime +7 -exec rm -rf {} + 2>/dev/null || true
-        find "$shared" -type f -path '*/deps/*' \( -name '*hani_*' -o -name '*hanisculpt*' \) -mtime +7 -delete 2>/dev/null || true
-        after=$(du -sm "$shared" | cut -f1)
-        if [ "$before" -ne "$after" ]; then
-            echo "swept $(((before - after) / 1024)) GB of build output a week old from $(basename "$shared")"
-        fi
-    done
+# What removing a worktree would give back at least: see the head of this file.
+size_of() {
+    local bytes
+    bytes=$(btrfs filesystem du --summarize --raw "$1" 2>/dev/null | awk 'NR == 2 { print $2 }') || bytes=""
+    if [[ $bytes =~ ^[0-9]+$ ]]; then
+        echo ">=$(numfmt --to=iec --round=down "$bytes")"
+    else
+        du -sh "$1" 2>/dev/null | cut -f1
+    fi
 }
 
 free_gb() { df -BG --output=avail "$main" | tail -1 | tr -dc '0-9'; }
@@ -149,19 +150,13 @@ used_percent() { df --output=pcent "$main" | tail -1 | tr -dc '0-9'; }
 
 case "$mode" in
     table)
-        printf '%-9s %-34s %-8s %5s %6s  %s\n' STATE BRANCH HEAD DAYS SIZE WORKTREE
+        printf '%-9s %-34s %-8s %5s %7s  %s\n' STATE BRANCH HEAD DAYS FREES WORKTREE
         while IFS=$'\t' read -r path head branch; do
             [ -n "$path" ] || continue
-            printf '%-9s %-34s %-8s %5s %6s  %s\n' \
+            printf '%-9s %-34s %-8s %5s %7s  %s\n' \
                 "$(state_of "$path" "$head")" "$branch" "${head:0:7}" \
-                "$(days_since_commit "$head")" "$(du -sh "$path" 2>/dev/null | cut -f1)" "$(basename "$path")"
+                "$(days_since_commit "$head")" "$(size_of "$path")" "$(basename "$path")"
         done < <(list)
-        if [ -d "$main/target-agents" ]; then
-            echo "shared build directory: $(du -sh "$main/target-agents" | cut -f1)"
-        fi
-        if [ -d "$main/target-agents-check" ]; then
-            echo "shared check directory: $(du -sh "$main/target-agents-check" | cut -f1)"
-        fi
         echo "disk: $(free_gb) GB free, $(used_percent) in a hundred used"
         ;;
     brief)
@@ -201,7 +196,6 @@ case "$mode" in
             fi
         done < <(list)
         git -C "$main" worktree prune
-        sweep_shared_target
         echo "removed $removed; disk: $(free_gb) GB free, $(used_percent) in a hundred used"
         ;;
     remove)
