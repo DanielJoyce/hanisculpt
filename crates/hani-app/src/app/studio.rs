@@ -623,16 +623,16 @@ impl Hani {
     ///
     /// The amounts decide which classic brush it goes by, and that may be
     /// another than it went by a moment ago: a Draw with its push taken
-    /// out and some smoothing put in is a brush of Smooth's family. It is
-    /// still the brush that was in hand, so it keeps the radius, falloff
-    /// and strength it had and does not take up the ones its new family was
-    /// last used at.
+    /// out and some smoothing put in is a brush of Smooth's family. Then it
+    /// is that family's tool, and its radius, falloff and strength are that
+    /// family's own, put away and brought out as any change of tool's are
+    /// (`app/tool_own.rs`): no tool's numbers are changed by it (issue 578).
+    /// Until then the numbers in hand were carried to the new family, and
+    /// written over the ones it was left at.
     fn actions_changed(&mut self, actions: Actions) {
         let (kind, custom) = super::presets::held(actions);
         if kind != self.brush.kind {
-            let own = self.own(self.brush_owners().falloff);
             self.retool(|app| app.brush.kind = kind);
-            self.set_own(self.brush_owners().falloff, |now| *now = own);
         }
         self.studio.custom = custom;
         self.studio.stamp_on = false;
@@ -3111,12 +3111,15 @@ mod tests {
         let (ridge, filled) = worked(Actions { side: Side::Fill, ..scrape });
         assert!(filled >= ridge - 0.001, "a brush that only fills took {ridge} mm to {filled} mm");
 
-        // The family, and the strength carried across it.
+        // The family, and its own strength: Draw's is not carried across
+        // to it, and is Draw's again when the family is Draw's (issue 578).
         let mut app = self::app();
         update(&mut app, Message::BrushStrengthChanged(0.33));
         set(&mut app, StudioMessage::ActionsChosen(Actions { smooth: 0.5, ..nothing }));
         assert_eq!(app.brush.kind, BrushKind::Smooth);
-        assert_eq!(app.brush.strength, 0.33, "the brush took up Smooth's own strength");
+        let smooths = app.own(super::super::tool_own::Owner::Brush(BrushKind::Smooth));
+        assert_eq!(app.brush.strength, smooths.strength);
+        assert_ne!(app.brush.strength, 0.33, "the brush carried Draw's strength to Smooth's");
         assert_eq!(app.live_brush_name(), "SMOOTH, CHANGED");
         // A brush of Smooth's family has no opposite, as Smooth has none.
         app.control = true;
@@ -3205,11 +3208,13 @@ mod tests {
         let mut app = app();
         assert_eq!(app.studio.presets, Presets::default(), "the fixture starts with brushes kept");
         let came = app.studio.presets.palette().len();
+        // The actions first: they make it a brush of Inflate's family, with
+        // Inflate's own numbers (issue 578), which are then set.
+        let puff = Actions { inflate: 0.75, smooth: 0.25, ..Actions::default() };
+        set(&mut app, StudioMessage::ActionsChosen(puff));
         update(&mut app, Message::BrushRadiusChanged(4.5));
         update(&mut app, Message::BrushStrengthChanged(0.4));
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Sharp));
-        let puff = Actions { inflate: 0.75, smooth: 0.25, ..Actions::default() };
-        set(&mut app, StudioMessage::ActionsChosen(puff));
         set(&mut app, StudioMessage::PlateauChanged(0.2));
         set(&mut app, StudioMessage::LazyChanged(25.0));
         set(&mut app, StudioMessage::SizeFromPressureChanged(0.7));
@@ -3335,7 +3340,11 @@ mod tests {
         assert_eq!((held.kind, held.strength), (BrushKind::Draw, Some(0.3)));
 
         // Changing what the brush does under the mask leaves the mask's
-        // strength the mask's too, and carries the brush's own with it.
+        // strength the mask's too. The brush becomes one of Flatten's
+        // family, with Flatten's own strength, and Draw keeps its own
+        // (issue 578).
+        let flattens = app.own(super::super::tool_own::Owner::Brush(BrushKind::Flatten)).strength;
+        assert_ne!(flattens, 0.3, "the fixture cannot tell Draw's strength from Flatten's");
         set(
             &mut app,
             StudioMessage::ActionsChosen(Actions { smooth: 1.0, level: 0.5, ..Actions::default() }),
@@ -3343,10 +3352,12 @@ mod tests {
         assert_eq!(app.brush.kind, BrushKind::Flatten);
         assert_eq!(app.brush.strength, masks);
 
-        // The mask put down, the brush is the one in hand, strength and all.
+        // The mask put down, the brush is the one in hand, with its own.
         update(&mut app, Message::ToolChanged(super::super::Tool::Mask));
         assert_eq!(app.brush.kind, BrushKind::Flatten);
-        assert_eq!(app.brush.strength, 0.3);
+        assert_eq!(app.brush.strength, flattens);
+        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        assert_eq!(app.brush.strength, 0.3, "Draw's own strength lost");
 
         // A strength typed into a field goes to the brush in hand, and to
         // its slot only when the brush is next changed. A brush kept before
