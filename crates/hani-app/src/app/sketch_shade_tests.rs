@@ -254,7 +254,12 @@ fn nothing_is_shaded_where_nothing_is_seen() {
         let shown = app.sketch_drawing().expect("nothing was drawn");
         assert!(shown.closed && !shown.region.is_empty(), "{how:?}: the loop shaded nothing");
         let shaded = empty.iter().filter(|at| shown.shades(**at)).count();
-        assert_eq!(shaded, 0, "{how:?}: {shaded} of {} pixels that see nothing shaded", empty.len());
+        assert_eq!(
+            shaded,
+            0,
+            "{how:?}: {shaded} of {} pixels that see nothing shaded",
+            empty.len()
+        );
     }
 }
 
@@ -331,54 +336,6 @@ fn what_a_closed_shading_costs() {
                 "{name}, through {}: first move {first:.2} ms, then {best:.2} to {worst:.2} ms \
                  over {later} moves",
                 if through { "on" } else { "off" }
-            );
-        }
-    }
-}
-
-#[test]
-fn zz_probe_lost() {
-    let how = Drawn { flip: false, through: false, orthographic: false };
-    let mut app = cut_armed(Shape::Freehand);
-    a_spur_before_a_wall(&mut app, 36.0);
-    armed_as(&mut app, how);
-    let edge = the_middle_row_seen(&app)
-        .iter()
-        .position(|seen| seen.is_some_and(|toward| toward > -1.5))
-        .unwrap();
-    let path = circle(Vec2::new(edge as f32, middle().y), 24.0);
-    let points = super::sketch_cut_tests::judged_for_a_closed_loop(&app, how);
-    press(&mut app, path[0]);
-    for at in &path[1..] {
-        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
-    }
-    let shown = app.sketch_drawing().unwrap();
-    let (sweep, depth) = app.closed_cutter(&shown.line, false, false).unwrap();
-    eprintln!("PROBE edge {edge} depth {depth:?} voxel {}", app.doc.voxel_size());
-    let toward = (app.camera.eye() - app.camera.target).normalize();
-    let before: Vec<f32> =
-        points.iter().map(|(at, _)| app.doc.active_volume().sample_world(*at)).collect();
-    release(&mut app);
-    let volume = app.doc.active_volume();
-    let size = Vec2::new(SIZE.x, SIZE.y);
-    for ((at, pixel), was) in points.iter().zip(before) {
-        if !super::sketch_cut_tests::judged(&shown, *pixel) || shown.shades(*pixel) {
-            continue;
-        }
-        if volume.sample_world(*at) > 0.0 {
-            let (origin, ray) = app.camera.ray_through_pixel(*pixel, size);
-            let surface = origin + ray * ((*at - origin).length() - 1.5 * app.doc.voxel_size());
-            eprintln!(
-                "PROBE lost at {pixel} toward {:.2} was {was:.3} now {:.3} value at {:.3} at surface {:.3} region edge {:.1} line {:.1}",
-                (*at - app.camera.target).dot(toward),
-                volume.sample_world(*at),
-                sweep.value(*at),
-                sweep.value(surface),
-                super::sketch_cut_tests::distance_to_edges(&shown.region, *pixel),
-                super::sketch_cut_tests::distance_to_edges(
-                    std::slice::from_ref(&shown.line),
-                    *pixel
-                ),
             );
         }
     }

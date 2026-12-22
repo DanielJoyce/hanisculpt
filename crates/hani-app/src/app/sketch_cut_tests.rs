@@ -149,7 +149,8 @@ pub(super) fn shaded_and_cut_of(
         // surface between what goes and what stays runs along the edges,
         // and a sliver narrower than the margin is not judged at all. And
         // only clear of a closed cut's wall.
-        if !judged(&shown, *pixel) || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= near)
+        if !judged(&shown, *pixel)
+            || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= near)
         {
             continue;
         }
