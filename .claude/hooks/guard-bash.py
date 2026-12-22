@@ -146,7 +146,7 @@ def verdict(command: str, cwd: str = ""):
             + serial_script()
             + " with the same arguments (environment such as RUSTFLAGS goes "
             "before it as usual). It keeps this machine to one build at a time, "
-            "gives worktrees one shared build directory, and gives tests state "
+            "gives each worktree a build folder of its own, and gives tests state "
             "folders of their own. scripts/gate.sh runs the whole gate. "
             "(cargo fmt, cargo metadata and the like are not held.)",
         )
