@@ -845,19 +845,13 @@ mod tests {
         app.doc.active_volume().layers().metas().into_iter().map(|meta| meta.name).collect()
     }
 
-    /// Some voxel of the surface, and the paint of each layer there.
+    /// Some voxel of the surface with paint on a layer.
     fn painted_cell(app: &Hani) -> IVec3 {
         let volume = app.doc.active_volume();
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                if volume.layer_fields().iter().any(|field| field.at(cell) != BARE) {
-                    return cell;
-                }
-            }
-        }
-        panic!("nothing is painted");
+        let cells = volume.layer_fields().into_iter().find_map(|field| {
+            hani_core::testing::painted_cells(volume, field).first().map(|(cell, _)| *cell)
+        });
+        cells.expect("nothing is painted")
     }
 
     fn at(app: &Hani, cell: IVec3) -> Vec<[u8; 4]> {

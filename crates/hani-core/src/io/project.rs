@@ -1369,7 +1369,7 @@ mod tests {
     use super::*;
     use crate::body::NodeId;
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
-    use crate::testing::Noise;
+    use crate::testing::{Noise, assert_same_bytes};
 
     fn sculpted() -> Volume {
         let mut volume = Volume::new(0.5);
@@ -1492,7 +1492,7 @@ mod tests {
         let mut second = Vec::new();
         write(&mut first, &doc, &state).unwrap();
         write(&mut second, &doc, &state).unwrap();
-        assert_eq!(first, second);
+        assert_same_bytes(&first, &second, "two writes of one volume");
     }
 
     #[test]
@@ -2168,7 +2168,7 @@ mod tests {
         let (doc, state) = read(&mut bytes.as_slice()).expect("this build refused its own file");
         let mut again = Vec::new();
         write(&mut again, &doc, &state).expect("write failed");
-        assert_eq!(bytes, again);
+        assert_same_bytes(&bytes, &again, "read and written again");
         assert_eq!(
             mask_stream_at(&bytes, 1) + EMPTY_MASK_BYTES,
             bytes.len(),
@@ -2383,7 +2383,7 @@ mod tests {
         // failing on CI. `Document::nodes` is a `Vec` for exactly this reason.
         let mut again = Vec::new();
         write(&mut again, &doc, &state).expect("write failed");
-        assert_eq!(first, again, "two writes of one document differ");
+        assert_same_bytes(&first, &again, "two writes of one document");
 
         let mut progress = Progress::default();
         let (reread, reread_state) = read_reporting(&mut first.as_slice(), &mut progress)
@@ -3065,7 +3065,7 @@ mod tests {
         let mut second = Vec::new();
         write(&mut first, &doc, &state).expect("write failed");
         write(&mut second, &doc, &state).expect("write failed");
-        assert_eq!(first, second, "two saves of one masked document differ");
+        assert_same_bytes(&first, &second, "two saves of one masked document");
 
         let (reread, reread_state) = read(&mut first.as_slice()).expect("read failed");
         let mut third = Vec::new();

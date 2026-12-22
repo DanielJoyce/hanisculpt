@@ -262,6 +262,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::digest;
     use glam::Vec3;
 
     fn update(app: &mut Hani, message: Message) {
@@ -334,27 +335,11 @@ mod tests {
         0.5 * (low + high)
     }
 
-    /// Every voxel of the body's field, in order.
-    fn field(app: &Hani) -> Vec<f32> {
-        let volume = app.doc.active_volume();
-        let (low, high) = volume.world_bounds().expect("a field");
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        let mut values = Vec::new();
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    values.push(volume.sample_voxel(IVec3::new(x, y, z)));
-                }
-            }
-        }
-        values
-    }
-
     #[test]
     fn a_click_lowers_a_bump_and_undo_puts_it_back_to_the_bit() {
         let (mut app, centre, _) = bumped();
         let was = height(&app, centre);
-        let original = field(&app);
+        let original = digest(&app);
         let entries = app.history.stats();
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(1.0)));
         click(&mut app);
@@ -363,7 +348,7 @@ mod tests {
         assert!(once < was - 0.05, "the bump stood {was:.3} mm and stands {once:.3} after a click");
         assert_ne!(app.history.stats(), entries, "a click is an undo entry");
         update(&mut app, Message::Undo);
-        assert!(field(&app) == original, "undo puts the field back to the bit");
+        assert!(digest(&app) == original, "undo puts the field back to the bit");
     }
 
     #[test]
@@ -428,9 +413,9 @@ mod tests {
 
         // All of it protected: nothing moves at all.
         update(&mut app, Message::MaskAllApplied);
-        let original = field(&app);
+        let original = digest(&app);
         click(&mut app);
-        assert!(field(&app) == original, "{}", app.status);
+        assert!(digest(&app) == original, "{}", app.status);
     }
 
     #[test]

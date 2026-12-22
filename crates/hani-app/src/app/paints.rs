@@ -707,6 +707,7 @@ fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::covered_voxels;
     use hani_core::BrushKind;
     use hani_core::testing::Scratch;
 
@@ -742,27 +743,6 @@ mod tests {
             update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
         }
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
-    }
-
-    fn painted_voxels(app: &Hani) -> usize {
-        let volume = app.doc.active_volume();
-        let Some((low, high)) = volume.world_bounds() else {
-            return 0;
-        };
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        let mut count = 0;
-        // The stroke is on the side of the ball facing the camera, so one
-        // sweep of the whole box is the simple way to find all of it.
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    if volume.paint().at(glam::IVec3::new(x, y, z))[3] != 0 {
-                        count += 1;
-                    }
-                }
-            }
-        }
-        count
     }
 
     /// The flat view is a view: it reaches the shader and touches nothing
@@ -1049,7 +1029,7 @@ mod tests {
         // itself and not its soft edge.
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
         stroke(&mut app);
-        assert!(painted_voxels(&app) > 0);
+        assert!(covered_voxels(&app) > 0);
         app.export(crate::message::ExportFormat::ThreeMf, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let written =

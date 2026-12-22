@@ -617,18 +617,9 @@ mod through_the_application {
     /// Every voxel with paint seen on it, and what is seen there.
     fn seen(app: &Hani) -> Vec<(IVec3, Rgba)> {
         let volume = app.doc.active_volume();
-        let mut out = Vec::new();
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                let rgba = volume.display_paint().at(cell);
-                if rgba[3] > 0 {
-                    out.push((cell, rgba));
-                }
-            }
-        }
-        out
+        let mut seen = hani_core::testing::painted_cells(volume, volume.display_paint());
+        seen.retain(|(_, rgba)| rgba[3] > 0);
+        seen
     }
 
     /// What is seen nearest the middle of the view: the middle of the dab.

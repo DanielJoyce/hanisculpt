@@ -316,21 +316,7 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
             release(app);
         }
     };
-    let field = |app: &Hani| -> Vec<u32> {
-        let volume = app.doc.active_volume();
-        let (low, high) = volume.world_bounds().expect("a field");
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        let mut bits = Vec::new();
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    bits.push(volume.sample_voxel(glam::IVec3::new(x, y, z)).to_bits());
-                }
-            }
-        }
-        bits
-    };
-    let untouched = field(&app());
+    let untouched = digest(&app());
 
     let mut brush = app();
     update(&mut brush, Message::BrushKindChanged(BrushKind::Smooth));
@@ -368,26 +354,10 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     update(&mut pen, Message::PenButton(PenButton::Upper, true));
     strokes(&mut pen);
 
-    let smoothed = field(&brush);
+    let smoothed = digest(&brush);
     assert!(smoothed != untouched, "the strokes smoothed nothing");
-    assert!(field(&shift) == smoothed, "shift smoothed otherwise than the Smooth brush");
-    assert!(field(&pen) == smoothed, "the pen's button smoothed otherwise than the Smooth brush");
-}
-
-/// The field of the active body, bit for bit.
-fn field_bits(app: &Hani) -> Vec<u32> {
-    let volume = app.doc.active_volume();
-    let (low, high) = volume.world_bounds().expect("a field");
-    let (lo, hi) = volume.voxel_bounds(low, high);
-    let mut bits = Vec::new();
-    for z in lo.z..=hi.z {
-        for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                bits.push(volume.sample_voxel(glam::IVec3::new(x, y, z)).to_bits());
-            }
-        }
-    }
-    bits
+    assert!(digest(&shift) == smoothed, "shift smoothed otherwise than the Smooth brush");
+    assert!(digest(&pen) == smoothed, "the pen's button smoothed otherwise than the Smooth brush");
 }
 
 /// Shift over Draw smooths at the Smooth brush's strength, not Draw's:
@@ -406,7 +376,7 @@ fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
     };
     // Shift held over Draw, the Smooth brush's strength first set to
     // `smooth`, or left as it opens.
-    let by_shift = |smooth: Option<f32>| -> (Vec<u32>, f32) {
+    let by_shift = |smooth: Option<f32>| -> (u64, f32) {
         let mut app = app();
         if let Some(strength) = smooth {
             update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
@@ -421,17 +391,17 @@ fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
         assert_eq!(app.effective_brush().kind, BrushKind::Smooth);
         stroke(&mut app);
         assert_eq!(app.brush.strength, draws_at, "Draw's own strength moved");
-        (field_bits(&app), draws_at)
+        (digest(&app), draws_at)
     };
     // The Smooth brush in hand, at `strength` or as it opens.
-    let by_brush = |strength: Option<f32>| -> Vec<u32> {
+    let by_brush = |strength: Option<f32>| -> u64 {
         let mut app = app();
         update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
         if let Some(strength) = strength {
             update(&mut app, Message::BrushStrengthChanged(strength));
         }
         stroke(&mut app);
-        field_bits(&app)
+        digest(&app)
     };
     let (as_opened, draws_at) = by_shift(None);
     assert!(as_opened == by_brush(None), "Shift over Draw is not the Smooth brush at its own");
@@ -1896,16 +1866,13 @@ fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
                 app.brush_scratch = scratch;
             }
             a_stroke_of(&mut app, BrushKind::Smooth, 12.0, -4.0);
-            field_bits(&app)
+            app
         };
         let (shared, fresh) = (run(false), run(true));
-        assert_eq!(shared.len(), fresh.len());
-        let differ = shared.iter().zip(&fresh).filter(|(a, b)| a != b).count();
-        let most = shared
-            .iter()
-            .zip(&fresh)
-            .map(|(a, b)| (f32::from_bits(*a) - f32::from_bits(*b)).abs())
-            .fold(0.0_f32, f32::max);
+        let (differ, most) = hani_core::testing::voxels_that_differ(
+            shared.doc.active_volume(),
+            fresh.doc.active_volume(),
+        );
         if draw {
             assert_eq!(differ, 0, "Draw {aside} px aside: {differ} voxels differ, by up to {most}");
         } else {
@@ -1938,7 +1905,7 @@ fn a_frame_whose_last_move_runs_off_the_model_is_ended() {
         app.handle_moves();
         assert!(!app.brush_scratch.frame_open(), "the frame was left open (off the model: {off})");
         release(&mut app);
-        field_bits(&app)
+        digest(&app)
     };
     assert!(run(true) == run(false), "the frame ended off the model is not the frame ended on it");
 }

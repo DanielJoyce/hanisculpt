@@ -151,25 +151,8 @@ fn the_key_settings_decide_what_a_parting_cuts() {
     // Solid volume of every body together, by counting voxels that read
     // inside.
     let solid = |app: &Hani| -> usize {
-        app.doc
-            .nodes()
-            .iter()
-            .filter_map(|node| node.volume())
-            .map(|volume| {
-                let (lo, hi) = volume.world_bounds().expect("a body has bricks");
-                let (lo, hi) = volume.voxel_bounds(lo, hi);
-                let mut inside = 0;
-                for z in lo.z..=hi.z {
-                    for y in lo.y..=hi.y {
-                        for x in lo.x..=hi.x {
-                            inside +=
-                                usize::from(volume.sample_voxel(glam::IVec3::new(x, y, z)) < 0.0);
-                        }
-                    }
-                }
-                inside
-            })
-            .sum()
+        let volumes = app.doc.nodes().iter().filter_map(|node| node.volume());
+        volumes.map(hani_core::testing::solid_voxels).sum()
     };
 
     // A peg adds to one part what it takes from the other, less the

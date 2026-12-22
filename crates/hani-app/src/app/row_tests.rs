@@ -6,12 +6,12 @@
 //! that the row is the row it was before any of that (issue 279). See
 //! `app/rows.rs`.
 
-use glam::IVec3;
 use hani_core::MirrorAxis;
 use hani_core::brush::alpha::BuiltIn;
 use iced::Vector;
 
 use super::Hani;
+use super::test_support::digest;
 use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
 
 pub(super) const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -93,34 +93,6 @@ pub(super) fn ring(points: usize, radius: f32) -> Vec<[f32; 2]> {
             [CENTRE[0] + radius * turn.cos(), CENTRE[1] + radius * turn.sin()]
         })
         .collect()
-}
-
-/// Every bit of the active body's field in one number: each brick it
-/// stores, in order, and each voxel of it. FNV-1a, 64 bits.
-pub(super) fn digest(app: &Hani) -> u64 {
-    let volume = app.doc.active_volume();
-    let mut coords: Vec<_> = volume.brick_coords().collect();
-    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    let mut take = |word: u32| {
-        for byte in word.to_le_bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    for coord in coords {
-        for part in coord.0.to_array() {
-            take(part as u32);
-        }
-        let origin = coord.origin();
-        for z in 0..32 {
-            for y in 0..32 {
-                for x in 0..32 {
-                    take(volume.sample_voxel(origin + IVec3::new(x, y, z)).to_bits());
-                }
-            }
-        }
-    }
-    hash
 }
 
 /// The rows and the single stamps whose fields are held to what the
