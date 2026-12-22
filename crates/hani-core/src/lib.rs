@@ -113,7 +113,9 @@ pub use project::{
     name_that_fits,
 };
 pub use pyramid::FormPyramid;
-pub use raycast::{Hit, SolidSpans, Span, first_solid_spans, raycast, raycast_with};
+pub use raycast::{
+    Hit, SolidSpans, Span, first_crossing, first_solid_spans, raycast, raycast_with,
+};
 pub use region::FieldRegion;
 pub use similarity::{Bake, Similarity};
 pub use split::{MaskedSplitOutcome, Part, SIGNIFICANT_MM3, SLOW_SPLIT, SplitOutcome, SplitPlan};

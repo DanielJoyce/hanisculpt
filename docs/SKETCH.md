@@ -321,6 +321,87 @@ along lines from a centroid that a shape that is not convex may not contain.
 An open sketch has no cap and no toggle: a line that divides the view cuts
 through, which is the first fault of the report.
 
+### 5.4 What a closed sketch shades (issue 399)
+
+The maintainer, on 2026-12-20: "Shade what goes". The layer shaded the
+closed outline on the glass, which in perspective is a cone from the eye,
+while the cut is the prism of 5.1. Of the Freehand U the review drew on the
+ball, 176 of 325 points shaded stayed and 76 not shaded went, judged at
+every depth inside the ball. So the layer now shades each surface point
+seen whose material the cut, or the mask, will take, and the cut stays the
+prism.
+
+- **What is seen** is the first surface of the bodies drawn under a grid of
+  points 4 px apart over the view (`STEP_PX`), one ray each, on every core,
+  each ray stopped at the first surface it meets (`hani_core::first_crossing`).
+  Only the points under the part of the view the shading can be in are
+  looked at (`Hani::shading_window`): the box on the glass of the bodies'
+  boxes, cut across to the outline's box where the cut takes the inside
+  and is swept; with Flip on, the bodies' boxes whole. What each point shows
+  is kept while the view, the viewport, the history and the bodies drawn
+  stay as they were, so a line that grows looks only under what it has newly
+  reached, and it is looked at afresh for each new sketch.
+- **A frame's worth to a frame.** The look under a line just closed, or
+  after the view rests, is longer than a frame: about 200 to 250 ms on
+  the starting ball at 1080p and 400 to 500 ms on the review's finer one,
+  measured in `docs/PERFORMANCE.md`. Not on a thread, as the smoothing of
+  a body is: that owns a copy of each body, 9 to 11 ms of the frame on the
+  starting ball and about 88 ms on the finer one. So it is done 256 rays
+  at a time for as long as the frame has (`Sketching::look_budget`, the
+  8 ms a row of stamps has, `rows::A_FRAMES_WORTH`), frames are asked for
+  until it is done (`Why::Look`), and until then the line is drawn alone.
+  A frame that spent half its budget on the look leaves the shading,
+  which costs a few milliseconds more, to the next. Whatever it was
+  looking at that changes meanwhile (the view, the viewport, the history,
+  the bodies drawn) begins it again.
+- **While the view moves** (a drag that turns, pans or zooms it, two
+  fingers, a flight to a face of the cube, the SpaceMouse pushed past its
+  dead zone: `Hani::view_moving`), nothing is looked at and the line is
+  drawn alone, for what was seen is of another view and a shading of it
+  would lie. Once the view rests, it is looked at once, as above. A turn of
+  the wheel is a change of view at rest: each is looked at.
+- **What goes** is asked of the cutter itself: at each move
+  `Hani::closed_cutter` builds the sweep the Apply would, with Flip and
+  Through as they are, and each point seen is asked of it
+  (`Sweep::takes`, the sign of `Sweep::value`). The prism's rule is
+  written once, in the core. A point with no surface under it is not
+  shaded, in perspective and orthographic alike: nothing there goes. For
+  the cut, a point its body's mask protects (`hani_core::mask::masked`,
+  the line the mask draws, at the voxel nearest) is not shaded either, for
+  the cut leaves it; with Ctrl held the cut selects the mask, and that
+  shades what it will mask, as the mask's own sketch does. The mask is
+  asked for the carving cut alone: Part's ring is shaded as before. The
+  mask's own sketch shades the same surface whatever its Apply will do,
+  adding, clearing with Ctrl or softening with Shift
+  (`Hani::mask_sketch_op`), for each is laid on the region the shape covers
+  (`Volume::cutters_mask`).
+- **The region** is traced between the points taken and those not by
+  marching squares, each crossing placed where the sweep's value is
+  nothing between the two points of the side it crosses, and filled
+  even-odd as before. The traced edge is within a step (4 px) of the true
+  one (arithmetic: it lies on a side whose two ends disagree).
+- What is shaded is only what is seen: the far side of the model, and a
+  part of it hidden behind another, are not shaded, though the prism goes
+  through them with Through on.
+- **How it is held** (`app/sketch_shade_tests.rs`, and the closed-loop
+  properties of `app/sketch_cut_tests.rs` and `app/sketch_mask_tests.rs`,
+  which now draw in perspective too): at the points just under the
+  surface seen, more than 8 px from the region's edge and from the line,
+  a point is cut, or masked, if and only if it is shaded. On the surface
+  seen the old shading of the U agreed, as the U is anchored on what it
+  was drawn over; what the surface seen showed wrong was a loop half off
+  the body, a part standing in front of another, a rod seen nearly end
+  on, and Through off. Nothing is shaded where no body is seen, with Flip
+  on as off. Three tolerances: a loop narrower than a step may be cut and
+  shade nothing; a point within a voxel of the cut's wall is not judged,
+  as the wall is written into voxels and the surface seen can graze it
+  well inside the 8 px; and the mask is judged outside its feather of 2
+  voxels and one voxel more, as it is read at the nearest voxel.
+- A mirror's twin stays a faint line (K2, round three); an open line is
+  shaded as before, the very region its cut takes (`Hani::open_region`),
+  and the mask is not asked of it, so an open cut shades masked surface it
+  leaves (for a ticket).
+
 ## 6. The stages
 
 One a pull request, in this order. Each ends with what is not done. All
@@ -404,7 +485,8 @@ cut), rewritten. Where it went otherwise than written here:
 - What is shaded is what goes is said of an open line, where the layer
   shades the very region the cut takes. A closed shape is exact where it is
   anchored, on the surface it was drawn on, and off elsewhere as section
-  5.1 says.
+  5.1 says. (Since issue 399 a closed shape shades the surface seen that
+  its cut takes: section 5.4.)
 - A Freehand line is fitted within 6 px of the path drawn (twice `FIT_PX`):
   a span whose curve strays further is made straight between its knots.
   The review measured the first round's fit 41.9 px astray at a square
@@ -511,9 +593,6 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
 Not done: the feather has no control (it is the cut's 2 voxels, issue
 407). The S and U drags and the brackets, which changed the greyed size
 and strength with a shape chosen, do nothing there since issue 442;
-a closed shape, through, is shaded as a cone from the eye and masked as a
-prism along the view, so on the far side of the model the edge of what is
-masked is inside the edge of what is shaded (ticket 399, the cut's too);
 the twin carries ticket 401's faults; it was not seen on a screen.
 
 ### K4. The revolve's profile (issue 389)

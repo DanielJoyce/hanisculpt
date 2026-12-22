@@ -103,7 +103,8 @@ pub(super) const ROW_AT_ITS_LARGEST: &str = "At its largest: a smaller brush lay
 /// Eight milliseconds, of the fifteen to twenty a feature is landed at
 /// (the maintainer, 2026-12-04: "I'm willing to accept 15ms or even 20ms
 /// to land a feature"): the remesh of what was laid, the ring and the
-/// drawing come out of the rest.
+/// drawing come out of the rest. The closed sketch's look at what is seen
+/// is done a piece at a time for as long too (`app/sketch_shade.rs`).
 pub(super) const A_FRAMES_WORTH: Duration = Duration::from_millis(8);
 
 /// The most moves kept owed before they are laid without waiting for a

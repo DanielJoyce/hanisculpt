@@ -85,7 +85,7 @@ impl Depth {
 
 /// Why a sketch made no cutter.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Refusal {
+pub(super) enum Refusal {
     /// It encloses less than the lattice can hold.
     Small,
     /// The view or the line has no direction to build from.
@@ -117,6 +117,38 @@ enum Capped {
     Spared(&'static str),
     /// Not at all: nothing is under the outline.
     Missed,
+}
+
+/// How far along `ray` from `origin` it first enters any of `volumes`,
+/// within `reach`, in lengths of `ray`: [`Hani::first_surface`], for work
+/// spread over the cores, which borrows the bodies and not the application.
+pub(super) fn first_surface_of(
+    volumes: &[&hani_core::Volume],
+    origin: Vec3,
+    ray: Vec3,
+    reach: f32,
+) -> Option<f32> {
+    nearest_surface_of(volumes, origin, ray, reach).map(|(enter, _)| enter)
+}
+
+/// [`first_surface_of`], and which of `volumes` it entered there.
+///
+/// Each ray stops at its first crossing ([`hani_core::first_crossing`]):
+/// what lies past the front of a body is nothing a caller here asks for, and
+/// the walk on through it was most of what a ray cost.
+pub(super) fn nearest_surface_of(
+    volumes: &[&hani_core::Volume],
+    origin: Vec3,
+    ray: Vec3,
+    reach: f32,
+) -> Option<(f32, usize)> {
+    volumes
+        .iter()
+        .enumerate()
+        .filter_map(|(which, volume)| {
+            hani_core::first_crossing(volume, origin, ray, reach).map(|enter| (enter, which))
+        })
+        .min_by(|one, other| one.0.total_cmp(&other.0))
 }
 
 /// The box of some points.
@@ -254,21 +286,21 @@ impl Hani {
         ray: Vec3,
         reach: f32,
     ) -> Option<f32> {
-        bodies
-            .iter()
-            .filter_map(|body| self.doc.volume(*body))
-            .filter_map(|volume| hani_core::first_solid_spans(volume, origin, ray, reach).first)
-            .map(|span| span.enter)
-            .reduce(f32::min)
+        let volumes: Vec<&hani_core::Volume> =
+            bodies.iter().filter_map(|body| self.doc.volume(*body)).collect();
+        first_surface_of(&volumes, origin, ray, reach)
     }
 
-    /// The cutter of a closed outline, and how deep it goes.
-    fn closed_cutter(
+    /// The cutter of a closed outline, and how deep it goes: the one rule
+    /// of what a closed sketch takes, which the cut and the mask apply and
+    /// the layer asks of each surface point it shades
+    /// (`app/sketch_shade.rs`).
+    pub(super) fn closed_cutter(
         &self,
         line: &[Vec2],
         flip: bool,
         through: bool,
-    ) -> Result<(Cutter, Depth), Refusal> {
+    ) -> Result<(Sweep, Depth), Refusal> {
         let axes = self.view_axes().ok_or(Refusal::Shapeless)?;
         let anchor = self.sketch_anchor(&axes, line);
         let origin = axes.eye + axes.forward * anchor;
@@ -309,7 +341,7 @@ impl Hani {
         };
         let sweep =
             Sweep::new(&outline, frame, Projection::Swept, side, cap).ok_or(Refusal::Shapeless)?;
-        Ok((Cutter::Sweep(sweep), depth))
+        Ok((sweep, depth))
     }
 
     /// Where a closed cut stops: its depth from the eye, so that it stops
@@ -488,6 +520,16 @@ impl Hani {
             .collect()
     }
 
+    /// Whether a closed sketch for `what` goes all the way through: the
+    /// mask's Through for the mask's shape, the cut's for the rest.
+    pub(super) fn sketch_through(&self, what: CutDrag) -> bool {
+        if what == CutDrag::Mask {
+            self.sketch.settings.mask_through
+        } else {
+            self.sketch.settings.cut_through
+        }
+    }
+
     /// A sketch applied: the cut, the mask under Ctrl, Part's parting, or
     /// the mask's own shape (`app/sketch_mask.rs`).
     ///
@@ -551,11 +593,7 @@ impl Hani {
         }
 
         let flip = self.sketch_flip(what);
-        let through = if what == CutDrag::Mask {
-            self.sketch.settings.mask_through
-        } else {
-            self.sketch.settings.cut_through
-        };
+        let through = self.sketch_through(what);
         let name = sketch.shape.name();
         let built = if sketch.shape == Shape::Line {
             self.line_plane(first, last, flip)
@@ -563,8 +601,9 @@ impl Hani {
                 .ok_or(Refusal::Shapeless)
         } else if sketch.closed {
             let place = if flip { "outside" } else { "inside" };
-            self.closed_cutter(&line, flip, through)
-                .map(|(cutter, depth)| (cutter, depth, Some(format!("{place} the {name}"))))
+            self.closed_cutter(&line, flip, through).map(|(sweep, depth)| {
+                (Cutter::Sweep(sweep), depth, Some(format!("{place} the {name}")))
+            })
         } else {
             self.open_cutter(&line, flip)
                 .map(|cutter| (cutter, Depth::Through, Some(format!("beside the {name}"))))

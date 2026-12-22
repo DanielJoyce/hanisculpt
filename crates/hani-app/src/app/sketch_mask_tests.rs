@@ -5,8 +5,9 @@
 //! a new document, seen from where a new document's view starts.
 //!
 //! * What the layer shades is what is masked, for any open line, with Flip
-//!   on or off; for any closed loop through, orthographic (issue 399); and
-//!   for a closed shape through, on the near half in perspective.
+//!   on or off; for any closed loop, with Flip and Through on or off, in
+//!   perspective and orthographic, of what is seen (issue 399); and for a
+//!   closed shape through, on the near half in perspective.
 //! * Brush is the mask as it was: the same pointer events lay the same
 //!   bytes whether or not a shape was ever chosen.
 //! * Add, Erase (Ctrl) and Soften (Shift) across the region's edge, for an
@@ -18,8 +19,8 @@
 //! * The mirror's twin masked; the shapes in Paint as in Sculpt.
 
 use super::sketch_cut_tests::{
-    JUDGE_MARGIN_PX, any_closed_loop, any_open_line, c_drawn, dense, distance_to_edges,
-    down_the_ball_at, facing_point_at, on_the_cube, pixels, v,
+    Drawn, any_closed_loop, any_open_line, any_way_of_drawing, c_drawn, dense, down_the_ball_at,
+    facing_point_at, judged, on_the_cube, pixels, under_the_surface_seen, v,
 };
 use super::test_support::*;
 use super::*;
@@ -132,25 +133,37 @@ struct Agreement {
 }
 
 /// `path` drawn with the mask and released, in `app` as it is: how what was
-/// shaded just before the release agrees with what was masked.
-fn shaded_and_masked(app: Hani, path: &[Vector]) -> (Agreement, Hani) {
-    shaded_and_masked_of(app, path, |_| true)
-}
-
-/// As [`shaded_and_masked`], of the points of the shell `judged` keeps.
+/// shaded just before the release agrees with what was masked at `points`,
+/// each with its pixel.
+///
+/// Not judged, besides what [`judged`] leaves: for a closed line, a point
+/// within the mask's feather of the wall of the prism it is masked by, and
+/// one voxel more. The feather (`HALFSPACE_FEATHER_VOXELS`, 2 voxels each
+/// way) is partly masked by design; the voxel is for `protection`, which
+/// reads the nearest voxel and not the point. On the screen the feather is
+/// usually inside the 8 px margin, but not where the surface is seen at a
+/// slant: on the loop half off the body, with Flip on, a point 9.6 px from
+/// the region's edge was 0.36 mm from the wall, masked 23 of 255.
 fn shaded_and_masked_of(
     mut app: Hani,
     path: &[Vector],
-    judged: impl Fn(Vec3) -> bool,
+    points: &[(Vec3, Vec2)],
+    how: Drawn,
 ) -> (Agreement, Hani) {
-    let mut points = on_the_shell(&app);
-    points.retain(|(at, _)| judged(*at));
     drawn(&mut app, path);
     let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
+    let wall = shown
+        .closed
+        .then(|| app.closed_cutter(&shown.line, how.flip, how.through).ok())
+        .flatten()
+        .map(|(sweep, _)| sweep);
+    let feathered = (HALFSPACE_FEATHER_VOXELS + 1.0) * app.doc.voxel_size();
     release(&mut app);
     let mut agreement = Agreement::default();
-    for (at, pixel) in &points {
-        if distance_to_edges(&shown.region, *pixel) <= JUDGE_MARGIN_PX {
+    for (at, pixel) in points {
+        if !judged(&shown, *pixel)
+            || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= feathered)
+        {
             continue;
         }
         let masked = protection(&app, *at);
@@ -185,44 +198,61 @@ proptest! {
         // closed loops are `the_shading_is_the_mask_for_any_closed_loop`'s.
         let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
         prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
-        masked_as_shaded(&case, &path, false, flip, orthographic)?;
+        let how = Drawn { flip, through: true, orthographic };
+        masked_as_shaded(&case, &path, false, how)?;
     }
 
-    /// **What is shaded is what is masked, for any closed loop**, in an
-    /// orthographic view: the loops the cut's closed-loop property draws,
-    /// drawn Freehand with the mask, Through on and Flip on or off. In
-    /// perspective a closed shape is masked as the cut takes it, a prism
-    /// along the view, which is the shading only at the anchor's depth
-    /// (issue 399; `the_shading_is_the_cut_for_any_closed_loop` says why).
-    /// A loop within 3 px of a line out and back encloses nothing and is
-    /// asked to shade and mask nothing, by the release's own measure, as
-    /// the cut's is; [`a_loop_that_encloses_nothing_masks_nothing`] holds
-    /// the rule.
+    /// **What is shaded is what is masked, for any closed loop**: the loops
+    /// the cut's closed-loop property draws, drawn Freehand with the mask,
+    /// with Flip and Through each on or off, in perspective and
+    /// orthographic. Judged at the points of the shell just under the
+    /// surface seen, and where the loop masks the same at every depth at
+    /// the whole shell besides; in perspective a closed shape is masked as
+    /// the cut takes it, a prism along the view, and the layer shades what
+    /// the prism takes of what is seen (issue 399;
+    /// `the_shading_is_the_cut_for_any_closed_loop` says more). A loop
+    /// within 3 px of a line out and back encloses nothing and is asked to
+    /// shade and mask nothing, by the release's own measure, as the cut's
+    /// is; [`a_loop_that_encloses_nothing_masks_nothing`] holds the rule.
     #[test]
     fn the_shading_is_the_mask_for_any_closed_loop(
         (case, path) in any_closed_loop(),
-        flip in any::<bool>(),
+        how in any_way_of_drawing(),
     ) {
-        masked_as_shaded(&case, &path, true, flip, true)?;
+        masked_as_shaded(&case, &path, true, how)?;
     }
 }
 
 /// The mask's shading properties for one line, `case` its name, `closed`
-/// or open, with Flip on or off, orthographic or in perspective. A closed
-/// line masks with Through on.
-fn masked_as_shaded(
+/// or open, drawn as `how`. An open line is judged on the whole shell, as a
+/// closed one is where it masks the same at every depth; and every line at
+/// the points just under the surface seen.
+pub(super) fn masked_as_shaded(
     case: &str,
     path: &[Vector],
     closed: bool,
-    flip: bool,
-    orthographic: bool,
+    how: Drawn,
 ) -> TestCaseResult {
     prop_assume!(!on_the_cube(pixels(&path[..1])[0]));
-    let case = format!("{case} flip {flip} ortho {orthographic}");
-    let app = freehand_mask_armed(flip, orthographic);
+    masked_as_shaded_in(freehand_mask_armed(how), case, path, closed, how)
+}
+
+/// As [`masked_as_shaded`], in `app` as it is, armed as `how`.
+pub(super) fn masked_as_shaded_in(
+    app: Hani,
+    case: &str,
+    path: &[Vector],
+    closed: bool,
+    how: Drawn,
+) -> TestCaseResult {
+    let case = format!("{case} {how:?}");
     let field = field_of(&app);
-    let to_shade = super::sketch_cut_tests::surely_shaded(path, closed, flip, &on_the_shell(&app));
-    let (agreement, app) = shaded_and_masked(app, path);
+    let mut points = under_the_surface_seen(&app);
+    if !closed || how.alike_at_every_depth() {
+        points.extend(on_the_shell(&app));
+    }
+    let to_shade = super::sketch_cut_tests::surely_shaded(path, closed, how.flip, &points);
+    let (agreement, app) = shaded_and_masked_of(app, path, &points, how);
     prop_assert_eq!(
         agreement.bare,
         0,
@@ -258,23 +288,35 @@ fn masked_as_shaded(
 }
 
 /// [`the_shading_is_the_mask_for_any_closed_loop`] for the U the re-check
-/// of pull request 549 drew, whose ends are 4.2 px apart, with Flip off
-/// and on.
+/// of pull request 549 drew, whose ends are 4.2 px apart, in perspective
+/// and orthographic, with Flip and Through each off and on.
 #[test]
 fn the_review_s_closed_u_is_masked_as_shaded() {
     let path = super::sketch_cut_tests::the_review_s_u();
-    for flip in [false, true] {
-        masked_as_shaded("the review's U", &path, true, flip, true).unwrap();
+    for how in Drawn::every() {
+        masked_as_shaded("the review's U", &path, true, how).unwrap();
     }
 }
 
-/// The mask armed as the mask's shading properties draw: Freehand, Through
-/// on, Flip as `flip`, orthographic or in perspective.
-fn freehand_mask_armed(flip: bool, orthographic: bool) -> Hani {
+/// **The loops issue 399 was found with are masked as they are shaded**,
+/// in perspective, with Flip and Through each off and on
+/// (`sketch_shade_tests::the_ticket_s_loops`).
+#[test]
+fn the_ticket_s_loops_are_masked_as_shaded_in_perspective() {
+    for (case, path) in super::sketch_shade_tests::the_ticket_s_loops() {
+        for how in Drawn::in_perspective() {
+            masked_as_shaded(case, &path, true, how).unwrap();
+        }
+    }
+}
+
+/// The mask armed as the mask's shading properties draw: Freehand, and
+/// Flip, Through and the projection as `how`.
+pub(super) fn freehand_mask_armed(how: Drawn) -> Hani {
     let mut app = mask_armed(Some(Shape::Freehand));
-    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
-    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(how.through)));
+    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(how.flip)));
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!how.orthographic)));
     app
 }
 
@@ -288,7 +330,8 @@ fn freehand_mask_armed(flip: bool, orthographic: bool) -> Hani {
 fn a_loop_that_encloses_nothing_masks_nothing() {
     for (case, path) in super::sketch_cut_tests::loops_of_no_area() {
         for flip in [false, true] {
-            let mut app = freehand_mask_armed(flip, true);
+            let how = Drawn { flip, through: true, orthographic: true };
+            let mut app = freehand_mask_armed(how);
             let (mask, field) = (mask_bytes(&app), field_of(&app));
             let entries = app.history.stats().undo_entries;
             drawn(&mut app, &path);
@@ -304,7 +347,7 @@ fn a_loop_that_encloses_nothing_masks_nothing() {
             assert_eq!(field_of(&app), field, "{case} flip {flip}: the body was changed");
             assert!(!app.unsaved, "{case} flip {flip}: the document was changed");
             assert_eq!(app.history.stats().undo_entries, entries, "{case} flip {flip}");
-            masked_as_shaded(case, &path, true, flip, true).unwrap();
+            masked_as_shaded(case, &path, true, how).unwrap();
         }
     }
 }
@@ -319,17 +362,20 @@ fn ring_round_the_middle() -> Vec<Vector> {
 /// **A closed shape, through, masks what it shades** on the near half of
 /// the ball, and the far half straight behind it.
 ///
-/// Not judged: the far half near the ring's edge. A closed shape is shaded
-/// as a cone from the eye and swept as a prism along the view, the cut's
-/// as the mask's, so behind the anchor the prism is narrower on the screen
-/// than the shading: 768 points of the far shell within the shading of this
-/// ring are not masked. That is ticket 399.
+/// Not judged: the far half near the ring's edge. A closed shape is swept
+/// as a prism along the view, the cut's as the mask's, and the layer shades
+/// what the prism takes of what is seen (issue 399); in perspective the
+/// prism is narrower on the screen behind than in front, and the far half
+/// is not seen.
 #[test]
 fn a_closed_shape_through_masks_what_it_shades_on_the_near_half() {
     let ring = ring_round_the_middle();
     let mut app = mask_straight_on(Some(Shape::Freehand));
     update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
-    let (agreement, app) = shaded_and_masked_of(app, &ring, |at| at.z > 0.0);
+    let mut points = on_the_shell(&app);
+    points.retain(|(at, _)| at.z > 0.0);
+    let how = Drawn { flip: false, through: true, orthographic: false };
+    let (agreement, app) = shaded_and_masked_of(app, &ring, &points, how);
     assert!(agreement.shaded > 200 && agreement.plain > 1000, "{agreement:?}");
     assert_eq!((agreement.bare, agreement.stray), (0, 0), "{agreement:?} ({})", app.status);
     assert!(app.status.contains("through"), "{}", app.status);

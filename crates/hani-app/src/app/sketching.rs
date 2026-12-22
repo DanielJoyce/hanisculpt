@@ -54,11 +54,6 @@ const FILE: &str = "sketch.conf";
 /// How wide the cut's strip of shapes is on the bar.
 pub(super) const STRIP_WIDTH: f32 = 280.0;
 
-/// How far past the view the outside of a closed line is shaded, in
-/// diagonals of the view: far enough that its far edge is never seen. An
-/// open line's region is the cut's own (`Hani::open_region`).
-const SHADE_REACH: f32 = 4.0;
-
 /// The sketch's settings that are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SketchSettings {
@@ -211,6 +206,13 @@ pub(super) struct Sketching {
     /// test build it otherwise stands still at the first time it was asked,
     /// so that no test reads the clock to decide anything.
     pub clock: Option<Instant>,
+    /// What the view shows under a grid over it, kept while a closed
+    /// sketch is shaded. See `app/sketch_shade.rs`.
+    pub seen: crate::app::sketch_shade::SeenCache,
+    /// How long a frame goes on looking under a closed sketch, or `None`
+    /// for as long as it takes: the whole look at once. Set for the window
+    /// as a row of stamps' is (`app/rows.rs`); see `app/sketch_shade.rs`.
+    pub look_budget: Option<std::time::Duration>,
 }
 
 impl Hani {
@@ -419,6 +421,10 @@ impl Hani {
         // A sketch up for the other tool is not this one's to go on with.
         if self.sketch.purpose != Some(what) {
             self.sketch.sketcher.drop_it();
+        }
+        // A new sketch looks at the view afresh.
+        if self.sketch.sketcher.picture().is_none() {
+            self.sketch.seen.forget();
         }
         self.sketch.purpose = Some(what);
         let offered = self.offer(what);
@@ -705,6 +711,8 @@ impl Hani {
     /// What the layer draws now, or nothing.
     pub(super) fn sketch_drawing(&self) -> Option<SketchDrawing> {
         let picture = self.sketch.sketcher.picture()?;
+        // Owed again only by a look this drawing leaves unfinished.
+        self.sketch.seen.owe(false);
         let line = picture.sketch.line();
         let closed = picture.sketch.closed;
         // Part keeps both sides, and the revolve makes a body of the line,
@@ -713,11 +721,7 @@ impl Hani {
         let region = match self.sketch.purpose {
             // Nor for a brush's stroke, which lays the brush along the line.
             Some(CutDrag::Line | CutDrag::Revolve | CutDrag::Stroke) => Vec::new(),
-            purpose => self.sketch_region(
-                &line,
-                closed,
-                self.sketch_flip(purpose.unwrap_or(CutDrag::Carve)),
-            ),
+            purpose => self.sketch_region(&line, closed, purpose.unwrap_or(CutDrag::Carve)),
         };
         let twins = self.sketch_twins(&line, closed);
         Some(SketchDrawing {
@@ -734,25 +738,24 @@ impl Hani {
         })
     }
 
-    /// What a line takes, as outlines filled by the even-odd rule: a closed
-    /// line its inside, or with `flip` everything round it; an open one its
+    /// What a line for `what` takes, as outlines filled by the even-odd
+    /// rule: a closed line each surface point seen that its cut takes
+    /// ([`Hani::closed_shading`]), and nothing while the view moves, for
+    /// what was seen is then of another view; an open one its
     /// [`Hani::open_region`], the very region the cut takes.
-    fn sketch_region(&self, line: &[Vec2], closed: bool, flip: bool) -> Vec<Vec<Vec2>> {
+    fn sketch_region(&self, line: &[Vec2], closed: bool, what: CutDrag) -> Vec<Vec<Vec2>> {
         if line.len() < 2 {
             return Vec::new();
         }
-        let size = self.viewport_size;
-        if closed && flip {
-            let far = size.length() * SHADE_REACH;
-            let around = vec![
-                Vec2::new(-far, -far),
-                Vec2::new(size.x + far, -far),
-                Vec2::new(size.x + far, size.y + far),
-                Vec2::new(-far, size.y + far),
-            ];
-            vec![around, line.to_vec()]
-        } else if closed {
-            vec![line.to_vec()]
+        let flip = self.sketch_flip(what);
+        if closed {
+            if self.view_moving() {
+                return Vec::new();
+            }
+            // The carving cut leaves what the mask protects; with Ctrl held
+            // it selects the mask, which shades what it will mask.
+            let mask_spares = what == CutDrag::Carve && !self.control;
+            self.closed_shading(line, flip, self.sketch_through(what), mask_spares)
         } else {
             self.open_region(line, flip).into_iter().collect()
         }

@@ -341,6 +341,13 @@ impl Config {
         if binding.invert { -raw } else { raw }
     }
 
+    /// Whether `motion` moves the camera: some action's axis past the
+    /// deadzone. A puck let go is still live until it goes stale, and
+    /// moves nothing from the reading it sends when it comes to rest.
+    pub fn moves(&self, motion: &Motion) -> bool {
+        Action::ALL.iter().any(|action| self.value(*action, motion) != 0.0)
+    }
+
     /// Drive the camera from one sample of the puck. Returns whether anything
     /// actually moved, so the caller can skip republishing an unchanged camera.
     ///

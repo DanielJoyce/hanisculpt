@@ -195,9 +195,7 @@ impl Hani {
 
     /// The world space ray through a point in widget pixels.
     pub(super) fn ray_through(&self, pixel: Vec2) -> (Vec3, Vec3) {
-        let aspect = self.viewport_size.x / self.viewport_size.y.max(1.0);
-        let ndc = OrbitCamera::ndc_from_pixels(pixel, self.viewport_size);
-        self.camera.ray(ndc, aspect)
+        self.camera.ray_through_pixel(pixel, self.viewport_size)
     }
 
     /// Where the cursor meets the ACTIVE body's surface, if it does.
@@ -222,8 +220,7 @@ impl Hani {
         size: Vec2,
         pixel: Vec2,
     ) -> Option<Vec3> {
-        let aspect = size.x / size.y.max(1.0);
-        let (origin, ray) = camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), aspect);
+        let (origin, ray) = camera.ray_through_pixel(pixel, size);
         let timed = self.phases.enter(phases::Phase::Pick);
         let hit = self
             .doc

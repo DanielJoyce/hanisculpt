@@ -54,6 +54,9 @@ mod ring_cut;
 mod sketching;
 // The sketch's twin through a mirror. See `app/sketch_twin.rs`.
 mod sketch_twin;
+// What a closed sketch shades: what its cut takes (issue 399). See
+// `app/sketch_shade.rs`.
+mod sketch_shade;
 // The mask's shapes (issue 388). See `app/sketch_mask.rs`.
 mod sketch_mask;
 // A brush's stroke laid along a sketch (issue 390). See
@@ -2132,6 +2135,9 @@ impl Hani {
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
         app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
+        // And what the view shows under a closed sketch is looked at a
+        // frame's worth to a frame, for the same reason: `app/sketch_shade.rs`.
+        app.sketch.look_budget = Some(rows::A_FRAMES_WORTH);
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
@@ -4327,6 +4333,10 @@ mod sketch_cut_tests;
 mod scratch_tests;
 #[cfg(test)]
 mod sketch_mask_tests;
+// What a closed sketch shades is what its cut takes (issue 399). See
+// `app/sketch_shade_tests.rs`.
+#[cfg(test)]
+mod sketch_shade_tests;
 // A brush's stroke laid along a sketch (issue 390). See
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]

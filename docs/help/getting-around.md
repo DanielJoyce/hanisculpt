@@ -244,7 +244,8 @@ Rest the pointer on a button to see what it does.
   circles, all the way through, or as deep as the model it circles with
   **Through** turned off. **Flip** masks the other side, and
   **Edit** keeps the line up until **Apply**. The edge is softened over
-  two voxels.
+  two voxels. The shading shows what will be masked, as it does for the
+  cut.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Smooth button do the same. A line
@@ -368,6 +369,14 @@ Rest the pointer on a button to see what it does.
     as deep as the model it circles and no deeper, so a wall behind a
     lump is left alone; if there is not room behind to stop short of the
     wall, it goes all the way through and the status line says so.
+    While you draw, the shading is on what will go: the surface you can
+    see that the cut will take, with Flip and Through as they are. In a
+    perspective view that is not quite the shape you drew, since the
+    cut goes straight along the view and not out from your eye. The far
+    side, what is hidden behind the model, and what the mask protects
+    are not shaded. While you turn, pan or zoom the view the shape is
+    drawn without its shading, which comes back a moment after the view
+    rests.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.

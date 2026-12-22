@@ -293,6 +293,34 @@ proptest! {
         }
     }
 
+    /// [`Sweep::takes`] is the value above nothing, swept and from the eye,
+    /// either side, capped or not: the one rule of what goes, asked without
+    /// the distance.
+    #[test]
+    fn what_a_sweep_takes_is_where_its_value_is_above_nothing(
+        projection in projections(),
+        outline in outlines(1.0),
+        angles in angles(),
+        origin in (-5.0f32..5.0, -5.0f32..5.0, -5.0f32..5.0),
+        side in sides(),
+        cap in prop::option::of(-10.0f32..30.0),
+        at in points(20.0, 48),
+    ) {
+        let scale = scale_of(projection);
+        let outline: Vec<Vec2> = outline.into_iter().map(|point| point * scale).collect();
+        let origin = Vec3::new(origin.0, origin.1, origin.2);
+        let sweep = Sweep::new(&outline, turned(angles, origin), projection, side, cap);
+        prop_assume!(sweep.is_some());
+        let sweep = sweep.unwrap();
+        for at in at {
+            let at = origin + at;
+            let value = sweep.value(at);
+            if value != 0.0 {
+                prop_assert_eq!(sweep.takes(at), value > 0.0, "at {}: the value is {}", at, value);
+            }
+        }
+    }
+
     /// The brick fill is [`Sweep::value_within`], to the bit, at every voxel:
     /// the segments it keeps per brick and per block, the even-odd split by
     /// sorted heights and the saturated blocks change no voxel.

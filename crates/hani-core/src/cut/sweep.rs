@@ -377,6 +377,22 @@ impl Sweep {
         self.combine(nearest.min(reach), inside, p.z)
     }
 
+    /// Whether the sweep takes the material at `at`: [`Sweep::value`] above
+    /// nothing, asked without the distance to the outline, which sizes the
+    /// value and does not sign it. Half the work of the value, for a layer
+    /// that asks it of every point it shades (issue 399). Off the outline it
+    /// is the value's sign exactly; on it the value is nothing and this may
+    /// say either.
+    pub fn takes(&self, at: Vec3) -> bool {
+        let p = self.frame.local(at);
+        // Past the outline's extent the even-odd count is nought, and the
+        // count is the cost.
+        let inside = self
+            .picture(p)
+            .is_some_and(|q| q.abs().max_element() <= self.extent && contains(&self.outline, q));
+        self.combine(1.0, inside, p.z) > 0.0
+    }
+
     /// Where the even-odd test is made for a point at `p` in the frame:
     /// `None` behind the eye, which is outside.
     #[inline]
