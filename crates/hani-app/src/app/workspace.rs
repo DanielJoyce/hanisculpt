@@ -201,10 +201,20 @@ pub(super) fn dock_to_its_head() -> iced::Task<Message> {
 impl Hani {
     /// Open a workspace, keeping what the one being left had.
     pub(super) fn enter_workspace(&mut self, to: Workspace) -> iced::Task<Message> {
-        let from = self.desk.now;
-        if to == from {
+        if to == self.desk.now {
             return iced::Task::none();
         }
+        // One change of tool, from the one in hand in the workspace left to
+        // the one in hand in the workspace entered, whatever is taken up
+        // and put down between: each tool's own radius, falloff and
+        // strength are put away and brought out once, and none is first
+        // taken up on the way (issue 585). See `app/tool_own.rs`.
+        self.retool(|app| app.workspace_entered(to))
+    }
+
+    /// [`Self::enter_workspace`], within one change of tool.
+    fn workspace_entered(&mut self, to: Workspace) -> iced::Task<Message> {
+        let from = self.desk.now;
         // A stroke is not carried from one workspace's brush to another's,
         // nor a line of the cut half drawn. See `app/brush_in_hand.rs`.
         self.end_an_open_stroke();
