@@ -20,5 +20,5 @@ What holds for every file of the application. The interface, the settings and th
 - **The browser is the same code.** The gate runs clippy for `wasm32-unknown-unknown`. What differs sits behind a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. In the browser every directory of `paths.rs` is `None`, so nothing is kept but saved sculpts (`docs/WEB.md`).
 - **One SHA-256,** `sha256.rs` (`Hash`, `Hashing`, `of_file`), the same in both builds: the updater's payload check and the library's names both use it (issue 467). A new need for a digest uses it too.
 - **One writer replaces a file:** `files::Replacement`, fronts `replace`, `write_replacing`. Links followed, not by the updater or the crash net; mode kept; read-only refused; old parts swept (issue 477).
-- **Tests drive it by its messages and pointer events** through `app/test_support.rs` (`app`, `with_ball`, `update`, `press`, `release`, `same_field`, `scratch`). Use them, not a private copy (issue 464).
+- **Tests drive it by its messages and pointer events** through `app/test_support.rs` (`app`, `with_ball`, `update`, `press`, `release`, `same_field`, `Scratch`). Use them, not a private copy (issue 464).
 - **Then look at it on a screen** (`docs/DRIVING-THE-APP.md`): handle picking and widget picking need a compositor, and no test sees them.

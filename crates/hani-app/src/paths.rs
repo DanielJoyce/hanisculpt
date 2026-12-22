@@ -254,19 +254,34 @@ pub fn marked(text: &str) -> (&str, &str) {
     text.strip_prefix(MARK).map_or(("", text), |rest| text.split_at(text.len() - rest.len()))
 }
 
-/// The folder a test binary keeps its files in, in the temporary directory,
-/// named for the process.
+/// The folder a test binary keeps its files in, in the temporary directory:
+/// a [`hani_core::testing::Scratch`] of the process's own, made new and
+/// empty the first time it is asked for, so that nothing an earlier run left
+/// is handed to this one.
 ///
-/// Emptied the first time it is asked for, because a process id comes round
-/// again, and a folder an earlier run left under the same one would hand
-/// this run its autosave and its settings.
+/// A static is never dropped, so the folder is removed as the process
+/// exits, by `atexit`, after the last test (issue 528). On Windows it is
+/// left.
 #[cfg(test)]
 pub(crate) fn test_root() -> &'static std::path::Path {
-    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static ROOT: std::sync::OnceLock<hani_core::testing::Scratch> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("hani-test-places-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        root
+        #[cfg(unix)]
+        {
+            unsafe extern "C" {
+                fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
+            }
+            extern "C" fn remove_the_root() {
+                if let Some(root) = ROOT.get() {
+                    root.remove();
+                }
+            }
+            // SAFETY: `atexit` takes a function of no arguments and no
+            // result, which `remove_the_root` is; it is called once, at
+            // exit, on the thread that exits.
+            unsafe { atexit(remove_the_root) };
+        }
+        hani_core::testing::Scratch::new("test-places")
     })
 }
 

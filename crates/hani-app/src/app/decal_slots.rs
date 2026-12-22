@@ -446,6 +446,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hani_core::testing::Scratch;
 
     /// A slot file reads back as it was written, and a line that is not one
     /// is passed over.
@@ -465,28 +466,18 @@ mod tests {
         assert_eq!(again.paints, held.paints);
     }
 
-    /// A directory of the build's own for a test's files, emptied.
-    fn scratch(name: &str) -> PathBuf {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/test-files")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("a directory for the test");
-        directory
-    }
-
     /// A picture taken in, its slots given other paints, comes back from its
     /// directory as it was left; put back in its own colours, its slot file
     /// goes; and a directory with no slot files, as one from before slots,
     /// is every picture in its own colours.
     #[test]
     fn the_slots_of_a_picture_taken_in_survive_their_file() {
-        let directory = scratch("decal-slots");
+        let directory = Scratch::new("decal-slots");
         let image = image::RgbaImage::from_fn(16, 16, |x, _| {
             image::Rgba(if x < 8 { [200, 30, 35, 255] } else { [245, 245, 240, 255] })
         });
         image.save(directory.join("Banner.png")).expect("the picture written");
-        let loaded = super::super::decal::load_all(directory.clone());
+        let loaded = super::super::decal::load_all(directory.to_path_buf());
         assert_eq!(loaded.len(), 1);
         let mut held = loaded[0].clone();
         assert_eq!(held.paints.len(), 2, "two flat colours are two slots");
@@ -494,7 +485,7 @@ mod tests {
 
         held.paints[0] = SlotPaint { colour: [212, 175, 55], metal: Metal::Flakes };
         keep_in(&held, &[], Some(&directory), None).expect("kept");
-        let again = super::super::decal::load_all(directory.clone());
+        let again = super::super::decal::load_all(directory.to_path_buf());
         assert_eq!(again[0].paints, held.paints, "the slots did not come back as left");
 
         held.paints = own_paints(held.slots.as_deref());
@@ -503,15 +494,14 @@ mod tests {
             !own_file(&directory, "Banner").exists(),
             "a picture in its own colours kept a file"
         );
-        assert!(super::super::decal::load_all(directory.clone())[0].as_filed());
-        let _ = std::fs::remove_dir_all(&directory);
+        assert!(super::super::decal::load_all(directory.to_path_buf())[0].as_filed());
     }
 
     /// The slots of a picture that comes with the application go through
     /// the settings file and come back, each picture's its own.
     #[test]
     fn the_slots_of_a_built_in_picture_survive_their_file() {
-        let directory = scratch("decal-slots-built-in");
+        let directory = Scratch::new("decal-slots-built-in");
         let file = directory.join(BUILT_IN_FILE);
         let built_ins: Vec<Held> = BuiltInPicture::ALL
             .into_iter()
@@ -536,7 +526,6 @@ mod tests {
                 Held::new(each.name.clone(), each.picture.clone(), each.kept.clone(), lines);
             assert_eq!(again.paints, wanted.paints, "{}", each.name);
         }
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// Slots that cannot be written, a picture's own or the built-in ones',
@@ -544,7 +533,7 @@ mod tests {
     /// (issue 477).
     #[test]
     fn slots_that_cannot_be_written_leave_the_kept_file_whole() {
-        let directory = scratch("decal-slots-fail");
+        let directory = Scratch::new("decal-slots-fail");
         let picture = Arc::new(Picture::from_fn(8, 8, |u, _| {
             if u < 0.5 { [200, 30, 35, 255] } else { [245, 245, 240, 255] }
         }));
@@ -580,7 +569,6 @@ mod tests {
         assert_eq!([std::fs::read(&own_path).unwrap(), std::fs::read(&file).unwrap()], kept);
         drop(blocked);
         assert_eq!(crate::files::parts_in(&directory), Vec::<String>::new());
-        let _ = std::fs::remove_dir_all(&directory);
     }
 }
 

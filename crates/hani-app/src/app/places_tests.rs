@@ -19,9 +19,10 @@ const CRASH: &str = "message:\n  a canary, not a crash\n";
 /// Not a `.hani`, so an application that looks at it sets it aside.
 const UNREADABLE: &[u8] = b"a canary, not an autosave";
 /// The one file the planted recent list names: absolute, as the list
-/// keeps only absolute paths, on whatever platform runs the tests.
+/// keeps only absolute paths, on whatever platform runs the tests, and
+/// never made.
 fn recent_canary() -> PathBuf {
-    std::env::temp_dir().join("a-canary-sculpt.hani")
+    crate::paths::test_root().join("a-canary-sculpt.hani")
 }
 
 /// Put a crash report, an unreadable autosave and a recent list where
@@ -111,8 +112,7 @@ fn a_test_build_leaves_the_users_files_alone() {
     // platform is asked, and the variables are what a test can move.
     let environments: &[bool] = if cfg!(target_os = "linux") { &[true, false] } else { &[true] };
     for &with_xdg in environments {
-        let root = scratch(&format!("places-user-{with_xdg}"));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = Scratch::new(&format!("places-user-{with_xdg}"));
         let home = root.join("home");
         let xdg = |kind: &str| root.join("xdg").join(kind);
         let (config, data, state) = if with_xdg {
@@ -126,7 +126,7 @@ fn a_test_build_leaves_the_users_files_alone() {
         let before = users_files(bases);
         assert_eq!(before.len(), 3, "the canaries were not all planted");
         // The child's temporary directory, and so its own test folder and
-        // the sculpt it saves there, inside `root`, which is removed below.
+        // the sculpt it saves there, inside `root`, which goes with it.
         let tmp = root.join("tmp");
         std::fs::create_dir_all(&tmp).unwrap();
 
@@ -163,7 +163,6 @@ fn a_test_build_leaves_the_users_files_alone() {
             "a test build took, moved, rewrote or added these in the user's folders \
              (XDG set: {with_xdg}): {changed:#?}"
         );
-        std::fs::remove_dir_all(&root).ok();
     }
 }
 

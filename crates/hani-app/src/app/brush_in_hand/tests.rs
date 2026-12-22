@@ -13,6 +13,7 @@
 
 use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::Actions;
+use hani_core::testing::Scratch;
 use hani_core::{BrushKind, FalloffCurve};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
@@ -589,9 +590,7 @@ fn a_kept_brush_saved_over_while_away() {
 /// brush, but for its size, which is held to what the document allows.
 #[test]
 fn a_new_sculpt_or_a_file_opened_while_away() {
-    let directory =
-        std::env::temp_dir().join(format!("hani-brush-comes-back-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = Scratch::new("brush-comes-back");
     let path = directory.join("saved.hani");
     let mut app = app();
     app.save_project(&path);
@@ -606,7 +605,6 @@ fn a_new_sculpt_or_a_file_opened_while_away() {
     assert!(app.status.starts_with("opened"), "{}", app.status);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), left, "a file opened");
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// Sculpt's brush is back in hand before the rail takes Brush up over it.
@@ -667,9 +665,7 @@ fn the_model_resized_while_away_resizes_the_brush_kept() {
 /// large: the brush comes back held to what that lattice allows.
 #[test]
 fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
-    let directory =
-        std::env::temp_dir().join(format!("hani-brush-kept-fine-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = Scratch::new("brush-kept-fine");
     let path = directory.join("fine.hani");
     let mut fine = app();
     fine.doc.rescale(0.125);
@@ -686,7 +682,6 @@ fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
     assert_eq!(app.max_radius(), most);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(app.brush.radius, most);
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A mesh taken in sets the brush in hand to a twentieth of it, and the

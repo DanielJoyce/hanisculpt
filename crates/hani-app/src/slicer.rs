@@ -744,6 +744,7 @@ pub(crate) fn open(slicer: &Path, model: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hani_core::testing::Scratch;
 
     fn no_env(_: &str) -> Option<PathBuf> {
         None
@@ -850,7 +851,7 @@ mod tests {
     /// the state opening one of our own exports leaves OrcaSlicer in.
     #[test]
     fn a_preset_inherits_its_plate_from_its_parent() {
-        let root = std::env::temp_dir().join(format!("hani-orca-{}", std::process::id()));
+        let root = Scratch::new("orca");
         let system = root.join("system/Snapmaker/machine");
         let user = root.join("user/default/machine");
         std::fs::create_dir_all(&system).expect("a temp tree");
@@ -877,8 +878,6 @@ mod tests {
 
         // A preset that is not there at all is no plate, not a panic.
         assert_eq!(printable_area(&presets, "(sculpt.3mf)"), None);
-
-        std::fs::remove_dir_all(&root).ok();
     }
 
     /// The keys that must never leave this machine.
@@ -920,7 +919,7 @@ mod tests {
 
     #[test]
     fn a_flattened_preset_carries_the_configuration_and_not_the_credentials() {
-        let root = std::env::temp_dir().join(format!("hani-orca-flat-{}", std::process::id()));
+        let root = Scratch::new("orca-flat");
         let system = root.join("system/Snapmaker/machine");
         let user = root.join("user/default/machine");
         std::fs::create_dir_all(&system).expect("a temp tree");
@@ -955,8 +954,6 @@ mod tests {
         for leaked in ["SUPERSECRET", "ALSOSECRET", "192.0.2.46"] {
             assert!(!rendered.contains(leaked), "{leaked} reached an exportable config");
         }
-
-        std::fs::remove_dir_all(&root).ok();
     }
 
     /// The sculpt's own palette beats the filament preset's colours.
@@ -1067,7 +1064,7 @@ mod tests {
     /// A fork nobody here has heard of, in a root nobody here probes.
     #[test]
     fn a_directory_is_a_preset_directory_because_of_its_shape() {
-        let root = std::env::temp_dir().join(format!("hani-shape-{}", std::process::id()));
+        let root = Scratch::new("shape");
         let fork = root.join("SnapmakerOrca");
         std::fs::create_dir_all(fork.join("system")).unwrap();
         std::fs::create_dir_all(fork.join("user")).unwrap();
@@ -1075,14 +1072,12 @@ mod tests {
         std::fs::write(fork.join("SnapmakerOrca.conf"), "{}").unwrap();
         assert!(is_preset_dir(&fork), "a fork was not recognised");
         assert_eq!(conf_path(&fork), Some(fork.join("SnapmakerOrca.conf")));
-        assert_eq!(discover(std::slice::from_ref(&root)), vec![fork.clone()]);
+        assert_eq!(discover(&[root.to_path_buf()]), vec![fork.clone()]);
 
         // A directory that merely sits alongside is not one.
         let cache = root.join("SomethingElse");
         std::fs::create_dir_all(cache.join("system")).unwrap();
         assert!(!is_preset_dir(&cache));
-
-        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

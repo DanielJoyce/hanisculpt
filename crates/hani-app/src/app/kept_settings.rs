@@ -367,7 +367,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::{app, update};
+    use crate::app::test_support::{Scratch, app, update};
     use crate::palette::Palette;
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
@@ -660,19 +660,18 @@ mod tests {
     #[test]
     fn the_printer_and_slicer_fields_write_what_is_read() {
         let body = printer_file(" printer.local ", "7125").expect("a host and a port");
-        let path = std::env::temp_dir().join(format!("hani-kept-printer-{}", std::process::id()));
+        let folder = Scratch::new("kept-printer");
+        let path = folder.join("printer.conf");
         std::fs::write(&path, &body).unwrap();
         let read = crate::printer::configured(Some(&path)).expect("read back");
         assert_eq!((read.host.as_str(), read.port), ("printer.local", 7125));
-        std::fs::remove_file(&path).ok();
         assert!(printer_file("not a host!", "7125").is_err());
         assert!(printer_file("printer.local", "port").is_err());
         assert_eq!(printer_file("", "7125").unwrap(), "port = 7125\n");
 
         assert!(slicer_file("relative/path").is_err());
         assert_eq!(slicer_file("").unwrap(), "");
-        let absolute = std::env::temp_dir();
-        let body = slicer_file(absolute.to_str().unwrap()).unwrap();
+        let body = slicer_file(folder.to_str().unwrap()).unwrap();
         assert!(body.starts_with("datadir = "));
     }
 
@@ -720,14 +719,12 @@ mod tests {
     #[test]
     fn the_recent_files_can_be_cleared() {
         let mut app = app();
-        let scratch = std::env::temp_dir().join(format!("hani-kept-recent-{}", std::process::id()));
-        std::fs::create_dir_all(&scratch).unwrap();
+        let scratch = Scratch::new("kept-recent");
         app.recent = crate::recent::Recent::load_from(Some(scratch.join("recent")));
         app.recent.record(&scratch.join("one.hani"));
         assert!(!app.recent.is_empty());
         update(&mut app, Message::RecentCleared);
         assert!(app.recent.is_empty());
-        std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// A skipped build is offered again from Preferences, and its row is

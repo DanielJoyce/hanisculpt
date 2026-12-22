@@ -173,7 +173,9 @@ Rest the pointer on a button to see what it does.
   Paint. A tool you have not used yet starts at the size and falloff in
   hand when you first pick it. The mask's falloff is its own, and choosing
   one with the mask in hand leaves the brush's Round alone. A brush of the palette sets the size and falloff of the
-  tool it becomes, and no other's. None of these are kept when the
+  tool it becomes, and no other's. Amounts in EFFECT that make the brush
+  another family's (Clay's turned to Draw's) bring out that family's
+  size, falloff and strength, and change no tool's. None of these are kept when the
   application closes.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's

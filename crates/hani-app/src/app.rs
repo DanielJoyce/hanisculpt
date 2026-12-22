@@ -4319,6 +4319,8 @@ mod offered_net_tests;
 mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
+mod scratch_tests;
+#[cfg(test)]
 mod sketch_mask_tests;
 // What a closed sketch shades is what its cut takes (issue 399). See
 // `app/sketch_shade_tests.rs`.

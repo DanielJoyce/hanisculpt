@@ -1231,18 +1231,7 @@ pub(crate) mod tests {
     /// iced::widget::button as b`, then `b(..)`), or a macro that makes a
     /// button.
     pub(crate) fn application_code() -> Vec<(std::path::PathBuf, String)> {
-        fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).expect("the source directory reads") {
-                let path = entry.expect("an entry reads").path();
-                if path.is_dir() {
-                    rust_files(&path, found);
-                } else if path.extension().is_some_and(|ext| ext == "rs") {
-                    found.push(path);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let files = rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
         let read = |path: &std::path::PathBuf| {
             without_comments(
                 &std::fs::read_to_string(path).expect("a source file reads").replace("\r\n", "\n"),
@@ -1314,9 +1303,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// Every `.rs` file under `dir`, at any depth, but in a build folder
+    /// (`target`). The one walker of the source scans: `application_code`
+    /// here, and the scan of the temporary directory (`app/scratch_tests.rs`).
+    pub(crate) fn rust_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("the source directory reads") {
+                let path = entry.expect("an entry reads").path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "target") {
+                        walk(&path, found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(dir, &mut found);
+        found
+    }
+
     /// `source` without its comments, line and block, the block ones nested as
     /// Rust's are; strings and characters are copied through whole.
-    fn without_comments(source: &str) -> String {
+    pub(crate) fn without_comments(source: &str) -> String {
         let bytes = source.as_bytes();
         let mut out = String::with_capacity(source.len());
         let mut at = 0;

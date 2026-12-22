@@ -23,7 +23,7 @@ use iced::Point;
 use super::super::adding::Insert;
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
-    app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
+    Scratch, app, app_of_its_own, app_over, drag_holding, key_down, update,
 };
 use super::super::tool_own::Owner;
 use super::super::{Hani, Tool};
@@ -1529,15 +1529,6 @@ fn small_window() -> Hani {
     app
 }
 
-/// A folder that is taken away when this goes, if the test fails too.
-struct Taken(std::path::PathBuf);
-
-impl Drop for Taken {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
-
 /// Where a parameter is kept, found by keeping it: set off its default, the
 /// brush kept as a preset and the sculpt saved; then a new window over the
 /// same folders, where it must not be back until the preset is taken up,
@@ -1600,7 +1591,7 @@ fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
 /// leaves nothing in the temporary folder.
 #[test]
 fn where_each_parameter_is_kept() {
-    let folder = Taken(scratch("what-a-tool-keeps"));
+    let folder = Scratch::new("what-a-tool-keeps");
     let probes = probes();
     let draw = said_kept(&set_up(Row::Draw).takes());
     for (name, _) in &draw {
@@ -1613,7 +1604,7 @@ fn where_each_parameter_is_kept() {
             .find(|(name, _)| *name == probe.name)
             .map(|(_, kept)| kept)
             .unwrap_or_else(|| panic!("the description has no {}", probe.name));
-        let found = kept_by_trial(probe, &folder.0);
+        let found = kept_by_trial(probe, &folder);
         if found != said {
             wrong.push(format!(
                 "{} in {:?} is said to be kept {said:?}, and is kept {found:?}",

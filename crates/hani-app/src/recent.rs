@@ -182,8 +182,7 @@ mod tests {
 
     #[test]
     fn a_round_trip_through_a_real_file_survives() {
-        let directory = std::env::temp_dir().join(format!("hani-recent-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("recent");
         let file = directory.join("recent");
 
         let mut written = Recent::load_from(Some(file.clone()));
@@ -205,8 +204,6 @@ mod tests {
             Recent::load_from(Some(file)).paths(),
             [absolute("one.hani"), absolute("two.hani")]
         );
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A list that cannot be written leaves the one kept whole, and nothing

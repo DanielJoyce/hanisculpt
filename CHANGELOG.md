@@ -33,6 +33,14 @@ the edge of the model, on a part that stands in front of another, and
 with Through off, shading lay on surface that stayed. Nothing is shaded
 where the loop circles empty space, nor on the far side of the model.
 
+### Fixed: a drybrush's tint was shown with the mask in hand
+
+In Paint, with a Drybrush or a Sponge touch chosen, the surface under the
+ring was tinted with what a dab would leave even while the mask or
+Measure was in hand, where a press lays no paint, and in Transform and
+Print after the paint brush's button was pressed there. The tint is now
+shown only where a press would paint.
+
 ### Added: a cable laid along a drawn line, shown before it is added
 
 With *Cable* or *Hung cable* in hand, the Stroke strip in Sculpt now
@@ -65,7 +73,11 @@ cable now keep their own size and falloff, as they kept their own
 strength: setting Draw large no longer makes Smooth large, and a falloff
 chosen with the mask in hand no longer takes the brush's Round shape
 away. A tool not yet used this run starts at the size and falloff in hand
-when it is first picked. Shift smooths at the size of the tool in hand
+when it is first picked, from whatever workspace: the paint brush first
+taken up in Sculpt starts at Sculpt's, not Paint's. A brush given another
+family's actions (the Clay brush with Draw's, say) takes that family's
+size, falloff and strength, and leaves every tool's as they were left.
+Shift smooths at the size of the tool in hand
 (the Smooth brush's own where that tool has none, as a Fill or a single
 stamp has not) with the Smooth brush's own falloff and strength, in
 Paint too; with the
