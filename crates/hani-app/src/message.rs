@@ -804,6 +804,16 @@ pub enum RingMessage {
     Flat,
 }
 
+/// The memory ceiling's number, in Preferences. See `app/ceiling.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CeilingMessage {
+    /// The ceiling, in gibibytes, as the number is dragged or typed: set,
+    /// asked at once, and owed a write.
+    Set(f32),
+    /// The number let go, or entered: the setting written.
+    Kept,
+}
+
 /// The worker threads, in Preferences. See `app/cores.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoresMessage {
@@ -2103,6 +2113,8 @@ pub enum Message {
     Rack(RackMessage),
     Designer(DesignerMessage),
     Cores(CoresMessage),
+    /// The memory ceiling, in Preferences. See `app/ceiling.rs`.
+    Ceiling(CeilingMessage),
     Ring(RingMessage),
     /// The sketch. See `app/sketching.rs`.
     Sketch(SketchMessage),

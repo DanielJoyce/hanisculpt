@@ -642,7 +642,7 @@ impl Hani {
         };
         let source = proposal.body;
         let name = self.doc.node(source).map(|node| node.name.clone()).unwrap_or_default();
-        if let Some(why) = self.doc.split_guard(source) {
+        if let Some(why) = self.doc.split_guard(source, self.ceiling) {
             self.status = format!("could not split {name}: {why}");
             return;
         }

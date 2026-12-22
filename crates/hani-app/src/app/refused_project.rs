@@ -32,16 +32,17 @@ pub(crate) fn words(error: &ProjectError) -> String {
             format!("{bricks} bricks is past this build's limit of {limit}")
         }
         ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit } => format!(
-            "its bodies and masks come to about {}, and a file holds at most {:.0}",
+            "its bodies and masks come to about {}, past the {:.0} memory ceiling{}",
             Gigabytes::rounded_up(*bytes as f64),
-            Gigabytes(*limit as f64)
+            Gigabytes(*limit as f64),
+            what_to_do(None)
         ),
         ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
-            "with its {} it comes to about {}, and a file holds at most {:.0}{}",
+            "with its {} it comes to about {}, past the {:.0} memory ceiling{}",
             section_words(*section),
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
-            what_to_do(*section)
+            what_to_do(Some(*section))
         ),
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
@@ -103,13 +104,20 @@ fn section_words(section: Section) -> &'static str {
     }
 }
 
-/// What a person can do about a section that takes a document past the
-/// memory ceiling, after the sizes: only paint is charged to it, and a paint
-/// layer is what can be taken away or merged into another.
-fn what_to_do(section: Section) -> &'static str {
-    match section {
-        Section::Paint | Section::Layers => "; remove or merge paint layers",
-        Section::References | Section::Combine | Section::Symmetry => "",
+/// What a person can do about a document past the memory ceiling, after
+/// the sizes, by what took it past (`None` for its bodies): a paint layer
+/// can be taken away or merged into another, and the ceiling can be raised
+/// in Preferences, which lets the same file through at once (issue 557).
+/// In a browser the ceiling cannot be set (`in_browser.rs`).
+fn what_to_do(section: Option<Section>) -> &'static str {
+    let layers = matches!(section, Some(Section::Paint | Section::Layers));
+    match (layers, super::in_browser::BROWSER) {
+        (true, false) => {
+            "; remove or merge paint layers, or raise the memory ceiling in Preferences"
+        }
+        (false, false) => "; raise the memory ceiling in Preferences",
+        (true, true) => "; remove or merge paint layers",
+        (false, true) => "",
     }
 }
 
@@ -149,7 +157,7 @@ mod tests {
         assert!(said.ends_with("a file holds at most 8"), "{said}");
         for at in [Charged::Bodies, Charged::Section(Section::Layers)] {
             let said = words(&ProjectError::TooMuchData { at, bytes: 9 << 30, limit: 6 << 30 });
-            assert!(said.contains("a file holds at most 6 GB"), "{said}");
+            assert!(said.contains("past the 6 GB memory ceiling"), "{said}");
         }
     }
 
@@ -169,8 +177,8 @@ mod tests {
             assert_eq!(
                 said,
                 format!(
-                    "with its {named} it comes to about 10.5 GB, and a file holds at most 6 GB; \
-                     remove or merge paint layers"
+                    "with its {named} it comes to about 10.5 GB, past the 6 GB memory ceiling; \
+                     remove or merge paint layers, or raise the memory ceiling in Preferences"
                 )
             );
         }
@@ -181,7 +189,8 @@ mod tests {
         });
         assert_eq!(
             said,
-            "its bodies and masks come to about 10.5 GB, and a file holds at most 6 GB"
+            "its bodies and masks come to about 10.5 GB, past the 6 GB memory ceiling; raise \
+             the memory ceiling in Preferences"
         );
     }
 
@@ -201,13 +210,13 @@ mod tests {
         };
         assert_eq!(
             said(six + 1),
-            "with its paint layers it comes to about 6.1 GB, and a file holds at most 6 GB; \
-             remove or merge paint layers"
+            "with its paint layers it comes to about 6.1 GB, past the 6 GB memory ceiling; \
+             remove or merge paint layers, or raise the memory ceiling in Preferences"
         );
         assert_eq!(
             said(six + (1 << 29)),
-            "with its paint layers it comes to about 6.5 GB, and a file holds at most 6 GB; \
-             remove or merge paint layers"
+            "with its paint layers it comes to about 6.5 GB, past the 6 GB memory ceiling; \
+             remove or merge paint layers, or raise the memory ceiling in Preferences"
         );
     }
 }

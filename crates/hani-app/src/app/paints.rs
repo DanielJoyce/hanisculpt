@@ -433,6 +433,9 @@ impl Hani {
             crease_gain: super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
             limit: FILL_LIMIT,
             into_the_line: hani_core::paint::fill::INTO_THE_LINE,
+            // Asked for each pour, so a drag of the fill is held to what the
+            // pours before it laid. See `app/ceiling.rs`.
+            room: self.room(),
         }
     }
 
@@ -454,6 +457,9 @@ impl Hani {
                 self.status = format!("filled {} voxels", filled.voxels);
             }
             Ended::RanOut => {}
+            Ended::PastTheCeiling(past) => {
+                self.status = super::ceiling::past_words("the fill", past);
+            }
         }
     }
 

@@ -10,6 +10,7 @@
 //! opacity, or its name typed, is one entry however many messages it is,
 //! by [`hani_core::History::revision`].
 
+use hani_core::paint::growth::PaintChange;
 use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
@@ -97,6 +98,15 @@ impl Hani {
         let len = metas.len();
         let meta_of = |index: usize| metas.get(index).cloned();
         let was = self.layer_in_hand();
+        // What the change would add to the document, asked before it is
+        // made (issue 557, `app/ceiling.rs`). A layer settled or put
+        // together by a blend can compose more than it did; a merge, a
+        // delete and a flatten bring the charge down or keep it.
+        if let Some((what, change)) = layer_growth(&message, meta_of)
+            && self.no_room_to_paint(what, &change)
+        {
+            return;
+        }
         let mut gesture = None;
         let status: Option<String> = {
             let volume = self.doc.active_volume_mut();
@@ -360,9 +370,14 @@ impl Hani {
     /// a new layer, the blend's own name if none is given. `metal`, when
     /// given, is asked of the layer as well: a paint of the rack is
     /// metallic, chrome or neither; a touch or a way of painting leaves a
-    /// metal layer be.
-    pub(super) fn suit_the_layer_to_the_brush(&mut self, name: Option<&str>, metal: Option<Metal>) {
-        let Some(blend) = self.blend_in_hand() else { return };
+    /// metal layer be. True where the memory ceiling refused it, as
+    /// [`Hani::suit_the_layer`] says.
+    pub(super) fn suit_the_layer_to_the_brush(
+        &mut self,
+        name: Option<&str>,
+        metal: Option<Metal>,
+    ) -> bool {
+        let Some(blend) = self.blend_in_hand() else { return false };
         // A stroke on a Varnish layer lays its finish and not a colour
         // (`app/coats.rs`): a brush that covers leaves it be while the
         // varnish is in hand, and leaves it for a colour's layer when a
@@ -374,17 +389,18 @@ impl Hani {
             && metal.is_none()
             && self.painting.varnish
         {
-            return;
+            return false;
         }
-        self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal);
+        self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal)
     }
 
     /// The active layer suited to a varnish of the rack: a Varnish layer,
     /// as an empty one becomes and one with paint gets over it, named
     /// plainly "Varnish" since a later varnish taken up lays its own finish
-    /// on it. Nothing when it is a Varnish layer already.
-    pub(super) fn suit_the_layer_for_a_varnish(&mut self) {
-        self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No));
+    /// on it. Nothing when it is a Varnish layer already. True where the
+    /// memory ceiling refused it.
+    pub(super) fn suit_the_layer_for_a_varnish(&mut self) -> bool {
+        self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No))
     }
 
     /// Whether a stroke now lays a varnish's finish and not the colour in
@@ -439,13 +455,17 @@ impl Hani {
     /// has no paint and is not locked, and its blend or metal is not the
     /// paint's; on a layer with paint the paint goes on a new layer over it,
     /// and the one set by hand is left as it was.
-    fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) {
+    ///
+    /// True where the memory ceiling refused it (`app/ceiling.rs`), so that
+    /// what asked for it can put back what it set; the status line has said
+    /// what was refused.
+    fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) -> bool {
         let body = self.doc.active();
         let volume = self.doc.active_volume();
         let layers = volume.layers();
         let meta = layers.metas()[layers.active()].clone();
         if meta.blend == blend && metal.is_none_or(|metal| metal == Metal::of(&meta)) {
-            return;
+            return false;
         }
         let keep_metal = metal.unwrap_or(Metal::of(&meta));
         let metal = metal.unwrap_or(Metal::No);
@@ -457,6 +477,21 @@ impl Hani {
         } else {
             Before::Added(metas, active_id)
         };
+        // See `app/ceiling.rs`.
+        let (change, what) = if empty && !meta.locked {
+            let metal = keep_metal != Metal::No;
+            (
+                PaintChange::Meta(active, LayerMeta { blend, metal, ..meta.clone() }),
+                "the layer's setting",
+            )
+        } else {
+            let metal = metal != Metal::No;
+            let new = LayerMeta { blend, metal, ..LayerMeta::plain(0, name) };
+            (PaintChange::Added { metas: vec![new], laid: Vec::new() }, "a new layer")
+        };
+        if self.no_room_to_paint(what, &change) {
+            return true;
+        }
         let volume = self.doc.active_volume_mut();
         let said = if empty && !meta.locked {
             volume.set_layer_meta(
@@ -481,11 +516,12 @@ impl Hani {
         } else {
             self.status =
                 format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
-            return;
+            return false;
         };
         self.push_layers_entry(body, before, None);
         self.remesh_dirty();
         self.status = said;
+        false
     }
 
     /// Whether the active layer refuses paint, being hidden or locked; and
@@ -746,6 +782,39 @@ impl MetalBoxes {
             metal_live: takes,
             chrome_live: takes && meta.metal,
         }
+    }
+}
+
+/// What a message of the layers would do to the paint's charge, as
+/// [`hani_core::paint::growth::PaintChange`], with the words for its
+/// refusal: a layer added or copied, and a setting that can make the stack
+/// compose more (a blend, metal, shown, opacity). `None` for a message
+/// that cannot add to the document.
+fn layer_growth(
+    message: &LayersMessage,
+    meta_of: impl Fn(usize) -> Option<LayerMeta>,
+) -> Option<(&'static str, PaintChange)> {
+    let setting = |index: usize, change: &dyn Fn(LayerMeta) -> LayerMeta| {
+        meta_of(index).map(|meta| ("the layer's setting", PaintChange::Meta(index, change(meta))))
+    };
+    match *message {
+        LayersMessage::Added => Some((
+            "a new layer",
+            PaintChange::Added { metas: vec![LayerMeta::plain(0, "")], laid: Vec::new() },
+        )),
+        LayersMessage::Duplicated(index) => {
+            Some(("a copy of the layer", PaintChange::Duplicated(index)))
+        }
+        LayersMessage::Shown(index) => {
+            setting(index, &|meta| LayerMeta { visible: !meta.visible, ..meta })
+        }
+        LayersMessage::Blended(index, blend) => setting(index, &|meta| LayerMeta { blend, ..meta }),
+        LayersMessage::Opacity(index, opacity) => {
+            let opacity = opacity.clamp(0.0, 1.0);
+            setting(index, &|meta| LayerMeta { opacity, ..meta })
+        }
+        LayersMessage::Metal(index, on) => setting(index, &|meta| LayerMeta { metal: on, ..meta }),
+        _ => None,
     }
 }
 

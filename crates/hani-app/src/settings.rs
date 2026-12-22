@@ -102,7 +102,8 @@ use std::rc::Rc;
 
 pub use backend::{Backend, File, Found};
 pub use registry::{
-    DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, PERSPECTIVE, Setting, WORKER_THREADS,
+    DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, MEMORY_CEILING, PERSPECTIVE, Setting,
+    WORKER_THREADS,
 };
 #[cfg(test)]
 pub use value::Most;
@@ -195,7 +196,7 @@ impl Settings {
         self.values
             .get(&id(setting))
             .and_then(|text| T::parsed(text))
-            .unwrap_or_else(|| setting.default().clone())
+            .unwrap_or_else(|| setting.default().clone().held(setting.range()))
     }
 
     /// Make `setting` this `value`, held to its range, and owe its file a

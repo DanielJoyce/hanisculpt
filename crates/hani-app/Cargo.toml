@@ -88,6 +88,10 @@ web-time.workspace = true
 # the browser, where iced would answer from a thread of its own, which wasm
 # has not.
 iced = { workspace = true, features = ["sysinfo"] }
+# What the machine has, for the most the memory ceiling can be set to
+# (`app/ceiling.rs`, issue 557). The package iced's `sysinfo` feature
+# brings, with no feature it does not already have: no package more.
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 dir_spec.workspace = true
 # Not in a browser, where it is never started (`main.rs`).
 env_logger.workspace = true

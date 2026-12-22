@@ -245,6 +245,16 @@ impl Hani {
     /// over a HIDDEN body picks nothing, because `Document::pick` never marches
     /// one.
     pub(super) fn sculpt_press(&mut self, position: Vec2) -> DragKind {
+        let kind = self.press_on(position);
+        // Paint on a document already past its ceiling. See `app/ceiling.rs`.
+        if matches!(kind, DragKind::Sculpt(_)) && self.no_room_for_a_stroke() {
+            return DragKind::Refused;
+        }
+        kind
+    }
+
+    /// What a press of the brush becomes, before the ceiling is asked.
+    fn press_on(&mut self, position: Vec2) -> DragKind {
         match self.pick(position) {
             Some((body, _)) if body != self.doc.active() => {
                 self.select_body(body);

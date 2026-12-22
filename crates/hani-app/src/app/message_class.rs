@@ -634,6 +634,7 @@ impl Message {
             | Message::Keep(..)
             | Message::Scale(..)
             | Message::Lens(..)
+            | Message::Ceiling(..)
             | Message::DockWidth(..)
             | Message::Turn(..)
             | Message::Revolve(..)

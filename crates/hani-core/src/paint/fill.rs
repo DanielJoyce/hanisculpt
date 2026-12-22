@@ -94,9 +94,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
+use crate::body::{GrowthGuard, PastCeiling};
+use crate::brick::BrickCoord;
 use crate::mask::{free, masked};
 use crate::paint::Finish;
 use crate::paint::field::{PaintField, Rgba};
+use crate::paint::growth::PaintChange;
 use crate::paint::stroke::{Lays, Pigment, laid};
 use crate::volume::Volume;
 
@@ -152,6 +155,10 @@ pub struct Fill {
     /// How many voxels into a line that stopped it the fill goes on
     /// painting. [`INTO_THE_LINE`] unless there is a reason.
     pub into_the_line: usize,
+    /// The document's room under its memory ceiling: a fill whose paint
+    /// would take the document past it lays nothing
+    /// ([`Ended::PastTheCeiling`], issue 557).
+    pub room: GrowthGuard,
 }
 
 /// What a fill did.
@@ -175,6 +182,9 @@ pub enum Ended {
     /// It began inside the masked region ([`crate::mask::masked`]) and laid
     /// nothing.
     OnTheMask,
+    /// What it reached would have taken the document past its memory
+    /// ceiling ([`Fill::room`]), and it laid nothing.
+    PastTheCeiling(PastCeiling),
 }
 
 impl Filled {
@@ -228,6 +238,15 @@ impl Volume {
             Err(nothing) => return nothing,
         };
         let reached = &flood.reached;
+        // Asked of the bricks the flood reached, before a voxel is laid: a
+        // brick the fill writes in is left dense, which is what is charged.
+        let bricks: Vec<BrickCoord> =
+            reached.iter().map(|&voxel| BrickCoord::containing(voxel)).collect();
+        if let Some(past) =
+            lines.room.past_the_ceiling(self.paint_growth(&PaintChange::Laid(bricks)))
+        {
+            return Filled { voxels: 0, ended: Ended::PastTheCeiling(past) };
+        }
         self.edit_paint(flood.lo, flood.hi, |voxel, _, held, protection| {
             if !reached.contains(&voxel) {
                 return held;
@@ -551,6 +570,7 @@ mod tests {
             crease_gain: 1.0,
             limit: usize::MAX,
             into_the_line: INTO_THE_LINE,
+            room: GrowthGuard::of(0.0, 0.0),
         }
     }
 

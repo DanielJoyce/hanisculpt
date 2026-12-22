@@ -108,7 +108,7 @@ impl Hani {
                 hani_core::DEFAULT_RECLAIM_BUDGET as f64 / (1024.0 * 1024.0),
             ));
         }
-        if self.doc_stats.resident_bytes as f64 + resident as f64 > super::MAX_VOLUME_BYTES {
+        if self.doc_stats.resident_bytes as f64 + resident as f64 > self.ceiling as f64 {
             return Err("moving this folder would hold more than the memory allows".to_string());
         }
         self.gizmo = Some(Gizmo::new(folder, low, high, max_scale.clamp(1.0, f32::MAX)));

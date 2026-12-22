@@ -94,13 +94,13 @@ impl<T: Value> Described for Setting<T> {
     }
 
     fn read(&self, text: &str) -> String {
-        T::parsed(text)
-            .map_or_else(|| self.default.clone(), |value| value.held(&self.range))
-            .written()
+        T::parsed(text).unwrap_or_else(|| self.default.clone()).held(&self.range).written()
     }
 
+    /// Held to the range, as what is read is: a default can be beyond the
+    /// most of a machine (the memory ceiling's 6 GB on a smaller one).
     fn default_text(&self) -> String {
-        self.default.written()
+        self.default.clone().held(&self.range).written()
     }
 
     #[cfg(test)]
@@ -167,7 +167,17 @@ registry! {
         file: SETTINGS,
         key: "cores.threads",
         default: None,
-        range: Most(crate::app::cores::available),
+        range: Most { least: 1, most: crate::app::cores::available },
+    }
+
+    /// The most a document may cost in memory, bodies and paint together,
+    /// in whole gibibytes: from the least a new ball is made and saved in
+    /// to what the machine has. `app/ceiling.rs`.
+    MEMORY_CEILING: usize = {
+        file: SETTINGS,
+        key: "memory.ceiling",
+        default: crate::app::ceiling::SHIPPED,
+        range: Most { least: crate::app::ceiling::FLOOR, most: crate::app::ceiling::machine },
     }
 
     /// How wide the dock is, in logical pixels: from the width it comes at
