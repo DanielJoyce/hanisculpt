@@ -46,6 +46,13 @@ jobs:
       - name: Install toolchain
         run: rustup component add rustfmt clippy
 
+      # What `scripts/gate.sh --changed` leaves out is what a change cannot
+      # reach: a table of cases, and a scan of the crates' sources for files
+      # outside them that no row of scripts/gate_reach.py names (issue 611).
+      # The gate's `reach` step is the same command. It builds nothing.
+      - name: What a change reaches
+        run: python3 scripts/gate_reach_test.py
+
       # winit and iced load X11 and Wayland at run time but still need the
       # development headers to build. mesa-vulkan-drivers brings lavapipe, the
       # software Vulkan device the tests that draw run on: without it they
