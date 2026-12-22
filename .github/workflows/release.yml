@@ -41,6 +41,9 @@ on:
       - '.claude/**'
       - 'scripts/cargo-serial.sh'
       - 'scripts/gate.sh'
+      - 'scripts/lock-log.sh'
+      - 'scripts/seed-target.sh'
+      - 'scripts/test-cargo-serial.sh'
       - 'scripts/trees.sh'
   workflow_dispatch:
     inputs:

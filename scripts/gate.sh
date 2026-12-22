@@ -11,11 +11,11 @@
 #
 # From its first step that builds to its end, the gate holds the machine's
 # cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
-# it starts until the gate is done: a build of another worktree between two
-# steps would make the next one build the workspace's crates again. The
-# dashes, guides and fmt steps build nothing and do not take it, so
-# `scripts/gate.sh dashes guides fmt` never waits behind another worktree's
-# build.
+# it starts until the gate is done: its steps do not each queue again, and
+# what appears in the temporary directory meanwhile (below) is not another
+# worktree's test run. The dashes, guides and fmt steps build nothing and do
+# not take it, so `scripts/gate.sh dashes guides fmt` never waits behind
+# another worktree's build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
 # checkout's last gate is kept, passed or failed: the next gate of the same
@@ -85,8 +85,9 @@ done
 
 # The logs of this checkout's last gate are kept, passed or failed, and those
 # of its earlier gates and of checkouts that are gone are removed: see the
-# head of this file. Sourced, cargo-serial.sh defines the run_folder_*
-# functions and runs nothing. A folder whose checkout reads as empty is left.
+# head of this file. Sourced, cargo-serial.sh defines the run_folder_* and
+# lane_* functions and runs nothing. A folder whose checkout reads as empty is
+# left.
 # shellcheck source=/dev/null
 . "$serial"
 here=$(pwd)
@@ -120,11 +121,8 @@ tests_folders() {
 locked=""
 take_the_lock() {
     [ -n "$locked" ] && return
-    exec 9>"$common/hani-cargo.lock"
-    if ! flock --nonblock 9; then
-        echo "gate: another cargo is running here or in a worktree; waiting for it" >&2
-        flock 9
-    fi
+    lane_take "$common" build "$here" gate
+    trap lane_let_go EXIT
     export HANI_CARGO_NO_LOCK=1
     locked=yes
     # Counted from here: what other checkouts' runs left while this gate
