@@ -81,12 +81,16 @@ fn what_the_ceiling_asks_cost() {
             paintable.iter().flat_map(|coord| std::iter::repeat_n(*coord, 128)).collect();
         let guard = doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES);
         let (press, n0) = each(|| {
-            std::hint::black_box(doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(0));
+            std::hint::black_box(
+                doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(0),
+            );
         });
         let (coat, n1) = each(|| {
             let bricks: Vec<BrickCoord> = doc.active_volume().paintable_bricks().collect();
             let growth = doc.active_volume().paint_growth(&PaintChange::Laid(bricks));
-            std::hint::black_box(doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(growth));
+            std::hint::black_box(
+                doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(growth),
+            );
         });
         let meta = doc.active_volume().layers().metas()[0].clone();
         let (layer, n2) = each(|| {
