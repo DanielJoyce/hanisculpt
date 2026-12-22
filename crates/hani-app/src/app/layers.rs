@@ -1124,9 +1124,7 @@ mod tests {
     /// back from a saved file.
     #[test]
     fn metal_and_chrome_set_by_hand_are_kept_in_the_file() {
-        let directory =
-            std::env::temp_dir().join(format!("hani-layer-metal-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("layer-metal");
         let path = directory.join("metal.hani");
         let mut app = app();
         layers(&mut app, LayersMessage::Added);
@@ -1142,7 +1140,6 @@ mod tests {
         assert_eq!(names(&reopened), ["Paint", "Layer 2"]);
         assert_eq!(finish(&reopened, 0), (false, false));
         assert_eq!(finish(&reopened, 1), (true, true), "the layer's metal was not kept");
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A paint of the rack taken up after metal is set by hand: on an empty

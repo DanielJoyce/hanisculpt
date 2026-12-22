@@ -388,7 +388,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::wrote_a_net;
+    use crate::app::test_support::{Scratch, wrote_a_net};
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
     use iced::Vector;
@@ -398,11 +398,8 @@ mod tests {
 
     /// An application with something unsaved in it and somewhere of its own
     /// to autosave to.
-    fn app(name: &str) -> (Hani, PathBuf) {
-        let directory =
-            std::env::temp_dir().join(format!("hani-autosave-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).unwrap();
+    fn app(name: &str) -> (Hani, Scratch) {
+        let directory = Scratch::new(&format!("autosave-{name}"));
         let mut app = Hani::with_tablet(Tablet::inert());
         app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
         carve(&mut app);
@@ -442,7 +439,7 @@ mod tests {
     /// later, and it is the bytes a save would have written.
     #[test]
     fn the_crash_net_is_written_over_several_frames() {
-        let (mut app, directory) = app("frames");
+        let (mut app, _directory) = app("frames");
         overdue(&mut app);
         frame(&mut app);
         assert!(app.autosave.in_flight(), "an overdue autosave did not begin");
@@ -473,7 +470,6 @@ mod tests {
         // And it is not begun again on the next frame.
         frame(&mut app);
         assert!(!app.autosave.in_flight(), "it began again at once");
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A stroke begun while the crash net is part written: the write is
@@ -481,7 +477,7 @@ mod tests {
     /// beside it, and the next pause writes the document as it then is.
     #[test]
     fn a_write_is_given_up_when_the_document_is_wanted() {
-        let (mut app, directory) = app("given-up");
+        let (mut app, _directory) = app("given-up");
         app.write_autosave();
         let path = app.net.written().expect("the tests\' crash net").to_path_buf();
         let before = std::fs::read(&path).unwrap();
@@ -515,7 +511,6 @@ mod tests {
         }
         app.autosave.settle();
         assert!(std::fs::read(&path).unwrap() == bytes_of(&app));
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// Bricks changed by something that is not a message (the frame tick
@@ -523,7 +518,7 @@ mod tests {
     /// write up.
     #[test]
     fn a_remesh_gives_a_write_up() {
-        let (mut app, directory) = app("remesh");
+        let (mut app, _directory) = app("remesh");
         overdue(&mut app);
         frame(&mut app);
         assert!(app.autosave.in_flight());
@@ -533,14 +528,13 @@ mod tests {
         app.autosave.settle();
         assert!(!wrote_a_net(&app));
         assert!(!app.autosave_left_a_part());
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A save clears the crash net, and a write in flight does not put one
     /// back after it.
     #[test]
     fn clearing_the_crash_net_ends_a_write_in_flight() {
-        let (mut app, directory) = app("cleared");
+        let (mut app, _directory) = app("cleared");
         app.write_autosave();
         assert!(wrote_a_net(&app));
         overdue(&mut app);
@@ -550,7 +544,6 @@ mod tests {
         assert!(!app.autosave.in_flight());
         assert!(!wrote_a_net(&app), "the crash net is still there after it was cleared");
         assert!(!app.autosave_left_a_part());
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// What the two ways of writing cost. Printed, not asserted.
@@ -604,6 +597,5 @@ mod tests {
             megabytes / 1024.0 / (whole / 1000.0),
             sum / pieces as f64
         );
-        std::fs::remove_dir_all(&directory).ok();
     }
 }

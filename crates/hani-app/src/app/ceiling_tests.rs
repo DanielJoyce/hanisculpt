@@ -57,7 +57,7 @@ fn layer_count(app: &Hani) -> usize {
 /// said anew.
 #[test]
 fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
-    let directory = scratch("ceiling-autosave");
+    let directory = Scratch::new("ceiling-autosave");
     let (mut app, ceiling) = painted_twice();
     with_ceiling(&mut app, ceiling);
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
@@ -88,7 +88,6 @@ fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
         "a refusal after an autosave that fitted was not said: {}",
         app.status
     );
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// Refuse an autosave for the ceiling, and see it said.
@@ -106,7 +105,7 @@ fn refused_and_said(app: &mut Hani) {
 /// between.
 #[test]
 fn a_refusal_after_a_save_is_said_anew() {
-    let directory = scratch("ceiling-after-save");
+    let directory = Scratch::new("ceiling-after-save");
     let (mut app, ceiling) = painted_twice();
     with_ceiling(&mut app, ceiling);
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
@@ -124,7 +123,6 @@ fn a_refusal_after_a_save_is_said_anew() {
         "past the ceiling again after a Save, the interval said: {}",
         app.status
     );
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A refusal said of one document is not one of the next: after Open, a
@@ -132,7 +130,7 @@ fn a_refusal_after_a_save_is_said_anew() {
 /// between.
 #[test]
 fn a_refusal_of_a_document_opened_after_one_is_said() {
-    let directory = scratch("ceiling-after-open");
+    let directory = Scratch::new("ceiling-after-open");
     let path = directory.join("one-layer.hani");
     let (mut writer, _) = painted_twice();
     update(&mut writer, Message::Layers(LayersMessage::Deleted(1)));
@@ -159,7 +157,6 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
         "past the ceiling in the document opened, the interval said: {}",
         app.status
     );
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// Where no crash net is written (no state folder, or a net offered and
@@ -168,7 +165,7 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
 /// person works.
 #[test]
 fn where_no_net_is_written_the_ceiling_is_not_said() {
-    let directory = scratch("ceiling-no-net");
+    let directory = Scratch::new("ceiling-no-net");
     let (mut app, ceiling) = painted_twice();
     with_ceiling(&mut app, ceiling);
     let offered = directory.join("autosave.hani");
@@ -179,7 +176,6 @@ fn where_no_net_is_written_the_ceiling_is_not_said() {
         assert_eq!(app.status, "quiet", "the ceiling was said where no net is written");
         assert!(!offered.exists(), "a net was written where none is");
     }
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// Save past the ceiling is refused with the same words, writes nothing,
@@ -187,7 +183,7 @@ fn where_no_net_is_written_the_ceiling_is_not_said() {
 /// it goes through.
 #[test]
 fn a_save_past_the_ceiling_is_refused_and_keeps_the_work() {
-    let directory = scratch("ceiling-save");
+    let directory = Scratch::new("ceiling-save");
     let path = directory.join("sculpt.hani");
     let (mut app, ceiling) = painted_twice();
     with_ceiling(&mut app, ceiling);
@@ -210,14 +206,13 @@ fn a_save_past_the_ceiling_is_refused_and_keeps_the_work() {
     update(&mut app, Message::SaveChosen(Some(path.clone())));
     assert!(app.status.starts_with("saved"), "with a layer removed the save said: {}", app.status);
     assert!(!app.unsaved && path.exists(), "with a layer removed nothing was saved");
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A file whose paint passes the ceiling is refused by Open with the same
 /// words, and the document on screen is left as it was.
 #[test]
 fn a_file_past_the_ceiling_is_refused_by_open_with_its_words() {
-    let directory = scratch("ceiling-open");
+    let directory = Scratch::new("ceiling-open");
     let path = directory.join("sculpt.hani");
     let (mut writer, ceiling) = painted_twice();
     update(&mut writer, Message::SaveChosen(Some(path.clone())));
@@ -235,14 +230,13 @@ fn a_file_past_the_ceiling_is_refused_by_open_with_its_words() {
     );
     assert!(opener.project_path.is_none(), "a refused file became the document's");
     assert!(opener.doc.active_volume().paint().is_empty(), "a refused file's paint came in");
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A crash net whose paint passes the ceiling is refused by Recover with
 /// the same words, and set aside.
 #[test]
 fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
-    let directory = scratch("ceiling-recover");
+    let directory = Scratch::new("ceiling-recover");
     let places = crate::paths::Places::under(&directory);
     let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
     let (mut saver, ceiling) = painted_twice();
@@ -262,5 +256,4 @@ fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
         app.status
     );
     assert!(app.doc.active_volume().paint().is_empty(), "a refused net's paint came in");
-    std::fs::remove_dir_all(&directory).ok();
 }

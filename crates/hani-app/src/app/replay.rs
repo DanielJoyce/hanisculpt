@@ -692,8 +692,7 @@ mod tests {
     /// at the press, and a run of idle frames is one line.
     #[test]
     fn what_is_recorded_is_what_came_in() {
-        let directory = std::env::temp_dir().join(format!("hani-replay-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("replay");
         let path = directory.join("stroke.txt");
         let played = Recording::drag(&ring(12, 40.0), SIZE, 3);
 
@@ -730,7 +729,6 @@ mod tests {
             "{:?}",
             kept.steps
         );
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A replay does to the document what the hand did: the same field, to

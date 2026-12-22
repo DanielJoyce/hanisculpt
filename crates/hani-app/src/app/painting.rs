@@ -599,6 +599,7 @@ mod tests {
     use glam::IVec3;
     use hani_core::BrushKind;
     use hani_core::paint::field::{BARE, PaintField};
+    use hani_core::testing::Scratch;
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -1144,13 +1145,6 @@ mod tests {
         );
     }
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hani-colour-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("scratch directory");
-        directory
-    }
-
     /// The colours of a PLY written by the application, read off its header
     /// and its vertex records: 27 bytes each, the last three the colour.
     fn ply_colours(bytes: &[u8]) -> Vec<[u8; 3]> {
@@ -1178,7 +1172,7 @@ mod tests {
     #[test]
     fn painted_colour_is_in_the_files_that_carry_colour() {
         use crate::message::ExportFormat;
-        let directory = scratch("exports");
+        let directory = Scratch::new("colour-exports");
         let mut app = app();
         let swatch = app.palette.slots[1].swatch().into_rgba8();
         let colour = [swatch[0], swatch[1], swatch[2]];
@@ -1244,8 +1238,6 @@ mod tests {
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
         assert!(!written.contains("paint_color"), "an unpainted body names a filament");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// What arrives from the panel is kept to what the brush can be, and

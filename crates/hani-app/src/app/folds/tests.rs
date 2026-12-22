@@ -908,8 +908,7 @@ fn a_shape_set_down_opens_bodies_in_transform_and_not_in_sculpt() {
 /// layers.
 #[test]
 fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
-    let directory = std::env::temp_dir().join(format!("hani-folds-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = hani_core::testing::Scratch::new("folds");
     let path = directory.join("three-bodies.hani");
     let mut saver = app();
     let first = saver.doc.active();
@@ -944,7 +943,6 @@ fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
     update(&mut app, Message::ResetSphere);
     assert!(app.doc.node_count() < rows + 2, "{}", app.status);
     assert!(open(&app, PanelSection::Bodies), "a new sculpt shut BODIES");
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// The chip of a folder that combines brings its soft joins into view,

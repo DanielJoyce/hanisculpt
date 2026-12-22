@@ -101,8 +101,7 @@ fn a_saved_view_that_cannot_see_the_model_is_re_framed() {
 /// camera that does not follow.
 #[test]
 fn a_sculpt_survives_a_save_and_a_reopen() {
-    let directory = std::env::temp_dir().join(format!("hani-roundtrip-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = Scratch::new("roundtrip");
     let path = directory.join("sculpt.hani");
 
     let mut app = app();
@@ -155,8 +154,6 @@ fn a_sculpt_survives_a_save_and_a_reopen() {
 
     // History belongs to the model that went away.
     assert!(!reopened.history.can_undo(), "undo outlived the model it belonged to");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 // --- the unsaved marker --------------------------------------------------
@@ -167,8 +164,7 @@ fn a_sculpt_survives_a_save_and_a_reopen() {
 
 #[test]
 fn a_stroke_marks_the_document_unsaved_and_a_save_clears_it() {
-    let directory = std::env::temp_dir().join(format!("hani-unsaved-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = Scratch::new("unsaved");
     let path = directory.join("sculpt.hani");
 
     let mut app = app();
@@ -181,8 +177,6 @@ fn a_stroke_marks_the_document_unsaved_and_a_save_clears_it() {
     app.save_project(&path);
     assert!(app.status.starts_with("saved"), "save reported: {}", app.status);
     assert!(!app.unsaved, "a successful save did not clear the marker");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A press and release that never met the model produces no undo entry, so
@@ -222,12 +216,8 @@ fn a_failed_save_leaves_it_unsaved() {
     release(&mut app);
     assert!(app.unsaved);
 
-    let nowhere = std::env::temp_dir()
-        .join(format!("hani-absent-{}", std::process::id()))
-        .join("no")
-        .join("such")
-        .join("directory")
-        .join("sculpt.hani");
+    let directory = Scratch::new("absent");
+    let nowhere = directory.join("no").join("such").join("directory").join("sculpt.hani");
     app.save_project(&nowhere);
 
     assert!(app.status.contains("could not"), "a failed save reported: {}", app.status);
@@ -305,7 +295,7 @@ fn the_title_carries_the_file_name_and_the_unsaved_star() {
 
 #[test]
 fn saving_and_opening_both_record_into_the_recent_list() {
-    let directory = scratch("recent-record");
+    let directory = Scratch::new("recent-record");
     let path = directory.join("sculpt.hani");
 
     let mut app = app_with_unsaved_work();
@@ -318,15 +308,13 @@ fn saving_and_opening_both_record_into_the_recent_list() {
     reopened.open_project(&path);
     assert!(reopened.status.starts_with("opened"), "open reported: {}", reopened.status);
     assert_eq!(reopened.recent.paths()[0], std::path::absolute(&path).unwrap());
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A path too long for the status line lets its folders go and keeps the
 /// file's name whole, in what a save says and in what an open says.
 #[test]
 fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
-    let directory = scratch("deep-name");
+    let directory = Scratch::new("deep-name");
     let folders = directory
         .join("a folder with a long name of its own")
         .join("and another folder under that one")
@@ -348,15 +336,13 @@ fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
     let said = reopened.status.strip_prefix("opened ").expect(&reopened.status);
     assert!(said.ends_with(&format!("/{name}")), "open said: {}", reopened.status);
     assert!(said.chars().count() <= crate::files::MOST_SHOWN, "open said: {}", reopened.status);
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A file that has been moved or deleted should stop being offered, rather
 /// than sitting in the menu failing every time it is clicked.
 #[test]
 fn opening_a_missing_recent_file_drops_it_from_the_list() {
-    let directory = scratch("recent-missing");
+    let directory = Scratch::new("recent-missing");
     let gone = directory.join("gone.hani");
 
     let mut app = app();
@@ -367,8 +353,6 @@ fn opening_a_missing_recent_file_drops_it_from_the_list() {
     app.open_project(&gone);
     assert!(app.status.contains("could not"), "reported: {}", app.status);
     assert!(app.recent.is_empty(), "a file that cannot be opened stayed in the list");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A project saved by an older build is refused by its number, and the
@@ -384,7 +368,7 @@ fn opening_a_missing_recent_file_drops_it_from_the_list() {
 /// file, its title and its unsaved mark.
 #[test]
 fn a_project_from_an_older_build_says_so_on_the_status_line() {
-    let directory = scratch("older-project");
+    let directory = Scratch::new("older-project");
     let own = directory.join("sculpt.hani");
     let path = directory.join("older.hani");
     let mut saver = app_with_unsaved_work();
@@ -422,8 +406,6 @@ fn a_project_from_an_older_build_says_so_on_the_status_line() {
         "the status line said: {}",
         opener.status
     );
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A crash net this build cannot read is kept, not overwritten.
@@ -439,7 +421,7 @@ fn a_project_from_an_older_build_says_so_on_the_status_line() {
 /// rubbish is refused.
 #[test]
 fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
-    let directory = scratch("autosave-unreadable");
+    let directory = Scratch::new("autosave-unreadable");
     let path = directory.join("autosave.hani");
 
     // A genuine autosave first, so the bytes are real in every other way.
@@ -487,8 +469,6 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
         "a good autosave was not offered"
     );
     assert!(path.exists(), "a readable autosave was taken away from File > Recover");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A net is set aside under a name where nothing is: a link there that
@@ -497,7 +477,7 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
 #[cfg(unix)]
 #[test]
 fn an_autosave_set_aside_is_not_put_over_what_is_there() {
-    let directory = scratch("autosave-aside-taken");
+    let directory = Scratch::new("autosave-aside-taken");
     let path = directory.join("autosave.hani");
     std::fs::write(&path, b"not a project").expect("write failed");
     let link = directory.join("autosave-unreadable-1.hani");
@@ -510,7 +490,6 @@ fn an_autosave_set_aside_is_not_put_over_what_is_there() {
     assert!(said.ends_with(&format!("kept as {}", crate::files::shown_path(&aside))), "{said}");
     assert_eq!(std::fs::read(&aside).ok().as_deref(), Some(&b"not a project"[..]));
     assert!(std::fs::symlink_metadata(&link).expect("the link").is_symlink());
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A crash net whose outline reads and whose sections do not is offered at
@@ -520,7 +499,7 @@ fn an_autosave_set_aside_is_not_put_over_what_is_there() {
 /// would put the document on screen over the only copy of the work.
 #[test]
 fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
-    let directory = scratch("autosave-damaged-section");
+    let directory = Scratch::new("autosave-damaged-section");
     let places = crate::paths::Places::under(&directory);
     let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
 
@@ -558,7 +537,6 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
         Some(damaged),
         "the net Recover refused was not kept where the autosave does not write"
     );
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A crash net whose paint would take more memory than a document may is
@@ -568,7 +546,7 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
 /// refuses before it makes one.
 #[test]
 fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
-    let directory = scratch("autosave-past-the-ceiling");
+    let directory = Scratch::new("autosave-past-the-ceiling");
     let places = crate::paths::Places::under(&directory);
     let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
 
@@ -595,12 +573,11 @@ fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
     );
     assert_eq!(app.doc.body_count(), before, "a refused net put something in the document");
     assert!(!app.unsaved, "a refused net marked the document as changed");
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 #[test]
 fn the_autosave_round_trips_but_is_not_a_save() {
-    let directory = scratch("autosave");
+    let directory = Scratch::new("autosave");
     let mut app = app_with_unsaved_work();
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     let probe = Vec3::ZERO;
@@ -628,13 +605,11 @@ fn the_autosave_round_trips_but_is_not_a_save() {
     );
     assert!(recovered.unsaved, "a recovered autosave must still want saving somewhere real");
     assert!(recovered.recent.is_empty(), "the crash net was listed as a recent document");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 #[test]
 fn an_explicit_save_throws_the_crash_net_away() {
-    let directory = scratch("autosave-cleared");
+    let directory = Scratch::new("autosave-cleared");
     let mut app = app_with_unsaved_work();
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
@@ -648,8 +623,6 @@ fn an_explicit_save_throws_the_crash_net_away() {
         "a stale crash net survived a real save, so File > Recover would offer to restore \
          something older than the file on disk"
     );
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// **A failed save must leave the file it was replacing exactly as it
@@ -664,7 +637,7 @@ fn an_explicit_save_throws_the_crash_net_away() {
 /// mocked filesystem.
 #[test]
 fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
-    let directory = scratch("save-atomic");
+    let directory = Scratch::new("save-atomic");
     let path = directory.join("sculpt.hani");
     std::fs::write(&path, b"the previous save, which must survive").unwrap();
 
@@ -691,15 +664,13 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     assert!(wrote_a_net(&app), "a failed save deleted the crash net");
     drop(blocked);
     assert!(no_part_in(&directory), "a failed save left its part");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// A save over a file its person marked read-only is refused, as a write
 /// in place of it is: the file stays as it was and the work stays unsaved.
 #[test]
 fn a_save_over_a_file_marked_read_only_is_refused() {
-    let directory = scratch("save-marked");
+    let directory = Scratch::new("save-marked");
     let path = directory.join("sculpt.hani");
     std::fs::write(&path, b"a save its person marked read-only").unwrap();
     if !crate::files::mark_read_only(&path) {
@@ -716,7 +687,6 @@ fn a_save_over_a_file_marked_read_only_is_refused() {
     assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
     assert!(app.unsaved, "a refused save cleared the unsaved marker");
     assert!(no_part_in(&directory), "a refused save left its part");
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// Whether nothing in `folder` is a part of the one writer's.
@@ -728,7 +698,7 @@ fn no_part_in(folder: &std::path::Path) -> bool {
 /// for the user to find and wonder about.
 #[test]
 fn a_save_that_works_leaves_no_part_behind() {
-    let directory = scratch("save-tidy");
+    let directory = Scratch::new("save-tidy");
     let path = directory.join("sculpt.hani");
     let mut app = app_with_unsaved_work();
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
@@ -739,8 +709,6 @@ fn a_save_that_works_leaves_no_part_behind() {
     assert!(app.status.starts_with("saved"), "save reported: {}", app.status);
     assert!(path.is_file(), "the file was not written");
     assert!(no_part_in(&directory), "the part the save writes through was left on disk");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// **Save, then a Save that fails, by the messages a user sends:** the
@@ -748,7 +716,7 @@ fn a_save_that_works_leaves_no_part_behind() {
 /// the second did not happen (issue 477).
 #[test]
 fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
-    let directory = scratch("save-by-messages");
+    let directory = Scratch::new("save-by-messages");
     let path = directory.join("sculpt.hani");
     let mut working = app_with_unsaved_work();
     working.net = crate::app::net::Net::at(directory.join("autosave.hani"));
@@ -789,8 +757,6 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     assert!(no_part_in(&directory), "the failed save left its part");
 
     assert!(same_field(&open("opened-recent"), &first), "the file is not the first save's work");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// **An autosave that fails leaves the last one whole, and tells only the
@@ -798,7 +764,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
 /// autosave is not that (issue 477).
 #[test]
 fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone() {
-    let directory = scratch("autosave-fails");
+    let directory = Scratch::new("autosave-fails");
     let path = directory.join("autosave.hani");
     let mut app = app_with_unsaved_work();
     app.net = crate::app::net::Net::at(path.clone());
@@ -826,8 +792,6 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     assert!(!app.autosave_left_a_part(), "the failed autosave left its part");
 
     assert!(same_field(&recovered(), &first), "the crash net was not the first's work");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// The save reads its own output back before it deletes the crash net.
@@ -843,7 +807,7 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
 /// a test can stage without a mocked filesystem.
 #[test]
 fn the_save_verification_notices_a_file_that_is_not_this_document() {
-    let directory = scratch("save-verify");
+    let directory = Scratch::new("save-verify");
     let path = directory.join("sculpt.hani");
     let mut app = app_with_unsaved_work();
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
@@ -857,8 +821,6 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
     app.doc.add_body("Body 2", hani_core::Volume::new(app.doc.voxel_size()));
     let problem = app.verify_written(&path).expect_err("a stale file passed the check");
     assert!(problem.contains("2"), "the mismatch did not say what it found: {problem}");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// **A save really refuses on that verification**: the test above shows
@@ -873,7 +835,7 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
 fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
     use super::document_io::{Unsaved, replace_checked};
     use std::io::Write;
-    let directory = scratch("save-unreadable");
+    let directory = Scratch::new("save-unreadable");
     let path = directory.join("sculpt.hani");
     std::fs::write(&path, b"the previous save, which must survive").unwrap();
     let app = app_with_unsaved_work();
@@ -904,8 +866,6 @@ fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
     )
     .expect("the document itself was refused");
     assert!(app.verify_written(&path).is_ok());
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// The last failure arm, and the only one reached with a good file in hand:
@@ -922,7 +882,7 @@ fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
 /// write, verify -- entirely successful.
 #[test]
 fn a_save_that_cannot_replace_the_target_keeps_the_crash_net() {
-    let directory = scratch("save-rename");
+    let directory = Scratch::new("save-rename");
     let path = directory.join("sculpt.hani");
     std::fs::create_dir_all(&path).unwrap();
 
@@ -943,13 +903,11 @@ fn a_save_that_cannot_replace_the_target_keeps_the_crash_net() {
         "a failed rename left the part behind, where the user would find a file \
          holding work the application says is unsaved"
     );
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 #[test]
 fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
-    let directory = scratch("autosave-tick");
+    let directory = Scratch::new("autosave-tick");
     let mut app = app();
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
 
@@ -992,14 +950,11 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
     }
     app.autosave.settle();
     assert!(wrote_a_net(&app), "an overdue autosave never happened after a pause");
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 #[test]
 fn a_bad_file_reports_and_changes_nothing() {
-    let directory = std::env::temp_dir().join(format!("hani-bad-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = Scratch::new("bad");
     let path = directory.join("not-a-sculpt.hani");
     std::fs::write(&path, b"this is not a sculpt").unwrap();
 
@@ -1018,8 +973,6 @@ fn a_bad_file_reports_and_changes_nothing() {
     app.open_project(&directory.join("does-not-exist.hani"));
     assert!(app.status.contains("could not open"), "reported: {}", app.status);
     assert_eq!(app.doc.active_volume().brick_coords().count(), before);
-
-    std::fs::remove_dir_all(&directory).ok();
 }
 
 #[test]
@@ -1057,10 +1010,10 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
 fn what_syncing_costs() {
     use std::io::Write as _;
     use std::time::Instant;
-    let folder = std::env::var_os("HANI_MEASURE_IN")
-        .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
-        .join(format!("hani-syncing-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = match std::env::var_os("HANI_MEASURE_IN") {
+        Some(parent) => Scratch::under(std::path::Path::new(&parent), "syncing"),
+        None => Scratch::new("syncing"),
+    };
 
     let project = |app: &Hani| {
         let mut bytes = Vec::new();
@@ -1112,5 +1065,4 @@ fn what_syncing_costs() {
             median(folders),
         );
     }
-    std::fs::remove_dir_all(&folder).ok();
 }

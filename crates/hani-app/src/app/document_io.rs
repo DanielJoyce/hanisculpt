@@ -932,6 +932,7 @@ mod export_tests {
     }
 
     use hani_core::BrickCoord;
+    use hani_core::testing::Scratch;
 
     fn app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
@@ -1123,12 +1124,6 @@ mod export_tests {
 
     // --- the N-body export -------------------------------------------------
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        directory
-    }
-
     /// An application holding `count` small spheres, laid out along X so they
     /// do not touch.
     ///
@@ -1171,7 +1166,7 @@ mod export_tests {
     /// rather than assumed.
     #[test]
     fn a_hidden_body_is_omitted_and_the_status_names_how_many() {
-        let directory = scratch("export-hidden");
+        let directory = Scratch::new("export-hidden");
         let path = directory.join("twelve.obj");
         let mut app = app_with_bodies(12);
         hide(&mut app, 4);
@@ -1190,8 +1185,6 @@ mod export_tests {
             !objects.contains(&"o Body 5"),
             "the hidden body reached the file anyway: {objects:?}"
         );
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// **And a document with nothing hidden still names the count.**
@@ -1212,7 +1205,7 @@ mod export_tests {
     /// in millimetres.
     #[test]
     fn the_export_detail_decimates_the_file_and_full_leaves_it_alone() {
-        let directory = scratch("export-detail");
+        let directory = Scratch::new("export-detail");
         let full = directory.join("full.stl");
         let draft = directory.join("draft.stl");
         let mut app = app();
@@ -1250,13 +1243,11 @@ mod export_tests {
         // triangle count and a decimated file still has to be a whole number
         // of them.
         assert_eq!((draft_bytes - 84) % 50, 0, "the draft is not a well formed binary STL");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     #[test]
     fn a_document_with_nothing_hidden_still_names_the_count() {
-        let directory = scratch("export-none-hidden");
+        let directory = Scratch::new("export-none-hidden");
         let path = directory.join("one.stl");
         let mut app = app();
 
@@ -1267,7 +1258,6 @@ mod export_tests {
             "the count is missing from a plain single-body export: {}",
             app.status
         );
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// **An export while soloed writes every body the EYE is showing, including
@@ -1283,7 +1273,7 @@ mod export_tests {
     /// other form.
     #[test]
     fn an_export_while_soloed_still_writes_every_body_the_eye_shows() {
-        let directory = scratch("export-soloed");
+        let directory = Scratch::new("export-soloed");
         let path = directory.join("twelve.obj");
         let mut app = app_with_bodies(12);
         hide(&mut app, 4);
@@ -1315,8 +1305,6 @@ mod export_tests {
             !objects.contains(&"o Body 5"),
             "the eye-hidden body reached the file anyway: {objects:?}"
         );
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A single body's STL is byte for byte what the single-mesh writer
@@ -1340,7 +1328,7 @@ mod export_tests {
     /// carry the literal `HaniSculpt`, which is the only byte that moves.
     #[test]
     fn a_single_body_export_is_byte_identical_to_the_single_mesh_writer() {
-        let directory = scratch("export-identical");
+        let directory = Scratch::new("export-identical");
         let path = directory.join("one.stl");
         let mut app = app();
 
@@ -1352,8 +1340,6 @@ mod export_tests {
         let mut expected = Vec::new();
         hani_core::export::stl::write(&mesh, &mut expected).unwrap();
         assert_eq!(written, expected, "the N-body path changed a one-body STL");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// The user's own filament slots reach the exported package.
@@ -1367,7 +1353,7 @@ mod export_tests {
     /// string would be the more fragile of the two.
     #[test]
     fn the_users_own_filaments_reach_the_exported_package() {
-        let directory = scratch("export-palette");
+        let directory = Scratch::new("export-palette");
         let path = directory.join("painted.3mf");
         let mut app = app();
         app.palette.slots[0].colour = "#123456".to_string();
@@ -1383,8 +1369,6 @@ mod export_tests {
             "the export declared the built-in colours instead of the user's"
         );
         assert!(written.contains("\"PETG\""), "the material did not travel");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A user who never touches the palette gets exactly the file they got
@@ -1395,7 +1379,7 @@ mod export_tests {
     /// every existing export silently changes and this fails.
     #[test]
     fn an_untouched_palette_exports_the_same_bytes_as_before() {
-        let directory = scratch("export-palette-default");
+        let directory = Scratch::new("export-palette-default");
         let path = directory.join("plain.3mf");
         let mut app = app();
 
@@ -1416,8 +1400,6 @@ mod export_tests {
                  {colour} is missing"
             );
         }
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// The exported model sits ON the bed, not half under it.
@@ -1430,7 +1412,7 @@ mod export_tests {
     /// and is what this pins.
     #[test]
     fn an_exported_model_sits_on_the_bed_rather_than_half_under_it() {
-        let directory = scratch("export-on-bed");
+        let directory = Scratch::new("export-on-bed");
         let path = directory.join("placed.3mf");
         let mut app = app();
 
@@ -1469,8 +1451,6 @@ mod export_tests {
             "the model's lowest point lands at {} instead of on the bed",
             lowest + lifted
         );
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// Several bodies in one STL are named as fused, because the format has
@@ -1478,7 +1458,7 @@ mod export_tests {
     /// part. Better said here than discovered after slicing.
     #[test]
     fn an_stl_of_several_bodies_says_they_arrive_as_one_part() {
-        let directory = scratch("export-stl-fused");
+        let directory = Scratch::new("export-stl-fused");
         let path = directory.join("three.stl");
         let mut app = app_with_bodies(3);
 
@@ -1489,7 +1469,6 @@ mod export_tests {
             "an STL of three bodies did not say what it did with them: {}",
             app.status
         );
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// **A body that would not print refuses the whole export, and refuses it
@@ -1499,7 +1478,7 @@ mod export_tests {
     /// nothing is left beside it.
     #[test]
     fn an_unprintable_body_refuses_before_the_file_is_opened() {
-        let directory = scratch("export-refusal");
+        let directory = Scratch::new("export-refusal");
         let path = directory.join("keepme.obj");
         std::fs::write(&path, b"the previous export, which must survive").unwrap();
 
@@ -1519,8 +1498,6 @@ mod export_tests {
             "the refusal opened and truncated the file before deciding"
         );
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// An export that fails part way, over a file there, leaves that file
@@ -1529,7 +1506,7 @@ mod export_tests {
     /// root as it does for anyone.
     #[test]
     fn an_export_that_fails_leaves_the_previous_file_whole() {
-        let directory = scratch("export-fails");
+        let directory = Scratch::new("export-fails");
         let path = directory.join("keepme.stl");
         std::fs::write(&path, b"the previous export, which must survive").unwrap();
         let blocked = crate::files::InTheWay::of(&path);
@@ -1541,15 +1518,13 @@ mod export_tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"the previous export, which must survive");
         drop(blocked);
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// An export over a file its person marked read-only is refused, as a
     /// write in place of it is, and says so; the file stays as it was.
     #[test]
     fn an_export_over_a_file_marked_read_only_is_refused() {
-        let directory = scratch("export-marked");
+        let directory = Scratch::new("export-marked");
         let path = directory.join("keepme.stl");
         std::fs::write(&path, b"an export its person marked read-only").unwrap();
         if !crate::files::mark_read_only(&path) {
@@ -1561,7 +1536,6 @@ mod export_tests {
         assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
         assert_eq!(std::fs::read(&path).unwrap(), b"an export its person marked read-only");
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// **The detail guard measures the whole document, not the active body.**

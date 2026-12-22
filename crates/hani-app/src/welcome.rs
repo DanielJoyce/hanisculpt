@@ -90,10 +90,7 @@ fn write_to(path: &std::path::Path, show: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("hani-welcome-{name}-{}", std::process::id()))
-    }
+    use hani_core::testing::Scratch;
 
     /// **A missing file means show it**, which is the case a first run is in.
     ///
@@ -102,7 +99,8 @@ mod tests {
     /// never seen it, and they would never know it existed.
     #[test]
     fn a_missing_preference_shows_the_screen() {
-        let path = scratch("missing");
+        let folder = Scratch::new("welcome-missing");
+        let path = folder.join("welcome");
         let _ = std::fs::remove_file(&path);
         assert!(read_from(Some(&path)));
         assert!(read_from(None), "no config directory at all must still show it");
@@ -111,12 +109,12 @@ mod tests {
     /// Only an explicit `false` turns it off, and it survives a round trip.
     #[test]
     fn the_preference_survives_being_written_and_read_back() {
-        let path = scratch("roundtrip");
+        let folder = Scratch::new("welcome-roundtrip");
+        let path = folder.join("welcome");
         write_to(&path, false);
         assert!(!read_from(Some(&path)), "false did not stick");
         write_to(&path, true);
         assert!(read_from(Some(&path)), "true did not stick");
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A corrupt file shows the screen rather than hiding it.
@@ -126,13 +124,13 @@ mod tests {
     /// is invisible.
     #[test]
     fn a_corrupt_preference_shows_the_screen() {
-        let path = scratch("corrupt");
+        let folder = Scratch::new("welcome-corrupt");
+        let path = folder.join("welcome");
         std::fs::write(&path, "\u{0}not a config at all\n[section]\n").expect("temp is writable");
         assert!(read_from(Some(&path)));
 
         // And a key that is not ours does not answer for it.
         std::fs::write(&path, "something_else = false\n").expect("temp is writable");
         assert!(read_from(Some(&path)));
-        let _ = std::fs::remove_file(&path);
     }
 }

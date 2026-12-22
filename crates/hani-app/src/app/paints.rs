@@ -708,6 +708,7 @@ fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
 mod tests {
     use super::*;
     use hani_core::BrushKind;
+    use hani_core::testing::Scratch;
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -898,12 +899,6 @@ mod tests {
         one.iter().zip(&other).all(|(a, b)| a.abs_diff(*b) <= 6)
     }
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("scratch directory");
-        directory
-    }
-
     /// The colours of a PLY written by the application, read off its header
     /// and its vertex records: 27 bytes each, the last three the colour.
     fn ply_colours(bytes: &[u8]) -> Vec<[u8; 3]> {
@@ -929,7 +924,7 @@ mod tests {
     /// paint's own colour, and the rest is clay.
     #[test]
     fn a_painted_body_exports_as_a_ply_in_its_paints_colours() {
-        let directory = scratch("ply");
+        let directory = Scratch::new("ply");
         let path = directory.join("painted.ply");
         let mut app = app();
         let colour = [20, 140, 200];
@@ -947,15 +942,13 @@ mod tests {
         let clay = colours.iter().filter(|c| **c == UNPAINTED).count();
         assert!(painted > 100, "only {painted} vertices of the PLY are the paint's colour");
         assert!(clay > painted, "the unpainted ball is not clay: {clay} of {}", colours.len());
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A painted body exported with a texture: three files that name each
     /// other, and a picture with the paint in it.
     #[test]
     fn a_painted_body_exports_as_an_obj_a_material_file_and_a_picture() {
-        let directory = scratch("textured");
+        let directory = Scratch::new("textured");
         let path = directory.join("figure.obj");
         let mut app = app();
         let colour = [20, 140, 200];
@@ -999,8 +992,6 @@ mod tests {
         assert!(painted > 200, "only {painted} texels are the paint's colour");
         assert!(clay > painted, "the unpainted ball is not clay: {clay} texels");
         assert!(picture.pixels().all(|pixel| pixel.0[3] == 255), "the picture is not opaque");
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A body with a gloss varnish on it exports as a GLB whose material
@@ -1008,7 +999,7 @@ mod tests {
     /// Stage 6 of `docs/PAINT-RACK.md`.
     #[test]
     fn a_varnished_body_exports_its_roughness_in_the_glb() {
-        let directory = scratch("glb-varnish");
+        let directory = Scratch::new("glb-varnish");
         let path = directory.join("figure.glb");
         let mut app = app();
         update(&mut app, Message::TextureSizeChanged(512));
@@ -1048,7 +1039,7 @@ mod tests {
     /// a stroke in filament 2's colour prints in filament 2 and in no other.
     #[test]
     fn a_3mf_prints_colour_paint_in_the_nearest_filament() {
-        let directory = scratch("paint-3mf");
+        let directory = Scratch::new("paint-3mf");
         let path = directory.join("painted.3mf");
         let mut app = app();
         let second = app.palette.slots[1].swatch().into_rgba8();
@@ -1068,7 +1059,6 @@ mod tests {
         for other in [3, 4] {
             assert_eq!(triangles_in(&written, other), 0, "filament {other} prints something");
         }
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A painted body exports as one GLB: one file, that a JSON parser
@@ -1076,7 +1066,7 @@ mod tests {
     /// and the picture inside it.
     #[test]
     fn a_painted_body_exports_as_a_glb_with_its_picture_inside() {
-        let directory = scratch("glb");
+        let directory = Scratch::new("glb");
         let path = directory.join("figure.glb");
         let mut app = app();
         let colour = [20, 140, 200];
@@ -1189,8 +1179,6 @@ mod tests {
                 "axis {axis}: {file} mm in the file and {document} mm in the document"
             );
         }
-
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// The 3MF's `paint_color` code for each filament slot, from the table in
