@@ -352,7 +352,8 @@ fn a_file_dialogs_answer_says_its_line_as_an_action() {
     update(&mut app, Message::OpenChosen(None));
     assert_eq!(shown(&app), MEASURING_SAID, "a dialog shut took the line down");
 
-    let missing = std::env::temp_dir().join("issue-488-there-is-no-such-sculpt.hani");
+    let directory = hani_core::testing::Scratch::new("issue-488");
+    let missing = directory.join("there-is-no-such-sculpt.hani");
     update(&mut app, Message::OpenChosen(Some(missing)));
     assert!(app.status.starts_with("could not open "), "{}", app.status);
     assert_eq!(shown(&app), app.status, "under the prompt");

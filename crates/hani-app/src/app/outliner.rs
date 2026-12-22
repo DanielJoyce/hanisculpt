@@ -1724,9 +1724,7 @@ mod visibility_tests {
     /// document, and hides it.
     #[test]
     fn opening_and_resetting_do_not_leave_the_previous_documents_ids_hidden() {
-        let directory =
-            std::env::temp_dir().join(format!("hani-visibility-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("visibility");
         let path = directory.join("two-bodies.hani");
 
         let mut app = app();
@@ -1756,8 +1754,6 @@ mod visibility_tests {
             "the saved eye did not reach the renderer after the open"
         );
         assert_agrees(&app, "an open");
-
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// **Hiding is a draw-time skip**, so it must not dirty a single brick.

@@ -564,25 +564,21 @@ mod config_tests {
     use super::*;
     use std::io::Write;
 
-    /// A temp file per call. Named by a counter rather than by its contents:
-    /// a body containing a slash makes a path that is not a file name, which
-    /// is a confusing way for a test to fail.
-    fn write(body: &str) -> std::path::PathBuf {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hani-printer-{}-{}.conf",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+    /// A file in a folder of the call's own, which goes with the folder.
+    /// Named apart from its contents: a body containing a slash makes a
+    /// path that is not a file name, which is a confusing way for a test to
+    /// fail.
+    fn write(body: &str) -> (hani_core::testing::Scratch, std::path::PathBuf) {
+        let folder = hani_core::testing::Scratch::new("printer");
+        let path = folder.join("printer.conf");
         let mut file = std::fs::File::create(&path).expect("a temp file");
         file.write_all(body.as_bytes()).expect("write");
-        path
+        (folder, path)
     }
 
     #[test]
     fn a_written_down_printer_is_read_back() {
-        let path = write(
+        let (_folder, path) = write(
             "# my machine
 host = 192.0.2.46
 port = 7125
@@ -592,34 +588,31 @@ port = 7125
             configured(Some(&path)),
             Some(Printer { host: "192.0.2.46".into(), port: 7125 })
         );
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn the_port_is_optional_and_defaults() {
-        let path = write(
+        let (_folder, path) = write(
             "host = printer.local
 ",
         );
         assert_eq!(configured(Some(&path)).map(|p| p.port), Some(MOONRAKER_PORT));
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn a_hand_edited_file_cannot_smuggle_a_url_in_as_a_host() {
         // The gap SindriCAD leaves: it validates on write and trusts on read,
         // and this is a file a user is meant to edit.
-        let path = write(
+        let (_folder, path) = write(
             "host = evil.example/x?a=b
 ",
         );
         assert_eq!(configured(Some(&path)), None, "a non-host was accepted from the file");
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn nonsense_leaves_the_defaults_rather_than_failing_the_file() {
-        let path = write(
+        let (_folder, path) = write(
             "host = printer.local
 port = banana
 nonsense
@@ -630,18 +623,16 @@ unknown = 3
             configured(Some(&path)),
             Some(Printer { host: "printer.local".into(), port: MOONRAKER_PORT })
         );
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn no_file_and_no_host_are_both_simply_no_printer() {
         assert_eq!(configured(None), None);
         assert_eq!(configured(Some(std::path::Path::new("/nowhere/at/all"))), None);
-        let path = write(
+        let (_folder, path) = write(
             "port = 7125
 ",
         );
         assert_eq!(configured(Some(&path)), None);
-        let _ = std::fs::remove_file(path);
     }
 }

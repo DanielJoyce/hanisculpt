@@ -1845,12 +1845,15 @@ mod mask_verb_tests {
     }
 
     /// A sculpt saved with nothing of a mask, as a file: what the roads
-    /// below open over a gesture held.
-    fn a_plain_project(name: &str) -> std::path::PathBuf {
-        let path = crate::app::test_support::scratch(name).join("plain.hani");
-        app().save_project(&path);
+    /// below open over a gesture held. A small ball, as the size of what is
+    /// opened is not what they ask about, in a folder that goes with the
+    /// test: so keep the folder as long as the path (issue 528).
+    fn a_plain_project(name: &str) -> (crate::app::test_support::Scratch, std::path::PathBuf) {
+        let folder = crate::app::test_support::Scratch::new(name);
+        let path = folder.join("plain.hani");
+        crate::app::test_support::with_ball(6.0).save_project(&path);
         assert!(path.exists(), "the fixture saved nothing");
-        path
+        (folder, path)
     }
 
     /// The Amount moved with nothing owed (a release sent straight, and not
@@ -1883,19 +1886,19 @@ mod mask_verb_tests {
 
     #[test]
     fn an_open_ends_the_gesture_first() {
-        let path = a_plain_project("496-open");
+        let (_folder, path) = a_plain_project("496-open");
         the_gesture_stays_behind(|app| update(app, Message::OpenChosen(Some(path))));
     }
 
     #[test]
     fn an_open_from_the_recent_list_ends_the_gesture_first() {
-        let path = a_plain_project("496-recent");
+        let (_folder, path) = a_plain_project("496-recent");
         the_gesture_stays_behind(|app| update(app, Message::OpenRecent(path)));
     }
 
     #[test]
     fn a_recovery_ends_the_gesture_first() {
-        let path = a_plain_project("496-recover");
+        let (_folder, path) = a_plain_project("496-recover");
         the_gesture_stays_behind(|app| {
             app.net = crate::app::net::Net::offering(path);
             update(app, Message::RecoverAutosave);
@@ -1915,7 +1918,7 @@ mod mask_verb_tests {
     /// opened. The same code runs on the desktop, so it is driven here.
     #[test]
     fn an_open_from_the_shelf_ends_the_gesture_first() {
-        let bytes = std::fs::read(a_plain_project("496-shelf")).unwrap();
+        let bytes = std::fs::read(a_plain_project("496-shelf").1).unwrap();
         the_gesture_stays_behind(|app| {
             let fetched = crate::message::ShelfMessage::Fetched {
                 name: "496-shelf".to_string(),

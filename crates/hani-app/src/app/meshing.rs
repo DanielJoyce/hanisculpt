@@ -276,8 +276,7 @@ mod swap_site_tests {
     /// enough -- no caller has to remember anything extra.
     #[test]
     fn every_whole_document_swap_asks_the_renderer_to_empty_the_pool() {
-        let directory = std::env::temp_dir().join(format!("hani-swaps-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("swaps");
         let path = directory.join("saved.hani");
 
         let mut app = app();
@@ -323,8 +322,6 @@ mod swap_site_tests {
                  screen underneath the new document"
             );
         }
-
-        let _ = std::fs::remove_dir_all(&directory);
     }
 }
 

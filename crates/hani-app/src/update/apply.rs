@@ -1127,78 +1127,7 @@ pub fn write_marker(path: &Path, pending: &Pending) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// A scratch directory that removes itself when the test ends.
-    ///
-    /// **Clearing on entry is not enough, and that is the whole reason this
-    /// type exists.** The name carries the process id and the thread id, which
-    /// it must -- the suite runs in parallel, and two threads sharing a
-    /// directory would delete each other's fixtures. But that also means a
-    /// later run never revisits an earlier run's names, so entry-clearing only
-    /// ever protects against a rerun that lands on the same pid AND the same
-    /// thread id. In practice nothing was ever cleaned: 1353 directories and
-    /// 11 MB had built up in `/tmp` by 2026-08-31 before anyone looked. No test
-    /// failed, which is why it survived so long.
-    ///
-    /// Entry-clearing stays as well, for the case Drop cannot cover: a hard
-    /// kill mid-test, where no destructor runs.
-    ///
-    /// `Deref` to `Path` so the call sites read exactly as they did when this
-    /// was a bare `PathBuf` -- `dir.join(..)` and `&dir` both still work.
-    ///
-    /// A test that makes its directory unreadable must put the mode back
-    /// itself; removal needs write permission on the directory to clear its
-    /// contents, and Drop deliberately does not fight for it. See
-    /// `a_read_only_directory_is_refused_with_something_a_user_can_act_on`,
-    /// which restores before asserting for this reason.
-    struct Scratch(PathBuf);
-
-    impl std::ops::Deref for Scratch {
-        type Target = Path;
-
-        fn deref(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    /// `AsRef` as well as `Deref`, because deref coercion does not reach a
-    /// generic `impl AsRef<Path>` parameter -- `std::fs::set_permissions(&dir,
-    /// ..)` needs this one, `dir.join(..)` needs the other. Both, so no call
-    /// site has to know which kind of function it is calling.
-    impl AsRef<Path> for Scratch {
-        fn as_ref(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn scratch(name: &str) -> Scratch {
-        let path = std::env::temp_dir().join(format!(
-            "hani-apply-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("temp is writable");
-        Scratch(path)
-    }
-
-    /// The cleanup itself, pinned. Without this the leak is invisible again the
-    /// moment someone returns a bare `PathBuf` from `scratch`.
-    #[test]
-    fn a_scratch_directory_removes_itself_when_the_test_that_made_it_ends() {
-        let path = {
-            let dir = scratch("selfclean");
-            std::fs::write(dir.join("a file"), b"contents").expect("writable");
-            assert!(dir.exists(), "it must exist while it is in scope");
-            dir.to_path_buf()
-        };
-        assert!(!path.exists(), "{} must be gone once dropped", path.display());
-    }
+    use hani_core::testing::Scratch;
 
     fn fake_target(dir: &Path) -> Target {
         let path = dir.join("hanisculpt");
@@ -1210,7 +1139,7 @@ mod tests {
     /// no longer names the target, so the path must have been cached.
     #[test]
     fn the_target_path_is_resolved_once_and_survives_its_own_replacement() {
-        let dir = scratch("cached");
+        let dir = Scratch::new("apply-cached");
         let target = fake_target(&dir);
         let before = target.path.clone();
 
@@ -1233,7 +1162,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn parking_the_old_build_never_leaves_the_target_missing() {
-        let dir = scratch("park");
+        let dir = Scratch::new("apply-park");
         let target = fake_target(&dir);
         let original = std::fs::read(&target.path).unwrap();
         let staged = dir.join("staged");
@@ -1257,7 +1186,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_second_update_in_one_install_still_parks_the_build_it_replaces() {
-        let dir = scratch("twice");
+        let dir = Scratch::new("apply-twice");
         let target = fake_target(&dir);
 
         for (n, bytes) in [(1u8, &b"build two"[..]), (2, &b"build three"[..])] {
@@ -1280,7 +1209,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_revert_refuses_a_kept_copy_whose_digest_does_not_match() {
-        let dir = scratch("revert-digest");
+        let dir = Scratch::new("apply-revert-digest");
         let target = fake_target(&dir);
         let original_digest = sha256_of(&target.path).unwrap();
         let staged = dir.join("staged");
@@ -1302,7 +1231,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_revert_with_a_matching_digest_puts_the_old_build_back() {
-        let dir = scratch("revert-ok");
+        let dir = Scratch::new("apply-revert-ok");
         let target = fake_target(&dir);
         let original = std::fs::read(&target.path).unwrap();
         let original_digest = sha256_of(&target.path).unwrap();
@@ -1323,7 +1252,7 @@ mod tests {
     #[test]
     fn a_download_is_staged_beside_its_target_privately_and_refuses_a_link() {
         use std::io::Write;
-        let dir = scratch("stage");
+        let dir = Scratch::new("apply-stage");
         let target = fake_target(&dir);
         let payload = target.directory.join("update-1029-linux-x86_64");
         let mut staged = crate::update::stage(&payload).expect("staging works");
@@ -1367,7 +1296,7 @@ mod tests {
     /// inode. Without the sweep that is one leaked 33 MB binary per attempt.
     #[test]
     fn the_sweep_takes_staging_and_dead_payloads_and_leaves_everything_else() {
-        let dir = scratch("sweep");
+        let dir = Scratch::new("apply-sweep");
         // A download's part, of a copy that died, written long ago; and one
         // of this process's, which is never swept. The clock is not what
         // decides: an hour before the epoch's first day is an hour old on
@@ -1463,7 +1392,7 @@ mod tests {
 
     #[test]
     fn a_development_build_is_refused_before_anything_else_is_checked() {
-        let dir = scratch("gates");
+        let dir = Scratch::new("apply-gates");
         let target = fake_target(&dir);
         assert_eq!(gates(&target, None, "abc1234"), Err(Refusal::NotAReleaseBuild));
         assert_eq!(gates(&target, Some(1005), "unknown"), Err(Refusal::NotAReleaseBuild));
@@ -1478,7 +1407,7 @@ mod tests {
     #[test]
     fn a_group_or_world_writable_directory_is_refused_even_though_we_could_write_it() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("loose");
+        let dir = Scratch::new("apply-loose");
         let target = fake_target(&dir);
         // `directory_is_safe` directly rather than through `gates`: on macOS the
         // platform refusal comes first and this check is never reached, so
@@ -1511,7 +1440,7 @@ mod tests {
 
     #[test]
     fn a_binary_under_a_target_directory_is_refused_however_it_is_stamped() {
-        let dir = scratch("targetdir");
+        let dir = Scratch::new("apply-targetdir");
         let nested = dir.join("target").join("release");
         std::fs::create_dir_all(&nested).expect("writable");
         let target = fake_target(&nested);
@@ -1579,7 +1508,7 @@ mod tests {
     #[test]
     fn a_read_only_directory_is_refused_with_something_a_user_can_act_on() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("readonly");
+        let dir = Scratch::new("apply-readonly");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
         // Directly, for the same reason as the test above.
         let refusal = directory_is_safe(&dir).expect_err("read-only must refuse");
@@ -1602,7 +1531,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_build_that_will_not_start_is_reverted_with_the_document_still_named() {
-        let dir = scratch("cycle");
+        let dir = Scratch::new("apply-cycle");
         let target = fake_target(&dir);
         let good = std::fs::read(&target.path).unwrap();
         let good_digest = sha256_of(&target.path).unwrap();
@@ -1658,7 +1587,7 @@ mod tests {
                 Ok(())
             }
         }
-        let dir = scratch("enospc");
+        let dir = Scratch::new("apply-enospc");
         let target = fake_target(&dir);
         let before = std::fs::read(&target.path).unwrap();
 
@@ -1689,7 +1618,7 @@ mod tests {
 
     #[test]
     fn the_windows_swap_installs_and_keeps_the_recovery_note() {
-        let dir = scratch("win-ok");
+        let dir = Scratch::new("apply-win-ok");
         let target = fake_target(&dir);
         let old_bytes = std::fs::read(&target.path).unwrap();
         let staged = dir.join("staged.exe");
@@ -1709,7 +1638,7 @@ mod tests {
     /// sending the one user who needs it looking for a name that is not there.
     #[test]
     fn the_recovery_note_names_the_file_that_actually_exists() {
-        let dir = scratch("win-note");
+        let dir = Scratch::new("apply-win-note");
         let target = fake_target(&dir);
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"new").expect("writable");
@@ -1730,7 +1659,7 @@ mod tests {
     /// happen BEFORE anything moves.
     #[test]
     fn a_scanner_holding_the_file_briefly_is_waited_out_before_anything_moves() {
-        let dir = scratch("win-av");
+        let dir = Scratch::new("apply-win-av");
         let target = fake_target(&dir);
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"the new build").expect("writable");
@@ -1755,7 +1684,7 @@ mod tests {
     /// "still locked".
     #[test]
     fn a_quarantined_payload_stops_immediately_and_changes_nothing() {
-        let dir = scratch("win-quarantine");
+        let dir = Scratch::new("apply-win-quarantine");
         let target = fake_target(&dir);
         let before = std::fs::read(&target.path).unwrap();
         let staged = dir.join("staged.exe");
@@ -1777,7 +1706,7 @@ mod tests {
     /// binary at its own path. The aside must go straight back.
     #[test]
     fn a_failed_second_rename_puts_the_running_build_straight_back() {
-        let dir = scratch("win-restore");
+        let dir = Scratch::new("apply-win-restore");
         let target = fake_target(&dir);
         let before = std::fs::read(&target.path).unwrap();
         // A DIRECTORY at the staged path: `rename` of it onto the target file
@@ -1800,7 +1729,7 @@ mod tests {
     /// a corrupted file, so the result is hashed rather than trusted.
     #[test]
     fn the_installed_file_is_hashed_rather_than_trusted() {
-        let dir = scratch("win-hash");
+        let dir = Scratch::new("apply-win-hash");
         let target = fake_target(&dir);
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"the new build").expect("writable");
@@ -1838,7 +1767,7 @@ mod tests {
     fn a_launch_that_keeps_being_refused_is_retried_until_the_budget_is_spent() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = scratch("relaunch-refused");
+        let dir = Scratch::new("apply-relaunch-refused");
         let file = dir.join("not-executable");
         std::fs::write(&file, b"not a program").expect("writable");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))
@@ -1868,7 +1797,7 @@ mod tests {
     /// Retrying would turn a clear answer into a stall in front of a user.
     #[test]
     fn a_launch_with_nothing_at_the_path_gives_up_without_waiting() {
-        let dir = scratch("relaunch-missing");
+        let dir = Scratch::new("apply-relaunch-missing");
         let missing = dir.join("was-never-there");
 
         let started = web_time::Instant::now();
@@ -1934,7 +1863,7 @@ mod tests {
 
     #[test]
     fn a_bundle_is_replaced_whole_and_the_old_one_is_kept() {
-        let dir = scratch("bundle-swap");
+        let dir = Scratch::new("apply-bundle-swap");
         let bundle = fake_bundle(&dir, b"the old build");
         let zip = dir.join("payload.zip");
         std::fs::write(&zip, b"pretend ditto archive").expect("writable");
@@ -1966,7 +1895,7 @@ mod tests {
     /// this is the one window in which it is not at its own path.
     #[test]
     fn a_failed_bundle_swap_puts_the_application_straight_back() {
-        let dir = scratch("bundle-restore");
+        let dir = Scratch::new("apply-bundle-restore");
         let bundle = fake_bundle(&dir, b"the old build");
         let zip = dir.join("payload.zip");
         std::fs::write(&zip, b"archive").expect("writable");
@@ -1988,7 +1917,7 @@ mod tests {
 
     #[test]
     fn a_translocated_bundle_is_refused_with_the_only_instruction_that_works() {
-        let dir = scratch("translocated");
+        let dir = Scratch::new("apply-translocated");
         let translocated = dir.join("AppTranslocation").join("abc").join("d");
         std::fs::create_dir_all(&translocated).expect("writable");
         let bundle = fake_bundle(&translocated, b"x");
@@ -2044,7 +1973,7 @@ mod tests {
     /// be written is refused: `a_read_only_directory_is_refused_with_something_a_user_can_act_on`.
     #[test]
     fn a_writable_directory_is_accepted_whatever_its_attributes_say() {
-        let dir = scratch("writable");
+        let dir = Scratch::new("apply-writable");
         assert_eq!(directory_is_safe(&dir), Ok(()), "a plain writable directory must pass");
     }
 
@@ -2073,7 +2002,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_bundle_is_never_edited_in_place_off_macos() {
-        let dir = scratch("bundle");
+        let dir = Scratch::new("apply-bundle");
         let inner = dir.join("HaniSculpt.app").join("Contents").join("MacOS");
         std::fs::create_dir_all(&inner).expect("writable");
         let target = fake_target(&inner);
@@ -2091,7 +2020,7 @@ mod tests {
     /// hand is never offered a revert to something unrelated.
     #[test]
     fn the_crash_offer_only_applies_to_a_build_this_install_put_there() {
-        let dir = scratch("crashoffer");
+        let dir = Scratch::new("apply-crashoffer");
         let target = fake_target(&dir);
         // This binary is not a stamped release build, so `build_number()` is
         // `None` and the offer must not be made whatever the state file says.
