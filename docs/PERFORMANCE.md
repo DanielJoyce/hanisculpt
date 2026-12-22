@@ -3649,6 +3649,28 @@ bytes) and 126 MB with one coat (125,858,464), at 0.25 mm, by an earlier
 form of the same instrument. No ask is made at a stamp: a stroke
 admitted at its press runs as it did.
 
+**The spongechop is asked early** (round two of pull request 600). A coat
+is asked as `PaintChange::Added` with every paintable brick laid on each
+new layer (`Hani::coat_change`), which is exact for the base coat, the
+zenithal and the varnish, and early for the spongechop, whose middle and
+light layers lay only where a dab reached. The same instrument, a base
+coat on the same ball and then a spongechop of three new layers, what was
+asked against what the charge rose by, on the same machine (load 6.04,
+5.89, 6.30 before the run and 2.71, 4.13, 5.37 after):
+
+| Voxel, mm | Asked, bytes | Laid, bytes | Early by | Spongechop | Base coat |
+|---|---|---|---|---|---|
+| 0.25 | 125,856,000 | 103,044,600 | 22.1% | 624 ms | 166 ms |
+| 0.125 | 453,868,200 | 369,702,000 | 22.8% | 2,245 ms | 577 ms |
+| 0.0625 | 1,813,113,000 | 1,446,295,200 | 25.4% | 9,303 ms | 2,516 ms |
+
+Saying which bricks the sponge lays before it lays them means running its
+dabs, which is most of the coat's own time (hundreds of milliseconds to
+seconds, against an ask of a tenth of a millisecond), so the estimate is
+kept and said: a spongechop is refused early by up to a quarter of what
+it adds. The coat's own time is the coat's, not the ask's, and is not
+changed here.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

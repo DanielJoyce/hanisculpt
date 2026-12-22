@@ -20,7 +20,9 @@
 //! brick is counted nothing; on a uniform one it is counted the difference
 //! between a dense and a uniform brick, its array of 128 KiB, early by
 //! that much a brick. The bricks a Fill reaches and a coat covers are the bricks
-//! it can write in, which the edit opens and nothing else does.
+//! it can write in, which the edit opens and nothing else does. Which bricks
+//! a change names is its caller's to say: a caller that names more than it
+//! lays is asked early by the difference.
 
 use rustc_hash::FxHashSet;
 
