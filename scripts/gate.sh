@@ -20,8 +20,10 @@
 # The gate says on a line of its own, at its start and its end, which gate
 # this was, what it was compared with and what was left out. With `--tests`
 # each NAME must have run a test, in whichever crate it is, or the gate
-# fails. Both fail if the files changed while they ran: the steps were
-# chosen, and some of them run, for other files.
+# fails. Both fail if the files at the end are not those at the start, or if
+# one was written or moved between (its change time says so), put back or
+# not: some of the steps ran on other files. A file that was made and taken
+# away again while they ran is not seen.
 #
 # From its first step that builds to its end, the gate holds the machine's
 # cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
@@ -77,8 +79,10 @@
 # draws one (issue 530). It needs no cargo either.
 #
 # The reach step is `scripts/gate_reach_test.py`: the rule of `--changed`
-# answers a table of cases as it should, and its rows name every file outside
-# a crate that the crate's sources read. It builds nothing.
+# answers a table of cases as it should, and its rows name the files outside
+# a crate whose paths are written in the crate's sources (the head of that
+# script says which ways of reading a file it does not see). It builds
+# nothing.
 
 set -uo pipefail
 
@@ -96,25 +100,31 @@ build_steps="clippy wasm core gpu app release"
 all_steps="$free_steps $build_steps"
 
 # What gate_reach.py says of the tree as it stands: sets reach_steps,
-# reach_why, reach_at and reach_tree. If it cannot say, every step runs.
+# reach_against, reach_why, reach_at, reach_tree and reach_touched. If it
+# cannot say, every step runs.
 ask_reach() {
     reach_steps=$all_steps
-    reach_why="every step: scripts/gate_reach.py gave no answer"
+    reach_against="scripts/gate_reach.py gave no answer"
+    reach_why="every step"
     reach_at=$(git rev-parse --short HEAD)
     reach_tree=""
+    reach_touched=""
     local said key value
     said=$(python3 scripts/gate_reach.py) || return
     while IFS=$'\t' read -r key value; do
         case "$key" in
             steps) reach_steps=$value ;;
+            against) reach_against=$value ;;
             why) reach_why=$value ;;
             at) reach_at=$value ;;
             tree) reach_tree=$value ;;
+            touched) reach_touched=$value ;;
         esac
     done <<<"$said"
 }
 ask_reach
 tree_at_start=$reach_tree
+touched_at_start=$reach_touched
 at_start=$reach_at
 
 chosen=""
@@ -127,7 +137,7 @@ case "${1:-}" in
         fi
         chosen=yes
         steps=$reach_steps
-        which="--changed, $reach_why"
+        which="--changed, $reach_against: $reach_why"
         ;;
     --tests)
         shift
@@ -144,7 +154,15 @@ case "${1:-}" in
         done
         chosen=yes
         steps=${reach_steps% release}
-        which="--tests ${wanted[*]}, not the gate before a merge, $reach_why"
+        unreached=""
+        for step in $build_steps; do
+            case " $reach_steps release " in
+                *" $step "*) ;;
+                *) unreached="$unreached $step" ;;
+            esac
+        done
+        which="--tests ${wanted[*]}, not the gate before a merge, $reach_against: of the tests only those named"
+        which="$which; left out release${unreached:+, and what nothing that differs reaches:$unreached}"
         ;;
     "")
         steps=$all_steps
@@ -238,6 +256,7 @@ ran_by_name() {
         name=$1 awk '/^test .* \.\.\. (ok|FAILED)$/ {
                 sub(/^test /, "")
                 sub(/ \.\.\. (ok|FAILED)$/, "")
+                sub(/ - should panic$/, "")
                 if (index($0, ENVIRON["name"])) ran += 1
             }
             END { print ran + 0 }'
@@ -325,17 +344,22 @@ else
     summary+=("FAILED  temporary  left by its tests: $entries $noun, $(numfmt --to=iec "$bytes"): $names$seen  see $logs/temporary-*")
 fi
 
-# Whether the files are still those the gate began with. A commit made while
-# it ran changes none, and the gate is then that commit's.
+# Whether the files are those the gate began with, and were all along. No step
+# writes to one. A commit made while the gate ran changes none, and the gate
+# is then that commit's.
 ask_reach
+moved=""
 if [ -z "$tree_at_start" ] || [ "$reach_tree" != "$tree_at_start" ]; then
     reach_at=$at_start
-    if [ -n "$chosen" ]; then
-        failed=$((failed + 1))
-        summary+=("FAILED  tree  the files changed while the gate ran, or git could not say")
-    else
-        summary+=("note    tree  the files changed while the gate ran, or git could not say")
-    fi
+    moved="the files changed while the gate ran, or git could not say"
+elif [ "$reach_touched" != "$touched_at_start" ]; then
+    moved="written while the gate ran, though now as it was: ${reach_touched#* }"
+fi
+if [ -n "$moved" ] && [ -n "$chosen" ]; then
+    failed=$((failed + 1))
+    summary+=("FAILED  tree  $moved")
+elif [ -n "$moved" ]; then
+    summary+=("note    tree  $moved")
 fi
 
 echo

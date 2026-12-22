@@ -17,8 +17,9 @@ dependency, asked of `cargo metadata` and not written here. A file outside
 the crates reaches what its rows say. **What no row names runs everything**,
 and so does a file whose row says so and a question git or cargo cannot
 answer. `scripts/gate_reach_test.py` (the gate's `reach` step) holds the rows
-to what the crates' sources read, so that a new `include_str!` of a document
-fails until the document's row names the crate.
+to the paths written in the crates' sources, so that a new `include_str!` of a
+document fails until the document's row names the crate. It says there which
+ways of reading a file it does not see.
 
 **What differs** is the difference between two trees: that of the commit
 compared with, and the working tree as it stands, with its uncommitted and
@@ -35,10 +36,14 @@ sound and only wider.
 
 Prints lines of a key, a tab and a value, which `gate.sh` reads:
 
-    steps   the steps to run, in the gate's order
-    why     what was compared, and what is left out for what reason
-    at      the commit, and how many files of the tree are not in it
-    tree    the name git gives the working tree's content
+    steps    the steps to run, in the gate's order
+    against  what was compared with what
+    why      what is left out for what reason
+    at       the commit, and how many files of the tree are not in it
+    tree     the name git gives the working tree's content
+    touched  when a file of that tree was last written or moved (its change
+             time, in nanoseconds), and which: a file edited and put back
+             leaves `tree` as it was, and not this
 """
 
 import fnmatch
@@ -178,6 +183,15 @@ def differing(root: str, before: str, after: str) -> list:
     return [name for name in names.split("\0") if name]
 
 
+def touched(root: str, tree: str) -> str:
+    """The latest change time of the files of a working tree, and whose. No
+    tool can put that time back, as it can the time a file was written."""
+    names = git(root, "ls-tree", "-r", "-z", "--name-only", tree).split("\0")
+    times = [(os.lstat(os.path.join(root, name)).st_ctime_ns, name) for name in names if name]
+    at, name = max(times, default=(0, "no file"))
+    return f"{at} {shown(name)}"
+
+
 def compared_with(root: str) -> str | None:
     """The newest commit of origin/main's own line that HEAD has in it."""
     try:
@@ -227,17 +241,24 @@ def answer(root: str) -> dict:
 
     base = compared_with(root)
     if base is None:
-        choice = Choice(free + build, "every step: no commit of origin/main to compare with")
+        against = "no commit of origin/main to compare with"
+        choice = Choice(free + build, "every step")
     else:
         paths = differing(root, base, tree)
         against = f"against main at {git(root, 'rev-parse', '--short', base).strip()}, "
-        against += f"{len(paths)} file{' differs' if len(paths) == 1 else 's differ'}: "
+        against += f"{len(paths)} file{' differs' if len(paths) == 1 else 's differ'}"
         try:
             choice = choose(paths, workspace(root), free, build)
         except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
             choice = Choice(free + build, "every step: cargo metadata gave no answer")
-        choice = choice._replace(why=against + choice.why)
-    return {"steps": " ".join(choice.steps), "why": choice.why, "at": at, "tree": tree}
+    return {
+        "steps": " ".join(choice.steps),
+        "against": against,
+        "why": choice.why,
+        "at": at,
+        "tree": tree,
+        "touched": touched(root, tree),
+    }
 
 
 def main() -> int:

@@ -83,21 +83,20 @@ and not "gate passed".
 compares the files as they stand with the newest commit of `main` that the
 branch has in it. It fetches nothing. A `main` that has moved on since is
 not in it, and is CI's to test, which builds the branch merged into `main`.
-The table is `ROWS` in `scripts/gate_reach.py`:
+What a file that differs makes run is `ROWS` in `scripts/gate_reach.py`, the
+one table of it, and for a crate `cargo metadata`'s answer to which others
+need it. What no row names runs every step. Run by itself the script says
+what it answers for the files as they stand, and runs nothing.
 
-| A file that differs | What runs besides dashes, guides, reach and fmt |
-|---|---|
-| a document, `.claude/`, `LICENSE` | nothing |
-| `docs/help/`, `assets/`, `scripts/paint_overrides.tsv` | the lints, the application's tests, the release check |
-| in `crates/hani-app/` or `crates/hani-evdev/` | the same |
-| in `crates/hani-gpu/` | the same, and the renderer's tests |
-| in `crates/hani-core/` | everything |
-| a manifest, the lock file, the toolchain, `.cargo/`, `.github/`, the gate's own scripts | everything |
-| anything else | everything |
+The gate's `reach` step holds that table to the crates' sources: it fails
+when a path written in one leads to a file outside the crate that no row
+gives to the crate, or when it cannot tell where such a path leads and no
+line of `BY_HAND` says. The head of `scripts/gate_reach_test.py` says which
+paths it sees, and which ways of reading a file it does not.
 
-The crates' rows are not written down: they are `cargo metadata`'s. The gate's
-`reach` step fails when a crate's source names a file outside the crate that
-no row gives to it.
+A gate with `--changed` or `--tests` fails if a file was written while it
+ran, though it was put back; the whole gate says so and does not fail. A
+file made and taken away again meanwhile is not seen by either.
 
 ## Why each rule
 

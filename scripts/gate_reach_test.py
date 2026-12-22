@@ -8,6 +8,19 @@ name what the crates' sources read, and `gate.sh` runs what it answers.
 Builds nothing and takes no lock. The cases are asked of this workspace as it
 is. What git is asked, and the gate itself, are run in small repositories of
 their own, the gate with a `cargo` that only says it ran a test.
+
+**What the scan of the sources sees** is a path as it is written: the argument
+of an `include_str!` or its like, a `#[path]`, what is joined to
+`CARGO_MANIFEST_DIR`, and any string with a `..` between its slashes that
+leads out of the crate from the crate's folder or from its `src`. One that
+leads to no file it can name (dots alone, a name put in by `format!`, a
+made-up path) fails until a line of `BY_HAND` says what is read there.
+
+**What it does not see** is a way out with no such string in it: `.parent()`
+or `.ancestors()` of a folder that was joined first, `".."` as an item of a
+list or under a name of its own, `file!()`, the current directory, and a
+folder that git or another program answers with. Nor does it see a path from
+some other folder that, read from the crate's or its `src`, stays inside.
 """
 
 import json
@@ -69,8 +82,8 @@ CASES = [
     (["build.rs"], WHOLE),
 ]
 
-# Lines that leave their crate by a path the scan below cannot follow, and
-# what they read there.
+# Lines with a way out of their crate that the scan below cannot follow, and
+# what they read there. Most are names a test makes up to see them refused.
 BY_HAND = {
     (
         "crates/hani-app/src/app/scratch_tests.rs",
@@ -81,53 +94,98 @@ BY_HAND = {
         "crates/hani-app/src/icon.rs",
         'let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");',
     ): [],
+    # Git's own file, for the commit's name on the About page.
+    (
+        "crates/hani-app/build.rs",
+        'println!("cargo:rerun-if-changed=../../.git/HEAD");',
+    ): [],
+    ("crates/hani-app/src/app/maps.rs", 'assert!(MapName::new(" ../ ").is_none());'): [],
+    (
+        "crates/hani-app/src/app/presets.rs",
+        r'''for name in ["../../etc/passwd", "a\0b", "CON", "x".repeat(80).as_str(), "*?<>|\""] {''',
+    ): [],
+    (
+        "crates/hani-app/src/links.rs",
+        'assert!(!may_be_opened(&format!("{ISSUES}/../../x")));',
+    ): [],
+    (
+        "crates/hani-app/src/links.rs",
+        'assert!(!may_be_opened(&format!("{NEW_ISSUE}s/../../x")));',
+    ): [],
+    ("crates/hani-app/src/update.rs", '"../../etc/passwd",'): [],
+    (
+        "crates/hani-app/src/update.rs",
+        '"linux-x86_64.name = ../../../home/thomash/.bashrc",',
+    ): [],
 }
 
 INCLUDE = re.compile(r"\binclude(?:_[a-z0-9_]+)?!\s*[(\[{]\s*(?:r?#*\"([^\"]*)\")?")
 MODULE = re.compile(r"#!?\[[^\]]*\bpath\s*=\s*\"([^\"]*)\"")
 FROM_THE_CRATE = re.compile(r"CARGO_MANIFEST_(?:DIR|PATH)(?:\"\)\s*\)?\s*\.join\(\s*\"([^\"]*)\")?")
+# From any quote to the next, so that no string is missed for where another
+# one ended.
+STRING = re.compile(r"\"(?=([^\"]*)\")")
 # `".."` alone is as often a name that is refused, so it counts where a path
 # is made of it.
-UPWARDS = re.compile(r"\"(\.\./[^\"]*)\"|(?:join|push|new|read_dir)\(\s*\"(\.\.)\"")
+MAKES_A_PATH = re.compile(r"(?:join|push|new|from|read_dir)\(\s*$")
 
 
 def reads(file: str, text: str, crate: str, files: set) -> list:
     """What a source file names that is outside its crate's folder: for each,
     the line and the path, or None if the scan cannot tell. A path ending in
-    `/` is a folder. Whole-line comments are passed over."""
+    `/` is a folder. Whole-line comments are passed over. The head of this
+    file says what is not seen."""
     code = "\n".join("" if line.lstrip().startswith("//") else line for line in text.split("\n"))
     found = []
 
-    def note(at: int, named: str | None, folder: str, only_a_file: bool) -> None:
+    def there(path: str) -> str | None:
+        if path in files:
+            return path
+        return path + "/" if any(name.startswith(path + "/") for name in files) else None
+
+    def note(at: int, named: str | None, *folders: str, only_a_file: bool = True) -> None:
+        """A path, from the folders it may be meant from."""
         line = code[code.rfind("\n", 0, at) + 1 :].split("\n", 1)[0].strip()
-        path = os.path.normpath(os.path.join(folder, named or ""))
-        if named is not None and path.startswith(crate + "/"):
-            return
+        paths = [os.path.normpath(os.path.join(folder, named or "")) for folder in folders]
+        out = [path for path in paths if not path.startswith(crate + "/")]
         # Dots alone are the start of a path that is put together.
-        dots = named is None or set(named) <= {".", "/"}
-        if not dots and path in files:
-            found.append((line, path))
-        elif dots or only_a_file:
+        if named is None or (out and set(named) <= {".", "/"}):
             found.append((line, None))
-        elif any(name.startswith(path + "/") for name in files):
-            found.append((line, path + "/"))
+            return
+        led = [there(path) for path in out if there(path)]
+        if led and only_a_file and led[0].endswith("/"):
+            found.append((line, None))
+        elif led:
+            found.extend((line, path) for path in led)
+        elif out and not any(there(path) for path in paths):
+            found.append((line, None))
 
     beside = os.path.dirname(file)
     included = set()
     for one in INCLUDE.finditer(code):
         included.add(one.start(1))
-        note(one.start(), one.group(1), beside, True)
+        note(one.start(), one.group(1), beside)
     for one in MODULE.finditer(code):
         included.add(one.start(1))
-        note(one.start(), one.group(1), beside, True)
+        note(one.start(), one.group(1), beside)
     for one in FROM_THE_CRATE.finditer(code):
         included.add(one.start(1))
-        note(one.start(), one.group(1), crate, True)
-    # A test and a build script run in their crate's folder. Data that only
-    # looks like a path leads to nothing that is there.
-    for one in UPWARDS.finditer(code):
-        if one.start(one.lastindex) not in included:
-            note(one.start(), one.group(one.lastindex), crate, False)
+        note(one.start(), one.group(1), crate)
+    # A test and a build script run in their crate's folder, and a path is
+    # often joined to its `src`. What stands before the first `..` with no
+    # slash (`rerun-if-changed=`) is not of the path, and a name put in at the
+    # head of a string is a folder that is not known: both are passed over.
+    for one in STRING.finditer(code):
+        if ".." not in one.group(1):
+            continue
+        named = re.sub(r"^\{[^}]*\}/", "", one.group(1))
+        named = re.sub(r"^[^/]*\.\.(?=/)", "..", named)
+        parts = named.split("/")
+        if one.start(1) in included or ".." not in parts:
+            continue
+        if parts == [".."] and not MAKES_A_PATH.search(code, max(0, one.start() - 40), one.start()):
+            continue
+        note(one.start(), named, crate, crate + "/src", only_a_file=False)
     return found
 
 
@@ -200,7 +258,7 @@ class WhatTheSourcesRead(unittest.TestCase):
                             lost = missed(path, name, self.crates, self.files)
                             self.assertEqual(lost, [], f"a row of gate_reach.py must name {name}")
                             read.add(path)
-        self.assertEqual(by_hand, BY_HAND.keys(), "a line of BY_HAND that is gone")
+        self.assertEqual(BY_HAND.keys() - by_hand, set(), "lines of BY_HAND that are gone")
         # The scan sees what is known to be read, so it is not one of nothing.
         self.assertIn("docs/help/paints.md", read)
         self.assertIn("assets/paints/index.tsv", read)
@@ -226,7 +284,17 @@ class WhatTheSourcesRead(unittest.TestCase):
             ('Path::new(env!("CARGO_MANIFEST_DIR")).join("../z").join("src")', None),
             ('Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("../docs")', None),
             ('Path::new(env!("CARGO_MANIFEST_DIR")).parent()', None),
-            ('format!("{}/../../docs", env!("CARGO_MANIFEST_DIR"))', None),
+            ('source.join("../../../docs/WEB.md")', "docs/WEB.md"),
+            ('format!("{}/new", env!("CARGO_MANIFEST_DIR"))', None),
+            ('source.join("../../../docs/new.md")', None),
+            ('format!("../../docs/{name}.md")', None),
+            ('format!("{root}/../../docs/WEB.md")', "docs/WEB.md"),
+            ('read("./../../docs/WEB.md")', "docs/WEB.md"),
+            ('read("src/../../../docs/WEB.md")', "docs/WEB.md"),
+            ('read("a", &x[1..], "../../docs/WEB.md")', "docs/WEB.md"),
+            ('println!("cargo:rerun-if-changed=../../docs/WEB.md")', "docs/WEB.md"),
+            ('PathBuf::from("..").join("docs")', None),
+            ('refuse("../../etc/passwd")', None),
         ]:
             with self.subTest(text=text):
                 found = reads("crates/a/src/b/c.rs", text, "crates/a", files)
@@ -234,7 +302,9 @@ class WhatTheSourcesRead(unittest.TestCase):
         for text in [
             'include_str!("c.rs")',
             'Path::new(env!("CARGO_MANIFEST_DIR")).join("src")',
-            'refuse("../../etc/passwd")',
+            'read("../src/b/c.rs")',
+            'read("src/../src/b")',
+            'say("wait.. /..x")',
             'name != ".."',
             '// include_str!("../../../../docs/WEB.md")',
         ]:
@@ -254,14 +324,18 @@ if arguments[0] == "metadata":
     print(open(os.environ["FAKE_METADATA"]).read())
 if arguments[0] == "test":
     if os.environ.get("FAKE_EDIT"):
+        was = open(os.environ["FAKE_EDIT"]).read()
         open(os.environ["FAKE_EDIT"], "a").write("edited\\n")
+        if os.environ.get("FAKE_BACK"):
+            open(os.environ["FAKE_EDIT"], "w").write(was)
     test = arguments[2] + "::only"
     names = arguments[4:]
     ran = not names or any(name in test for name in names)
     if arguments[2] == "hani-gpu":
         print("     Running tests/offscreen.rs (x)")
     if ran:
-        print(f"test {test} ... ok")
+        how = " - should panic" if arguments[2] == "hani-core" else ""
+        print(f"test {test}{how} ... ok")
     print(f"test result: ok. {int(ran)} passed; 0 failed; 0 ignored; 0 measured")
 """
 
@@ -467,14 +541,35 @@ class TheGate(ARepository):
         self.git("update-ref", "-d", "refs/remotes/origin/main")
         status, said, tested = self.gate("--changed")
         self.assertEqual((status, len(tested)), (0, 3), said)
-        self.assertIn("every step: no commit of origin/main", said)
+        self.assertIn("gate: --changed, no commit of origin/main to compare with: every step\n", said)
+
+    def test_a_rule_that_fails_runs_every_step_and_fails_a_chosen_gate(self):
+        self.write("scripts/gate_reach.py", "raise SystemExit(1)\n")
+        self.commit("a rule that fails")
+        status, said, tested = self.gate("--changed")
+        self.assertEqual((status, len(tested)), (1, 3), said)
+        self.assertIn("gate: --changed, scripts/gate_reach.py gave no answer: every step\n", said)
+        for step in WHOLE:
+            self.assertIn(f"  ok      {step}  ", said)
+        self.assertIn("FAILED  tree  the files changed while the gate ran, or git could not say", said)
 
     def test_a_tree_that_changes_while_the_gate_runs_fails_a_chosen_gate(self):
         self.write("crates/hani-app/src/lib.rs", "changed\n")
         edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
         status, said, _ = self.gate("--changed", FAKE_EDIT=edit)
         self.assertEqual(status, 1, said)
-        self.assertIn("FAILED  tree", said)
+        self.assertIn("FAILED  tree  the files changed", said)
+
+    def test_a_file_edited_and_put_back_while_the_gate_runs_fails_it_too(self):
+        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
+        status, said, _ = self.gate("--changed", FAKE_EDIT=edit, FAKE_BACK="yes")
+        self.assertEqual(status, 1, said)
+        self.assertIn("FAILED  tree  written while the gate ran, though now as it was: crates/hani-core", said)
+        # The whole gate says so, and does not fail for it.
+        status, said, _ = self.gate(FAKE_EDIT=edit, FAKE_BACK="yes")
+        self.assertEqual(status, 0, said)
+        self.assertIn("note    tree  written while the gate ran", said)
 
     def test_the_tests_named_run_in_the_crates_reached(self):
         self.write("crates/hani-gpu/src/lib.rs", "changed\n")
@@ -483,6 +578,16 @@ class TheGate(ARepository):
         self.assertEqual(tested, ["-p hani-gpu -- app::only", "-p hani-app -- app::only"])
         self.assertIn("  ok      tests  app::only: 1 ran", said)
         self.assertNotIn("ok      release", said)
+        self.assertIn(
+            ", 1 file differs: of the tests only those named; left out release,"
+            " and what nothing that differs reaches: core\n",
+            said,
+        )
+        # Where every step is reached, the line does not say that they all ran.
+        self.write("crates/hani-core/src/lib.rs", "changed\n")
+        said = self.gate("--tests", "app::only")[1]
+        self.assertIn(": of the tests only those named; left out release\n", said)
+        self.assertNotIn("every step", said)
 
     def test_a_name_that_no_test_has_fails(self):
         self.write("crates/hani-gpu/src/lib.rs", "changed\n")
@@ -491,6 +596,12 @@ class TheGate(ARepository):
         self.assertIn("FAILED  tests  nothing: no test of that name ran", said)
         # The core's is not reached, so it is not run, and that is said.
         self.assertEqual(self.gate("--tests", "core::only")[0], 1)
+        # What the test runner writes after a name is not in the name.
+        self.write("crates/hani-core/src/lib.rs", "changed\n")
+        status, said, _ = self.gate("--tests", "core::only", "panic")
+        self.assertEqual(status, 1, said)
+        self.assertIn("  ok      tests  core::only: 1 ran", said)
+        self.assertIn("FAILED  tests  panic: no test of that name ran", said)
 
     def test_what_it_does_not_take_is_refused(self):
         for arguments in (["--tests"], ["--tests", ""], ["--tests", "--ignored"]):
