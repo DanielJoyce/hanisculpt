@@ -3849,7 +3849,8 @@ Load (`uptime`, one minute) 13.41 at the start, 6.45 and 5.68 after the two
 first builds, 6 to 8 at the rest. The 9 s with nothing changed is not the
 folder's: in a worktree `.git` is a file, `crates/hani-app/build.rs` asks cargo to
 watch `.git/HEAD`, cargo finds no such file and builds the application's
-crate each time. The edit is an added comment, the cheapest there is: a
+crate each time (mended since, issue 622: with nothing changed a check of
+the application is 0.2 s and compiles nothing, load 0.8). The edit is an added comment, the cheapest there is: a
 line added inside `Volume::voxel_size`, which the whole engine calls, cost
 110 s for the same command after the engine's own tests were built (load
 6.50).
