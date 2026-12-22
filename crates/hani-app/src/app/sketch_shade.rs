@@ -19,13 +19,14 @@
 //!   they were, so a line that grows looks only under what it has newly
 //!   reached; it is looked at afresh for each new sketch.
 //! * **A frame's worth to a frame**: the look under a line just closed, or
-//!   after the view rests, is longer than a frame (about 200 ms on the
-//!   starting ball at 1080p, `docs/PERFORMANCE.md`), so it is done
+//!   after the view rests, is longer than a frame (about 200 to 250 ms
+//!   on the starting ball at 1080p, `docs/PERFORMANCE.md`), so it is done
 //!   [`LOOK_PIECE`] rays at a time for as long as the frame has
 //!   (`Sketching::look_budget`, a row of stamps' `A_FRAMES_WORTH`), the line
 //!   drawn alone until it is done, and frames asked for until then
 //!   (`Why::Look`). Not on a thread with a copy of the bodies, as the smoothing
-//!   is: a copy of the starting ball alone is longer than the frame, and the
+//!   is: a copy of the starting ball is 5 to 11 ms on the frame's thread and
+//!   of the review's finer one about 80, and the
 //!   key above already drops what was looked at for a view or a document
 //!   that has gone. In a test it is whole at once.
 //! * **Not while the view moves** (`Hani::view_moving`): what was seen is
@@ -59,11 +60,11 @@ use web_time::Instant;
 pub(super) const STEP_PX: f32 = 4.0;
 
 /// Points looked at together on every core, between which the frame asks
-/// whether it has time for more: 256 rays, about 0.6 ms on the starting
-/// ball at 1080p on twelve cores and twice that on the review's finer one
-/// (from the probe's whole look, 200 and 395 ms, over the points of its
-/// window: arithmetic), so a frame overruns its budget by little; and on
-/// one core, in the browser, under ten.
+/// whether it has time for more: 256 rays, about 0.45 ms on the starting
+/// ball at 1080p on twelve cores and 0.9 ms on the review's finer one (the
+/// whole look, about 230 and 450 ms in `docs/PERFORMANCE.md`, over the 509
+/// pieces of its window: arithmetic), so a frame overruns its budget by
+/// little; and on one core, in the browser, about twelve times that.
 const LOOK_PIECE: usize = 256;
 
 /// Steps the window is grown by on every side, so that each cell on the
@@ -369,7 +370,10 @@ impl Hani {
     /// Look at the points of `window` not yet looked at, the first surface
     /// of `volumes` under each, on every core, [`LOOK_PIECE`] at a time for
     /// as long as the frame has (`Sketching::look_budget`), and at least
-    /// one piece. Whether every point of the window has been looked at.
+    /// one piece. Whether the shading can be drawn in this frame: every
+    /// point of the window looked at, and, with a budget, no more than half
+    /// of it spent on the look, for the shading costs a few milliseconds
+    /// more (`docs/PERFORMANCE.md`); else the frame after draws it.
     fn look(&self, seen: &mut Seen, window: Window, volumes: &[&hani_core::Volume]) -> bool {
         let columns = seen.columns;
         let unlooked: Vec<usize> = window
@@ -398,10 +402,11 @@ impl Hani {
                 seen.points[*index] = shows;
             }
             if self.sketch.look_budget.is_some_and(|budget| began.elapsed() >= budget) {
-                return piece.last() == unlooked.last();
+                return false;
             }
         }
-        true
+        unlooked.is_empty()
+            || !self.sketch.look_budget.is_some_and(|budget| began.elapsed() >= budget / 2)
     }
 }
 
