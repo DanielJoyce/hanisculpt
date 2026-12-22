@@ -205,11 +205,17 @@ pub struct Stamp {
     /// length does not matter.
     pub tangent: Vec3,
     pub direction: BrushDirection,
+    /// The copy of a symmetry that carried the stroke's own stamp here:
+    /// [`Flip::IDENTITY`] for the stamp itself, set by [`Flip::carry`]. What
+    /// a stamp reads of the world for its own sake, the pattern, it reads
+    /// through this, so that a mirrored stamp lays the mirror image of what
+    /// the stroke lays (issue 432).
+    pub(crate) twin: Flip,
 }
 
 impl Stamp {
     pub fn new(centre: Vec3, normal: Vec3, direction: BrushDirection) -> Self {
-        Self { centre, normal, pressure: 1.0, tangent: Vec3::ZERO, direction }
+        Self { centre, normal, pressure: 1.0, tangent: Vec3::ZERO, direction, twin: Flip::IDENTITY }
     }
 
     pub fn with_pressure(mut self, pressure: f32) -> Self {
@@ -344,6 +350,8 @@ mod move_undo_tests;
 #[cfg(test)]
 mod tilt_tests;
 
+#[cfg(test)]
+mod pattern_mirror_tests;
 #[cfg(test)]
 mod twins_tests;
 

@@ -63,7 +63,7 @@ use super::{
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Stamp, Symmetry, admit,
 };
 use crate::brick::{INSIDE, OUTSIDE};
-use crate::pattern::{Pattern, Prepared};
+use crate::pattern::Pattern;
 use crate::volume::{BrickPreview, Volume};
 
 /// How far a crease cuts at full weight, as a share of what Draw moves.
@@ -656,11 +656,7 @@ impl Compound {
         }
         let region = &scratch.region;
 
-        let pattern = if self.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            self.pattern.prepare(voxel_size, normal, stamp.tangent)
-        };
+        let pattern = self.pattern.prepare(voxel_size, stamp);
         let slope = self.profile.slope();
         let frame = Frame::of(stamp);
 
