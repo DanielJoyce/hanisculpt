@@ -254,3 +254,83 @@ fn what_a_closed_shading_costs() {
         }
     }
 }
+
+#[test]
+fn zz_probe_through() {
+    let shaded = |region: &[Vec<Vec2>], at: Vec2| {
+        region.iter().filter(|outline| hani_core::outline::contains(outline, at)).count() % 2 == 1
+    };
+    for aside in [12.0_f32, 18.0, 24.0, 30.0] {
+        let mut app = cut_armed(Shape::Freehand);
+        armed_as(&mut app, Drawn { flip: false, through: false, orthographic: false });
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        let axes = app.view_axes().unwrap();
+        let toward = -axes.forward;
+        {
+            let volume = app.doc.active_volume_mut();
+            *volume = hani_core::Volume::new(volume.voxel_size());
+            volume.seed_sphere(-toward * 34.0 + axes.right * aside, 30.0);
+            super::cut_tests::union_sphere(volume, toward * 6.0 + axes.right * aside, 7.0);
+            volume.mark_everything_dirty();
+        }
+        app.rebuild_everything();
+        let size = Vec2::new(SIZE.x, SIZE.y);
+        let bodies = app.drawn_bodies();
+        let volumes: Vec<&hani_core::Volume> =
+            bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+        let spur_at = |x: f32| {
+            let (origin, ray) = app.camera.ray_through_pixel(Vec2::new(x, middle().y), size);
+            super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
+                .is_some_and(|t| (origin + ray * t).dot(toward) > -1.5)
+        };
+        let spur: Vec<f32> =
+            (0..SIZE.x as i32).map(|x| x as f32).filter(|x| spur_at(*x)).collect();
+        let (left, right) = (spur[0], spur[spur.len() - 1]);
+        println!("PROBE aside {aside}: spur from {left} to {right} px");
+        let spans = hani_core::first_solid_spans(
+            volumes[0],
+            axes.on_front(Vec2::new(aside, 0.0)),
+            axes.forward,
+            app.camera.reach(),
+        );
+        println!(
+            "PROBE spans {:?} next {:?}, eye {}, front {}, reach {}, bodies {}",
+            spans.first.map(|span| (span.enter, span.exit)),
+            spans.next_enter,
+            axes.eye,
+            axes.front,
+            app.camera.reach(),
+            volumes.len()
+        );
+        let middle_line: Vec<Vec2> = circle(Vec2::new((left + right) / 2.0, middle().y), 20.0)
+            .iter()
+            .map(|at| Vec2::new(at.x, at.y))
+            .collect();
+        println!(
+            "PROBE middle of the spur: {:?}",
+            app.closed_cutter(&middle_line, false, false).map(|(_, depth)| depth)
+        );
+        for offset in [-10.0_f32, -5.0, 0.0, 5.0, 10.0, 15.0] {
+            for radius in [6.0_f32, 10.0, 15.0, 20.0] {
+                let centre = Vec2::new(left + offset, middle().y);
+                let line: Vec<Vec2> =
+                    circle(centre, radius).iter().map(|at| Vec2::new(at.x, at.y)).collect();
+                let depth = app.closed_cutter(&line, false, false).map(|(_, depth)| depth);
+                let off = app.closed_shading(&line, false, false);
+                let on = app.closed_shading(&line, false, true);
+                let mut differ = 0;
+                for y in (centre.y - radius) as i32..=(centre.y + radius) as i32 {
+                    for x in (centre.x - radius) as i32..=(centre.x + radius) as i32 {
+                        let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                        differ += usize::from(shaded(&off, at) != shaded(&on, at));
+                    }
+                }
+                println!(
+                    "PROBE aside {aside} offset {offset} radius {radius}: {differ} px differ, {depth:?}"
+                );
+            }
+        }
+    }
+}
