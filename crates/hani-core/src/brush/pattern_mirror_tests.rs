@@ -376,12 +376,11 @@ proptest::proptest! {
         kind in 0..KINDS.len(),
         scale in float_in(4.0..=9.0),
         depth in float_in(0.3..=1.0),
-        which in 0..20usize,
+        which in 0..symmetries().len(),
         towards in proptest::array::uniform3(float_in(0.1..=1.0)),
     ) {
         let (writer, kind) = (WRITERS[writer], KINDS[kind]);
-        let all = symmetries();
-        let (name, symmetry) = &all[which % all.len()];
+        let (name, symmetry) = &symmetries()[which];
         let stamps = stroke(Vec3::from(towards).normalize());
         proptest::prop_assume!(nearest_copy(*symmetry, &stamps) > CLEAR);
         let pattern = Pattern { kind, scale_mm: scale, depth };

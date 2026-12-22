@@ -147,8 +147,7 @@ impl Pattern {
         self.kind == PatternKind::None || self.depth <= 0.0 || self.scale_mm <= 0.0
     }
 
-    /// Resolve everything that is constant across one stamp:
-    /// [`Prepared::OFF`] for a pattern that changes nothing.
+    /// Resolve everything that is constant across one stamp.
     ///
     /// The projection axes and the reciprocal scale do not vary per voxel, and
     /// this is called once per voxel inside the hottest loop in the project,
@@ -162,9 +161,6 @@ impl Pattern {
     /// the copy's own place (issue 432). The stroke's own stamp reads the
     /// world as it is.
     pub fn prepare(&self, voxel_size: f32, stamp: &Stamp) -> Prepared {
-        if self.is_off() {
-            return Prepared::OFF;
-        }
         if stamp.twin == Flip::IDENTITY {
             return self.prepare_at(voxel_size, stamp.normal, stamp.tangent, None);
         }
