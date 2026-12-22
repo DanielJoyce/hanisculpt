@@ -134,8 +134,8 @@ pub(super) fn shaded_and_cut_of(
     let wall = shown
         .closed
         .then(|| {
-            let (flip, through) =
-                (app.sketch_flip(CutDrag::Carve), app.sketch_through(CutDrag::Carve));
+            let carve = super::part_tool::CutDrag::Carve;
+            let (flip, through) = (app.sketch_flip(carve), app.sketch_through(carve));
             app.closed_cutter(&shown.line, flip, through).ok()
         })
         .flatten()
