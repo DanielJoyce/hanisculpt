@@ -94,12 +94,14 @@ git -C "$main" commit -qm toy
 git -C "$main" push -q origin main
 
 # What the main checkout's `target/` holds: this checkout's build, and that of
-# a crate that was on a branch once and that Cargo.lock no longer names.
+# a crate that was on a branch once and that Cargo.lock no longer names, in one
+# profile without the file that says what it was compiled from.
 crate "$main/crates/extra" extra ''
 speaks "$main/crates/extra" "main's extra"
 serial "$main" test
 serial "$main" check
 serial "$main" build --release
+rm "$main"/target/release/deps/extra-*.d
 rm -rf "$main/crates/extra"
 git -C "$main" checkout -q .
 serial "$main" run
@@ -152,6 +154,25 @@ worktree given
 out=$(cd "$toy/given" && CARGO_TARGET_DIR="$toy/elsewhere" scripts/cargo-serial.sh run 2>"$err")
 rule "a CARGO_TARGET_DIR that is given is used" test -d "$toy/elsewhere/debug"
 rule "and nothing else is made" not test -e "$toy/given/target"
+given() { # TREE FOLDER: runs in the worktree with that CARGO_TARGET_DIR
+    out=$(cd "$toy/$1" && CARGO_TARGET_DIR="$2" scripts/cargo-serial.sh run 2>"$err") || out="exit $?"
+}
+given b "$toy/elsewhere"
+rule "a second checkout is refused it" prints "exit 1"
+rule "and told whose it is" grep -q "build folder of $toy/given," "$err"
+given given "$toy/elsewhere"
+rule "and the first goes on using it" prints given
+given given "$main/target"
+rule "the main checkout's own is refused" prints "exit 1"
+given given "$toy/b/target/check"
+rule "and another worktree's" prints "exit 1"
+given given "$toy/c/target/later"
+rule "though nothing is built there yet" prints "exit 1"
+given b "$toy/b/target"
+rule "but its own is not" prints b
+rm "$toy/elsewhere/.hani-checkout"
+given given "$toy/elsewhere"
+rule "and one that was built in and names nobody" prints "exit 1"
 
 # A cargo is writing the main checkout's folder, here a lock held as cargo
 # holds it. The worktree waits, saying so, and has taken nothing until then.
@@ -191,7 +212,20 @@ case " \$* " in *" --reflink=always "*)
 esac
 exec $(command -v cp) "\$@"
 EOF
-chmod +x "$toy"/{killed,refuses}/cp
+# One that notes a seed under way without a lock of its own.
+mkdir "$toy/looks" "$toy/old-python"
+cat >"$toy/looks/cp" <<EOF
+#!/bin/bash
+touch "$toy/looked"
+flock --nonblock "$toy/looks-on/target/.hani-seed.lock" touch "$toy/unlocked"
+exec $(command -v cp) "\$@"
+EOF
+cat >"$toy/old-python/python3" <<'EOF'
+#!/bin/bash
+printf '%s\n' "Traceback (most recent call last):" "SyntaxError: invalid syntax" >&2
+exit 1
+EOF
+chmod +x "$toy"/{killed,refuses,looks}/cp "$toy/old-python/python3"
 
 worktree cut
 (cd "$toy/cut" && PATH="$toy/killed:$PATH" setsid --wait scripts/cargo-serial.sh run >/dev/null 2>&1) || true
@@ -209,6 +243,30 @@ rule "and that is said" grep -q 'could not clone' "$err"
 rule "and the code is right" prints plain
 out=$(cd "$toy/plain" && PATH="$toy/refuses:$PATH" scripts/cargo-serial.sh run 2>"$err")
 rule "and it is said once" not grep -q 'could not clone' "$err"
+
+worktree looks-on
+(cd "$toy/looks-on" && PATH="$toy/looks:$PATH" scripts/cargo-serial.sh run >/dev/null 2>&1)
+rule "a seed keeps a second one of the same folder out" test -e "$toy/looked" -a ! -e "$toy/unlocked"
+
+worktree unchosen
+out=$(cd "$toy/unchosen" && PATH="$toy/old-python:$PATH" scripts/cargo-serial.sh run 2>"$err")
+rule "when the choosing fails, the reason is given" grep -q "seed-target: .*SyntaxError: invalid syntax" "$err"
+rule "and the code is right all the same" prints unchosen
+
+worktree tagged
+mkdir "$toy/tagged/target"
+serial "$toy/tagged" check
+rule "a build folder is tagged as a cache, though it was there" test -e "$toy/tagged/target/CACHEDIR.TAG"
+rule "and so is the one for checks" test -e "$toy/tagged/target/check/CACHEDIR.TAG"
+
+# As a later cargo might, whose locks have other names.
+for lock in "$main"/target/debug/.cargo-{lock,build-lock}; do mv "$lock" "$lock.away"; done
+worktree no-locks
+serial "$toy/no-locks" run
+rule "a profile with none of cargo's locks is not taken" compiled some-dep
+rule "and that is said" grep -q "seed-target: nothing says whether a cargo is writing the main checkout's debug" "$err"
+rule "and the others are" test -d "$toy/no-locks/target/release/deps"
+for lock in "$main"/target/debug/.cargo-{lock,build-lock}; do mv "$lock.away" "$lock"; done
 
 # The log of the locks.
 log="$main/.git/hani-cargo.log"
@@ -229,6 +287,7 @@ rule "and the newest is among them" grep -qE "${tab}check${tab}b${tab}check$" "$
 
 printf '%s\n' "0${tab}60${tab}100${tab}build${tab}x${tab}test" "100${tab}100${tab}4000${tab}build${tab}x${tab}gate" \
     "10${tab}15${tab}20${tab}check${tab}y${tab}clippy" >"$log"
+cp "$log" "$toy/whole"
 cat >"$toy/expected" <<'EOF'
 from 1970-01-01 00:00 to 1970-01-01 00:00
 WORKTREE                 LANE    RUNS     WAITED    LONGEST       HELD    LONGEST
@@ -238,6 +297,51 @@ y                        check      1    0:00:05    0:00:05    0:00:05    0:00:0
 (all)                    check      1    0:00:05    0:00:05    0:00:05    0:00:05
 EOF
 rule "lock-log.sh adds it up" diff "$toy/expected" <(cd "$main" && TZ=UTC scripts/lock-log.sh)
+
+{ printf '%s\n' "5${tab}ld${tab}test"; cat "$toy/whole"; printf %s "17${tab}18"; } >"$log"
+rule "and passes over a line cut short, first or last" diff "$toy/expected" <(cd "$main" && TZ=UTC scripts/lock-log.sh)
+printf %s "17${tab}18" >"$log"
+rule "and says so when there is no other" grep -q 'nothing whole' <(cd "$main" && scripts/lock-log.sh)
+
+# A dependency that Cargo.lock gives a source, but that the main checkout built from
+# a path when it was on some branch. The worktree has it from a path too, with
+# other code, and files older than the main checkout's build. From here on the
+# main checkout's build of it is no dependency's, so this comes last.
+patched() { # TREE WORD: a vendored copy in place of the repository's
+    crate "$1/vendor/some-dep" some-dep ''
+    printf '[workspace]\n' >>"$1/vendor/some-dep/Cargo.toml"
+    printf 'fn main() { println!("cargo::rerun-if-changed=build.rs"); }\n' >"$1/vendor/some-dep/build.rs"
+    printf 'pub fn dep() -> &%sstatic str { "%s" }\n' "'" "$2" >"$1/vendor/some-dep/src/lib.rs"
+    printf '[patch."file://%s"]\nsome-dep = { path = "vendor/some-dep" }\n' "$toy/dep" >>"$1/Cargo.toml"
+    printf 'pub fn says() -> String { some_dep::dep().to_string() }\n' >"$1/crates/engine/src/lib.rs"
+}
+named() { # TREE WORD: a crate of ours with the dependency's name, beside it
+    crate "$1/crates/some-dep" some-dep ''
+    sed -i 's/0\.1\.0/0.2.0/' "$1/crates/some-dep/Cargo.toml"
+    speaks "$1/crates/some-dep" "$2"
+    printf 'ours = { path = "../some-dep", package = "some-dep" }\n' >>"$1/crates/app/Cargo.toml"
+    printf 'fn main() { println!("{}", ours::says()); }\n' >"$1/crates/app/src/main.rs"
+}
+built_from_a_path() { # HOW: then a worktree called HOW does the same
+    "$1" "$main" "main's $1"
+    serial "$main" run
+    cp "$main/Cargo.lock" "$toy/lock"
+    git -C "$main" checkout -q .
+    git -C "$main" clean -qfd
+    worktree "$1"
+    "$1" "$toy/$1" "$1"
+    [ "$1" = patched ] || cp "$toy/lock" "$toy/$1/Cargo.lock"
+    find "$toy/$1" -type f -not -path '*/.git' -exec touch -d 2001-01-01 {} +
+    serial "$toy/$1" run
+}
+built_from_a_path named
+rule "a crate of ours with a dependency's name is not taken" prints named
+rm -rf "$main/target"
+serial "$main" run
+built_from_a_path patched
+rule "nor a dependency that the main checkout built from a path" prints patched
+"$main/scripts/seed-target.sh" "$main" "$toy/b" "$toy/bare" 2>"$err"
+rule "and nothing of it is, its build script's work among it" not test -n "$(find "$toy/bare" -name '*some[-_]dep*' -print -quit)"
 
 # trees.sh: the build folder is no untracked file, and goes with the worktree.
 git -C "$toy/plain" checkout -q .

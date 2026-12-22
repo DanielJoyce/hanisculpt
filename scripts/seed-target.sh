@@ -13,18 +13,21 @@
 # other, and from then on this returns at once.
 #
 # * What is cloned: `.fingerprint`, `build` and `deps` of every profile and
-#   target of MAIN's `target/` that FOLDER has not got, and of those only what
-#   belongs to a package that has a `source` in HERE's Cargo.lock (a registry, a
-#   repository). A package without one is a crate of ours. cargo calls such a
-#   crate fresh when no source file is newer than what was built, so MAIN's
-#   build of it could pass here for this worktree's. The list is of what may
-#   be taken, not of what may not: a crate that MAIN built from a branch and
-#   this worktree has never heard of is not taken either.
+#   target of MAIN's `target/` that FOLDER has not got, and of those only the
+#   packages of which all that MAIN built came from cargo's home (a registry, a
+#   repository), which the `.d` file of each unit says. So no crate of ours:
+#   cargo calls such a crate fresh when no source file is newer than what was
+#   built, and MAIN's build of it could pass here for this worktree's. The same
+#   goes for a dependency that MAIN once built from a path (`[patch]`, a
+#   vendored copy), whatever Cargo.lock says of it, here or there. It is a list
+#   of what may be taken, not of what may not: what does not say where it came
+#   from is not taken.
 # * It is taken under cargo's own lock on each of MAIN's profiles, shared, so
 #   never from one that a cargo is writing, the maintainer's or an editor's
 #   among them, which hold none of our locks. cargo has let go of it by the
 #   time it runs a test or the application (seen with cargo 1.98), so the wait
-#   is for compiling only.
+#   is for compiling only. A profile with neither of the lock files known here
+#   (a later cargo may name them otherwise) is not taken, and this says so.
 # * Each profile is made whole in `.hani-seed` and renamed into place. A run
 #   that is killed half way leaves that folder and no `.hani-seeded`; the next
 #   removes the one and starts again.
@@ -40,18 +43,22 @@ here=$2
 folder=$3
 
 [ -e "$folder/.hani-seeded" ] && exit 0
+
+# cargo writes this only into a folder it makes itself, and a worktree's first
+# run may be a check, whose folder is inside `target/`.
+mkdir -p "$folder"
+for made in "$here/target" "$folder"; do
+    if [ -d "$made" ] && [ ! -e "$made/CACHEDIR.TAG" ]; then
+        printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n' \
+            >"$made/CACHEDIR.TAG"
+    fi
+done
+
 [ -d "$main/target" ] || exit 0
 
 # The caller's own standard error, kept for where a step's is in a file.
 exec 5>&2
 say() { echo "seed-target: $*" >&5; }
-
-if [ ! -d "$folder" ]; then
-    mkdir -p "$folder"
-    # cargo writes this only into a folder it makes itself.
-    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n' \
-        >"$folder/CACHEDIR.TAG"
-fi
 
 # A clone still running after its script was killed holds this too.
 exec 8>"$folder/.hani-seed.lock"
@@ -65,29 +72,60 @@ mkdir "$work"
 # ended by a NUL. cargo names all that one unit builds after the unit's hash.
 dependencies() {
     python3 -I -c '
-import os, re, sys, tomllib
+import os, re, sys
 
-ours, others = set(), set()
-with open(sys.argv[1], "rb") as lock:
-    for package in tomllib.load(lock)["package"]:
-        (others if "source" in package else ours).add(package["name"])
+home, target = sys.argv[1:]
+
+# Where the sources of a dependency are: what cargo fetched, and what a build
+# script wrote for it.
+fetched = [os.path.join(home, part, "") for part in ("registry", "git")]
+places = tuple(fetched + [os.path.realpath(place) + "/" for place in fetched] + [target + "/"])
+
+def sources(file):
+    """What one unit was compiled from: the first rule of its .d file."""
+    with open(file, encoding="utf-8", errors="surrogateescape") as lines:
+        for line in lines:
+            _, colon, paths = line.rstrip("\n").partition(": ")
+            if colon and not line.startswith("#"):
+                return [path.replace("\\ ", " ") for path in re.split(r"(?<!\\) ", paths) if path]
+    return []
+
+HASH = re.compile(r"-([0-9a-f]{16})(\.|$)")
+built = {}
+for folder in ["deps"] + [entry.path for entry in os.scandir("build") if entry.is_dir()]:
+    for name in os.listdir(folder):
+        found = HASH.search(name)
+        if found and name.endswith(".d"):
+            built.setdefault(found[1], []).append(os.path.join(folder, name))
+
+# A package is taken whole or not at all. A unit that ran a build script has no
+# .d file and goes with the rest of its package; any other without one was not
+# finished, and nothing says what it came from.
+units, unsure = {}, set()
+for unit in os.listdir(".fingerprint"):
+    package, _, hash = unit.rpartition("-")
+    units.setdefault(package, {})[hash] = unit
+    files = built.get(hash, [])
+    paths = [path for file in files for path in sources(file)]
+    ran = any(name.startswith("run-build-script") for name in os.listdir(os.path.join(".fingerprint", unit)))
+    if not all(path.startswith(places) for path in paths) or not (paths or ran):
+        unsure.add(package)
 
 def show(folder, name):
     sys.stdout.buffer.write(os.fsencode(os.path.join(folder, name)) + b"\0")
 
 hashes = set()
-for unit in os.listdir(".fingerprint"):
-    package, _, hash = unit.rpartition("-")
-    if package in others - ours:
+for package in units.keys() - unsure:
+    for hash, unit in units[package].items():
         hashes.add(hash)
         show(".fingerprint", unit)
         if os.path.isdir(os.path.join("build", unit)):
             show("build", unit)
 for name in os.listdir("deps"):
-    found = re.search(r"-([0-9a-f]{16})(\.|$)", name)
+    found = HASH.search(name)
     if found and found[1] in hashes:
         show("deps", name)
-' "$here/Cargo.lock"
+' "${CARGO_HOME:-$HOME/.cargo}" "$main/target"
 }
 
 # In a subshell for each: cargo's locks are let go when it ends.
@@ -110,13 +148,17 @@ clone() (
 taken=()
 while IFS= read -r -d '' profile; do
     [ -e "$folder/$profile" ] && continue
+    if [ ! -e "$main/target/$profile/.cargo-lock" ] && [ ! -e "$main/target/$profile/.cargo-build-lock" ]; then
+        say "nothing says whether a cargo is writing the main checkout's $profile; its dependencies are built here"
+        continue
+    fi
     # Not `if clone`: bash would then run on after a failure inside it.
     set +e
     (set -e; clone "$profile") 2>"$work/errors"
     status=$?
     set -e
     if [ "$status" -ne 0 ]; then
-        say "could not clone the main checkout's dependencies ($(head -n 1 "$work/errors")); the rest are built here"
+        say "could not clone the main checkout's dependencies ($(tail -n 1 "$work/errors")); the rest are built here"
         break
     fi
     mkdir -p "$(dirname "$folder/$profile")"

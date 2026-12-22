@@ -35,9 +35,10 @@
 #   Until 2026-12-22 all worktrees shared one folder, and each change of
 #   checkout built the workspace's crates again: 151 s for a worktree in
 #   which nothing had changed (issue 610, measured there). A new folder is
-#   given the main checkout's dependencies as clones: `seed-target.sh`. With
-#   CARGO_TARGET_DIR set, that folder is used as it is and none of this is
-#   done: give no two checkouts the same one.
+#   given the main checkout's dependencies as clones: `seed-target.sh`.
+# * With CARGO_TARGET_DIR set, that folder in their place, not seeded, for one
+#   checkout: the first to be given it is written in it, and any other is
+#   refused (`given_folder` below). `--target-dir` is not looked at.
 # * A line for each lock taken, in `hani-cargo.log` beside the locks:
 #   `lane_let_go` below. `scripts/lock-log.sh` reads it back.
 # * For a test or bench run, a folder of its own in the temporary directory
@@ -236,8 +237,42 @@ if [ "$lane" = check ] && [ -z "${HANI_CARGO_NO_LOCK:-}" ]; then
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
+
+# Refuses a CARGO_TARGET_DIR that is another checkout's: cargo would call that
+# one's crates fresh and run its code (see the head of this file). A folder is
+# a checkout's if it is in its `target/`, or if `.hani-checkout` in it names
+# it. That file is linked into place whole, so of two that come at once one is
+# written and both read it. A folder that cargo has built in and that names
+# nobody may be anyone's.
+given_folder() {
+    local folder=$1 tree whose="" mark
+    folder=$(realpath -m -- "$folder")
+    while IFS= read -r -d '' tree; do
+        case "$tree" in "worktree "*) tree=$(realpath -m -- "${tree#worktree }") ;; *) continue ;; esac
+        case "$folder/" in "$tree/target/"*) whose=$tree ;; esac
+    done < <(git worktree list --porcelain -z)
+    if [ -z "$whose" ]; then
+        if [ ! -e "$folder/.hani-checkout" ] && [ -e "$folder/.rustc_info.json" ]; then
+            whose="a checkout it does not name"
+        else
+            mkdir -p "$folder"
+            mark=$(mktemp "$folder/.hani-checkout.XXXXXX")
+            printf '%s\n' "$here" >"$mark"
+            ln -T "$mark" "$folder/.hani-checkout" 2>/dev/null || true
+            rm -f "$mark"
+            whose=$(cat "$folder/.hani-checkout")
+        fi
+    fi
+    if [ "$whose" != "$here" ]; then
+        echo "cargo-serial: CARGO_TARGET_DIR is the build folder of $whose, whose code cargo would run here; give another" >&2
+        return 1
+    fi
+}
+
 seed=""
-if [ "$here" != "$main" ] && [ -z "${CARGO_TARGET_DIR:-}" ]; then
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    given_folder "$CARGO_TARGET_DIR"
+elif [ "$here" != "$main" ]; then
     if [ "$lane" = check ]; then
         export CARGO_TARGET_DIR="$here/target/check"
     else

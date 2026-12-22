@@ -26,9 +26,13 @@
 # removed and all of it is in origin/main.
 #
 # A worktree's build folders (`target/`, scripts/cargo-serial.sh) are inside it
-# and go with it. The table's SIZE is what removing it would give back: on
-# btrfs what no other folder shares, since the dependencies in there are clones
-# of the main checkout's; elsewhere all it holds.
+# and go with it. The table's FREES is what removing it would give back at
+# least. On btrfs that is what the filesystem calls exclusive: the dependencies
+# in there are clones of the main checkout's, and are not counted. Nor is what
+# only `target/` and `target/check/` share between them, which does come back:
+# once the main checkout has built its dependencies anew, that is the clones
+# both were given. btrfs says of an extent that it is shared, not with whom.
+# Elsewhere it is all the worktree holds.
 #
 # 2026-12-05: thirty-one worktrees, each with a build directory of its own and
 # no clones, had taken 390 GB and the disk to 96 in a hundred before anyone
@@ -130,12 +134,12 @@ remove() {
     fi
 }
 
-# What removing a worktree would give back: see the head of this file.
+# What removing a worktree would give back at least: see the head of this file.
 size_of() {
     local bytes
     bytes=$(btrfs filesystem du --summarize --raw "$1" 2>/dev/null | awk 'NR == 2 { print $2 }') || bytes=""
     if [[ $bytes =~ ^[0-9]+$ ]]; then
-        numfmt --to=iec "$bytes"
+        echo ">=$(numfmt --to=iec --round=down "$bytes")"
     else
         du -sh "$1" 2>/dev/null | cut -f1
     fi
@@ -146,10 +150,10 @@ used_percent() { df --output=pcent "$main" | tail -1 | tr -dc '0-9'; }
 
 case "$mode" in
     table)
-        printf '%-9s %-34s %-8s %5s %6s  %s\n' STATE BRANCH HEAD DAYS SIZE WORKTREE
+        printf '%-9s %-34s %-8s %5s %7s  %s\n' STATE BRANCH HEAD DAYS FREES WORKTREE
         while IFS=$'\t' read -r path head branch; do
             [ -n "$path" ] || continue
-            printf '%-9s %-34s %-8s %5s %6s  %s\n' \
+            printf '%-9s %-34s %-8s %5s %7s  %s\n' \
                 "$(state_of "$path" "$head")" "$branch" "${head:0:7}" \
                 "$(days_since_commit "$head")" "$(size_of "$path")" "$(basename "$path")"
         done < <(list)

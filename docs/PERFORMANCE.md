@@ -3854,7 +3854,9 @@ line added inside `Volume::voxel_size`, which the whole engine calls, cost
 110 s for the same command after the engine's own tests were built (load
 6.50).
 
-- **The clones** took 1.15 s for three profiles (`time`, load 3.48), and the
+- **The clones** took 1.1 s for three profiles (`time`, three runs, 1.08 to
+  1.13 s, load 3.64). Choosing them is 0.24 s of it, where reading `Cargo.lock`
+  in place of what each unit was compiled from was 0.15 s (five runs each). The
   disk's used bytes rose by 65 MB, which is their metadata (`df`; another
   agent was at work, so it is no better than that).
 - **With no clones** the first build is 416 s and 266 crates, against 4. That
@@ -3865,11 +3867,10 @@ line added inside `Volume::voxel_size`, which the whole engine calls, cost
   12 s and compiled 8 crates, the second 1 s (load 6.56).
 - **The disk** (`btrfs filesystem du -s`): after its first build a worktree's
   folder reads 10.5 GiB, 7.7 of it shared with the main checkout and 2.85 its
-  own. After the three test commands of the gate and one build of the whole
-  workspace its own part was 12.6 GiB. The two shared folders held 50.8 GiB of their
-  own that day (36.9 and 13.9), whatever the number of worktrees; so from
-  about the fifth busy worktree on (arithmetic) this takes more disk than
-  they did.
+  own. After a whole gate and the edits before it, its own part was
+  15.41 GiB, 9.34 of it `incremental`. The two shared folders held 50.8 GiB of
+  their own that day (36.9 and 13.9), whatever the number of worktrees; so from
+  the fourth busy worktree on (arithmetic) this takes more disk than they did.
 
 ## One table of sections (issue 436, 2026-12-17)
 

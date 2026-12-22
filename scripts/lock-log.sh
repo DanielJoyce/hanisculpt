@@ -4,7 +4,8 @@
 # What was waited for cargo's locks on this machine and how long they were
 # held, by worktree and lane, the longest waiting first, with a line for each
 # lane's whole. From the log `scripts/cargo-serial.sh` keeps (`lane_let_go`
-# there says what a line holds, and which runs write none).
+# there says what a line holds, and which runs write none). A line that is not
+# whole (a disk that was full) is passed over.
 #
 #   scripts/lock-log.sh
 
@@ -15,8 +16,13 @@ if [ ! -s "$log" ]; then
     echo "lock-log: nothing logged yet"
     exit 0
 fi
+lines=$(awk -F'\t' 'NF == 6 && $1 $2 $3 ~ /^[0-9]+$/' "$log")
+if [ -z "$lines" ]; then
+    echo "lock-log: nothing whole in the log"
+    exit 0
+fi
 printf 'from %(%F %H:%M)T to %(%F %H:%M)T\n' \
-    "$(head -n 1 "$log" | cut -f1)" "$(tail -n 1 "$log" | cut -f3)"
+    "$(head -n 1 <<<"$lines" | cut -f1)" "$(tail -n 1 <<<"$lines" | cut -f3)"
 printf '%-24s %-6s %5s %10s %10s %10s %10s\n' WORKTREE LANE RUNS WAITED LONGEST HELD LONGEST
 awk -F'\t' '
     function add(key, waited, held) {
@@ -24,12 +30,12 @@ awk -F'\t' '
         wait[key] += waited; if (waited > wait_most[key]) wait_most[key] = waited
         hold[key] += held; if (held > hold_most[key]) hold_most[key] = held
     }
-    NF == 6 { add($5 "\t" $4, $2 - $1, $3 - $2); add("(all)\t" $4, $2 - $1, $3 - $2) }
+    { add($5 "\t" $4, $2 - $1, $3 - $2); add("(all)\t" $4, $2 - $1, $3 - $2) }
     END {
         for (key in runs)
             printf "%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\n", key ~ /^\(all\)/, wait[key], key,
                 runs[key], wait[key], wait_most[key], hold[key], hold_most[key]
-    }' "$log" | sort -t$'\t' -k1,1n -k2,2nr -k3,4 |
+    }' <<<"$lines" | sort -t$'\t' -k1,1n -k2,2nr -k3,4 |
     awk -F'\t' '
         function clock(s) { return sprintf("%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) }
         { printf "%-24s %-6s %5d %10s %10s %10s %10s\n", $3, $4, $5, clock($6), clock($7), clock($8), clock($9) }'

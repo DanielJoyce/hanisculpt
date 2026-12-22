@@ -146,7 +146,8 @@ file made and taken away again meanwhile is not seen by either.
   for a worktree in which nothing had changed (issue 610, 2026-12-22). Now
   each has its own `target/`, given the main checkout's dependencies as
   copy-on-write clones (`seed-target.sh`), which take no disk until one side
-  changes, and never given a crate of ours. The numbers are in
+  changes, and never given what was built from a path, which any crate of
+  ours is. The numbers are in
   `docs/PERFORMANCE.md`, "A build folder for each worktree". A compiler cache
   (kache) was measured on the ticket and gave nothing more to someone who
   edits.
