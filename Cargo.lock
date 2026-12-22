@@ -1156,6 +1156,7 @@ dependencies = [
  "rayon",
  "rfd",
  "serde_json",
+ "sysinfo",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wayland-client",

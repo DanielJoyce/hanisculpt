@@ -25,6 +25,9 @@ pub mod file;
 pub mod fill;
 pub mod finish;
 pub mod flatten;
+pub mod growth;
+#[cfg(test)]
+mod growth_tests;
 pub mod layer_file;
 #[cfg(test)]
 mod layer_tests;

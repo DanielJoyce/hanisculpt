@@ -30,14 +30,14 @@
 
 use super::*;
 use crate::message::{
-    AddMessage, AirbrushMessage, CoatsMessage, ConfirmChoice, CoresMessage, DecalMessage,
-    DeformMessage, DesignerMessage, DockTab, DockWidthMessage, ExportDetail, ExportFormat,
-    FacingMessage, FormMessage, HelpMessage, HollowMessage, ImportPayload, KeepMessage, KeySetting,
-    LayersMessage, LensMessage, MapsMessage, MaskGenerator, MeasureMessage, ModelsMessage,
-    OverhangMessage, PaintTouch, PaintingMessage, PanelSection, PointerButton, PointerEvent,
-    RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage, ScaleMessage, ShelfMessage,
-    SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting, StudioMessage, TopMenu,
-    TouchPhase, TouchSetting, TurnMessage, WorkbenchMessage, Workspace,
+    AddMessage, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice, CoresMessage,
+    DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage, ExportDetail,
+    ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage, ImportPayload,
+    KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
+    MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
+    PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
+    ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
+    StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 
@@ -327,6 +327,7 @@ walk! {
         Message::Scale(ScaleMessage::SystemMeasured(1.0)),
     Message::Scale(_) => Message::Scale(ScaleMessage::Applied),
     Message::Lens(_) => Message::Lens(LensMessage::FieldOfView(40.0)),
+    Message::Ceiling(_) => Message::Ceiling(CeilingMessage::Set(4.0)),
     Message::DockWidth(_) => Message::DockWidth(DockWidthMessage::Grabbed),
     Message::Turn(TurnMessage::Moved(_)) =>
         Message::Turn(TurnMessage::Moved(iced::Point::new(1.0, 1.0))),

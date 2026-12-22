@@ -450,6 +450,13 @@ impl Hani {
             self.painting.decal.last_size = dab.size;
         }
         let held = self.painting.decal.held().clone();
+        if self.no_room_for_the_decals_layers(&held, finish) {
+            if let Some(gesture) = self.painting.decal.gesture.as_mut() {
+                gesture.preview.clear();
+            }
+            self.refresh_overlay();
+            return;
+        }
         let before = self.before_the_dab();
         // A finish goes on the Varnish layer it was taken on.
         let mut made = !finish && self.decal_layer();
@@ -579,11 +586,7 @@ impl Hani {
     /// layer is not a decal's own, being where its metallic slots go (see
     /// `app/decal_slots.rs`). Its entry waits for the dab's.
     fn decal_layer(&mut self) -> bool {
-        use hani_core::paint::layers::Blend;
-        let layers = self.doc.active_volume().layers();
-        let active = layers.metas()[layers.active()].clone();
-        // A Varnish layer holds finishes, never a decal's colours.
-        if active.name.starts_with("Decal") && !active.metal && active.blend != Blend::Varnish {
+        if !self.wants_a_decal_layer() {
             return false;
         }
         let name = self.painting.decal.held().name.clone();
@@ -591,6 +594,36 @@ impl Hani {
             .active_volume_mut()
             .add_layer(format!("Decal: {name}"), hani_core::paint::layers::Blend::Normal)
             .is_some()
+    }
+
+    /// Whether the active layer is not a decal's own, so that a dab makes
+    /// one over it (`Hani::decal_layer`).
+    fn wants_a_decal_layer(&self) -> bool {
+        use hani_core::paint::layers::Blend;
+        let layers = self.doc.active_volume().layers();
+        let active = &layers.metas()[layers.active()];
+        // A Varnish layer holds finishes, never a decal's colours.
+        !(active.name.starts_with("Decal") && !active.metal && active.blend != Blend::Varnish)
+    }
+
+    /// Whether the layers a dab may make, its own and its metal slots'
+    /// (`app/decal_slots.rs`), would take the document past its ceiling,
+    /// said on the status line if so (`app/ceiling.rs`). An empty layer
+    /// adds to the charge only by making a stack of one plain layer into
+    /// one that is put together, so one is asked for, and a metal layer
+    /// already there leaves nothing to ask. The dab's own paint is held to
+    /// the ceiling at the press, as a stroke's is.
+    fn no_room_for_the_decals_layers(&mut self, held: &Held, finish: bool) -> bool {
+        let metal = !self.painting.decal.as_stamp
+            && held.slots.is_some()
+            && held.paints.iter().any(|paint| paint.metal != super::layers::Metal::No);
+        if !(metal || (!finish && self.wants_a_decal_layer())) {
+            return false;
+        }
+        let new = hani_core::paint::layers::LayerMeta::plain(0, "");
+        let change =
+            hani_core::paint::growth::PaintChange::Added { metas: vec![new], laid: Vec::new() };
+        self.no_room_to_paint("the decal's layer", &change)
     }
 
     /// The entry a stroke ends as: the stroke, and a decal layer it made

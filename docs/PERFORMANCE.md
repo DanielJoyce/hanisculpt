@@ -3652,6 +3652,60 @@ before) and 1.7 in the third; its median was 1.1 to 1.8 after and 1.1
 to 1.4 before, and nothing it runs is changed beyond a `Stamp` larger by
 one `Flip`, so I read that as the load's.
 
+### The memory ceiling asked (2026-12-21, issue 557)
+
+What a stroke's press, a coat, a new layer and a Fill cost to ask of the
+memory ceiling before they write. Not a change made for speed: each road
+that grows paint now asks first. Measured with `what_the_ceiling_asks_cost`
+(`paint/growth_tests.rs`, ignored; `cargo test --release -p hani-core
+--lib what_the_ceiling_asks_cost -- --ignored --nocapture`), on the
+i7-10850H shared with other agents' builds, a loop of 500 ms a cell. A 30 mm ball, the one a new
+document opens with, coated and with an empty second layer over the
+coat:
+
+| Voxel, mm | Bricks (paintable) | Charged | Press | Coat | Empty layer | Whole-surface Fill | Coat under Mask All |
+|---|---|---|---|---|---|---|---|
+| 0.25 | 408 (320) | 126 MB | 0.004 | 0.023, 0.023 | 0.006, 0.006 | 0.297, 0.303 | 0.009 |
+| 0.125 | 2,410 (1,154) | 454 MB | 0.018, 0.017 | 0.114, 0.103 | 0.023, 0.020 | 1.000, 1.000 | 0.046 |
+| 0.0625 | 16,554 (4,610) | 1,813 MB | 0.118, 0.117 | 0.506, 0.672 | 0.081, 0.106 | 4.717, 5.605 | 0.257 |
+
+Milliseconds; two runs where there are two, the first before bricks
+wholly under the mask were left out of the count and the second after,
+on top of `origin/main` (load, `uptime`, 4.72 to 9.21 for the first and
+3.70 to 7.30 for the second). On a body with no mask the second run asks
+one more boolean a brick; the 0.0625 rows moved both ways between runs
+of the other rows too, and I read their rise as the load's. The Fill
+names each brick once for every voxel it reaches (128 a brick here, the
+worst a band of two voxels gives), and the ask counts each once.
+
+The press asks the census, `charged`, and nothing else, so its column
+is the census's cost. The same ball bare is charged 42 MB (41,954,464
+bytes) and 126 MB with one coat (125,858,464), at 0.25 mm, by an earlier
+form of the same instrument. No ask is made at a stamp: a stroke
+admitted at its press runs as it did.
+
+**The spongechop is asked early** (round two of pull request 600). A coat
+is asked as `PaintChange::Added` with every paintable brick laid on each
+new layer (`Hani::coat_change`), which is exact for the base coat, the
+zenithal and the varnish, and early for the spongechop, whose middle and
+light layers lay only where a dab reached. The same instrument, a base
+coat on the same ball and then a spongechop of three new layers, what was
+asked against what the charge rose by, on the same machine (load 6.04,
+5.89, 6.30 before the run and 2.71, 4.13, 5.37 after):
+
+| Voxel, mm | Asked, bytes | Laid, bytes | Early by | Spongechop | Base coat |
+|---|---|---|---|---|---|
+| 0.25 | 125,856,000 | 103,044,600 | 22.1% | 624 ms | 166 ms |
+| 0.125 | 453,868,200 | 369,702,000 | 22.8% | 2,245 ms | 577 ms |
+| 0.0625 | 1,813,113,000 | 1,446,295,200 | 25.4% | 9,303 ms | 2,516 ms |
+
+Saying which bricks the sponge lays before it lays them means running its
+dabs, which is most of the coat's own time (hundreds of milliseconds to
+seconds, against an ask of a tenth of a millisecond), so the estimate is
+kept and said: a spongechop is refused early by up to a quarter of what
+it adds. The coat's own time is the coat's, not the ask's, and is not
+changed here.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

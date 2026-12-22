@@ -127,6 +127,7 @@ fn lay(volume: &mut Volume, tool: Tool) {
                 crease_gain: 1.0,
                 limit: usize::MAX,
                 into_the_line: INTO_THE_LINE,
+                room: crate::GrowthGuard::of(0.0, 0.0),
             };
             volume.fill_colour(FRONT, pigment, 0, lines);
         }
@@ -286,6 +287,7 @@ fn a_ring_drawn_with_the_mask_brush_walls_a_fill_off() {
         crease_gain: 1.0,
         limit: usize::MAX,
         into_the_line: INTO_THE_LINE,
+        room: crate::GrowthGuard::of(0.0, 0.0),
     };
     let south = |at: Vec3| at.y < -(RING + 1.0);
     for voxel in [0.25_f32, 0.5] {
