@@ -58,6 +58,62 @@ pub fn raycast_with(
     direction: Vec3,
     max_distance: f32,
 ) -> Option<Hit> {
+    match march(sampler, origin, direction, max_distance)? {
+        // The ray starts inside the solid. Report the start point so the caller
+        // still has somewhere to put the brush.
+        Crossing::Within => {
+            Some(Hit { position: origin, normal: sampler.gradient(origin), distance: 0.0 })
+        }
+        Crossing::At(distance) => {
+            let position = origin + direction * distance;
+            Some(Hit { position, normal: sampler.gradient(position), distance })
+        }
+    }
+}
+
+/// How far along the ray it first crosses into solid, and nothing more: no
+/// normal, and no march on through the solid to its far side.
+///
+/// `None` for a ray that starts inside, as [`first_solid_spans`] has no span
+/// for one, and for a ray that meets nothing within `max_distance`. Where
+/// [`first_solid_spans`] has a first span its `enter` is this to the bit, for
+/// the march to the crossing is the same one; and where the ray goes in and
+/// does not come out within `max_distance` this still answers, which that
+/// does not. `direction` must be unit length.
+///
+/// For a caller that asks only what is seen, as the closed sketch's look at
+/// every few pixels of the glass does (`app/sketch_shade.rs`): the walk on
+/// through the body and the march to the surface behind it are most of what
+/// [`first_solid_spans`] costs.
+pub fn first_crossing(
+    volume: &Volume,
+    origin: Vec3,
+    direction: Vec3,
+    max_distance: f32,
+) -> Option<f32> {
+    match march(&mut volume.sampler(), origin, direction, max_distance)? {
+        Crossing::Within => None,
+        Crossing::At(distance) => Some(distance),
+    }
+}
+
+/// Where a march from outside first met solid.
+enum Crossing {
+    /// The ray began in it.
+    Within,
+    /// At this distance along the ray.
+    At(f32),
+}
+
+/// The march to the first crossing that [`raycast_with`] and
+/// [`first_crossing`] share. [`first_solid_spans`] walks the same way up to
+/// that crossing (its own body says why it cannot be this one).
+fn march(
+    sampler: &mut Sampler<'_>,
+    origin: Vec3,
+    direction: Vec3,
+    max_distance: f32,
+) -> Option<Crossing> {
     let voxel_size = sampler.volume().voxel_size();
     // Never let a step stall: a grazing ray can sit at a near zero positive
     // distance for a long time otherwise.
@@ -70,9 +126,7 @@ pub fn raycast_with(
     let mut previous_d = field(sampler, 0.0);
 
     if previous_d <= 0.0 {
-        // The ray starts inside the solid. Report the start point so the caller
-        // still has somewhere to put the brush.
-        return Some(Hit { position: origin, normal: sampler.gradient(origin), distance: 0.0 });
+        return Some(Crossing::Within);
     }
 
     let mut t = previous_d.max(min_step);
@@ -94,9 +148,7 @@ pub fn raycast_with(
         }
         let d = field(sampler, t);
         if d <= 0.0 {
-            let hit_t = refine(sampler, &field, previous_t, t);
-            let position = origin + direction * hit_t;
-            return Some(Hit { position, normal: sampler.gradient(position), distance: hit_t });
+            return Some(Crossing::At(refine(sampler, &field, previous_t, t)));
         }
         previous_t = t;
         previous_d = d;
@@ -550,5 +602,46 @@ mod tests {
             }
         }
         assert!(hits > 100, "only {hits} of the rays met the ball");
+    }
+
+    /// Two balls in a row with a gap between them, built once.
+    fn two_balls_in_a_row() -> &'static (Volume, [(Vec3, f32); 2]) {
+        static BUILT: std::sync::OnceLock<(Volume, [(Vec3, f32); 2])> = std::sync::OnceLock::new();
+        BUILT.get_or_init(|| {
+            let balls = [(Vec3::new(40.0, 64.0, 64.0), 14.0), (Vec3::new(90.0, 64.0, 64.0), 18.0)];
+            let mut volume = Volume::new(1.0);
+            for (centre, radius) in balls {
+                volume.seed_sphere(centre, radius);
+            }
+            (volume, balls)
+        })
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
+
+        /// Where [`first_solid_spans`] has a first span, [`first_crossing`]
+        /// is its `enter` to the bit, from anywhere round two balls; and a
+        /// ray from inside the solid crosses into nothing.
+        #[test]
+        fn the_first_crossing_is_where_the_first_span_enters(
+            origin in proptest::array::uniform3(crate::testing::float_in(-20.0..150.0)),
+            towards in proptest::array::uniform3(crate::testing::float_in(-1.0..1.0)),
+        ) {
+            let (volume, balls) = two_balls_in_a_row();
+            let origin = Vec3::from_array(origin);
+            let towards = Vec3::from_array(towards);
+            proptest::prop_assume!(towards.length() > 0.1);
+            let direction = towards.normalize();
+            let within = balls.iter().any(|(centre, radius)| origin.distance(*centre) < radius - 1.0);
+            let spans = first_solid_spans(volume, origin, direction, 400.0);
+            let crossing = first_crossing(volume, origin, direction, 400.0);
+            if within {
+                proptest::prop_assert_eq!(crossing, None, "a ray from inside crossed into solid");
+            }
+            if let Some(first) = spans.first {
+                proptest::prop_assert_eq!(crossing.map(f32::to_bits), Some(first.enter.to_bits()));
+            }
+        }
     }
 }

@@ -73,6 +73,11 @@ impl Touches {
         !self.down.is_empty()
     }
 
+    /// Whether two fingers are pinching the view.
+    pub(super) fn pinching(&self) -> bool {
+        matches!(self.doing, Doing::Pinching { .. })
+    }
+
     fn middle_and_apart(&self) -> Option<(Vec2, f32)> {
         let [(_, a), (_, b), ..] = self.down[..] else {
             return None;

@@ -11,17 +11,25 @@
 //! * a spur in front of a wall, partly hiding it;
 //! * a view turned while the line is drawn, which is looked at afresh.
 //!
-//! Each is judged as the closed-loop property judges
+//! And from the review of pull request 606: nothing shaded while the view
+//! moves; what a fresh look shades after an undo, a body taken out of the
+//! view and a new sketch; the mask spared by the cut, and the mask's own
+//! sketch shading the same surface whatever it does; and the look done a
+//! piece a frame.
+//!
+//! Each of the first is judged as the closed-loop property judges
 //! (`the_shading_is_the_cut_for_any_closed_loop`): at points just under the
 //! surface seen, further than 8 px from every edge of the region, which is
 //! the tolerance; none shaded may stay and none not shaded may go.
 
+use super::redraw::Why;
 use super::sketch_cut_tests::{
     Drawn, armed_as, c_drawn, closed_loop_cut_as_shaded, closed_loop_cut_as_shaded_in, cut_armed,
     the_review_s_u,
 };
 use super::test_support::*;
 use super::*;
+use crate::message::SketchMessage;
 use crate::sketch::Shape;
 use iced::Vector;
 
@@ -339,4 +347,298 @@ fn what_a_closed_shading_costs() {
             );
         }
     }
+}
+
+// --- what changes under a line up (the review of pull request 606) --------
+
+/// `path` drawn with the cut, Through on, and left up in Edit.
+fn a_closed_line_up_in_edit(app: &mut Hani, path: &[Vector]) {
+    // A second choice of the tool in hand puts it down.
+    if app.tool != Tool::Cut {
+        update(app, Message::ToolChanged(Tool::Cut));
+    }
+    update(app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
+    armed_as(app, Drawn { flip: false, through: true, orthographic: false });
+    update(app, Message::Sketch(SketchMessage::Edit(true)));
+    drawn_along(app, path);
+    release(app);
+    assert!(app.sketch.sketcher.editing(), "the line did not stay up in Edit: {}", app.status);
+}
+
+/// The left button pressed at the start of `path` and moved along it.
+fn drawn_along(app: &mut Hani, path: &[Vector]) {
+    press(app, path[0]);
+    for at in &path[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+}
+
+/// What the layer shades now, and what it shades when it looks afresh.
+fn shaded_and_fresh(app: &Hani) -> (Vec<Vec<Vec2>>, Vec<Vec<Vec2>>) {
+    let shaded = app.sketch_drawing().expect("the line went down").region;
+    app.sketch.seen.forget();
+    let fresh = app.sketch_drawing().expect("the line went down").region;
+    (shaded, fresh)
+}
+
+/// **While the view moves the layer shows the line alone, and once it
+/// rests it shades what a fresh look shades**: a drag that turns the view,
+/// and a flight from the navigation cube, under a closed line up in Edit.
+/// What was seen is of the view before, and a shading of it would lie.
+#[test]
+fn while_the_view_moves_the_line_is_shown_alone_and_shaded_once_it_rests() {
+    let mut app = app();
+    a_closed_line_up_in_edit(&mut app, &circle(middle(), 150.0));
+    let at = Vector::new(30.0, 30.0);
+    app.on_pointer(PointerEvent::Pressed {
+        button: PointerButton::Right,
+        position: at,
+        size: SIZE,
+    });
+    for step in 1..=10 {
+        let to = Vector::new(at.x + step as f32 * 8.0, at.y);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+    }
+    let turning = app.sketch_drawing().expect("the line went down as the view turned");
+    assert!(turning.closed && !turning.line.is_empty(), "the line is not shown");
+    assert!(turning.region.is_empty(), "shaded while the view turned");
+    app.on_pointer(PointerEvent::Released { button: PointerButton::Right });
+    let (rested, fresh) = shaded_and_fresh(&app);
+    assert!(!rested.is_empty(), "nothing shaded once the view rested");
+    assert_eq!(rested, fresh, "once the view rested it shaded what was seen before");
+
+    app.fly_to(crate::navcube::Part { direction: Vec3::Y, extremes: 1 });
+    assert!(app.advance_flight(30.0), "the flight did not move the view");
+    let flying = app.sketch_drawing().expect("the line went down as the view flew");
+    assert!(flying.region.is_empty(), "shaded while the view flew");
+    while app.flight.is_some() {
+        app.advance_flight(50.0);
+    }
+    let (landed, fresh) = shaded_and_fresh(&app);
+    assert!(!landed.is_empty(), "nothing shaded once the flight landed");
+    assert_eq!(landed, fresh, "once the flight landed it shaded what was seen before");
+}
+
+/// **An undo under a line up changes what is shaded to what a fresh look
+/// shades**: a hole cut through, then a ring round it left up in Edit,
+/// then the hole undone, so that the ball is seen where the hole was.
+#[test]
+fn an_undo_under_a_line_up_shades_what_a_fresh_look_shades() {
+    let mut app = cut_armed(Shape::Freehand);
+    armed_as(&mut app, Drawn { flip: false, through: true, orthographic: false });
+    drawn_along(&mut app, &circle(middle() + Vec2::new(-100.0, 0.0), 50.0));
+    release(&mut app);
+    assert!(app.status.starts_with("cut"), "the hole was not cut: {}", app.status);
+    a_closed_line_up_in_edit(&mut app, &circle(middle(), 150.0));
+    let before = app.sketch_drawing().expect("the line went down").region;
+    update(&mut app, Message::Undo);
+    assert!(app.sketch.sketcher.editing(), "the undo took the line down: {}", app.status);
+    let (after, fresh) = shaded_and_fresh(&app);
+    assert_ne!(before, fresh, "the undo changed nothing the layer shades");
+    assert_eq!(after, fresh, "after the undo it shaded the hole that was cut");
+}
+
+/// **A body taken out of the view under a line up changes what is shaded
+/// to what a fresh look shades**: a small ball beside a ball of 0.6 of the
+/// new document's, so that a ring round both is on the screen,
+/// inside a ring left up in Edit, and the big ball soloed, which records
+/// nothing in the history, so that the small one is no longer seen.
+#[test]
+fn a_body_taken_out_of_the_view_under_a_line_up_shades_what_a_fresh_look_shades() {
+    let radius = MODEL_RADIUS_MM * 0.6;
+    let mut app = app();
+    {
+        // A smaller ball in the same view, which `with_ball` would frame.
+        let volume = app.doc.active_volume_mut();
+        *volume = hani_core::Volume::new(volume.voxel_size());
+        volume.seed_sphere(app.camera.target, radius);
+        volume.mark_everything_dirty();
+    }
+    app.rebuild_everything();
+    let big = app.doc.active();
+    let across = right_edge_of_the_body(&app).x - middle().x;
+    assert!(across + 90.0 < middle().y, "no room beside the ball: {across} px across");
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let (origin, ray) =
+        app.camera.ray_through_pixel(middle() + Vec2::new(across + 45.0, 0.0), size);
+    let beside = origin + ray * app.camera.eye().distance(app.camera.target);
+    let mut small = hani_core::Volume::new(app.doc.voxel_size());
+    small.seed_sphere(beside, radius * 0.12);
+    small.mark_everything_dirty();
+    let small = app.doc.add_body("Beside", small);
+    app.publish_visibility();
+    app.remesh_dirty();
+    app.doc.set_active(big);
+    assert!(app.drawn_bodies().contains(&small), "the small ball is not drawn");
+    a_closed_line_up_in_edit(&mut app, &circle(middle(), across + 90.0));
+    let before = app.sketch_drawing().expect("the line went down").region;
+    let revision = app.history.revision();
+    update(&mut app, Message::SoloEntered(big));
+    assert!(!app.drawn_bodies().contains(&small), "the small ball is still drawn");
+    assert_eq!(app.history.revision(), revision, "solo recorded something");
+    let (after, fresh) = shaded_and_fresh(&app);
+    assert_ne!(before, fresh, "soloing the big ball changed nothing the layer shades");
+    assert_eq!(after, fresh, "after the solo it shaded the small ball");
+}
+
+/// **A new sketch looks afresh**: what is seen is forgotten at the press
+/// that begins one, so a field changed by no recorded edit (as a test may
+/// change it, or a write the history does not see) is seen as it is.
+#[test]
+fn a_new_sketch_looks_afresh() {
+    let mut app = app();
+    let ring = circle(middle(), 150.0);
+    a_closed_line_up_in_edit(&mut app, &ring);
+    let before = app.sketch_drawing().expect("the line went down").region;
+    update(&mut app, Message::Sketch(SketchMessage::Drop));
+    assert!(!app.sketch.sketcher.is_up(), "Drop left the line up");
+    {
+        let volume = app.doc.active_volume_mut();
+        *volume = hani_core::Volume::new(volume.voxel_size());
+        volume.seed_sphere(app.camera.target, MODEL_RADIUS_MM * 0.5);
+        volume.mark_everything_dirty();
+    }
+    app.rebuild_everything();
+    a_closed_line_up_in_edit(&mut app, &ring);
+    let (after, fresh) = shaded_and_fresh(&app);
+    assert_ne!(before, fresh, "the smaller ball changed nothing the layer shades");
+    assert_eq!(after, fresh, "the new sketch shaded the ball as it was");
+}
+
+/// **The cut's layer does not shade what the mask spares**, for the cut
+/// leaves it (the review of pull request 606, H2): a disc of 60 px masked
+/// in the middle of the ball, then a cut's ring of 150 px round it, which
+/// leaves the disc where it was. Held with Ctrl, which makes the cut a
+/// selection of the mask, the disc is shaded, for it will be masked.
+#[test]
+fn the_cut_does_not_shade_what_the_mask_spares() {
+    let mut app = app();
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand))));
+    drawn_along(&mut app, &circle(middle(), 60.0));
+    release(&mut app);
+    let at = |radius: f32, turn: f32| middle() + Vec2::from_angle(turn) * radius;
+    let turns = (0..16).map(|step| step as f32 / 16.0 * std::f32::consts::TAU);
+    let masked: Vec<Vec2> =
+        turns.clone().flat_map(|turn| [0.0, 20.0, 40.0].map(|radius| at(radius, turn))).collect();
+    let free: Vec<Vec2> =
+        turns.flat_map(|turn| [90.0, 120.0].map(|radius| at(radius, turn))).collect();
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let seen = |app: &Hani, pixel: Vec2| {
+        let (origin, ray) = app.camera.ray_through_pixel(pixel, size);
+        app.first_surface(&app.drawn_bodies(), origin, ray, app.camera.reach())
+            .map(|enter| origin + ray * enter)
+    };
+    let protected = |app: &Hani, pixel: Vec2| {
+        let volume = app.doc.active_volume();
+        let point = seen(app, pixel).expect("the ball is not seen");
+        hani_core::mask::masked(volume.mask().at((point / volume.voxel_size()).round().as_ivec3()))
+    };
+    assert!(masked.iter().all(|pixel| protected(&app, *pixel)), "the disc was not masked");
+    assert!(!free.iter().any(|pixel| protected(&app, *pixel)), "round the disc was masked");
+    let before: Vec<Option<Vec3>> = masked.iter().map(|pixel| seen(&app, *pixel)).collect();
+
+    update(&mut app, Message::ToolChanged(Tool::Cut));
+    update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
+    armed_as(&mut app, Drawn { flip: false, through: true, orthographic: false });
+    drawn_along(&mut app, &circle(middle(), 150.0));
+    let count = |app: &Hani, points: &[Vec2]| {
+        let shown = app.sketch_drawing().expect("nothing was drawn");
+        points.iter().filter(|pixel| shown.shades(**pixel)).count()
+    };
+    assert_eq!(count(&app, &masked), 0, "the cut shades the masked disc");
+    assert_eq!(count(&app, &free), free.len(), "the cut does not shade round the disc");
+    app.control = true;
+    assert_eq!(count(&app, &masked), masked.len(), "with Ctrl the masked disc is not shaded");
+    app.control = false;
+
+    release(&mut app);
+    assert!(app.status.starts_with("cut"), "the ring did not cut: {}", app.status);
+    let voxel = app.doc.voxel_size();
+    for (pixel, before) in masked.iter().zip(before) {
+        let (after, before) = (seen(&app, *pixel), before.expect("seen before"));
+        let kept = after.is_some_and(|after| after.distance(before) < 2.0 * voxel);
+        assert!(kept, "the cut took the masked disc at {pixel}: {before} then {after:?}");
+    }
+}
+
+/// **The look is done a frame's worth to a frame, the line drawn alone
+/// until it is finished and frames asked for by it until then, and a change
+/// of view meanwhile begins it again.** With no time to a frame each
+/// drawing looks at one piece, so the pieces are counted without the clock
+/// deciding anything. What is shaded at the end is what the whole look at
+/// once shades in the turned view.
+#[test]
+fn the_look_is_done_a_piece_a_frame_and_begun_again_when_the_view_changes() {
+    let mut app = app();
+    app.sketch.look_budget = Some(std::time::Duration::ZERO);
+    a_closed_line_up_in_edit(&mut app, &circle(middle(), 150.0));
+    let under_way = |app: &Hani| {
+        let drawing = app.sketch_drawing().expect("the line went down");
+        assert!(drawing.closed && !drawing.line.is_empty(), "the line is not shown");
+        assert!(drawing.region.is_empty(), "shaded before the look was done");
+        assert!(app.frames_for(Why::Look), "no frame is asked for the look under way");
+    };
+    under_way(&app);
+    under_way(&app);
+    let at = Vector::new(30.0, 30.0);
+    app.on_pointer(PointerEvent::Pressed {
+        button: PointerButton::Right,
+        position: at,
+        size: SIZE,
+    });
+    app.on_pointer(PointerEvent::Moved { position: Vector::new(70.0, 30.0), size: SIZE });
+    app.on_pointer(PointerEvent::Released { button: PointerButton::Right });
+    let mut pieces = 0;
+    let turned = loop {
+        let drawing = app.sketch_drawing().expect("the line went down");
+        pieces += 1;
+        if !drawing.region.is_empty() {
+            break drawing.region;
+        }
+        assert!(app.frames_for(Why::Look), "no frame is asked for the look under way");
+        assert!(pieces < 10_000, "the look never finished");
+    };
+    assert!(pieces > 2, "the look in the turned view took {pieces} frames: not begun again");
+    assert!(!app.frames_for(Why::Look), "frames are asked for a look that is done");
+    app.sketch.look_budget = None;
+    app.sketch.seen.forget();
+    let whole = app.sketch_drawing().expect("the line went down").region;
+    assert_eq!(turned, whole, "a piece at a time shaded other than the whole look at once");
+
+    update(&mut app, Message::Sketch(SketchMessage::Drop));
+    app.sketch.seen.owe(true);
+    assert!(!app.frames_for(Why::Look), "frames are asked for a look under no line");
+}
+
+/// **The mask's sketch shades the same surface whatever it will do to it**:
+/// Shift held makes its Apply a softening (`mask_sketch_op`, by the same
+/// `Begun` the Apply asks), and Ctrl a clearing, and each is laid on the
+/// region the shape covers (`Volume::cutters_mask`), so the layer shades that
+/// region for each. A ring of 100 px up in Edit, shaded with nothing held,
+/// with Shift and with Ctrl, and applied with Shift, which softens.
+#[test]
+fn the_mask_s_sketch_shades_the_same_surface_for_every_thing_it_does() {
+    let mut app = app();
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand))));
+    update(&mut app, Message::Sketch(SketchMessage::MaskEdit(true)));
+    drawn_along(&mut app, &circle(middle(), 100.0));
+    release(&mut app);
+    assert!(app.sketch.sketcher.editing(), "the line did not stay up in Edit: {}", app.status);
+    let plain = app.sketch_drawing().expect("the line went down").region;
+    assert!(!plain.is_empty(), "the mask's ring shaded nothing");
+    app.shift = true;
+    assert_eq!(app.mask_sketch_op(app.begun_now()), hani_core::volume::RegionOp::Soften);
+    let softening = app.sketch_drawing().expect("the line went down").region;
+    app.shift = false;
+    app.control = true;
+    assert_eq!(app.mask_sketch_op(app.begun_now()), hani_core::volume::RegionOp::Erase);
+    let clearing = app.sketch_drawing().expect("the line went down").region;
+    app.control = false;
+    assert_eq!(softening, plain, "Shift changed what the mask's sketch shades");
+    assert_eq!(clearing, plain, "Ctrl changed what the mask's sketch shades");
+    app.shift = true;
+    update(&mut app, Message::Sketch(SketchMessage::Apply));
+    assert!(app.status.contains("soften"), "the Apply under Shift did not soften: {}", app.status);
 }

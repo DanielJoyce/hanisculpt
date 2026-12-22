@@ -128,11 +128,27 @@ pub(super) fn first_surface_of(
     ray: Vec3,
     reach: f32,
 ) -> Option<f32> {
+    nearest_surface_of(volumes, origin, ray, reach).map(|(enter, _)| enter)
+}
+
+/// [`first_surface_of`], and which of `volumes` it entered there.
+///
+/// Each ray stops at its first crossing ([`hani_core::first_crossing`]):
+/// what lies past the front of a body is nothing a caller here asks for, and
+/// the walk on through it was most of what a ray cost.
+pub(super) fn nearest_surface_of(
+    volumes: &[&hani_core::Volume],
+    origin: Vec3,
+    ray: Vec3,
+    reach: f32,
+) -> Option<(f32, usize)> {
     volumes
         .iter()
-        .filter_map(|volume| hani_core::first_solid_spans(volume, origin, ray, reach).first)
-        .map(|span| span.enter)
-        .reduce(f32::min)
+        .enumerate()
+        .filter_map(|(which, volume)| {
+            hani_core::first_crossing(volume, origin, ray, reach).map(|enter| (enter, which))
+        })
+        .min_by(|one, other| one.0.total_cmp(&other.0))
 }
 
 /// The box of some points.

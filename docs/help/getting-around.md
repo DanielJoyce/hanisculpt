@@ -373,7 +373,10 @@ Rest the pointer on a button to see what it does.
     see that the cut will take, with Flip and Through as they are. In a
     perspective view that is not quite the shape you drew, since the
     cut goes straight along the view and not out from your eye. The far
-    side, and what is hidden behind the model, are not shaded.
+    side, what is hidden behind the model, and what the mask protects
+    are not shaded. While you turn, pan or zoom the view the shape is
+    drawn without its shading, which comes back a moment after the view
+    rests.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.

@@ -141,6 +141,10 @@ pub(super) enum Why {
     /// once a frame and put in place by the frame it is found
     /// (`app/smooth_body.rs`).
     SmoothBody,
+    /// What the view shows under a closed sketch being looked at, a
+    /// frame's worth to a frame, the line drawn alone until it is done
+    /// (`app/sketch_shade.rs`).
+    Look,
     /// A stroke being played (`HANI_REPLAY`) or recorded (`HANI_RECORD`),
     /// a frame line a frame (`app/replay.rs`).
     Replay,
@@ -153,7 +157,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 15] = [
+    pub(super) const ALL: [Why; 16] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -165,6 +169,7 @@ impl Why {
         Why::Replay,
         Why::Autosave,
         Why::SmoothBody,
+        Why::Look,
         Why::Puck,
         Why::PenReadout,
         Why::Thumbnail,
@@ -207,6 +212,7 @@ impl Hani {
             }
             Why::Autosave => self.autosave.in_flight(),
             Why::SmoothBody => self.smooth_body.is_running(),
+            Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),
         }
     }

@@ -266,6 +266,23 @@ impl Hani {
         self.cube = batch;
     }
 
+    /// Whether the view is on the move: a drag that orbits or pans it (a
+    /// finger turning it is one), two fingers pinching it, a flight from
+    /// the navigation cube, or the SpaceMouse pushed past its deadzone.
+    /// Each is a reason the redraw asks for frames for ([`redraw::Why`]),
+    /// and the puck goes on asking for them a while after it is let go (it
+    /// is live until it goes stale), so a frame is drawn once it rests. For
+    /// what is worked out from the view and is not worth working out at
+    /// every frame of a move (the closed sketch's shading,
+    /// `app/sketch_shade.rs`). A turn of the wheel is a step, not a move:
+    /// the view rests between its clicks.
+    pub(super) fn view_moving(&self) -> bool {
+        self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Orbit | DragKind::Pan))
+            || self.touches.pinching()
+            || self.flight.is_some()
+            || self.spacemouse.config.moves(&self.spacemouse.motion())
+    }
+
     /// Start an animated move to a cube part's orientation.
     pub(super) fn fly_to(&mut self, part: navcube::Part) {
         // **Not clamped short of the pole any more, and that is the point.**

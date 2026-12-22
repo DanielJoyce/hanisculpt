@@ -209,6 +209,10 @@ pub(super) struct Sketching {
     /// What the view shows under a grid over it, kept while a closed
     /// sketch is shaded. See `app/sketch_shade.rs`.
     pub seen: crate::app::sketch_shade::SeenCache,
+    /// How long a frame goes on looking under a closed sketch, or `None`
+    /// for as long as it takes: the whole look at once. Set for the window
+    /// as a row of stamps' is (`app/rows.rs`); see `app/sketch_shade.rs`.
+    pub look_budget: Option<std::time::Duration>,
 }
 
 impl Hani {
@@ -707,6 +711,8 @@ impl Hani {
     /// What the layer draws now, or nothing.
     pub(super) fn sketch_drawing(&self) -> Option<SketchDrawing> {
         let picture = self.sketch.sketcher.picture()?;
+        // Owed again only by a look this drawing leaves unfinished.
+        self.sketch.seen.owe(false);
         let line = picture.sketch.line();
         let closed = picture.sketch.closed;
         // Part keeps both sides, and the revolve makes a body of the line,
@@ -734,15 +740,22 @@ impl Hani {
 
     /// What a line for `what` takes, as outlines filled by the even-odd
     /// rule: a closed line each surface point seen that its cut takes
-    /// ([`Hani::closed_shading`]); an open one its [`Hani::open_region`],
-    /// the very region the cut takes.
+    /// ([`Hani::closed_shading`]), and nothing while the view moves, for
+    /// what was seen is then of another view; an open one its
+    /// [`Hani::open_region`], the very region the cut takes.
     fn sketch_region(&self, line: &[Vec2], closed: bool, what: CutDrag) -> Vec<Vec<Vec2>> {
         if line.len() < 2 {
             return Vec::new();
         }
         let flip = self.sketch_flip(what);
         if closed {
-            self.closed_shading(line, flip, self.sketch_through(what))
+            if self.view_moving() {
+                return Vec::new();
+            }
+            // The carving cut leaves what the mask protects; with Ctrl held
+            // it selects the mask, which shades what it will mask.
+            let mask_spares = what == CutDrag::Carve && !self.control;
+            self.closed_shading(line, flip, self.sketch_through(what), mask_spares)
         } else {
             self.open_region(line, flip).into_iter().collect()
         }

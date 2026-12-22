@@ -332,16 +332,45 @@ seen whose material the cut, or the mask, will take, and the cut stays the
 prism.
 
 - **What is seen** is the first surface of the bodies drawn under a grid of
-  points 4 px apart over the view (`STEP_PX`), one ray each, on every core.
-  It is kept while the view, the viewport, the history and the bodies
-  drawn stay as they were, and looked at afresh for each new sketch, so a
-  view turned while a line is up is shaded as it now is.
+  points 4 px apart over the view (`STEP_PX`), one ray each, on every core,
+  each ray stopped at the first surface it meets (`hani_core::first_crossing`).
+  Only the points under the part of the view the shading can be in are
+  looked at (`Hani::shading_window`): the box on the glass of the bodies'
+  boxes, cut across to the outline's box where the cut takes the inside
+  and is swept; with Flip on, the bodies' boxes whole. What each point shows
+  is kept while the view, the viewport, the history and the bodies drawn
+  stay as they were, so a line that grows looks only under what it has newly
+  reached, and it is looked at afresh for each new sketch.
+- **A frame's worth to a frame.** The look under a line just closed, or
+  after the view rests, is longer than a frame: about 200 ms on the
+  starting ball at 1080p and 400 ms on the review's finer one, measured in
+  `docs/PERFORMANCE.md`. So it is done 256 rays at a time for as long as
+  the frame has (`Sketching::look_budget`, the 8 ms a row of stamps has,
+  `rows::A_FRAMES_WORTH`), frames are asked for until it is done
+  (`Why::Look`), and until then the line is drawn alone. Whatever it was
+  looking at that changes meanwhile (the view, the viewport, the history,
+  the bodies drawn) begins it again.
+- **While the view moves** (a drag that turns, pans or zooms it, two
+  fingers, a flight to a face of the cube, the SpaceMouse pushed past its
+  dead zone: `Hani::view_moving`), nothing is looked at and the line is
+  drawn alone, for what was seen is of another view and a shading of it
+  would lie. Once the view rests, it is looked at once, as above. A turn of
+  the wheel is a change of view at rest: each is looked at.
 - **What goes** is asked of the cutter itself: at each move
   `Hani::closed_cutter` builds the sweep the Apply would, with Flip and
   Through as they are, and each point seen is asked of it
   (`Sweep::takes`, the sign of `Sweep::value`). The prism's rule is
   written once, in the core. A point with no surface under it is not
-  shaded, in perspective and orthographic alike: nothing there goes.
+  shaded, in perspective and orthographic alike: nothing there goes. For
+  the cut, a point its body's mask protects (`hani_core::mask::masked`,
+  the line the mask draws, at the voxel nearest) is not shaded either, for
+  the cut leaves it; with Ctrl held the cut selects the mask, and that
+  shades what it will mask, as the mask's own sketch does. The mask is
+  asked for the carving cut alone: Part's ring is shaded as before. The
+  mask's own sketch shades the same surface whatever its Apply will do,
+  adding, clearing with Ctrl or softening with Shift
+  (`Hani::mask_sketch_op`), for each is laid on the region the shape covers
+  (`Volume::cutters_mask`).
 - **The region** is traced between the points taken and those not by
   marching squares, each crossing placed where the sweep's value is
   nothing between the two points of the side it crosses, and filled
@@ -365,7 +394,9 @@ prism.
   well inside the 8 px; and the mask is judged outside its feather of 2
   voxels and one voxel more, as it is read at the nearest voxel.
 - A mirror's twin stays a faint line (K2, round three); an open line is
-  shaded as before, the very region its cut takes (`Hani::open_region`).
+  shaded as before, the very region its cut takes (`Hani::open_region`),
+  and the mask is not asked of it, so an open cut shades masked surface it
+  leaves (for a ticket).
 
 ## 6. The stages
 
