@@ -182,10 +182,14 @@ $(command -v cp) "\$@"
 find "\${@: -2:1}" "$toy/cut/target/.hani-seed" -path '*/deps/*' -delete 2>/dev/null
 kill -9 0
 EOF
-cat >"$toy/refuses/cp" <<'EOF'
+# As cp is on a filesystem without clones: it copies, unless told to clone.
+cat >"$toy/refuses/cp" <<EOF
 #!/bin/bash
-echo "cp: failed to clone: Operation not supported" >&2
-exit 1
+case " \$* " in *" --reflink=always "*)
+    echo "cp: failed to clone: Operation not supported" >&2
+    exit 1 ;;
+esac
+exec $(command -v cp) "\$@"
 EOF
 chmod +x "$toy"/{killed,refuses}/cp
 
@@ -200,7 +204,7 @@ rule "and clears the half" not test -e "$toy/cut/target/.hani-seed"
 
 worktree plain
 out=$(cd "$toy/plain" && PATH="$toy/refuses:$PATH" scripts/cargo-serial.sh run 2>"$err")
-rule "without clones the dependency is built" compiled some-dep
+rule "without clones nothing is copied and the dependency is built" compiled some-dep
 rule "and that is said" grep -q 'could not clone' "$err"
 rule "and the code is right" prints plain
 out=$(cd "$toy/plain" && PATH="$toy/refuses:$PATH" scripts/cargo-serial.sh run 2>"$err")
