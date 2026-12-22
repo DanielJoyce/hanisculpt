@@ -260,7 +260,7 @@ fn zz_probe_through() {
     let shaded = |region: &[Vec<Vec2>], at: Vec2| {
         region.iter().filter(|outline| hani_core::outline::contains(outline, at)).count() % 2 == 1
     };
-    for aside in [12.0_f32, 18.0, 24.0, 30.0] {
+    for aside in [24.0_f32, 30.0, 36.0] {
         let mut app = cut_armed(Shape::Freehand);
         armed_as(&mut app, Drawn { flip: false, through: false, orthographic: false });
         app.camera.yaw = 0.0;
@@ -277,6 +277,7 @@ fn zz_probe_through() {
         }
         app.rebuild_everything();
         let size = Vec2::new(SIZE.x, SIZE.y);
+        app.viewport_size = size;
         let bodies = app.drawn_bodies();
         let volumes: Vec<&hani_core::Volume> =
             bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
@@ -312,8 +313,8 @@ fn zz_probe_through() {
             "PROBE middle of the spur: {:?}",
             app.closed_cutter(&middle_line, false, false).map(|(_, depth)| depth)
         );
-        for offset in [-10.0_f32, -5.0, 0.0, 5.0, 10.0, 15.0] {
-            for radius in [6.0_f32, 10.0, 15.0, 20.0] {
+        for offset in [-6.0_f32, -3.0, 0.0, 3.0, 6.0] {
+            for radius in [10.0_f32, 12.0, 14.0, 16.0, 20.0, 24.0] {
                 let centre = Vec2::new(left + offset, middle().y);
                 let line: Vec<Vec2> =
                     circle(centre, radius).iter().map(|at| Vec2::new(at.x, at.y)).collect();
