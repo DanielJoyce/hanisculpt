@@ -432,7 +432,7 @@ fn a_model_past_the_ceiling_is_refused_with_both_numbers() {
     let Err(why) = ready(name, Fineness::Preview, 1) else { panic!("made over its ceiling") };
     assert!(
         why.starts_with("its bodies and masks come to about ")
-            && why.ends_with(" GB memory ceiling"),
+            && why.ends_with(" GB memory ceiling; raise the memory ceiling in Preferences"),
         "{why}"
     );
     let why = keep_file("Ball over the ceiling.hani", &bytes, 1).expect_err("kept over it");

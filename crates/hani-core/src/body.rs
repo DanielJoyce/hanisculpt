@@ -2190,15 +2190,30 @@ impl GrowthGuard {
     }
 
     /// What the document would come to with `growth` bytes more, refused
-    /// where that passes the ceiling. A total exactly at the ceiling is
-    /// inside it, as the writer's charge has it.
+    /// only where the change grows it and that passes the ceiling. A total
+    /// exactly at the ceiling is inside it, as the writer's charge has it.
+    ///
+    /// A change of no growth always passes, past the ceiling too: a
+    /// document let past it (the ceiling set under it, or one stroke over)
+    /// keeps every change that adds nothing, as [`GrowthGuard::no_room_for`]
+    /// keeps a body of no bytes.
     ///
     /// The one question every road that grows paint asks before it writes
     /// (issue 557); a body's add asks [`GrowthGuard::no_room_for`], over the
     /// same two numbers.
     pub fn past_the_ceiling(&self, growth: u64) -> Option<PastCeiling> {
+        if growth == 0 {
+            return None;
+        }
         let bytes = (self.charged as u64).saturating_add(growth);
         let ceiling = self.ceiling as u64;
+        (bytes > ceiling).then_some(PastCeiling { bytes, ceiling })
+    }
+
+    /// Whether the document is past the ceiling already, as it stands: what
+    /// a stroke is asked at its press, before what it lays is known.
+    pub fn already_past(&self) -> Option<PastCeiling> {
+        let (bytes, ceiling) = (self.charged as u64, self.ceiling as u64);
         (bytes > ceiling).then_some(PastCeiling { bytes, ceiling })
     }
 
@@ -3677,6 +3692,28 @@ mod tests {
         let (_, workable) = guard.no_room_for(1024.0, 1024.0).expect("there is no room at all");
         assert!(workable.is_finite(), "the refusal named {workable} as a size");
         assert_eq!(workable, 0.0, "nothing fits, so no fraction of it fits either");
+    }
+
+    /// Past the ceiling, a change that adds nothing passes and one that adds
+    /// a byte is refused with both numbers; under it, a change that lands
+    /// exactly at the ceiling passes. Whether the document is past already
+    /// is asked apart, for a stroke's press (issue 557).
+    #[test]
+    fn past_the_ceiling_only_what_grows_is_refused() {
+        let ceiling = MAX_VOLUME_BYTES as u64;
+        let past = GrowthGuard::of(MAX_VOLUME_BYTES + 10.0, 0.0);
+        assert_eq!(past.past_the_ceiling(0), None, "a change of no growth was refused");
+        assert_eq!(
+            past.past_the_ceiling(1),
+            Some(PastCeiling { bytes: ceiling + 11, ceiling }),
+            "a growth past the ceiling was let through"
+        );
+        assert_eq!(past.already_past(), Some(PastCeiling { bytes: ceiling + 10, ceiling }));
+
+        let under = GrowthGuard::of(MAX_VOLUME_BYTES - 10.0, 0.0);
+        assert_eq!(under.past_the_ceiling(10), None, "exactly at the ceiling was refused");
+        assert!(under.past_the_ceiling(11).is_some(), "one byte past the ceiling went through");
+        assert_eq!(under.already_past(), None);
     }
 
     /// **The duplicate refusal, which is the 4 GB case.** A second copy of a

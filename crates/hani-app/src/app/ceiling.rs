@@ -5,31 +5,46 @@
 //!
 //! Decided by the maintainer on 2026-12-20: "A Preference, default 6 GiB".
 //! One number, `Hani::ceiling`, read from `settings::MEMORY_CEILING` as the
-//! application starts and again as the number is set. Every door asks it:
-//! Save, the autosave, Open, Recover, a model of the library, a body added,
-//! split or moved, and every road of paint that adds a layer or pours.
+//! application starts and again as the number is set. What the document is
+//! charged is held to it by Save, the autosave, Open, Recover, a model of
+//! the library, a body added or copied, and every road of paint that adds
+//! a layer, changes one or pours, each through the one asker
+//! (`GrowthGuard::past_the_ceiling`).
+//!
+//! Seven doors hold to the same number by another measure, a peak of
+//! working memory or what the process holds (`resident_bytes`), and answer
+//! with a lever (a coarser voxel, a smaller scale, the finest size that
+//! fits) that the asker cannot give: the gizmo's bake and its largest
+//! scale (`gizmo_ops.rs`), a folder's gizmo (`group_gizmo.rs`), a body set
+//! down (`placed.rs`), a resample (`working_size.rs`), and a mask's filter
+//! and generator (`mask_ops.rs`). Issue 557 holds making them one.
 //!
 //! # What is asked, and when
 //!
 //! The charge is the writer's census (`hani_core::project::charged`), the
 //! bytes Save would refuse at. A road of paint asks, before it writes, what
-//! its change would add (`Volume::paint_growth`) and is refused when that
-//! would take the document past the ceiling, with one status line of both
-//! numbers. Nothing is written and no undo entry is made.
+//! its change would add (`Volume::paint_growth`) and is refused when it
+//! adds something and that would take the document past the ceiling, with
+//! one status line of both numbers. Nothing is written and no undo entry is
+//! made. A change that adds nothing (a layer's opacity, its blend over a
+//! stack already put together, a coat over the coat) is never refused.
 //!
-//! A stroke is asked at its press, with nothing added: a stroke of paint
-//! (the brush, the airbrush, a decal's dab, the sponge) and a stroke of a
-//! sculpt brush, which grows the body and the mask and carries paint onto
-//! what it raises. One is refused when the document is already past. So a
-//! stroke admitted at its press can take the document past by what it
-//! lays, and Save then says so; issue 557 holds the guard a stamp at a time.
+//! A stroke is asked at its press, before what it lays is known: a stroke
+//! of paint (the brush, the airbrush, a decal's dab, the sponge) and a
+//! stroke of a sculpt brush, which grows the body and the mask and carries
+//! paint onto what it raises. One is refused when the document is already
+//! past, Erase and Smooth too. So a stroke admitted at its press can take
+//! the document past by what it lays, and Save then says so; issue 557
+//! holds the guard a stamp at a time.
 //!
 //! # A ceiling set under the document in hand
 //!
-//! Nothing is lost: the document stays as it is and can be edited. What
-//! would grow it is refused, and Save and the autosave refuse with both
-//! numbers, until it is smaller or the ceiling higher. The status line says
-//! so when the number is let go.
+//! Nothing is lost: the document stays as it is. What would add to it and
+//! every stroke are refused, and Save and the autosave refuse with both
+//! numbers and name the Preference, until it is smaller or the ceiling
+//! higher; raising it lets Save through at once. Undo, deleting or merging
+//! a layer and the layer's switches still work. The status line says so
+//! when the number is let go.
 //!
 //! # The range
 //!
@@ -59,31 +74,20 @@ pub(crate) const SHIPPED: usize = (hani_core::project::MAX_DOCUMENT_BYTES / GIBI
 pub(crate) const FLOOR: usize = 1;
 
 /// The most the ceiling can be set to here, in gibibytes: what the machine
-/// has, read once, rounded down. The shipped ceiling where the platform
-/// does not say.
-#[cfg(not(target_arch = "wasm32"))]
+/// has (`web::memory`, the seam between the desktop and the browser),
+/// rounded down. The shipped ceiling where the platform does not say.
 pub(crate) fn machine() -> usize {
-    use std::sync::OnceLock;
-    use sysinfo::{MemoryRefreshKind, RefreshKind, System};
-    static HAS: OnceLock<usize> = OnceLock::new();
-    *HAS.get_or_init(|| {
-        let system = System::new_with_specifics(
-            RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
-        );
-        match (system.total_memory() / GIBIBYTE) as usize {
-            0 => SHIPPED,
-            has => has,
-        }
-    })
+    match crate::web::memory().map(|has| (has / GIBIBYTE) as usize) {
+        None | Some(0) => SHIPPED,
+        Some(has) => has,
+    }
 }
 
-/// The most the ceiling can be in a browser, in gibibytes: what a 32-bit
-/// address space holds, all of it, of which the document can have only a
-/// part.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn machine() -> usize {
-    4
-}
+/// What a person can do about a document past the ceiling besides making
+/// it smaller, said after "until it is smaller": raise the ceiling, where
+/// it can be set. In a browser it cannot (`in_browser.rs`).
+pub(crate) const OR_RAISED: &str =
+    if super::in_browser::BROWSER { "" } else { " or the ceiling raised in Preferences" };
 
 /// The ceiling of `gibibytes`, in bytes.
 pub(crate) const fn bytes(gibibytes: usize) -> u64 {
@@ -126,15 +130,25 @@ impl Hani {
     /// a sculpt brush, which grows the body and the mask and carries paint
     /// onto the surface it makes (`app/paint_carry.rs`). The eyedropper
     /// takes nothing and a Fill asks for each pour, so neither is asked here.
+    ///
+    /// Every tool that writes is refused, Erase and Smooth too: what a
+    /// stroke lays is not known at its press, and both can turn a uniform
+    /// brick dense (the lead's default for issue 557; the maintainer may
+    /// want those two let through).
     pub(super) fn no_room_for_a_stroke(&mut self) -> bool {
         use crate::message::PaintTouch;
         let paint = self.effective_brush().kind == hani_core::BrushKind::Paint;
         if paint && (self.painting.picking || self.touch.kind == PaintTouch::Fill) {
             return false;
         }
-        match self.room().past_the_ceiling(0) {
+        match self.room().already_past() {
             Some(past) => {
-                self.status = past_words(if paint { "more paint" } else { "the stroke" }, past);
+                self.status = format!(
+                    "no stroke is taken: the document comes to about {}, past the {:.0} memory \
+                     ceiling, until it is smaller{OR_RAISED}",
+                    Gigabytes::rounded_up(past.bytes as f64),
+                    Gigabytes(past.ceiling as f64)
+                );
                 true
             }
             None => false,
@@ -158,10 +172,10 @@ impl Hani {
                 if !self.keep_settings() {
                     return;
                 }
-                if let Some(past) = self.room().past_the_ceiling(0) {
+                if let Some(past) = self.room().already_past() {
                     self.status = format!(
-                        "the document comes to about {}, past the {:.0} memory ceiling: \
-                         nothing more is added or saved until it is smaller or the ceiling higher",
+                        "the document comes to about {}, past the {:.0} memory ceiling: what adds \
+                         to it, a stroke and Save are refused until it is smaller{OR_RAISED}",
                         Gigabytes::rounded_up(past.bytes as f64),
                         Gigabytes(past.ceiling as f64)
                     );

@@ -82,7 +82,7 @@ fn what_the_ceiling_asks_cost() {
         let guard = doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES);
         let (press, n0) = each(|| {
             std::hint::black_box(
-                doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).past_the_ceiling(0),
+                doc.growth_guard(0, crate::project::MAX_DOCUMENT_BYTES).already_past(),
             );
         });
         let (coat, n1) = each(|| {
@@ -110,6 +110,35 @@ fn what_the_ceiling_asks_cost() {
             std::hint::black_box(masked.paint_growth(&PaintChange::Laid(bricks)));
         });
         println!("voxel {voxel}: coat under Mask All {masked_coat:.3} ms ({n4})");
+        // What the sponge's coat is asked against what it lays, and what
+        // laying it costs beside a base coat's: to say which bricks the
+        // sponge lays before it is laid is to run its catch over every
+        // paintable voxel of its two speckled layers.
+        let mut bare = crate::volume::Volume::new(voxel);
+        bare.seed_sphere(Vec3::ZERO, 30.0);
+        bare.base_coat([200, 20, 20]);
+        let laid: Vec<BrickCoord> = bare.paintable_bricks().collect();
+        let three = vec![LayerMeta::plain(0, "Sponge"); 3];
+        let asked = bare.paint_growth(&PaintChange::Added { metas: three, laid });
+        let lay = |coat: &dyn Fn(&mut Volume)| {
+            let mut copy = crate::body::Document::from_volume(bare.duplicated(glam::IVec3::ZERO));
+            let before = crate::project::charged(&copy);
+            let start = web_time::Instant::now();
+            coat(copy.active_volume_mut());
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            (ms, crate::project::charged(&copy) - before)
+        };
+        let (sponge_ms, sponge) = lay(&|volume| {
+            volume.spongechop(&super::coats::Spongechop::default());
+        });
+        let (base_ms, _) = lay(&|volume| {
+            volume.base_coat([20, 200, 20]);
+        });
+        println!(
+            "voxel {voxel}: spongechop asked {asked} B, laid {sponge} B, early by {:.1}%; \
+             spongechop {sponge_ms:.1} ms, base coat {base_ms:.1} ms",
+            (asked as f64 / sponge as f64 - 1.0) * 100.0
+        );
         println!(
             "voxel {voxel}: {} bricks, {} paintable, two layers, {} B: press {press:.3} ms ({n0}), \
              coat {coat:.3} ms ({n1}), empty layer {layer:.3} ms ({n2}), whole-surface fill \

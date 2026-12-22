@@ -158,6 +158,7 @@ impl Hani {
                 self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
             }
             PaintingMessage::Mode(mode) => {
+                let before = (self.touch.kind, self.painting.mode);
                 // What is lit is what is in hand: a layer chosen by hand, an
                 // undo or another body may have changed the layer under the
                 // brush since the touch was chosen (`Hani::touch_in_hand`).
@@ -177,11 +178,17 @@ impl Hani {
                 }
                 // The layer follows the brush: see `app/layers.rs`. A varnish
                 // in hand wants a Varnish layer, as when it was taken up.
+                // A layer the ceiling refuses leaves the way of painting
+                // and the touch as they were (`app/ceiling.rs`).
                 self.painting.mode = mode;
-                if mode == PaintMode::Paint && self.painting.varnish {
-                    self.suit_the_layer_for_a_varnish();
+                let refused = if mode == PaintMode::Paint && self.painting.varnish {
+                    self.suit_the_layer_for_a_varnish()
                 } else {
-                    self.suit_the_layer_to_the_brush(None, None);
+                    self.suit_the_layer_to_the_brush(None, None)
+                };
+                if refused {
+                    (self.touch.kind, self.painting.mode) = before;
+                    return;
                 }
                 self.varnish_left_or_kept();
             }
@@ -279,10 +286,18 @@ impl Hani {
     /// the layer the way of painting in hand wants. Asked for by the
     /// maintainer on 2026-11-27; before, an ordinary touch after a contrast
     /// went on painting on the contrast's layer, as a film.
+    ///
+    /// A layer the memory ceiling refuses leaves the touch and the way of
+    /// painting as they were (`app/ceiling.rs`): the layer a touch wants is
+    /// known only from the touch, so it is set, asked, and put back.
     pub(super) fn touch_chosen(&mut self, touch: PaintTouch) {
+        let before = (self.touch.kind, self.painting.mode);
         self.touch.kind = touch;
         self.painting.mode = self.mode_in_hand();
-        self.suit_the_layer_to_the_brush(None, None);
+        if self.suit_the_layer_to_the_brush(None, None) {
+            (self.touch.kind, self.painting.mode) = before;
+            return;
+        }
         self.varnish_left_or_kept();
     }
 

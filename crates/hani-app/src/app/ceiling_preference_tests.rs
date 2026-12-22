@@ -12,8 +12,8 @@ use super::ceiling::{FLOOR, SHIPPED, bytes, machine};
 use super::*;
 use crate::app::test_support::*;
 use crate::message::{
-    CeilingMessage, CoatsMessage, LayersMessage, PaintTouch, PaintingMessage, PointerButton,
-    PointerEvent,
+    CeilingMessage, CoatsMessage, LayersMessage, PaintMode, PaintTouch, PaintingMessage,
+    PointerButton, PointerEvent,
 };
 use crate::settings::MEMORY_CEILING;
 use hani_core::BrushKind;
@@ -186,7 +186,10 @@ fn a_ceiling_let_go_under_the_document_keeps_it_and_refuses_the_next_growth() {
     update(&mut app, Message::Ceiling(CeilingMessage::Kept));
     assert!(
         app.status.starts_with("the document comes to about ")
-            && app.status.contains(" GB memory ceiling: nothing more is added or saved"),
+            && app.status.contains(
+                " GB memory ceiling: what adds to it, a stroke and Save are refused until it is \
+                 smaller or the ceiling raised in Preferences"
+            ),
         "the ceiling let go under the document said: {}",
         app.status
     );
@@ -195,6 +198,44 @@ fn a_ceiling_let_go_under_the_document_keeps_it_and_refuses_the_next_growth() {
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert!(app.status.starts_with("no room for a new layer: "), "{}", app.status);
     assert_eq!(kept(&app), before, "a layer was added past the ceiling");
+}
+
+/// A Preference let go under the open document leaves it savable by
+/// raising it: Save and the autosave are refused, write nothing and name
+/// the Preference, and with the number raised again Save goes through at
+/// once, with nothing else changed. (A test ball is far under the floor,
+/// so the ceiling under it is given by `with_ceiling`.)
+#[test]
+fn a_save_refused_past_the_preference_goes_through_with_it_raised() {
+    let directory = Scratch::new("ceiling-preference-save");
+    let path = directory.join("sculpt.hani");
+    let raise = "; remove or merge paint layers, or raise the memory ceiling in Preferences";
+    let mut app = coat(app_of_its_own());
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
+    under_the_charge(&mut app, 1);
+    let before = kept(&app);
+
+    wait_out_the_interval(&mut app);
+    assert!(
+        app.status.starts_with("could not autosave: ") && app.status.ends_with(raise),
+        "the refused autosave said: {}",
+        app.status
+    );
+    assert!(!wrote_a_net(&app), "an autosave past the ceiling was written");
+    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    assert!(
+        app.status.starts_with("could not write ") && app.status.ends_with(raise),
+        "the refused save said: {}",
+        app.status
+    );
+    assert!(app.unsaved && !path.exists(), "a refused save wrote or cleared the marker");
+
+    update(&mut app, Message::Ceiling(CeilingMessage::Set(SHIPPED as f32)));
+    update(&mut app, Message::Ceiling(CeilingMessage::Kept));
+    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    assert!(app.status.starts_with("saved"), "with the ceiling raised Save said: {}", app.status);
+    assert!(!app.unsaved && path.exists(), "with the ceiling raised nothing was saved");
+    assert_eq!(kept(&app), before, "raising the ceiling and saving changed the document");
 }
 
 // --- the layers ----------------------------------------------------------
@@ -219,37 +260,80 @@ fn a_layer_added_copied_or_settled_is_refused_at_the_ceiling() {
 }
 
 /// A touch chosen that wants a layer of its own blend, a wash on the
-/// coated Normal layer, adds the layer through `suit_the_layer`: refused at
-/// the ceiling, and added under the shipped one. Every other road to it, a
-/// stroke, a paint of the rack or a varnish taken up, suits the layer by
-/// the same door.
+/// coated Normal layer, and a way of painting that does, Glaze, add the
+/// layer through `suit_the_layer`: refused at the ceiling, and added under
+/// the shipped one. Refused, the touch and the way of painting in hand are
+/// what they were, so that what is lit is what a stroke would lay. A paint
+/// of the rack or a varnish taken up suits the layer by the same door; a
+/// press of the brush does not suit it.
 #[test]
 fn a_layer_suited_to_a_touch_is_refused_at_the_ceiling() {
-    let wash = Message::PaintTouchChosen(PaintTouch::Wash);
-    refused_at_the_charge(coated(), "a new layer", std::slice::from_ref(&wash));
-    goes_through(coated(), "a new layer", &[wash]);
+    for message in [
+        Message::PaintTouchChosen(PaintTouch::Wash),
+        Message::Painting(PaintingMessage::Mode(PaintMode::Glaze)),
+    ] {
+        let mut app = coated();
+        let held = (app.touch.kind, app.painting.mode);
+        refused_at_the_charge(coated(), "a new layer", std::slice::from_ref(&message));
+        under_the_charge(&mut app, 0);
+        update(&mut app, message.clone());
+        assert_eq!(
+            (app.touch.kind, app.painting.mode),
+            held,
+            "{message:?} was refused and stayed chosen"
+        );
+        goes_through(coated(), "a new layer", &[message]);
+    }
 }
 
-/// What takes the charge down or keeps it is never refused: a layer
-/// deleted, merged, renamed or chosen, at a ceiling under the document.
+/// Past the ceiling, a change the guard asks and that adds nothing goes
+/// through: on two coated layers, already put together, the top layer's
+/// opacity, its being hidden, its blend and its metal taken off, and the
+/// coat laid over itself; and so do the layer renamed, chosen and merged
+/// down, which are not asked. A layer added, which grows the document, is
+/// refused there, and so is a metal put on, which adds a brick of finish
+/// for each brick of the layer. (The review of pull request 600 found
+/// every asked one refused.)
 #[test]
 fn what_takes_nothing_is_not_refused_past_the_ceiling() {
     let mut app = coated_and_a_layer();
     update(&mut app, Message::Painting(PaintingMessage::Coated));
+    update(&mut app, Message::Layers(LayersMessage::Metal(1, true)));
+    // Another colour, so that the coat over the coat changes something.
+    update(&mut app, Message::Painting(PaintingMessage::Colour([0, 200, 0])));
     under_the_charge(&mut app, 1);
-    for message in [
-        LayersMessage::Renamed(1, "Blue".to_string()),
-        LayersMessage::Chosen(0),
-        LayersMessage::MergedDown(1),
-    ] {
+    let charge = charged(&app);
+    let messages = [
+        Message::Layers(LayersMessage::Opacity(1, 0.5)),
+        Message::Painting(PaintingMessage::Coated),
+        Message::Layers(LayersMessage::Shown(1)),
+        Message::Layers(LayersMessage::Blended(1, Blend::Glaze)),
+        Message::Layers(LayersMessage::Metal(1, false)),
+        Message::Layers(LayersMessage::Shown(1)),
+        Message::Layers(LayersMessage::Renamed(1, "Blue".to_string())),
+        Message::Layers(LayersMessage::Chosen(0)),
+        Message::Layers(LayersMessage::Chosen(1)),
+        Message::Layers(LayersMessage::MergedDown(1)),
+    ];
+    for message in messages {
         let revision = app.history.revision();
-        update(&mut app, Message::Layers(message.clone()));
+        update(&mut app, message.clone());
         assert!(!app.status.starts_with("no room"), "{message:?} was refused: {}", app.status);
         assert!(
-            app.history.revision() > revision || matches!(message, LayersMessage::Chosen(_)),
+            app.history.revision() > revision
+                || matches!(message, Message::Layers(LayersMessage::Chosen(_))),
             "{message:?} did nothing"
         );
+        assert!(charged(&app) <= charge, "{message:?} grew the document: {}", charged(&app));
     }
+
+    under_the_charge(&mut app, 1);
+    let before = kept(&app);
+    update(&mut app, Message::Layers(LayersMessage::Metal(0, true)));
+    assert!(app.status.starts_with("no room for the layer's setting: "), "{}", app.status);
+    update(&mut app, Message::Layers(LayersMessage::Added));
+    assert!(app.status.starts_with("no room for a new layer: "), "{}", app.status);
+    assert_eq!(kept(&app), before, "a layer was added or made metal past the ceiling");
 }
 
 // --- the coats -----------------------------------------------------------
@@ -270,6 +354,52 @@ fn every_coat_is_refused_at_the_ceiling() {
         let message = Message::Coats(message);
         refused_at_the_charge(coated(), what, std::slice::from_ref(&message));
         goes_through(coated(), what, &[message]);
+    }
+}
+
+/// What each coat is asked of the ceiling against what it adds to the
+/// charge, laid on the coated ball and then over itself: the base coat,
+/// the zenithal and the varnish to the byte, since each lays every brick
+/// that can hold paint; the spongechop, with and without its contrast, never
+/// late and early by at most its two speckled layers over every such brick,
+/// which the sponge leaves partly bare (`app/coats.rs`, `coat_change`).
+#[test]
+fn every_coat_is_asked_what_it_adds() {
+    use hani_core::paint::growth::PaintChange;
+    use hani_core::paint::layers::LayerMeta;
+    for (exact, setup, message) in [
+        (true, None, CoatsMessage::BaseCoat),
+        (true, None, CoatsMessage::Zenithal),
+        (true, None, CoatsMessage::VarnishCoat),
+        (false, Some(CoatsMessage::Contrast(false)), CoatsMessage::Spongechop),
+        (false, Some(CoatsMessage::Contrast(true)), CoatsMessage::Spongechop),
+    ] {
+        let mut app = coated();
+        if let Some(setup) = setup {
+            update(&mut app, Message::Coats(setup));
+        }
+        for pass in ["on the coat", "over itself"] {
+            let coat = app.coat_of(message).expect("a coat");
+            let asked = app.doc.active_volume().paint_growth(&app.coat_change(&coat));
+            let before = charged(&app);
+            app.apply_coat(coat);
+            assert!(app.status.starts_with("laid a "), "{message:?} {pass}: {}", app.status);
+            let added = charged(&app) - before;
+            let what = format!("{message:?} {setup:?} {pass}: asked {asked}, added {added}");
+            if exact {
+                assert_eq!(asked, added, "{what}");
+                continue;
+            }
+            // Two layers over every paintable brick, on a stack already put
+            // together: what the sponge's two speckled layers may leave bare.
+            let two = PaintChange::Added {
+                metas: vec![LayerMeta::plain(0, "Two"); 2],
+                laid: app.paintable(),
+            };
+            let bare = app.doc.active_volume().paint_growth(&two);
+            assert!(asked >= added, "the sponge was asked late: {what}");
+            assert!(asked - added <= bare, "the sponge was asked early past {bare}: {what}");
+        }
     }
 }
 
@@ -306,11 +436,31 @@ fn a_fill_is_refused_at_the_ceiling() {
     goes_through(through, "the fill", &press);
 }
 
-/// A press of each touch that lays paint as it is dragged is refused on a
-/// document already past the ceiling, with both numbers, and lays nothing;
-/// at the ceiling it lays.
+/// The words of a stroke refused at its press: what the document comes to,
+/// the ceiling, and what lets a stroke be taken again.
+fn refused_a_stroke(status: &str) -> bool {
+    status.starts_with("no stroke is taken: the document comes to about ")
+        && status.ends_with(" GB memory ceiling, until it is smaller or the ceiling raised in Preferences")
+}
+
+/// A press of each touch that lays paint as it is dragged, and of the
+/// eraser, is refused on a document already past the ceiling, with both
+/// numbers, and lays nothing; at the ceiling it lays. The eraser is refused
+/// too: what a stroke lays is not known at its press, and taking paint off
+/// a uniform brick makes it dense (the lead's default for issue 557).
 #[test]
 fn a_stroke_is_refused_on_a_document_past_the_ceiling() {
+    let mut app = coated_and_a_layer();
+    update(&mut app, Message::Painting(PaintingMessage::Coated));
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
+    under_the_charge(&mut app, 1);
+    let before = kept(&app);
+    for message in a_stroke() {
+        update(&mut app, message);
+    }
+    assert!(refused_a_stroke(&app.status), "the eraser past the ceiling said: {}", app.status);
+    assert_eq!(kept(&app), before, "the eraser past the ceiling took paint");
+
     for touch in PaintTouch::ALL.into_iter().filter(|touch| *touch != PaintTouch::Fill) {
         let mut app = coated_and_a_layer();
         update(&mut app, Message::PaintTouchChosen(touch));
@@ -319,12 +469,7 @@ fn a_stroke_is_refused_on_a_document_past_the_ceiling() {
         for message in a_stroke() {
             update(&mut app, message);
         }
-        assert!(
-            app.status.starts_with("no room for more paint: the document would come to about ")
-                && app.status.ends_with(" GB memory ceiling"),
-            "{touch:?} past the ceiling said: {}",
-            app.status
-        );
+        assert!(refused_a_stroke(&app.status), "{touch:?} past the ceiling said: {}", app.status);
         assert_eq!(kept(&app), before, "{touch:?} past the ceiling laid paint");
 
         let mut app = coated_and_a_layer();
@@ -353,12 +498,7 @@ fn a_sculpt_stroke_is_refused_on_a_document_past_the_ceiling() {
         for message in a_stroke() {
             update(&mut app, message);
         }
-        assert!(
-            app.status.starts_with("no room for the stroke: the document would come to about ")
-                && app.status.ends_with(" GB memory ceiling"),
-            "{kind:?} past the ceiling said: {}",
-            app.status
-        );
+        assert!(refused_a_stroke(&app.status), "{kind:?} past the ceiling said: {}", app.status);
         assert_eq!(
             kept(&app),
             before,

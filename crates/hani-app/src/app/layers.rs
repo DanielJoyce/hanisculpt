@@ -370,9 +370,14 @@ impl Hani {
     /// a new layer, the blend's own name if none is given. `metal`, when
     /// given, is asked of the layer as well: a paint of the rack is
     /// metallic, chrome or neither; a touch or a way of painting leaves a
-    /// metal layer be.
-    pub(super) fn suit_the_layer_to_the_brush(&mut self, name: Option<&str>, metal: Option<Metal>) {
-        let Some(blend) = self.blend_in_hand() else { return };
+    /// metal layer be. True where the memory ceiling refused it, as
+    /// [`Hani::suit_the_layer`] says.
+    pub(super) fn suit_the_layer_to_the_brush(
+        &mut self,
+        name: Option<&str>,
+        metal: Option<Metal>,
+    ) -> bool {
+        let Some(blend) = self.blend_in_hand() else { return false };
         // A stroke on a Varnish layer lays its finish and not a colour
         // (`app/coats.rs`): a brush that covers leaves it be while the
         // varnish is in hand, and leaves it for a colour's layer when a
@@ -384,17 +389,18 @@ impl Hani {
             && metal.is_none()
             && self.painting.varnish
         {
-            return;
+            return false;
         }
-        self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal);
+        self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal)
     }
 
     /// The active layer suited to a varnish of the rack: a Varnish layer,
     /// as an empty one becomes and one with paint gets over it, named
     /// plainly "Varnish" since a later varnish taken up lays its own finish
-    /// on it. Nothing when it is a Varnish layer already.
-    pub(super) fn suit_the_layer_for_a_varnish(&mut self) {
-        self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No));
+    /// on it. Nothing when it is a Varnish layer already. True where the
+    /// memory ceiling refused it.
+    pub(super) fn suit_the_layer_for_a_varnish(&mut self) -> bool {
+        self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No))
     }
 
     /// Whether a stroke now lays a varnish's finish and not the colour in
@@ -449,13 +455,17 @@ impl Hani {
     /// has no paint and is not locked, and its blend or metal is not the
     /// paint's; on a layer with paint the paint goes on a new layer over it,
     /// and the one set by hand is left as it was.
-    fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) {
+    ///
+    /// True where the memory ceiling refused it (`app/ceiling.rs`), so that
+    /// what asked for it can put back what it set; the status line has said
+    /// what was refused.
+    fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) -> bool {
         let body = self.doc.active();
         let volume = self.doc.active_volume();
         let layers = volume.layers();
         let meta = layers.metas()[layers.active()].clone();
         if meta.blend == blend && metal.is_none_or(|metal| metal == Metal::of(&meta)) {
-            return;
+            return false;
         }
         let keep_metal = metal.unwrap_or(Metal::of(&meta));
         let metal = metal.unwrap_or(Metal::No);
@@ -468,16 +478,16 @@ impl Hani {
             Before::Added(metas, active_id)
         };
         // See `app/ceiling.rs`.
-        let change = if empty && !meta.locked {
+        let (change, what) = if empty && !meta.locked {
             let metal = keep_metal != Metal::No;
-            PaintChange::Meta(active, LayerMeta { blend, metal, ..meta.clone() })
+            (PaintChange::Meta(active, LayerMeta { blend, metal, ..meta.clone() }), "the layer's setting")
         } else {
             let metal = metal != Metal::No;
             let new = LayerMeta { blend, metal, ..LayerMeta::plain(0, name) };
-            PaintChange::Added { metas: vec![new], laid: Vec::new() }
+            (PaintChange::Added { metas: vec![new], laid: Vec::new() }, "a new layer")
         };
-        if self.no_room_to_paint("a new layer", &change) {
-            return;
+        if self.no_room_to_paint(what, &change) {
+            return true;
         }
         let volume = self.doc.active_volume_mut();
         let said = if empty && !meta.locked {
@@ -503,11 +513,12 @@ impl Hani {
         } else {
             self.status =
                 format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
-            return;
+            return false;
         };
         self.push_layers_entry(body, before, None);
         self.remesh_dirty();
         self.status = said;
+        false
     }
 
     /// Whether the active layer refuses paint, being hidden or locked; and
