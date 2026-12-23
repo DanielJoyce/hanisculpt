@@ -9,7 +9,10 @@
 //!   with the lazy lead off and full pressure: the field, the paint and the
 //!   mask. With a sculpt brush, Smooth by Shift, Ctrl's inverse, the paint
 //!   brush, the mirror, a masked patch and a row of stamps; for a Line drawn
-//!   and released, and for lines up in Edit.
+//!   and released, and for lines up in Edit. Smooth is the drawn stroke
+//!   with a fixed number of moves to a frame.
+//! * Here the line is laid with all the time there is, in the message that
+//!   applies it: over frames it is `app/sketch_stroke_frames_tests.rs`.
 //! * One undo entry, for a line that leaves the model and comes back and
 //!   for a closed loop, which ends where it began.
 //! * The pointer as it was after: the lead, the pressure, the lean, the
@@ -34,7 +37,7 @@ use proptest::prelude::*;
 
 const SIZE: Vector = super::test_support::SIZE;
 
-fn vector(at: Vec2) -> Vector {
+pub(super) fn vector(at: Vec2) -> Vector {
     Vector::new(at.x, at.y)
 }
 
@@ -64,7 +67,7 @@ pub(super) fn clicked(app: &mut Hani, at: Vec2) {
     released(app);
 }
 
-fn modifiers(app: &mut Hani, shift: bool, control: bool) {
+pub(super) fn modifiers(app: &mut Hani, shift: bool, control: bool) {
     update(app, Message::Pointer(PointerEvent::Modifiers { shift, control, alt: false }));
 }
 
@@ -112,18 +115,22 @@ pub(super) fn ball(app: &Hani) -> (Vec2, f32) {
 
 /// A line across the ball, inside its edge at both ends, a little aslant
 /// so that it lies on no row of pixels.
-fn across(app: &Hani) -> (Vec2, Vec2) {
+pub(super) fn across(app: &Hani) -> (Vec2, Vec2) {
     let (middle, radius) = ball(app);
     (middle + v(-0.7 * radius, -0.1 * radius), middle + v(0.7 * radius, 0.15 * radius))
 }
 
 /// A pointer pressed at `pixels[0]`, moved through the rest and let go, as
-/// the window gives them, with nothing between: the drawn stroke a
-/// sketched one is to be the same as.
-fn drawn_along(app: &mut Hani, pixels: &[Vec2]) {
+/// the window gives them, with a frame after every fourth move, which is
+/// a hand's and is what Smooth asks: the drawn stroke a sketched one is to
+/// be the same as.
+pub(super) fn drawn_along(app: &mut Hani, pixels: &[Vec2]) {
     pressed(app, pixels[0]);
-    for at in &pixels[1..] {
-        moved(app, *at);
+    for frame in pixels[1..].chunks(4) {
+        for at in frame {
+            moved(app, *at);
+        }
+        update(app, Message::Frame);
     }
     released(app);
     app.finish_owed_rows();
@@ -140,7 +147,7 @@ fn mask_the_left(app: &mut Hani) {
 
 /// What is set up before a stroke, in both copies alike.
 #[derive(Clone, Copy, Debug)]
-enum Setup {
+pub(super) enum Setup {
     Brush,
     Shift,
     Control,
@@ -150,7 +157,7 @@ enum Setup {
     Row,
 }
 
-const SETUPS: [Setup; 7] = [
+pub(super) const SETUPS: [Setup; 7] = [
     Setup::Brush,
     Setup::Shift,
     Setup::Control,
@@ -161,7 +168,7 @@ const SETUPS: [Setup; 7] = [
 ];
 
 /// A new document set up for `setup`, with `shape` on the strip or Drawn.
-fn set_up(setup: Setup, shape: Option<Shape>) -> Hani {
+pub(super) fn set_up(setup: Setup, shape: Option<Shape>) -> Hani {
     let workspace =
         if matches!(setup, Setup::Paint) { Workspace::Paint } else { Workspace::Sculpt };
     let mut app = brushing(workspace);
@@ -190,7 +197,7 @@ fn set_up(setup: Setup, shape: Option<Shape>) -> Hani {
 }
 
 /// What the stroke changed, and how it is judged changed, for `setup`.
-fn changed(setup: Setup, before: &BodyBytes, after: &BodyBytes) -> bool {
+pub(super) fn changed(setup: Setup, before: &BodyBytes, after: &BodyBytes) -> bool {
     match setup {
         Setup::Paint => before.paint != after.paint,
         _ => before.field != after.field,
@@ -341,50 +348,6 @@ fn a_line_up_in_edit_is_laid_on_enter_as_one_drawn_stroke() {
         }
         update(&mut sketched, Message::Undo);
         assert!(body_bytes(&sketched) == untouched, "{case}: one undo did not put it all back");
-    }
-}
-
-/// **A sketched stroke is finished in its own message**, and not over the
-/// frames after it: with a row of stamps given no time a frame, which
-/// leaves all but one step of each frame owed, and with a sponge whose
-/// stamps wait for the shape read in the background, nothing is owed once
-/// the line is let go, and what is laid is the drawn stroke laid whole.
-/// Neither decides anything by the clock: a frame of no time is out of
-/// time after its first step, and the shape is read on this thread when
-/// it is finished.
-#[test]
-fn a_sketched_stroke_is_finished_in_its_own_message() {
-    use hani_core::paint::ball::set_relief_in_background;
-    for touch in [None, Some(PaintTouch::Sponge)] {
-        let setup = if touch.is_some() { Setup::Paint } else { Setup::Row };
-        let whole = |app: &mut Hani| {
-            if let Some(touch) = touch {
-                update(app, Message::PaintTouchChosen(touch));
-            }
-        };
-        let mut sketched = set_up(setup, Some(Shape::Line));
-        whole(&mut sketched);
-        let mut drawn = set_up(setup, None);
-        whole(&mut drawn);
-        let (from, to) = across(&sketched);
-
-        sketched.studio.rows.budget = Some(std::time::Duration::ZERO);
-        set_relief_in_background(touch.is_some());
-        pressed(&mut sketched, from);
-        moved(&mut sketched, to);
-        released(&mut sketched);
-        set_relief_in_background(false);
-        assert!(!sketched.rows_owed(), "{setup:?}: a row is owed after the line was let go");
-        assert!(sketched.painting.waiting.is_empty(), "{setup:?}: stamps wait after the line");
-        assert!(sketched.drag.is_none(), "{setup:?}: a drag is held");
-
-        drawn_along(&mut drawn, &stroke_pixels(&[from, to], false));
-        let laid = body_bytes(&sketched);
-        assert!(
-            changed(setup, &body_bytes(&set_up(setup, None)), &laid),
-            "{setup:?}: nothing laid"
-        );
-        assert!(laid == body_bytes(&drawn), "{setup:?}: not the drawn stroke laid whole");
     }
 }
 
@@ -922,47 +885,74 @@ proptest! {
 
 // --- the cost -----------------------------------------------------------------------
 
-/// What laying a sketched Line across the ball costs at Apply, in a new
-/// document seen straight on: the best of three, in milliseconds, at the
-/// default brush and at a large one. Not a claim: run by hand,
+/// What a stroke laid along a sketched line costs: the longest the window
+/// is held for, and the whole, from Apply until nothing is owed, for a
+/// Polyline round the ball and a zigzag Curve over it, with the default
+/// brush, one of 12 mm and the largest there is, and Smooth. A frame has
+/// the time the application gives it. The best of three, each figure by
+/// itself. Not a claim: run by hand,
 /// `cargo test --release -p hani-app -- --ignored what_a_sketched_stroke_costs --nocapture`.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn what_a_sketched_stroke_costs() {
-    for (name, radius) in [("default brush", None), ("radius 12 mm", Some(12.0))] {
-        let mut best = f32::INFINITY;
-        let mut drawn_best = f32::INFINITY;
-        let mut steps = 0;
-        for _ in 0..3 {
-            // The same pixels drawn, all at once, for the comparison.
-            let mut drawn = brushing(Workspace::Sculpt);
-            if let Some(radius) = radius {
-                update(&mut drawn, Message::BrushRadiusChanged(radius));
-            }
-            let (from, to) = across(&drawn);
-            let pixels = stroke_pixels(&[from, to], false);
-            let started = web_time::Instant::now();
-            drawn_along(&mut drawn, &pixels);
-            drawn_best = drawn_best.min(started.elapsed().as_secs_f32() * 1000.0);
-
-            let mut app = brushing(Workspace::Sculpt);
-            if let Some(radius) = radius {
-                update(&mut app, Message::BrushRadiusChanged(radius));
-            }
-            let mut app = {
-                update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
+    let brushes = [
+        ("the default brush", None, false),
+        ("radius 12 mm", Some(12.0), false),
+        ("the largest", Some(MAX_RADIUS_MM), false),
+        ("Smooth, the default", None, true),
+    ];
+    for (name, radius, smooth) in brushes {
+        for round in [true, false] {
+            let (mut longest, mut whole) = (f32::INFINITY, f32::INFINITY);
+            let (mut steps, mut frames) = (0, 0);
+            for _ in 0..3 {
+                let shape = if round { Shape::Polyline } else { Shape::Curve };
+                let mut app = stroking(Workspace::Sculpt, shape);
+                if smooth {
+                    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+                }
+                if let Some(radius) = radius {
+                    update(&mut app, Message::BrushRadiusChanged(radius));
+                }
+                app.studio.rows.budget = Some(super::rows::A_FRAMES_WORTH);
                 update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
-                app
-            };
-            let (from, to) = across(&app);
-            pressed(&mut app, from);
-            moved(&mut app, to);
-            released(&mut app);
-            steps = stroke_pixels(&the_sketch_up(&app).line(), false).len();
-            let started = web_time::Instant::now();
-            update(&mut app, Message::Sketch(SketchMessage::Apply));
-            best = best.min(started.elapsed().as_secs_f32() * 1000.0);
+                let (middle, r) = ball(&app);
+                let points: Vec<Vec2> = if round {
+                    // The last on the first, which closes it.
+                    let at = |k: usize| (k % 16) as f32 * std::f32::consts::TAU / 16.0;
+                    (0..=16).map(|k| middle + 0.9 * r * Vec2::from_angle(at(k))).collect()
+                } else {
+                    let up = |k: usize| if k.is_multiple_of(2) { -0.7 } else { 0.7 };
+                    (0..12).map(|k| middle + v(k as f32 * 1.8 / 11.0 - 0.9, up(k)) * r).collect()
+                };
+                for at in &points {
+                    clicked(&mut app, *at);
+                }
+                if !round {
+                    key(&mut app, Named::Enter);
+                }
+                let sketch = the_sketch_up(&app);
+                steps = stroke_pixels(&sketch.line(), sketch.closed).len();
+
+                let mut held = Vec::new();
+                let mut timed = |app: &mut Hani, message: Message| {
+                    let started = web_time::Instant::now();
+                    update(app, message);
+                    held.push(started.elapsed().as_secs_f32() * 1000.0);
+                };
+                timed(&mut app, Message::Sketch(SketchMessage::Apply));
+                while app.rows_owed() {
+                    timed(&mut app, Message::Frame);
+                }
+                longest = longest.min(held.iter().copied().fold(0.0, f32::max));
+                whole = whole.min(held.iter().sum());
+                frames = held.len();
+            }
+            let line = if round { "round the ball" } else { "a zigzag" };
+            eprintln!(
+                "{name}, {line}, {steps} pixels: longest {longest:.1} ms, whole {whole:.1} ms \
+                 in {frames}"
+            );
         }
-        eprintln!("{name}: {best:.1} ms for {steps} pixels, drawn along them {drawn_best:.1} ms");
     }
 }
