@@ -354,14 +354,17 @@ impl Message {
             | Message::GraphicsNamed(_)
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
-            // The keys that size the brush, show the mask, throw the lens
-            // (which ends what is drawn through it, `Hani::project`) and
-            // set the mirror; a button of the pen, whose undo ends the
-            // stroke by the door every undo goes through; and the pointer
-            // coming up over the turn picture, which the stroke's own
-            // release follows.
+            // The brush's size and strength set, by a key or a number: the
+            // stroke goes on with them. The keys that show the mask, throw
+            // the lens (which ends what is drawn through it,
+            // `Hani::project`) and set the mirror; a button of the pen,
+            // whose undo ends the stroke by the door every undo goes
+            // through; and the pointer coming up over the turn picture,
+            // which the stroke's own release follows.
             Message::SizingStarted(..)
             | Message::BrushRadiusScaled(..)
+            | Message::BrushRadiusChanged(..)
+            | Message::BrushStrengthChanged(..)
             | Message::MaskPeekStarted
             | Message::Lens(..)
             | Message::SymmetryAxisToggled(..)
@@ -615,8 +618,6 @@ impl Message {
             | Message::BugReportCopied
             | Message::BugReportDismissed
             | Message::BrushKindChanged(..)
-            | Message::BrushRadiusChanged(..)
-            | Message::BrushStrengthChanged(..)
             | Message::FalloffChanged(..)
             | Message::PatternChanged(..)
             | Message::PatternScaleChanged(..)

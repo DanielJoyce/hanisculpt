@@ -702,6 +702,8 @@ fn what_a_stroke_goes_on_past() {
                 | Message::SizingStarted(_)
                 | Message::SizingEnded
                 | Message::BrushRadiusScaled(_)
+                | Message::BrushRadiusChanged(_)
+                | Message::BrushStrengthChanged(_)
                 | Message::SymmetryAxisToggled(_)
                 | Message::MaskPeekStarted
                 | Message::MaskPeekEnded

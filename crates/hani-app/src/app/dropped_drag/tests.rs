@@ -432,13 +432,15 @@ fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
 }
 
 /// What a hand does in the middle of a stroke does not end it: the brush
-/// sized, the symmetry turned on, a frame, a modifier. Then the release
+/// sized or its strength set, the symmetry turned on, a frame, a modifier. Then the release
 /// ends it as one entry.
 #[test]
 fn a_stroke_goes_on_past_what_a_hand_does_in_it() {
     let mid = || {
         [
             Message::BrushRadiusScaled(1.1),
+            Message::BrushRadiusChanged(1.2),
+            Message::BrushStrengthChanged(0.5),
             Message::SymmetryAxisToggled(hani_core::MirrorAxis::X),
             Message::CameraFramedOnActive,
             Message::Lens(LensMessage::FieldOfView(40.0)),
