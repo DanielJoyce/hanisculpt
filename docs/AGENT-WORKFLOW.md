@@ -118,11 +118,15 @@ file made and taken away again meanwhile is not seen by either.
   `docs/PERFORMANCE.md`, "A few builds at once"). The machine does no more
   work in an hour for it: what it gives is that a short run does not wait
   behind a long one. Whoever waits stands in one line, first come first
-  served. Up to four agents may run at once if they only read.
+  served. A run, or a gate, that gets its place when no other is taken has
+  8 jobs and 8 tests at a time and keeps them: by itself it is done in two
+  thirds of the time. Those that join it are slower for that, a short one by
+  three tenths, and all of them together end when they would have (issue 634;
+  measured, the same place). Up to four agents may run at once if they only read.
 - **A run whose result is a time has the machine to itself.** `bench` does so
   by itself, and any other run with `HANI_CARGO_ALONE=1`: it stands in the
   same line, waits at its head until no other run is left, and lets none
-  begin until it is done.
+  begin until it is done. A whole gate can be run so too.
 - **Two runs in one worktree take turns.** They share its `target/`, where
   cargo would make the second wait while it held a place.
 - **A worktree that has not merged `main` since issue 627** still takes the
@@ -138,7 +142,10 @@ file made and taken away again meanwhile is not seen by either.
   their own, at 4 jobs, and from a worktree use a folder of their own
   (`target/check/`), because cargo locks a build folder for as long as it
   compiles into it. So an agent finds out whether its change compiles with a
-  check, and waits for a place only to run tests.
+  check, and waits for a place only to run tests. The check is beside the
+  places and not among them, so with three places taken it is 16 threads on
+  the laptop's 12 (3 x 4 + 4, arithmetic) while it lasts, and 20 if one of
+  the three began with nothing beside it.
 - **A gate runs what the change can reach.** Measured on 2026-12-22 on a
   quiet machine (issue 613): the whole gate is 1095 s, of which the core's
   tests are 375 s, the application's 561 s, the renderer's 94 s, and the
@@ -148,6 +155,18 @@ file made and taken away again meanwhile is not seen by either.
   lets through only what it knows, and the scan of the sources is there
   because a document can be compiled into a crate: every page of
   `docs/help/` is.
+- **A run that returned has given its place back.** A lock is held by every
+  process that has it open, and a compiler cache's daemon, or anything else a
+  run leaves behind, would have kept the place, the worktree's turn and the
+  machine from every `bench` for as long as it lived. So when cargo has
+  returned by itself the locks are taken off for all of them (issue 634).
+  When a signal ended the run they are not: what still runs then is the run.
+- **A step that did not run has failed.** With the machine's memory not to be
+  had, an error in the arithmetic of the places made bash drop the gate's
+  whole loop, and the gate said that it had passed (found in the review of
+  pull request 633). The gate now fails for each step with no result,
+  whatever the reason, and for each that uses cargo in which cargo did not
+  say that it finished.
 - **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
   the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
   twenty were found, some eleven hours old.
