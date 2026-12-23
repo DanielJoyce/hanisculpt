@@ -5,11 +5,19 @@
 //!
 //! [`EdgeTree`] is a closed outline with a tree of boxes over it. An edge's
 //! neighbours along the outline are its neighbours in the plane, so the tree
-//! is made by halving the list of edges, in order: it is built in one pass,
-//! has no cell size to choose, and is as good for a few long edges that run
-//! far past the model as for thousands of short ones. (A grid over the
-//! outline's box, the first thought of issue 393, has to be fine for the
-//! short edges and then walks a long one through thousands of cells.)
+//! is made by halving the list of edges, in order: it is built in one pass
+//! and has no cell size to choose. (A grid over the outline's box, the first
+//! thought of issue 393, has to be fine for the short edges and then walks a
+//! long one through thousands of cells.)
+//!
+//! **It leaves next to nothing out where many edges are long and slant.** The
+//! box round a slanting edge is mostly not the edge, so in a slanting hatch
+//! nearly every box holds nearly every point, and is opened. So a caller that
+//! asks of many places close together lists the edges near them all once
+//! ([`EdgeTree::within`]), and when they are few beside what the tree looked
+//! at ([`Nearest::asked`]) it asks the list: which is nearest by trying them,
+//! and which side by what lies between one place and the next
+//! ([`EdgeTree::contains_from`]).
 //!
 //! **What it answers is what the walk over every edge answers, to the bit.**
 //! The arithmetic of an edge is the outline module's own
@@ -17,7 +25,7 @@
 //! not depend on its order; the tree only leaves out edges whose box shows
 //! that they are further, or that no ray from the point can cross them, with
 //! the boxes and the distances to them held slack by more than the arithmetic
-//! rounds. The tests hold both answers to the plain walk.
+//! rounds. The tests hold every answer to the plain walk.
 //!
 //! The sweep cutter (`crate::sweep`) and the revolve's table (`Table`) ask
 //! it. From the eye the sweep measures facets and not edges, so
@@ -68,6 +76,9 @@ impl Node {
 pub(crate) struct Nearest {
     pub(crate) measure: f32,
     pub(crate) edge: u32,
+    /// How many boxes and edges it took to find: the most edges worth trying
+    /// one by one, for this place or one close by, before asking the tree.
+    pub(crate) asked: u32,
 }
 
 /// A closed outline and the tree over its edges. See the module's words.
@@ -103,6 +114,8 @@ impl EdgeTree {
 
     #[inline]
     pub(crate) fn edge(&self, index: u32) -> (Vec2, Vec2) {
+        #[cfg(test)]
+        EDGES_READ.with(|read| read.set(read.get() + 1));
         let next = index as usize + 1;
         (self.points[index as usize], self.points[if next == self.points.len() { 0 } else { next }])
     }
@@ -133,14 +146,34 @@ impl EdgeTree {
         )
     }
 
-    /// The edges whose distance from `p` is at most `limit`, put in `out`.
-    pub(crate) fn within_distance(&self, p: Vec2, limit: f32, out: &mut Vec<u32>) {
+    /// The least square of the distance from `p` to any of `edges`.
+    #[inline]
+    pub(crate) fn least_squared(&self, edges: &[u32], p: Vec2) -> f32 {
+        edges
+            .iter()
+            .fold(f32::INFINITY, |least, &index| least.min(self.edge_distance_squared(index, p)))
+    }
+
+    /// The edges whose distance from `p` is at most `limit`, put in `out`, if
+    /// they are no more than `most`: [`EdgeTree::within`]. An edge on the axis
+    /// is one of them, since a ray crosses it.
+    pub(crate) fn within_distance(
+        &self,
+        p: Vec2,
+        limit: f32,
+        most: usize,
+        out: &mut Vec<u32>,
+    ) -> bool {
         self.within(
             limit * limit,
+            most,
             |node| node.distance_squared(p),
-            |index| self.edge_distance_squared(index, p),
+            |index| {
+                let (a, b) = self.edge(index);
+                segment_distance_squared(p, a, b)
+            },
             out,
-        );
+        )
     }
 
     /// The distance from `p` to the nearest edge, negative inside.
@@ -160,7 +193,7 @@ impl EdgeTree {
         bound: impl Fn(&Node) -> f32,
         measure: impl Fn(u32) -> f32,
     ) -> Nearest {
-        let mut best = Nearest { measure: measure(near).min(cap), edge: near };
+        let mut best = Nearest { measure: measure(near).min(cap), edge: near, asked: 1 };
         // The boxes not yet looked in, each with its bound, the nearest last.
         let mut ahead = [(0.0f32, 0u32); DEPTH];
         ahead[0] = (bound(&self.nodes[0]), 0);
@@ -174,14 +207,16 @@ impl EdgeTree {
             loop {
                 let node = &self.nodes[at as usize];
                 if node.is_leaf() {
+                    best.asked += node.end - node.first;
                     for index in node.first..node.end {
                         let measure = measure(index);
                         if measure < best.measure {
-                            best = Nearest { measure, edge: index };
+                            best = Nearest { measure, edge: index, ..best };
                         }
                     }
                     break;
                 }
+                best.asked += 2;
                 let one = at + 1;
                 let other = self.nodes[one as usize].after;
                 let (to_one, to_other) =
@@ -205,17 +240,22 @@ impl EdgeTree {
     }
 
     /// The edges whose `measure` is at most `limit`, put in `out`, in the
-    /// outline's order. `bound` as for [`EdgeTree::nearest`].
+    /// outline's order. `bound` as for [`EdgeTree::nearest`]. When they are
+    /// more than `most` it says so with `false`, and `out` is not all of them.
     pub(crate) fn within(
         &self,
         limit: f32,
+        most: usize,
         bound: impl Fn(&Node) -> f32,
         measure: impl Fn(u32) -> f32,
         out: &mut Vec<u32>,
-    ) {
+    ) -> bool {
         out.clear();
         let mut at = 0;
         while let Some(node) = self.nodes.get(at) {
+            if out.len() > most {
+                return false;
+            }
             if bound(node) > limit {
                 at = node.after as usize;
                 continue;
@@ -225,6 +265,7 @@ impl EdgeTree {
             }
             at += 1;
         }
+        out.len() <= most
     }
 
     /// Whether `p` is inside by the even-odd rule: [`super::contains`].
@@ -259,6 +300,43 @@ impl EdgeTree {
         }
         odd
     }
+
+    /// Whether `p` is inside, told from which side `from` is on: `inside` with
+    /// what lies between the two. `near` holds every edge no further from
+    /// `from` than `p` is and [`EdgeTree::slack`] more; others in it do no
+    /// harm. It is [`EdgeTree::contains`], to the bit.
+    ///
+    /// Go from `from` up or down to the height of `p`, and then along to it.
+    /// On the first leg the ray toward `+x` sweeps over the ends of edges to
+    /// the right of `from`, and gains or loses a crossing of an edge with each
+    /// of its ends that it passes; so an edge that neither leg meets has
+    /// changed as its two ends say. Each point is the end of two edges, so
+    /// over all the edges the ends come to nothing, and what an edge near
+    /// adds is how its own change differs from what its ends say.
+    #[inline]
+    pub(crate) fn contains_from(&self, near: &[u32], from: Vec2, inside: bool, p: Vec2) -> bool {
+        let passed = |end: Vec2| end.x > from.x && (end.y > p.y) != (end.y > from.y);
+        near.iter().fold(inside, |inside, &index| {
+            let (a, b) = self.edge(index);
+            inside ^ crosses(a, b, p) ^ crosses(a, b, from) ^ passed(a) ^ passed(b)
+        })
+    }
+
+    /// More than the arithmetic of [`crosses`] and of a distance rounds a
+    /// place on an edge by: eighty odd steps of the outline's
+    /// farthest coordinate.
+    pub(crate) fn slack(&self) -> f32 {
+        let all = &self.nodes[0];
+        1e-5 * all.low.abs().max(all.high.abs()).max_element()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times an edge of any outline was read on this thread, to
+    /// measure it or to ask whether a ray crosses it: what the tree and the
+    /// lists are there to keep down, and nothing else can see.
+    pub(crate) static EDGES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The node of the edges `first..end` and everything under it, put after what

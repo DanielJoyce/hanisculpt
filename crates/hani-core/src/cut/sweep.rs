@@ -66,14 +66,24 @@
 //! A crossed brick is halved into boxes down to four voxels a side. A box
 //! that no edge can reach is one side throughout and saturated, and is
 //! written without measuring anything; one of four voxels that an edge does
-//! reach is measured. There, only the edges that can be nearest to a voxel of
-//! it are tried: the ones no further from its middle than the nearest is and
-//! its own width. When an outline runs so densely that those are many, each
-//! voxel asks the tree instead, beginning with the edge that was nearest to
-//! the voxel before it. The even-odd rule is asked once for a box the outline
-//! does not run through, and by voxel only in the ones it does. So the cost
-//! goes with the surface the cut makes, and hardly with the count of points.
-//! `docs/PERFORMANCE.md` has the timings.
+//! reach is measured.
+//!
+//! Each box lists the edges that can be nearest to a voxel of it, the ones no
+//! further from its middle than the nearest is and its own width, out of the
+//! list of the box round it. While they are no more than half of what the tree
+//! looks at to find the nearest to one place, whatever is in the box asks the
+//! list. That is what a slanting hatch needs, whose long edges are in one
+//! another's boxes. Where an outline runs so densely that a small box lists
+//! very many, each voxel asks the tree, beginning with the edge that was
+//! nearest to the voxel before it.
+//!
+//! The side is one for a box the outline does not run through. In one it
+//! does, a voxel's is told from the middle's by the edges that can lie
+//! between the two ([`EdgeTree::contains_from`]), and by the tree where there
+//! is no list or the box is close to the eye. So the cost goes with the
+//! surface the cut makes and with how many edges crowd round a place on it,
+//! and not with how many the outline has. `docs/PERFORMANCE.md` has the
+//! timings.
 //!
 //! What is written is **the value itself, to the bit**, wherever it is less
 //! than the reach in size: `the_brick_fill_is_the_value_to_the_bit` holds the
@@ -113,11 +123,9 @@ const VOXELS: usize = BRICK_DIM * BRICK_DIM * BRICK_DIM;
 /// Voxels along a side of the smallest boxes a crossed brick is halved into.
 const CELL: usize = 4;
 
-/// The most edges a box of [`CELL`] voxels a side tries at every voxel; with
-/// more in reach each voxel asks the tree. By `what_a_sweep_costs`, asking the
-/// tree always is dearer for 16 to 64 points and never asking it is dearer for
-/// 1000; anywhere from 6 to 24 the timings could not tell apart.
-const FEW: usize = 12;
+/// How many sizes of box there are, a brick and [`CELL`] voxels a side among
+/// them.
+const SIZES: usize = (BRICK_DIM / CELL).ilog2() as usize + 1;
 
 /// Crossed bricks cut at once before they are put back: enough to keep every
 /// core busy, and 8 MB of bricks at the most.
@@ -264,8 +272,11 @@ pub struct Sweep {
 /// What a crossed brick keeps between voxels, reused from brick to brick.
 #[derive(Default)]
 pub(crate) struct Workspace {
-    /// The edges that can be nearest to a voxel of the box being measured.
-    near: Vec<u32>,
+    /// The edges that can be nearest to a voxel of the box being filled, and
+    /// of each box round it, the largest first.
+    near: [Vec<u32>; SIZES],
+    /// Those of them that can lie between two voxels of the smallest box.
+    between: Vec<u32>,
 }
 
 /// The brick being filled.
@@ -279,7 +290,28 @@ struct Filling<'a> {
     /// [`Sweep::across`].
     across: f32,
     out: &'a mut [f32; VOXELS],
-    near: &'a mut Vec<u32>,
+    between: &'a mut Vec<u32>,
+}
+
+/// What a box hands to the boxes it is halved into.
+#[derive(Clone, Copy)]
+struct Round<'a> {
+    /// The edge a search in the tree begins with.
+    near: u32,
+    /// The edges that can be nearest to a voxel of the box, when they are no
+    /// more than half of what the tree looked at for its middle
+    /// ([`Nearest::asked`]).
+    edges: Option<&'a [u32]>,
+    /// The place the side of any voxel in the box can be told from by those
+    /// edges, when it can.
+    side: Option<Known>,
+}
+
+/// A place in the outline's plane, and whether it is inside the outline.
+#[derive(Clone, Copy)]
+struct Known {
+    at: Vec2,
+    inside: bool,
 }
 
 /// The voxels of a box of `side` voxels a side whose first is `first`.
@@ -455,6 +487,15 @@ impl Sweep {
         }
     }
 
+    /// The facet of one edge, from the eye. Counted as [`EdgeTree::edge`]
+    /// counts the edges.
+    #[inline]
+    fn facet(&self, index: u32) -> &Facet {
+        #[cfg(test)]
+        crate::outline::EDGES_READ.with(|read| read.set(read.get() + 1));
+        &self.facets[index as usize]
+    }
+
     /// The edge nearest to `p`, in the frame, and its distance squared when
     /// swept, plain from the eye; `cap` is a measure of the same kind, past
     /// which it does not matter. The search begins with the edge `near`.
@@ -466,19 +507,44 @@ impl Sweep {
                 near,
                 cap,
                 |node| pyramid_bound(node, p),
-                |index| self.facets[index as usize].distance(p),
+                |index| self.facet(index).distance(p),
             ),
         }
     }
 
-    /// The edges no further than `limit` from `p`, in the frame, put in `out`.
-    fn within(&self, p: Vec3, limit: f32, out: &mut Vec<u32>) {
+    /// The edges no further than `limit` from `p`, in the frame, put in `out`:
+    /// out of `from` when there is such a list, and otherwise from the tree,
+    /// if they are no more than `most`.
+    fn within(
+        &self,
+        p: Vec3,
+        limit: f32,
+        from: Option<&[u32]>,
+        most: usize,
+        out: &mut Vec<u32>,
+    ) -> bool {
+        if let Some(from) = from {
+            out.clear();
+            match self.projection {
+                Projection::Swept => {
+                    let q = p.truncate();
+                    out.extend(from.iter().filter(|&&index| {
+                        self.outline.edge_distance_squared(index, q) <= limit * limit
+                    }));
+                }
+                Projection::FromEye => {
+                    out.extend(from.iter().filter(|&&index| self.facet(index).distance(p) <= limit))
+                }
+            }
+            return out.len() <= most;
+        }
         match self.projection {
-            Projection::Swept => self.outline.within_distance(p.truncate(), limit, out),
+            Projection::Swept => self.outline.within_distance(p.truncate(), limit, most, out),
             Projection::FromEye => self.outline.within(
                 limit,
+                most,
                 |node| pyramid_bound(node, p),
-                |index| self.facets[index as usize].distance(p),
+                |index| self.facet(index).distance(p),
                 out,
             ),
         }
@@ -568,15 +634,24 @@ impl Sweep {
         work: &mut Workspace,
     ) {
         let across = self.across(Vec3::ONE);
-        let near = &mut work.near;
-        let mut filling = Filling { origin, voxel_size, reach, across, out, near };
-        self.fill_box(&mut filling, IVec3::ZERO, BRICK_DIM as i32, 0);
+        let between = &mut work.between;
+        let mut filling = Filling { origin, voxel_size, reach, across, out, between };
+        let round = Round { near: 0, edges: None, side: None };
+        self.fill_box(&mut filling, IVec3::ZERO, BRICK_DIM as i32, round, &mut work.near);
     }
 
     /// The part of [`Sweep::fill_brick`] in the box of `side` voxels a side
-    /// whose first is `first`, `near` an edge that was nearest close by; the
-    /// one nearest to this box's middle.
-    fn fill_box(&self, filling: &mut Filling, first: IVec3, side: i32, near: u32) -> u32 {
+    /// whose first is `first`, inside the box `round`; `lists` has room for
+    /// this box's edges and those of the boxes in it. The edge nearest to its
+    /// middle, for the next search to begin with.
+    fn fill_box(
+        &self,
+        filling: &mut Filling,
+        first: IVec3,
+        side: i32,
+        round: Round,
+        lists: &mut [Vec<u32>],
+    ) -> u32 {
         let voxel_size = filling.voxel_size;
         let half = 0.5 * (side as f32 - 1.0) * voxel_size;
         let middle =
@@ -584,29 +659,61 @@ impl Sweep {
         // How far the distance can be from the middle's anywhere in the box.
         // Rounding of a place in the frame is far below half a voxel.
         let spread = half * filling.across + 0.5 * voxel_size;
-        let Nearest { measure, edge } = self.nearest(middle, near, f32::INFINITY);
+        let Nearest { measure, edge, asked } = match round.edges {
+            // An edge that is nearest to the middle and matters to a voxel
+            // here is one of these.
+            Some(edges) => {
+                Nearest { measure: self.least_of(edges, middle), edge: round.near, asked: u32::MAX }
+            }
+            None => self.nearest(middle, round.near, f32::INFINITY),
+        };
         let nearest = self.as_distance(measure);
+        let inside = self.side_of(middle, round);
         if nearest > filling.reach + spread {
             // No edge within reach of any voxel here: one side throughout,
             // and saturated.
-            self.fill_saturated(filling, first, side, self.inside(middle));
+            self.fill_saturated(filling, first, side, inside);
             return edge;
         }
+        // The nearest edge to any voxel here is this near the middle: the
+        // voxel is no further from the middle's own than the first two, and
+        // the middle from the voxel's no further than all three.
+        let limit = nearest.min(filling.reach) + 2.0 * spread;
+        let (near, lists) = lists.split_first_mut().expect("a list for every size of box");
+        // Half of what was looked at, and not all of it: a search that has to
+        // read every edge of a small outline far off looks at more than that
+        // many, with its boxes, and the whole outline is no list to carry to
+        // every voxel.
+        let short = self.within(middle, limit, round.edges, asked as usize / 2, near);
+        let disc = self.disc(middle, spread);
+        let round = Round {
+            near: edge,
+            edges: short.then_some(near.as_slice()),
+            side: disc.filter(|_| short).map(|(at, _)| Known { at, inside }),
+        };
         if side as usize > CELL {
             let side = side / 2;
             let mut near = edge;
             for corner in voxels(IVec3::ZERO, 2) {
-                near = self.fill_box(filling, first + corner * side, side, near);
+                let round = Round { near, ..round };
+                near = self.fill_box(filling, first + corner * side, side, round, lists);
             }
             return edge;
         }
         // The side changes only across the outline, so a box it does not run
-        // through is one side.
-        let one_side = (nearest > spread).then(|| self.inside(middle));
-        // The nearest edge to any voxel here is this near the middle: the
-        // voxel is no further from the middle's own than the first two, and
-        // the middle from the voxel's no further than all three.
-        self.within(middle, nearest.min(filling.reach) + 2.0 * spread, filling.near);
+        // through is one side. In one it does, only the edges that can lie
+        // between the middle and a voxel have a say.
+        let one_side = (nearest > spread).then_some(inside);
+        let round = match (one_side, round.edges, disc) {
+            (None, Some(edges), Some((at, radius))) => {
+                filling.between.clear();
+                filling.between.extend(edges.iter().filter(|&&index| {
+                    self.outline.edge_distance_squared(index, at) <= radius * radius
+                }));
+                round
+            }
+            _ => round,
+        };
         // Past the reach an edge is as good as none, and a measure a little
         // more than the reach says so.
         let cap = match self.projection {
@@ -617,14 +724,17 @@ impl Sweep {
         for local in voxels(first, side) {
             let at = (filling.origin + local).as_vec3() * voxel_size;
             let p = self.frame.local(at);
-            let measure = if filling.near.len() <= FEW {
-                self.least_of(filling.near, p)
-            } else {
-                let nearest = self.nearest(p, near, cap);
-                near = nearest.edge;
-                nearest.measure
+            let measure = match round.edges {
+                Some(edges) => self.least_of(edges, p),
+                None => {
+                    let nearest = self.nearest(p, near, cap);
+                    near = nearest.edge;
+                    nearest.measure
+                }
             };
-            let inside = one_side.unwrap_or_else(|| self.inside(p));
+            let inside = one_side.unwrap_or_else(|| {
+                self.side_of(p, Round { edges: Some(filling.between), ..round })
+            });
             let nearest = self.as_distance(measure).min(filling.reach);
             filling.out[brick_index(local.x as usize, local.y as usize, local.z as usize)] =
                 self.combine(nearest, inside, p.z);
@@ -632,19 +742,54 @@ impl Sweep {
         edge
     }
 
-    /// The least measure of a few edges, all tried.
+    /// Which side of the outline a point of the box `round` is on.
     #[inline]
-    fn least_of(&self, few: &[u32], p: Vec3) -> f32 {
-        match self.projection {
-            Projection::Swept => {
-                let q = p.truncate();
-                few.iter().fold(f32::INFINITY, |least, &index| {
-                    least.min(self.outline.edge_distance_squared(index, q))
-                })
+    fn side_of(&self, p: Vec3, round: Round) -> bool {
+        match (round.side, round.edges, self.picture(p)) {
+            (Some(known), Some(edges), Some(q)) => {
+                self.outline.contains_from(edges, known.at, known.inside, q)
             }
-            Projection::FromEye => few.iter().fold(f32::INFINITY, |least, &index| {
-                least.min(self.facets[index as usize].distance(p))
-            }),
+            _ => self.inside(p),
+        }
+    }
+
+    /// The picture of every voxel no further than `spread` from `middle` is
+    /// in the disc of this middle and radius, and so is every edge that can
+    /// lie between two of them, with the outline's slack.
+    ///
+    /// `None` when an edge in the disc can be further from `middle` than
+    /// twice the spread, which is as far as a box is sure to have listed them:
+    /// close to the eye or behind it, and beside an outline so far across that
+    /// its slack is as much as a box.
+    fn disc(&self, middle: Vec3, spread: f32) -> Option<(Vec2, f32)> {
+        let slack = self.outline.slack();
+        match self.projection {
+            Projection::Swept => (slack <= spread).then(|| (middle.truncate(), spread + slack)),
+            Projection::FromEye => {
+                if middle.z <= spread {
+                    return None;
+                }
+                // With `q` the middle's picture, a voxel `d` away has its own
+                // `(d.xy - q d.z) / z` from it, and `z` is at least the
+                // middle's less the spread. An edge as far from `q` as the
+                // radius has a place of its facet, level with the middle,
+                // that many times the middle's depth away.
+                let q = middle.truncate() / middle.z;
+                let lean = (1.0 + q.length_squared()).sqrt();
+                let radius = spread * lean / (middle.z - spread) + slack;
+                (radius * middle.z <= 2.0 * spread).then_some((q, radius))
+            }
+        }
+    }
+
+    /// The least measure of a list of edges, all tried.
+    #[inline]
+    fn least_of(&self, edges: &[u32], p: Vec3) -> f32 {
+        match self.projection {
+            Projection::Swept => self.outline.least_squared(edges, p.truncate()),
+            Projection::FromEye => edges
+                .iter()
+                .fold(f32::INFINITY, |least, &index| least.min(self.facet(index).distance(p))),
         }
     }
 

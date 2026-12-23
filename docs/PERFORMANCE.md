@@ -4090,14 +4090,15 @@ every remesh goes through.
 The sweep cutter and the revolve's table each passed over every edge of an
 outline for every block or grid point they worked out. Both now ask one
 tree of boxes over the outline's edges (`EdgeTree`,
-`crates/hani-core/src/outline/tree.rs`), built once for an outline, which
-gives the distance and the side the walk over every edge gives, to the
-bit. No outline is thinned. Besides that, the sweep halves a crossed brick
-down to boxes of four voxels, dropping the edges out of reach as it goes,
-and fills the crossed bricks side by side; a brick it moves no voxel of is
-no longer recorded for undo or remeshed; and the revolve works its table
-out only as far from the outline as a voxel can tell, and fills a block of
-four voxels whole where its middle says that every voxel saturates.
+`crates/hani-core/src/outline/tree.rs`), built once for an outline, and lists
+of near edges made from it, which give the distance and the side the walk
+over every edge gives, to the bit. No outline is thinned. Besides that, the
+sweep halves a crossed brick down to boxes of four voxels, dropping the
+edges out of reach as it goes, and fills the crossed bricks side by side; a
+brick it moves no voxel of is no longer recorded for undo or remeshed; and
+the revolve works its table out only as far from the outline as a voxel can
+tell, and fills a block of four voxels whole where its middle says that
+every voxel saturates.
 
 On the i7-10850H, release, each run with the machine to itself
 (`HANI_CARGO_ALONE=1`), "before" being 5ca03696. Load (`uptime`) after the
@@ -4146,21 +4147,67 @@ is the cut itself, "loose" the count of loose pieces for the status line.
 The loop to its depth spends 2.5 ms besides on the cap's probes, and the
 jagged one 10.
 
-**How many edges a small box tries at every voxel** before each voxel asks
-the tree (`FEW`, 12), by `what_a_sweep_costs` in milliseconds a brick, on
-one thread and in an ordinary place, load 7.5 to 8.4. The control column,
-which the limit does not touch, varied from 106 to 162 ms at 1000 points
-swept, so only the ends say anything:
+The "after" of these three is the first form of the change (983a8cbe). In one
+run of that form beside the present one (with a weighing still in it that is
+told of below), turn about, best of six, load 9.5, the revolves cost the same to
+3 in a hundred and the cuts of rings, circles and jagged loops the same to 6 in
+a hundred or less; an upright hatch of 1000 strokes cost 237 ms then and 274
+now, of 874 on `main`.
 
-| Limit | swept 16 | 64 | 256 | 1000 | from the eye 16 | 64 | 256 | 1000 |
-|---|---|---|---|---|---|---|---|---|
-| none tried, always the tree | 0.76 | 1.17 | 1.57 | 1.87 | 1.24 | 2.27 | 3.12 | 4.24 |
-| 12 | 0.49 | 0.80 | 2.02 | 2.35 | 0.85 | 2.01 | 4.41 | 5.13 |
-| all tried, never the tree | 0.46 | 0.75 | 1.55 | 3.86 | 0.81 | 1.48 | 4.31 | 14.52 |
+**Long edges that slant.** The box round a slanting edge is mostly not the
+edge, so in a hatch at 45 degrees nearly every box holds nearly every point
+and the tree leaves next to nothing out. Asked at every voxel, for the
+distance and again for the side, it was up to eight times dearer than the
+walk it took the place of (2177 ms for 277, a hand's 160 strokes, by the
+review of the first form). So each box, from the brick down to four voxels a
+side, lists the edges near it out of the list of the box round it, when they
+are no more than half of what the tree looked at to find the nearest to its
+middle; a voxel tries the list, and its side is the middle's, changed by the
+edges of the list that lie between the two. The revolve's table does the same
+for each block of its grid, with no halving of blocks and with all of what the
+tree looked at. By count, 59 edges are read a voxel of a slanting hatch of
+400, where it was 660.
+
+A Freehand line hatched back and forth over a ball, Through on, timed at its
+release through the application, the best of two, each run alone; load after
+12.9 now and 7.3 on `main` (05bf5235, its engine under the same application).
+The figures of 983a8cbe are its review's, on the same machine:
+
+| Strokes | upright, `main` | now | 20 degrees, `main` | now | 45 degrees, `main` | 983a8cbe | now |
+|---|---|---|---|---|---|---|---|
+| 10 | 132 ms | 75 ms | 129 ms | 76 ms | 128 ms | 118 ms | 76 ms |
+| 20 | 227 ms | 157 ms | 234 ms | 161 ms | 227 ms | 358 ms | 159 ms |
+| 40 | 322 ms | 217 ms | 337 ms | 230 ms | 348 ms | 690 ms | 286 ms |
+| 80 | 697 ms | 470 ms | 694 ms | 474 ms | 687 ms | 1903 ms | 463 ms |
+| 120 | 620 ms | 464 ms | 615 ms | 463 ms | 627 ms | 2778 ms | 459 ms |
+
+`what_a_sketched_cut_costs` has a row of it, a slanting hatch of 80 strokes:
+669 ms on `main` and 471 now.
+
+Whole cuts of a ball of 20 mm in the engine alone, `main`'s code and this one's
+turn about in one run, the best of three, load 8.7 after:
+
+| Outline | swept, `main` | now | from the eye, `main` | now |
+|---|---|---|---|---|
+| Slanting hatch of 32 strokes | 56.5 ms | 37.7 ms | 63.6 ms | 45.1 ms |
+| of 100 | 104 ms | 81 ms | 129 ms | 100 ms |
+| of 300 | 242 ms | 190 ms | 335 ms | 274 ms |
+| of 1000 | 890 ms | 724 ms | 1230 ms | 1028 ms |
+| Upright hatch of 1000 | 875 ms | 253 ms | 1174 ms | 310 ms |
+| Star of 1001 points | 827 ms | 669 ms | 1207 ms | 944 ms |
+| Circle of 4000 points, 0.3 mm round | 224 ms | 5.5 ms | 533 ms | 56 ms |
+| The same, 15 mm round | 291 ms | 40 ms | 723 ms | 86 ms |
+
+Tried and dropped: a list of at most 12 edges, whatever the tree would look at
+(the first form); a list as long as all the tree looked at, which carried the
+whole of a small circle to every voxel, 316 edges a voxel and not 26; and a
+list weighed against the tree again in every box within, which mended that and,
+once the half was in, changed no time that could be told from the noise.
 
 Considered and dropped: a grid over the outline's box, as issue 393 has it.
 A long straight edge lies in as many cells as it is long, and a place far
-from the outline walks empty cells to reach it; the tree has neither cost.
+from the outline walks empty cells to reach it. The tree has its own trouble
+with long edges, where they slant, and the lists are what mends it.
 
 Not done, for tickets:
 
@@ -4168,9 +4215,11 @@ Not done, for tickets:
   line's too, and is now the dearest part of a loop. It does not depend on
   the outline.
 - The ring of 50 mm at 144 ms is one hitch at Revolve, and grows with the
-  bricks it makes; a line of thousands of wiggles still takes 0.1 to 0.3 s
+  bricks it makes; a line of thousands of wiggles still takes 0.15 to 0.4 s
   to cut. Making the body off the interface's thread would hide both.
 - A box behind the eye still measures every edge.
+- A tight scribble over a ball still takes near half a second at its release,
+  as many edges being near every voxel of it.
 
 ### A cap on what the tests cost (2026-12-23, issue 650)
 

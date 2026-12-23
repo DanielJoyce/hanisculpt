@@ -74,7 +74,8 @@ proptest! {
 
     /// The nearest edge's distance, the ones within reach and the even-odd
     /// rule are the walk's, wherever the search begins and whatever it is
-    /// capped at.
+    /// capped at; and so is the side told from another place by the edges
+    /// near it, however far apart the two are.
     #[test]
     fn the_tree_answers_what_the_walk_over_every_edge_does(
         points in outlines(),
@@ -90,8 +91,14 @@ proptest! {
             EdgeTree::new(points.clone())
         };
         let mut found = Vec::new();
+        let mut from = points[0];
         for (kind, pick, free, near, reach) in asks {
             let p = place(&points, kind, pick, free);
+            let around = p.distance(from) + tree.slack();
+            prop_assert!(tree.within_distance(from, around, usize::MAX, &mut found));
+            let told = tree.contains_from(&found, from, tree.contains(from), p);
+            prop_assert_eq!(told, contains(&points, p), "the side of {} from {}", p, from);
+            from = p;
             let near = near % points.len() as u32;
             let want = walked(&points, axis_is_open, p);
             let got = tree.nearest_squared(p, near, f32::INFINITY);
@@ -99,11 +106,17 @@ proptest! {
             let held = tree.nearest_squared(p, near, reach * reach);
             prop_assert_eq!(held.measure.to_bits(), want.min(reach * reach).to_bits(), "held, {}", p);
             prop_assert_eq!(tree.contains(p), contains(&points, p), "the side of {}", p);
-            tree.within_distance(p, reach, &mut found);
+            prop_assert!(tree.within_distance(p, reach, usize::MAX, &mut found));
             let all: Vec<u32> = (0..points.len() as u32)
-                .filter(|&index| tree.edge_distance_squared(index, p) <= reach * reach)
+                .filter(|&index| {
+                    let (a, b) = tree.edge(index);
+                    segment_distance_squared(p, a, b) <= reach * reach
+                })
                 .collect();
             prop_assert_eq!(&found, &all, "within {} of {}", reach, p);
+            if !all.is_empty() {
+                prop_assert!(!tree.within_distance(p, reach, all.len() - 1, &mut found));
+            }
         }
     }
 }
@@ -155,4 +168,31 @@ fn a_place_near_a_dense_outline_measures_few_edges() {
         );
         assert!(asked.get() <= 128, "{} edges measured from {p}", asked.get());
     }
+}
+
+/// The same of a slanting hatch, whose every box holds nearly every place: a
+/// table over the middle of 400 strokes reads 99 edges a grid point, where a
+/// tree asked at every one of them reads 705.
+#[test]
+fn a_table_over_a_slanting_hatch_reads_few_edges() {
+    let hatch: Vec<Vec2> = (0..400)
+        .map(|stroke| {
+            let x = 0.09 * stroke as f32 - 18.0;
+            if stroke % 2 == 0 { Vec2::new(x - 15.0, -22.0) } else { Vec2::new(x + 15.0, 22.0) }
+        })
+        .collect();
+    let tree = EdgeTree::new(hatch.clone());
+    let (low, high, step, reach) = (Vec2::splat(-2.0), Vec2::splat(2.0), 0.125, 0.75);
+    // On this thread alone, where the count is kept.
+    let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let (table, read) = alone.install(|| {
+        EDGES_READ.set(0);
+        let table = Table::new(&tree, low, high, step, reach);
+        (table, EDGES_READ.get())
+    });
+    let walk =
+        Table::from_fn(low, high, step, |at| signed_distance(&hatch, at).clamp(-reach, reach));
+    assert!(table == walk, "the table is not the walk");
+    let points = 34 * 34;
+    assert!(read <= 150 * points, "{} edges read a grid point, of 400", read / points);
 }

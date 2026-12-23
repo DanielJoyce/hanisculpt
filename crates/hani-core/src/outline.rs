@@ -19,6 +19,8 @@ use rayon::prelude::*;
 
 mod tree;
 
+#[cfg(test)]
+pub(crate) use tree::EDGES_READ;
 pub(crate) use tree::{EdgeTree, Nearest, Node};
 
 /// Distance from `point` to the segment from `from` to `to`, clamped to its
@@ -124,13 +126,22 @@ impl Table {
         values.par_chunks_mut(width * TILE).enumerate().for_each(|(tile, rows)| {
             let row = tile * TILE;
             let mut near = 0;
+            let mut listed = Vec::new();
             for column in (0..width).step_by(TILE) {
                 let columns = column..(column + TILE).min(width);
                 let middle = low + (Vec2::new(column as f32, row as f32) + half) * step;
                 let nearest = outline.nearest_squared(middle, near, f32::INFINITY);
                 near = nearest.edge;
                 let distance = nearest.measure.sqrt();
-                let one_side = (distance > spread).then(|| outline.contains(middle));
+                let inside = outline.contains(middle);
+                let one_side = (distance > spread).then_some(inside);
+                // The edges that can be nearest to a grid point of the tile,
+                // or lie between it and the middle, when they are fewer than
+                // the tree looks at: as in a box of the sweep.
+                let limit = distance.min(reach) + 2.0 * spread;
+                let short = distance <= reach + spread
+                    && outline.slack() <= spread
+                    && outline.within_distance(middle, limit, nearest.asked as usize, &mut listed);
                 for (up, values) in rows.chunks_mut(width).enumerate() {
                     if let Some(inside) = one_side.filter(|_| distance > reach + spread) {
                         values[columns.clone()].fill(if inside { -reach } else { reach });
@@ -139,11 +150,20 @@ impl Table {
                     let mut near = nearest.edge;
                     for x in columns.clone() {
                         let at = low + Vec2::new(x as f32, (row + up) as f32) * step;
-                        let cap = reach * reach * (1.0 + 1e-5);
-                        let nearest = outline.nearest_squared(at, near, cap);
-                        near = nearest.edge;
-                        let distance = nearest.measure.sqrt().min(reach);
-                        let inside = one_side.unwrap_or_else(|| outline.contains(at));
+                        let measure = if short {
+                            outline.least_squared(&listed, at)
+                        } else {
+                            let cap = reach * reach * (1.0 + 1e-5);
+                            let nearest = outline.nearest_squared(at, near, cap);
+                            near = nearest.edge;
+                            nearest.measure
+                        };
+                        let distance = measure.sqrt().min(reach);
+                        let inside = match one_side {
+                            Some(inside) => inside,
+                            None if short => outline.contains_from(&listed, middle, inside, at),
+                            None => outline.contains(at),
+                        };
                         values[x] = if inside { -distance } else { distance };
                     }
                 }

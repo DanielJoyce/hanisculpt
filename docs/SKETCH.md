@@ -423,8 +423,10 @@ them), and a brick that reaches the eye's plane tests every segment.
 
 Since 2026-12-23 (issue 393) the segments near a box are found by a tree of
 boxes over the outline (`EdgeTree`, `outline/tree.rs`), which the revolve's
-table asks too, and the crossed bricks are cut side by side. The values are
-the same to the bit. A box behind the eye still tests every segment.
+table asks too, and are listed for a box and the boxes within it where they
+are few beside what the tree has to look at, as the long edges of a slanting
+hatch are. The crossed bricks are cut side by side. The values are the same
+to the bit. A box behind the eye still tests every segment.
 
 `outline.rs`, `Sweep`, `Cutter`, and the cut, the mask and the mirror taking
 either. The revolve reads its outline through `outline.rs` and makes what it
