@@ -76,6 +76,7 @@ ROWS = [
         "the gate itself",
     ),
     (("*.md", "LICENSE", "docs/", ".claude/"), (), "documents and the agents' tools"),
+    (("scripts/test_cost.py", "scripts/test_cost_test.py"), (), "CI's caps on test time, with a step of their own"),
     (("docs/help/",), ("hani-app",), "the Help pages are compiled in"),
     (("assets/",), ("hani-app",), "fonts, marks and the paint index are compiled in"),
     (("scripts/paint_overrides.tsv",), ("hani-app",), "a test of the paint index reads it"),

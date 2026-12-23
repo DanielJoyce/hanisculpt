@@ -53,6 +53,11 @@ jobs:
       - name: What a change reaches
         run: python3 scripts/gate_reach_test.py
 
+      # The gate's `cost` step is the same command: the script that holds the
+      # tests' processor time to its caps, further down.
+      - name: The caps on test time are held as they say
+        run: python3 scripts/test_cost_test.py
+
       # winit and iced load X11 and Wayland at run time but still need the
       # development headers to build. mesa-vulkan-drivers brings lavapipe, the
       # software Vulkan device the tests that draw run on: without it they
@@ -100,7 +105,13 @@ jobs:
       # Every package but the renderer, whose tests run once in the next step,
       # where their output can be read. Until issue 427 the offscreen binary
       # ran here and then again there: 113 s and 114 s in run 49627373266.
+      #
+      # The runner writes down what each test binary cost, for "What the tests
+      # cost" below.
       - name: Test
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: scripts/test_cost.py run
+          HANI_TEST_COST: ${{ runner.temp }}/test-cost
         run: cargo test --workspace --exclude hani-gpu
 
       # The renderer's tests: its library and `tests/offscreen.rs`, the end to
@@ -123,6 +134,9 @@ jobs:
       # `scripts/gate.sh` asks the same two things.
       - name: Test the renderer, and confirm the offscreen render tests really ran
         shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: scripts/test_cost.py run
+          HANI_TEST_COST: ${{ runner.temp }}/test-cost
         run: |
           log="$RUNNER_TEMP/hani-gpu-tests.log"
           cargo test -p hani-gpu 2>&1 | tee "$log"
@@ -136,6 +150,14 @@ jobs:
             echo "No test of tests/offscreen.rs ran."
             exit 1
           fi
+
+      # Issue 650. The caps are in scripts/test_cost.py, which says what may be
+      # done about a step that fails here. Not in the gate: a cap is for these
+      # runners' processors.
+      - name: What the tests cost
+        env:
+          HANI_TEST_COST: ${{ runner.temp }}/test-cost
+        run: scripts/test_cost.py hold
 
       # hani-core must stay free of UI, windowing and GPU dependencies. That
       # is what keeps the shell choice reversible: swapping Iced for something

@@ -11,7 +11,7 @@
 #   scripts/gate.sh --tests NAME... the same less `release`, and of the tests
 #                                   only those whose name holds a NAME
 #
-# Steps: dashes guides reach fmt clippy wasm core gpu app release
+# Steps: dashes guides reach cost fmt clippy wasm core gpu app release
 #
 # The gate before a merge is CI, green on the commit that is merged. Before a
 # pull request and on a further commit it is `--tests`, with the modules
@@ -32,7 +32,7 @@
 # HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
 # Other worktrees build and test beside it in the other places. A step that
 # begins with nothing beside it is not held to a share. The dashes,
-# guides, reach and fmt steps build nothing and take none, so
+# guides, reach, cost and fmt steps build nothing and take none, so
 # `scripts/gate.sh dashes guides reach fmt` never waits behind another
 # worktree's build.
 # Each step's output is kept in a folder printed at the start
@@ -90,7 +90,8 @@
 # answers a table of cases as it should, and its rows name the files outside
 # a crate whose paths are written in the crate's sources (the head of that
 # script says which ways of reading a file it does not see). It builds
-# nothing.
+# nothing. The cost step is the test of `scripts/test_cost.py`, by which CI
+# holds the tests' processor time to its caps.
 
 set -uo pipefail
 
@@ -105,7 +106,7 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # `gate_reach.py` reads these two lines. The first are the steps that build
 # nothing: they take no place, and every gate but one of named steps runs them.
-free_steps="dashes guides reach fmt"
+free_steps="dashes guides reach cost fmt"
 build_steps="clippy wasm core gpu app release"
 all_steps="$free_steps $build_steps"
 
@@ -344,6 +345,7 @@ for step in $steps; do
         dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
         reach) run reach python3 scripts/gate_reach_test.py ;;
+        cost) run cost python3 scripts/test_cost_test.py ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
