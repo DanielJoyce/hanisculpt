@@ -39,11 +39,11 @@
 # checkout's last gate is kept, passed or failed: the next gate of the same
 # checkout removes it, and any gate removes those of checkouts that are
 # gone, once their gate has ended (`run_folder_make` in cargo-serial.sh
-# says how that is known). The whole gate took 11 min 20 s on the maintainer's
-# laptop with nothing beside it and the tree built before (2026-12-22); it
-# takes longer beside other runs. A step that fails does not stop the ones after
-# it: the summary says which failed, and the exit status is the number of
-# steps that did.
+# says how that is known). The whole gate took 7 min 21 s on the maintainer's
+# laptop with nothing beside it and the tree built before, and 11 min 20 s
+# held to a share all through (2026-12-22, one run each). A step that fails
+# does not stop the ones after it: the summary says which failed, and the exit
+# status is the number of steps that did.
 #
 # At its end the gate says, on a line called `temporary`, what was left in
 # the temporary directory (issue 528: the tests had left 8.4 GB there and
