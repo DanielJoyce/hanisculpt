@@ -29,7 +29,8 @@
 # From its first step that builds to its end, the gate holds one of the
 # machine's places (`lane_take` in scripts/cargo-serial.sh), or with
 # HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
-# Other worktrees build and test beside it in the other places. The dashes,
+# Other worktrees build and test beside it in the other places. A step that
+# begins with nothing beside it is not held to a share. The dashes,
 # guides, reach and fmt steps build nothing and take none, so
 # `scripts/gate.sh dashes guides reach fmt` never waits behind another
 # worktree's build.
@@ -94,6 +95,8 @@ set -uo pipefail
 
 # A test that needs a graphics adapter fails without one: see the head.
 export HANI_REQUIRE_ADAPTER=1
+# A quiet cargo does not say that it finished, which each step is to: the same.
+export CARGO_TERM_QUIET=false
 
 cd "$(git rev-parse --show-toplevel)" || exit 70
 serial="$(pwd)/scripts/cargo-serial.sh"
@@ -179,6 +182,10 @@ case "${1:-}" in
         which="only the steps named: $steps"
         ;;
 esac
+if [[ $steps != *[![:space:]]* ]]; then
+    echo "gate: no step was named (steps: $all_steps)" >&2
+    exit 64
+fi
 for step in $steps; do
     case " $all_steps " in
         *" $step "*) ;;
@@ -234,12 +241,22 @@ take_a_place() {
     fi
     trap lane_let_go EXIT
     export HANI_CARGO_NO_LOCK=1
-    # Its steps cannot see whether it had the machine to itself at its start.
-    # shellcheck disable=SC2154 # set by lane_take
-    [ -z "$lane_wide" ] || export HANI_CARGO_ALONE=1
     placed=yes
     # Counted from here: what appeared while this gate waited is not its own.
     tests_folders >"$logs/temporary-before"
+}
+
+# Tells the next step whether it need keep to a share, which a step with no
+# lane of its own cannot see. Asked at each, for other runs come and go while a
+# gate goes on (issue 637).
+share_or_all() {
+    # shellcheck disable=SC2154 # set by lane_take
+    [ "$lane_place" != all ] || return 0
+    if lane_is_lone "$common" "$(machine_places)"; then
+        export HANI_CARGO_ALONE=1
+    else
+        unset HANI_CARGO_ALONE
+    fi
 }
 
 summary=()
@@ -320,7 +337,7 @@ run() {
 for step in $steps; do
     case " $free_steps " in
         *" $step "*) ;;
-        *) take_a_place ;;
+        *) take_a_place && share_or_all ;;
     esac
     case "$step" in
         dashes) run dashes scripts/no-dashes.sh ;;

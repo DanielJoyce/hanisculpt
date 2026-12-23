@@ -604,7 +604,7 @@ class TheGate(ARepository):
     def test_what_it_does_not_take_is_refused(self):
         for arguments in (["--tests"], ["--tests", ""], ["--tests", "--ignored"]):
             self.assertEqual(self.gate(*arguments)[0], 64, arguments)
-        for arguments in (["--changed", "core"], ["--other"], ["nothing"]):
+        for arguments in (["--changed", "core"], ["--other"], ["nothing"], [" "]):
             self.assertEqual(self.gate(*arguments)[0], 64, arguments)
 
 
