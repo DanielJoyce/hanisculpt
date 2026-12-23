@@ -31,24 +31,37 @@ enum Masking {
     None,
     /// A soft ball of protection, about a place on the surface.
     Soft(Vec3, f32),
-    /// Every second brick protected whole, and the others free.
-    Checker,
+    /// Whole bricks of one value each: free, half free and protected, so
+    /// that a brick of one value pulls from beside it what it does not hold.
+    Tiles,
     /// Everything protected but a ball by the surface, with a soft edge.
     AllBut(Vec3, f32),
 }
 
+/// Which of a few bricks this voxel is in, where no two that touch are alike.
+fn tile(voxel: IVec3) -> usize {
+    let brick = BrickCoord::containing(voxel).0;
+    (brick.x + 2 * brick.y + 3 * brick.z).rem_euclid(4) as usize
+}
+
 /// A ball in three layers of paint under `masking`: the lowest layer coats
-/// all of it in one colour, the next has a patch of stripes, and the top one
-/// a brick or two and nothing else.
+/// all of it in stripes, the next every other brick, with bare ones between,
+/// and the top one a corner and nothing else.
 fn body(masking: Masking, inverted: bool) -> Volume {
     let mut volume = Volume::new(1.0);
     volume.seed_sphere(CENTRE, RADIUS);
     let (lo, hi) = (IVec3::splat(8), IVec3::splat(88));
-    volume.edit_paint(lo, hi, |_, _, _, _| [200, 40, 30, 255]);
-    volume.add_layer("stripes", Blend::default()).expect("room for a layer");
-    volume.edit_paint(lo, IVec3::new(88, 50, 88), |voxel, _, _, _| {
+    volume.edit_paint(lo, hi, |voxel, _, _, _| {
         [(voxel.x * 9) as u8, (voxel.y * 5) as u8, 90, (voxel.z * 4) as u8]
     });
+    volume.add_layer("bricks", Blend::default()).expect("room for a layer");
+    volume.edit_paint(
+        lo,
+        hi,
+        |voxel, _, held, _| {
+            if tile(voxel) % 2 == 0 { [200, 40, 30, 255] } else { held }
+        },
+    );
     volume.add_layer("a corner", Blend::default()).expect("room for a layer");
     volume.edit_paint(IVec3::splat(64), hi, |_, _, _, _| [10, 220, 30, 128]);
     if inverted {
@@ -62,10 +75,7 @@ fn body(masking: Masking, inverted: bool) -> Volume {
             Masking::None => 0,
             Masking::Soft(at, radius) => soft(position.distance(at), radius),
             Masking::AllBut(at, radius) => PROTECTED - soft(position.distance(at), radius),
-            Masking::Checker => {
-                let brick = BrickCoord::containing(voxel).0;
-                if (brick.x + brick.y + brick.z) % 2 == 0 { PROTECTED } else { 0 }
-            }
+            Masking::Tiles => [0, 160, PROTECTED, 90][tile(voxel)],
         }
     });
     // As a stroke leaves them: a brick of one value is one.
@@ -135,21 +145,32 @@ fn symmetry() -> impl Strategy<Value = (Symmetry, Vec3)> {
     ]
 }
 
+/// Somewhere on the ball.
 fn place() -> impl Strategy<Value = Vec3> {
     (0.0_f32..6.28, -1.5_f32..1.5).prop_map(on_the_ball)
 }
 
+/// Somewhere by the ball's surface and a border between bricks, where what a
+/// brick pulls from the one beside it is decided.
+fn grip() -> impl Strategy<Value = Vec3> {
+    (place(), 0..3_usize, -5.0_f32..5.0).prop_map(|(mut at, axis, off)| {
+        let side = BRICK_DIM as f32;
+        at[axis] = (at[axis] / side).round() * side + off;
+        at
+    })
+}
+
 fn masking() -> impl Strategy<Value = Masking> {
     prop_oneof![
-        Just(Masking::None),
-        (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::Soft(at, radius)),
-        Just(Masking::Checker),
-        (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::AllBut(at, radius)),
+        1 => Just(Masking::None),
+        1 => (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::Soft(at, radius)),
+        3 => Just(Masking::Tiles),
+        1 => (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::AllBut(at, radius)),
     ]
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(ProptestConfig::with_cases(32))]
 
     /// For any mask, either way up, any grip, any symmetry, and a drag that
     /// goes out and comes some or all of the way back.
@@ -157,7 +178,7 @@ proptest! {
     fn a_planned_move_is_the_move_of_every_voxel(
         masking in masking(),
         inverted in any::<bool>(),
-        at in place(),
+        at in grip(),
         symmetry in symmetry(),
         radius in 8.0_f32..20.0,
         out in prop::array::uniform3(-16.0_f32..16.0),
@@ -187,5 +208,27 @@ fn a_masked_move_opens_only_what_it_can_change() {
         let (some, all) = (some.visited_in(grid), all.visited_in(grid));
         assert!(some > 0, "{grid:?}: nothing was visited");
         assert!(some * 2 < all, "{grid:?}: visited {some} voxels of {all}");
+    }
+}
+
+/// A brick of a mask or a layer that holds one value, with nothing else in
+/// reach of the drag, is not opened: a Move far from the mask and the paint
+/// visits neither.
+#[test]
+fn a_move_far_from_the_mask_and_the_paint_visits_neither() {
+    let mut start = Volume::new(1.0);
+    start.seed_sphere(CENTRE, RADIUS);
+    // All in the bricks below x = 32; the Move is past x = 64.
+    let (lo, hi) = (IVec3::splat(8), IVec3::new(28, 88, 88));
+    start.edit_paint(lo, hi, |_, _, _, _| [200, 40, 30, 255]);
+    start.edit_mask(lo, hi, |voxel, _, _| (voxel.y * 2) as u8);
+    let at = CENTRE + Vec3::X * RADIUS;
+    let brush = Brush { kind: BrushKind::Move, radius: 12.0, strength: 0.9, ..Brush::default() };
+    let drags = [Vec3::Y * 8.0, Vec3::Y * 2.0];
+    let [some, all] =
+        both_ways(&start, (&brush, at), (Symmetry::OFF, Vec3::ZERO), &drags).expect("the same");
+    for grid in [Grid::Mask, Grid::Paint] {
+        assert!(all.visited_in(grid) > 0, "{grid:?}: the oracle visited nothing");
+        assert_eq!(some.visited_in(grid), 0, "{grid:?}: visited for nothing");
     }
 }

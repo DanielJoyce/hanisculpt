@@ -72,6 +72,22 @@ fn both_ways(
     Ok(Some(bricks))
 }
 
+/// A box at the surface of [`body`] and by a border between bricks, which it
+/// may cross or stop short of.
+fn by_a_border() -> impl Strategy<Value = (IVec3, IVec3)> {
+    let across = prop::array::uniform3(-6_i32..1);
+    (0.0_f32..6.28, 0..3_usize, -4_i32..3, across, prop::array::uniform3(0_i32..7)).prop_map(
+        |(angle, axis, off, back, span)| {
+            let around = 26.0 * Vec3::new(0.0, angle.cos(), angle.sin());
+            let at =
+                [around, Vec3::new(around.y, 0.0, around.z), Vec3::new(around.y, around.z, 0.0)];
+            let mut lo = at[axis].round().as_ivec3() + IVec3::from_array(back);
+            lo[axis] = off;
+            (lo, IVec3::from_array(span))
+        },
+    )
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -121,18 +137,16 @@ proptest! {
         prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
     }
 
-    /// Whatever box is written, every brick drawn differently after it is
+    /// Whatever box is written at the surface, by a border, every brick drawn differently after it is
     /// marked. The mask shows as the overlay, which a mesh carries.
     #[test]
     fn an_edit_of_the_mask_marks_what_is_drawn_differently(
-        lo in prop::array::uniform3(-34_i32..30),
-        span in prop::array::uniform3(0_i32..12),
+        (lo, span) in by_a_border(),
         value in any::<u8>(),
     ) {
         let mut volume = body(false);
-        let lo = IVec3::from_array(lo);
         let before = meshes(&volume);
-        volume.edit_mask(lo, lo + IVec3::from_array(span), |_, _, _| value);
+        volume.edit_mask(lo, lo + span, |_, _, _| value);
         let mut marked = Vec::new();
         volume.take_dirty(&mut marked);
         assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, "a mask box");
@@ -177,8 +191,7 @@ fn a_brick_the_edit_leaves_alone_is_left_alone() {
 #[test]
 fn a_mask_brush_opens_no_brick_it_has_nothing_to_give() {
     let brush = Brush { radius: 20.0, strength: 1.0, ..Brush::default() };
-    let visited = |op, at: Vec3| {
-        let mut volume = body(false);
+    let visited = |mut volume: Volume, op, at: Vec3| {
         let ((), tally) = counted(|| {
             let mut stroke = MaskStroke::new();
             stroke.begin();
@@ -189,13 +202,14 @@ fn a_mask_brush_opens_no_brick_it_has_nothing_to_give() {
         tally.visited_in(Grid::Mask)
     };
     let solid = Vec3::new(-30.0, 0.0, 0.0);
-    assert_eq!(visited(MaskOp::Raise, solid), 0, "raised what was raised");
-    assert_eq!(visited(MaskOp::Blur, solid), 0, "blurred what is one value all round");
-    assert!(visited(MaskOp::Lower, solid) > 0, "lowered nothing");
-    // The bricks past x = 0 and y = 0 both start 15 voxels off on two axes,
-    // which is 21.2 off.
-    let by_a_corner = Vec3::new(-15.0, -15.0, -16.0);
+    assert_eq!(visited(body(false), MaskOp::Raise, solid), 0, "raised what was raised");
+    assert_eq!(visited(body(false), MaskOp::Blur, solid), 0, "blurred what is one value all round");
+    assert!(visited(body(false), MaskOp::Lower, solid) > 0, "lowered nothing");
+    // Where nothing is masked. The bricks past x = 0 and y = 0 both start 15
+    // voxels off on two axes, which is 21.2 off.
+    let mut bare = Volume::new(1.0);
+    bare.seed_sphere(Vec3::ZERO, 26.0);
+    let opened = visited(bare, MaskOp::Raise, Vec3::new(-15.0, -15.0, -16.0));
     let box_of_it = 41_u64.pow(3);
-    let opened = visited(MaskOp::Lower, by_a_corner);
     assert!(opened > 0 && opened < box_of_it, "opened {opened} of {box_of_it}");
 }

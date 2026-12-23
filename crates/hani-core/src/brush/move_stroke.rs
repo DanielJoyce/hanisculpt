@@ -9,7 +9,7 @@ use glam::{IVec3, Vec3};
 use super::{Brush, FalloffCurve, Skipping, Symmetry, Writable};
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
-use crate::paint::field::{PaintRegion, Rgba};
+use crate::paint::field::{BARE, PaintRegion, Rgba};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -88,9 +88,12 @@ struct MoveAnchor {
 #[derive(Debug)]
 struct LockedFills<V> {
     /// Inclusive voxel box the copy stores, taken from it rather than
-    /// reconstructed, because a read outside it clamps to its rim.
+    /// reconstructed, because a read outside it is answered otherwise.
     lo: IVec3,
     hi: IVec3,
+    /// What a read outside that box is answered with, or `None` where it is
+    /// answered by the box's own rim.
+    outside: Option<V>,
     /// Minimum brick of the grid, and its extent in bricks.
     min: IVec3,
     size: IVec3,
@@ -104,6 +107,7 @@ impl<V> Default for LockedFills<V> {
         Self {
             lo: IVec3::ZERO,
             hi: IVec3::ZERO,
+            outside: None,
             min: IVec3::ZERO,
             size: IVec3::ZERO,
             fills: Vec::new(),
@@ -113,10 +117,17 @@ impl<V> Default for LockedFills<V> {
 
 impl<V: Copy + PartialEq> LockedFills<V> {
     /// Classify every brick the copy covers, the inclusive voxel box it
-    /// stores being `bounds`. Reuses the last lock's storage.
-    fn build(&mut self, (lo, hi): (IVec3, IVec3), fill: impl Fn(BrickCoord) -> Option<V>) {
+    /// stores being `bounds`, and `outside` what it answers for a voxel out of
+    /// that box if not its rim. Reuses the last lock's storage.
+    fn build(
+        &mut self,
+        (lo, hi): (IVec3, IVec3),
+        outside: Option<V>,
+        fill: impl Fn(BrickCoord) -> Option<V>,
+    ) {
         self.lo = lo;
         self.hi = hi;
+        self.outside = outside;
         self.min = BrickCoord::containing(lo).0;
         self.size = BrickCoord::containing(hi).0 - self.min + IVec3::ONE;
 
@@ -167,14 +178,15 @@ impl<V: Copy + PartialEq> LockedFills<V> {
     ) -> Option<(IVec3, IVec3)> {
         let read_lo = lo - back_max;
         let read_hi = hi - back_min;
-        // A read past the stored box is answered by its rim rather than by the
-        // brick it nominally lands in, so rather than reason about that, give
-        // up and let the whole range be resolved. It only arises at the outer
-        // rim of the box, where the falloff has gone to nothing and the warp is
-        // barely displacing anything anyway.
-        if read_lo.cmplt(self.lo).any() || read_hi.cmpgt(self.hi).any() {
+        // A read past the stored box is answered by its rim, or by one value.
+        // The rim is what the clamped range takes in; the value is asked for
+        // by itself.
+        let past = read_lo.cmplt(self.lo).any() || read_hi.cmpgt(self.hi).any();
+        if past && self.outside.is_some_and(|outside| outside != value) {
             return Some((lo, hi));
         }
+        let read_lo = read_lo.clamp(self.lo, self.hi);
+        let read_hi = read_hi.clamp(self.lo, self.hi);
 
         let dim = BRICK_DIM as i32;
         let b_min = BrickCoord::containing(read_lo).0;
@@ -196,6 +208,12 @@ impl<V: Copy + PartialEq> LockedFills<V> {
         }
         if bad_lo.cmpgt(bad_hi).any() {
             return None;
+        }
+        // Which voxels read the rim from beyond it is not worth working out:
+        // it only arises at the outer edge of the box, so all of them are
+        // resolved.
+        if past {
+            return Some((lo, hi));
         }
 
         // A voxel reads from itself minus the displacement, so the ones that
@@ -430,14 +448,16 @@ impl MoveStroke {
                 volume.voxel_bounds(anchor.origin - read, anchor.origin + read);
             let locked = &mut self.locked[index];
             volume.snapshot(read_lo, read_hi, &mut locked.field);
-            locked.fills.build(locked.field.bounds(), |coord| volume.brick_fill(coord));
+            locked.fills.build(locked.field.bounds(), None, |coord| volume.brick_fill(coord));
             // Only when there is one. An unmasked body pays nothing for any of
             // this: no snapshot, no second pass, no multiply.
             locked.masked = !volume.mask().is_free();
             if locked.masked {
                 volume.snapshot_mask(read_lo, read_hi, &mut locked.mask);
                 let mask = volume.mask();
-                locked.mask_fills.build(locked.mask.bounds(), |coord| mask.protection_fill(coord));
+                locked
+                    .mask_fills
+                    .build(locked.mask.bounds(), None, |coord| mask.protection_fill(coord));
             }
             // Every layer, each from its own lock, since every layer goes
             // with the material.
@@ -449,7 +469,8 @@ impl MoveStroke {
                 for (index, layer) in layers.iter().enumerate() {
                     volume.snapshot_layer_paint(index, read_lo, read_hi, &mut locked.rgba[index]);
                     let bounds = locked.rgba[index].bounds();
-                    locked.rgba_fills[index].build(bounds, |coord| layer.brick_fill(coord));
+                    locked.rgba_fills[index]
+                        .build(bounds, Some(BARE), |coord| layer.brick_fill(coord));
                 }
             }
         }
