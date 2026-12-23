@@ -27,4 +27,4 @@ Decided by the maintainer on 2026-11-23: **no mutation testing.** What there is:
 - **Doc examples in `hani-core`, `hani-gpu` and `hani-evdev` are not compiled or run** (`doctest = false` in their `Cargo.toml`, issues 427 and 483). A fenced block in a doc comment there is `text`; an example that has to run is a unit test.
 - **Ignored tests are instruments** and are cited by a document or a ticket that says when to run them; fifteen are cited by nothing (issue 465, the maintainer's to decide).
 - **Large test modules are moving out of the files they test** (issue 464): a new one of any size starts in a file of its own (`*_tests.rs`).
-- **Run narrow, then the gate once.** `scripts/cargo-serial.sh check` first (it does not wait for the build lock), a test by name meanwhile, `scripts/gate.sh` at the end, `--changed` on a later commit. One `update::apply` test fails as root (`CLAUDE.md`), not yours.
+- **Run narrow, then the gate once.** `scripts/cargo-serial.sh check` first (it does not wait behind builds), a test by name meanwhile, `scripts/gate.sh` at the end, `--changed` on a later commit. One `update::apply` test fails as root (`CLAUDE.md`), not yours.

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # The gate before a merge (CLAUDE.md, "The gate before a merge"), in order,
-# one cargo at a time, with the counts at the end.
+# one step at a time, with the counts at the end.
 #
 #   scripts/gate.sh                 the whole gate
 #   scripts/gate.sh fmt clippy      only the steps named
@@ -25,20 +25,20 @@
 # not: some of the steps ran on other files. A file that was made and taken
 # away again while they ran is not seen.
 #
-# From its first step that builds to its end, the gate holds the machine's
-# cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
-# it starts until the gate is done: its steps do not each queue again, and
-# what appears in the temporary directory meanwhile (below) is not another
-# worktree's test run. The dashes, guides, reach and fmt steps build
-# nothing and do not take it, so `scripts/gate.sh dashes guides reach fmt`
-# never waits behind another worktree's build.
+# From its first step that builds to its end, the gate holds one of the
+# machine's places (`lane_take` in scripts/cargo-serial.sh), so its steps do
+# not each queue again. Other worktrees build and test beside it in the other
+# places. The dashes, guides, reach and fmt steps build nothing and take
+# none, so `scripts/gate.sh dashes guides reach fmt` never waits behind
+# another worktree's build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
 # checkout's last gate is kept, passed or failed: the next gate of the same
 # checkout removes it, and any gate removes those of checkouts that are
 # gone, once their gate has ended (`run_folder_make` in cargo-serial.sh
-# says how that is known). The whole gate takes about fifteen minutes on
-# the maintainer's laptop. A step that fails does not stop the ones after
+# says how that is known). The whole gate took 11 min 20 s on the maintainer's
+# laptop with nothing beside it and the tree built before (2026-12-22); it
+# takes longer beside other runs. A step that fails does not stop the ones after
 # it: the summary says which failed, and the exit status is the number of
 # steps that did.
 #
@@ -52,10 +52,10 @@
 #   `hani_core::testing::Scratch`, which removes them however the test ends.
 # * What appeared in the temporary directory outside the runs' folders:
 #   entries called `hani-*` there and in /tmp that were not there when the
-#   gate took the build lock, in `temporary-seen`. Holding the lock, no other
-#   test run starts, but another process may still write there, so this is
-#   what was seen during the gate, not what the gate left, and a note only.
-#   A gate that takes no lock (no step of it builds) does not count it.
+#   gate took its place, in `temporary-seen`. Another worktree's run or any
+#   other process may have made them, so this is what was seen during the
+#   gate, not what the gate left, and a note only. A gate that takes no place
+#   (no step of it builds) does not count it.
 #
 # Every test runs with HANI_REQUIRE_ADAPTER=1, as on CI
 # (`.github/workflows/ci.yml`): a test that needs a graphics adapter and
@@ -94,7 +94,7 @@ serial="$(pwd)/scripts/cargo-serial.sh"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # `gate_reach.py` reads these two lines. The first are the steps that build
-# nothing: they take no lock, and every gate but one of named steps runs them.
+# nothing: they take no place, and every gate but one of named steps runs them.
 free_steps="dashes guides reach fmt"
 build_steps="clippy wasm core gpu app release"
 all_steps="$free_steps $build_steps"
@@ -218,16 +218,18 @@ tests_folders() {
     done | sort
 }
 
-# One lock for the rest of the gate, taken before its first step that builds.
-locked=""
-take_the_lock() {
-    [ -n "$locked" ] && return
-    lane_take "$common" build "$here" gate
+# One place for the rest of the gate, taken before its first step that builds.
+placed=""
+take_a_place() {
+    [ -n "$placed" ] && return
+    if ! lane_take "$common" build "$here" gate; then
+        echo "gate: no place to build in could be taken" >&2
+        exit 70
+    fi
     trap lane_let_go EXIT
     export HANI_CARGO_NO_LOCK=1
-    locked=yes
-    # Counted from here: what other checkouts' runs left while this gate
-    # waited is theirs. Holding the lock, no other test run starts.
+    placed=yes
+    # Counted from here: what appeared while this gate waited is not its own.
     tests_folders >"$logs/temporary-before"
 }
 
@@ -295,7 +297,7 @@ run() {
 for step in $steps; do
     case " $free_steps " in
         *" $step "*) ;;
-        *) take_the_lock ;;
+        *) take_a_place ;;
     esac
     case "$step" in
         dashes) run dashes scripts/no-dashes.sh ;;
@@ -327,11 +329,11 @@ left=$(tr '\n\0' '?\n' <"$logs/temporary-left")
 entries=$(printf '%s' "$left" | grep -c '^' || true)
 bytes=$(printf '%s\n' "$left" | awk -F'\t' '{ bytes += $1 } END { print bytes + 0 }')
 names=$(printf '%s\n' "$left" | sort -t$'\t' -k1,1nr | cut -f2- | head -10 | paste -sd' ')
-if [ -n "$locked" ]; then
+if [ -n "$placed" ]; then
     tests_folders | comm -13 "$logs/temporary-before" - >"$logs/temporary-seen"
     seen="; $(wc -l <"$logs/temporary-seen") seen beside them during the gate (a note)"
 else
-    seen="; nothing counted beside them (no step took the build lock)"
+    seen="; nothing counted beside them (no step builds)"
 fi
 if [ "$entries" -eq 0 ]; then
     summary+=("ok      temporary  nothing left by its tests$seen")

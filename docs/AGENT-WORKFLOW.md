@@ -11,9 +11,9 @@ that went wrong.
 
 | What | Where | What it is for |
 |---|---|---|
-| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine and one check beside it, in build folders of the worktree's own, with state folders of their own for tests |
+| `scripts/cargo-serial.sh` | script | cargo, a few builds at once on the machine, each with a share of it, and one check beside them, in build folders of the worktree's own, with state folders of their own for tests |
 | `scripts/seed-target.sh` | script | gives a worktree's new build folder the main checkout's dependencies, as copy-on-write clones; `cargo-serial.sh` calls it |
-| `scripts/lock-log.sh` | script | what each worktree waited for cargo's locks and how long it held them |
+| `scripts/lock-log.sh` | script | what each worktree waited for a place to build in and how long it held one |
 | `scripts/test-cargo-serial.sh` | script | the rules of those three, tried on a toy repository |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts; with `--changed`, the steps a change can reach; with `--tests NAME...`, the lints and the tests named |
 | `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
@@ -37,9 +37,9 @@ The hooks are named in `.claude/settings.json`. A session that was open
 before that file existed does not see them until `/hooks` is opened once
 or the session is started again.
 
-The same file sets `subagentPromptCacheTtl` to `1h`. An agent waits on the
-one build lock for longer than the five minutes a subagent's prompt cache
-is kept by default, and then writes its whole context again. Measured on
+The same file sets `subagentPromptCacheTtl` to `1h`. An agent waits
+for a place to build in for longer than the five minutes a subagent's prompt
+cache is kept by default, and then writes its whole context again. Measured on
 2026-12-18 from the transcripts of six agents at work: every cache write
 at five minutes before the setting, at one hour after it, on agents that
 were already running. The lead's own cache is not this setting's.
@@ -103,14 +103,33 @@ file made and taken away again meanwhile is not seen by either.
 
 ## Why each rule
 
-- **One build at a time.** On 2026-11-30 four agents and the lead compiled
-  at once and took the maintainer's laptop to a load average of 57 on 12
-  threads: "serial 1 at a time for anything implementing/compiling ... My
+- **A few builds at once, each with a share.** On 2026-11-30 four agents
+  and the lead compiled at once and took the maintainer's laptop to a load
+  average of 57 on 12 threads: "serial 1 at a time for anything implementing/compiling ... My
   poor laptop." It was held by a sentence in each brief, and agents still
-  started builds beside one another. `cargo-serial.sh` takes a lock that
+  started builds beside one another. So `cargo-serial.sh` took a lock that
   every worktree shares, and the hook refuses cargo that does not go
-  through it. Up to four agents may run at once if they only read.
-- **One check beside the one build.** Until 2026-12-15 a `cargo check` or a
+  through it. What that cost was read from its log on 2026-12-22: in six
+  hours 120 runs had waited 4 h 22 min for one another. The maintainer, that
+  day: "the build lock could be a mutex where number of builds allowed = num
+  cores / num jobs?" The four builds of November had every processor each;
+  now a run is held to 4 jobs and there are as many places as the machine
+  has processors and memory for (issue 627; the numbers are in
+  `docs/PERFORMANCE.md`, "A few builds at once"). The machine does no more
+  work in an hour for it: what it gives is that a short run does not wait
+  behind a long one. Whoever waits stands in one line, first come first
+  served. Up to four agents may run at once if they only read.
+- **A run whose result is a time has the machine to itself.** `bench` does so
+  by itself, and any other run with `HANI_CARGO_ALONE=1`: it stands in the
+  same line, waits at its head until no other run is left, and lets none
+  begin until it is done.
+- **Two runs in one worktree take turns.** They share its `target/`, where
+  cargo would make the second wait while it held a place.
+- **A worktree that has not merged `main` since issue 627** still takes the
+  one lock of before. That is safe and slow: its run waits until no other
+  has a place, and then has the machine to itself. It does not stand in the
+  line, so on a busy machine it may wait long. Merge `main` into its branch.
+- **One check beside the builds.** Until 2026-12-15 a `cargo check` or a
   clippy waited behind the same lock as everything else, and so behind
   another worktree's whole test run: minutes in which tests run and nothing
   compiles. That day six fixers were queued behind it and the maintainer
@@ -119,15 +138,13 @@ file made and taken away again meanwhile is not seen by either.
   their own, at 4 jobs, and from a worktree use a folder of their own
   (`target/check/`), because cargo locks a build folder for as long as it
   compiles into it. So an agent finds out whether its change compiles with a
-  check, and takes the build lock only to run tests. Worked out, not
-  measured: the 8 threads of a test run and the 4 of a check are the
-  machine's 12.
+  check, and waits for a place only to run tests.
 - **A gate runs what the change can reach.** Measured on 2026-12-22 on a
   quiet machine (issue 613): the whole gate is 1095 s, of which the core's
   tests are 375 s, the application's 561 s, the renderer's 94 s, and the
   lints, the release check and the rest the other 65 s. A change to the
   application alone paid 469 s of that for the tests of two crates it does
-  not reach, on every round, holding the machine's one build lock. The table
+  not reach, on every round, while everyone else waited. The table
   lets through only what it knows, and the scan of the sources is there
   because a document can be compiled into a crate: every page of
   `docs/help/` is.
@@ -156,8 +173,9 @@ file made and taken away again meanwhile is not seen by either.
   they found it.
 - **What the locks cost is written down.** Whether to let more than one build
   run (issue 612) was argued from what agents remembered of their waiting.
-  Each run that takes a lock now leaves a line in `hani-cargo.log` beside it,
-  and `lock-log.sh` adds them up.
+  Each run that waits for a place or for the check lane leaves a line in
+  `hani-cargo.log` in the repository's `.git`, and `lock-log.sh` adds them up,
+  by worktree and by place.
 - **A worktree lives until its pull request merges or closes,** and `/land`
   removes it. Work that is set aside keeps its branch on origin and loses
   its folder (`/park`). Nothing removes a worktree with uncommitted files or
