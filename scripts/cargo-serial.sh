@@ -33,10 +33,11 @@
 #   CARGO_BUILD_JOBS and as test threads, and one fewer rayon threads, which
 #   were measured at 4 (docs/PERFORMANCE.md, "A few builds at once"). A run
 #   that has the machine to itself, or that no other had a place beside when
-#   it got its own (`lane_is_lone`), gets 8 jobs, 8 tests at a time and as
+#   it got its own (`lane_is_lone`), gets 8 jobs and 8 tests at a time, or as
+#   many as there are processors if those are fewer (`wide_threads`), and as
 #   many rayon threads as rayon likes, as test runs had when the times in that
 #   document were taken. It keeps them when others join it: a run's threads
-#   are fixed at its start.
+#   are fixed at its start. A gate asks anew at each of its steps.
 # * In a worktree, build folders of the worktree's own: `target/`, and
 #   `target/check/` for a check or clippy, which may run beside a build and
 #   would wait in one folder for as long as the build compiles (cargo locks a
@@ -193,6 +194,15 @@ machine_places() {
     fi
 }
 
+# The jobs, and the tests at a time, of a run that need not keep to a share: 8,
+# or the processors if they are fewer, or a share if the machine does not say.
+wide_threads() {
+    local processors
+    processors=$(getconf _NPROCESSORS_ONLN) || true
+    [[ $processors =~ ^[1-9][0-9]*$ ]] || processors=$run_jobs
+    echo $((processors < 8 ? processors : 8))
+}
+
 # The lane of a run of SUBCOMMAND (`gate` for a whole gate): see the head of
 # this file.
 #
@@ -273,9 +283,12 @@ lane_take_place() {
     done
 }
 
-# Whether no other of the places 1 to PLACES is taken. True for as long as the
-# caller, which has lane_place, is at the head of the line too. A run given its
-# processors by HANI_CARGO_JOBS is to have those.
+# Whether no other of the places 1 to PLACES is taken. The caller has
+# lane_place, so no other run is told yes meanwhile. The answer holds for as
+# long as the caller is at the head of the line too; the gate, which asks at
+# each step, is not, and has how it was at that moment. A run that looks for a
+# place just then may find one held by the asking, and waits for it that long.
+# A run given its processors by HANI_CARGO_JOBS is to have those.
 #
 #   lane_is_lone COMMON PLACES
 lane_is_lone() {
@@ -539,8 +552,9 @@ fi
 if [ "$subcommand" = nextest ]; then
     export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
 fi
-threads=8
-if [ -z "$lane_wide" ]; then
+if [ -n "$lane_wide" ]; then
+    threads=$(wide_threads)
+else
     threads=$run_jobs
     export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-$((run_jobs > 1 ? run_jobs - 1 : 1))}"
 fi

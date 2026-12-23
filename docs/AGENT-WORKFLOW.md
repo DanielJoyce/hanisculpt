@@ -117,11 +117,13 @@ file made and taken away again meanwhile is not seen by either.
   `docs/PERFORMANCE.md`, "A few builds at once"). The machine does no more
   work in an hour for it: what it gives is that a short run does not wait
   behind a long one. Whoever waits stands in one line, first come first
-  served. A run, or a gate, that gets its place when no other is taken has
-  8 jobs and 8 tests at a time and keeps them: by itself it is done in two
-  thirds of the time. Those that join it are slower for that, a short one by
-  three tenths, and all of them together end when they would have (issue 634;
-  measured, the same place). Up to four agents may run at once if they only read.
+  served. A run that gets its place when no other is taken has 8 jobs and 8
+  tests at a time and keeps them: by itself the application's tests are then
+  done in two thirds of the time, and the engine's, or a build, in four
+  fifths. Those that join it are slower for that, a short one by three
+  tenths, and all of them together end when they would have (issue 634;
+  measured, the same place). A gate keeps its place and asks anew at each
+  step whether another is taken (issue 637). Up to four agents may run at once if they only read.
 - **A run whose result is a time has the machine to itself.** `bench` does so
   by itself, and any other run with `HANI_CARGO_ALONE=1`: it stands in the
   same line, waits at its head until no other run is left, and lets none
@@ -143,8 +145,9 @@ file made and taken away again meanwhile is not seen by either.
   compiles into it. So an agent finds out whether its change compiles with a
   check, and waits for a place only to run tests. The check is beside the
   places and not among them, so with three places taken it is 16 threads on
-  the laptop's 12 (3 x 4 + 4, arithmetic) while it lasts, and 20 if one of
-  the three began with nothing beside it.
+  the laptop's 12 (3 x 4 + 4, arithmetic) while it lasts. If one of the three
+  began with nothing beside it, it is about 23: the application's tests
+  kept 10.9 processors busy that way (measured), and 10.9 + 3 x 4 is 22.9.
 - **A gate runs what the change can reach.** Measured on 2026-12-22 on a
   quiet machine (issue 613): the whole gate is 1095 s, of which the core's
   tests are 375 s, the application's 561 s, the renderer's 94 s, and the
