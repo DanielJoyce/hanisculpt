@@ -4402,8 +4402,9 @@ brick dropped, or put back whole as an undo does, changes and is not visited.
 13.55 before it, from runs that then ended, and 7.54 after. A run before it
 agreed within 4 in a hundred on every whole over 20 ms. The tree is main at
 d7beb8f5, which has shared bricks (658), the large map (662) and the stroke
-over frames (665), and not the mesher's kept scratch (671). Scanning is reading
-voxels and writing none.
+over frames (665). It has neither the mesher's kept scratch (671) nor the
+outline measured by its near edges (659), which is to quicken the loop and the
+revolve. Scanning is reading voxels and writing none.
 
 | Operation | Whole | Copying | Visiting the field | the mask | the paint | Scanning | Meshing | The rest | Longest message |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
