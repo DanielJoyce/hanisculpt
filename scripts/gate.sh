@@ -13,9 +13,10 @@
 #
 # Steps: dashes guides reach fmt clippy wasm core gpu app release
 #
-# `--changed` is the gate before a merge, with CI green on the same commit.
-# `--tests` is not: it is for a further commit on an open pull request
-# (issue 611; docs/AGENT-WORKFLOW.md says what runs when). Which steps a
+# The gate before a merge is CI, green on the commit that is merged. Before a
+# pull request and on a further commit it is `--tests`, with the modules
+# touched for names, and `--changed` for a change to how things are built or
+# to the gate itself (docs/AGENT-WORKFLOW.md says what runs when). Which steps a
 # change reaches is answered by `scripts/gate_reach.py`, which run by itself
 # prints the answer and runs nothing; what it does not know runs everything.
 # The gate says on a line of its own, at its start and its end, which gate
@@ -170,7 +171,7 @@ case "${1:-}" in
                 *) unreached="$unreached $step" ;;
             esac
         done
-        which="--tests ${wanted[*]}, not the gate before a merge, $reach_against: of the tests only those named"
+        which="--tests ${wanted[*]}, CI runs the rest before a merge, $reach_against: of the tests only those named"
         which="$which; left out release${unreached:+, and what nothing that differs reaches:$unreached}"
         ;;
     "")

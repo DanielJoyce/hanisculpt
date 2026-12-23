@@ -18,6 +18,12 @@ Refused:
 * A bare `git stash` or `git stash pop`: the stash is shared by every
   worktree, and a pop takes whatever is on top, whoever put it there.
 * `spectacle` taking the whole screen: the screen is the maintainer's.
+* A push while the formatting, the dashes or the guides are at fault, which
+  takes about three seconds to ask. Of 21 failed runs of CI by 2026-12-23,
+  14 were that, the 12 of formatting all commits of work in progress pushed
+  with nothing run on them. The files are looked at as they stand before the
+  command, so one that writes files and pushes them is not seen through; one
+  that runs `cargo fmt` itself is let by.
 
 Put to the person: a forced push, a push to `main`, and deleting a branch
 on origin, which CLAUDE.md says still want asking; and merging a pull
@@ -106,6 +112,35 @@ def checks_of(number: str, cwd: str):
     return (False, "; ".join(not_green) or asked.stdout.strip()[:200])
 
 
+def cheap_faults(folder: str) -> str:
+    """What CI's three cheapest steps would refuse in the checkout at
+    `folder`, or nothing. One that cannot be run holds nothing up."""
+
+    def run(*words):
+        try:
+            return subprocess.run(words, capture_output=True, text=True, timeout=10, cwd=top)
+        except Exception:
+            return None
+
+    top = folder or None
+    asked = run("git", "rev-parse", "--show-toplevel")
+    if asked is None or asked.returncode != 0:
+        return ""
+    top = asked.stdout.strip()
+    if not os.path.exists(os.path.join(top, "scripts", "gate.sh")):
+        return ""
+    faults = []
+    asked = run("cargo", "fmt", "--all", "--", "--check")
+    if asked is not None and asked.returncode != 0 and "Diff in" in asked.stdout:
+        where = [line.split("Diff in ")[1].replace(top + "/", "") for line in asked.stdout.splitlines() if "Diff in " in line]
+        faults.append("not formatted, run `cargo fmt --all`: " + " ".join(where[:5]))
+    for words in (["scripts/no-dashes.sh"], ["python3", ".claude/hooks/guide-on-read.py", "--check"]):
+        asked = run(*words)
+        if asked is not None and asked.returncode == 1:
+            faults.append(" ".join(words) + " says: " + (asked.stdout + asked.stderr).strip()[:400])
+    return "\n".join(faults)
+
+
 def verdict(command: str, cwd: str = ""):
     """("deny" | "ask", reason), or None to let the command through."""
     text = bare(command)
@@ -177,6 +212,20 @@ def verdict(command: str, cwd: str = ""):
                 return ("ask", "Deleting a branch on origin wants the maintainer's word (CLAUDE.md).")
             if destination in ("main", "refs/heads/main"):
                 return ("ask", "A push to main itself wants the maintainer's word: work goes in by pull request (CLAUDE.md).")
+        # What is on origin already (`origin/main:refs/heads/pages`) has been
+        # through CI.
+        if refs and all(ref.startswith("origin/") for ref in refs):
+            continue
+        if re.search(r"\bcargo\s+fmt\b(?![^\n;&|]*--check)", text[: push.start()]):
+            continue
+        named = re.match(r"git\s+-C\s+(\S+)", push.group(0))
+        entered = re.findall(r"(?:^|[;&|\n])\s*cd\s+([^\s;&|]+)", text[: push.start()])
+        folder = cwd
+        for step in ([entered[-1]] if entered else []) + ([named.group(1)] if named else []):
+            folder = os.path.join(folder, os.path.expanduser(step))
+        faults = cheap_faults(folder)
+        if faults:
+            return ("deny", "Nothing was pushed: CI would refuse this in its first minute. Mend it, commit, and push again.\n" + faults)
 
     return None
 

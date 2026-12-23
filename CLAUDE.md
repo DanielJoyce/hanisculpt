@@ -190,10 +190,22 @@ README current in the same pull request as the code.
 
 `scripts/gate.sh` runs all of it in order, with a release check of the
 tests besides, and prints the counts. A test step that ran no test at all
-fails. `scripts/gate.sh --changed` runs the steps of this list that the
-files which differ from `main` can reach, and all of them for anything it
-does not know; its pass is the gate before a merge, with CI green on the
-same commit. In a Claude session cargo builds and
+fails.
+
+Who runs what, approved by the maintainer on 2026-12-23: here, what is cheap
+and the tests of the modules a change touches; on GitHub, everything. So
+before a pull request, and on each further commit, it is
+`scripts/gate.sh --tests NAME...`, with the modules touched for names: the
+formatting, the guides, clippy on the whole workspace and for the browser,
+and those tests. The gate before a merge is CI, green on the very commit
+that is merged. A change to how things are built or to the gate itself
+(`Cargo.toml`, the toolchain, `.github/`, the gate's scripts), and one with
+no test to name, takes `scripts/gate.sh --changed`: the steps of this list
+that the files which differ from `main` can reach, and all of them for
+anything it does not know.
+
+In a Claude session a push waits for the formatting, the dashes and the
+guides, which a hook checks in about three seconds. There cargo builds and
 tests go through `scripts/cargo-serial.sh` (the same arguments), which lets
 a few builds run at once, each with a share of the machine, with one check
 or clippy beside them; a hook refuses them otherwise. How work

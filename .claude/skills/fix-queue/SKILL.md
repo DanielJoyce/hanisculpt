@@ -33,7 +33,7 @@ If the queue came from the `pick` skill in this session, both steps are done: th
    - what holds the merge goes back to the same fixer (SendMessage to it by name) as a second commit: the findings, the reviewer's probes, and what is NOT for this round;
    - what is a ticket, file now: `gh issue create`, with how it was shown and whether it was on `main` already;
    - a wording fault in something a user reads, you may mend yourself in a commit of words only.
-4. **Second round:** send the new commit to the same reviewer (SendMessage) for a re-check limited to what changed. The second commit is gated by `scripts/gate.sh --changed`, or by `--tests` where that is still everything; the fixer's report quotes the line that says what was left out.
+4. **Second round:** send the new commit to the same reviewer (SendMessage) for a re-check limited to what changed. The second commit is gated by `scripts/gate.sh --tests NAME...`, as the first; the fixer's report quotes the line that says what was left out.
 5. **A third round that still fails review** goes to a Fable agent, not back to the same fixer: start a `fixer` with `model: "fable"` on the call, on the same branch, with the whole history of findings. (The maintainer, 2026-11-30: "If an opus agent seems stuck then feel free to hand off to a fable instance. Especially after 3 tries.")
 6. **When the verdict is merge and CI is green,** run the `land` skill on the pull request. Then the next ticket.
 

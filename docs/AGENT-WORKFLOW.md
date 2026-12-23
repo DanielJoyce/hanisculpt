@@ -53,11 +53,11 @@ were already running. The lead's own cache is not this setting's.
    whether a fixer could start on it, and suggests a queue. That is the one
    place the lead waits for an answer, and the queue starts on a yes.
 2. A `fixer` takes the first: a test that fails as the maintainer saw, the
-   cause, the mend, the gate (`--changed`), a pull request.
+   cause, the mend, the gate (`--tests`), a pull request.
 3. A `reviewer` attacks the pull request with probes of its own and posts a
    report: what holds the merge, what is a ticket, what it could not break.
 4. What holds the merge goes back to the same fixer as a second commit,
-   gated by `scripts/gate.sh --changed`, and the same reviewer re-checks it.
+   gated by `scripts/gate.sh --tests NAME...`, and the same reviewer re-checks it.
    A third failed round goes to a Fable agent.
 5. `/land`: CI green on the pull request's head, a merge commit, the session's branch and `pages`
    brought forward, the on-screen checks added to issue 299, the agents
@@ -73,9 +73,10 @@ standing as a comment on either. A new session can pick up from there.
 | When | What |
 |---|---|
 | while working | `scripts/cargo-serial.sh check`, a test by name |
-| before a pull request opens, and on a further commit | `scripts/gate.sh --changed`, on the tree as committed |
-| on a further commit, where `--changed` is still the whole gate and the review touched little | `scripts/gate.sh --tests NAME...`, which says of itself that it is not the gate before a merge |
-| at the merge | CI, green on the commit that is the pull request's head |
+| at every push from a Claude session | the formatting, the dashes and the guides, by the hook `guard-bash.py` |
+| before a pull request opens, and on a further commit | `scripts/gate.sh --tests NAME...`, on the tree as committed, with the modules touched for names |
+| the same, for a change to how things are built or to the gate itself, or with no test to name | `scripts/gate.sh --changed` |
+| at the merge | CI, which runs everything, green on the commit that is the pull request's head |
 
 Each gate prints which it was, on a line to quote: what it was compared
 with, what it left out and why. Whoever reads a pull request reads that line
@@ -102,6 +103,17 @@ file made and taken away again meanwhile is not seen by either.
 
 ## Why each rule
 
+- **The tests of what was touched here, all of them on GitHub.** The
+  maintainer, 2026-12-23: "What if agents only run tests in the modules or
+  crates they directly touch? ... we can let CI/CD then do a full run." Of the
+  last 100 runs of CI on pull requests 21 had failed: 12 at the formatting, 2
+  at the guides, 1 at an outage, 5 at a test of the crate that the branch
+  changed, and 1 at a test of another crate, on random input. What local
+  gates had caught before a push is not in that count. The price is that a
+  break elsewhere is known when CI ends, 16 to 22 minutes on.
+- **A push is checked for its formatting.** Each of those 12 was a commit of
+  work in progress, pushed with nothing run on it; the settings and the
+  toolchain here are CI's own.
 - **A few builds at once, each with a share.** On 2026-11-30 four agents
   and the lead compiled at once and took the maintainer's laptop to a load
   average of 57 on 12 threads: "serial 1 at a time for anything implementing/compiling ... My
