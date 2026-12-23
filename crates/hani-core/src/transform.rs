@@ -105,8 +105,8 @@ impl Volume {
     ///
     /// Value-exact: see the module header for why a gather at whole-voxel
     /// granularity is not a resample. Delegates to [`Volume::duplicated`] when
-    /// the offset is a whole number of bricks, which moves `Box` pointers
-    /// instead of voxels.
+    /// the offset is a whole number of bricks, which shares the voxels and
+    /// moves none.
     pub fn shifted(&self, offset_voxels: IVec3) -> Volume {
         let dim = BRICK_DIM as i32;
         if offset_voxels.rem_euclid(IVec3::splat(dim)) == IVec3::ZERO {

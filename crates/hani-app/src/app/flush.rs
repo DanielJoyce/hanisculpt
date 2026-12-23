@@ -258,6 +258,10 @@ impl Hani {
     pub(super) fn end_gestures(&mut self) -> Task<Message> {
         // The drag first, a stroke or any other: see `app/dropped_drag.rs`.
         self.end_the_drag(Ending::Dropped);
+        // A stroke let go, or laid along a sketch, that is still being laid:
+        // `app/shape_reading.rs`, `app/rows.rs`.
+        self.finish_waiting_stamps();
+        self.finish_owed_rows();
         let owed = std::mem::take(&mut self.owed);
         let paid: Vec<Task<Message>> =
             owed.into_values().map(|released| self.dispatch(released)).collect();

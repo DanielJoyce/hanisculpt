@@ -9,11 +9,12 @@
 //! it, and the comment named the next step.
 //!
 //! This is that step, taken a little differently from how it was named. A
-//! document cannot be handed to another thread, because its bricks are owned
-//! and not shared, and encoding all of it to a buffer first would still be
-//! the whole copy in one frame. (A save makes that copy, `app/saving.rs`:
-//! somebody asked for it, and it has to be of the document as it was at the
-//! press. Nobody asked for this.) So the encoding is cut up
+//! document cannot be handed to another thread while this one goes on
+//! changing it, and encoding all of it to a buffer first would still be the
+//! whole of it copied in one frame. (A save is written from a copy,
+//! `app/saving.rs`, which shares the field's bricks and has the mask and the
+//! paint copied whole. Whether this should be too is issue 661.) So the
+//! encoding is cut up
 //! ([`hani_core::project::Pieces`]): between two frames this thread makes
 //! one piece of a few megabytes, which is a copy and takes about a
 //! millisecond, and hands it to a thread that does the writing. The file is

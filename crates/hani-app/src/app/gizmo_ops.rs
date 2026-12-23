@@ -234,9 +234,9 @@ impl Hani {
         //
         // Something baked and then undone by hand -- a nudge out and a nudge
         // back, which is an ordinary way to change your mind -- must not go on
-        // to `base.shifted(IVec3::ZERO)`. That route is real work:
-        // `Volume::duplicated`'s own header quotes 1.53 GiB on the dragon, and
-        // it would be spent producing a field identical to the one already
+        // to `base.shifted(IVec3::ZERO)`. That route is real work: a copy, with
+        // its mask and its paint whole, and every brick of it meshed again, for
+        // a field identical to the one already
         // held. Worse, it leaves `gizmo_base` set, so the disarm pushes a
         // whole-field undo entry for a placement that changed nothing --
         // charged against the reclaim allowance, where `History::trim` can
@@ -1611,7 +1611,7 @@ mod gizmo_tests {
     ///
     /// Nudging a body and nudging it back is an ordinary way to change your
     /// mind, and the identity route used to run `base.shifted(IVec3::ZERO)` --
-    /// a full deep copy, quoted at 1.53 GiB on the dragon -- to produce a field
+    /// a copy, of every voxel when this was written -- to produce a field
     /// identical to the one already held, then a whole-document remesh, and
     /// then a whole-field undo entry charged against the reclaim allowance,
     /// where `History::trim` can evict real strokes to make room for it.

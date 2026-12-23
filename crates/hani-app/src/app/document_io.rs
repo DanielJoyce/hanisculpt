@@ -20,10 +20,8 @@ impl Hani {
     /// ball is not what they test (`with_ball` in `app/test_support.rs`,
     /// issue 195).
     pub(super) fn reset_sculpt_to(&mut self, radius_mm: f32) {
-        let mut volume = Volume::new(self.doc.voxel_size());
-        volume.seed_sphere(Vec3::ZERO, radius_mm);
-        volume.mark_everything_dirty();
-        self.put_document(Document::from_volume(volume));
+        let ball = starting_ball::ball(self.doc.voxel_size(), radius_mm);
+        self.put_document(Document::from_volume(ball));
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
@@ -140,8 +138,9 @@ impl Hani {
             // written.
             || self.stroke.is_active()
             || self.drag.is_some()
-            // Nor while a row of stamps let go is still being laid, which
-            // is a stroke not yet ended. See `app/rows.rs`.
+            // Nor while a row of stamps let go, or a stroke along a sketched
+            // line, is still being laid, which is a stroke not yet ended.
+            // See `app/rows.rs`.
             || self.rows_owed()
         {
             return None;

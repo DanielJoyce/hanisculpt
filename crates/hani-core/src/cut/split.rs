@@ -988,8 +988,8 @@ fn split_brick_by_mask(
 
     let finish = |values: Option<Vec<f32>>| {
         let values = values?;
-        let boxed: Box<[f32]> = values.into_boxed_slice();
-        let mut brick = Brick::Dense(boxed.try_into().expect("length is BRICK_VOXELS"));
+        let mut brick = Brick::dense_filled(OUTSIDE);
+        brick.make_dense().copy_from_slice(&values);
         if let Some(value) = brick.is_collapsible() {
             if value >= OUTSIDE {
                 return None;
@@ -1125,8 +1125,8 @@ fn emit_brick(
         Brick::Dense(data) => {
             label_dense(data, scratch);
             for output in outputs() {
-                let mut copy = data.to_vec();
-                for (voxel, value) in copy.iter_mut().enumerate() {
+                let mut brick = Brick::Dense(data.clone());
+                for (voxel, value) in brick.make_dense().iter_mut().enumerate() {
                     let label = scratch.labels[voxel];
                     if label != NO_LABEL
                         && output_of[component_of[base + label as usize] as usize] != output
@@ -1134,8 +1134,6 @@ fn emit_brick(
                         *value = OUTSIDE;
                     }
                 }
-                let boxed: Box<[f32]> = copy.into_boxed_slice();
-                let mut brick = Brick::Dense(boxed.try_into().expect("length is BRICK_VOXELS"));
                 if let Some(value) = brick.is_collapsible() {
                     // Everything this output had here belonged to another part,
                     // so the brick is empty for it and does not exist. That is

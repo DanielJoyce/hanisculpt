@@ -149,9 +149,10 @@ pub(super) enum Why {
     /// A stroke being played (`HANI_REPLAY`) or recorded (`HANI_RECORD`),
     /// a frame line a frame (`app/replay.rs`).
     Replay,
-    /// A row of stamps with moves it has not caught up with: laid from a
-    /// frame's worth to a frame, and its stroke, if it was let go, ended
-    /// by the frame that lays the last (`app/rows.rs`). The button may be
+    /// A row of stamps, or a stroke along a sketched line, with moves it has
+    /// not caught up with: laid from a frame's worth to a frame, and its
+    /// stroke, if it was let go, ended by the frame that lays the last
+    /// (`app/rows.rs`). The button may be
     /// up by then, so the gesture is no reason any more.
     Rows,
 }

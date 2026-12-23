@@ -64,13 +64,6 @@ use rayon::prelude::*;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
 use crate::volume::Volume;
 
-/// Copy the scratch back into a brick-sized array.
-fn solved_array(solved: &[f32]) -> [f32; BRICK_VOXELS] {
-    let mut out = [0.0f32; BRICK_VOXELS];
-    out.copy_from_slice(solved);
-    out
-}
-
 /// How near the gradient has to be to one before a body is left alone.
 ///
 /// Measured against the worst voxel rather than the average: an average hides
@@ -219,7 +212,9 @@ impl Volume {
                     was
                 };
             }
-            staged.push((*coord, Brick::Dense(Box::new(solved_array(&solved)))));
+            let mut brick = Brick::dense_filled(0.0);
+            brick.make_dense().copy_from_slice(&solved);
+            staged.push((*coord, brick));
         }
         for (coord, brick) in staged {
             self.insert_brick(coord, brick);
@@ -282,7 +277,8 @@ impl Volume {
                                 }
                             }
                             let mut brick_moved = 0usize;
-                            let mut out = [0.0f32; BRICK_VOXELS];
+                            let mut brick = Brick::dense_filled(0.0);
+                            let out = brick.make_dense();
                             for index in 0..BRICK_VOXELS {
                                 let (x, y, z) = unindex(index);
                                 let was = apron.get(x + 1, y + 1, z + 1);
@@ -297,7 +293,6 @@ impl Volume {
                             // anyway, so this is the site where it costs
                             // nothing extra, and a squash leaves a real number
                             // of them fully saturated once the band is back.
-                            let brick = Brick::Dense(Box::new(out));
                             let brick = match brick.is_collapsible() {
                                 Some(value) => Brick::Uniform(value),
                                 None => brick,
@@ -921,7 +916,8 @@ mod tests {
             for by in -bricks..=bricks {
                 for bx in -bricks..=bricks {
                     let coord = BrickCoord(glam::IVec3::new(bx, by, bz));
-                    let mut data = [0.0f32; BRICK_VOXELS];
+                    let mut brick = Brick::dense_filled(0.0);
+                    let data = brick.make_dense();
                     for (index, slot) in data.iter_mut().enumerate() {
                         let (x, y, z) = unindex(index);
                         let voxel = glam::IVec3::new(
@@ -938,7 +934,7 @@ mod tests {
                     if data.iter().all(|v| *v == first) {
                         bricks_out.push((coord, Brick::Uniform(first)));
                     } else {
-                        bricks_out.push((coord, Brick::Dense(Box::new(data))));
+                        bricks_out.push((coord, brick));
                     }
                 }
             }

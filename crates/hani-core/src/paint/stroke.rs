@@ -423,6 +423,11 @@ impl Sweep {
     /// and out of the brush, for a point further than a radius above or
     /// below the path, which is some other part of the model. And how hard
     /// the pen was pressed at the point of the path nearest it.
+    ///
+    /// Asked of every paintable voxel under a stamp, and the compiler left
+    /// to itself made it a call in one build and not in the next (issue
+    /// 649): a stamp of paint then took a sixth longer.
+    #[inline]
     #[debug_requires(self.radius > 0.0, "a brush of some size")]
     #[debug_ensures(ret.0 >= 0.0 && (0.0..=1.0).contains(&ret.1), "a distance and a pressure")]
     fn reach(&self, position: Vec3) -> (f32, f32) {
