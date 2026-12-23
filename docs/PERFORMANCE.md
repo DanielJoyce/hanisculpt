@@ -4051,6 +4051,40 @@ for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
 
+### A cap on what the tests cost (2026-12-23, issue 650)
+
+CI holds the processor time of each test binary to a cap, and that of each test
+run alone to a limit. The numbers are in `scripts/test_cost.py`, which says what
+may be done about a run that goes over. What the figures were made from: main at
+e5a7e7b4 on GitHub's `ubuntu-latest`, four processors, one run of all the tests
+a job, the user and system time of the test binary, by `wait4`, in seconds.
+
+| Processor of the runner | Jobs | Application | Engine | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| Intel Xeon 6975P-C, the reference | 4 | 1,106 to 1,141 | 544 to 588 | 99 to 101 | 19.3 to 19.8 |
+| AMD EPYC 9V74 | 1 | 1,152 | 621 | 127 | 20.5 |
+| AMD EPYC 7763 | 2 | 1,385, 1,401 | 781, 810 | 144, 150 | 24.9, 25.5 |
+| Intel Xeon Platinum 8573C | 3 | 1,312 to 1,509 | 643 to 719 | 118 to 130 | 22 to 26 |
+| Intel Xeon 6973P-C | 2 | 1,356, 1,384 | 636, 705 | 127, 124 | 23, 24 |
+| AMD EPYC 9V45 | 5 | 846 to 947 | 435 to 488 | 100 to 109 | 14 to 16 |
+
+- **The clock would not do.** The same tests took 302 to 494 s by it for the
+  application and 125 to 243 s for the engine, over the runs of `main` since
+  pull request 628.
+- **Processor time wanders by the model of the processor,** from a fifth
+  less than the reference to half as much again, and by up to 7 in a hundred
+  either way on one model. So a cap is for the reference and each other model
+  has its factor. The caps are a fifth over the middle of the reference's
+  figures. Of 24 runners asked, seven models answered, and six are measured. A
+  model with no row, as the Xeon Platinum 8370C is, is held to twice the cap,
+  and CI warns that it wants one.
+- **A test's own time** is by the clock, from the test runner, among three
+  others. The few that take over half the limit are run again, each alone,
+  straight after their suite, and their processor time is what is held. That
+  costs a CI run a minute or two: 58 to 138 s by the clock in the runs above.
+- **Tried and dropped:** a small program timed first, to say how fast a runner
+  is. It took 2.5 to 3.5 s on one model, and did not go as the tests go.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
