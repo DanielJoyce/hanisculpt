@@ -70,9 +70,9 @@ pub(super) fn app_over(places: crate::paths::Places) -> Hani {
 ///
 /// The document is swapped by `reset_sculpt_to` (`app/document_io.rs`),
 /// the path File > New takes, so the camera, the history and the meshes are
-/// this ball's. The application is built on the 30 mm ball first: a test
-/// that builds it and asks one thing took 0.06 to 0.07 s in the dev
-/// profile, measured with `/usr/bin/time` (issue 195).
+/// this ball's. The application is built on the 30 mm ball first: 17 ms on
+/// twelve threads and 53 ms on one in the dev profile, measured (issue 631,
+/// `docs/PERFORMANCE.md`).
 pub(super) fn with_ball(radius_mm: f32) -> Hani {
     let mut app = app();
     app.reset_sculpt_to(radius_mm);

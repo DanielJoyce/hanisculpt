@@ -88,13 +88,19 @@ impl Held {
     #[debug_ensures(ret.paints.len() == ret.slots.as_ref().map_or(0, |slots| slots.colours.len()))]
     pub(super) fn new(name: String, picture: Arc<Picture>, kept: KeptAt, held: &str) -> Self {
         let slots = Slots::read(&picture).ok().map(Arc::new);
-        let mut paints = own_paints(slots.as_deref());
-        for (at, paint) in parse(held) {
-            if let Some(slot) = paints.get_mut(at) {
+        let paints = own_paints(slots.as_deref());
+        Self { name, picture, slots, paints, kept }.set_as(held)
+    }
+
+    /// The same picture with the slots that `lines` of a slot file names set
+    /// to what they say, and the rest as they were.
+    pub(super) fn set_as(mut self, lines: &str) -> Self {
+        for (at, paint) in parse(lines) {
+            if let Some(slot) = self.paints.get_mut(at) {
                 *slot = paint;
             }
         }
-        Self { name, picture, slots, paints, kept }
+        self
     }
 
     /// Whether every slot is the file's own colour.
