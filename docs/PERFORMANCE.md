@@ -4049,7 +4049,6 @@ for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
 
-
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
