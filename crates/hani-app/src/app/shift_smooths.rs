@@ -4,11 +4,20 @@
 //! and 576).
 //!
 //! Shift, or a pen's button set to smooth (`Hani::smooth_held`), makes a
-//! stroke of Sculpt the Smooth brush at its own strength
+//! stroke of the brush the Smooth brush at its own strength
 //! (`Hani::effective_brush`), and a stroke of the mask its Blur
 //! (`Hani::mask_op`). Over an insert, a cable or the stamp in Sculpt it
 //! smooths in place of setting the thing down. The maintainer, 2026-12-20:
 //! "Shift should switch to the smooth brush in sculpt while active."
+//!
+//! In Paint it blends paint and never touches the shape (issue 575). The
+//! maintainer, 2026-12-21: "Smooth in paint should be blend instead. I mean
+//! you can still call it smooth but it should blend." There a stroke under
+//! Shift is the Smooth touch of the paint brush
+//! ([`hani_core::paint::smooth`]) at the touch's own strength, whatever
+//! touch is picked. [`Hani::stroke_touch`] is the touch a stroke lays with, and what a paint
+//! stroke does asks that and not the touch picked. The paint brush taken up
+//! in Sculpt is one of Sculpt's: Shift smooths the shape there.
 //!
 //! A stroke is what it began as. Whether it smooths is taken at its press,
 //! carried in its drag (`Begun`, in `DragKind::Sculpt`, `DragKind::Masking`
@@ -38,20 +47,22 @@
 //! the prompts and the release (`Hani::release_the_press`). The Tool tab
 //! stays the tool in hand's, as it stays Draw's under Shift.
 //!
-//! In Sculpt only: in Transform's Place a part in hand is set down whatever
-//! keys are held, as before, and Shift begins nothing else there
-//! ([`Hani::begun_now`]).
+//! Over something to set down, in Sculpt only: in Transform's Place a part
+//! in hand is set down whatever keys are held, as before, and Shift begins
+//! nothing else there ([`Hani::begun_now`]). In Paint nothing of the kind
+//! is ever in hand (`Hani::keep_to_the_mode`).
 
+use super::picture_in_hand::Bench;
 use super::{DragKind, Hani, Tool};
-use crate::message::{Message, PointerEvent, Workspace};
+use crate::message::{Message, PaintTouch, PointerEvent, Workspace};
 
 /// Whether a stroke smooths, taken at its press and held to its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Begun {
     /// Nothing that smooths was held: the tool in hand, as it is.
     AsItIs,
-    /// Shift or the pen's Smooth was held: the Smooth brush, or for the
-    /// mask its Blur.
+    /// Shift or the pen's Smooth was held: the Smooth brush, in Paint the
+    /// Smooth touch, or for the mask its Blur.
     Smooths,
     /// Held over an insert, a cable or the stamp in Sculpt: a smoothing,
     /// and nothing in hand set down.
@@ -103,6 +114,21 @@ impl Hani {
     /// where Shift smooths by `Hani::effective_brush` alone.
     pub(super) fn smooths_over(&self) -> bool {
         self.begun_or_now() == Begun::SmoothsOver
+    }
+
+    /// Whether a stroke in Paint blends paint because Shift was held at its
+    /// press; with none under way, whether a press now would. No stroke
+    /// under Shift there changes the shape.
+    pub(super) fn blends_by_shift(&self) -> bool {
+        self.tool == Tool::Sculpt && self.bench() == Bench::Painting && self.smoothing()
+    }
+
+    /// The touch a stroke of the paint brush lays with: Smooth where Shift
+    /// makes it one, or the touch picked. What a stroke does asks this;
+    /// `touch.kind` is what the panel shows picked, which Shift leaves
+    /// alone.
+    pub(super) fn stroke_touch(&self) -> PaintTouch {
+        if self.blends_by_shift() { PaintTouch::Smooth } else { self.touch.kind }
     }
 
     /// At the press of a stroke that smooths over what is in hand: stop
@@ -158,5 +184,7 @@ impl Hani {
 
 #[cfg(test)]
 mod at_the_press_tests;
+#[cfg(test)]
+mod in_paint_tests;
 #[cfg(test)]
 mod tests;

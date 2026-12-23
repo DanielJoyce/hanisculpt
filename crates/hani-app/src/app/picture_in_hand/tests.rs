@@ -16,9 +16,7 @@ use super::super::row_tests::{
 };
 use super::super::test_support::digest;
 use super::super::{Hani, brush_pictures};
-use crate::message::{
-    LoadedStamp, Message, PaintTouch, PointerEvent, Rail, StudioMessage, Workspace,
-};
+use crate::message::{LoadedStamp, Message, PaintTouch, Rail, StudioMessage, Workspace};
 
 fn enter(app: &mut Hani, workspace: Workspace) {
     update(app, Message::WorkspaceChosen(workspace));
@@ -361,8 +359,8 @@ fn stamp_is_not_offered_in_paint_and_its_message_is_passed_over() {
 }
 
 /// Issue 265: with Stamp on, a drag in Paint pressed the picture into the
-/// model and laid no paint, under every touch of the paint brush. Each of
-/// the eight leaves the field as it was and does with its paint what it
+/// model and laid no paint, under every touch of the paint brush. Each
+/// leaves the field as it was and does with its paint what it
 /// does with Stamp off.
 #[test]
 fn no_touch_of_the_paint_brush_presses_a_stamp() {
@@ -574,25 +572,4 @@ fn a_drag_in_paint_leaves_the_field_as_it_was_whatever_sculpt_left_in_hand() {
             }
         }
     }
-}
-
-/// Paint held to its tools still smooths under Shift, as every brush
-/// does (`Hani::effective_brush`): the one drag in Paint that is meant to
-/// change the field. It is the paint brush with a key held, and not a
-/// brush of the palette left in hand.
-#[test]
-fn shift_over_the_paint_brush_still_smooths_in_paint() {
-    let mut app = app();
-    // Something to smooth: a stroke of Draw across the middle.
-    drag(&mut app, &across(), 1);
-    enter(&mut app, Workspace::Paint);
-    assert_eq!(app.rail_lit(), Rail::Paint);
-    let (field, paint) = (digest(&app), paint_laid(&app));
-    update(
-        &mut app,
-        Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
-    );
-    drag(&mut app, &across(), 1);
-    assert_ne!(digest(&app), field, "Shift over the paint brush smoothed nothing");
-    assert_eq!(paint_laid(&app), paint, "a smoothing stroke laid paint");
 }

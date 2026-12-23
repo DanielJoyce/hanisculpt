@@ -19,7 +19,7 @@ use iced::{Alignment, Element, Length};
 
 use super::takes::{Edge, Greyable, Heeds, State};
 use super::{Hani, Tool};
-use crate::message::{Message, Rail, StudioMessage};
+use crate::message::{Message, PaintTouch, Rail, StudioMessage};
 use crate::theme;
 
 /// The radius's tip where the S drag moves it.
@@ -41,6 +41,13 @@ impl Hani {
     /// Whether the tool in hand lays colour rather than shaping the field.
     pub(super) fn painting_now(&self) -> bool {
         self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask
+    }
+
+    /// Whether the weight of the tool in hand is the paint's opacity: what
+    /// every touch lays by but Smooth, which lays nothing and blends by a
+    /// strength of its own.
+    pub(super) fn weighs_opacity(&self) -> bool {
+        self.painting_now() && self.touch.kind != PaintTouch::Smooth
     }
 
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
@@ -88,7 +95,7 @@ impl Hani {
     /// picker, and of the strength.
     pub(super) fn weight(&self, on: State) -> Option<crate::ui::Number<'_>> {
         let greyed = on.drawn()?;
-        let number = if self.painting_now() {
+        let number = if self.weighs_opacity() {
             crate::ui::number(
                 &self.drafts,
                 OPACITY_KEY,

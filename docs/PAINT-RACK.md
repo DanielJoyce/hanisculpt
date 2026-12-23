@@ -738,6 +738,10 @@ real one, and then painted over or washed like anything else.
 
 ### Stage 5, as built (2026-11-25)
 
+(A ninth touch, **Smooth**, which blends the paint that is there and lays
+none, came with issue 575 on 2026-12-22, `paint/smooth.rs`; the touches
+are three rows of three since.)
+
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a
 row clipped "Wash", and three, three and one left Decal alone on a line.

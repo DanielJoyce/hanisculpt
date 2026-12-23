@@ -84,7 +84,7 @@ impl Hani {
 
     /// Whether a drag of the paint brush is the airbrush's.
     pub(super) fn airbrushing(&self) -> bool {
-        self.touch.kind == PaintTouch::Airbrush
+        self.stroke_touch() == PaintTouch::Airbrush
     }
 
     /// A press or a move of the airbrush: spray where it is now for the
