@@ -28,7 +28,7 @@ impl Hani {
     /// with nothing else to wire. The spaced hyphen is a title bar's
     /// separator, as Windows writes it, and not a dash in prose (issue 530).
     pub fn title(&self) -> String {
-        let star = if self.unsaved { "*" } else { "" };
+        let star = if self.marked_unsaved() { "*" } else { "" };
         format!("{}{star} - HaniSculpt", self.document_name())
     }
 
@@ -74,7 +74,12 @@ impl Hani {
                 self.reset_sculpt();
                 Task::none()
             }
-            PendingAction::Open => Task::perform(pick_project_to_open(), Message::OpenChosen),
+            // These three replace the document when there is a file to
+            // replace it with: see `app/let_go.rs`.
+            PendingAction::Open => {
+                self.let_the_document_go();
+                Task::perform(pick_project_to_open(), Message::OpenChosen)
+            }
             PendingAction::OpenRecent(path) => {
                 self.open_project(&path);
                 Task::none()
@@ -84,9 +89,19 @@ impl Hani {
                 Task::none()
             }
             PendingAction::OpenStored(name) => {
+                self.let_the_document_go();
                 self.fetch_kept(name, crate::message::AfterFetch::Open)
             }
-            PendingAction::Import => Task::perform(pick_mesh_to_import(), Message::ImportChosen),
+            PendingAction::Import => {
+                self.let_the_document_go();
+                Task::perform(pick_mesh_to_import(), Message::ImportChosen)
+            }
+            PendingAction::ImportRead(read) => {
+                if let Some(Ok(imported)) = read.take() {
+                    self.adopt_import(imported);
+                }
+                Task::none()
+            }
             // Destroying the last window is what ends a non-daemon iced
             // application (`iced_winit` sends `Control::Exit` once the window
             // manager is empty), so this really does quit.
@@ -110,9 +125,9 @@ impl Hani {
     /// be offered at the next start, and nine such closes would turn the
     /// autosave off. Only where the person has answered for everything in
     /// the document. A quit comes by [`Hani::run_pending`], in the same
-    /// call to `update` as the answer (nothing unsaved, a save, or Discard
-    /// in the prompt; a Save As writes and runs it in `SavedThenContinue`),
-    /// so nothing can change between. A restart for an update comes once
+    /// call to `update` as the answer (nothing unsaved, Discard in the
+    /// prompt, or a save that is down with nothing changed since its press,
+    /// `app/saving.rs`), so nothing can change between. A restart for an update comes once
     /// the install is done, and only with nothing unsaved in the document
     /// ([`Hani::document_unsaved`]); otherwise the window closes and the
     /// net is left, the work let go at the ask with any done since, to be
@@ -309,14 +324,18 @@ impl Hani {
     /// user picked in place of this one, which is what its name promises.
     fn would_lose_work(&self, action: &PendingAction) -> bool {
         self.document_unsaved()
-            || (matches!(action, PendingAction::Import) && self.doc.body_count() > 1)
+            || (matches!(action, PendingAction::Import | PendingAction::ImportRead(_))
+                && self.doc.body_count() > 1)
     }
 
     /// Act on the answer to the unsaved-work prompt.
     pub(super) fn answer_confirm(&mut self, choice: ConfirmChoice) -> Task<Message> {
         match choice {
             ConfirmChoice::Cancel => {
-                self.confirm = None;
+                if let Some(PendingAction::ImportRead(_)) = self.confirm.take() {
+                    // In place of "importing ...", which was up till now.
+                    self.status = "the mesh was not imported".to_string();
+                }
                 Task::none()
             }
             ConfirmChoice::Discard => match self.confirm.take() {
@@ -327,22 +346,13 @@ impl Hani {
             #[cfg(target_arch = "wasm32")]
             ConfirmChoice::Save => self.shelf_save(crate::message::AfterSave::Continue),
             #[cfg(not(target_arch = "wasm32"))]
-            ConfirmChoice::Save => match self.project_path.clone() {
-                // It has a file already, so this is a plain write and the
-                // answer is known immediately.
-                Some(path) => {
-                    self.save_project(&path);
-                    if self.unsaved {
-                        // Failed. `status` says why; the prompt stays up so the
-                        // user can still choose to discard or cancel rather
-                        // than losing the work to a write that did not happen.
-                        return Task::none();
-                    }
-                    match self.confirm.take() {
-                        Some(action) => self.run_pending(action),
-                        None => Task::none(),
-                    }
-                }
+            ConfirmChoice::Save => match self.save_target() {
+                // It has a file already, so this is a plain write. The
+                // prompt stays up until it is down, and if it fails, when
+                // `status` says why: the user can still choose to discard or
+                // cancel rather than lose the work to a write that did not
+                // happen.
+                Some(path) => self.save_and_go_on(path),
                 // No file yet, so ask for one. The prompt stays up until the
                 // dialog comes back, which is what `SavedThenContinue` settles.
                 None => Task::perform(pick_project_to_save(), Message::SavedThenContinue),

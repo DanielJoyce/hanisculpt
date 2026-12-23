@@ -56,8 +56,10 @@ pub(super) struct Bench {
     doc: Document,
     history: History,
     camera: OrbitCamera,
-    unsaved: bool,
-    project_path: Option<std::path::PathBuf>,
+    /// These two are also set by a save that is answered with the bench up
+    /// (`app/saving.rs`).
+    pub(super) unsaved: bool,
+    pub(super) project_path: Option<std::path::PathBuf>,
     piece: Piece,
 }
 
@@ -81,9 +83,18 @@ impl Hani {
 
     /// Whether the document has work not saved: its own flag where the
     /// workbench has set it aside, since what is done to the piece is
-    /// never kept.
+    /// never kept. Work in a save not yet down is in no file, and counts
+    /// (`app/saving.rs`), and so does work let go and not yet replaced
+    /// (`app/let_go.rs`).
     pub(super) fn document_unsaved(&self) -> bool {
         self.bench.as_ref().map_or(self.unsaved, |bench| bench.unsaved)
+            || self.saves.hold_a_change()
+            || self.let_go_of_a_change()
+    }
+
+    /// Whether the title bar marks what is on the screen as not saved.
+    pub(super) fn marked_unsaved(&self) -> bool {
+        if self.on_the_bench() { self.unsaved } else { self.document_unsaved() }
     }
 
     pub(super) fn workbench_changed(&mut self, message: WorkbenchMessage) -> Task<Message> {

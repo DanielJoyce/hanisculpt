@@ -248,6 +248,16 @@ pub struct Booleans {
     built_for: Option<u64>,
 }
 
+impl Booleans {
+    /// The arrangement without the results built from it, which is what a file
+    /// holds.
+    pub(crate) fn arrangement(&self) -> Booleans {
+        // Every field by name, as `Document::snapshot` has them.
+        let Booleans { states, results: _, built_for: _ } = self;
+        Booleans { states: states.clone(), results: FxHashMap::default(), built_for: None }
+    }
+}
+
 /// A brick of a shape being worked out: one value, or every voxel's.
 enum Tile {
     Uniform(f32),
