@@ -42,11 +42,11 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issues, no changes to `CLAUDE.md`, to `.claude/` or to permissions. (A guide under `docs/guidelines/` is a document, and is yours to keep true.) No names or email addresses of the maintainer in anything sent to an outside service.
 
-## The gate, all of it, before the pull request
+## The gate, before the pull request
 
-`scripts/gate.sh`, on the tree as committed. The whole of it takes about fifteen minutes; it will be moved to the background, and you wait for its notification. Quote its summary lines. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
+`scripts/gate.sh --changed`, on the tree as committed: the steps that what you changed can reach, and all of them where it cannot tell. All of them take eleven minutes and more; it will be moved to the background, and you wait for its notification. Quote its summary lines, and the one that says what it left out and why. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
 
-On a further commit run `scripts/gate.sh --changed`, and quote the line that says what it left out. Where that is still everything and the review touched little, `scripts/gate.sh --tests NAME...` with the tests of what you changed, and say that it was that.
+The same on a further commit. Where that is still everything and the review touched little, `scripts/gate.sh --tests NAME...` with the tests of what you changed, and say that it was that.
 
 ## The pull request
 
