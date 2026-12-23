@@ -1461,18 +1461,45 @@ impl Volume {
     /// rest of the session. This project has shipped that twice.
     pub fn duplicated(&self, offset_bricks: IVec3) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
-        let mut copy = Volume::new(self.voxel_size);
-        copy.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
+        // Every field by its name and no `..`, so that one added to `Volume`
+        // is asked about here: a project is saved from such a copy, and one
+        // forgotten would be missing from the file without a word.
+        let Volume {
+            voxel_size,
+            bricks,
+            mask,
+            paint,
+            layers,
+            pooling,
+            pooling_reach,
+            // The copy's own: what is to be drawn again, below.
+            dirty: _,
+            remesh_only: _,
+            // A stroke in progress is not carried over, as below.
+            recorder: _,
+            mask_recorder: _,
+            paint_recorder: _,
+            mask_polarity: _,
+            strokes_begun: _,
+            // Derived from the field, and made again when asked for.
+            relief: _,
+            field_generation: _,
+            field_touched: _,
+            scratch: _,
+        } = self;
+        let mut copy = Volume::new(*voxel_size);
+        copy.bricks.reserve(bricks.len());
+        for (coord, brick) in bricks {
             copy.bricks.insert(BrickCoord(coord.0 + offset_bricks), brick.clone());
         }
+        copy.pooling = *pooling;
+        copy.pooling_reach = *pooling_reach;
         // The mask moves with the body it protects. A copy that arrived
         // unmasked would have no undo and nothing on screen to say so: the
         // duplicate looks right, and the protection the user painted is gone.
-        copy.mask = self.mask.translated(offset_bricks);
+        copy.mask = mask.translated(offset_bricks);
         // And the paint, every layer of it, for the same reason.
-        (copy.layers, copy.paint) =
-            self.layers.mapped(&self.paint, |field| field.translated(offset_bricks));
+        (copy.layers, copy.paint) = layers.mapped(paint, |field| field.translated(offset_bricks));
         // A stroke in progress is NOT carried over. `recorder` holds the prior
         // contents of the bricks this volume's own gesture touched, and those
         // name an undo entry that belongs to the body being copied; a copy that
