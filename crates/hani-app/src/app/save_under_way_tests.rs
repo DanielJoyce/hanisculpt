@@ -226,7 +226,7 @@ fn a_quit_and_an_open_do_not_follow_a_save_that_fails() {
         let held = HeldBack::of(&it.app);
         it.save_to(&path);
         it.send(message.clone());
-        // A file chosen is opened with nothing more asked.
+        // A file chosen waits as well.
         it.send(Message::OpenChosen(Some(other.clone())));
         block_the_rename(&path);
         drop(held);
@@ -422,6 +422,97 @@ fn a_failure_is_said_though_a_later_save_goes_through() {
     assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
 }
 
+/// Two saves that both fail, with nothing done between them: the stroke was
+/// in the first of them alone, and is in no file.
+#[test]
+fn what_a_failed_save_had_is_the_next_ones_to_lose() {
+    let mut it = Running::new("save-fails-twice");
+    let (path, second) = (it.path.clone(), it.folder.join("second.hani"));
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.save_to(&second);
+    block_the_rename(&path);
+    block_the_rename(&second);
+    drop(held);
+    it.run();
+    assert!(it.app.unsaved && it.starred(), "work in no file is marked saved");
+}
+
+/// A save overtaken by another of the same file had a stroke the other did
+/// not count as its own. If that one fails the stroke is in no file.
+#[test]
+fn what_an_overtaken_save_had_goes_with_the_one_that_overtook_it() {
+    let mut it = Running::new("save-overtaken-fails");
+    let (path, second) = (it.path.clone(), it.folder.join("second.hani"));
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    it.save_to(&second);
+    it.save_to(&second);
+    assert_eq!(it.app.saves.waiting(), 1, "the fixture needs one overtaken");
+    block_the_rename(&second);
+    drop(held);
+    it.run();
+    assert_eq!(it.app.project_path.as_deref(), Some(path.as_path()));
+    assert!(it.app.unsaved && it.starred(), "the later stroke is marked saved");
+}
+
+/// A file that could not be written and then was: the status line has no
+/// failure left to say, and what waited for the saves is done.
+#[test]
+fn a_file_saved_after_all_is_not_said_to_have_failed() {
+    let mut it = Running::new("save-fails-then-saves");
+    let path = it.path.clone();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.save_to(&path);
+    let id = iced::window::Id::unique();
+    it.send(Message::CloseRequested(id));
+    block_the_rename(&path);
+    drop(held);
+    // The first is written, and the second not begun before it is answered.
+    it.app.autosave.settle();
+    std::fs::remove_dir_all(&path).expect("the folder in the file's place");
+    it.run();
+    let said = &it.app.status;
+    assert!(said.starts_with("saved ") && !said.contains("could not"), "{said}");
+    assert!(it.closed, "the close did not follow a save that went through");
+}
+
+/// What was done after a file was chosen, while the save the choice waits
+/// for is written, is in no answer and in no file. It is asked about.
+#[test]
+fn a_choice_that_waited_for_a_save_asks_about_what_was_done_since() {
+    let folder = Scratch::new("save-then-choice-other");
+    let other = folder.join("other.hani");
+    app().save_project(&other);
+    for changed in [false, true] {
+        let mesh = crate::message::ImportPayload::new(Ok(imported_with(None)));
+        let roads = [
+            (Message::OpenRequested, Message::OpenChosen(Some(other.clone()))),
+            (Message::ImportRequested, Message::ImportLoaded(mesh)),
+        ];
+        for (ask, choice) in roads {
+            let mut it = Running::new("save-then-choice");
+            let path = it.path.clone();
+            // Not `send`, which would put up the chooser.
+            update(&mut it.app, ask);
+            update(&mut it.app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            let documents = it.app.documents;
+            let held = HeldBack::of(&it.app);
+            it.save_to(&path);
+            it.send(choice.clone());
+            if changed {
+                it.change();
+            }
+            drop(held);
+            it.run();
+            assert_eq!(it.app.confirm.is_some(), changed, "{choice:?}, {changed}");
+            assert_eq!(it.app.documents == documents, changed, "{choice:?}, {changed}");
+        }
+    }
+}
+
 /// An autosave part way through is given up for a save, and does not land
 /// after it: with the save down there is no net.
 #[test]
@@ -504,5 +595,12 @@ fn with_no_room_for_a_copy_a_save_is_written_at_the_press() {
     with_ceiling(&mut it.app, charged * 2);
     it.save_to(&path);
     assert!(it.app.saves.under_way(), "with room for a copy it was written at the press");
+
+    // Room for that copy and not for another beside it.
+    let second = it.folder.join("second.hani");
+    with_ceiling(&mut it.app, charged * 3 - 1);
+    it.save_to(&second);
+    assert!(!it.app.saves.under_way(), "the copy being written was not counted");
+    assert!(path.is_file() && second.is_file(), "{}", it.app.status);
     it.run();
 }

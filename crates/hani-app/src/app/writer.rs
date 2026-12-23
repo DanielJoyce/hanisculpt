@@ -41,6 +41,11 @@ impl Unsaved {
     }
 }
 
+/// What came of a write whose thread stopped and said nothing.
+pub(super) fn nobody_answered() -> Unsaved {
+    Unsaved::written("the thread that writes it stopped")
+}
+
 /// The thread that writes projects, one write after another.
 #[derive(Debug, Default)]
 pub(super) struct Writer {

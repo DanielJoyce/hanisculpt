@@ -74,7 +74,12 @@ impl Hani {
                 self.reset_sculpt();
                 Task::none()
             }
-            PendingAction::Open => Task::perform(pick_project_to_open(), Message::OpenChosen),
+            // These three replace the document when there is a file to
+            // replace it with: see `app/let_go.rs`.
+            PendingAction::Open => {
+                self.let_the_document_go();
+                Task::perform(pick_project_to_open(), Message::OpenChosen)
+            }
             PendingAction::OpenRecent(path) => {
                 self.open_project(&path);
                 Task::none()
@@ -84,9 +89,19 @@ impl Hani {
                 Task::none()
             }
             PendingAction::OpenStored(name) => {
+                self.let_the_document_go();
                 self.fetch_kept(name, crate::message::AfterFetch::Open)
             }
-            PendingAction::Import => Task::perform(pick_mesh_to_import(), Message::ImportChosen),
+            PendingAction::Import => {
+                self.let_the_document_go();
+                Task::perform(pick_mesh_to_import(), Message::ImportChosen)
+            }
+            PendingAction::ImportRead(read) => {
+                if let Some(Ok(imported)) = read.take() {
+                    self.adopt_import(imported);
+                }
+                Task::none()
+            }
             // Destroying the last window is what ends a non-daemon iced
             // application (`iced_winit` sends `Control::Exit` once the window
             // manager is empty), so this really does quit.
@@ -309,14 +324,18 @@ impl Hani {
     /// user picked in place of this one, which is what its name promises.
     fn would_lose_work(&self, action: &PendingAction) -> bool {
         self.document_unsaved()
-            || (matches!(action, PendingAction::Import) && self.doc.body_count() > 1)
+            || (matches!(action, PendingAction::Import | PendingAction::ImportRead(_))
+                && self.doc.body_count() > 1)
     }
 
     /// Act on the answer to the unsaved-work prompt.
     pub(super) fn answer_confirm(&mut self, choice: ConfirmChoice) -> Task<Message> {
         match choice {
             ConfirmChoice::Cancel => {
-                self.confirm = None;
+                if let Some(PendingAction::ImportRead(_)) = self.confirm.take() {
+                    // In place of "importing ...", which was up till now.
+                    self.status = "the mesh was not imported".to_string();
+                }
                 Task::none()
             }
             ConfirmChoice::Discard => match self.confirm.take() {

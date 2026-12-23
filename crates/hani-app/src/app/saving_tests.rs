@@ -763,11 +763,11 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     assert!(same_field(&open("opened-recent"), &first), "the file is not the first save's work");
 }
 
-/// **An autosave that fails leaves the last one whole, and tells only the
-/// log:** the status line is the user's for what they asked, and an
-/// autosave is not that (issue 477).
+/// **An autosave that fails leaves the last one whole.** The status line has
+/// it once, and is after that the user's again, for what they asked
+/// (`Hani::autosave_failed`).
 #[test]
-fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone() {
+fn a_failed_autosave_leaves_the_last_one_recoverable() {
     let directory = Scratch::new("autosave-fails");
     let path = directory.join("autosave.hani");
     let mut app = app_with_unsaved_work();
@@ -787,10 +787,12 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     release(&mut app);
     assert!(!same_field(&first, &app), "the second stroke carved nothing");
     let blocked = crate::files::InTheWay::of(&path);
+    app.write_autosave();
+    assert!(app.status.starts_with("could not autosave: "), "{}", app.status);
     app.status = "what the user last did".to_string();
     app.write_autosave();
 
-    assert_eq!(app.status, "what the user last did", "a failed autosave spoke on the status line");
+    assert_eq!(app.status, "what the user last did", "it was said at the second try as well");
     assert_same_bytes(&std::fs::read(&path).unwrap(), &kept, "the last autosave, one failed");
     drop(blocked);
     assert!(!app.autosave_left_a_part(), "the failed autosave left its part");

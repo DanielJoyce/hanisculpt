@@ -1228,6 +1228,15 @@ impl ImportPayload {
     }
 }
 
+/// One import is itself and no other: a `Volume` is not compared.
+impl PartialEq for ImportPayload {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ImportPayload {}
+
 impl std::fmt::Debug for ImportPayload {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str("ImportPayload(..)")

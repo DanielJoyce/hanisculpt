@@ -37,7 +37,7 @@ use hani_core::project::Outline;
 
 #[cfg(test)]
 use super::writer::reads_back_as;
-use super::writer::{Unsaved, write_checked};
+use super::writer::{Unsaved, nobody_answered, write_checked};
 use super::*;
 use crate::files::{Links, Replacement};
 
@@ -148,7 +148,7 @@ impl Hani {
             doc: self.doc.snapshot(),
             state: self.project_state(),
             ceiling: self.ceiling,
-            was_unsaved: std::mem::take(&mut self.unsaved),
+            was_unsaved: self.take_the_changes(),
             path,
         };
         if let Some(at) = self.saves.waiting.iter().position(|waiting| waiting.path == save.path)
@@ -185,7 +185,7 @@ impl Hani {
     fn save_in_place(&mut self, path: PathBuf) -> Task<Message> {
         self.take_every_answer();
         self.autosave.settle();
-        let was_unsaved = std::mem::take(&mut self.unsaved);
+        let was_unsaved = self.take_the_changes();
         let saved = write_project(save_part(&path), &self.doc, &self.project_state(), self.ceiling);
         if saved.is_ok() {
             self.clear_autosave();
@@ -294,10 +294,9 @@ impl Hani {
             log::error!("{why}");
             // What it had of the person's work is in the next save, or in no
             // file.
-            match (self.saves.waiting.front_mut(), &mut self.bench) {
-                (Some(next), _) => next.was_unsaved |= was_unsaved,
-                (None, Some(bench)) => bench.unsaved |= was_unsaved,
-                (None, None) => self.unsaved |= was_unsaved,
+            match self.saves.waiting.front_mut() {
+                Some(next) => next.was_unsaved |= was_unsaved,
+                None => *self.document_marker() |= was_unsaved,
             }
             self.saves.failed.push((path.to_path_buf(), why));
         } else {
@@ -307,8 +306,7 @@ impl Hani {
                 None => self.project_path = Some(path.to_path_buf()),
             }
             self.recent.record(path);
-            // A document that saved fits: the next refusal is said anew.
-            self.autosave.fits();
+            self.autosave.next_failure_is_news();
             if self.saves.waiting.is_empty() {
                 said.push(format!("saved {shown}"));
             }
@@ -383,10 +381,6 @@ impl Hani {
         let _ = self.begin_save(path.to_path_buf());
         let _ = self.settle_saves();
     }
-}
-
-fn nobody_answered() -> Unsaved {
-    Unsaved::written("the thread that writes it stopped")
 }
 
 fn saving_words(path: &Path) -> String {

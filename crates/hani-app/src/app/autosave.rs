@@ -33,10 +33,11 @@
 //! the write cannot destroy the autosave before it.
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{
+    Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel, sync_channel,
+};
 use web_time::Instant;
 
 use crate::files::{Links, Replacement};
@@ -45,7 +46,7 @@ use hani_core::ProjectState;
 use hani_core::project::{Outline, Pieces};
 
 use super::Hani;
-use super::writer::{Unsaved, Writer, write_checked};
+use super::writer::{Unsaved, Writer, nobody_answered, write_checked};
 
 /// About how many bytes are encoded between two frames.
 ///
@@ -88,25 +89,36 @@ pub(super) struct Autosave {
     /// The thread that writes, a save's as well as the net's, so that the
     /// two are never written at one time.
     pub(super) writer: Writer,
-    /// Whether the status line has said that the document cannot be
-    /// autosaved, since it was last known to fit ([`Autosave::fits`]).
-    refusal_said: bool,
+    /// Where the writing thread says what the autosave last begun came to,
+    /// until it has been heard ([`Hani::hear_the_autosave`]).
+    answer: Option<Receiver<Result<(), Unsaved>>>,
+    /// Whether the status line has said that the autosave fails, since the
+    /// document was last known to be in a file or was put in place
+    /// ([`Autosave::next_failure_is_news`]).
+    failure_said: bool,
 }
 
 impl Autosave {
-    /// The document in place is known to fit, or is another document: the
-    /// next refusal is said anew. The one place the flag is cleared, asked
-    /// by the three doors that know it: an autosave begun
-    /// ([`Hani::begin_autosave`]), a save that went through
-    /// (`app/saving.rs`), and a document put in place of another
+    /// The document in place went into a file, or is another document: the
+    /// next failure is said anew, and one not heard yet is of no interest.
+    /// The one place the flag is cleared, asked by the three doors that know
+    /// it: an autosave that is down ([`Hani::hear_the_autosave`]), a save that
+    /// went through (`app/saving.rs`), and a document put in place of another
     /// ([`Hani::replace_document`]: New, Open, Recover, an import, the
     /// workbench).
-    pub(super) fn fits(&mut self) {
-        self.refusal_said = false;
+    pub(super) fn next_failure_is_news(&mut self) {
+        self.failure_said = false;
+        self.answer = None;
     }
 
     pub(super) fn in_flight(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Whether an autosave has yet to say what it came to. Its pieces may all
+    /// be made by then, or it may have been given up.
+    pub(super) fn awaited(&self) -> bool {
+        self.answer.is_some()
     }
 
     /// How many bytes the write in flight has encoded.
@@ -144,29 +156,19 @@ pub(super) fn net_part(path: &std::path::Path) -> std::io::Result<Replacement> {
 /// given up (which removes it) if they were not.
 fn write_pieces(
     pieces: Receiver<Vec<u8>>,
-    spare: std::sync::mpsc::Sender<Vec<u8>>,
+    spare: Sender<Vec<u8>>,
     part: Replacement,
-    meant: Outline,
-    path: PathBuf,
+    meant: &Outline,
     whole: Arc<AtomicBool>,
-) {
-    let written = write_checked(part, &meant, |out| {
+) -> Result<(), Unsaved> {
+    write_checked(part, meant, |out| {
         for piece in pieces {
             out.write_all(&piece).map_err(Unsaved::written)?;
             // Back to be filled again. Nobody may be there to take it.
             let _ = spare.send(piece);
         }
         if whole.load(Ordering::Acquire) { Ok(()) } else { Err(Unsaved::GivenUp) }
-    });
-    match written {
-        Ok(()) => log::info!("autosaved to {}", path.display()),
-        // Not a failure, and nothing to say.
-        Err(Unsaved::GivenUp) => {}
-        Err(Unsaved::Written(why)) => {
-            log::warn!("could not autosave to {}: {why}", path.display());
-        }
-        Err(Unsaved::Replaced(why)) => log::warn!("could not replace {}: {why}", path.display()),
-    }
+    })
 }
 
 impl Hani {
@@ -177,10 +179,8 @@ impl Hani {
     /// and treating it as a save would suppress the very prompt that protects
     /// the real file. It also never writes over the user's own file.
     ///
-    /// Failures go to the log and nowhere else, but for a document the
-    /// writer refuses ([`Hani::autosave_refused`]). `status` is the line the
-    /// user is reading for the action they asked for, and an autosave is not
-    /// one.
+    /// One that cannot be begun has failed ([`Hani::autosave_failed`]), like
+    /// one that ends badly on the writing thread.
     ///
     /// Returns whether a write is now in flight. None is begun while a save
     /// is written ([`Hani::autosave_due`]): this would wait for it below.
@@ -193,6 +193,7 @@ impl Hani {
         // One writer at a time, so that two autosaves never race to the one
         // file.
         self.autosave.settle();
+        self.hear_the_autosave();
         // Nor over a net this build refuses, whoever put it there since the
         // start settled it (issue 535): it is settled again, and the write
         // goes where that says an interval later (`AUTOSAVE_INTERVAL`).
@@ -216,36 +217,41 @@ impl Hani {
         if let Some(parent) = path.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
-            log::warn!("could not create {}: {error}", parent.display());
+            self.autosave_failed(&error);
             return false;
         }
         let pieces = match Pieces::begin(&self.doc, self.ceiling) {
             Ok(pieces) => pieces,
             Err(error) => {
-                self.autosave_refused(&error);
+                self.autosave_failed(&super::refused_project::words(&error));
                 return false;
             }
         };
-        self.autosave.fits();
         let part = match net_part(&path) {
             Ok(part) => part,
             Err(error) => {
-                log::warn!("could not autosave to {}: {error}", path.display());
+                self.autosave_failed(&error);
                 return false;
             }
         };
         let (pieces_out, pieces_in) = sync_channel(WAITING_PIECES);
-        let (spare_out, spare) = std::sync::mpsc::channel();
+        let (spare_out, spare) = channel();
+        let (answer_out, answer) = channel();
         let whole = Arc::new(AtomicBool::new(false));
         let for_writer = Arc::clone(&whole);
         let meant = Outline::of(&self.doc);
         let started = self.autosave.writer.start("autosave", move || {
-            write_pieces(pieces_in, spare_out, part, meant, path, for_writer);
+            let written = write_pieces(pieces_in, spare_out, part, &meant, for_writer);
+            if written.is_ok() {
+                log::info!("autosaved to {}", path.display());
+            }
+            let _ = answer_out.send(written);
         });
         if let Err(error) = started {
-            log::warn!("could not start the autosave's thread: {error}");
+            self.autosave_failed(&error);
             return false;
         }
+        self.autosave.answer = Some(answer);
         self.autosave.job = Some(Job {
             pieces,
             state: self.project_state(),
@@ -260,21 +266,46 @@ impl Hani {
         true
     }
 
-    /// An autosave the writer refused before a byte: the document is one no
-    /// file can hold (past the memory ceiling, most likely by its paint).
+    /// Take what the autosave last begun came to, if it has been said.
+    pub(super) fn hear_the_autosave(&mut self) {
+        let Some(answer) = &self.autosave.answer else {
+            return;
+        };
+        let written = match answer.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(nobody_answered()),
+            Ok(written) => written,
+        };
+        self.autosave.answer = None;
+        match written {
+            Ok(()) => self.autosave.next_failure_is_news(),
+            // Not a failure, and nothing to say. The next begins at the next
+            // pause.
+            Err(Unsaved::GivenUp) => {}
+            Err(Unsaved::Written(why)) => self.autosave_failed(&why),
+            Err(Unsaved::Replaced(why)) => self.autosave_failed(&why),
+        }
+    }
+
+    /// An autosave failed: refused before a byte, as a document no file can
+    /// hold (past the memory ceiling, most likely by its paint), or in the
+    /// writing, as on a full disk. **The one end of every failure,** wherever
+    /// it is found.
     ///
-    /// **Said on the status line, once.** Every other failure of the crash
-    /// net goes to the log alone, because it is not the action the person
-    /// asked for. This one is different: it is tried again every interval
-    /// and refused every time, so the net goes stale while the person works,
-    /// and nothing they can see says so until they press Save. So it is
-    /// said the first time, and again only after an autosave has been begun
-    /// since and one is refused anew; between, the log has it.
-    fn autosave_refused(&mut self, error: &hani_core::ProjectError) {
-        let why = super::refused_project::words(error);
-        log::warn!("could not autosave: {why}");
-        if !self.autosave.refusal_said {
-            self.autosave.refusal_said = true;
+    /// It is tried again an interval from now and not before: a disk that is
+    /// full now is full on the next frame. And it is **said on the status
+    /// line once.** `status` is the line a person reads for what they asked
+    /// for, and an autosave is not that, but one that fails goes on failing,
+    /// so the net goes stale while they work and nothing else they can see
+    /// says so. It is said again only once the document has been in a file
+    /// since ([`Autosave::next_failure_is_news`]); between, the log has it.
+    fn autosave_failed(&mut self, why: &dyn std::fmt::Display) {
+        let net = self.net.written().unwrap_or(std::path::Path::new("nowhere"));
+        log::warn!("could not autosave to {}: {why}", net.display());
+        self.autosave.job = None;
+        self.last_autosave = Instant::now();
+        if !self.autosave.failure_said {
+            self.autosave.failure_said = true;
             self.status = format!("could not autosave: {why}");
         }
     }
@@ -306,11 +337,7 @@ impl Hani {
                 piece.clear();
                 if let Err(error) = job.pieces.next(&mut piece, &self.doc, &job.state, PIECE_BYTES)
                 {
-                    log::warn!(
-                        "the autosave was given up: {}",
-                        super::refused_project::words(&error)
-                    );
-                    self.autosave.job = None;
+                    self.autosave_failed(&super::refused_project::words(&error));
                     return;
                 }
                 job.bytes += piece.len() as u64;
@@ -324,8 +351,9 @@ impl Hani {
                     job.held = Some(piece);
                     return;
                 }
-                // The writer has gone, which it does only on an error it has
-                // already put in the log.
+                // The writer has gone, which it does only on an error. It
+                // is on its way here (`Hani::hear_the_autosave`), and no
+                // other autosave begins before it is heard.
                 Err(TrySendError::Disconnected(_)) => {
                     self.autosave.job = None;
                     return;
@@ -539,6 +567,105 @@ mod tests {
         assert!(!app.autosave.in_flight());
         assert!(!wrote_a_net(&app), "the crash net is still there after it was cleared");
         assert!(!app.autosave_left_a_part());
+    }
+
+    /// An autosave begun by a frame.
+    fn begun(app: &mut Hani) {
+        overdue(app);
+        frame(app);
+        assert!(app.autosave.in_flight(), "an overdue autosave did not begin");
+    }
+
+    /// Put a writer in place of the one at work that has gone, as one does on
+    /// a full disk, and hand back where it says why.
+    fn the_writer_goes(app: &mut Hani) -> Sender<Result<(), Unsaved>> {
+        let (gone, _) = sync_channel(1);
+        app.autosave.job.as_mut().expect("an autosave under way").pieces_out = gone;
+        let (tell, answer) = channel();
+        app.autosave.answer = Some(answer);
+        tell
+    }
+
+    /// It failed: none is begun by the frames after it, though the hand is
+    /// long off the model, and the next is due an interval from the failure.
+    fn waits_for_the_interval(app: &mut Hani, how: &str) {
+        let long_ago = Instant::now() - Duration::from_secs(600);
+        app.last_activity = long_ago;
+        for _ in 0..3 {
+            frame(app);
+            assert!(!app.autosave.in_flight(), "{how}: it began again at once");
+        }
+        assert!(!app.autosave.awaited(), "{how}: nothing was heard");
+        assert!(app.last_autosave > long_ago, "{how}: the failure was not noted");
+        assert_eq!(app.autosave_due(), Some(app.last_autosave + Hani::AUTOSAVE_INTERVAL), "{how}");
+    }
+
+    /// A disk that fills while the crash net is written: it is tried again at
+    /// the next interval and not on the next frame, and the status line says
+    /// it once, until one has gone through.
+    #[test]
+    fn a_failed_autosave_waits_for_the_next_interval_and_is_said_once() {
+        let (mut app, _directory) = app("failed");
+        for said in [true, false] {
+            begun(&mut app);
+            app.status = "quiet".to_string();
+            let tell = the_writer_goes(&mut app);
+            frame(&mut app);
+            assert!(!app.autosave.in_flight(), "pieces are made for nobody");
+            assert_eq!(app.why_frames(), Some(super::super::redraw::Why::Autosave));
+            app.last_activity = Instant::now() - Duration::from_secs(600);
+            frame(&mut app);
+            assert!(!app.autosave.in_flight(), "it began again before it was heard");
+            tell.send(Err(Unsaved::written("the disk is full"))).unwrap();
+            waits_for_the_interval(&mut app, "in the writing");
+            let expected = if said { "could not autosave: the disk is full" } else { "quiet" };
+            assert_eq!(app.status, expected);
+        }
+
+        overdue(&mut app);
+        app.write_autosave();
+        assert!(wrote_a_net(&app), "{}", app.status);
+        begun(&mut app);
+        drop(the_writer_goes(&mut app));
+        waits_for_the_interval(&mut app, "a writer that stopped");
+        assert_eq!(app.status, "could not autosave: the thread that writes it stopped");
+    }
+
+    /// The same of one whose pieces cannot be made, and of one written whole
+    /// that cannot be put in its place.
+    #[test]
+    fn an_autosave_that_fails_at_its_end_waits_for_the_next_interval() {
+        // More pictures than a file holds, which is found when they are come
+        // to and not at the beginning.
+        let too_much = hani_core::reference::MOST_SECTION_BYTES as usize;
+        let picture = hani_core::reference::Reference::new(
+            "too much".into(),
+            vec![0; too_much].into(),
+            0.0,
+            1.0,
+        );
+        for pictures in [Some(picture), None] {
+            let (mut app, directory) = app("failed-at-its-end");
+            app.reset_sculpt_to(6.0);
+            carve(&mut app);
+            overdue(&mut app);
+            assert!(app.begin_autosave());
+            let how = if pictures.is_some() { "in the making" } else { "in the replacing" };
+            if pictures.is_some() {
+                app.autosave.job.as_mut().unwrap().state.references.planes[0] = pictures;
+            } else {
+                // A folder with something in it, where the net goes.
+                std::fs::create_dir_all(directory.join("autosave.hani/in the way")).unwrap();
+            }
+            while app.autosave.in_flight() {
+                frame(&mut app);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            app.autosave.settle();
+            waits_for_the_interval(&mut app, how);
+            assert!(app.status.starts_with("could not autosave: "), "{how}: {}", app.status);
+            assert!(!app.autosave_left_a_part(), "{how}: the part was left");
+        }
     }
 
     /// What the two ways of writing cost. Printed, not asserted.

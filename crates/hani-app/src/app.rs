@@ -43,6 +43,9 @@ mod lighting;
 pub(crate) use lighting::LightingMessage;
 // The active body's layers of paint. See `app/layers.rs`.
 mod layers;
+// The answer that the document may be replaced, kept until there is
+// something to put in its place. See `app/let_go.rs`.
+mod let_go;
 // Racks of paints, and the index they are filled from. See `app/rack.rs`.
 mod rack;
 // The airbrush, and the Paint mode's brush sizes. See `app/airbrush.rs`.
@@ -1026,6 +1029,9 @@ pub struct Hani {
     /// The saves being written, and what waits for them. See
     /// `app/saving.rs`.
     saves: saving::Saves,
+    /// The document may be replaced by a file being chosen or read. See
+    /// `app/let_go.rs`.
+    let_go: Option<let_go::LetGo>,
     /// When the pointer last did anything, so the autosave can wait for a pause.
     last_activity: Instant,
     /// A numeric field in the menu being typed into.
@@ -1510,7 +1516,8 @@ pub(crate) enum PendingAction {
     NewSculpt,
     /// Open, by way of the file dialog.
     Open,
-    /// Open a specific file, chosen from the recent list, so no dialog.
+    /// Open a specific file: chosen from the recent list, or in the file
+    /// dialog once it has been (`app/let_go.rs`).
     OpenRecent(std::path::PathBuf),
     /// Open a sculpt kept in the browser, by its name. See `app/shelf.rs`.
     OpenStored(String),
@@ -1523,6 +1530,10 @@ pub(crate) enum PendingAction {
     /// not put a file the user chose in their place, which is why it is guarded
     /// on the body count as well as on `unsaved`.
     Import,
+    /// Put the mesh an [`PendingAction::Import`] has read in the document's
+    /// place: asked about only where something changed while it was chosen
+    /// and read. See `app/let_go.rs`.
+    ImportRead(crate::message::ImportPayload),
     /// Carries the window, because with `exit_on_close_request(false)` the
     /// close has to be issued by us against that specific window.
     Quit(iced::window::Id),
@@ -1548,7 +1559,9 @@ impl PendingAction {
                 "Opening another file"
             }
             PendingAction::RecoverAutosave => "Recovering the autosave",
-            PendingAction::Import => "Importing a mesh in place of every body",
+            PendingAction::Import | PendingAction::ImportRead(_) => {
+                "Importing a mesh in place of every body"
+            }
             PendingAction::Quit(_) => "Quitting",
             // A fixed phrase, not the ordinal: `describe` returns `&'static
             // str` and has one call site.
@@ -2446,6 +2459,7 @@ impl Hani {
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
             saves: saving::Saves::default(),
+            let_go: None,
             last_activity: Instant::now(),
             drafts: crate::ui::Drafts::new(),
             owed: crate::ui::Owed::new(),
@@ -4152,7 +4166,7 @@ impl Hani {
             Message::ImportRequested => return self.guard(PendingAction::Import),
             Message::ImportChosen(path) => {
                 let Some(path) = path else {
-                    return Task::none();
+                    return self.replace_now(None);
                 };
                 self.status = format!("importing {}…", crate::files::shown_path(&path));
                 let voxel_size = self.doc.voxel_size();
@@ -4212,13 +4226,17 @@ impl Hani {
             }
             Message::ImportLoaded(payload) => {
                 match payload.take() {
-                    Some(Ok(imported)) => self.adopt_import(imported),
+                    Some(Ok(imported)) => {
+                        let read = crate::message::ImportPayload::new(Ok(imported));
+                        return self.replace_now(Some(PendingAction::ImportRead(read)));
+                    }
                     // The "could not" prefix is load bearing: the header colours
                     // the status line by that substring, so a message without it
                     // renders in muted grey as though the import had worked.
                     Some(Err(error)) => {
                         self.status = format!("could not import: {error}");
                         log::error!("{}", self.status);
+                        return self.replace_now(None);
                     }
                     // Already taken, which can only happen if the message were
                     // delivered twice. Nothing to do, and nothing is lost.
@@ -4226,9 +4244,7 @@ impl Hani {
                 }
             }
             Message::OpenChosen(path) => {
-                if let Some(path) = path {
-                    self.open_project(&path);
-                }
+                return self.replace_now(path.map(PendingAction::OpenRecent));
             }
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]

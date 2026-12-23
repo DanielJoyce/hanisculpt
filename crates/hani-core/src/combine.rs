@@ -252,7 +252,9 @@ impl Booleans {
     /// The arrangement without the results built from it, which is what a file
     /// holds.
     pub(crate) fn arrangement(&self) -> Booleans {
-        Booleans { states: self.states.clone(), ..Default::default() }
+        // Every field by name, as `Document::snapshot` has them.
+        let Booleans { states, results: _, built_for: _ } = self;
+        Booleans { states: states.clone(), results: FxHashMap::default(), built_for: None }
     }
 }
 

@@ -145,6 +145,8 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
     app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     refused_and_said(&mut app);
 
+    // Not asked about: what is there is another test's.
+    app.unsaved = false;
     update(&mut app, Message::OpenChosen(Some(path.clone())));
     assert_eq!(
         app.project_path.as_ref(),

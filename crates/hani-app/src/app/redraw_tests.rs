@@ -447,7 +447,10 @@ fn the_crash_net_is_begun_by_the_timer_and_written_by_frames() {
         assert_eq!(app.why_frames(), Some(Why::Autosave));
         update(&mut app, Message::Frame);
     }
+    // Until what it came to has been heard.
     app.autosave.settle();
+    assert_eq!(app.why_frames(), Some(Why::Autosave));
+    update(&mut app, Message::Frame);
     assert!(path.exists(), "the crash net was not written");
     assert!(!asks_for_frames(&app));
     // And the next is two minutes off, not now.

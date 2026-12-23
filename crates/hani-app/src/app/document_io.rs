@@ -52,7 +52,7 @@ impl Hani {
     /// The write is off that thread now (`app/autosave.rs`) and this could
     /// be shorter. It has been left, because a write still has to find the
     /// document holding still for as long as it takes.
-    const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
+    pub(super) const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
 
     /// How long the pointer must have been still before the crash net is
     /// begun.
@@ -99,6 +99,7 @@ impl Hani {
     /// that write up and begins another at the next pause, so nothing is
     /// lost but the work of the first piece.
     pub(super) fn maybe_autosave(&mut self) {
+        self.hear_the_autosave();
         // One in flight goes on a piece, whatever else is so: the checks
         // below are about beginning one. See `app/autosave.rs`.
         if self.autosave.in_flight() {
@@ -119,19 +120,22 @@ impl Hani {
     }
 
     /// When the crash net is next to be begun, or `None` if there is none
-    /// to begin: one being written, a save being written, nowhere to write
-    /// it, nothing unsaved, a stroke down. One answer for
+    /// to begin: one being written or not yet heard of, a save being
+    /// written, nowhere to write it, nothing unsaved, a stroke down. One
+    /// answer for
     /// [`Hani::maybe_autosave`] and for the timer that wakes a window drawing
     /// nothing to call it, so that the two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {
         if self.autosave.in_flight()
+            // One that failed is not tried again at once.
+            || self.autosave.awaited()
             // It takes the net away when it is down.
             || self.saves.under_way()
             || self.net.written().is_none()
             // The crash net is of the document, and on the workbench what
             // is in the document's place is not it.
             || self.on_the_bench()
-            || !self.unsaved
+            || !self.document_unsaved()
             // Never mid-stroke: the document has to hold still while it is
             // written.
             || self.stroke.is_active()

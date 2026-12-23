@@ -42,6 +42,20 @@ from would not fit. In the browser nothing has changed.
 The autosave is now read back and checked before it takes the place of the
 one before, as a save always was.
 
+### Fixed: *Open* and *Import* could replace work without asking
+
+They ask about unsaved work before the file chooser is up. What you did
+while it was up, or while a model was being read, went when the file came
+in, with no question. That is now asked about before anything is replaced,
+and you are not asked twice about the same work. If you let your work go
+and then choose no file, it is still marked as not saved.
+
+### Fixed: an autosave that failed was tried again without a pause
+
+On a full disk it began again as soon as it had failed, for as long as the
+window was open, and said nothing. It is now tried again two minutes later
+at the soonest, and the status line says once that it failed.
+
 ### Changed: Shift in Paint blends the paint, and never touches the shape
 
 A stroke with Shift held in Paint, or with a pen's Smooth button,
