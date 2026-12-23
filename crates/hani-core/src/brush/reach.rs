@@ -398,7 +398,7 @@ pub(crate) type FourShifts =
     (std::arch::x86_64::__m128, std::arch::x86_64::__m128, std::arch::x86_64::__m128);
 
 /// How many numbers a cell of the copy holds.
-const NUMBERS: usize = 5;
+const NUMBERS: usize = 6;
 
 /// One cell of the copy: the blurred field, the length of its gradient in
 /// voxels, and the way out of the blurred surface from there
@@ -570,7 +570,7 @@ impl Smoothed<'_> {
                 active >> lane & 1 == 0
                     || (0..3).all(|axis| base[axis][lane] == base[axis][first_active])
             });
-            let [blurred, slope, way_x, way_y, way_z] = if same {
+            let [blurred, slope, way_x, way_y, way_z, _far] = if same {
                 let index = smoothed.index([
                     base[0][first_active],
                     base[1][first_active],
@@ -596,7 +596,7 @@ impl Smoothed<'_> {
                     let x11 = lerp(c(plane + row), c(plane + row + 1), along[0]);
                     lerp(lerp(x00, x10, along[1]), lerp(x01, x11, along[1]), along[2])
                 };
-                [number(0), number(1), number(2), number(3), number(4)]
+                [number(0), number(1), number(2), number(3), number(4), number(5)]
             } else {
                 // A voxel at a time, and then its numbers dealt out a
                 // number to a lane.
@@ -682,7 +682,7 @@ impl Smoothed<'_> {
     /// blur keeps, has no way, and all of it is faced.
     #[inline]
     pub(crate) fn shift(&self, foot: Vec3, six: [f32; 6], own: f32) -> (f32, f32) {
-        let [blurred, slope, way_x, way_y, way_z] = self.at(foot);
+        let [blurred, slope, way_x, way_y, way_z, _] = self.at(foot);
         let slope = if slope < FLAT { FLAT } else { slope };
         let shift = blurred / slope;
         if !self.ways {
@@ -704,6 +704,13 @@ impl Smoothed<'_> {
             along
         };
         (shift, facing)
+    }
+
+    /// EXPERIMENT: the way up from the blurred surface at `foot`, and how
+    /// far `foot` stands from it, in voxels.
+    pub(crate) fn stands(&self, foot: Vec3) -> (Vec3, f32) {
+        let [_, _, x, y, z, far] = self.at(foot);
+        (Vec3::new(x, y, z), far)
     }
 }
 
@@ -1263,7 +1270,9 @@ fn finish(
                 };
                 let slope = Vec3::new(across(1), across(row), across(plane)).length();
                 let out = if ways { way::way(far, index, row, plane) } else { Vec3::ZERO };
-                slab[x + y * inner.x as usize] = [blurred[index], slope, out.x, out.y, out.z];
+                let off =
+                    if ways && far[index].is_finite() { far[index] * step as f32 } else { 0.0 };
+                slab[x + y * inner.x as usize] = [blurred[index], slope, out.x, out.y, out.z, off];
             }
         }
     };

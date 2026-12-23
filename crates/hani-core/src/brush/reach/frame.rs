@@ -154,7 +154,41 @@ impl Kept {
         }
         shaped * self.degree
     }
+
+    /// EXPERIMENT: the weight for a cell at `here` whose foot on the blurred
+    /// surface is `base`, both in voxels: the stamp's weight at the nearest
+    /// the line between them comes to its middle, coming down to nought
+    /// over [`RIM`] voxels at the rim of its ball, and never less than its
+    /// weight at the cell.
+    fn weigh(&self, here: Vec3, base: Vec3, voxel_size: f32) -> f32 {
+        let at = |point: Vec3| {
+            let point = point * voxel_size;
+            self.four(Vec4::splat(point.x), point.y, point.z).x
+        };
+        let centre = self.centre / voxel_size;
+        let along = base - here;
+        let length = along.length_squared();
+        let share =
+            if length > 0.0 { ((centre - here).dot(along) / length).clamp(0.0, 1.0) } else { 0.0 };
+
+        at(here).max(at(here + along * share))
+    }
 }
+
+/// EXPERIMENT: over how many voxels in from the rim of a stamp's ball the
+/// weight at a cell's foot comes in.
+const RIM: f32 = 4.0;
+
+/// EXPERIMENT: the share of how far a cell stands from the blurred surface
+/// that a stamp at full weight may take.
+const SHARE: f32 = 0.7;
+
+/// EXPERIMENT: how far past a stamp's ball a cell whose foot is under it
+/// is moved, as a share of the radius.
+const TALL: f32 = 0.5;
+
+/// EXPERIMENT: the most further steps of a voxel after a frame's first.
+const FURTHER: u32 = 4;
 
 /// The stamps of a frame whose boxes meet: their box; the sums over them of
 /// their reach, weighed by their strength times their pressure times their
@@ -455,7 +489,10 @@ impl ReachScratch {
             body,
             sigma,
             (here, travel),
-            (group.lo, group.hi),
+            (
+                group.lo - IVec3::splat((group.extent * TALL).ceil() as i32),
+                group.hi + IVec3::splat((group.extent * TALL).ceil() as i32),
+            ),
             group.extent,
             stamps,
         );
@@ -465,82 +502,98 @@ impl ReachScratch {
         let stamps = &group.stamps[..];
         let smoothed = &smoothed;
         let voxel_size = volume.voxel_size();
-        let wider = Wider { smoothed, voxel_size };
-        let (lo, hi) = (group.lo, group.hi);
+        let tall = (group.extent * TALL).ceil();
+        let reach = IVec3::splat(tall as i32);
+        let (lo, hi) = (group.lo - reach, group.hi + reach);
+        // EXPERIMENT: a first step, and further ones while a cell stands far
+        // from the blurred surface.
+        for step in 0..=FURTHER {
+            let more = std::sync::atomic::AtomicBool::new(false);
+            let wider = Wider { smoothed, voxel_size, stamps, step, more: &more, tall };
 
-        // The bricks the stamps reach that can move: holding detail, or one
-        // value with a neighbour that holds another. A brick none of the
-        // stamps' weights is more than nought in is not read.
-        let fill = |brick: IVec3| volume.brick_fill(BrickCoord(brick));
-        let (b_lo, b_hi) = (BrickCoord::containing(lo).0, BrickCoord::containing(hi).0);
-        let mut bricks = Vec::new();
-        for bz in b_lo.z..=b_hi.z {
-            for by in b_lo.y..=b_hi.y {
-                for bx in b_lo.x..=b_hi.x {
-                    let brick = IVec3::new(bx, by, bz);
-                    let origin = brick * BRICK_DIM as i32;
-                    let (from, to) =
-                        (origin.max(lo), (origin + IVec3::splat(BRICK_DIM as i32 - 1)).min(hi));
-                    if from.cmpgt(to).any() {
-                        continue;
-                    }
-                    let (low, high) = (from.as_vec3() * voxel_size, to.as_vec3() * voxel_size);
-                    let reached = stamps.iter().any(|kept| {
-                        kept.centre.clamp(low, high).distance_squared(kept.centre)
-                            < kept.radius_squared
-                    });
-                    if !reached {
-                        continue;
-                    }
-                    let moves = match fill(brick) {
-                        None => true,
-                        Some(value) if value != INSIDE && value != OUTSIDE => true,
-                        Some(value) => {
-                            [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
-                                .iter()
-                                .any(|&side| fill(brick + side) != Some(value))
+            // The bricks the stamps reach that can move: holding detail, or one
+            // value with a neighbour that holds another. A brick none of the
+            // stamps' weights is more than nought in is not read.
+            let fill = |brick: IVec3| volume.brick_fill(BrickCoord(brick));
+            let (b_lo, b_hi) = (BrickCoord::containing(lo).0, BrickCoord::containing(hi).0);
+            let mut bricks = Vec::new();
+            for bz in b_lo.z..=b_hi.z {
+                for by in b_lo.y..=b_hi.y {
+                    for bx in b_lo.x..=b_hi.x {
+                        let brick = IVec3::new(bx, by, bz);
+                        let origin = brick * BRICK_DIM as i32;
+                        let (from, to) =
+                            (origin.max(lo), (origin + IVec3::splat(BRICK_DIM as i32 - 1)).min(hi));
+                        if from.cmpgt(to).any() {
+                            continue;
                         }
-                    };
-                    if moves {
-                        bricks.push((brick, from, to));
+                        let (low, high) = (from.as_vec3() * voxel_size, to.as_vec3() * voxel_size);
+                        let reached = stamps.iter().any(|kept| {
+                            kept.centre.clamp(low, high).distance(kept.centre) - tall * voxel_size
+                                < kept.radius_squared.sqrt()
+                        });
+                        if !reached {
+                            continue;
+                        }
+                        let moves = match fill(brick) {
+                            None => true,
+                            Some(value) if value != INSIDE && value != OUTSIDE => true,
+                            Some(value) => [
+                                IVec3::X,
+                                IVec3::NEG_X,
+                                IVec3::Y,
+                                IVec3::NEG_Y,
+                                IVec3::Z,
+                                IVec3::NEG_Z,
+                            ]
+                            .iter()
+                            .any(|&side| fill(brick + side) != Some(value)),
+                        };
+                        if moves {
+                            bricks.push((brick, from, to));
+                        }
                     }
                 }
             }
-        }
 
-        // What each voxel is to hold, worked out from the field as the
-        // frame's blends left it, a brick at a time and across the cores.
-        let read: &Volume = volume;
-        let work_out = |region: &mut FieldRegion, &(brick, from, to): &(IVec3, IVec3, IVec3)| {
-            read.snapshot(from, to, region);
-            wider.brick(region, stamps, from, to).map(|changes| (brick, changes))
-        };
-        let mut changes: FxHashMap<IVec3, Vec<(u16, f32)>> = if bricks.len() > 1 {
-            bricks.par_iter().map_init(FieldRegion::new, work_out).flatten().collect()
-        } else {
-            bricks.iter().filter_map(|brick| work_out(region, brick)).collect()
-        };
-        push_out_ghosts(read, (lo, hi), &mut changes);
-
-        // Then written. The mask is let in here.
-        let decide = |preview: &BrickPreview| {
-            if preview.mask == Some(crate::mask::PROTECTED)
-                || !changes.contains_key(&preview.coord.0)
-            {
-                BrickVerdict::Skip
+            // What each voxel is to hold, worked out from the field as the
+            // frame's blends left it, a brick at a time and across the cores.
+            let read: &Volume = volume;
+            let work_out = |region: &mut FieldRegion,
+                            &(brick, from, to): &(IVec3, IVec3, IVec3)| {
+                read.snapshot(from, to, region);
+                wider.brick(region, stamps, from, to).map(|changes| (brick, changes))
+            };
+            let mut changes: FxHashMap<IVec3, Vec<(u16, f32)>> = if bricks.len() > 1 {
+                bricks.par_iter().map_init(FieldRegion::new, work_out).flatten().collect()
             } else {
-                BrickVerdict::Whole
+                bricks.iter().filter_map(|brick| work_out(region, brick)).collect()
+            };
+            push_out_ghosts(read, (lo, hi), &mut changes);
+
+            // Then written. The mask is let in here.
+            let decide = |preview: &BrickPreview| {
+                if preview.mask == Some(crate::mask::PROTECTED)
+                    || !changes.contains_key(&preview.coord.0)
+                {
+                    BrickVerdict::Skip
+                } else {
+                    BrickVerdict::Whole
+                }
+            };
+            volume.edit_voxels_by_runs(
+                lo,
+                hi,
+                0,
+                true,
+                crate::Settled::NONE,
+                decide,
+                Written { changes: &changes },
+            );
+            if !more.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
             }
-        };
-        volume.edit_voxels_by_runs(
-            lo,
-            hi,
-            0,
-            true,
-            crate::Settled::NONE,
-            decide,
-            Written { changes: &changes },
-        );
+        }
     }
 }
 
@@ -607,6 +660,10 @@ fn push_out_ghosts(
 struct Wider<'a> {
     smoothed: &'a Smoothed<'a>,
     voxel_size: f32,
+    stamps: &'a [Kept],
+    step: u32,
+    more: &'a std::sync::atomic::AtomicBool,
+    tall: f32,
 }
 
 impl Wider<'_> {
@@ -620,14 +677,28 @@ impl Wider<'_> {
         value: f32,
         (sum, held, count): (f32, f32, u32),
         (shift, facing): (f32, f32),
+        far: f32,
     ) -> f32 {
         let share = (sum / count as f32).min(1.0);
-        let moved = (1.0 - (1.0 - share).powi(count as i32)) * shift;
-        (value + moved.clamp(-held, held) * facing).clamp(INSIDE, OUTSIDE)
+        let part = 1.0 - (1.0 - share).powi(count as i32);
+        // EXPERIMENT: what is left for the steps after this one.
+        let left = part * SHARE * far.abs() - held - self.step as f32;
+        if left > 0.0 && facing > 0.0 && self.step < FURTHER {
+            self.more.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if self.step == 0 {
+            let moved = part * shift;
+            return (value + moved.clamp(-held, held) * facing).clamp(INSIDE, OUTSIDE);
+        }
+        let take = left + 1.0;
+        if take <= 0.0 || (far > 0.0) != (shift > 0.0) {
+            return value;
+        }
+        (value + take.min(1.0) * far.signum() * facing).clamp(INSIDE, OUTSIDE)
     }
 
     /// One voxel, its six neighbours read from `region`.
-    fn one(&self, region: &FieldRegion, voxel: IVec3, value: f32, weights: (f32, f32, u32)) -> f32 {
+    fn one(&self, region: &FieldRegion, voxel: IVec3, value: f32, _: (f32, f32, u32)) -> f32 {
         let six = region.neighbours(voxel);
         if (value == INSIDE || value == OUTSIDE) && six.iter().all(|&next| next == value) {
             return value;
@@ -643,7 +714,23 @@ impl Wider<'_> {
             voxel.y as f32 - y * inverse * value,
             voxel.z as f32 - z * inverse * value,
         );
-        self.moved(value, weights, self.smoothed.shift(foot, six, value))
+        // EXPERIMENT: each stamp weighed between the cell and its foot on
+        // the blurred surface.
+        let (way, far) = self.smoothed.stands(foot);
+        let base = foot - way * far;
+        let (mut sum, mut held, mut count) = (0.0_f32, 0.0_f32, 0_u32);
+        for kept in self.stamps {
+            let weight = kept.weigh(voxel.as_vec3(), base, self.voxel_size);
+            if weight > 0.0 {
+                sum += weight;
+                held += weight * kept.most;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return value;
+        }
+        self.moved(value, (sum, held, count), self.smoothed.shift(foot, six, value), far)
     }
 
     /// Four voxels along X from `here`, those whose bit is set in `lanes`,
@@ -662,7 +749,9 @@ impl Wider<'_> {
         let at = |lane: usize| (sums[lane], holds[lane], counts[lane]);
         let (low, size, field) = region.layout();
         let local = here - low;
-        let clear = local.x > 0
+        // EXPERIMENT: the scalar road alone.
+        let clear = false
+            && local.x > 0
             && local.x + 4 < size.x
             && local.y > 0
             && local.y + 1 < size.y
@@ -709,7 +798,7 @@ impl Wider<'_> {
                 for lane in 0..4 {
                     if moving >> lane & 1 != 0 {
                         values[lane] =
-                            self.moved(values[lane], at(lane), (shifts[lane], facings[lane]));
+                            self.moved(values[lane], at(lane), (shifts[lane], facings[lane]), 0.0);
                     }
                 }
             }
@@ -741,7 +830,8 @@ impl Wider<'_> {
                 let (py, pz) = (y as f32 * size_v, z as f32 * size_v);
                 for (index, kept) in stamps.iter().enumerate() {
                     let (dy, dz) = (py - kept.centre.y, pz - kept.centre.z);
-                    let left = kept.radius_squared - dy * dy - dz * dz;
+                    let wide = kept.radius_squared.sqrt() + self.tall * size_v;
+                    let left = wide * wide - dy * dy - dz * dz;
                     if left <= 0.0 {
                         continue;
                     }
@@ -800,7 +890,8 @@ impl Wider<'_> {
                                 + Vec4::splat((from.x + at as i32) as f32);
                             let weights = kept.four(xs * size_v, py, pz).to_array();
                             for (lane, &weight) in weights.iter().enumerate().take(lanes) {
-                                if wanted >> lane & 1 != 0 && weight > 0.0 {
+                                let _ = weight;
+                                if wanted >> lane & 1 != 0 {
                                     sums[at + lane] += weight;
                                     holds[at + lane] += weight * kept.most;
                                     counts[at + lane] += 1;

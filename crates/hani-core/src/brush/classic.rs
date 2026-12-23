@@ -253,7 +253,8 @@ impl Brush {
             // Or, where the caller ends its frames, the old stamp, kept for
             // its wider move at the frame's end: every stamp of a frame but
             // its first, which is made whole. See `brush/reach/frame.rs`.
-            BrushKind::Smooth if scratch.reach.frame.on && scratch.reach.frame.begun => {
+            // EXPERIMENT: every stamp of a frame is kept.
+            BrushKind::Smooth if scratch.reach.frame.on => {
                 let pattern = self.pattern.prepare(voxel_size, stamp);
                 scratch.reach.defer(
                     volume,
