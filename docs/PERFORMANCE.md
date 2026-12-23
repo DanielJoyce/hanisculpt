@@ -4073,9 +4073,9 @@ So a copy that is wholly rewritten is not dearer than it was, and one that is
 sculpted in part has the rest for nothing. What gains is every road that copies
 a body: a duplicate, a model placed from the library, a body lent as an insert,
 a whole body smoothed, a cut into parts, a boolean, the start. What does not:
-undo, which was run length encoded already (1.98 MB for the ring's 72 bricks, before and after), and
-the autosave, which reads the body and copies nothing. A start costs 16 ms less
-of one processor; 4,888 starts a suite come to about 80 s of processor time
+undo, which was run length encoded already (1.98 MB for the ring's 72 bricks,
+before and after), and the autosave, which reads the body and copies nothing. A
+start costs 16 ms less of one processor; 4,888 starts a suite come to about 80 s of processor time
 (arithmetic; the suite was not timed).
 
 **What a stamp costs** is the risk, since every write now asks whether the brick
@@ -4087,9 +4087,10 @@ to 0.5 ms and not touched, reads 0.76 to 1.21 of what it was.)
 `what_a_stroke_costs` on the ball it opens with, four turns a side on all
 threads and two on one: within the turns' own spread.
 
-On the 577 MB body, all threads, the edit is 4 to 9% slower by the median in both of
-two runs, about 0.1 ms in 2.7, with the turns overlapping (Draw 2.60 to 2.69 ms
-before, 2.53 to 3.07 after). It is thought to be the pages of the stroke's
+On the 577 MB body, all threads, the edit is 4 to 9% slower by the median in
+both of two runs, about 0.1 ms in 2.7. With four turns a side the turns overlap
+(Draw 2.60 to 2.69 ms before, 2.53 to 3.07 after, load 6.8 to 15.3); with two a
+side they do not (2.26 to 2.27 before, 2.33 to 2.38 after). It is thought to be the pages of the stroke's
 record: the instrument starts an application and resamples its ball, which left
 40 MB of freed voxels to be used again and now leaves none. With an allocator
 that gives nothing back, three of the four rows lose nothing and the fourth,
@@ -4104,8 +4105,8 @@ Two things were found by the bench and mended:
   (`Brick::before_a_write`), and the body stays where it is. If another body
   shares the brick, the record does too, and there is still one copy.
 - **A stamp of paint** took 14 to 21% longer, though no line of it had changed:
-  the compiler had made a call of `Sweep::reach`, which is asked of every voxel. It
-  is marked `#[inline]`, and paint is within 5% again.
+  the compiler had made a call of `Sweep::reach`, which is asked of every voxel.
+  It is marked `#[inline]`, and paint is within 5% again.
 
 **What is charged.** A shared brick is counted in full by each that holds it, in
 the readings, the undo's cap and the ceiling on a document. That is too much
