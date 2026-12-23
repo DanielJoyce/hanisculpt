@@ -53,7 +53,7 @@ were already running. The lead's own cache is not this setting's.
    whether a fixer could start on it, and suggests a queue. That is the one
    place the lead waits for an answer, and the queue starts on a yes.
 2. A `fixer` takes the first: a test that fails as the maintainer saw, the
-   cause, the mend, the whole gate, a pull request.
+   cause, the mend, the gate (`--changed`), a pull request.
 3. A `reviewer` attacks the pull request with probes of its own and posts a
    report: what holds the merge, what is a ticket, what it could not break.
 4. What holds the merge goes back to the same fixer as a second commit,
@@ -73,8 +73,7 @@ standing as a comment on either. A new session can pick up from there.
 | When | What |
 |---|---|
 | while working | `scripts/cargo-serial.sh check`, a test by name |
-| before a pull request opens | `scripts/gate.sh`, the whole gate, on the tree as committed |
-| on a further commit | `scripts/gate.sh --changed` |
+| before a pull request opens, and on a further commit | `scripts/gate.sh --changed`, on the tree as committed |
 | on a further commit, where `--changed` is still the whole gate and the review touched little | `scripts/gate.sh --tests NAME...`, which says of itself that it is not the gate before a merge |
 | at the merge | CI, green on the commit that is the pull request's head |
 
