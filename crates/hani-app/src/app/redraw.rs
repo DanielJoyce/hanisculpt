@@ -135,7 +135,8 @@ pub(super) enum Why {
     /// relief's workers are the core's (`hani_core::paint::ball`) and have
     /// no way to wake the window, so this is a term and not a message.
     ShapeReading,
-    /// The crash net being written, a piece a frame (`app/autosave.rs`).
+    /// The crash net being written, a piece a frame, and then until what it
+    /// came to has been heard (`app/autosave.rs`).
     Autosave,
     /// A body being smoothed all over on a thread of its own, looked for
     /// once a frame and put in place by the frame it is found
@@ -210,7 +211,7 @@ impl Hani {
                         .bodies()
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
-            Why::Autosave => self.autosave.in_flight(),
+            Why::Autosave => self.autosave.in_flight() || self.autosave.awaited(),
             Why::SmoothBody => self.smooth_body.is_running(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),

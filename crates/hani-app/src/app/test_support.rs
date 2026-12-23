@@ -147,6 +147,16 @@ pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
 }
 
+/// What the mask's Amount slider sends for a step, held or by an arrow key
+/// (which sends no release at all): the step, and its release owed.
+pub(super) fn amount_step(amount: f32) -> Message {
+    Message::FieldSet(
+        "mask.amount",
+        Box::new(Message::MaskAmountChanged(amount)),
+        crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
+    )
+}
+
 // --- the keyboard, as the window sends it ---------------------------------
 
 /// A window event carrying `character`, pressed or released.

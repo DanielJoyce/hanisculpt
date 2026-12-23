@@ -31,6 +31,39 @@ line. They now look only at the points near by. What they make is the same.
 A freehand line full of small wiggles gains the most; a big ring gains too,
 though it still takes a moment.
 
+### Changed: you can go on working while a project is saved
+
+*Save* and *Save as* held the window still until the file was on the disk,
+however slow the disk. The file is now written in the background, and holds
+the sculpt as it was when you pressed Save, whatever you do to it
+meanwhile. What the window still waits for is a copy of the sculpt, which
+for a very large one is most of what the wait was on a fast disk (a fifth
+of a second for a file of 350 MB). The status line says *saving* until the
+file is safely down, then *saved*, and the `*` in the title goes only then,
+and stays if you have changed something since. Quitting, *New*, *Open*,
+*Import* and a restart into an update wait for the save, and if it fails
+they do not go ahead: your work is still there, the file you had is as it
+was, and the status line says why. A sculpt that takes more than half the
+memory ceiling is still saved with the window held, since the copy to write
+from would not fit. In the browser nothing has changed.
+
+The autosave is now read back and checked before it takes the place of the
+one before, as a save always was.
+
+### Fixed: *Open* and *Import* could replace work without asking
+
+They ask about unsaved work before the file chooser is up. What you did
+while it was up, or while a model was being read, went when the file came
+in, with no question. That is now asked about before anything is replaced,
+and you are not asked twice about the same work. If you let your work go
+and then choose no file, it is still marked as not saved.
+
+### Fixed: an autosave that failed was tried again without a pause
+
+On a full disk it began again as soon as it had failed, for as long as the
+window was open, and said nothing. It is now tried again two minutes later
+at the soonest, and the status line says once that it failed.
+
 ### Changed: Shift in Paint blends the paint, and never touches the shape
 
 A stroke with Shift held in Paint, or with a pen's Smooth button,

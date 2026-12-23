@@ -223,6 +223,7 @@ fn a_save_refused_past_the_preference_goes_through_with_it_raised() {
     );
     assert!(!wrote_a_net(&app), "an autosave past the ceiling was written");
     update(&mut app, Message::SaveChosen(Some(path.clone())));
+    let _ = app.settle_saves();
     assert!(
         app.status.starts_with("could not write ") && app.status.ends_with(raise),
         "the refused save said: {}",
@@ -233,6 +234,7 @@ fn a_save_refused_past_the_preference_goes_through_with_it_raised() {
     update(&mut app, Message::Ceiling(CeilingMessage::Set(SHIPPED as f32)));
     update(&mut app, Message::Ceiling(CeilingMessage::Kept));
     update(&mut app, Message::SaveChosen(Some(path.clone())));
+    let _ = app.settle_saves();
     assert!(app.status.starts_with("saved"), "with the ceiling raised Save said: {}", app.status);
     assert!(!app.unsaved && path.exists(), "with the ceiling raised nothing was saved");
     assert_eq!(kept(&app), before, "raising the ceiling and saving changed the document");
