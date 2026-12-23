@@ -52,7 +52,7 @@ impl Hani {
     /// The write is off that thread now (`app/autosave.rs`) and this could
     /// be shorter. It has been left, because a write still has to find the
     /// document holding still for as long as it takes.
-    const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
+    pub(super) const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
 
     /// How long the pointer must have been still before the crash net is
     /// begun.
@@ -99,6 +99,7 @@ impl Hani {
     /// that write up and begins another at the next pause, so nothing is
     /// lost but the work of the first piece.
     pub(super) fn maybe_autosave(&mut self) {
+        self.hear_the_autosave();
         // One in flight goes on a piece, whatever else is so: the checks
         // below are about beginning one. See `app/autosave.rs`.
         if self.autosave.in_flight() {
@@ -119,17 +120,22 @@ impl Hani {
     }
 
     /// When the crash net is next to be begun, or `None` if there is none
-    /// to begin: one being written, nowhere to write it, nothing unsaved, a
-    /// stroke down. One answer for [`Hani::maybe_autosave`] and for the
-    /// timer that wakes a window drawing nothing to call it, so that the
-    /// two cannot disagree about when.
+    /// to begin: one being written or not yet heard of, a save being
+    /// written, nowhere to write it, nothing unsaved, a stroke down. One
+    /// answer for
+    /// [`Hani::maybe_autosave`] and for the timer that wakes a window drawing
+    /// nothing to call it, so that the two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {
         if self.autosave.in_flight()
+            // One that failed is not tried again at once.
+            || self.autosave.awaited()
+            // It takes the net away when it is down.
+            || self.saves.under_way()
             || self.net.written().is_none()
             // The crash net is of the document, and on the workbench what
             // is in the document's place is not it.
             || self.on_the_bench()
-            || !self.unsaved
+            || !self.document_unsaved()
             // Never mid-stroke: the document has to hold still while it is
             // written.
             || self.stroke.is_active()
@@ -584,88 +590,6 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// Save the document, by the one writer (`files/replacing.rs`): written
-    /// beside the file, read back, synced, and renamed over it, so that a
-    /// failed save leaves the previous file exactly as it was.
-    ///
-    /// `unsaved` is cleared and the crash net deleted only once the file
-    /// has been read back and found to be this document
-    /// ([`Self::check_written`]), not on the writer's word. On a mismatch
-    /// the part is thrown away, the previous file is untouched, `unsaved`
-    /// stays set, the autosave survives, and the status says "could not",
-    /// which is what `panel.rs` colours red.
-    pub(super) fn save_project(&mut self, path: &std::path::Path) {
-        let state = self.project_state();
-        let saved = replace_checked(
-            path,
-            |out| {
-                hani_core::project::write_under(out, &self.doc, &state, self.ceiling)
-                    .map_err(|e| super::refused_project::words(&e))
-            },
-            |back| self.check_written(back),
-        );
-        let shown = crate::files::shown_path(path);
-        match saved {
-            Ok(()) => {}
-            Err(Unsaved::Written(why)) => {
-                self.status = format!("could not write {shown}: {why}");
-                return;
-            }
-            Err(Unsaved::Replaced(why)) => {
-                self.status = format!("could not replace {shown}: {why}");
-                return;
-            }
-        }
-
-        self.project_path = Some(path.to_path_buf());
-        // Only here. Every failure arm above leaves the flag set, or a failed
-        // write would let the next quit go through silently.
-        self.unsaved = false;
-        self.recent.record(path);
-        // The work is safely in a file the user chose, so the crash net has
-        // nothing left to protect and a stale one would only offer to restore
-        // something older than what is on disk.
-        self.clear_autosave();
-        self.status = format!("saved {shown}");
-    }
-
-    /// Read a file back far enough to know it is this document: the check a
-    /// save makes of what it wrote, for a test to make of a file.
-    #[cfg(test)]
-    pub(super) fn verify_written(&self, path: &std::path::Path) -> Result<(), String> {
-        let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        self.check_written(&mut std::io::BufReader::new(file))
-    }
-
-    /// Whether bytes read back are this document: their header and node
-    /// table, a few hundred bytes whatever the sculpt weighs. The geometry
-    /// is not read again, which on the thread that draws would double the
-    /// cost of a save. What it catches is a write that reported success and
-    /// made a file this build will not open, or opens as another document.
-    /// A save asks it of its part before the rename; in a browser the bytes
-    /// are checked in memory (`app/shelf.rs`).
-    pub(super) fn check_written(&self, reader: &mut impl std::io::Read) -> Result<(), String> {
-        let outline = hani_core::project::read_outline(reader)
-            .map_err(|error| super::refused_project::words(&error))?;
-        if outline.nodes != self.doc.node_count() || outline.bodies != self.doc.body_count() {
-            return Err(format!(
-                "the file came back with {} rows and {} bodies, and the document has {} and {}",
-                outline.nodes,
-                outline.bodies,
-                self.doc.node_count(),
-                self.doc.body_count()
-            ));
-        }
-        if outline.voxel_size != self.doc.voxel_size() {
-            return Err(format!(
-                "the file came back at a {} mm voxel, and the document is at {} mm",
-                outline.voxel_size,
-                self.doc.voxel_size()
-            ));
-        }
-        Ok(())
-    }
-
     /// Weld every visible body and write them all out to a chosen path.
     ///
     /// Refuses to write anything that would not print. A slicer given a mesh
@@ -862,40 +786,6 @@ impl Hani {
             Err(why) => self.status = format!("could not open the slicer: {why}"),
         }
     }
-}
-
-/// Why a save did not happen.
-#[derive(Debug)]
-pub(super) enum Unsaved {
-    /// The file could not be written, or did not read back as what was
-    /// meant: the old one is as it was.
-    Written(String),
-    /// It was written and checked, and could not be put in place of the
-    /// old one.
-    Replaced(std::io::Error),
-}
-
-/// Replace the file at `path` with what `write` writes, through a buffer,
-/// once `check` has read it back from the part and agreed. A failure at any
-/// step leaves the old file as it was and no part beside it.
-pub(super) fn replace_checked<Why: std::fmt::Display>(
-    path: &std::path::Path,
-    write: impl FnOnce(&mut std::io::BufWriter<&mut crate::files::Replacement>) -> Result<(), Why>,
-    check: impl FnOnce(&mut std::io::BufReader<&mut crate::files::Replacement>) -> Result<(), String>,
-) -> Result<(), Unsaved> {
-    use std::io::{Seek, Write};
-    fn written(why: impl std::fmt::Display) -> Unsaved {
-        Unsaved::Written(why.to_string())
-    }
-    let mut part =
-        crate::files::Replacement::begin(path, crate::files::Links::Follow).map_err(written)?;
-    let mut out = std::io::BufWriter::new(&mut part);
-    write(&mut out).map_err(written)?;
-    out.flush().map_err(written)?;
-    drop(out);
-    part.rewind().map_err(written)?;
-    check(&mut std::io::BufReader::new(&mut part)).map_err(Unsaved::Written)?;
-    part.finish().map_err(Unsaved::Replaced)
 }
 
 /// Why a project was not put in place of the document. The words are on the

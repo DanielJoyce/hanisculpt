@@ -11,6 +11,10 @@ mod adapter;
 mod adding;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
+// A project written in the background, by the crash net and by a save, and
+// the save. See `app/writer.rs` and `app/saving.rs`.
+mod saving;
+mod writer;
 // Where the crash net is written, and a refused one kept. See `app/net.rs`.
 mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
@@ -39,6 +43,9 @@ mod lighting;
 pub(crate) use lighting::LightingMessage;
 // The active body's layers of paint. See `app/layers.rs`.
 mod layers;
+// The answer that the document may be replaced, kept until there is
+// something to put in its place. See `app/let_go.rs`.
+mod let_go;
 // Racks of paints, and the index they are filled from. See `app/rack.rs`.
 mod rack;
 // The airbrush, and the Paint mode's brush sizes. See `app/airbrush.rs`.
@@ -1019,6 +1026,12 @@ pub struct Hani {
     last_autosave: Instant,
     /// A crash net being written a piece a frame. See `app/autosave.rs`.
     autosave: autosave::Autosave,
+    /// The saves being written, and what waits for them. See
+    /// `app/saving.rs`.
+    saves: saving::Saves,
+    /// The document may be replaced by a file being chosen or read. See
+    /// `app/let_go.rs`.
+    let_go: Option<let_go::LetGo>,
     /// When the pointer last did anything, so the autosave can wait for a pause.
     last_activity: Instant,
     /// A numeric field in the menu being typed into.
@@ -1503,7 +1516,8 @@ pub(crate) enum PendingAction {
     NewSculpt,
     /// Open, by way of the file dialog.
     Open,
-    /// Open a specific file, chosen from the recent list, so no dialog.
+    /// Open a specific file: chosen from the recent list, or in the file
+    /// dialog once it has been (`app/let_go.rs`).
     OpenRecent(std::path::PathBuf),
     /// Open a sculpt kept in the browser, by its name. See `app/shelf.rs`.
     OpenStored(String),
@@ -1516,6 +1530,10 @@ pub(crate) enum PendingAction {
     /// not put a file the user chose in their place, which is why it is guarded
     /// on the body count as well as on `unsaved`.
     Import,
+    /// Put the mesh an [`PendingAction::Import`] has read in the document's
+    /// place: asked about only where something changed while it was chosen
+    /// and read. See `app/let_go.rs`.
+    ImportRead(crate::message::ImportPayload),
     /// Carries the window, because with `exit_on_close_request(false)` the
     /// close has to be issued by us against that specific window.
     Quit(iced::window::Id),
@@ -1541,7 +1559,9 @@ impl PendingAction {
                 "Opening another file"
             }
             PendingAction::RecoverAutosave => "Recovering the autosave",
-            PendingAction::Import => "Importing a mesh in place of every body",
+            PendingAction::Import | PendingAction::ImportRead(_) => {
+                "Importing a mesh in place of every body"
+            }
             PendingAction::Quit(_) => "Quitting",
             // A fixed phrase, not the ordinal: `describe` returns `&'static
             // str` and has one call site.
@@ -2280,7 +2300,7 @@ impl Hani {
     /// is read. This is not tidiness: the user's are the real recent list,
     /// the real autosave and the real crash report, and building one used to
     /// take the crash report and set aside an autosave this build could not
-    /// read, and `save_project` both records into the recent list and
+    /// read, and a save both records into the recent list and
     /// deletes the autosave -- so a plain `cargo test` would swallow a crash
     /// the user had not seen, rewrite their recent list and destroy a crash
     /// net belonging to a live session (issue 194). See
@@ -2438,6 +2458,8 @@ impl Hani {
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
+            saves: saving::Saves::default(),
+            let_go: None,
             last_activity: Instant::now(),
             drafts: crate::ui::Drafts::new(),
             owed: crate::ui::Owed::new(),
@@ -2913,6 +2935,13 @@ impl Hani {
         if self.top_menu.is_some() && closes_the_file_menu(&message) {
             self.top_menu = None;
         }
+        // What puts another document in this one's place, or closes the
+        // window, waits for the saves under way, and comes again when they
+        // are down. No number's release carries one, so nothing is owed
+        // after it. See `app/saving.rs`.
+        let Some(message) = self.held_for_a_save(message) else {
+            return paid;
+        };
         // Whatever is about the document as something to keep finds the
         // document in its place and not a piece off the workbench. See
         // `app/workbench.rs`.
@@ -4115,15 +4144,7 @@ impl Hani {
                     // the prompt, so the prompt stays up.
                     return Task::none();
                 };
-                self.save_project(&path);
-                if self.unsaved {
-                    // The write failed and `status` says why. Leave the prompt
-                    // up rather than quitting on a file that was never written.
-                    return Task::none();
-                }
-                if let Some(action) = self.confirm.take() {
-                    return self.run_pending(action);
-                }
+                return self.save_and_go_on(path);
             }
 
             // --- files -------------------------------------------------------
@@ -4146,7 +4167,7 @@ impl Hani {
             Message::ImportRequested => return self.guard(PendingAction::Import),
             Message::ImportChosen(path) => {
                 let Some(path) = path else {
-                    return Task::none();
+                    return self.replace_now(None);
                 };
                 self.status = format!("importing {}…", crate::files::shown_path(&path));
                 let voxel_size = self.doc.voxel_size();
@@ -4206,13 +4227,17 @@ impl Hani {
             }
             Message::ImportLoaded(payload) => {
                 match payload.take() {
-                    Some(Ok(imported)) => self.adopt_import(imported),
+                    Some(Ok(imported)) => {
+                        let read = crate::message::ImportPayload::new(Ok(imported));
+                        return self.replace_now(Some(PendingAction::ImportRead(read)));
+                    }
                     // The "could not" prefix is load bearing: the header colours
                     // the status line by that substring, so a message without it
                     // renders in muted grey as though the import had worked.
                     Some(Err(error)) => {
                         self.status = format!("could not import: {error}");
                         log::error!("{}", self.status);
+                        return self.replace_now(None);
                     }
                     // Already taken, which can only happen if the message were
                     // delivered twice. Nothing to do, and nothing is lost.
@@ -4220,9 +4245,7 @@ impl Hani {
                 }
             }
             Message::OpenChosen(path) => {
-                if let Some(path) = path {
-                    self.open_project(&path);
-                }
+                return self.replace_now(path.map(PendingAction::OpenRecent));
             }
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
@@ -4234,10 +4257,10 @@ impl Hani {
                 return self.shelf_changed(crate::message::ShelfMessage::Opened);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Message::SaveRequested => match self.project_path.clone() {
+            Message::SaveRequested => match self.save_target() {
                 // Save over the file it came from; with no file yet this is a
                 // Save As, which is what a first Save should do.
-                Some(path) => self.save_project(&path),
+                Some(path) => return self.begin_save(path),
                 None => return Task::perform(pick_project_to_save(), Message::SaveChosen),
             },
             #[cfg(not(target_arch = "wasm32"))]
@@ -4246,9 +4269,10 @@ impl Hani {
             }
             Message::SaveChosen(path) => {
                 if let Some(path) = path {
-                    self.save_project(&path);
+                    return self.begin_save(path);
                 }
             }
+            Message::SaveAnswered => return self.save_may_be_done(),
             Message::ExportRequested(format) => {
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
@@ -4315,6 +4339,10 @@ mod ceiling_preference_tests;
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
+// What is done while a save is written (issue 518). See
+// `app/save_under_way_tests.rs`.
+#[cfg(test)]
+mod save_under_way_tests;
 // A crash net this build refuses (issue 535). See `app/net_tests.rs`.
 #[cfg(test)]
 mod net_tests;

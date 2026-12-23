@@ -927,9 +927,10 @@ pub fn read_under(input: &mut impl Read, ceiling: u64) -> Result<(Document, Proj
 /// What a file says it holds, from its header and node table alone.
 ///
 /// A few hundred bytes rather than gigabytes: the whole point is that this can
-/// be read back straight after a save, on the thread that draws, to check that
-/// what landed on disk is the document that was in memory. See
-/// `Hani::save_project`, which will not delete the crash net until it agrees.
+/// be read back straight after a save, by the thread that wrote it, to check
+/// that what landed on disk is the document it was written from
+/// ([`Outline::of`]). The application's `Writer` does, and a save does not
+/// delete the crash net until the two agree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     pub voxel_size: f32,
@@ -937,6 +938,17 @@ pub struct Outline {
     pub nodes: usize,
     /// Rows that carry a field.
     pub bodies: usize,
+}
+
+impl Outline {
+    /// What a file of `doc` says it holds.
+    pub fn of(doc: &Document) -> Outline {
+        Outline {
+            voxel_size: doc.voxel_size(),
+            nodes: doc.node_count(),
+            bodies: doc.bodies().count(),
+        }
+    }
 }
 
 /// Read a file's header and node table, and stop before the geometry.

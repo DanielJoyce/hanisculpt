@@ -198,6 +198,7 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
         let mut app = owing(Setup::Brush);
         let entries = app.history.stats().undo_entries;
         update(&mut app, message);
+        let _ = app.settle_saves();
         assert!(!app.rows_owed(), "{case}: something is still owed");
         assert!(body_bytes(&app) == reference, "{case}: the line was cut short");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{case}: not one undo entry");

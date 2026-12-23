@@ -99,7 +99,8 @@ impl PendingAction {
             | PendingAction::OpenRecent(_)
             | PendingAction::OpenStored(_)
             | PendingAction::RecoverAutosave
-            | PendingAction::Import => false,
+            | PendingAction::Import
+            | PendingAction::ImportRead(_) => false,
         }
     }
 }
@@ -224,9 +225,9 @@ impl Hani {
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
         self.documents = self.documents.wrapping_add(1);
-        // A refusal said of the crash net was of the document that went;
+        // A failure said of the crash net was of the document that went;
         // one of this document is said anew. See `app/autosave.rs`.
-        self.autosave.fits();
+        self.autosave.next_failure_is_news();
         // A ring proposed, or being dragged, names a body of the document
         // that went: Split on it was refused with "the ring does not go all
         // the way round" (the review of pull request 352, T1).
@@ -244,6 +245,8 @@ impl Hani {
     /// so, for the day one does.
     pub(super) fn put_document(&mut self, doc: Document) {
         let (_, paid) = self.replace_document(|_| doc);
+        // An answer that let the document go was about the one that went.
+        self.let_go = None;
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
     }
 
