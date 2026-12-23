@@ -5,8 +5,10 @@
 //! instead." Driven by the application's messages and pointer events, with
 //! a frame between moves as the window gives them (`row_tests::drag`).
 
-use super::super::row_tests::{CENTRE, digest, drag, line};
-use super::super::test_support::{painted, update};
+use std::collections::HashSet;
+
+use super::super::row_tests::{CENTRE, drag, line};
+use super::super::test_support::{digest, painted, painted_cells, update, with_ball};
 use super::tests::{across, keys, opened};
 use super::*;
 use crate::app::adding::Insert;
@@ -17,14 +19,14 @@ use crate::message::{
 };
 use crate::sketch::Shape;
 use crate::ui::greyed_tips_drawn_by;
-use glam::IVec3;
 use hani_core::paint::field::Rgba;
 use hani_core::solid::Form;
 use hani_core::{BrushKind, MirrorAxis};
 
-/// An application with Paint open, over a ball.
+/// An application with Paint open, over a small ball.
 fn in_paint() -> Hani {
-    let mut app = opened();
+    let mut app = with_ball(10.0);
+    update(&mut app, Message::BrushRadiusChanged(1.0));
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     app
 }
@@ -143,9 +145,10 @@ fn shift_blends_the_same_under_every_touch() {
     let blended = |touch: PaintTouch| {
         let mut app = in_paint();
         drag(&mut app, &across(), 1);
-        let before = painted(&app);
+        let (before, shape) = (painted(&app), digest(&app));
         update(&mut app, Message::PaintTouchChosen(touch));
         shift_drag(&mut app, &down());
+        assert_eq!(digest(&app), shape, "{touch:?}: the shape changed");
         assert_ne!(painted(&app), before, "{touch:?}: nothing was blended");
         painted(&app)
     };
@@ -203,17 +206,11 @@ fn a_blend_honours_the_mirror() {
         if !mirrored {
             update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
         }
-        let before = app.doc.active_volume().paint().clone();
+        let before: HashSet<_> = painted_cells(&app).into_iter().collect();
         shift_drag(&mut app, &down());
-        let volume = app.doc.active_volume();
         let mut sides = [0usize; 2];
-        for coord in volume.brick_coords() {
-            for index in 0..32 * 32 * 32 {
-                let cell = coord.origin() + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                if volume.paint().at(cell) != before.at(cell) {
-                    sides[usize::from(cell.x > 0)] += 1;
-                }
-            }
+        for (cell, _) in painted_cells(&app).iter().filter(|cell| !before.contains(cell)) {
+            sides[usize::from(cell.x > 0)] += 1;
         }
         sides
     };

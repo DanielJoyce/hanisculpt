@@ -1878,7 +1878,7 @@ impl Hani {
 mod tests {
     use super::super::rows::ROW_AT_ITS_LARGEST;
     use super::*;
-    use crate::app::test_support::same_field;
+    use crate::app::test_support::{covered_voxels, same_field};
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
     use hani_core::BrushKind;
@@ -2058,22 +2058,6 @@ mod tests {
         assert!(direct.perf.stamps > 0, "a 45 pixel drag lays no stamp even without a lead");
     }
 
-    /// How many voxels of the active body are painted at all.
-    fn painted_voxels(app: &Hani) -> usize {
-        let volume = app.doc.active_volume();
-        let (low, high) = volume.world_bounds().expect("the body has bricks");
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        let mut count = 0;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    count += usize::from(volume.paint().at(glam::IVec3::new(x, y, z))[3] != 0);
-                }
-            }
-        }
-        count
-    }
-
     /// A pen pressed lightly is a smaller brush when size follows pressure,
     /// for the paint brush as for the others, and is the brush as it was
     /// when size does not. Measured with paint, which reads pressure for
@@ -2091,7 +2075,7 @@ mod tests {
                 tilt: Vec2::ZERO,
             });
             stroke(&mut app);
-            painted_voxels(&app)
+            covered_voxels(&app)
         };
         let (full, light) = (painted(1.0, 1.0), painted(1.0, 0.4));
         assert!(full > 500, "the full pressure stroke painted only {full} voxels");
@@ -2111,22 +2095,8 @@ mod tests {
     /// How many voxels of the active body differ from an untouched ball's.
     fn moved_voxels(app: &Hani) -> usize {
         let fresh = self::app();
-        let (volume, untouched) = (app.doc.active_volume(), fresh.doc.active_volume());
-        let (low, high) = untouched.world_bounds().expect("the body has bricks");
-        let (lo, hi) = untouched.voxel_bounds(low - Vec3::splat(4.0), high + Vec3::splat(4.0));
-        let mut count = 0;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = glam::IVec3::new(x, y, z);
-                    count += usize::from(
-                        volume.sample_voxel(voxel).to_bits()
-                            != untouched.sample_voxel(voxel).to_bits(),
-                    );
-                }
-            }
-        }
-        count
+        let (body, untouched) = (app.doc.active_volume(), fresh.doc.active_volume());
+        hani_core::testing::voxels_that_differ(body, untouched).0
     }
 
     /// And the sculpt brushes: at the same light pressure, a stroke whose

@@ -7,12 +7,13 @@
 use super::super::redraw::Why;
 use super::super::replay::Recording;
 use super::super::row_tests::{
-    CENTRE, SIZE, app, digest, drag, fixtures, moved, pressed, released, ring, row_brush, set,
-    update,
+    CENTRE, SIZE, app, drag, fixtures, moved, pressed, released, ring, row_brush, set, update,
 };
+use super::super::test_support::digest;
 use super::*;
 use crate::message::{PointerButton, PointerEvent, StudioMessage};
 use crate::spacemouse::ButtonAction;
+use hani_core::testing::same_bricks_and_field;
 
 /// No time at all: a frame lays the one stamp every frame lays, which is
 /// what a test can count on whatever the machine is doing.
@@ -234,9 +235,9 @@ fn stamp_along_as_it_was(
 /// leaves, called a move at a time as it was.
 ///
 /// Held here on any machine. That the core's stamp is the stamp it was is
-/// its own test's to hold
-/// (`a_press_that_passes_over_bricks_is_the_press_that_visits_them_all`),
-/// and the two together against the fields of `fb60a0f` itself is
+/// its own tests' to hold
+/// (`passing_over_bricks_changes_nothing_of_a_press` and those by it), and
+/// the two together against the fields of `fb60a0f` itself is
 /// `what_the_rows_come_to`, run at both commits.
 #[test]
 fn a_row_is_the_row_it_was() {
@@ -257,21 +258,27 @@ fn a_row_is_the_row_it_was() {
             let pixel = Vec2::new(point[0], point[1]);
             stamp_along_as_it_was(&mut was, &mut trail, pixel, direction, index == 0);
         }
-        let was = digest(&was);
+        // The balls every case is laid on are one ball, so that a row laid
+        // and held to `was` below is a row laid.
+        let mut fresh = app();
+        configure(&mut fresh);
+        assert!(
+            !same_bricks_and_field(was.doc.active_volume(), fresh.doc.active_volume()),
+            "{name}: the drag laid nothing"
+        );
 
         for (budget, a_frame) in [(None, per_frame), (None, 1), (NO_TIME, per_frame), (NO_TIME, 5)]
         {
             let mut now = app();
             configure(&mut now);
-            let fresh = digest(&now);
             now.studio.rows.budget = budget;
             drag(&mut now, &points, a_frame);
             let mut laid = Vec::new();
             frames_until_laid(&mut now, &mut laid);
-            assert_ne!(digest(&now), fresh, "{name}: the drag laid nothing");
-            assert_eq!(
-                digest(&now),
-                was,
+            // The bricks each stores and every bit of them: what the digest
+            // of each would say, without making one (issue 195).
+            assert!(
+                same_bricks_and_field(now.doc.active_volume(), was.doc.active_volume()),
                 "{name}, {a_frame} moves a frame, a frame's time {budget:?}: not the row it was"
             );
         }

@@ -26,7 +26,6 @@ use super::test_support::*;
 use super::*;
 use crate::message::{SketchMessage, Workspace};
 use crate::sketch::Shape;
-use glam::IVec3;
 use iced::Vector;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
@@ -94,30 +93,6 @@ fn on_the_shell(app: &Hani) -> Vec<(Vec3, Vec2)> {
         }
     }
     points
-}
-
-/// A digest of every distance of the body: what says no voxel of it
-/// changed.
-fn field_of(app: &Hani) -> u64 {
-    let volume = app.doc.active_volume();
-    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
-    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-    let dim = hani_core::BRICK_DIM as i32;
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for coord in coords {
-        let origin = coord.origin();
-        for z in 0..dim {
-            for y in 0..dim {
-                for x in 0..dim {
-                    let value = volume.sample_voxel(origin + IVec3::new(x, y, z));
-                    for byte in value.to_bits().to_le_bytes() {
-                        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-                    }
-                }
-            }
-        }
-    }
-    hash
 }
 
 /// What the layer shaded just before the release, and what was masked, of
@@ -246,7 +221,7 @@ pub(super) fn masked_as_shaded_in(
     how: Drawn,
 ) -> TestCaseResult {
     let case = format!("{case} {how:?}");
-    let field = field_of(&app);
+    let field = digest(&app);
     let mut points = under_the_surface_seen(&app);
     if !closed || how.alike_at_every_depth() {
         points.extend(on_the_shell(&app));
@@ -269,7 +244,7 @@ pub(super) fn masked_as_shaded_in(
         agreement,
         app.status
     );
-    prop_assert_eq!(field_of(&app), field, "{}: the mask changed the body", case);
+    prop_assert_eq!(digest(&app), field, "{}: the mask changed the body", case);
     // Agreeing is not enough: a layer that shades nothing agrees with a
     // mask that masks nothing. Where the line, worked on the screen,
     // surely shades the shell, the layer shaded it and the mask took it.
@@ -332,7 +307,7 @@ fn a_loop_that_encloses_nothing_masks_nothing() {
         for flip in [false, true] {
             let how = Drawn { flip, through: true, orthographic: true };
             let mut app = freehand_mask_armed(how);
-            let (mask, field) = (mask_bytes(&app), field_of(&app));
+            let (mask, field) = (mask_bytes(&app), digest(&app));
             let entries = app.history.stats().undo_entries;
             drawn(&mut app, &path);
             let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
@@ -344,7 +319,7 @@ fn a_loop_that_encloses_nothing_masks_nothing() {
                 "{case} flip {flip}"
             );
             assert!(mask_bytes(&app) == mask, "{case} flip {flip}: the mask was changed");
-            assert_eq!(field_of(&app), field, "{case} flip {flip}: the body was changed");
+            assert_eq!(digest(&app), field, "{case} flip {flip}: the body was changed");
             assert!(!app.unsaved, "{case} flip {flip}: the document was changed");
             assert_eq!(app.history.stats().undo_entries, entries, "{case} flip {flip}");
             masked_as_shaded(case, &path, true, how).unwrap();
@@ -562,7 +537,7 @@ fn shift_softens_the_edge_inside_the_region_and_nothing_outside() {
         let (edge, far) = (the_edge(&app), protection(&app, facing_point_at(&app, 20.0)));
         assert_eq!(far, 255, "the fixture: the right was not masked");
         let entries = app.history.stats().undo_entries;
-        let field = field_of(&app);
+        let field = digest(&app);
         let soften = if closed {
             let size = Vec2::new(SIZE.x, SIZE.y);
             let seen = super::measure::to_pixels(&app.camera, facing_point_at(&app, 0.0), size)
@@ -579,7 +554,7 @@ fn shift_softens_the_edge_inside_the_region_and_nothing_outside() {
         assert_ne!(softened, edge, "closed {closed}: the edge was not softened ({})", app.status);
         assert!(app.status.starts_with("softened"), "{}", app.status);
         assert_eq!(app.history.stats().undo_entries, entries + 1);
-        assert_eq!(field_of(&app), field, "softening changed the body");
+        assert_eq!(digest(&app), field, "softening changed the body");
         assert_eq!(protection(&app, facing_point_at(&app, 20.0)), 255, "softened far off");
         assert_eq!(protection(&app, facing_point_at(&app, -20.0)), 0, "softened far off");
     }
@@ -610,21 +585,21 @@ fn an_apply_is_one_undo_entry_and_changes_no_voxel() {
     {
         let mut app = mask_straight_on(Some(shape));
         let path = path.unwrap_or_else(|| down_the_ball_at(&app, 0.0));
-        let (before, field) = (mask_bytes(&app), field_of(&app));
+        let (before, field) = (mask_bytes(&app), digest(&app));
         let entries = app.history.stats().undo_entries;
         drawn_and_released(&mut app, &path);
         let after = mask_bytes(&app);
         assert!(after != before, "{case}: nothing was masked: {}", app.status);
         assert!(app.unsaved, "{case}: the mask left the document saved");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{case}");
-        assert_eq!(field_of(&app), field, "{case}: the mask changed the body");
+        assert_eq!(digest(&app), field, "{case}: the mask changed the body");
         assert_eq!(app.tool, Tool::Mask, "{case}: the mask was put down");
         update(&mut app, Message::Undo);
         assert!(mask_bytes(&app) == before, "{case}: undo left a byte");
         assert_eq!(app.history.stats().undo_entries, entries, "{case}");
         update(&mut app, Message::Redo);
         assert!(mask_bytes(&app) == after, "{case}: redo did not lay it again");
-        assert_eq!(field_of(&app), field, "{case}: undo and redo changed the body");
+        assert_eq!(digest(&app), field, "{case}: undo and redo changed the body");
     }
 }
 

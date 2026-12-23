@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::super::test_support::solid_voxels;
 use super::*;
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
@@ -77,22 +78,6 @@ fn kept<'a>(app: &'a Hani, name: &str) -> &'a Preset {
 fn kept_gear(name: &str, teeth: usize) -> MapName {
     let obj = super::super::models::tests::gear_obj(teeth, 9.0, 12.0, 4.0);
     models::keep(name, obj.as_bytes(), "obj").expect("kept")
-}
-
-/// How many voxels of the active body are inside it.
-fn solid_voxels(app: &Hani) -> usize {
-    let volume = app.doc.active_volume();
-    let (low, high) = volume.world_bounds().expect("a body");
-    let (lo, hi) = volume.voxel_bounds(low, high);
-    let mut count = 0;
-    for z in lo.z..=hi.z {
-        for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                count += usize::from(volume.sample_voxel(glam::IVec3::new(x, y, z)) < 0.0);
-            }
-        }
-    }
-    count
 }
 
 /// The five shapes are *Simple shapes*, one button with a row of five,

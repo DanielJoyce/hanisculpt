@@ -727,8 +727,8 @@ mod taking_in_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::covered_voxels;
     use crate::message::{PointerButton, PointerEvent};
-    use glam::IVec3;
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -743,19 +743,6 @@ mod tests {
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
         app
-    }
-
-    fn painted(app: &Hani) -> usize {
-        let volume = app.doc.active_volume();
-        let mut count = 0;
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                count += usize::from(volume.paint().at(cell)[3] > 0);
-            }
-        }
-        count
     }
 
     fn dab(app: &mut Hani, to: Vector) {
@@ -778,16 +765,19 @@ mod tests {
     fn a_dab_is_its_layer_and_one_undo() {
         let mut app = app();
         dab(&mut app, Vector { x: CENTRE.x + 20.0, y: CENTRE.y });
-        let small = painted(&app);
+        let small = covered_voxels(&app);
         let names: Vec<String> =
             app.doc.active_volume().layers().metas().into_iter().map(|meta| meta.name).collect();
         assert_eq!(names, ["Paint", "Decal: Star"]);
         assert!(small > 0, "the dab laid nothing");
         update(&mut app, Message::Undo);
         assert!(app.doc.active_volume().layers().is_plain(), "the layer was not in the dab's undo");
-        assert_eq!(painted(&app), 0);
+        assert_eq!(covered_voxels(&app), 0);
         dab(&mut app, Vector { x: CENTRE.x + 60.0, y: CENTRE.y });
-        assert!(painted(&app) > small * 3, "a dab dragged three times as far was not larger");
+        assert!(
+            covered_voxels(&app) > small * 3,
+            "a dab dragged three times as far was not larger"
+        );
         dab(&mut app, Vector { x: CENTRE.x + 2.0, y: CENTRE.y });
         assert_eq!(app.doc.active_volume().layers().len(), 2, "a second dab made another layer");
     }
@@ -866,7 +856,7 @@ mod tests {
                 let size = app.painting.decal.last_size;
                 eprintln!(
                     "pulled {pulled} px, {size:.1} mm across: {per_move:.1} ms a move, {release:.1} ms the release, {} voxels",
-                    painted(&app)
+                    covered_voxels(&app)
                 );
             }
         }

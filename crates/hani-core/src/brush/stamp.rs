@@ -119,8 +119,7 @@
 //!
 //! The same field and the same undo entry as visiting every voxel of every
 //! brick from copies of the whole boxes, to the bit:
-//! `a_press_that_passes_over_bricks_is_the_press_that_visits_them_all` and
-//! the property test beside it.
+//! the tests on `drags_pass_over` and the property test beside them.
 
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
@@ -1094,7 +1093,10 @@ mod tests {
     use crate::brush::MirrorAxis;
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
-    use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
+    use crate::testing::{
+        assert_marked_where_drawn_differently, assert_same_field, meshes, painted_cells,
+        stored_mask,
+    };
     use proptest::prelude::*;
     use std::collections::BTreeSet;
 
@@ -1873,7 +1875,7 @@ mod tests {
         let mut made = Vec::new();
         passing.take_dirty(&mut made);
         visiting.take_dirty(&mut made);
-        let mut drawn = [meshes(&passing), meshes(&visiting)];
+        let mut drawn = meshes(&passing);
         for (index, step) in steps.iter().enumerate() {
             let mut reach = [BTreeSet::new(), BTreeSet::new()];
             within_reach(&one, &mut reach[0]);
@@ -1924,18 +1926,25 @@ mod tests {
             );
             within_reach(&one, &mut reach[0]);
             within_reach(&other, &mut reach[1]);
+            // The two are one body, field, mask and paint, so they are drawn
+            // the same, and one is meshed for both (issue 195).
+            assert!(
+                stored_mask(&passing) == stored_mask(&visiting)
+                    && painted_cells(&passing, passing.paint())
+                        == painted_cells(&visiting, visiting.paint()),
+                "{what}, after step {index}: another mask or paint"
+            );
+            let now = meshes(&passing);
             let ways = [(&mut passing, "passing over"), (&mut visiting, "visiting")];
-            for (((volume, way), drawn), reach) in ways.into_iter().zip(&mut drawn).zip(&reach) {
+            for ((volume, way), reach) in ways.into_iter().zip(&reach) {
                 let mut marked = Vec::new();
                 volume.take_dirty(&mut marked);
-                let now = meshes(volume);
                 assert_marked_where_drawn_differently(
-                    drawn,
+                    &drawn,
                     &now,
                     &marked,
                     &format!("{what}, step {index}, {way}"),
                 );
-                *drawn = now;
                 marked.retain(|coord| !reach.contains(coord));
                 marked.sort();
                 assert!(
@@ -1944,6 +1953,7 @@ mod tests {
                      boxes: {marked:?}"
                 );
             }
+            drawn = now;
         }
         let visited =
             (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
@@ -1962,87 +1972,162 @@ mod tests {
         visited
     }
 
-    /// A press that passes over the bricks it cannot change is the press
-    /// that visits every brick of its box: the same field to the bit after
-    /// every press of a drag that grows, turns, shrinks, is refused and
-    /// given up, with mirrors and without, raised and engraved, under a
-    /// mask, and where one twin's stamp passes over another's. And it
-    /// visits a small part of them.
-    #[test]
-    fn a_press_that_passes_over_bricks_is_the_press_that_visits_them_all() {
-        let rivet = Alpha::built_in(BuiltIn::Rivet);
+    /// The ball of the drags below, in millimetres, at a voxel of a quarter.
+    const DRAGGED: f32 = 20.0;
+
+    /// A drag as the application makes one, on the ball where `out` leaves
+    /// it: the middle and the facing fixed at the press, the size and the
+    /// turn the pointer's. It grows, turns, shrinks, is refused and is
+    /// given up.
+    fn a_drag(out: Vec3, sign: f32) -> Vec<Do> {
+        let press =
+            |size: f32, up: Vec3| Do::Press(on_a_ball(DRAGGED, out, up, size, size * 0.35 * sign));
+        vec![
+            press(1.0, Vec3::Y),
+            press(2.0, Vec3::Y),
+            // Past what the first copy covers: put back, copied again.
+            press(5.0, Vec3::new(0.3, 1.0, 0.2)),
+            press(5.2, Vec3::new(1.0, 0.2, -0.4)),
+            // Wider than a brick, so that it changes bricks the next, back
+            // in, comes nowhere near: they are put back all the same.
+            press(9.0, Vec3::Y),
+            press(1.5, Vec3::Z),
+            // The pointer back on the press: refused, the field put back.
+            press(0.0, Vec3::Z),
+            press(3.0, Vec3::X),
+            Do::Next,
+            // Another, over the edge of the one before: bricks it left
+            // dense, as each stamp of a row finds the last.
+            Do::Press(on_a_ball(
+                DRAGGED,
+                out + Vec3::new(0.05, 0.12, -0.08),
+                Vec3::Y,
+                3.0,
+                1.2 * sign,
+            )),
+            Do::Cancel,
+            press(2.5, Vec3::new(0.0, 1.0, 1.0)),
+        ]
+    }
+
+    /// Each drag of `drags` (which way out of the ball, raised or engraved,
+    /// and which mirrors, by their places in the three lists here) leaves,
+    /// after every press of it, the field that visiting every brick of its
+    /// box leaves, to the bit ([`both_ways`]); and it visits a small part
+    /// of them.
+    fn drags_pass_over(drags: impl Iterator<Item = (usize, usize, usize)>) {
         let blob = off_centre();
-        const BALL: f32 = 20.0;
-        let fine = || ball(0.25, BALL);
-        // A drag as the application makes one: the middle and the facing
-        // fixed at the press, the size and the turn the pointer's.
-        let dragged = |out: Vec3, sign: f32| {
-            let press =
-                |size: f32, up: Vec3| Do::Press(on_a_ball(BALL, out, up, size, size * 0.35 * sign));
-            vec![
-                press(1.0, Vec3::Y),
-                press(2.0, Vec3::Y),
-                // Past what the first copy covers: put back, copied again.
-                press(5.0, Vec3::new(0.3, 1.0, 0.2)),
-                press(5.2, Vec3::new(1.0, 0.2, -0.4)),
-                // Wider than a brick, so that it changes bricks the next,
-                // back in, comes nowhere near: they are put back all the
-                // same.
-                press(9.0, Vec3::Y),
-                press(1.5, Vec3::Z),
-                // The pointer back on the press: refused, the field put back.
-                press(0.0, Vec3::Z),
-                press(3.0, Vec3::X),
-                Do::Next,
-                // Another, over the edge of the one before: bricks it left
-                // dense, as each stamp of a row finds the last.
-                Do::Press(on_a_ball(
-                    BALL,
-                    out + Vec3::new(0.05, 0.12, -0.08),
-                    Vec3::Y,
-                    3.0,
-                    1.2 * sign,
-                )),
-                Do::Cancel,
-                press(2.5, Vec3::new(0.0, 1.0, 1.0)),
-            ]
-        };
-        let mut passed_over = 0;
-        let mut of = 0;
-        let mut count = |(passing, visiting): (u64, u64)| {
-            passed_over += visiting - passing;
-            of += visiting;
-        };
-        for out in [Vec3::Z, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-0.3, 0.9, 0.45), Vec3::X] {
-            for sign in [1.0, -1.0] {
-                for (symmetry, named) in [
-                    (Symmetry::OFF, "no mirror"),
-                    (Symmetry::X, "mirrored in x"),
-                    (Symmetry::X.with_axis(MirrorAxis::Z, true), "mirrored in x and z"),
-                ] {
-                    let what = format!("a drag at {out}, sign {sign}, {named}");
-                    count(both_ways(&fine, &blob, &dragged(out, sign), symmetry, &what));
-                }
-            }
+        let mut visited = Visited::default();
+        for (out, sign, mirrors) in drags {
+            let out = [Vec3::Z, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-0.3, 0.9, 0.45), Vec3::X][out];
+            let sign = [1.0, -1.0][sign];
+            let (symmetry, named) = [
+                (Symmetry::OFF, "no mirror"),
+                (Symmetry::X, "mirrored in x"),
+                (Symmetry::X.with_axis(MirrorAxis::Z, true), "mirrored in x and z"),
+            ][mirrors];
+            let what = format!("a drag at {out}, sign {sign}, {named}");
+            let fine = || ball(0.25, DRAGGED);
+            visited.count(both_ways(&fine, &blob, &a_drag(out, sign), symmetry, &what));
         }
+        visited.is_a_small_part();
+    }
+
+    /// How many bricks the presses of a test passed over, of how many.
+    #[derive(Default)]
+    struct Visited {
+        passed_over: u64,
+        of: u64,
+    }
+
+    impl Visited {
+        fn count(&mut self, (passing, visiting): (u64, u64)) {
+            self.passed_over += visiting - passing;
+            self.of += visiting;
+        }
+
+        fn is_a_small_part(&self) {
+            let Self { passed_over, of } = self;
+            assert!(
+                passed_over * 4 > of * 3,
+                "{passed_over} bricks of {of} were passed over: under three in four"
+            );
+        }
+    }
+
+    /// The drags the three tests below take between them, `mirrors` each:
+    /// from every way out of the ball under every mirror, raised and
+    /// engraved by turns, so that each way out and each mirror is met both
+    /// ways. Every pair of the three is among them
+    /// ([`the_drags_meet_every_pair`]); the 24 drags of all three at once
+    /// are [`every_drag_passes_over_the_bricks_it_cannot_change`], and the
+    /// property below draws all of it at random.
+    fn drags_under(mirrors: usize) -> impl Iterator<Item = (usize, usize, usize)> {
+        (0..4).map(move |out| (out, (out + mirrors) % 2, mirrors))
+    }
+
+    #[test]
+    fn the_drags_meet_every_pair() {
+        let drags: Vec<_> = (0..3).flat_map(drags_under).collect();
+        let pairs = |of: fn(&(usize, usize, usize)) -> (usize, usize)| {
+            drags.iter().map(of).collect::<BTreeSet<_>>().len()
+        };
+        assert_eq!(pairs(|drag| (drag.0, drag.1)), 4 * 2);
+        assert_eq!(pairs(|drag| (drag.0, drag.2)), 4 * 3);
+        assert_eq!(pairs(|drag| (drag.1, drag.2)), 2 * 3);
+    }
+
+    #[test]
+    fn a_drag_passes_over_the_bricks_it_cannot_change() {
+        drags_pass_over(drags_under(0));
+    }
+
+    #[test]
+    fn a_mirrored_drag_passes_over_the_bricks_it_cannot_change() {
+        drags_pass_over(drags_under(1));
+    }
+
+    #[test]
+    fn a_drag_mirrored_twice_passes_over_the_bricks_it_cannot_change() {
+        drags_pass_over(drags_under(2));
+    }
+
+    /// Every way out of the ball, raised and engraved, under every mirror.
+    #[test]
+    #[ignore = "an instrument: the 24 drags of which the tests above take 12"]
+    fn every_drag_passes_over_the_bricks_it_cannot_change() {
+        drags_pass_over((0..24).map(|at| (at / 6, at / 3 % 2, at % 3)));
+    }
+
+    /// A press that passes over the bricks it cannot change is the press
+    /// that visits every brick of its box where one twin's stamp passes
+    /// over another's, and under a mask.
+    #[test]
+    fn a_press_passes_over_bricks_under_a_mask_and_where_twins_meet() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        let mut visited = Visited::default();
         // Twins whose squares overlap across the plane.
         let near_the_plane: Vec<Do> = [1.0, 3.0, 4.5, 2.0]
             .iter()
             .map(|size| {
-                Do::Press(on_a_ball(BALL, Vec3::new(0.06, 0.2, 1.0), Vec3::Y, *size, size * 0.5))
+                let out = Vec3::new(0.06, 0.2, 1.0);
+                Do::Press(on_a_ball(DRAGGED, out, Vec3::Y, *size, size * 0.5))
             })
             .collect();
-        count(both_ways(&fine, &rivet, &near_the_plane, Symmetry::X, "twins that overlap"));
+        let fine = || ball(0.25, DRAGGED);
+        let overlapping = "twins that overlap";
+        visited.count(both_ways(&fine, &rivet, &near_the_plane, Symmetry::X, overlapping));
 
         // Under a mask over half of it.
         let masked = || {
-            let mut volume = ball(0.25, BALL);
+            let mut volume = ball(0.25, DRAGGED);
             volume.edit_mask(IVec3::splat(-100), IVec3::splat(100), |_, at, _| {
                 if at.y < 0.5 { PROTECTED } else { 0 }
             });
             volume
         };
-        count(both_ways(&masked, &rivet, &dragged(Vec3::Z, 1.0), Symmetry::X, "under a mask"));
+        let drag = a_drag(Vec3::Z, 1.0);
+        visited.count(both_ways(&masked, &rivet, &drag, Symmetry::X, "under a mask"));
 
         // One twin's stamp over the other's, each on a wall facing the
         // other across the plane.
@@ -2058,12 +2143,9 @@ mod tests {
                 })
             })
             .collect();
-        count(both_ways(&two_walls, &rivet, &facing, Symmetry::X, "walls that face each other"));
-
-        assert!(
-            passed_over * 4 > of * 3,
-            "{passed_over} bricks of {of} were passed over: under three in four"
-        );
+        let walls = "walls that face each other";
+        visited.count(both_ways(&two_walls, &rivet, &facing, Symmetry::X, walls));
+        visited.is_a_small_part();
     }
 
     /// A press whose top points along its normal, or as near as rounding
@@ -2256,10 +2338,11 @@ mod tests {
         /// drawn differently is marked for the remesh and none is marked
         /// outside the gesture's boxes ([`both_ways`]).
         ///
-        /// Each case meshes both bodies after every step, which is about
-        /// half of what the test takes: a thousand cases with no mirror
-        /// took 206 s with the meshing and 111 s without (the harness's
-        /// own time in the dev profile, one run each on a laptop).
+        /// Each case meshes the body after every step. Meshing both of the
+        /// two was about half of what the test took: a thousand cases with
+        /// no mirror took 206 s with it and 111 s without (the harness's own
+        /// time in the dev profile, one run each on a laptop). They are held
+        /// to be one body before either is meshed, so one mesh serves both.
         #[test]
         fn passing_over_bricks_changes_nothing_of_a_press(
             body in 0_usize..3,

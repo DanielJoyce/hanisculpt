@@ -94,11 +94,6 @@ BY_HAND = {
         "crates/hani-app/src/icon.rs",
         'let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");',
     ): [],
-    # Git's own file, for the commit's name on the About page.
-    (
-        "crates/hani-app/build.rs",
-        'println!("cargo:rerun-if-changed=../../.git/HEAD");',
-    ): [],
     ("crates/hani-app/src/app/maps.rs", 'assert!(MapName::new(" ../ ").is_none());'): [],
     (
         "crates/hani-app/src/app/presets.rs",

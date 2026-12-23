@@ -216,35 +216,48 @@ fn stroke(
     (volume, skipped)
 }
 
-/// Each road's strokes, with the skipping on and off, leave the same field
-/// to the bit; and the skipping skipped something on each, or the test
-/// would hold nothing to anything.
-#[test]
-fn the_verdict_leaves_the_field_its_oracle_leaves_on_every_road() {
+/// A road's strokes, with the skipping on and off, leave the same field to
+/// the bit; and the skipping skipped something, or this would hold nothing
+/// to anything. A test for each road, so that they run beside each other
+/// (issue 195).
+fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
     let mut differ = Vec::new();
-    for road in [Road::Classic, Road::Compound, Road::Layer] {
-        let mut skipped = 0;
-        for (name, symmetry, centre) in symmetries() {
-            for masking in 0..4 {
-                for case in 0..STROKES {
-                    let seed = case * 7919 + masking as u64 * 31 + 1;
-                    let on = stroke(road, masking, seed, (symmetry, centre), Skipping::On);
-                    let off = stroke(road, masking, seed, (symmetry, centre), Skipping::Off);
-                    skipped += on.1;
-                    if !same_field(&on.0, &off.0) {
-                        differ.push(format!("{road:?}, {name}, mask {masking}, seed {seed}"));
-                    }
+    let mut skipped = 0;
+    for (name, symmetry, centre) in symmetries() {
+        for masking in 0..4 {
+            for case in 0..STROKES {
+                let seed = case * 7919 + masking as u64 * 31 + 1;
+                let on = stroke(road, masking, seed, (symmetry, centre), Skipping::On);
+                let off = stroke(road, masking, seed, (symmetry, centre), Skipping::Off);
+                skipped += on.1;
+                if !same_field(&on.0, &off.0) {
+                    differ.push(format!("{road:?}, {name}, mask {masking}, seed {seed}"));
                 }
             }
         }
-        assert!(skipped > 0, "{road:?} skipped no brick, so nothing was held");
     }
+    assert!(skipped > 0, "{road:?} skipped no brick, so nothing was held");
     assert!(
         differ.is_empty(),
         "{} strokes left a different field with the skipping on:\n{}",
         differ.len(),
         differ.join("\n")
     );
+}
+
+#[test]
+fn the_verdict_leaves_the_field_its_oracle_leaves_under_a_classic_brush() {
+    the_verdict_leaves_the_field_its_oracle_leaves(Road::Classic);
+}
+
+#[test]
+fn the_verdict_leaves_the_field_its_oracle_leaves_under_a_compound() {
+    the_verdict_leaves_the_field_its_oracle_leaves(Road::Compound);
+}
+
+#[test]
+fn the_verdict_leaves_the_field_its_oracle_leaves_under_a_layer() {
+    the_verdict_leaves_the_field_its_oracle_leaves(Road::Layer);
 }
 
 /// Two dabs of a layer that levels, by a flat surface with empty bricks

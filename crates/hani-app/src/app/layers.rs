@@ -836,7 +836,17 @@ mod tests {
     }
 
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The same over a 10 mm ball, for a test that coats the whole body or
+    /// asks what holds whatever its size
+    /// ([`with_ball`](crate::app::test_support::with_ball)).
+    fn app_on_a_small_ball() -> Hani {
+        set_up(crate::app::test_support::with_ball(10.0))
+    }
+
+    fn set_up(mut app: Hani) -> Hani {
         update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
         app
     }
@@ -845,19 +855,13 @@ mod tests {
         app.doc.active_volume().layers().metas().into_iter().map(|meta| meta.name).collect()
     }
 
-    /// Some voxel of the surface, and the paint of each layer there.
+    /// Some voxel of the surface with paint on a layer.
     fn painted_cell(app: &Hani) -> IVec3 {
         let volume = app.doc.active_volume();
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                if volume.layer_fields().iter().any(|field| field.at(cell) != BARE) {
-                    return cell;
-                }
-            }
-        }
-        panic!("nothing is painted");
+        let cells = volume.layer_fields().into_iter().find_map(|field| {
+            hani_core::testing::painted_cells(volume, field).first().map(|(cell, _)| *cell)
+        });
+        cells.expect("nothing is painted")
     }
 
     fn at(app: &Hani, cell: IVec3) -> Vec<[u8; 4]> {
@@ -1191,7 +1195,7 @@ mod tests {
     fn a_change_to_the_layers_marks_the_document() {
         // A coat on the first layer, an empty one over it, chosen.
         let made = || {
-            let mut app = self::app();
+            let mut app = app_on_a_small_ball();
             update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
             layers(&mut app, LayersMessage::Added);
             app
