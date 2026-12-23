@@ -2704,7 +2704,7 @@ fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
     harness.view_projection = view_projection;
 
     let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 4;
-    let ball = |paint: &dyn Fn(Vec3) -> [u8; 4]| {
+    let ball = |paint: &(dyn Fn(Vec3) -> [u8; 4] + Sync)| {
         let mut volume = Volume::new(VOXEL_SIZE);
         volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
         volume.edit_paint(IVec3::splat(-reach), IVec3::splat(reach), |_, at, _, _| paint(at));

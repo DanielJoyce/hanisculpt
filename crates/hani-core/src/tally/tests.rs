@@ -20,8 +20,9 @@ use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
 use crate::combine::{BoolOp, BoolState};
 use crate::mask::PROTECTED;
-use crate::paint::field::{PaintRegion, PaintVisit};
+use crate::paint::field::PaintRegion;
 use crate::region::FieldRegion;
+use crate::volume::plan::Visit;
 use crate::volume::{BrickVerdict, Settled, Volume};
 
 const FIELD: u64 = 131_072;
@@ -184,10 +185,10 @@ fn paint_written_across_the_cores_counts_each_bricks_box() {
     volume.edit_voxels(TEN.0 + next, TEN.1 + next, |_, _, _| -1.0);
     let mut visits = [0, 1, 5].map(|x| {
         let (lo, hi) = (TEN.0 + next * x, TEN.1 + next * x);
-        PaintVisit { coord: BrickCoord::new(x, 0, 0), lo, hi, state: () }
+        Visit { coord: BrickCoord::new(x, 0, 0), lo, hi, state: () }
     });
     let ((), tally) = counted(|| {
-        volume.edit_paint_across_cores(&mut visits, |(), _, _, _, _, _, _| [200, 0, 0, 255]);
+        volume.edit_paint_bricks(&mut visits, |(), _, _, _, _, _, _| [200, 0, 0, 255]);
     });
     assert_eq!(tally, Tally { visited: [0, 0, 2_000], ..Tally::default() });
 }

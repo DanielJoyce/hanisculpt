@@ -29,15 +29,15 @@
 //! Blur has no target and is left to [`Brush::blur_mask_symmetric`], which
 //! is here too, as is the [`MaskOp`] a stroke is given.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 
-use glam::{IVec3, Vec3};
+use glam::Vec3;
 
-use crate::brick::{BRICK_VOXELS, BrickCoord, brick_index};
+use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::{PROTECTED, UNMASKED};
-use crate::volume::Volume;
+use crate::volume::plan::Visit;
+use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// What a mask stroke does to the protection under the brush.
 ///
@@ -135,10 +135,26 @@ impl MaskStroke {
         let falloff = brush.falloff;
         let middle = stamp.centre;
         let radius_squared = brush.radius * brush.radius;
-        let target = if op == MaskOp::Raise { f32::from(PROTECTED) } else { f32::from(UNMASKED) };
-
-        let held = RefCell::new(std::mem::take(&mut self.held));
-        volume.edit_mask(lo, hi, |voxel: IVec3, position: Vec3, protection: u8| {
+        // Each brick with what the stroke has done to it, taken out for the
+        // stamp and put back after it, as a stroke of paint does with its
+        // coverage. A brick out of the ball is not reached, and one that is
+        // already everywhere what this lays has nothing to be given.
+        let whole = if op == MaskOp::Raise { PROTECTED } else { UNMASKED };
+        let target = f32::from(whole);
+        let mut visits: Vec<Visit<Option<Held>>> = volume
+            .plan_mask(lo, hi, None, |preview| {
+                if out_of_the_ball(preview, middle, brush.radius, voxel_size)
+                    || preview.uniform == Some(whole)
+                {
+                    BrickVerdict::Skip
+                } else {
+                    BrickVerdict::Whole
+                }
+            })
+            .into_iter()
+            .map(|visit| visit.with(self.held.remove(&visit.coord)))
+            .collect();
+        volume.edit_mask_bricks(&mut visits, |held, _, index, position, protection| {
             let offset = position - middle;
             if offset.length_squared() >= radius_squared {
                 return protection;
@@ -149,11 +165,7 @@ impl MaskStroke {
             if weight == 0 {
                 return protection;
             }
-            let coord = BrickCoord::containing(voxel);
-            let local = voxel - coord.origin();
-            let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
-            let mut held = held.borrow_mut();
-            let brick = held.entry(coord).or_insert_with(Held::new);
+            let brick = held.get_or_insert_with(Held::new);
             if brick.most[index] == 0 {
                 brick.before[index] = protection;
             } else if weight <= brick.most[index] {
@@ -189,8 +201,22 @@ impl MaskStroke {
             };
             next.clamp(f32::from(UNMASKED), f32::from(PROTECTED)) as u8
         });
-        self.held = held.into_inner();
+        for visit in visits {
+            if let Some(held) = visit.state {
+                self.held.insert(visit.coord, held);
+            }
+        }
     }
+}
+
+/// Whether no voxel of the brick that a stamp's box covers is within
+/// `radius` of the stamp's middle. Grown by a voxel, so that this bounds the
+/// test each voxel makes and does not race the last bit of its rounding.
+fn out_of_the_ball(preview: &BrickPreview<u8>, middle: Vec3, radius: f32, voxel_size: f32) -> bool {
+    let slack = Vec3::splat(voxel_size);
+    let low = preview.lo.as_vec3() * voxel_size - slack;
+    let high = preview.hi.as_vec3() * voxel_size + slack;
+    middle.clamp(low, high).distance_squared(middle) >= radius * radius
 }
 
 impl Brush {
@@ -272,7 +298,19 @@ impl Brush {
         let centre = stamp.centre;
         let radius_squared = self.radius * self.radius;
 
-        volume.edit_mask(lo, hi, |voxel, position, protection| {
+        // A voxel is averaged with the six it touches, and an average of one
+        // value is that value: in a brick that holds one, only what is a voxel
+        // from something else can change.
+        let decide = |preview: &BrickPreview<u8>| {
+            if out_of_the_ball(preview, centre, self.radius, voxel_size) {
+                BrickVerdict::Skip
+            } else if preview.uniform.is_some() {
+                BrickVerdict::OnlyNearDifferentNeighbours
+            } else {
+                BrickVerdict::Whole
+            }
+        };
+        volume.edit_mask_where(lo, hi, Some(1), decide, |voxel, position, protection| {
             let offset = position - centre;
             if offset.length_squared() >= radius_squared {
                 return protection;
@@ -305,6 +343,7 @@ mod mask_tests;
 mod tests {
     use super::*;
     use crate::brush::{BrushDirection, FalloffCurve};
+    use glam::IVec3;
 
     /// A flat floor at z = 0 in a box, at one voxel a millimetre.
     fn floor() -> Volume {

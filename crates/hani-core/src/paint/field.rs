@@ -70,8 +70,10 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, brick_index, gath
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
-use crate::tally::{self, Grid, Part, voxels_between};
-use crate::volume::{Volume, VolumeStats};
+use crate::tally::{self, Grid, Part};
+use crate::volume::plan::{Plan, Visit};
+use crate::volume::side_write::{Opened, Recorded, write_bricks};
+use crate::volume::{BrickPreview, BrickVerdict, Volume, VolumeStats};
 use glam::{IVec3, Vec3};
 
 /// One voxel's paint: sRGB red, green and blue, and coverage.
@@ -182,12 +184,6 @@ impl PaintSlab<'_> {
             PaintSlab::Dense(data) => data[index],
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) enum PaintChange {
-    Changed(Option<PaintBrick>),
-    Unchanged,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -310,65 +306,30 @@ impl PaintField {
         }
     }
 
-    #[debug_requires(
-        lo.cmpge(coord.origin()).all() && hi.cmple(coord.max_voxel()).all(),
-        "the box edited is inside the brick"
-    )]
-    pub(crate) fn edit_brick(
+    /// Rewrite the visited bricks, each as `edit` writes it, and say which
+    /// changed: how every edit of a layer is written. See
+    /// [`Volume::edit_paint_bricks`].
+    pub(crate) fn edit_bricks<T: Send>(
         &mut self,
-        coord: BrickCoord,
-        lo: IVec3,
-        hi: IVec3,
-        keep_prior: bool,
-        paintable: &impl Fn(usize) -> bool,
-        edit: &mut impl FnMut(IVec3, usize, Rgba) -> Rgba,
-    ) -> PaintChange {
-        let origin = coord.origin();
-        let existed = self.bricks.contains_key(&coord);
-        // A copy of the brick as it was, for the undo record, and only for
-        // a caller that has somewhere to put it: the copy is 131 KB, and a
-        // stroke asks for it once a brick and not once a stamp.
-        let prior = if keep_prior { self.bricks.get(&coord).cloned() } else { None };
-        let brick = self.bricks.entry(coord).or_insert(PaintBrick::Uniform(BARE));
-        let was_uniform = matches!(brick, PaintBrick::Uniform(_));
-        let uniform_rgba = match brick {
-            PaintBrick::Uniform(rgba) => *rgba,
-            PaintBrick::Dense(_) => BARE,
-        };
-
-        let data = brick.open();
-        tally::visited(Grid::Paint, || voxels_between(lo, hi));
-        let mut changed = false;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = IVec3::new(x, y, z);
-                    let local = voxel - origin;
-                    let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
-                    if !paintable(index) {
-                        continue;
-                    }
-                    let rgba = edit(voxel, index, data[index]);
-                    if rgba != data[index] {
-                        data[index] = rgba;
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        if changed {
+        recorder: &mut Option<Recorded<PaintBrick>>,
+        visits: &mut [Visit<T>],
+        edit: impl Fn(&mut Visit<T>, &mut Opened<'_, PaintBrick>) + Sync,
+    ) -> Vec<bool> {
+        let changed = write_bricks(&mut self.bricks, recorder, visits, edit);
+        if changed.contains(&true) {
             self.touch();
-            return PaintChange::Changed(prior);
         }
-        if was_uniform {
-            if existed {
-                self.bricks.insert(coord, PaintBrick::Uniform(uniform_rgba));
-            } else {
-                self.bricks.remove(&coord);
-            }
+        changed
+    }
+
+    /// `Some(rgba)` when every voxel of the brick at `coord` holds `rgba`: a
+    /// tile, or no brick at all, which is bare.
+    pub(crate) fn brick_fill(&self, coord: BrickCoord) -> Option<Rgba> {
+        match self.bricks.get(&coord) {
+            None => Some(BARE),
+            Some(PaintBrick::Uniform(rgba)) => Some(*rgba),
+            Some(PaintBrick::Dense(_)) => None,
         }
-        PaintChange::Unchanged
     }
 
     pub(crate) fn brick(&self, coord: BrickCoord) -> Option<&PaintBrick> {
@@ -858,7 +819,16 @@ pub(crate) struct PaintParts<'a> {
     pub bricks: &'a FxHashMap<BrickCoord, Brick>,
     pub mask: &'a MaskField,
     pub paint: &'a mut PaintField,
-    pub recorder: &'a mut Option<FxHashMap<BrickCoord, Option<PaintBrick>>>,
+    pub recorder: &'a mut Option<Recorded<PaintBrick>>,
+}
+
+/// Whether a brick of the field has a voxel that can hold paint, or may: one
+/// saturated throughout has none.
+fn can_hold_paint(field: &Brick) -> bool {
+    match field {
+        Brick::Uniform(value) => PaintField::paintable(*value),
+        Brick::Dense(_) => true,
+    }
 }
 
 /// Where voxel `index` of a brick is inside it.
@@ -868,45 +838,6 @@ fn local_of(index: usize) -> IVec3 {
         ((index / BRICK_DIM) % BRICK_DIM) as i32,
         (index / (BRICK_DIM * BRICK_DIM)) as i32,
     )
-}
-
-/// One brick of a paint edit made across cores: which brick, the box of it
-/// to edit, and what the edit keeps for that brick alone. See
-/// [`Volume::edit_paint_across_cores`].
-pub(crate) struct PaintVisit<T> {
-    pub coord: BrickCoord,
-    pub lo: IVec3,
-    pub hi: IVec3,
-    pub state: T,
-}
-
-/// A brick lifted out of the paint for an edit across cores, and what is
-/// known of it.
-struct Lifted<'a> {
-    /// The paint brick, if there was one.
-    brick: Option<PaintBrick>,
-    /// The field's brick, which says which voxels can take paint.
-    field: &'a Brick,
-    /// What the open stroke recorded of it, if it has: `Some(None)` for a
-    /// brick that had no paint when the stroke began.
-    recorded: Option<&'a Option<PaintBrick>>,
-    protection: crate::mask::MaskSlab<'a>,
-    /// Whether a stroke is open and has yet to record this brick.
-    unrecorded: bool,
-    /// Set by the edit: whether it changed anything, the brick as it was
-    /// for the undo record, and what it was before it was made dense, to
-    /// put back if nothing changed.
-    changed: bool,
-    prior: Option<PaintBrick>,
-    was: Was,
-}
-
-/// What a lifted paint brick was, before an edit made it dense.
-#[derive(Clone, Copy)]
-enum Was {
-    Absent,
-    Uniform(Rgba),
-    Dense,
 }
 
 impl Volume {
@@ -919,284 +850,98 @@ impl Volume {
     ///
     /// Only a voxel in the narrow band is offered, a brick whose field is
     /// saturated throughout is never opened, and the open stroke records
-    /// each brick it changes before it changes.
+    /// each brick it changes before it changes. What is marked for the
+    /// remesh is what changed.
     pub fn edit_paint(
         &mut self,
         lo: IVec3,
         hi: IVec3,
-        edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba,
+        edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba + Sync,
     ) {
-        self.edit_paint_over(lo, hi, |voxel, position, held, _, protection| {
+        self.edit_paint_where(lo, hi, |_| BrickVerdict::Whole, edit);
+    }
+
+    /// [`Volume::edit_paint`] for an edit that can say, a brick at a time,
+    /// what it cannot change, as [`Volume::edit_mask_where`] is for the mask.
+    ///
+    /// It is asked only of bricks that can hold paint.
+    pub fn edit_paint_where(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        decide: impl Fn(&BrickPreview<Rgba>) -> BrickVerdict,
+        edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba + Sync,
+    ) {
+        let every = crate::volume::shortcuts_off();
+        let mut plan = Plan::default();
+        plan.make(
+            lo,
+            hi,
+            None,
+            |coord| self.paint().brick_fill(coord),
+            |coord| self.mask().protection_fill(coord),
+            |preview| {
+                if self.brick(preview.coord).is_none_or(|field| !can_hold_paint(field)) {
+                    BrickVerdict::Skip
+                } else if every {
+                    BrickVerdict::Whole
+                } else {
+                    decide(preview)
+                }
+            },
+        );
+        self.edit_paint_bricks(&mut plan.visits, |(), voxel, _, position, held, _, protection| {
             edit(voxel, position, held, protection)
         });
     }
 
-    /// [`Volume::edit_paint_over`] for edits a brick at a time, the bricks
-    /// written across every core.
+    /// Edit the paint of the bricks of `visits`, each at most once, over the
+    /// box it gives inside each: what every other edit of the paint is.
     ///
-    /// Each visit is one brick, at most once, with a box inside it and a
-    /// state of its own that the edit is handed with every voxel of it (a
-    /// stroke's coverage of that brick, a spray's amounts), and the voxel's
-    /// index in its brick after the voxel. The paint
-    /// bricks are lifted out of the field, written on whichever core, and
-    /// put back with the undo record, as the sculpting brushes' edit is
-    /// (`edit_planned_across_cores` in `volume.rs`). What each voxel holds
-    /// afterwards is what the serial edit leaves, to the bit, since each
-    /// brick is written by one hand from what it held and the edit's own
-    /// arguments.
+    /// `edit` is handed the state the visit carries, which is that brick's
+    /// alone and so may be written (a stroke's coverage of it, a spray's
+    /// amounts), the voxel, its index in its brick, its world position, the
+    /// paint it holds, the paint it held **before the stroke**, and its
+    /// resolved protection.
     ///
-    /// Measured on 2026-11-26, before this: a 10 mm paint brush took 12.8
-    /// ms a move on one thread and 9.8 on four, the airbrush 12.8 and 8.6,
-    /// where a sculpting stroke's edit took 3.6 times less on four. See
-    /// `docs/PERFORMANCE.md`.
-    pub(crate) fn edit_paint_across_cores<T: Send>(
+    /// The paint before the stroke is the stroke's own undo record read
+    /// back, so it costs nothing to keep. A brick the stroke has not changed
+    /// yet holds it still, and with no stroke open it is simply what the
+    /// voxel holds. It is what lets a stroke lay its paint once however many
+    /// stamps cross a voxel: each stamp blends over what was there before
+    /// any of them, and not over the last one's result. See
+    /// [`crate::paint::stroke`].
+    ///
+    /// The bricks are written across the cores when there is enough to be
+    /// worth sending to them (`volume/side_write.rs`).
+    pub(crate) fn edit_paint_bricks<T: Send>(
         &mut self,
-        visits: &mut [PaintVisit<T>],
+        visits: &mut [Visit<T>],
         edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8) -> Rgba + Sync,
     ) {
-        debug_assert!(
-            {
-                let mut seen: Vec<IVec3> = visits.iter().map(|visit| visit.coord.0).collect();
-                seen.sort_unstable_by_key(|coord| (coord.z, coord.y, coord.x));
-                seen.windows(2).all(|pair| pair[0] != pair[1])
-            },
-            "each brick at most once"
-        );
         let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
-        let parts = self.paint_parts();
-        let PaintParts { bricks, mask, paint, recorder } = parts;
-        let recording = recorder.is_some();
-        let recorded_map = recorder.as_ref();
-
-        // Lifted out on this thread: a pointer move each.
-        let mut lifted: Vec<Option<Lifted<'_>>> = visits
-            .iter()
-            .map(|visit| {
-                let field = bricks.get(&visit.coord)?;
-                if let Brick::Uniform(value) = field
-                    && !PaintField::paintable(*value)
-                {
-                    return None;
-                }
-                let recorded = recorded_map.and_then(|map| map.get(&visit.coord));
-                Some(Lifted {
-                    brick: paint.bricks.remove(&visit.coord),
-                    field,
-                    recorded,
-                    protection: mask.slab(visit.coord),
-                    unrecorded: recording && recorded.is_none(),
-                    changed: false,
-                    prior: None,
-                    was: Was::Absent,
-                })
-            })
-            .collect();
-
-        // Written across every core: each brick is its own memory, and the
-        // edit only reads what is shared.
-        let write = |visit: &mut PaintVisit<T>, lifted: &mut Option<Lifted<'_>>| {
-            let Some(lifted) = lifted.as_mut() else {
+        let PaintParts { bricks, mask, paint, recorder } = self.paint_parts();
+        let changed = paint.edit_bricks(recorder, visits, |visit, brick| {
+            let Visit { coord, lo, hi, state } = visit;
+            let Some(field) = bricks.get(coord).filter(|field| can_hold_paint(field)) else {
                 return;
             };
-            let origin = visit.coord.origin();
-            lifted.was = match &lifted.brick {
-                None => Was::Absent,
-                Some(PaintBrick::Uniform(rgba)) => Was::Uniform(*rgba),
-                Some(PaintBrick::Dense(_)) => Was::Dense,
-            };
-            // A dense brick's copy for the undo record, taken before the
-            // edit and only by a stroke that has not recorded it yet: the
-            // copy is 131 KB.
-            if lifted.unrecorded && matches!(lifted.was, Was::Dense) {
-                lifted.prior = lifted.brick.clone();
-            }
-            let brick = lifted.brick.get_or_insert(PaintBrick::Uniform(BARE));
-            let data = brick.open();
-            tally::visited(Grid::Paint, || voxels_between(visit.lo, visit.hi));
-            for z in visit.lo.z..=visit.hi.z {
-                for y in visit.lo.y..=visit.hi.y {
-                    for x in visit.lo.x..=visit.hi.x {
-                        let voxel = IVec3::new(x, y, z);
-                        let local = voxel - origin;
-                        let index =
-                            brick_index(local.x as usize, local.y as usize, local.z as usize);
-                        let paintable = match lifted.field {
-                            Brick::Uniform(_) => true,
-                            Brick::Dense(values) => PaintField::paintable(values[index]),
-                        };
-                        if !paintable {
-                            continue;
-                        }
-                        let held = data[index];
-                        let before = match lifted.recorded {
-                            None => held,
-                            Some(None) => BARE,
-                            Some(Some(PaintBrick::Uniform(rgba))) => *rgba,
-                            Some(Some(PaintBrick::Dense(was))) => was[index],
-                        };
-                        let byte = lifted.protection.byte_at(index);
-                        let position = voxel.as_vec3() * voxel_size;
-                        let rgba = stored(edit(
-                            &mut visit.state,
-                            voxel,
-                            index,
-                            position,
-                            held,
-                            before,
-                            mask.resolve(byte),
-                        ));
-                        if rgba != held {
-                            data[index] = rgba;
-                            lifted.changed = true;
-                        }
-                    }
+            let slab = mask.slab(*coord);
+            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
+                if let Brick::Dense(values) = field
+                    && !PaintField::paintable(values[index])
+                {
+                    return;
                 }
-            }
-        };
-        if visits.len() >= 2 {
-            visits.par_iter_mut().zip(lifted.par_iter_mut()).for_each(|(visit, one)| {
-                write(visit, one);
-            });
-        } else {
-            for (visit, one) in visits.iter_mut().zip(lifted.iter_mut()) {
-                write(visit, one);
-            }
-        }
-
-        // Put back on this thread, with the undo record. A brick the edit
-        // did not change goes back as it was, uniform or absent.
-        let mut changed_any = false;
-        let mut priors = Vec::new();
-        // Each changed brick's own box and no more: the box round all of
-        // them took in every brick between, which were remeshed for
-        // nothing.
-        let mut reach: Vec<(IVec3, IVec3)> = Vec::new();
-        for (visit, one) in visits.iter().zip(lifted) {
-            let Some(one) = one else {
-                continue;
-            };
-            let coord = visit.coord;
-            let Some(brick) = one.brick else {
-                continue;
-            };
-            if one.changed {
-                changed_any = true;
-                if one.unrecorded {
-                    // The brick as it was: absent, uniform, or this one
-                    // before the edit, which the edit changed only where it
-                    // said so; a copy of a dense brick is what the serial
-                    // edit keeps too, and only once a stroke a brick.
-                    let prior = match one.was {
-                        Was::Absent => None,
-                        Was::Uniform(rgba) => Some(PaintBrick::Uniform(rgba)),
-                        Was::Dense => one.prior,
-                    };
-                    priors.push((coord, prior));
-                }
-                paint.bricks.insert(coord, brick);
-                reach.push((visit.lo, visit.hi));
-                continue;
-            }
-            // Unchanged: as it was. A brick that was not there is not put
-            // there; one that was uniform is uniform again.
-            match one.was {
-                Was::Absent => {}
-                Was::Uniform(rgba) => {
-                    paint.bricks.insert(coord, PaintBrick::Uniform(rgba));
-                }
-                Was::Dense => {
-                    paint.bricks.insert(coord, brick);
-                }
-            }
-        }
-        if let Some(recorder) = recorder.as_mut() {
-            for (coord, prior) in priors {
-                recorder.insert(coord, prior);
-            }
-        }
-        if changed_any {
-            paint.touch();
-        }
-        for (lo, hi) in reach {
-            self.mark_dirty_voxel_range(lo, hi);
-        }
-    }
-
-    /// [`Volume::edit_paint`] for an edit that works from the paint as it
-    /// was when the open stroke began, and may keep count as it goes.
-    ///
-    /// `edit` is handed one thing more, after the paint the voxel holds:
-    /// the paint it held **before the stroke**. That is the stroke's own
-    /// undo record read back, so it costs nothing to keep. A brick the
-    /// stroke has not changed yet holds it still, and with no stroke open
-    /// it is simply what the voxel holds.
-    ///
-    /// It is what lets a stroke lay its paint once however many stamps
-    /// cross a voxel: each stamp blends over what was there before any of
-    /// them, and not over the last one's result. See
-    /// [`crate::paint::stroke`].
-    pub fn edit_paint_over(
-        &mut self,
-        lo: IVec3,
-        hi: IVec3,
-        mut edit: impl FnMut(IVec3, Vec3, Rgba, Rgba, u8) -> Rgba,
-    ) {
-        let _visiting = tally::during(Part::Visiting(Grid::Paint));
-        let voxel_size = self.voxel_size();
-        let b_min = BrickCoord::containing(lo).0;
-        let b_max = BrickCoord::containing(hi).0;
-        let parts = self.paint_parts();
-        let mask = parts.mask;
-        for coord in bricks_between(b_min, b_max) {
-            let origin = coord.origin();
-            let from = lo.max(origin);
-            let to = hi.min(coord.max_voxel());
-            if from.cmpgt(to).any() {
-                continue;
-            }
-            let protection = mask.slab(coord);
-            // What this brick held before the stroke, where the stroke has
-            // changed it already: `None` for a brick it has not.
-            let recorded = parts.recorder.as_ref().and_then(|recorder| recorder.get(&coord));
-            // Whether a stroke is open and has yet to record this brick.
-            let unrecorded = parts.recorder.is_some() && recorded.is_none();
-            let mut edit = |voxel: IVec3, index: usize, held: Rgba| {
+                let (held, before) = (brick.held(index), brick.before(index));
+                let protection = mask.resolve(slab.byte_at(index));
                 let position = voxel.as_vec3() * voxel_size;
-                let before = match recorded {
-                    None => held,
-                    Some(None) => BARE,
-                    Some(Some(PaintBrick::Uniform(rgba))) => *rgba,
-                    Some(Some(PaintBrick::Dense(data))) => data[index],
-                };
-                let byte = protection.byte_at(index);
-                stored(edit(voxel, position, held, before, mask.resolve(byte)))
-            };
-            let outcome = match parts.bricks.get(&coord) {
-                None => continue,
-                Some(Brick::Uniform(value)) => {
-                    if !PaintField::paintable(*value) {
-                        continue;
-                    }
-                    parts.paint.edit_brick(coord, from, to, unrecorded, &|_| true, &mut edit)
-                }
-                Some(Brick::Dense(values)) => parts.paint.edit_brick(
-                    coord,
-                    from,
-                    to,
-                    unrecorded,
-                    &|index| PaintField::paintable(values[index]),
-                    &mut edit,
-                ),
-            };
-            let PaintChange::Changed(prior) = outcome else {
-                continue;
-            };
-            if unrecorded && let Some(recorder) = parts.recorder.as_mut() {
-                recorder.insert(coord, prior);
-            }
-        }
-        self.mark_dirty_voxel_range(lo, hi);
+                let next = edit(state, voxel, index, position, held, before, protection);
+                brick.put(index, stored(next));
+            });
+        });
+        self.mark_changed(visits, &changed);
     }
 
     /// Take the paint of `source` that lies on THIS body's surface: what a
@@ -1324,6 +1069,11 @@ pub struct PaintRegion {
 }
 
 impl PaintRegion {
+    /// The inclusive voxel box it holds. A read outside it is [`BARE`].
+    pub(crate) fn bounds(&self) -> (IVec3, IVec3) {
+        (self.lo, self.lo + self.size - IVec3::ONE)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -1348,6 +1098,7 @@ mod tests {
     use crate::brush::{Brush, BrushKind, BrushScratch, MoveStroke, Symmetry};
     use crate::mesh::{BrickMesh, MeshScratch};
     use crate::orientation::Facing;
+    use crate::volume::plan::visits_of;
 
     const RED: Rgba = [200, 30, 20, 255];
     const BLUE: Rgba = [20, 40, 210, 128];
@@ -1596,18 +1347,22 @@ mod tests {
         assert!(!dirty.is_empty(), "painting a voxel marked nothing to draw again");
 
         volume.mask_mut().write(cell, crate::PROTECTED);
-        let seen = std::cell::RefCell::new(Vec::new());
+        let seen = std::sync::Mutex::new(Vec::new());
         volume.edit_paint(cell, cell, |_, _, held, protection| {
-            seen.borrow_mut().push(protection);
+            seen.lock().unwrap().push(protection);
             held
         });
-        assert_eq!(*seen.borrow(), vec![crate::PROTECTED]);
+        assert_eq!(*seen.lock().unwrap(), vec![crate::PROTECTED]);
         volume.mask_mut().set_inverted(true);
         volume.edit_paint(cell, cell, |_, _, held, protection| {
-            seen.borrow_mut().push(protection);
+            seen.lock().unwrap().push(protection);
             held
         });
-        assert_eq!(*seen.borrow(), vec![crate::PROTECTED, crate::UNMASKED], "polarity not applied");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![crate::PROTECTED, crate::UNMASKED],
+            "polarity not applied"
+        );
 
         // And the position in millimetres, not in voxels.
         let mut fine = Volume::new(0.5);
@@ -1630,12 +1385,17 @@ mod tests {
     fn an_edit_is_told_what_a_voxel_held_before_the_stroke() {
         let (lo, hi) = (IVec3::splat(-20), IVec3::splat(20));
         let seen = |volume: &mut Volume, lay: Rgba| {
-            let mut pairs = std::collections::BTreeSet::new();
-            volume.edit_paint_over(lo, hi, |_, _, held, before, _| {
+            let mut visits: Vec<_> = visits_of(lo, hi)
+                .map(|visit| visit.with(std::collections::BTreeSet::new()))
+                .collect();
+            volume.edit_paint_bricks(&mut visits, |pairs, _, _, _, held, before, _| {
                 pairs.insert((held, before));
                 lay
             });
-            pairs
+            visits
+                .into_iter()
+                .flat_map(|visit| visit.state)
+                .collect::<std::collections::BTreeSet<_>>()
         };
         let only = |pair: (Rgba, Rgba)| std::collections::BTreeSet::from([pair]);
 
@@ -1656,16 +1416,16 @@ mod tests {
             volume.edit_paint(lo, hi, |_, at, _, _| was(at));
             volume.begin_stroke();
             volume.edit_paint(lo, hi, |_, _, _, _| [1, 2, 3, 4]);
-            let mut checked = 0;
-            volume.edit_paint_over(lo, hi, |_, at, held, before, _| {
+            let mut visits: Vec<_> = visits_of(lo, hi).map(|visit| visit.with(0)).collect();
+            volume.edit_paint_bricks(&mut visits, |checked, _, _, at, held, before, _| {
                 assert_eq!(held, [1, 2, 3, 4]);
                 assert_eq!(before, was(at), "at {at}");
-                checked += 1;
+                *checked += 1;
                 [5, 6, 7, 8]
             });
-            assert!(checked > 1000);
+            assert!(visits.iter().map(|visit| visit.state).sum::<i32>() > 1000);
             // And still, after a second change in the same stroke.
-            volume.edit_paint_over(lo, hi, |_, at, held, before, _| {
+            volume.edit_paint_bricks(&mut visits, |_, _, _, at, held, before, _| {
                 assert_eq!((held, before), ([5, 6, 7, 8], was(at)), "at {at}");
                 held
             });
@@ -2259,17 +2019,22 @@ mod tests {
         field.insert(coord, PaintBrick::Uniform(RED));
         field.write(IVec3::new(1, 1, 1), RED);
         assert_eq!(field.brick(coord), Some(&PaintBrick::Uniform(RED)), "a no-op write opened it");
-        let outcome = field.edit_brick(coord, lo, hi, true, &|_| true, &mut |_, _, held| held);
-        assert!(matches!(outcome, PaintChange::Unchanged));
+        let mut recorder = Some(Recorded::default());
+        let mut visits = [Visit { coord, lo, hi, state: () }];
+        let changed = field.edit_bricks(&mut recorder, &mut visits, |_, brick| {
+            brick.each_voxel(coord, lo, hi, |brick, _, index| brick.put(index, RED));
+        });
+        assert_eq!((changed, recorder.unwrap().len()), (vec![false], 0));
         assert_eq!(field.brick(coord), Some(&PaintBrick::Uniform(RED)), "a no-op edit opened it");
         // A different paint does open it, and only then.
         field.write(IVec3::new(1, 1, 1), BLUE);
         assert_eq!(field.brick(coord).map(PaintBrick::is_collapsible), Some(None));
 
-        let mut refused = PaintField::default();
-        let outcome = refused.edit_brick(coord, lo, hi, true, &|_| false, &mut |_, _, _| RED);
-        assert!(matches!(outcome, PaintChange::Unchanged));
-        assert!(refused.is_empty(), "a brick no voxel of which was paintable got an entry");
+        // Deep inside a ball: a dense brick of the field, none of it paintable.
+        let mut volume = ball(60.0);
+        assert!(volume.brick(coord).is_some());
+        volume.edit_paint(lo, hi, |_, _, _, _| RED);
+        assert!(volume.paint().is_empty(), "a brick no voxel of which was paintable got an entry");
     }
 
     /// The far face of a source brick at a refinement past 2x: the cells
