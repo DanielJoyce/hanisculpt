@@ -2780,7 +2780,9 @@ only at the remesh).
   change.
 - A press or a key while stamps are owed lays them all at once (about
   half a second on the ball in the dev profile, the reviewer's figure),
-  and a finger or a Windows pen in Ink mode does so at every move.
+  and a finger or a Windows pen in Ink mode does so at every move. (Since
+  issue 414 a held modifier and a finger's move wait, a press does not: "A stroke
+  laid over the frames after it", below.)
 - Nothing here was seen on a screen, and the frame of a real window (the
   upload, the draw) is not in these figures.
 
@@ -3148,8 +3150,8 @@ The two are the same work, by the same road (the bit-for-bit test holds
 them to it), and differ by this machine's noise at that load. The cost is
 one hitch at Apply for the whole line, where a drawn stroke spreads the
 same work over the frames it is drawn in: within 15 to 20 ms at the
-default brush, about twice that at 12 mm. Laying a long line over several
-frames is not done here; it is a ticket for the lead.
+default brush, about twice that at 12 mm. A long line is laid over several
+frames since issue 414: "A stroke laid over the frames after it", below.
 
 ### A move of a knot with a cable in hand (2026-12-20, issue 571)
 

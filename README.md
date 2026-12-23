@@ -869,8 +869,10 @@ one undo. It is not a stroke of its own kind: the line is walked in steps
 of at most 2 px through the same press, moves and release a pointer
 makes, at full pressure with the lead and the pen's lean off, so it lays
 the bytes a mouse dragged along those pixels lays, mirrored and masked as
-that would be; a smooth (Shift) is laid as a drag 64 moves to a frame. Move, a stamp pressed once, and the
-paint brush's Fill, Decal and Airbrush grey it out.
+that would be; a smooth (Shift) is laid as a drag of four moves to a frame. A long
+line is laid over the frames after Apply, drawn as it goes, and whatever needs the
+finished model (undo, a save, the next press) lays the rest first. Move, a stamp
+pressed once, and the paint brush's Fill, Decal and Airbrush grey it out.
 
 **A cable can follow a drawn line** (issue 571, `app/sketch_tube.rs`).
 With *Cable* or *Hung cable* in hand the Stroke strip offers Freehand as
