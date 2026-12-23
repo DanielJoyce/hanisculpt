@@ -544,6 +544,10 @@ mod tests {
         /// one over the first, under a mask: what is set down by the blocks
         /// that are reached is what was with every voxel asked, to the bit,
         /// kept in the same bricks.
+        ///
+        /// About two seconds, seven and a half of processor time: sixteen
+        /// maps, each made a shape at two sizes, and every voxel of two
+        /// stamps asked.
         #[test]
         fn a_stamp_is_what_it_was_with_every_voxel_asked(
             map in map(),

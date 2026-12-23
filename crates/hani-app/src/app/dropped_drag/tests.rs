@@ -54,9 +54,9 @@ impl With {
         With::Stamp(1.0),
         With::Blend,
     ];
-    /// What is kept only by its release. A map is stamped on the model at
-    /// every move of its drag, in a stroke that is held open, and the others
-    /// are a preview until then.
+    /// What is kept only by its release. A laid cable and a map are put on
+    /// the model at every move of their drag, in a stroke that is held open;
+    /// a ball and a hung cable are a preview until then.
     const PARTS: [With; 4] = [
         With::Insert(Insert::Shape(Form::Ball)),
         With::Insert(Insert::Laid),
