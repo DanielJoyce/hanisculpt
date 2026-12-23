@@ -619,6 +619,21 @@ impl Sketcher {
         }
     }
 
+    /// The button's drag ended without its release: nothing is finished or
+    /// placed, and nothing applied. A Line or a Freehand line goes. The
+    /// points a Polyline or Curve has stay, without the one being placed,
+    /// and so does a sketch in Edit, its knot where it was dragged.
+    pub fn let_go(&mut self) {
+        self.last_click = None;
+        match &mut self.state {
+            State::Placing { knots, held, .. } if !knots.is_empty() => *held = false,
+            State::Idle | State::Line { .. } | State::Freehand { .. } | State::Placing { .. } => {
+                self.state = State::Idle;
+            }
+            State::Up { grab, .. } => *grab = None,
+        }
+    }
+
     /// Enter: a Polyline or Curve ended open, or a sketch in Edit applied.
     pub fn enter(&mut self, edit: bool, slop: f32) -> Event {
         match &self.state {

@@ -393,6 +393,22 @@ fn a_button_of_the_puck_finishes_a_row_first() {
     assert_eq!(digest(&app), whole, "what the puck's undo took off was not the whole row");
 }
 
+/// A document put aside with the button down and stamps owed, as a replay
+/// puts one aside, takes them with it: none is owed to the new document,
+/// and none is laid on it in the frames after.
+#[test]
+fn a_document_put_aside_takes_the_stamps_owed_with_it() {
+    let mut app = owing(false);
+    app.reset_sculpt_to(8.0);
+    assert!(!app.rows_owed(), "the new document owes the old one's stamps");
+    let fresh = digest(&app);
+    for _ in 0..12 {
+        update(&mut app, Message::Frame);
+    }
+    assert_eq!(digest(&app), fresh, "a stamp of the old row was laid on the new document");
+    assert_eq!(app.history_stats.undo_entries, 0);
+}
+
 /// No crash net is begun of a row half laid: with work unsaved and a row
 /// let go with stamps owed, none is due until the last is laid.
 #[test]

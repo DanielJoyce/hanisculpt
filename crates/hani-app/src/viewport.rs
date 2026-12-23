@@ -1041,6 +1041,35 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
     }
 }
 
+/// Whether a key goes on acting for as long as it is held, at the rate the
+/// keyboard repeats it. **This is the one list of them,** and it is three:
+/// `[` and `]`, which step the brush size; undo and redo; and Backspace,
+/// which takes back the last point of a sketch. `key_event` in `app.rs`
+/// passes on no repeat of any other.
+///
+/// Every other key is said once, however long it is held. A repeat of it is
+/// not a second press by the person: Space would open and shut its card, a
+/// tool's letter would take the tool up and put it down, and a number held
+/// while a stroke is begun would end the stroke, as a number pressed in the
+/// middle of one does (`app/dropped_drag.rs`).
+///
+/// Asked of what the key spells and not of the character, so a key given to
+/// another shortcut takes its answer from there.
+pub(crate) fn acts_while_held(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> bool {
+    use iced::keyboard::{Key, key::Named};
+    match key {
+        Key::Character(character) => matches!(
+            shortcut(character, modifiers.command(), modifiers.shift(), modifiers.alt()),
+            Some(Message::BrushRadiusScaled(_) | Message::Undo | Message::Redo)
+        ),
+        Key::Named(Named::Backspace) => true,
+        Key::Named(_) | Key::Unidentified => false,
+    }
+}
+
 /// Translate an event into the pointer event the application should see, and
 /// whether the viewport may CAPTURE it, which stops every widget after it in
 /// traversal order from seeing the event at all.
@@ -2349,6 +2378,48 @@ mod shortcut_tests {
         assert!(up > 1.0, "] should grow it");
         // One in each direction returns to where it started.
         assert!((down * up - 1.0).abs() < 1.0e-6);
+    }
+
+    /// Which keys go on while they are held, against every character of a
+    /// keyboard and every named key this application reads: the brackets,
+    /// undo, redo and Backspace, and no other, with or without a modifier.
+    #[test]
+    fn only_the_keys_that_step_go_on_while_they_are_held() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        let mut held = Vec::new();
+        for modifiers in [
+            Modifiers::empty(),
+            Modifiers::SHIFT,
+            Modifiers::COMMAND,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            Modifiers::COMMAND | Modifiers::ALT,
+        ] {
+            for character in ' '..='~' {
+                let key = Key::Character(character.to_string().into());
+                if acts_while_held(&key, modifiers) {
+                    held.push((character, modifiers.command(), modifiers.shift()));
+                }
+            }
+        }
+        let bare = [('[', false, false), (']', false, false)];
+        let shifted = [('[', false, true), (']', false, true)];
+        let undo = [('Z', true, false), ('z', true, false)];
+        let redo = [('Z', true, true), ('z', true, true)];
+        assert_eq!(held, [bare, shifted, undo, redo].concat());
+        for (named, goes_on) in [
+            (Named::Backspace, true),
+            (Named::Space, false),
+            (Named::Enter, false),
+            (Named::Escape, false),
+            (Named::Tab, false),
+            (Named::F1, false),
+        ] {
+            assert_eq!(
+                acts_while_held(&Key::Named(named), Modifiers::empty()),
+                goes_on,
+                "{named:?}"
+            );
+        }
     }
 
     #[test]

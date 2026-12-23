@@ -35,10 +35,10 @@
 //! `keys.conf` is which brush each number picks. So there is no setting to
 //! give a control to.
 //!
-//! Space acts on the press and never on a repeat of it (`key_event` in
-//! `app.rs` drops a repeated Space: a held key would otherwise open and shut
-//! the card at the repeat rate); only bare, with no modifier held; and not
-//! while a gesture is under way (`gesture_under_way`).
+//! Space acts on the press and never on a repeat of it, as most keys do
+//! (`viewport::acts_while_held`: held, it would otherwise open and shut the
+//! card at the repeat rate); only bare, with no modifier held; and not while
+//! a gesture is under way (`gesture_under_way`).
 //!
 //! # A card taller than the view
 //!
@@ -661,8 +661,8 @@ mod tests {
     }
 
     /// Holding Space repeats it, and a repeat acts as a second press: open,
-    /// shut, open, shut. Space acts on the press only; other keys still repeat
-    /// (`[` and `]` step the size as long as they are held).
+    /// shut, open, shut. Space acts on the press only, as every key does that
+    /// `viewport::acts_while_held` does not name.
     #[test]
     fn a_held_space_does_not_strobe_the_card() {
         let window = iced::window::Id::unique();
@@ -678,20 +678,6 @@ mod tests {
             update(&mut app, message);
         }
         assert!(app.menu.is_some(), "one press and three repeats left it shut");
-        let bracket = |repeat| {
-            Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Character("]".into()),
-                modified_key: keyboard::Key::Character("]".into()),
-                physical_key: keyboard::key::Physical::Unidentified(
-                    keyboard::key::NativeCode::Unidentified,
-                ),
-                location: keyboard::Location::Standard,
-                modifiers: keyboard::Modifiers::empty(),
-                text: None,
-                repeat,
-            })
-        };
-        assert!(super::super::key_event(bracket(true), status, window).is_some());
     }
 
     /// Not in the middle of a stroke, a drag of the gizmo, an orbit, a size

@@ -1116,35 +1116,23 @@ impl Hani {
     }
 
     /// A drag that adds was ended by something other than its button
-    /// coming up: a second button took the drag (`Hani::on_pointer`), or
-    /// the workspace changed under it (`Hani::end_an_open_stroke`).
-    /// Nothing is set down: the body in hand is put back as it was, its
-    /// stroke is closed with nothing in it, and the preview goes. Without
-    /// this the press was left for the next drag to set down (the review
-    /// of pull request 573).
+    /// coming up (`app/dropped_drag.rs`). Nothing is set down: the body in
+    /// hand is put back as it was, its stroke is closed with nothing in it,
+    /// and the press and its preview go. Does nothing where no press of an
+    /// insert is held, as under a stamp or a smoothing.
     pub(super) fn give_up_the_insert(&mut self) {
-        if !self.let_go_of_the_press() {
-            return;
-        }
-        // Through the door, as every write of the field here is.
-        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
-        drop(self.doc.active_volume_mut().end_stroke());
-        self.remesh_dirty();
-        self.refresh_overlay();
-    }
-
-    /// Let go of the press of a drag that adds, and of its preview, as the
-    /// next press would: nothing is set down and nothing put back. Whether
-    /// there was a press. The drawn overlay is the caller's to refresh.
-    pub(super) fn let_go_of_the_press(&mut self) -> bool {
         if self.inserts.press.take().is_none() {
-            return false;
+            return;
         }
         self.inserts.held = false;
         self.inserts.last = None;
         self.inserts.pieces.clear();
         self.inserts.preview.clear();
-        true
+        // Through the door, as every write of the field here is.
+        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
+        drop(self.doc.active_volume_mut().end_stroke());
+        self.remesh_dirty();
+        self.refresh_overlay();
     }
 
     /// The button came up on a drag that adds. A laid cable gets its far

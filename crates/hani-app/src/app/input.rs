@@ -4,6 +4,7 @@
 //! whether a modal owns the input, the sizing gesture, and the puck. Moved
 //! out of `app.rs` (issue 189).
 
+use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
 use super::*;
 
@@ -166,7 +167,10 @@ impl Hani {
             }
             ButtonAction::ToggleSymmetry => {
                 // Through the same gate the strip uses, and not a bare
-                // `toggled`: see `toggle_mirror`.
+                // `toggled`: see `toggle_mirror`. It is an entry of the
+                // history, so what the gizmo moved is one before it, as the
+                // guard on the messages has it for the strip and the key.
+                self.disarm_gizmo(true);
                 self.toggle_mirror(MirrorAxis::X);
             }
         }
@@ -494,17 +498,26 @@ impl Hani {
                 // Cancelled exactly as Escape cancels, rather than ignoring the
                 // press: ignoring it leaves the user in a modal drag with no
                 // exit that anything on screen tells them about.
-                if let Some(live) = &mut self.gizmo
-                    && live.grabbed.is_some()
-                    && self.drag.is_some_and(|drag| drag.button != button)
-                {
-                    live.placement = live.pinned;
-                    live.grabbed = None;
-                    self.drag = None;
-                    self.refresh_gizmo();
-                    self.status = "cancelled the drag".to_string();
+                if self.drag.is_some_and(|drag| {
+                    drag.button != button && matches!(drag.kind, DragKind::Transforming(_))
+                }) {
+                    self.end_the_drag(Ending::Abandoned);
                     return;
                 }
+
+                // A second button, or a second finger, while the sketch's
+                // or the ring's button is down does nothing: the release of
+                // the first is still to come, and does what it was drawn
+                // for. See `app/sketching.rs`.
+                if self.drag.is_some_and(|drag| {
+                    drag.button != button && matches!(drag.kind, DragKind::Cutting(..))
+                }) {
+                    return;
+                }
+                // One button is the drag's, so a press ends the drag there
+                // is, before anything the press does. See
+                // `app/dropped_drag.rs`.
+                self.end_the_drag(Ending::Dropped);
 
                 // An open menu swallows the next press: closing it is what the
                 // click was for, and sculpting as well would be a surprise.
@@ -605,27 +618,6 @@ impl Hani {
                     return;
                 }
 
-                // A second button, or a second finger, while the sketch's
-                // button is down does nothing: it would take the drag, and
-                // the release of the first would then find nothing to finish.
-                // See `app/sketching.rs`.
-                if self.drag.is_some_and(|drag| {
-                    drag.button != button
-                        && matches!(
-                            drag.kind,
-                            DragKind::Cutting(
-                                CutDrag::Carve
-                                    | CutDrag::Line
-                                    | CutDrag::Mask
-                                    | CutDrag::Revolve
-                                    | CutDrag::Stroke,
-                                _
-                            )
-                        )
-                }) {
-                    return;
-                }
-
                 let kind = match button {
                     // Left sculpts -- unless a hold-and-drag resize is in
                     // progress, in which case the pointer belongs to that
@@ -717,14 +709,6 @@ impl Hani {
                         }
                     }
                 };
-                // A second button takes the drag, and the release of the
-                // first then finds nothing: a drag that adds is given up,
-                // nothing set down. See `app/adding.rs`.
-                if self.drag.is_some_and(|drag| {
-                    drag.button != button && matches!(drag.kind, DragKind::Sculpt(..))
-                }) {
-                    self.give_up_the_insert();
-                }
                 self.drag_begun(button, kind, position);
             }
             PointerEvent::Released { button } => {
@@ -736,47 +720,11 @@ impl Hani {
                 if button == PointerButton::Left {
                     self.finish_row_drag();
                 }
-                if let Some(drag) = self.drag.filter(|drag| drag.button == button) {
-                    match drag.kind {
-                        DragKind::Cutting(CutDrag::Ring, _) => {
-                            // The ring let go. See `app/ring_cut.rs`.
-                            self.ring_released();
-                        }
-                        // The drag recorded what it was begun as, and
-                        // whether it smooths. See `app/sketching.rs`.
-                        DragKind::Cutting(what, begun) => {
-                            self.sketch_released(drag.origin, what, begun)
-                        }
-                        _ => {}
-                    }
-                    // **The one place the field is rebuilt**, and it is the
-                    // release rather than the motion: a bake per frame would be
-                    // hundreds of trilinear passes for one gesture, and the
-                    // preview box is what stands in for the model in the
-                    // meantime.
-                    if matches!(drag.kind, DragKind::Transforming(_)) {
-                        if let Some(live) = &mut self.gizmo {
-                            live.grabbed = None;
-                        }
-                        self.rebake_gizmo();
-                        self.refresh_gizmo();
-                    }
-                    // A mask gesture ends the same way a sculpt one does, and
-                    // through the same function: both opened the same recorder,
-                    // and one gesture is one entry whichever of the two maps it
-                    // wrote.
-                    if matches!(drag.kind, DragKind::Sculpt(..) | DragKind::Masking(_)) {
-                        // What a drag that adds does when the button comes
-                        // up: a cable's far end, or a body of its own. Not
-                        // a smoothing's: see `app/shift_smooths.rs`.
-                        self.release_the_press();
-                        self.finish_stroke();
-                    }
-                    // A right click opens nothing: the tool's own controls are
-                    // Space's, at the pointer, as ZBrush's are (issue 240, see
-                    // `app/at_pointer.rs`). A right press is an orbit or a
-                    // pan, whether or not it moved.
-                    self.drag = None;
+                // Only the drag's own button, and only a drag still held:
+                // one ended already has nothing more to do. See
+                // `app/dropped_drag.rs`.
+                if self.drag.is_some_and(|drag| drag.button == button) {
+                    self.end_the_drag(Ending::Released);
                 }
                 self.refresh_overlay();
             }
