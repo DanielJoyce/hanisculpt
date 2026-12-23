@@ -23,6 +23,15 @@ before it, see the
 
 ## Unreleased
 
+### Changed: a large displacement map keeps up with the pointer
+
+*Stud*, *Horn*, *Shingle* and the maps you take in lagged a quarter of a
+second and more behind the pointer when dragged out large, and more with
+mirrors or copies round an axis. At its largest a map now takes a sixth
+of the time a move or less, and a third or less with mirrors or copies.
+The copy of the model it made, up to 256 MB and kept until HaniSculpt was
+closed, is no longer made. What is set down is the same as before.
+
 ### Changed: Shift in Paint blends the paint, and never touches the shape
 
 A stroke with Shift held in Paint, or with a pen's Smooth button,

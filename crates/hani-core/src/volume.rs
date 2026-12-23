@@ -35,7 +35,7 @@ pub use settled::Settled;
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.
 mod sampler;
-pub use sampler::Sampler;
+pub use sampler::{Held, Sampler};
 
 // A region laid onto the mask, added or taken away. See
 // `volume/mask_region.rs`.
@@ -301,6 +301,11 @@ pub struct EditCost {
 /// time. An edit with more to offer says so through [`VoxelEdit::run`]: see
 /// [`Volume::edit_voxels_by_runs`].
 pub trait VoxelEdit: Sync {
+    /// Whether the edit works from what each voxel held **before the open
+    /// stroke**. One that does is asked through [`VoxelEdit::since`] for
+    /// every voxel, and through nothing else.
+    const SINCE: bool = false;
+
     /// The value a voxel is to hold, given what it holds: its coordinate, its
     /// position in the world, its value, and how much of the edit the mask
     /// lets through, in `0..=1`.
@@ -325,6 +330,32 @@ pub trait VoxelEdit: Sync {
     ) -> (usize, bool) {
         (0, false)
     }
+
+    /// Do the edit to a run of voxels along X as [`VoxelEdit::run`] does,
+    /// and to all of it, given what the brick they are in held before the
+    /// open stroke as well: `before`, read at `local`, which is where the
+    /// first voxel is in the brick, and on along X. With no stroke open it
+    /// is `None`, and what a voxel held before is what it holds. A run may
+    /// be one voxel. Returns whether any of them changed.
+    ///
+    /// Read out of the stroke's undo record, which has every brick an edit
+    /// writes as it was before the first edit that wrote it, so that an edit
+    /// which works from the body as it was needs no copy of its box
+    /// ([`Volume::snapshot_before`]): neither the time a copy takes, nor the
+    /// memory, nor its bound on how big the box may be.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn since(
+        &self,
+        first: IVec3,
+        values: &mut [f32],
+        _before: Option<Held<'_>>,
+        _local: IVec3,
+        voxel_size: f32,
+        free: f32,
+    ) -> bool {
+        self.run(first, values, voxel_size, free).1
+    }
 }
 
 impl<F> VoxelEdit for F
@@ -335,6 +366,16 @@ where
     fn voxel(&self, voxel: IVec3, position: Vec3, value: f32, free: f32) -> f32 {
         self(voxel, position, value, free)
     }
+}
+
+/// What the brick at `coord` held before the open stroke, out of the
+/// stroke's record `recorder`: for a brick the record has, which is every
+/// brick an edit is writing. `None` with no stroke open.
+fn held_before(
+    recorder: Option<&FxHashMap<BrickCoord, Option<Brick>>>,
+    coord: BrickCoord,
+) -> Option<Held<'_>> {
+    recorder?.get(&coord).map(|prior| Held::of(prior.as_ref()))
 }
 
 /// The fewest voxels worth offering to [`VoxelEdit::run`].
@@ -522,6 +563,7 @@ fn write_voxels<F>(
     freedom: Freedom<'_>,
     settled: Option<&[u32; BRICK_DIM * BRICK_DIM]>,
     ball: Option<&Ball>,
+    before: Option<Held<'_>>,
     edit: &F,
 ) -> bool
 where
@@ -568,6 +610,22 @@ where
                     (wy - origin.y) as usize,
                     (wz - origin.z) as usize,
                 );
+                // An edit that works from the field before the stroke is
+                // asked the one way, a voxel at a time where the mask is not
+                // one value. See `VoxelEdit::since`.
+                if F::SINCE {
+                    let (run, free) = match uniform {
+                        Some(free) => {
+                            let open = (!(rest >> across)).trailing_ones() as i32;
+                            (open.min(to - wx + 1), free)
+                        }
+                        None => (1, freedom.at(index)),
+                    };
+                    let values = &mut data[index..index + run as usize];
+                    changed |= edit.since(voxel, values, before, voxel - origin, voxel_size, free);
+                    wx += run;
+                    continue;
+                }
                 // A run of voxels that are all to be visited, under one
                 // freedom, is offered to the edit whole. See `VoxelEdit`.
                 if let Some(free) = uniform {
@@ -2314,6 +2372,21 @@ impl Volume {
         self.edit_voxels_skipping(v_min, v_max, reach, use_mask, settled, None, decide, edit);
     }
 
+    /// [`Volume::edit_voxels_leaving`], for an edit that works from what each
+    /// voxel held before the open stroke: see [`VoxelEdit::since`].
+    pub(crate) fn edit_voxels_since(
+        &mut self,
+        v_min: IVec3,
+        v_max: IVec3,
+        use_mask: bool,
+        decide: impl Fn(&BrickPreview) -> BrickVerdict,
+        leave: impl Fn(BrickCoord, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
+        edit: impl VoxelEdit,
+    ) {
+        let (none, given) = (Settled::NONE, Some(&leave as &Leave<'_>));
+        self.edit_voxels_skipping(v_min, v_max, 0, use_mask, none, given, decide, edit);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn edit_voxels_skipping(
         &mut self,
@@ -2682,9 +2755,10 @@ impl Volume {
             let brick = self.bricks.entry(coord).or_insert(Brick::Uniform(OUTSIDE));
             let was_uniform = matches!(brick, Brick::Uniform(_));
             let data = brick.make_dense();
+            let before = if F::SINCE { held_before(self.recorder.as_ref(), coord) } else { None };
 
             let changed = write_voxels(
-                data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, edit,
+                data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, before, edit,
             );
             let written = began.map(|began| began.elapsed());
             if changed {
@@ -2785,7 +2859,10 @@ impl Volume {
         // and `edit` only reads, so there is nothing to synchronise. The mask
         // is shared and read-only for the whole stroke, so resolving each
         // brick's slab in here rather than while lifting the bricks out costs a
-        // map lookup per brick on a worker instead of on this thread.
+        // map lookup per brick on a worker instead of on this thread. The
+        // stroke's record is as still: every brick that is written went into
+        // it above.
+        let recorder = self.recorder.as_ref();
         taken.par_iter_mut().for_each(|entry| {
             let origin = entry.coord.origin();
             let freedom = Freedom::resolve(mask, entry.coord);
@@ -2795,8 +2872,9 @@ impl Volume {
             let detail = matches!(entry.brick, Brick::Dense(_));
             let settled = skips.lines(entry.coord, detail, &mut lines).then_some(&lines);
             let data = entry.brick.make_dense();
+            let before = if F::SINCE { held_before(recorder, entry.coord) } else { None };
             entry.changed = write_voxels(
-                data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, edit,
+                data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, before, edit,
             );
         });
         let written = began.map(|began| began.elapsed());

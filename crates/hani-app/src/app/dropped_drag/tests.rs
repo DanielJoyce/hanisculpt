@@ -14,6 +14,7 @@ use super::super::test_support::{
 };
 use super::super::{DragKind, Hani, Tool};
 use crate::app::adding::Insert;
+use crate::app::maps::MapOf;
 use crate::devices::spacemouse::ButtonAction;
 use crate::message::{
     AddMessage, ConfirmChoice, LensMessage, Message, PointerButton, PointerEvent, StudioMessage,
@@ -21,7 +22,7 @@ use crate::message::{
 };
 use crate::pen::{PenAction, PenButton};
 use hani_core::BrushKind;
-use hani_core::solid::Form;
+use hani_core::solid::{BuiltInMap, Form};
 
 /// What a case drags.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,11 +54,14 @@ impl With {
         With::Stamp(1.0),
         With::Blend,
     ];
-    /// What sets nothing down before its release.
-    const PARTS: [With; 3] = [
+    /// What is kept only by its release. A map is stamped on the model at
+    /// every move of its drag, in a stroke that is held open, and the others
+    /// are a preview until then.
+    const PARTS: [With; 4] = [
         With::Insert(Insert::Shape(Form::Ball)),
         With::Insert(Insert::Laid),
         With::Insert(Insert::Hung),
+        With::Insert(Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud))),
     ];
 }
 
@@ -489,7 +493,7 @@ fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
 /// there: the stroke before it is still on the model and still the entry on
 /// top, and the next undo is the one that takes it.
 ///
-/// A second and a half: three parts by three roads, undo and redo, each on
+/// A second and a half: four parts by three roads, undo and redo, each on
 /// a stroke of its own.
 #[test]
 fn undo_and_redo_with_a_part_in_hand_only_drop_it() {
