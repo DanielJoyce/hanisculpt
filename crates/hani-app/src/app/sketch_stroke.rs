@@ -236,10 +236,9 @@ impl Hani {
         let last = group.moves().len().saturating_sub(1);
         for (index, &pixel) in group.moves().iter().enumerate() {
             self.batching = index < last;
+            // The last of them ends the frame. See `end_the_frame`.
             self.sculpt_to(pixel, group.direction, false);
         }
-        // The frame's end, whatever its last move did. See `end_the_frame`.
-        self.end_the_frame();
 
         self.batching = batching;
         self.put_the_hand_back(hand);

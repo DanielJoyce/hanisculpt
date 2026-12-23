@@ -120,9 +120,35 @@ fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     frames_until_laid(&mut app);
     // An action finishes what still waits for the shape.
     app.finish_waiting_stamps();
-    set_relief_in_background(false);
     assert!(body_bytes(&app) == reference, "not the stroke laid whole");
     assert_eq!(app.history.stats().undo_entries, entries + 1, "not one undo entry");
+
+    // And one in the middle of the line finds both laid.
+    let mut app = sponge();
+    app.studio.rows.budget = Some(Duration::ZERO);
+    line_applied(&mut app);
+    update(&mut app, Message::BrushRadiusChanged(2.0));
+    set_relief_in_background(false);
+    assert!(app.painting.waiting.is_empty(), "stamps wait for the shape after an action");
+    assert!(body_bytes(&app) == reference, "an action found part of the line");
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "an action found no entry");
+}
+
+/// However many groups of a line one message lays, the bricks they changed
+/// are meshed once, and not once a group.
+#[test]
+fn a_line_laid_at_once_is_meshed_once() {
+    let mut app = set_up(Setup::Brush, Some(Shape::Line));
+    // The new document's own meshing is counted in the frame before.
+    update(&mut app, Message::Frame);
+    line_applied(&mut app);
+    update(&mut app, Message::Frame);
+    let meshed = app.phases.last().meshed as usize;
+    update(&mut app, Message::Undo);
+    let changed = app.perf.dirty_bricks;
+    assert!(changed > 0, "the undo meshed nothing");
+    // The press is meshed by itself.
+    assert!(meshed <= 2 * changed, "{meshed} bricks meshed where {changed} changed");
 }
 
 /// **What reads or changes the body finds the stroke finished**: each of
@@ -207,9 +233,15 @@ fn the_brush_sized_by_a_move_leaves_the_line_as_it_was_applied() {
     app.sizing_started(SizingTarget::Radius);
     assert!(app.rows_owed(), "the fixture owes nothing");
     let at = app.cursor.expect("no pointer");
+    // Two moves in a frame: the first lays the rest, and only the last of a
+    // frame's moves may mesh.
     moved(&mut app, at + Vec2::new(40.0, 0.0));
+    moved(&mut app, at + Vec2::new(50.0, 0.0));
     update(&mut app, Message::Frame);
     assert_ne!(app.brush.radius, radius, "the move sized nothing");
+    let mut unmeshed = Vec::new();
+    app.doc.take_dirty(&mut unmeshed);
+    assert!(unmeshed.is_empty(), "{} bricks were laid on and not meshed", unmeshed.len());
     frames_until_laid(&mut app);
     assert!(body_bytes(&app) == reference, "the line was laid with another brush");
 }

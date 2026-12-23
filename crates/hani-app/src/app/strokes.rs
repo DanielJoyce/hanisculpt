@@ -793,8 +793,7 @@ impl Hani {
     /// laid since the last, made once (`hani_core::brush::reach`'s
     /// `frame.rs`). Called at the last move of a frame, whether it stamped or
     /// ran off the model; after the moves of a frame are handled, whatever
-    /// the last of them did (`Hani::handle_moves`, and for a sketched line's
-    /// `Hani::lay_a_hands_frame`); and at a stroke's end.
+    /// the last of them did (`Hani::handle_moves`); and at a stroke's end.
     /// Every other way out of a stroke (Escape, the focus lost, the pen
     /// leaving, a tool or a body chosen) comes as a message, and the moves
     /// are handled before any message is (`update`), so a frame open is
