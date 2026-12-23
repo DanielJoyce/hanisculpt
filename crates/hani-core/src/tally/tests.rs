@@ -303,7 +303,7 @@ fn what_another_thread_does_is_not_counted() {
 }
 
 /// By a clock that is told the time: ten of visiting, four of them copying
-/// inside it, then three of nothing's and two of meshing.
+/// inside it, then three of nothing's, two of meshing and one of scanning.
 #[test]
 fn each_moment_is_charged_once_to_the_innermost_part() {
     let start = Instant::now();
@@ -315,9 +315,13 @@ fn each_moment_is_charged_once_to_the_innermost_part() {
     clock.end(at(10));
     clock.begin(Part::Meshing, at(13));
     clock.end(at(15));
+    clock.begin(Part::Scanning, at(15));
+    clock.end(at(16));
     let ms = Duration::from_millis;
     let spent = clock.taken(at(20));
-    assert_eq!(spent, Spent { copying: ms(4), visiting: [ms(0), ms(6), ms(0)], meshing: ms(2) });
+    let visiting = [ms(0), ms(6), ms(0)];
+    let wanted = Spent { copying: ms(4), visiting, scanning: ms(1), meshing: ms(2) };
+    assert_eq!(spent, wanted);
     assert_eq!(clock.taken(at(30)), Spent::default(), "handed over once");
 }
 

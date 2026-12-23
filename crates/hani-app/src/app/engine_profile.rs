@@ -156,6 +156,7 @@ impl Meter {
         for (all, grid) in spending.parts.visiting.iter_mut().zip(parts.visiting) {
             *all += grid;
         }
+        spending.parts.scanning += parts.scanning;
         spending.parts.meshing += parts.meshing;
         if took > spending.longest {
             spending.longest = took;
@@ -471,7 +472,7 @@ fn ms(time: Duration) -> f64 {
 /// What is left of `whole` once its parts are taken out of it.
 fn rest_of(whole: Duration, parts: &tally::Spent) -> Duration {
     let visiting: Duration = parts.visiting.iter().sum();
-    whole.saturating_sub(parts.copying + visiting + parts.meshing)
+    whole.saturating_sub(parts.copying + visiting + parts.scanning + parts.meshing)
 }
 
 /// What the common operations copy, visit, mark and mesh, beside what they
@@ -530,32 +531,34 @@ fn what_the_operations_count() {
 fn what_the_operations_take() {
     tally::clock(true);
     println!(
-        "| Operation | Whole, ms | Copying | Visiting the field | the mask | the paint | Meshing \
-         | The rest | Longest message |\n|---|---|---|---|---|---|---|---|---|"
+        "| Operation | Whole, ms | Copying | Visiting the field | the mask | the paint | Scanning \
+         | Meshing | The rest | Longest message |\n|---|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
         let spent = operation.played(Meter::timing);
         let parts = spent.parts;
         let [field, mask, paint] = parts.visiting;
         println!(
-            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
+            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
             operation.name,
             ms(spent.whole),
             ms(parts.copying),
             ms(field),
             ms(mask),
             ms(paint),
+            ms(parts.scanning),
             ms(parts.meshing),
             ms(rest_of(spent.whole, &parts)),
             ms(spent.longest),
         );
         let longest = &spent.longest_parts;
         eprintln!(
-            "    {}: the longest was {}, copying {:.1}, visiting {:.1?}, meshing {:.1}, the rest {:.1}",
+            "    {}: the longest was {}, copying {:.1}, visiting {:.1?}, scanning {:.1}, meshing {:.1}, the rest {:.1}",
             operation.name,
             spent.longest_was,
             ms(longest.copying),
             longest.visiting.map(ms),
+            ms(longest.scanning),
             ms(longest.meshing),
             ms(rest_of(spent.longest, longest)),
         );

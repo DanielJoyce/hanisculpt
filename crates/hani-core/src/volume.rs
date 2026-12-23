@@ -3081,9 +3081,12 @@ impl Volume {
     /// back, while the recorder holds bricks copied out before the stroke wrote
     /// them.
     pub fn end_stroke(&mut self) -> Option<StrokeEdit> {
-        self.mask.collapse();
-        self.paint.collapse();
-        self.layers.collapse_all();
+        {
+            let _scanning = tally::during(Part::Scanning);
+            self.mask.collapse();
+            self.paint.collapse();
+            self.layers.collapse_all();
+        }
         // Each layer's record under its id, the active one's from the
         // volume's own recorder. Taken before the field's, which returns
         // early when no stroke was open.
@@ -3525,6 +3528,7 @@ impl Volume {
     /// [`crate::mask::MaskField::revision`] is for: the caller caches this and
     /// asks the revision whether the cache is still good.
     pub fn mask_fill(&self) -> f32 {
+        let _scanning = tally::during(Part::Scanning);
         let mut bricks = 0u64;
         let mut sum = 0u64;
         for coord in self.bricks.keys().copied() {

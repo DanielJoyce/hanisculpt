@@ -62,6 +62,10 @@ pub enum Grid {
 pub enum Part {
     Copying,
     Visiting(Grid),
+    /// Reading voxel after voxel and writing none: the search of a stamp's box
+    /// for surface that is new, the look for bricks of one value at the end of
+    /// a stroke, the share of a body that is masked. Timed and not counted.
+    Scanning,
     Meshing,
 }
 
@@ -271,6 +275,7 @@ mod on {
         pub copying: Duration,
         /// By [`Grid`], as the voxels are counted.
         pub visiting: [Duration; 3],
+        pub scanning: Duration,
         pub meshing: Duration,
     }
 
@@ -309,6 +314,7 @@ mod on {
             match self.under_way.last() {
                 Some(Part::Copying) => self.spent.copying += passed,
                 Some(Part::Visiting(grid)) => self.spent.visiting[*grid as usize] += passed,
+                Some(Part::Scanning) => self.spent.scanning += passed,
                 Some(Part::Meshing) => self.spent.meshing += passed,
                 None => {}
             }
