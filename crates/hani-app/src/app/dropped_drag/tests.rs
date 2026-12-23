@@ -442,6 +442,8 @@ impl By {
 /// stroke in hand and no other, and nothing of it is laid by the moves that
 /// go on after; a redo brings it back whole, and a redo in the middle of a
 /// stroke has nothing to bring back.
+///
+/// Three seconds: seven strokes by three roads, each whole and cut short.
 #[test]
 fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
     for with in With::STROKES {
@@ -486,6 +488,9 @@ fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
 /// Undo and redo with a part or a cable in hand put that down and stop
 /// there: the stroke before it is still on the model and still the entry on
 /// top, and the next undo is the one that takes it.
+///
+/// A second and a half: three parts by three roads, undo and redo, each on
+/// a stroke of its own.
 #[test]
 fn undo_and_redo_with_a_part_in_hand_only_drop_it() {
     for with in With::PARTS {
@@ -547,6 +552,8 @@ fn a_body_moved(let_go: bool) -> Hani {
 /// the ball before the stroke. The puck's and the pen's went past the guard
 /// that makes the move an entry, and the stroke before it was undone under
 /// a body that had moved: it could never be taken back.
+///
+/// A second and a half: a whole body is resampled in each of eighteen runs.
 #[test]
 fn a_step_asked_for_past_the_guards_finds_the_gizmo_s_move_an_entry() {
     let fresh = digest(&holding(With::STROKES[0]));
