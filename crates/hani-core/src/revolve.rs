@@ -63,6 +63,7 @@ use rayon::prelude::*;
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::outline::{EdgeTree, Table};
 use crate::shell::{settled, voxel_of};
+use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
 
 /// Moved to [`crate::outline`], where the sweep cutter reads it too.
@@ -217,6 +218,7 @@ fn spun(voxel_size: f32, how: &Revolve, section: &EdgeTree) -> Result<Volume, Re
         }
     }
     let half_diagonal = (BRICK_DIM as f32 * 0.5) * 3f32.sqrt() * voxel_size;
+    let _visiting = tally::during(Part::Visiting(Grid::Field));
     let built: Vec<(BrickCoord, Brick)> = coords
         .par_iter()
         .filter_map(|&coord| {

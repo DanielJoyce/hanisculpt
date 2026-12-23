@@ -839,7 +839,8 @@ fast-drag row sits close enough to its budget that a busy desktop decides it.
 On the studio branch there is more to measure with, and a record of what was
 measured: phase timings behind the Info toggle, a stroke that can be recorded
 and replayed for a table of what it cost (`HANI_RECORD`, `HANI_REPLAY`),
-and a stroke timed with no window. See [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+a stroke timed with no window, and fifteen operations side by side. See
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 Sculpting and painting are spread over every thread the machine has.
 *Worker threads*, in Preferences' THIS APPLICATION, sets how many, and *Measure* times a
 stroke's kind of work at each count and picks the fewest that are as

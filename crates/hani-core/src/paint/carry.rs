@@ -26,6 +26,7 @@ use rustc_hash::FxHashMap;
 
 use super::field::{BARE, PaintField, Rgba};
 use crate::brick::{Brick, BrickCoord, NARROW_BAND};
+use crate::tally::{self, Part};
 use crate::volume::Volume;
 
 /// How far along the normal a new voxel looks for paint, in voxels: the
@@ -41,6 +42,7 @@ impl Volume {
         if self.layer_fields().iter().all(|field| field.is_empty()) {
             return 0;
         }
+        let _scanning = tally::during(Part::Scanning);
         // Which voxels are new to the band, and which way is out at each,
         // once for every layer: the field is the same under all of them. A
         // brick with no paint in it or beside it in any layer has none to

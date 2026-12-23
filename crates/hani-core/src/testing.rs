@@ -24,13 +24,21 @@ use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
+mod changes;
 mod readings;
 mod scratch;
+pub use changes::{Changed, Kept};
 pub use readings::{
     Bytes, assert_same_bytes, digest_of, field_digest, mask_bytes, painted_cells,
     same_bricks_and_field, solid_voxels, stored_mask, voxels_that_differ,
 };
 pub use scratch::Scratch;
+
+/// What an operation copies, visits and marks (`tally.rs`), counted for a test
+/// by [`tally::counted`] and for an instrument by [`tally::count_everywhere`].
+pub mod tally {
+    pub use crate::tally::{Grid, Spent, Tally, clock, count_everywhere, counted, spent, taken};
+}
 
 /// A seeded xorshift.
 ///
@@ -214,20 +222,26 @@ pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
             continue;
         }
         volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
-        // Taken apart by name, so that a field added to a mesh does not
-        // compile until it is counted here.
-        let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = &mesh;
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(bytemuck::cast_slice(vertices));
-        bytes.extend_from_slice(bytemuck::cast_slice(indices));
-        bytes.extend_from_slice(bytemuck::cast_slice(cells));
-        bytes.extend_from_slice(mask);
-        bytes.extend_from_slice(bytemuck::cast_slice(paint));
-        bytes.extend_from_slice(bytemuck::cast_slice(finish));
-        bytes.extend_from_slice(cavity);
-        drawn.insert(coord, bytes);
+        drawn.insert(coord, mesh_bytes(&mesh));
     }
     drawn
+}
+
+/// Every byte `mesh` is drawn from, one array after another: two meshes with
+/// the same bytes are drawn the same.
+pub fn mesh_bytes(mesh: &BrickMesh) -> Vec<u8> {
+    // Taken apart by name, so that a field added to a mesh does not
+    // compile until it is counted here.
+    let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = mesh;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(bytemuck::cast_slice(vertices));
+    bytes.extend_from_slice(bytemuck::cast_slice(indices));
+    bytes.extend_from_slice(bytemuck::cast_slice(cells));
+    bytes.extend_from_slice(mask);
+    bytes.extend_from_slice(bytemuck::cast_slice(paint));
+    bytes.extend_from_slice(bytemuck::cast_slice(finish));
+    bytes.extend_from_slice(cavity);
+    bytes
 }
 
 /// The bricks whose mesh is not the same in `before` and `after`

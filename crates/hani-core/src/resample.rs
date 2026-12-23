@@ -25,6 +25,7 @@ use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::region::FieldRegion;
+use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
 
 /// Samples above which a new brick reads through the volume rather than
@@ -85,13 +86,21 @@ impl Volume {
     /// The work that remains runs across every core.
     pub fn resampled(&self, voxel_size: f32) -> Volume {
         assert!(voxel_size > 0.0, "voxel size must be positive");
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
 
         let mut resampled = Volume::new(voxel_size);
         // Before the empty-field return, not after it: a mask can protect empty
         // space -- that is what stops Draw growing material there -- so a body
         // with no bricks at all can still have one to carry.
-        resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size));
-        resampled.carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
+        {
+            let _visiting = tally::during(Part::Visiting(Grid::Mask));
+            resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size));
+        }
+        {
+            let _visiting = tally::during(Part::Visiting(Grid::Paint));
+            resampled
+                .carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
+        }
         let Some((world_min, world_max)) = self.world_bounds() else {
             return resampled;
         };

@@ -95,6 +95,21 @@ A ring drawn on the ball the application opens with, and on the same ball at a
 quarter of the voxel size (4610 dense bricks), through the application's own
 pointer path. No renderer is involved, so the upload and draw rows are empty.
 
+### The operations, side by side
+
+```bash
+cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_count
+cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_take
+```
+
+Fifteen common operations on one large model (issue 667), as two tables. The
+first is counts: voxels visited and changed, bricks marked and drawn
+differently, bytes copied and written. They come out the same on any machine,
+so it need not be alone. The second is times by cause, on the thread that
+draws, and does. **Run the first before making one operation quicker**, to see
+whether others pay for the same thing, and both after a change to a door they
+share. `app/engine_profile.rs`, over the counters of `hani_core::testing::tally`.
+
 ### The core's own
 
 `cargo bench -p hani-core --bench budget` times stamps and the remesh on one
@@ -4484,6 +4499,154 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
   costs a CI run a minute or two: 58 to 138 s by the clock in the runs above.
 - **Tried and dropped:** a small program timed first, to say how fast a runner
   is. It took 2.5 to 3.5 s on one model, and did not go as the tests go.
+
+### Where the common operations' time goes (2026-12-23, issue 667)
+
+Fifteen operations on one large model, to say which of the engine's shared
+costs to mend first. Nothing was made quicker here. The instruments are
+`what_the_operations_count` and `what_the_operations_take` (commands under "The
+operations, side by side" above).
+
+**The model** is the ball the application opens with at a quarter of its voxel:
+4,610 dense bricks of field, all of them painted, 1,246 dense bricks of mask
+over half of it. Paint in every brick is the worst case for the paint columns:
+a body with no paint pays none of them. "Move, no mask" has no mask, the
+resample starts at twice that voxel, and the merge has a second ball (6,073
+dense bricks in all).
+
+**Counts.** They do not depend on the machine or its load. Changed is found by
+reading the bodies before and after each message, and drawn differently by the
+bytes of each brick's mesh, so neither trusts the counters. Written is the
+changed voxels' bytes, or the file's for the save. MB is a million bytes. A
+brick dropped, or put back whole as an undo does, changes and is not visited.
+
+| Operation | Messages | Voxels visited, M | Changed, M | Bricks marked | Drawn differently | Copied, MB | Written, MB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Draw, 3 mm | 100 | 10.97 | 0.64 | 928 | 208 | 116.3 | 2.6 |
+| Draw, largest | 100 | 33.90 | 1.18 | 3,536 | 276 | 389.4 | 4.7 |
+| Smooth, largest | 100 | 32.62 | 0.85 | 3,536 | 279 | 389.3 | 3.4 |
+| Move, largest, over a mask | 52 | 362.71 | 4.80 | 10,472 | 974 | 628.9 | 16.5 |
+| Move, largest, no mask | 52 | 193.15 | 6.60 | 10,752 | 1,556 | 285.4 | 26.4 |
+| Paint, 3 mm | 100 | 11.19 | 0.30 | 772 | 191 | 51.6 | 1.2 |
+| A ball set down, 240 px | 21 | 490.55 | 162.83 | 43,355 | 11,534 | 507.7 | 651.3 |
+| A map set down, at its largest | 21 | 17.26 | 3.82 | 2,848 | 811 | 24.6 | 15.3 |
+| A straight cut | 24 | 40.53 | 28.48 | 7,498 | 2,029 | 64.4 | 113.9 |
+| A drawn cut, a loop | 132 | 38.24 | 18.01 | 3,232 | 1,016 | 21.8 | 72.0 |
+| A revolve | 64 | 207.68 | 25.54 | 4,960 | 1,379 | 0.0 | 102.2 |
+| A merge of two bodies | 2 | 197.72 | 117.50 | 23,293 | 4,223 | 45.0 | 398.8 |
+| A resample to half the voxel | 1 | 942.21 | 180.78 | 23,293 | 5,230 | 370.9 | 526.4 |
+| An undo of the wide Smooth | 1 | 0.00 | 0.27 | 315 | 120 | 18.7 | 1.1 |
+| A save | 2 | 0.00 | 0.00 | 0 | 0 | 645.1 | 677.5 |
+
+**Times**, in ms, of the thread that draws: release, the machine to itself
+(Intel i7-10850H, 12 threads, no renderer), one run of 95.5 s. The load was
+13.55 before it, from runs that then ended, and 7.54 after. A run before it
+agreed within 4 in a hundred on every whole over 20 ms. The tree is main at
+d7beb8f5, which has shared bricks (658), the large map (662) and the stroke
+over frames (665), and not the mesher's kept scratch (671). **The loop and the
+revolve, in both tables, are from before the outline measured by its near edges
+(659)**, which made both quicker: they are not what those two cost now. Scanning
+is reading voxels and writing none.
+
+| Operation | Whole | Copying | Visiting the field | the mask | the paint | Scanning | Meshing | The rest | Longest message |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Draw, 3 mm | 145.0 | 8.7 | 27.3 | 0 | 19.2 | 61.9 | 21.2 | 6.8 | 10.7 |
+| Draw, largest | 300.4 | 34.5 | 47.6 | 0 | 52.5 | 111.4 | 36.5 | 17.9 | 42.3 |
+| Smooth, largest | 272.7 | 34.5 | 38.8 | 0 | 50.6 | 90.8 | 36.0 | 21.9 | 36.5 |
+| Move, largest, over a mask | 7,079.5 | 89.3 | 505.0 | 5,214.0 | 519.0 | 600.0 | 113.6 | 38.6 | 329.4 |
+| Move, largest, no mask | 1,282.3 | 12.3 | 575.3 | 0 | 553.5 | 9.2 | 110.6 | 21.3 | 54.5 |
+| Paint, 3 mm | 60.3 | 0 | 0 | 0 | 24.9 | 11.6 | 17.6 | 6.2 | 12.0 |
+| A ball set down, 240 px | 1,146.1 | 51.2 | 676.5 | 0 | 0 | 34.8 | 307.1 | 76.6 | 702.0 |
+| A map set down, at its largest | 218.1 | 3.5 | 129.0 | 0 | 0 | 11.4 | 42.1 | 32.1 | 26.3 |
+| A straight cut | 122.9 | 11.2 | 51.7 | 0 | 0 | 11.4 | 47.6 | 1.0 | 122.8 |
+| A drawn cut, a loop | 366.4 | 3.2 | 317.2 | 0 | 0 | 11.3 | 33.2 | 1.5 | 366.3 |
+| A revolve | 786.2 | 0 | 744.8 | 0 | 0 | 0 | 29.3 | 12.2 | 783.3 |
+| A merge of two bodies | 4,036.0 | 8.2 | 14.6 | 83.2 | 3,706.2 | 39.6 | 151.9 | 32.2 | 4,010.8 |
+| A resample to half the voxel | 2,686.9 | 0 | 1,448.3 | 284.4 | 738.0 | 51.1 | 141.0 | 24.1 | 2,686.9 |
+| An undo of the wide Smooth | 10.6 | 5.1 | 0 | 0 | 0 | 0 | 4.8 | 0.7 | 10.6 |
+| A save | 521.8 | 176.3 | 0 | 0 | 0 | 0 | 0 | 345.5 | 176.8 |
+
+The save's rest is the wait for the writer's thread, which does not hold the
+drawing thread. Everything else in the table holds it.
+
+**Shares**, arithmetic from the two tables. The first column adds the fifteen
+wholes up (19,035 ms), and the masked Move, the merge and the resample are 73%
+of that. The second is the mean of the fifteen rows' own shares, each row
+weighing the same. Neither is how often a person does each.
+
+| Cause | Of all the time | Mean of the rows |
+|---|---:|---:|
+| Visiting voxels | 83% | 56% |
+| of that, voxels that came out unchanged, at most | 75% | 46% |
+| Scanning, writing nothing | 5% | 11% |
+| Meshing | 6% | 15% |
+| of that, bricks that came out the same, at most | 5% | 11% |
+| Copying | 2% | 9% |
+| The rest | 3% | 9% |
+
+"At most" since a voxel may have to be worked out to learn that it does not
+change, and since a row's time is shared out as if each of its voxels or bricks
+cost the same.
+
+**What it says of issue 667's order.**
+
+1. **Step 3 first, visiting, and the mask and the paint before the field.** Of
+   15,822 ms of visiting, 5,582 are the mask's, 5,664 the paint's and 4,576 the
+   field's. The field's door plans what to skip and runs across the cores.
+   `edit_mask` and `edit_paint` run on one core. The first skips nothing in its
+   box, and the second only the bricks and the voxels with no surface. The
+   masked Move asks nearly the same of a voxel in field and mask. It goes over
+   96M of the field, across all the cores, in 5 ns of the clock each, and 198M
+   of the mask, on one core, in 26 (arithmetic, from the voxels by grid that
+   the instrument prints under its table). Of
+   the paint's, 3,706 ms are the merge's union, which is a loop of its own and
+   wants a mend of its own, 738 the resample's, and about 1,200 `edit_paint`'s.
+   The marks (issue 664) are the last part of this step: at most 865 ms of the
+   whole table.
+2. **Step 4 next, long work off the drawing thread.** Seven operations hold it
+   for over 100 ms in one message that is not copying: the merge, the resample,
+   the revolve, the ball, the loop, the masked Move and the straight cut. The
+   resample and the revolve run across the cores already, so step 3 may shorten
+   them and is unlikely to bring them under a frame.
+3. **Step 2 last, copies.** They are 438 ms of 19,035. Where they do matter is
+   the save's press, which is 176 of its 177 ms, and an undo, 5 of 11 ms. Paint
+   and mask as shared bricks (issue 661) is for those two and for memory.
+
+**What was not expected.**
+
+- **The mask is the masked Move:** 5,214 of 7,080 ms. The same drag with no
+  mask is 1,282.
+- **A merge is its paint:** 3,706 of 4,036 ms, on one core. For each voxel whose
+  paint in the other body differs from what is there, it asks that body for
+  material, which is up to 28 lookups of the field. How much of the time is
+  those lookups was not split.
+- **Carrying paint is about half of a Draw or a wide Smooth** on a painted body.
+  The search for new surface (`carry_paint_onto_new_surface`) is on one core and
+  is most of the scanning, and the paint visited is what it then writes through.
+- **The mask card reads the whole mask at every move of a masked Move,** about
+  590 ms of it (arithmetic: the scanning of the two Moves, one less the other).
+  `Volume::mask_fill` says of itself that it cannot be afforded each frame. The
+  revision that guards it changes at each move.
+- **The end of a stroke reads the body's whole mask and paint** to fold bricks
+  of one value, whatever the stroke touched: about 11 ms at each release here.
+- **A shape set down has the whole body meshed again while it is held, as a
+  boolean's result, and again when it is baked:** 43,355 bricks marked on a body
+  of 4,610, and 11,534 drawn differently.
+- **69 to 92 in a hundred of the bricks a brush, a cut or a set-down marks come
+  out the same,** and it matters little to the time, since meshing one is quick.
+
+**What is not counted.** A voxel that is read and not written is timed
+(scanning) and not counted. The coarse preview of a shape being dragged, and
+what is made of a shape or a map before it is joined, are timed in the rest and
+their voxels are not counted. Copies made on the worker threads inside an edit
+are in the bytes, and their time is in visiting. So is that of a brick of the
+mask or the paint copied for undo inside an edit, on the drawing thread too:
+about 22 ms of the masked Move and 6 of the largest Draw (measured by the
+review of pull request 673, with plain timers). A boolean group's visiting is
+charged to the field, though it folds paint too. Only the active layer's paint
+is compared for what changed. What of a time is allocation or page faults was
+not separated (scratch made anew for each piece of work would show there). The
+upload and the drawing are not here at all: there is no renderer.
 
 ## One table of sections (issue 436, 2026-12-17)
 

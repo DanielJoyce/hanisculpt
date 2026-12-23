@@ -115,6 +115,7 @@ use crate::clip::{ClipCounts, ClipPlane, Cut, cut_voxel};
 use crate::mask::{MaskField, UNMASKED};
 use crate::outline::{EdgeTree, Nearest, Node, contains, edges, segment_distance_squared};
 use crate::shell::settled;
+use crate::tally::{self, Grid, Part};
 use crate::volume::{Freedom, Volume};
 
 /// Voxels in a brick.
@@ -883,6 +884,7 @@ impl Volume {
     }
 
     fn clip_sweep_masked(&mut self, sweep: &Sweep, mask: Option<&MaskField>) -> ClipCounts {
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let voxel_size = self.voxel_size();
         let band = NARROW_BAND * voxel_size;
         let reach = cut_reach(voxel_size);

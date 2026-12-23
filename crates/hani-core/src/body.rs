@@ -64,6 +64,7 @@ use crate::mesh::{BrickMesh, MeshScratch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
+use crate::tally::{self, Part};
 use crate::undo::Change;
 use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume, VolumeStats};
 
@@ -1543,7 +1544,9 @@ impl Document {
             });
         }
         // The boolean groups' results follow their operands. See `combine.rs`.
+        let of_bodies = out.len();
         self.refresh_booleans(out);
+        tally::marked(|| out.len() - of_bodies);
     }
 
     /// Mark every brick of every body as needing a remesh.
@@ -1581,6 +1584,7 @@ impl Document {
     /// triangles on screen.
     pub fn mesh_dirty(&self, work: &[(NodeId, BrickCoord)], out: &mut [BrickMesh]) {
         assert_eq!(work.len(), out.len(), "one output mesh per dirty brick");
+        let _meshing = tally::during(Part::Meshing);
 
         if work.len() < PARALLEL_MESH_THRESHOLD {
             let mut scratch = MeshScratch::new();

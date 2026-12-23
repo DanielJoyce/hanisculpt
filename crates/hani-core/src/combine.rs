@@ -30,6 +30,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::body::{Document, Node, NodeId};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::tally::{self, Grid, Part};
 use crate::undo::Change;
 use crate::volume::Volume;
 
@@ -554,6 +555,7 @@ impl Document {
         if !self.has_booleans() {
             return;
         }
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let signature = self.boolean_signature();
         if self.booleans.built_for != Some(signature) {
             self.rebuild_booleans(dirty);
@@ -766,6 +768,7 @@ impl Volume {
     /// the bake.
     pub(crate) fn combine_from(&mut self, other: &Volume, op: BoolOp, soft: f32) {
         debug_assert!(self.is_recording(), "an unbracketed boolean records nothing");
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let coords: Vec<BrickCoord> = match op {
             // Where the cutter has no brick it is all outside, and cuts
             // nothing.
