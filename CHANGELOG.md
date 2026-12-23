@@ -26,9 +26,11 @@ before it, see the
 ### Changed: you can go on working while a project is saved
 
 *Save* and *Save as* held the window still until the file was on the disk,
-which for a large sculpt was a fifth of a second and more. The file is now
-written in the background, and holds the sculpt as it was when you pressed
-Save, whatever you do to it meanwhile. The status line says *saving* until
+however slow the disk. The file is now written in the background, and holds
+the sculpt as it was when you pressed Save, whatever you do to it
+meanwhile. What the window still waits for is a copy of the sculpt, which
+for a very large one is most of what the wait was on a fast disk (a fifth
+of a second for a file of 350 MB); making that quick is the next step. The status line says *saving* until
 the file is safely down, then *saved*, and the `*` in the title goes only
 then. Quitting, *New*, *Open*, *Import* and a restart into an update wait
 for the save, and if it fails they do not go ahead: your work is still

@@ -4,9 +4,11 @@
 //!
 //! The save used to be one call on the thread that draws: encoding, writing,
 //! reading back, syncing and renaming, 222 ms for a file of 350 MB. What that
-//! thread pays now is a copy of the document ([`Document::snapshot`]), so the
-//! file is what the document was at the press whatever is done to it
-//! afterwards; the rest is the writing thread's (`app/writer.rs`).
+//! thread pays now is a copy of the document ([`Document::snapshot`]), 193 ms
+//! of the 222 until a copy shares its bricks (issue 649), and the disk no
+//! longer counts (`docs/PERFORMANCE.md`). So the file is what the document was
+//! at the press whatever is done to it afterwards; the rest is the writing
+//! thread's (`app/writer.rs`).
 //!
 //! What follows a save follows its answer ([`Hani::save_answered`]) and not
 //! the press:

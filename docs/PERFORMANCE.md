@@ -3409,6 +3409,38 @@ with the old one gone. The save's syncs have since left the thread that
 draws, as the autosave's had (issue 518, "A save, off the thread that
 draws", below). An export's have not.
 
+### A save, off the thread that draws (2026-12-23, issue 518)
+
+A save was one call on the thread that draws: encoding, writing, reading
+back, the two syncs and the rename. That thread now copies the document
+(`Document::snapshot`) and the rest is another thread's
+(`app/saving.rs`, `app/writer.rs`). Measured by `what_a_save_holds`
+(`app/saving_tests.rs`, ignored; `HANI_MEASURE_IN=<a folder on the disk>
+cargo test --release -p hani-app -- --ignored --nocapture
+what_a_save_holds`), 11 of each, the median and the worst, on the same
+laptop and disk, the same night: load 5.43, 7.38, 9.47 after the run
+before the change, and 5.31, 6.56, 7.70 before and 6.06, 6.45, 7.20 after
+the run with it.
+
+| How long the drawing thread is held | Before | At the press | At the answer |
+|---|---|---|---|
+| The starting ball, painted all over, 42,547,884 bytes | 31.09 ms (44.67) | 21.39 ms (21.63) | 1.75 ms (2.00) |
+| That ball at a third of the voxel, 350,766,026 bytes | 221.94 ms (254.67) | 193.49 ms (201.08) | 2.10 ms (9.74) |
+
+The copy alone, timed beside it, is 22.28 ms and 199.48 ms: **the copy is
+the whole of what is left**, so on this disk a large save holds the
+window for nearly as long as it did. What has gone is the disk's part,
+which is the part that varies: `what_syncing_costs` in the same run gave
+14.39 ms and 256.25 ms for the sync of the two files, 29.56 and 350.21 at
+the worst (and 0.76 ms for a settings file, which is still synced where
+it is written). A copy of a body that shares its bricks until one is
+written is issue 649, and `Document::snapshot` is a copy of the bodies.
+
+The file is down 56.89 ms after the press for the small one (61.91 at the
+worst) and 463.52 ms for the large (609.82). A copy takes the document's
+own memory again while it is written, so a document over half the memory
+ceiling is saved as before, in one call on the drawing thread.
+
 ### A write of the settings (2026-12-17, issue 450)
 
 The worker threads, the interface's size, the dock's width and the lens
