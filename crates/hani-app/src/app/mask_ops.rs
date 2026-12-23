@@ -696,6 +696,7 @@ impl Hani {
 #[cfg(test)]
 mod mask_tool_tests {
     use super::*;
+    use crate::app::test_support::digest;
     use crate::tablet::PenState;
     use iced::Vector;
 
@@ -748,28 +749,6 @@ mod mask_tool_tests {
         drag_to(app, Vector::new(centre.x + 20.0, centre.y));
         drag_to(app, Vector::new(centre.x + 40.0, centre.y));
         release(app);
-    }
-
-    /// Every field value of the active body, in a fixed order, for a bit-for-bit
-    /// comparison across a gesture.
-    fn field_of(app: &Hani) -> Vec<(hani_core::BrickCoord, Vec<f32>)> {
-        let volume = app.doc.active_volume();
-        let mut coords: Vec<_> = volume.brick_coords().collect();
-        coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-        coords
-            .into_iter()
-            .map(|coord| {
-                let origin = coord.origin();
-                let dim = hani_core::BRICK_DIM as i32;
-                let values = (0..dim)
-                    .flat_map(|z| {
-                        (0..dim).flat_map(move |y| (0..dim).map(move |x| glam::IVec3::new(x, y, z)))
-                    })
-                    .map(|local| volume.sample_voxel(origin + local))
-                    .collect();
-                (coord, values)
-            })
-            .collect()
     }
 
     /// `m` enters and leaves, and the brush selection underneath is untouched.
@@ -856,12 +835,12 @@ mod mask_tool_tests {
     fn a_mask_drag_changes_the_mask_and_not_one_field_value() {
         let mut app = app();
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        let before = field_of(&app);
+        let before = digest(&app);
 
         mask_drag(&mut app);
 
         assert!(app.doc.active_volume().mask_fill() > 0.0, "the drag painted no mask at all");
-        assert_eq!(field_of(&app), before, "a mask drag moved the field");
+        assert_eq!(digest(&app), before, "a mask drag moved the field");
     }
 
     /// **Ctrl lowers the mask with every one of the seven brushes selected.**
@@ -1341,6 +1320,7 @@ mod mask_tool_tests {
 #[cfg(test)]
 mod mask_verb_tests {
     use super::*;
+    use crate::app::test_support::stored_mask;
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -1381,33 +1361,12 @@ mod mask_verb_tests {
         app
     }
 
-    /// Every stored mask byte of the active body, for a bit-for-bit comparison.
-    fn mask_of(app: &Hani) -> Vec<(hani_core::BrickCoord, Vec<u8>)> {
-        let mask = app.doc.active_volume().mask();
-        let mut coords: Vec<_> = mask.brick_coords().collect();
-        coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-        let dim = hani_core::BRICK_DIM as i32;
-        coords
-            .into_iter()
-            .map(|coord| {
-                let origin = coord.origin();
-                let bytes = (0..dim)
-                    .flat_map(|z| {
-                        (0..dim).flat_map(move |y| (0..dim).map(move |x| glam::IVec3::new(x, y, z)))
-                    })
-                    .map(|local| mask.at(origin + local))
-                    .collect();
-                (coord, bytes)
-            })
-            .collect()
-    }
-
     /// Clear takes the mask off, gives its bytes back, and one ctrl+Z puts it
     /// back exactly as it was.
     #[test]
     fn clearing_the_mask_frees_its_bytes_and_one_undo_restores_it_bit_for_bit() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
         let masked_bytes = app.doc_stats.resident_bytes;
 
@@ -1423,7 +1382,7 @@ mod mask_verb_tests {
         assert!(app.mask_card.is_none(), "the card outlived the mask it was about");
 
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "undoing a Clear did not put the mask back");
+        assert_eq!(stored_mask(&app), before, "undoing a Clear did not put the mask back");
         assert_eq!(app.doc_stats.resident_bytes, masked_bytes);
         assert!(app.mask_card.is_some(), "the card did not come back with the mask");
     }
@@ -1454,7 +1413,7 @@ mod mask_verb_tests {
     #[test]
     fn inverting_twice_is_bit_identical_and_marks_no_bricks() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let history_before = app.history.stats();
         // Drained rather than read off `perf`, which still holds whatever the
         // fixture's last remesh counted -- an Invert does not call one, so the
@@ -1470,7 +1429,7 @@ mod mask_verb_tests {
 
         update(&mut app, Message::MaskInverted);
         assert!(!app.doc.active_volume().mask().inverted());
-        assert_eq!(mask_of(&app), before, "two Inverts did not come back to the same mask");
+        assert_eq!(stored_mask(&app), before, "two Inverts did not come back to the same mask");
 
         let after = app.history.stats();
         assert_eq!(
@@ -1522,7 +1481,7 @@ mod mask_verb_tests {
     #[test]
     fn masking_all_over_a_painted_mask_is_one_entry_that_undoes_whole() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::MaskAllApplied);
@@ -1531,7 +1490,7 @@ mod mask_verb_tests {
 
         update(&mut app, Message::Undo);
         assert!(!app.doc.active_volume().mask().inverted(), "undo left the polarity inverted");
-        assert_eq!(mask_of(&app), before, "undo did not put the map back");
+        assert_eq!(stored_mask(&app), before, "undo did not put the map back");
     }
 
     /// **An amount typed and entered is one undo entry**, as a drag of the
@@ -1540,7 +1499,7 @@ mod mask_verb_tests {
     #[test]
     fn an_amount_entered_is_one_entry() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
         update(&mut app, Message::FieldEdited("mask.amount", "0.6".to_string()));
         let entered = app.mask_amount_number().submitted();
@@ -1548,7 +1507,7 @@ mod mask_verb_tests {
         assert!(app.mask_grab.is_none(), "the amount entered left the filter open");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the amount");
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "the entry did not take the filter back");
+        assert_eq!(stored_mask(&app), before, "the entry did not take the filter back");
     }
 
     /// **A close with the slider still held makes its entry, and asks.**
@@ -1617,11 +1576,11 @@ mod mask_verb_tests {
         let model = masked();
         let entries = app.history.stats().undo_entries;
         assert_eq!(entries, model.history.stats().undo_entries, "an entry crossed");
-        assert_eq!(mask_of(&app), mask_of(&model), "the model's mask changed");
+        assert_eq!(stored_mask(&app), stored_mask(&model), "the model's mask changed");
         update(&mut app, Message::Undo);
         let mut undone = masked();
         update(&mut undone, Message::Undo);
-        assert_eq!(mask_of(&app), mask_of(&undone), "the model's Undo is not its own");
+        assert_eq!(stored_mask(&app), stored_mask(&undone), "the model's Undo is not its own");
     }
 
     /// The Amount moved on the workbench with nothing owed (a release sent
@@ -1641,7 +1600,7 @@ mod mask_verb_tests {
         assert!(!app.unsaved, "leaving marked a saved sculpt unsaved");
         let entries = app.history.stats().undo_entries;
         assert_eq!(entries, model.history.stats().undo_entries, "an entry crossed");
-        assert_eq!(mask_of(&app), mask_of(&model), "the model's mask changed");
+        assert_eq!(stored_mask(&app), stored_mask(&model), "the model's mask changed");
     }
 
     /// The mirror: the Amount stepped on the model, the workbench opened
@@ -1652,10 +1611,10 @@ mod mask_verb_tests {
     #[test]
     fn a_gesture_on_the_model_ends_on_the_model() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
         update(&mut app, amount_step(0.6));
-        let filtered = mask_of(&app);
+        let filtered = stored_mask(&app);
         assert_ne!(filtered, before, "the step filtered nothing");
         bench_opened(&mut app);
         assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the gesture crossed");
@@ -1667,9 +1626,9 @@ mod mask_verb_tests {
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the model lost its entry");
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
         update(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Cancel));
-        assert_eq!(mask_of(&app), filtered);
+        assert_eq!(stored_mask(&app), filtered);
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "Undo did not put the model's mask back");
+        assert_eq!(stored_mask(&app), before, "Undo did not put the model's mask back");
     }
 
     /// **A drag of the Amount held across frames is one entry**, and lays
@@ -1693,7 +1652,7 @@ mod mask_verb_tests {
         update(&mut app, Message::Frame);
         update(&mut app, Message::FieldReleased("mask.amount"));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for one drag");
-        assert_eq!(mask_of(&app), mask_of(&twin), "the frames made the filter compound");
+        assert_eq!(stored_mask(&app), stored_mask(&twin), "the frames made the filter compound");
     }
 
     /// **A run of arrow steps is one entry, made by the next thing done**
@@ -1703,20 +1662,20 @@ mod mask_verb_tests {
     #[test]
     fn a_run_of_arrow_steps_is_one_entry_made_by_the_next_thing_done() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
         for amount in [0.3, 0.45, 0.6] {
             update(&mut app, amount_step(amount));
             update(&mut app, Message::Frame);
         }
         assert!(app.mask_grab.is_some(), "a frame ended the run");
-        assert_ne!(mask_of(&app), before, "the steps filtered nothing");
+        assert_ne!(stored_mask(&app), before, "the steps filtered nothing");
         assert_eq!(app.history.stats().undo_entries, entries, "an entry before the run ended");
         update(&mut app, Message::PressedNothing);
         assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the run is still held");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the run");
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "Undo did not take the run back whole");
+        assert_eq!(stored_mask(&app), before, "Undo did not take the run back whole");
     }
 
     /// A drag of the Amount to 0.3 and on to 0.6 with `between` sent
@@ -1737,7 +1696,7 @@ mod mask_verb_tests {
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::FieldReleased("mask.amount"));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
-        assert_eq!(mask_of(&app), mask_of(&twin), "{what} made the filter compound");
+        assert_eq!(stored_mask(&app), stored_mask(&twin), "{what} made the filter compound");
     }
 
     /// A modifier or lock key pressed mid-drag (Shift for the slider's fine
@@ -1813,27 +1772,27 @@ mod mask_verb_tests {
     #[test]
     fn the_pucks_undo_mid_run_takes_back_the_run_in_hand() {
         let mut app = masked();
-        let original = mask_of(&app);
+        let original = stored_mask(&app);
         update(&mut app, amount_step(0.3));
         update(&mut app, Message::FieldReleased("mask.amount"));
-        let first = mask_of(&app);
+        let first = stored_mask(&app);
         assert_ne!(first, original, "the first change moved nothing");
         update(&mut app, amount_step(0.6));
-        let second = mask_of(&app);
+        let second = stored_mask(&app);
         assert_ne!(second, first, "the second change moved nothing");
         assert!(app.mask_grab.is_some() && !app.owed.is_empty());
         let entries = app.history.stats().undo_entries;
 
         press_the_puck(&mut app, crate::spacemouse::ButtonAction::Undo);
         assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the puck left the run held");
-        assert_eq!(mask_of(&app), first, "the puck's Undo did not take back the run in hand");
+        assert_eq!(stored_mask(&app), first, "the puck's Undo did not take back the run in hand");
         assert_eq!(app.history.stats().undo_entries, entries, "the first change was taken back");
 
         update(&mut app, Message::PressedNothing);
         assert_eq!(app.history.stats().undo_entries, entries, "the next click made an entry");
         assert_eq!(app.history.stats().redo_entries, 1, "the next click lost the redo");
         update(&mut app, Message::Redo);
-        assert_eq!(mask_of(&app), second, "Redo did not bring the run back");
+        assert_eq!(stored_mask(&app), second, "Redo did not bring the run back");
     }
 
     /// Any other button of the puck mid-run ends the run as one entry,
@@ -1841,7 +1800,7 @@ mod mask_verb_tests {
     #[test]
     fn a_puck_button_mid_run_ends_it_as_one_entry() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
         update(&mut app, amount_step(0.3));
         update(&mut app, amount_step(0.6));
@@ -1849,7 +1808,7 @@ mod mask_verb_tests {
         assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the puck left the run held");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the run");
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "Undo did not take the run back whole");
+        assert_eq!(stored_mask(&app), before, "Undo did not take the run back whole");
     }
 
     /// A sculpt saved with nothing of a mask, as a file: what the roads
@@ -1944,12 +1903,12 @@ mod mask_verb_tests {
     #[test]
     fn a_filter_at_zero_changes_nothing_and_pushes_no_entry() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::MaskAmountChanged(0.0));
         update(&mut app, Message::MaskAmountReleased);
-        assert_eq!(mask_of(&app), before, "a filter at zero moved a value");
+        assert_eq!(stored_mask(&app), before, "a filter at zero moved a value");
         assert_eq!(app.history.stats().undo_entries, entries, "a filter at zero pushed an entry");
 
         // And out and back within one drag is the same claim about the middle
@@ -1957,7 +1916,11 @@ mod mask_verb_tests {
         update(&mut app, Message::MaskAmountChanged(0.8));
         update(&mut app, Message::MaskAmountChanged(0.0));
         update(&mut app, Message::MaskAmountReleased);
-        assert_eq!(mask_of(&app), before, "dragging out and back did not land where it started");
+        assert_eq!(
+            stored_mask(&app),
+            before,
+            "dragging out and back did not land where it started"
+        );
         assert_eq!(
             app.history.stats().undo_entries,
             entries,
@@ -2016,9 +1979,9 @@ mod mask_verb_tests {
         let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::MaskAmountChanged(1.0));
-        let once = mask_of(&app);
+        let once = stored_mask(&app);
         update(&mut app, Message::MaskAmountChanged(1.0));
-        assert_eq!(mask_of(&app), once, "the second application of the same amount moved it");
+        assert_eq!(stored_mask(&app), once, "the second application of the same amount moved it");
         update(&mut app, Message::MaskAmountReleased);
 
         assert_eq!(
@@ -2026,7 +1989,7 @@ mod mask_verb_tests {
             entries + 1,
             "one drag became more than one entry"
         );
-        assert_eq!(mask_of(&app), once, "the release changed the mask");
+        assert_eq!(stored_mask(&app), once, "the release changed the mask");
         assert_eq!(app.mask_amount, 0.0, "the slider did not go back to zero");
         assert!(app.unsaved);
         assert!(app.status.contains("blurred"), "the status said: {}", app.status);
@@ -2037,15 +2000,15 @@ mod mask_verb_tests {
     #[test]
     fn a_blur_softens_the_mask_and_one_undo_takes_the_whole_drag_off() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
 
         update(&mut app, Message::MaskAmountChanged(0.4));
         update(&mut app, Message::MaskAmountChanged(1.0));
         update(&mut app, Message::MaskAmountReleased);
-        assert_ne!(mask_of(&app), before, "the blur changed nothing at all");
+        assert_ne!(stored_mask(&app), before, "the blur changed nothing at all");
 
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "one undo did not take the whole drag off");
+        assert_eq!(stored_mask(&app), before, "one undo did not take the whole drag off");
     }
 
     /// Choosing a different filter mid-drag commits the drag it interrupts
@@ -2072,11 +2035,11 @@ mod mask_verb_tests {
     fn every_one_of_the_four_filters_changes_the_mask() {
         for filter in MaskFilter::ALL {
             let mut app = masked();
-            let before = mask_of(&app);
+            let before = stored_mask(&app);
             update(&mut app, Message::MaskFilterChosen(filter));
             update(&mut app, Message::MaskAmountChanged(1.0));
             update(&mut app, Message::MaskAmountReleased);
-            assert_ne!(mask_of(&app), before, "{filter:?} did nothing");
+            assert_ne!(stored_mask(&app), before, "{filter:?} did nothing");
         }
     }
 
@@ -2093,12 +2056,12 @@ mod mask_verb_tests {
     #[test]
     fn a_filter_that_would_not_fit_is_refused_and_never_runs() {
         let mut app = masked();
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
         app.doc_stats.resident_bytes = MAX_VOLUME_BYTES as usize;
 
         update(&mut app, Message::MaskAmountChanged(1.0));
-        assert_eq!(mask_of(&app), before, "the filter ran after the guard refused it");
+        assert_eq!(stored_mask(&app), before, "the filter ran after the guard refused it");
         assert!(app.mask_grab.is_none(), "the refusal still took the mask off the body");
         assert_eq!(app.mask_amount, 0.0, "the slider stayed up after the refusal");
         assert_eq!(app.history.stats().undo_entries, entries, "a refused filter pushed an entry");
@@ -2279,6 +2242,7 @@ mod mask_verb_tests {
 #[cfg(test)]
 mod mask_generator_tests {
     use super::*;
+    use crate::app::test_support::{digest, stored_mask};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -2325,49 +2289,6 @@ mod mask_generator_tests {
         app
     }
 
-    /// Every stored mask byte of the active body, for a bit-for-bit comparison.
-    fn mask_of(app: &Hani) -> Vec<(hani_core::BrickCoord, Vec<u8>)> {
-        let mask = app.doc.active_volume().mask();
-        let mut coords: Vec<_> = mask.brick_coords().collect();
-        coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-        let dim = hani_core::BRICK_DIM as i32;
-        coords
-            .into_iter()
-            .map(|coord| {
-                let origin = coord.origin();
-                let bytes = (0..dim)
-                    .flat_map(|z| {
-                        (0..dim).flat_map(move |y| (0..dim).map(move |x| glam::IVec3::new(x, y, z)))
-                    })
-                    .map(|local| mask.at(origin + local))
-                    .collect();
-                (coord, bytes)
-            })
-            .collect()
-    }
-
-    /// A checksum of the FIELD, so a generator that quietly wrote a distance is
-    /// caught by the tests that say it must not.
-    fn field_of(app: &Hani) -> u64 {
-        let volume = app.doc.active_volume();
-        let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
-        coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-        let dim = hani_core::BRICK_DIM as i32;
-        let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for coord in coords {
-            let origin = coord.origin();
-            for z in 0..dim {
-                for y in 0..dim {
-                    for x in 0..dim {
-                        let value = volume.sample_voxel(origin + glam::IVec3::new(x, y, z));
-                        hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x1000_0000_01b3);
-                    }
-                }
-            }
-        }
-        hash
-    }
-
     /// The default body is a 30 mm sphere, which is smooth everywhere at every
     /// feature size the slider offers -- so this is the generator fixture that
     /// needs no sculpting to produce a mask.
@@ -2375,7 +2296,7 @@ mod mask_generator_tests {
     fn a_smoothness_mask_protects_the_body_and_pushes_exactly_one_entry() {
         let mut app = app();
         let entries = app.history.stats().undo_entries;
-        let field = field_of(&app);
+        let field = digest(&app);
 
         update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
 
@@ -2383,7 +2304,7 @@ mod mask_generator_tests {
         assert_eq!(app.history.stats().undo_entries, entries + 1, "a generator was not one entry");
         assert!(app.unsaved, "a generated mask did not mark the document unsaved");
         assert!(app.mask_card.is_some(), "a generated mask raised no overlay card");
-        assert_eq!(field_of(&app), field, "a generator wrote to the FIELD");
+        assert_eq!(digest(&app), field, "a generator wrote to the FIELD");
     }
 
     /// The sign, from the outside. A solid sphere is convex everywhere, so
@@ -2409,7 +2330,7 @@ mod mask_generator_tests {
     fn undoing_a_generated_mask_puts_the_hand_painted_one_back_bit_for_bit() {
         let mut app = masked();
         update(&mut app, Message::MaskInverted);
-        let before = mask_of(&app);
+        let before = stored_mask(&app);
         assert!(app.doc.active_volume().mask().inverted());
 
         update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
@@ -2419,7 +2340,7 @@ mod mask_generator_tests {
         );
 
         update(&mut app, Message::Undo);
-        assert_eq!(mask_of(&app), before, "undo did not put the painted mask back");
+        assert_eq!(stored_mask(&app), before, "undo did not put the painted mask back");
         assert!(app.doc.active_volume().mask().inverted(), "undo did not put the polarity back");
     }
 
@@ -2488,7 +2409,7 @@ mod mask_generator_tests {
         app.camera.yaw = 0.0;
         app.camera.pitch = 0.0;
         app.publish_camera();
-        let field = field_of(&app);
+        let field = digest(&app);
 
         update(&mut app, Message::ToolChanged(Tool::Cut));
         app.control = true;
@@ -2507,7 +2428,7 @@ mod mask_generator_tests {
         });
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 
-        assert_eq!(field_of(&app), field, "a ctrl cut removed material");
+        assert_eq!(digest(&app), field, "a ctrl cut removed material");
         assert!(!app.doc.active_volume().mask().is_free(), "a ctrl cut protected nothing");
         assert_ne!(app.tool, Tool::Cut, "the cut stayed armed after being used");
         assert!(app.mask_card.is_some(), "the half-space mask raised no overlay card");
@@ -2532,7 +2453,7 @@ mod mask_generator_tests {
         app.camera.yaw = 0.0;
         app.camera.pitch = 0.0;
         app.publish_camera();
-        let field = field_of(&app);
+        let field = digest(&app);
 
         update(&mut app, Message::ToolChanged(Tool::Cut));
         let middle_y = SIZE.y / 2.0;
@@ -2550,7 +2471,7 @@ mod mask_generator_tests {
         });
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 
-        assert_ne!(field_of(&app), field, "a plain cut removed nothing");
+        assert_ne!(digest(&app), field, "a plain cut removed nothing");
         assert!(app.doc.active_volume().mask().is_free(), "a plain cut painted a mask");
     }
 

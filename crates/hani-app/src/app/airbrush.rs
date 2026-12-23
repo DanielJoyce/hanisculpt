@@ -222,6 +222,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::coverage;
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -237,19 +238,6 @@ mod tests {
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
         app
-    }
-
-    fn coverage(app: &Hani) -> u32 {
-        let volume = app.doc.active_volume();
-        let mut total = 0;
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                total += u32::from(volume.paint().at(cell)[3]);
-            }
-        }
-        total
     }
 
     fn press(app: &mut Hani) {

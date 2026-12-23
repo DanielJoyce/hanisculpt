@@ -12,8 +12,9 @@ use hani_core::{BrushKind, FalloffCurve};
 
 use super::super::presets::StampOf;
 use super::super::row_tests::{
-    CENTRE, app, digest, drag, line, moved, pressed, released, row_brush, set, update,
+    CENTRE, app, drag, line, moved, pressed, released, row_brush, set, update,
 };
+use super::super::test_support::digest;
 use super::super::{Hani, brush_pictures};
 use crate::message::{
     LoadedStamp, Message, PaintTouch, PointerEvent, Rail, StudioMessage, Workspace,

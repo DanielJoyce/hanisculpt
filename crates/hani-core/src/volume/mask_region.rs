@@ -354,11 +354,15 @@ mod tests {
             let plane = ClipPlane::new(normal.normalize() * offset, normal).unwrap();
             let region = volume.cutter_mask(&[plane], 2.0 * VOXEL);
             let op = OPS[which];
-            let blurred = volume.mask().filtered(crate::MaskFilter::Blur, 1.0);
+            // Add and Erase read nothing of the blur, and it is most of
+            // what a case costs (issue 195).
+            let blurred = (op == RegionOp::Soften)
+                .then(|| volume.mask().filtered(crate::MaskFilter::Blur, 1.0));
             let before = every_voxel(volume.mask(), &region);
             volume.lay_mask_region(&region, op);
             for (at, was) in before {
-                let want = op.lay(was, region.at(at), blurred.at(at));
+                let soft = blurred.as_ref().map_or(0, |blurred| blurred.at(at));
+                let want = op.lay(was, region.at(at), soft);
                 prop_assert_eq!(volume.mask().at(at), want, "{:?} at {}", op, at);
             }
         }
