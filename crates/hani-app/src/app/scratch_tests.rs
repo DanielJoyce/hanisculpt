@@ -16,7 +16,7 @@ const SKIPPED: [&str; 2] =
     ["hani-core/src/testing/scratch.rs", "hani-app/src/app/scratch_tests.rs"];
 
 /// Strings that name a path in the temporary directory and make nothing
-/// there, by file: a title, the slicer's guard handing a path to `echo`,
+/// there, by file: a title, the slicer's guard handing a path to `true`,
 /// the program path a desktop entry is written with, a bundle check, an
 /// update never installed; and the child of `places_tests` whose `TMPDIR`
 /// is a folder inside a `Scratch`.
