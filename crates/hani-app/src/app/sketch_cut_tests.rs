@@ -1289,11 +1289,38 @@ fn what_a_sketched_cut_costs() {
             middle + Vector::new(angle.cos(), angle.sin()) * 100.0
         })
         .collect();
+    // A hand that shook: 4001 points with a tooth every other one, which no
+    // thinning at a pixel takes out.
+    let jagged: Vec<Vector> = (0..=4000)
+        .map(|step| {
+            let angle = std::f32::consts::TAU * step as f32 / 4000.0;
+            let out = 150.0 + if step % 2 == 0 { 0.0 } else { 8.0 };
+            middle + Vector::new(angle.cos(), angle.sin()) * out
+        })
+        .collect();
+    // Strokes back and forth at 45 degrees, each a little bowed: long edges
+    // that slant, which the box round one of them is mostly not (issue 393).
+    let hatch: Vec<Vector> = (0..80)
+        .flat_map(|stroke| {
+            let x = 3.5 * stroke as f32 - 140.0;
+            let bow = 6.0 * ((stroke * 7 % 11) as f32 / 5.0 - 1.0);
+            (0..=60).map(move |step| {
+                let along = step as f32 / 60.0;
+                let y = if stroke % 2 == 0 { along } else { 1.0 - along } * 320.0 - 160.0;
+                let at = Vec2::new(x + bow * 4.0 * along * (1.0 - along), y);
+                let at = Vec2::from_angle(std::f32::consts::FRAC_PI_4).rotate(at);
+                middle + Vector::new(at.x, at.y)
+            })
+        })
+        .collect();
     let cases = [
         ("line", Shape::Line, false, bowed_drag(0.35, 0.6, 0.5, 0.0)),
         ("bowed", Shape::Freehand, false, bowed_drag(0.35, 0.6, 0.5, 45.0)),
         ("loop, to depth", Shape::Freehand, false, round.clone()),
         ("loop, through", Shape::Freehand, true, round),
+        ("jagged loop of 4001, to depth", Shape::Freehand, false, jagged.clone()),
+        ("jagged line of 3600, open", Shape::Freehand, false, jagged[..3600].to_vec()),
+        ("slanting hatch of 80 strokes, through", Shape::Freehand, true, hatch),
     ];
     for (name, shape, through, path) in cases {
         let (mut best, mut status) = (f32::INFINITY, String::new());

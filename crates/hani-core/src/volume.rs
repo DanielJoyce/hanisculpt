@@ -3724,8 +3724,18 @@ impl Volume {
     /// cost again, so it is gone rather than kept for symmetry. A caller with
     /// no recorder open loses nothing by using this one.
     pub(crate) fn remove_brick_recording(&mut self, coord: BrickCoord) {
+        self.put_brick_recording(coord, None);
+    }
+
+    /// Put `brick` where a brick was, or nothing, handing what was there
+    /// straight to the recorder: [`Volume::remove_brick_recording`] for a
+    /// brick that was rewritten in a copy of its own, away from the volume.
+    pub(crate) fn put_brick_recording(&mut self, coord: BrickCoord, brick: Option<Brick>) {
         self.field_written(coord);
-        let prior = self.bricks.remove(&coord);
+        let prior = match brick {
+            Some(brick) => self.bricks.insert(coord, brick),
+            None => self.bricks.remove(&coord),
+        };
         let Some(recorder) = self.recorder.as_mut() else {
             return;
         };
