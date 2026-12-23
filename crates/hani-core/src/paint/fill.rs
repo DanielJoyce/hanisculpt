@@ -870,9 +870,9 @@ mod tests {
     }
 
     /// The drawn surface's pieces, as joined by its triangles: for each
-    /// drawn vertex's cell, which piece, and whether the mesh shows paint
-    /// there.
-    fn drawn_pieces(volume: &Volume) -> HashMap<IVec3, (usize, bool)> {
+    /// drawn vertex's cell, which piece, by the least of its cells, and
+    /// whether the mesh shows paint there.
+    fn drawn_pieces(volume: &Volume) -> HashMap<IVec3, (IVec3, bool)> {
         let coords: Vec<_> = volume.brick_coords().collect();
         let mut meshes = vec![crate::BrickMesh::default(); coords.len()];
         volume.mesh_bricks(&coords, &mut meshes);
@@ -908,15 +908,15 @@ mod tests {
             }
         }
         let cells: Vec<IVec3> = parent.keys().copied().collect();
-        let mut names: HashMap<IVec3, usize> = HashMap::new();
-        let mut out = HashMap::new();
-        for cell in cells {
-            let top = root(&mut parent, cell);
-            let next = names.len();
-            let name = *names.entry(top).or_insert(next);
-            out.insert(cell, (name, shown[&cell]));
+        let mut least: HashMap<IVec3, IVec3> = HashMap::new();
+        for cell in &cells {
+            let held = least.entry(root(&mut parent, *cell)).or_insert(*cell);
+            *held = std::cmp::min_by_key(*held, *cell, IVec3::to_array);
         }
-        out
+        cells
+            .into_iter()
+            .map(|cell| (cell, (least[&root(&mut parent, cell)], shown[&cell])))
+            .collect()
     }
 
     /// Every paintable voxel of the fixture, with where it is and its
@@ -1192,7 +1192,7 @@ mod tests {
         };
         let stripped = volume.fill_colour(Vec3::new(-8.0, 6.0, HALF), eraser, 0, plain());
         assert_eq!(stripped.voxels, changed);
-        assert_eq!(voxels(&volume), before);
+        assert!(voxels(&volume) == before);
     }
 
     /// The mask stops a fill, a protected seed fills nothing, and so does a

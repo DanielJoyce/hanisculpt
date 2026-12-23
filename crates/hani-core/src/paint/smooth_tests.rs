@@ -87,7 +87,7 @@ fn two_paints_blend_where_they_meet() {
     // And as one step of undo.
     let edit = volume.end_stroke().expect("the stroke changed something");
     volume.apply_edit(edit);
-    assert_eq!(paint_of(&volume), paint_of(&before));
+    assert!(paint_of(&volume) == paint_of(&before));
 }
 
 /// The bareness under the brush counts, as coverage of nought: the edge of

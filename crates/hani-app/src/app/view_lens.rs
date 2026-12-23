@@ -41,7 +41,7 @@
 
 use iced::Element;
 
-use super::{Hani, MODEL_RADIUS_MM};
+use super::Hani;
 use crate::camera::{Lens, OrbitCamera};
 use crate::message::{LensMessage, Message};
 use crate::settings::{Described, FIELD_OF_VIEW, PERSPECTIVE, Settings};
@@ -81,10 +81,11 @@ impl Hani {
     }
 
     /// The application opening under the kept `lens`: its angle and its
-    /// projection, with the starting ball framed through it.
-    pub(super) fn open_under(&mut self, lens: Lens) {
+    /// projection, with the starting ball, `ball_mm` from its middle to its
+    /// surface, framed through it.
+    pub(super) fn open_under(&mut self, lens: Lens, ball_mm: f32) {
         self.camera.distance =
-            OrbitCamera::framing_through(self.camera.target, MODEL_RADIUS_MM, lens).distance;
+            OrbitCamera::framing_through(self.camera.target, ball_mm, lens).distance;
         self.camera.fov_y = lens.fov_y;
         self.camera.orthographic = lens.orthographic;
         self.publish_camera();
@@ -141,6 +142,7 @@ impl Hani {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MODEL_RADIUS_MM;
     use super::super::test_support::*;
     use super::*;
     use glam::Vec2;

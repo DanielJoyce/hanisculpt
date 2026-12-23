@@ -4112,9 +4112,52 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
 - **A test's own time** is by the clock, from the test runner, among three
   others. The few that take over half the limit are run again, each alone,
   straight after their suite, and their processor time is what is held. That
-  costs a CI run a minute or two: 58 to 138 s by the clock in the runs above.
+  cost 40 to 138 s by the clock, over the nine of the seventeen jobs above
+  that ran it.
 - **Tried and dropped:** a small program timed first, to say how fast a runner
   is. It took 2.5 to 3.5 s on one model, and did not go as the tests go.
+
+**The slowest tests, made cheaper.** The same measurement after the cuts, with
+the tests `main` had gained by 05bf5235 (2,093 of the application passed where
+2,062 had). In seconds of processor time:
+
+| Processor of the runner | Jobs | Application | Engine | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| Intel Xeon 6975P-C, the reference | 4 | 978 to 1,016 | 411 to 416 | 97 to 102 | 18 to 19 |
+| Intel Xeon Platinum 8573C | 3 | 1,117 to 1,365 | 491 to 564 | 114 to 130 | 21 to 25 |
+
+So on the reference about 11 in a hundred less for the application, and 27 for
+the engine. The caps of the two went down with them, to a fifth over the new
+middle. On the 8573C the factor for the two is now 1.30, which leaves its
+dearest job 12 in a hundred under each cap (arithmetic).
+
+Processor time wanders too much on the desk to say what one test cost, so each
+was counted in instructions, in user space, by `perf stat`, each test in a
+process of its own (Intel Core i7-10850H; the counts do not go by the load, and
+of a test that draws nothing at random they repeat to the digit). In thousands
+of millions:
+
+| Test | Before | After | What it no longer does |
+|---|---:|---:|---|
+| `passing_over_bricks_changes_nothing_of_a_press` | 489, 536 | 174 to 282, seven runs | draw 32 drags (24 now), as large under two and three mirrors as under none |
+| `the_verdict_leaves_..._under_a_layer` | 327 | 134 | draw six strokes for each road, symmetry and mask (three now, each drawn once where the symmetries shared theirs), and make a ball for each |
+| `the_detail_gain_flattens_...` | 281 | 186 | a third window for the undo, which is asked of the first two |
+| `a_row_is_the_row_it_was` | 230 | 162 | one of its runs a second time |
+| `a_modifier_pressed_mid_drag_...` | 201 | 61 | the drag no key breaks, again for each key |
+| `an_ordinary_touch_after_a_wash_...` | 193 | 77 | start on a 30 mm ball (24 now) |
+| `the_drags_and_keys_do_what_...` | 191 | 69 | open a window for each gesture (one a tool now) |
+| `no_touch_of_the_paint_brush_...` | 102 | 38 | start on a 30 mm ball (10 now) |
+
+A test's `with_ball` also no longer makes the 30 mm ball and throws it away.
+
+Part of the engine's saving is the engine, to the same bits as before: the
+brick of a voxel is found by a shift, the mask's filter and the reading between
+voxels do less for each value, and a thread that meshes keeps its scratch from
+one brick to the next.
+
+Not done: more tests were made cheaper and put back, since no rule had been
+taken out to see the cheaper one fail. They are listed on issue 650, with what
+each costs.
 
 ## One table of sections (issue 436, 2026-12-17)
 

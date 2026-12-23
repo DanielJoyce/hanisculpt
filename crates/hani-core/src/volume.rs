@@ -12,7 +12,7 @@ use crate::brick::{
     NARROW_BAND, OUTSIDE, StoredBrick, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, MeshScratch, bricks_reached, mesh_apron};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::undo::StrokeEdit;
@@ -1516,12 +1516,40 @@ impl Volume {
 
     /// Trilinearly interpolated distance at a world space point.
     pub fn sample_world(&self, point: Vec3) -> f32 {
+        self.trilinear(point, |coord| self.bricks.get(&coord))
+    }
+
+    /// The field at a world space point between the eight voxels round it,
+    /// read from the bricks `brick_at` gives. Nine points in ten have all
+    /// eight in one brick, which is then looked up once.
+    #[inline]
+    fn trilinear<'a>(
+        &self,
+        point: Vec3,
+        brick_at: impl Fn(BrickCoord) -> Option<&'a Brick>,
+    ) -> f32 {
         let grid = point / self.voxel_size;
         let base = grid.floor();
         let frac = grid - base;
         let b = base.as_ivec3();
 
-        let c = |dx: i32, dy: i32, dz: i32| self.sample_voxel(b + IVec3::new(dx, dy, dz));
+        let read = |brick: Option<&Brick>, local: IVec3| {
+            brick.map_or(OUTSIDE, |brick| {
+                brick.get(local.x as usize, local.y as usize, local.z as usize)
+            })
+        };
+        let home = BrickCoord::containing(b);
+        let brick = brick_at(home);
+        let local = b - home.origin();
+        let within = local.max_element() < BRICK_DIM as i32 - 1;
+        let c = |dx: i32, dy: i32, dz: i32| {
+            let step = IVec3::new(dx, dy, dz);
+            if within {
+                return read(brick, local + step);
+            }
+            let coord = BrickCoord::containing(b + step);
+            read(brick_at(coord), b + step - coord.origin())
+        };
 
         let x00 = lerp(c(0, 0, 0), c(1, 0, 0), frac.x);
         let x10 = lerp(c(0, 1, 0), c(1, 1, 0), frac.x);
@@ -1913,7 +1941,7 @@ impl Volume {
         assert_eq!(coords.len(), out.len(), "one output mesh per brick");
 
         if coords.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = MeshScratch::new();
+            let mut scratch = KeptScratch::take();
             for (coord, mesh) in coords.iter().zip(out.iter_mut()) {
                 self.mesh_brick(*coord, &mut scratch, mesh);
             }
@@ -1921,7 +1949,7 @@ impl Volume {
         }
 
         out.par_iter_mut().zip(coords.par_iter()).for_each_init(
-            MeshScratch::new,
+            KeptScratch::take,
             |scratch, (mesh, coord)| {
                 self.mesh_brick(*coord, scratch, mesh);
             },
@@ -2080,16 +2108,7 @@ impl Volume {
     /// [`Volume::sample_world`] of the field as it was before the open
     /// stroke.
     pub fn sample_world_before(&self, point: Vec3) -> f32 {
-        let grid = point / self.voxel_size;
-        let base = grid.floor();
-        let frac = grid - base;
-        let b = base.as_ivec3();
-        let c = |dx: i32, dy: i32, dz: i32| self.sample_voxel_before(b + IVec3::new(dx, dy, dz));
-        let x00 = lerp(c(0, 0, 0), c(1, 0, 0), frac.x);
-        let x10 = lerp(c(0, 1, 0), c(1, 1, 0), frac.x);
-        let x01 = lerp(c(0, 0, 1), c(1, 0, 1), frac.x);
-        let x11 = lerp(c(0, 1, 1), c(1, 1, 1), frac.x);
-        lerp(lerp(x00, x10, frac.y), lerp(x01, x11, frac.y), frac.z)
+        self.trilinear(point, |coord| self.brick_before(coord))
     }
 
     /// [`Volume::gradient_world`] of the field as it was before the open

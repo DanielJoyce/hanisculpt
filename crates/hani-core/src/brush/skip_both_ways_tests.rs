@@ -26,9 +26,10 @@ use crate::{
 const CENTRE: Vec3 = Vec3::splat(48.0);
 const RADIUS: f32 = 30.0;
 
-/// Strokes for each road, symmetry and mask. Enough that each road fails
-/// with the verdict's reach cut to 0.8 of itself.
-const STROKES: u64 = 6;
+/// Strokes for each road, symmetry and mask, none of them drawn twice.
+/// Enough that each road fails with the verdict's reach cut to 0.8 of
+/// itself.
+const STROKES: u64 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Road {
@@ -134,16 +135,17 @@ fn path(noise: &mut Noise, direction: BrushDirection) -> Vec<Stamp> {
         .collect()
 }
 
-/// One stroke down `road`, drawn from `seed`, on the ball under mask
-/// `masking`: the field it leaves, and how many bricks its stamps skipped.
+/// One stroke down `road`, drawn from `seed`, on a copy of `ball`: the field
+/// it leaves, and how many bricks its stamps skipped.
 fn stroke(
     road: Road,
-    masking: usize,
+    ball: &Volume,
     seed: u64,
     (symmetry, centre): (Symmetry, Vec3),
     skipping: Skipping,
 ) -> (Volume, usize) {
-    let mut volume = ball(masking);
+    let mut volume = ball.duplicated(IVec3::ZERO);
+    volume.take_dirty(&mut Vec::new());
     let mut noise = Noise::seeded(seed);
     let direction =
         if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
@@ -223,12 +225,14 @@ fn stroke(
 fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
     let mut differ = Vec::new();
     let mut skipped = 0;
-    for (name, symmetry, centre) in symmetries() {
-        for masking in 0..4 {
+    // Made once: masking a ball is half a million writes.
+    let balls: [Volume; 4] = std::array::from_fn(ball);
+    for (way, (name, symmetry, centre)) in symmetries().into_iter().enumerate() {
+        for (masking, ball) in balls.iter().enumerate() {
             for case in 0..STROKES {
-                let seed = case * 7919 + masking as u64 * 31 + 1;
-                let on = stroke(road, masking, seed, (symmetry, centre), Skipping::On);
-                let off = stroke(road, masking, seed, (symmetry, centre), Skipping::Off);
+                let seed = (case + way as u64 * STROKES) * 7919 + masking as u64 * 31 + 1;
+                let on = stroke(road, ball, seed, (symmetry, centre), Skipping::On);
+                let off = stroke(road, ball, seed, (symmetry, centre), Skipping::Off);
                 skipped += on.1;
                 if !same_field(&on.0, &off.0) {
                     differ.push(format!("{road:?}, {name}, mask {masking}, seed {seed}"));

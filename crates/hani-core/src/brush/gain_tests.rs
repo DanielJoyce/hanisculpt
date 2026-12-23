@@ -137,7 +137,7 @@ fn past_all_of_its_strength_a_stamp_bites_as_at_all_of_it_on_every_path() {
         assert!(!crate::testing::same_field(&at(1.0), &at(0.9)), "{path}: 1 is held lower");
     }
     for (path, blur) in [("the mask", false), ("Blur", true)] {
-        assert_eq!(mask(1.5, blur), mask(1.0, blur), "{path}");
-        assert_ne!(mask(1.0, blur), mask(0.9, blur), "{path}: 1 is held lower");
+        assert!(mask(1.5, blur) == mask(1.0, blur), "{path}");
+        assert!(mask(1.0, blur) != mask(0.9, blur), "{path}: 1 is held lower");
     }
 }

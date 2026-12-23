@@ -288,8 +288,10 @@ mod tests {
     fn a_bulk_makes_the_body_bigger_all_round_and_is_one_undo() {
         let fresh = app();
         let radius = radius_along(&fresh, Vec3::X);
+        // One window for both: the undo of the first is held to the ball.
+        let mut app = app();
         for amount in [1.0_f32, -0.75] {
-            let mut app = app();
+            app.unsaved = false;
             set(&mut app, FormMessage::AmountChanged(amount));
             let undo_before = app.history.stats();
             set(&mut app, FormMessage::BulkApplied);
@@ -310,6 +312,7 @@ mod tests {
             assert!(same_field(&app, &fresh), "undoing a bulk did not put the body back");
             update(&mut app, Message::Redo);
             assert!((radius_along(&app, Vec3::X) - radius - amount).abs() < 0.06, "redo");
+            update(&mut app, Message::Undo);
         }
     }
 
@@ -358,7 +361,15 @@ mod tests {
             // measured at 0.104 mm at worst, in `hani_core::form`. Without
             // the correction there it is 0.22 mm on average.
             assert!(far.abs() < 0.12, "a gain of {gain} moved the ball's far side by {far} mm");
-            (before - ball, radius_along(&app, toward_camera(&app)) - ball)
+            let after = radius_along(&app, toward_camera(&app));
+            // And it is one undo.
+            update(&mut app, Message::Undo);
+            assert_eq!(
+                radius_along(&app, toward_camera(&app)),
+                before,
+                "a detail gain of {gain} was not one undo"
+            );
+            (before - ball, after - ball)
         };
         let (bump_height, flattened) = with_gain(0.0);
         assert!(bump_height > 0.25, "the fixture's bump is only {bump_height} mm high");
@@ -370,20 +381,6 @@ mod tests {
         assert!(
             raised > bump_height * 1.3,
             "at twice the gain a bump of {bump_height} mm stands {raised} mm"
-        );
-
-        // And it is one undo.
-        let mut app = full_app();
-        bump(&mut app);
-        let bumped = radius_along(&app, toward_camera(&app));
-        set(&mut app, FormMessage::GainChanged(0.0));
-        set(&mut app, FormMessage::DetailSizeChanged(4.0));
-        set(&mut app, FormMessage::DetailGainApplied);
-        update(&mut app, Message::Undo);
-        assert_eq!(
-            radius_along(&app, toward_camera(&app)),
-            bumped,
-            "a detail gain was not one undo"
         );
     }
 

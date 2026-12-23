@@ -14,6 +14,7 @@ use super::{
 };
 use crate::body::Document;
 use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::mask::MaskBrick;
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::paint::layer_file;
 use crate::paint::layers::{Blend, LayerMeta, LayerState};
@@ -201,8 +202,8 @@ fn one_plain_layer_is_charged_nothing_to_put_together() {
     assert_eq!(charged, exact);
 }
 
-/// A sculpt painted in one plain layer, and a second body with a stack of
-/// three: colour, a varnish and a metal, overlapping, so that the colour
+/// A sculpt painted in one plain layer, with a mask brick of each kind, and
+/// a second body with a stack of three: colour, a varnish and a metal, overlapping, so that the colour
 /// and the finish each count their own union of bricks.
 fn painted_and_stacked() -> Document {
     let mut doc = small_doc();
@@ -213,6 +214,13 @@ fn painted_and_stacked() -> Document {
         if at.x > 0.0 { [200, 30, 20, 255] } else { held }
     });
     volume.end_stroke();
+    let mut varied = MaskBrick::dense_filled(200);
+    varied.make_dense()[7] = 90;
+    for (x, brick) in [(0, varied), (1, MaskBrick::Uniform(120))] {
+        volume.mask_mut().restore_brick(BrickCoord::new(x, 0, 0), Some(brick));
+    }
+    let stats = volume.stats();
+    assert_eq!((stats.mask_bricks, stats.mask_dense_bricks), (2, 1));
     let mut second = Volume::new(0.5);
     second.seed_sphere(Vec3::new(40.0, 0.0, 0.0), 5.0);
     let second = doc.add_body("Stack", second);

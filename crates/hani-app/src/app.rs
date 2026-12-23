@@ -2126,7 +2126,13 @@ impl Hani {
         places: crate::paths::Places,
         settings: crate::settings::Settings,
     ) -> (Self, Task<Message>) {
-        let mut app = Self::with_devices(Tablet::start(), SpaceMouse::start(), places, settings);
+        let mut app = Self::with_devices(
+            Tablet::start(),
+            SpaceMouse::start(),
+            places,
+            settings,
+            MODEL_RADIUS_MM,
+        );
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
         app.keys = keys::Keys::load();
@@ -2307,24 +2313,33 @@ impl Hani {
     /// [`crate::paths::Places::of_this_test`].
     #[cfg(test)]
     fn with_tablet(tablet: Tablet) -> Self {
+        Self::with_tablet_over(tablet, MODEL_RADIUS_MM)
+    }
+
+    /// [`Self::with_tablet`], over a starting ball `ball_mm` from its middle
+    /// to its surface (`with_ball` in `app/test_support.rs`).
+    #[cfg(test)]
+    fn with_tablet_over(tablet: Tablet, ball_mm: f32) -> Self {
         let places = crate::paths::Places::of_this_test();
         let settings = crate::settings::Settings::load(&places);
-        Self::with_devices(tablet, SpaceMouse::inert(), places, settings)
+        Self::with_devices(tablet, SpaceMouse::inert(), places, settings, ball_mm)
     }
 
     /// Build with given input devices, so tests do not go looking through
     /// `/dev/input` and spawn reader threads, and given the places its files
     /// are kept in, so tests do not read or write the user's, with the
-    /// settings read from those places.
+    /// settings read from those places, over a starting ball `ball_mm` from
+    /// its middle to its surface.
     fn with_devices(
         tablet: Tablet,
         spacemouse: SpaceMouse,
         places: crate::paths::Places,
         settings: crate::settings::Settings,
+        ball_mm: f32,
     ) -> Self {
         let shared = SharedFrame::new();
         let mut volume = Volume::new(VOXEL_SIZE_MM);
-        volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
+        volume.seed_sphere(Vec3::ZERO, ball_mm);
         // Everything the sphere touches plus a one brick margin, because bricks
         // with no voxels of their own still own the quads on their low faces.
         volume.mark_everything_dirty();
@@ -2346,7 +2361,7 @@ impl Hani {
             crash_revert: None,
             crashed_last_session: false,
             doc,
-            camera: OrbitCamera::framing(Vec3::ZERO, MODEL_RADIUS_MM),
+            camera: OrbitCamera::framing(Vec3::ZERO, ball_mm),
             brush: Brush::default(),
             tablet,
             spacemouse,
@@ -2406,7 +2421,7 @@ impl Hani {
             hover_body: None,
             sizing: None,
             dynamic_radius: false,
-            model_radius: MODEL_RADIUS_MM,
+            model_radius: ball_mm,
             working_size_field: String::new(),
             detail_advice: String::new(),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
@@ -2541,7 +2556,7 @@ impl Hani {
         app.refresh_camera_lattice();
         // Under the view's lens as kept, the starting ball framed through
         // it (`app/view_lens.rs`), which publishes the camera.
-        app.open_under(view_lens::kept(&app.settings));
+        app.open_under(view_lens::kept(&app.settings), ball_mm);
         app.refresh_detail_advice();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty

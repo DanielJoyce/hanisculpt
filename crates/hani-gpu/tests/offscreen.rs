@@ -546,7 +546,7 @@ fn a_painted_body_is_drawn_in_its_paint_where_it_is_painted_and_nowhere_else() {
     let slots = renderer.stats();
     renderer.write_uniforms(&harness.queue, &Uniforms { paint_shown: 0, ..uniforms(distance) });
     let hidden = harness.frame(&renderer);
-    assert_eq!(mask(&hidden), mask(&bare), "hiding the paint changed the silhouette");
+    assert!(mask(&hidden) == mask(&bare), "hiding the paint changed the silhouette");
     let worst = hidden
         .iter()
         .zip(&bare)
@@ -1050,7 +1050,7 @@ fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
 
     let middle = (((HEIGHT / 2) * WIDTH + WIDTH / 2) * 4) as usize;
     let (before, after) = (&bare[middle..middle + 3], &tinted[middle..middle + 3]);
-    assert_ne!(before, after, "a translucent plane over the model changed nothing");
+    assert!(before != after, "a translucent plane over the model changed nothing");
 
     // Tinted, not replaced: at a quarter alpha the model underneath still
     // dominates. An opaque draw would land near the quad's own colour.
@@ -2454,7 +2454,7 @@ fn creases_are_drawn_darker_and_edges_lighter_and_flats_are_left_alone() {
     let shaded = harness.frame(&renderer);
     dump("cavity-off", &plain);
     dump("cavity-on", &shaded);
-    assert_eq!(mask(&shaded), mask(&plain), "shading creases changed the silhouette");
+    assert!(mask(&shaded) == mask(&plain), "shading creases changed the silhouette");
 
     let drawn = mask(&plain);
     let before = luma(&plain);
@@ -2641,7 +2641,7 @@ fn overhangs_are_tinted_where_the_rule_says_and_nowhere_else() {
     let shown_at_45 = harness.frame(&renderer);
     dump("overhang-off", &plain);
     dump("overhang-45", &shown_at_45);
-    assert_eq!(mask(&shown_at_45), mask(&plain), "showing overhangs changed the silhouette");
+    assert!(mask(&shown_at_45) == mask(&plain), "showing overhangs changed the silhouette");
     let (over, over_tinted, clear, clear_tinted) = count(&shown_at_45, limit, plate);
     assert!(
         over > 3000 && clear > 3000,
@@ -2870,7 +2870,7 @@ fn a_gloss_varnish_is_drawn_with_a_highlight() {
     let glossy = harness.frame(&renderer);
     dump("varnish-gloss", &glossy);
 
-    assert_eq!(mask(&bare), mask(&glossy), "a varnish changed the shape drawn");
+    assert!(mask(&bare) == mask(&glossy), "a varnish changed the shape drawn");
     let brightest = |pixels: &[u8]| {
         pixels.as_chunks::<4>().0.iter().map(|pixel| u32::from(pixel[1])).max().unwrap_or(0)
     };
@@ -2978,7 +2978,7 @@ fn the_ring_cuts_see_through_view_screens_all_but_the_piece() {
         ..off
     };
     renderer.write_uniforms(&harness.queue, &keep(0.0));
-    assert_eq!(mask(&harness.frame(&renderer)), plain, "switched off, the picture changed");
+    assert!(mask(&harness.frame(&renderer)) == plain, "switched off, the picture changed");
 
     let halves = |drawn: &[bool]| {
         let (mut left, mut right) = (0_usize, 0_usize);
@@ -3052,7 +3052,7 @@ fn a_spread_body_is_drawn_moved_by_its_offset() {
     // Another body's offset moves nothing.
     renderer
         .set_spread(&harness.queue, &[(NodeId(THE_ONLY_BODY.0 + 1), Vec3::splat(5.0).extend(0.0))]);
-    assert_eq!(mask(&harness.frame(&renderer)), plain, "another body's offset moved this one");
+    assert!(mask(&harness.frame(&renderer)) == plain, "another body's offset moved this one");
 
     // This body's, to the right of the picture, moves it right.
     let right = view_matrix(distance).row(0).truncate().normalize();
@@ -3065,7 +3065,7 @@ fn a_spread_body_is_drawn_moved_by_its_offset() {
 
     // And none puts it back exactly.
     renderer.set_spread(&harness.queue, &[]);
-    assert_eq!(mask(&harness.frame(&renderer)), plain, "with no offset it is not where it was");
+    assert!(mask(&harness.frame(&renderer)) == plain, "with no offset it is not where it was");
 
     // Three quarters screened away, where it is: about a quarter of its
     // pixels drawn, the hierarchy's "others see-through".
@@ -3098,7 +3098,7 @@ fn a_moving_body_is_drawn_through_its_map() {
         &harness.queue,
         Some((NodeId(THE_ONLY_BODY.0 + 1), glam::Mat4::from_translation(Vec3::splat(5.0)))),
     );
-    assert_eq!(mask(&harness.frame(&renderer)), plain, "another body's map moved this one");
+    assert!(mask(&harness.frame(&renderer)) == plain, "another body's map moved this one");
 
     // Half the size about its middle: a quarter of the pixels, near enough.
     renderer.set_moving(
@@ -3117,7 +3117,7 @@ fn a_moving_body_is_drawn_through_its_map() {
 
     // And with none it is where it was, to the pixel.
     renderer.set_moving(&harness.queue, None);
-    assert_eq!(mask(&harness.frame(&renderer)), plain, "with no map it is not where it was");
+    assert!(mask(&harness.frame(&renderer)) == plain, "with no map it is not where it was");
 }
 
 /// A part the gizmo drags is tinted for overhangs where the drag has it, and
@@ -3165,7 +3165,7 @@ fn a_dragged_part_is_read_for_overhangs_where_it_is_dragged() {
     renderer.set_moving(&harness.queue, Some((THE_ONLY_BODY, glam::Mat4::from_translation(down))));
     let dragged = harness.frame(&renderer);
     dump("overhang-dragged", &dragged);
-    assert_eq!(mask(&exploded), mask(&dragged), "the two are not drawn in the same place");
+    assert!(mask(&exploded) == mask(&dragged), "the two are not drawn in the same place");
     let (by_explode, by_drag) = (tinted(&exploded), tinted(&dragged));
     assert!(by_explode > 1000, "the exploded ball shows {by_explode} tinted pixels");
     assert!(
@@ -3457,7 +3457,7 @@ fn the_default_rig_draws_todays_picture() {
         );
         dump(&format!("default-{name}-matcap"), &old);
         dump(&format!("default-{name}-lights"), &new);
-        assert_eq!(mask(&old), mask(&new), "{name}: the lights changed the silhouette");
+        assert!(mask(&old) == mask(&new), "{name}: the lights changed the silhouette");
         let (mut worst, mut at, mut over_two, mut drawn) = (0, (0, 0), 0, 0);
         let mut counts = [0usize; 8];
         for y in 0..HEIGHT {

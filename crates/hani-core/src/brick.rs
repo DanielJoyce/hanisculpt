@@ -71,10 +71,13 @@ impl BrickCoord {
     ///
     /// Uses floor division so negative coordinates land in the correct brick.
     /// Plain integer division truncates toward zero, which would make bricks
-    /// -1 and 0 share a coordinate and silently corrupt the lattice.
+    /// -1 and 0 share a coordinate and silently corrupt the lattice. The
+    /// shift is that division, a brick being a power of two across: every
+    /// voxel read goes through here, and dividing was a call of its own.
     #[inline]
     pub fn containing(voxel: IVec3) -> Self {
-        Self(voxel.div_euclid(IVec3::splat(BRICK_DIM as i32)))
+        const { assert!(BRICK_DIM.is_power_of_two()) };
+        Self(voxel >> BRICK_DIM.trailing_zeros())
     }
 
     /// World voxel coordinate of this brick's minimum corner.

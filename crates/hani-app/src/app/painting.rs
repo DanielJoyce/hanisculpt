@@ -720,7 +720,7 @@ mod tests {
         update(&mut app, Message::Undo);
         assert!(painted(&app).is_empty(), "undo left paint on the body");
         update(&mut app, Message::Redo);
-        assert_eq!(painted(&app), paint, "redo did not put the same paint back");
+        assert!(painted(&app) == paint, "redo did not put the same paint back");
         update(&mut app, Message::Undo);
         assert!(!app.history.can_undo(), "one drag was more than one step");
     }
@@ -783,7 +783,7 @@ mod tests {
         stroke(&mut app);
         assert_eq!(app.painting.colour, [200, 160, 20], "the colour was not taken");
         assert!(!app.painting.picking, "the eyedropper is still armed");
-        assert_eq!(painted(&app), before, "the press that took a colour painted");
+        assert!(painted(&app) == before, "the press that took a colour painted");
         assert_eq!(app.history.stats(), history, "taking a colour is in the undo history");
 
         // The next press is a stroke again. An eraser's, so that it shows:
@@ -792,7 +792,7 @@ mod tests {
         set(&mut app, PaintingMessage::Mode(PaintMode::Erase));
         stroke(&mut app);
         assert_ne!(app.history.stats(), history, "the press after was held off too");
-        assert_ne!(painted(&app), before);
+        assert!(painted(&app) != before);
 
         // On bare clay there is nothing to take, and the brush keeps what
         // it has. Armed twice is put down.
@@ -1443,7 +1443,7 @@ mod tests {
         assert_eq!(app.history.stats().undo_entries, steps + 1, "a new layer is one step");
         set(&mut app, PaintingMessage::Colour([30, 60, 160]));
         stroke_seen(&mut app);
-        assert_eq!(held(&app, 0), below, "the glaze changed the paint under it");
+        assert!(held(&app, 0) == below, "the glaze changed the paint under it");
         let glazed = covered(&app);
         assert!(glazed.len() > 100, "the glaze covered {} voxels fully", glazed.len());
         for [r, g, b, a] in seen_at(&app, &glazed) {
@@ -1458,7 +1458,7 @@ mod tests {
         set(&mut app, PaintingMessage::Colour([200, 30, 20]));
         stroke_seen(&mut app);
         let painted = covered(&app);
-        assert!(painted.len() > 100);
+        assert!(painted.len() > 100, "{} voxels covered", painted.len());
         let shown = seen_at(&app, &painted);
         assert!(shown.iter().all(|rgba| *rgba == [200, 30, 20, 255]), "paint did not cover");
 
@@ -1480,7 +1480,8 @@ mod tests {
         for (touch, blend) in
             [(PaintTouch::Wash, Blend::Wash), (PaintTouch::Contrast, Blend::Contrast)]
         {
-            let mut app = app();
+            // Large enough for a stroke to cover a hundred voxels whole.
+            let mut app = set_up(crate::app::test_support::with_ball(24.0));
             set(&mut app, PaintingMessage::Colour([220, 220, 220]));
             set(&mut app, PaintingMessage::Coated);
             update(&mut app, Message::PaintTouchChosen(touch));
@@ -1540,7 +1541,7 @@ mod tests {
         assert_eq!(app.history.stats().undo_entries, steps, "Erase put a layer change on");
         let glaze = held(&app, 1);
         stroke_seen(&mut app);
-        assert_eq!(held(&app, 1), glaze, "the eraser took paint off a layer not active");
+        assert!(held(&app, 1) == glaze, "the eraser took paint off a layer not active");
         let thinned = held(&app, 0).len() < under.len()
             || held(&app, 0).iter().zip(&under).any(|((_, now), (_, was))| now[3] < was[3]);
         assert!(thinned, "the eraser took nothing off the active layer");

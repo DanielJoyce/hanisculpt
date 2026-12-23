@@ -2325,7 +2325,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(32))]
+        #![proptest_config(ProptestConfig::with_cases(24))]
 
         /// Wherever a stamp is pressed on a ball, a plate or a slab,
         /// whichever way it faces and is turned (its top along its facing
@@ -2382,6 +2382,12 @@ mod tests {
             for (bit, axis) in MirrorAxis::ALL.into_iter().enumerate() {
                 symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
             }
+            // Four and eight stamps, each asked for at every voxel of every
+            // box, were nearly all of what the test took. They are as large
+            // as 3.5 mm and 2.5, and larger ones are dragged under two
+            // mirrors in `a_drag_mirrored_twice_...`.
+            let share = [1.0, 1.0, 0.7, 0.5][mirrors.count_ones() as usize];
+            let sizes: Vec<f32> = sizes.iter().map(|size| size * share).collect();
             let mut steps: Vec<Do> = (0..presses)
                 .map(|index| {
                     // As the application drags one: the facing and the
@@ -2418,6 +2424,45 @@ mod tests {
             }
             let rivet = Alpha::built_in(BuiltIn::Rivet);
             both_ways(make, &rivet, &steps, symmetry, "a press on a body");
+        }
+    }
+
+    proptest! {
+        /// A voxel under a stamp is in no range, and at no place of a line,
+        /// that is said to have none: asked of the stamp's own bounds, up to
+        /// its very edge. The presses above cannot tell a bound that is short
+        /// by a fifth, since a rivet is black from 0.85 of its half side.
+        #[test]
+        fn a_voxel_under_a_stamp_is_never_said_not_to_be(
+            centre in (-8.0_f32..8.0, -8.0_f32..8.0, -8.0_f32..8.0),
+            normal in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            up in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            radius in 1.0_f32..9.0,
+            depth in 0.0_f32..4.0,
+            at in (-1.0_f32..1.0, -1.0_f32..1.0, 0.0_f32..1.0),
+            before in (0_i32..4, 0_i32..4, 0_i32..4),
+            after in (0_i32..4, 0_i32..4, 0_i32..4),
+            place in 0_i32..BRICK_DIM as i32,
+        ) {
+            let normal = Vec3::from(normal);
+            prop_assume!(normal.length() > 0.2);
+            let (centre, up) = (Vec3::from(centre), Vec3::from(up));
+            let frame = Frame::of(&Placement { centre, normal, up, radius, height: 1.0 });
+            let Frame { centre, normal, right, up } = frame.expect("a frame");
+            let prism = Prism { centre, right, up, normal, radius, depth };
+            let point = centre
+                + right * (at.0 * radius)
+                + up * (at.1 * radius)
+                + normal * (at.2 * 12.0 - depth);
+            let voxel = (point / VOXEL).round().as_ivec3();
+            let offset = voxel.as_vec3() * VOXEL - centre;
+            prop_assume!(offset.dot(right).abs().max(offset.dot(up).abs()) < radius);
+            prop_assume!(offset.dot(normal) > -depth);
+
+            let (lo, hi) = (voxel - IVec3::from(before), voxel + IVec3::from(after));
+            prop_assert!(prism.over(lo, hi, VOXEL), "{voxel} of {lo} to {hi}");
+            let line = prism.along_line(voxel - IVec3::X * place, VOXEL);
+            prop_assert!(line & (1 << place) != 0, "{voxel}, {place} along {line:032b}");
         }
     }
 

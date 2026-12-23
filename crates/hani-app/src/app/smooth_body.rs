@@ -290,12 +290,22 @@ mod tests {
         settle(app);
     }
 
-    /// The starting ball with a bump on its top: a small ball let into it.
+    /// The starting ball with a bump on its top.
+    fn bumped() -> (Hani, Vec3, f32) {
+        with_a_bump(app())
+    }
+
+    /// A 10 mm ball with one, for the tests that smooth and look at
+    /// nothing else (issue 650).
+    fn bumped_small() -> (Hani, Vec3, f32) {
+        with_a_bump(crate::app::test_support::with_ball(10.0))
+    }
+
+    /// `app` with a bump on the top of its ball: a small ball let into it.
     /// Its middle on the ball's surface: a knob on a neck, with its middle
     /// above it, keeps its top the first click while its neck fills (see
     /// `hani_core::brush::reach`, `a_knob_on_a_neck_comes_down_and_never_up`).
-    fn bumped() -> (Hani, Vec3, f32) {
-        let mut app = app();
+    fn with_a_bump(mut app: Hani) -> (Hani, Vec3, f32) {
         let (low, high) = app.doc.active_volume().surface_bounds().expect("the ball");
         let centre = (low + high) * 0.5;
         let top = centre + Vec3::Y * height(&app, centre);
@@ -337,7 +347,7 @@ mod tests {
 
     #[test]
     fn a_click_lowers_a_bump_and_undo_puts_it_back_to_the_bit() {
-        let (mut app, centre, _) = bumped();
+        let (mut app, centre, _) = bumped_small();
         let was = height(&app, centre);
         let original = digest(&app);
         let entries = app.history.stats();
@@ -353,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_second_click_smooths_further() {
-        let (mut app, centre, _) = bumped();
+        let (mut app, centre, _) = bumped_small();
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(1.0)));
         click(&mut app);
         let once = height(&app, centre);
@@ -366,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_click_while_one_runs_is_refused() {
-        let (mut app, _, _) = bumped();
+        let (mut app, _, _) = bumped_small();
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
         assert!(app.status.starts_with("still smoothing"), "{}", app.status);

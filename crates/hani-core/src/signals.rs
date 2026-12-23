@@ -56,7 +56,7 @@ use rayon::prelude::*;
 use crate::apron::ApronBuffer;
 use crate::body::{Document, NodeId};
 use crate::brick::{APRON_DIM, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, MeshScratch};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch};
 use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume};
 
 /// The largest curvature the byte can carry, in 1/voxel.
@@ -257,7 +257,7 @@ impl Document {
             };
 
         if work.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = MeshScratch::new();
+            let mut scratch = KeptScratch::take();
             for ((body, coord), mesh) in work.iter().zip(out.iter_mut()) {
                 one(*body, *coord, &mut scratch, mesh);
             }
@@ -266,7 +266,7 @@ impl Document {
 
         out.par_iter_mut()
             .zip(work.par_iter())
-            .for_each_init(MeshScratch::new, |scratch, (mesh, (body, coord))| {
+            .for_each_init(KeptScratch::take, |scratch, (mesh, (body, coord))| {
                 one(*body, *coord, scratch, mesh)
             });
     }
