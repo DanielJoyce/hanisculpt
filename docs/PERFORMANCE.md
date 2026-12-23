@@ -4398,6 +4398,20 @@ Part of the engine's saving is the engine, to the same bits as before:
   hand: a read 55 to 59 ns before and 32 after, a gradient 373 to 385 ns and
   191 to 193. The sums of what was read are the same.
 
+One test cost its time in the compiler. `the_fixture_is_a_ball_with_a_ripple_on_it`
+(`form.rs`) read a box of 128 x 128 x 128 voxels one `sample_voxel` at a time.
+Over a volume with no bricks that loop does nothing, so LLVM took its passes
+for free and unrolled them, and each left its markers behind: 222,799 of the
+223,000 lines of the function as the compiler printed it, all walked again on
+each later pass. Whether it does so turned on something else in the crate: it
+did at one commit of this work and not at the one before, with that file the
+same in both, and a CI build of the tests took 39 minutes in place of 7. The
+test now reads the ball's bricks. The compiler alone on the engine's tests, as
+CI builds them (`CARGO_INCREMENTAL=0`, dev, i7-10850H): stopped unfinished after
+982 s of processor time and 811 s on the clock before, 610 s and 209 s after. An
+incremental build did not show it. So a test that reads a whole body goes by its
+bricks (`testing/readings.rs`), and not over a box of fixed size.
+
 Not done: more tests were made cheaper and put back, since no rule had been
 taken out to see the cheaper one fail. They are listed on issue 650, with what
 each costs.
