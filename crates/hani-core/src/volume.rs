@@ -1462,8 +1462,8 @@ impl Volume {
     pub fn duplicated(&self, offset_bricks: IVec3) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
         // Every field by its name and no `..`, so that one added to `Volume`
-        // is asked about here: a project is saved from such a copy, and one
-        // forgotten would be missing from the file without a word.
+        // is asked about here: one forgotten would be missing from the copy,
+        // and from whatever is made of it, without a word.
         let Volume {
             voxel_size,
             bricks,

@@ -3,31 +3,23 @@
 //! The ball there is to begin with: the one the application opens with, the
 //! one New sculpt puts back, and the brush workbench's test piece.
 //!
-//! The usual one, [`MODEL_RADIUS_MM`] at [`VOXEL_SIZE_MM`], is worked out the
-//! first time it is asked for and copied after that. A copy shares its dense
-//! bricks with the one kept until they are written (`hani_core::Voxels`), so
-//! it costs its map and not its 40 MB of voxels (issue 649). It is the same
-//! road for a user and for the thousands of tests that each start the
-//! application.
-//!
-//! What is kept is a body of its own that nothing can write: every caller
-//! has a copy.
+//! The application makes it anew each time. **The tests keep one** and hand
+//! out copies, which share its dense bricks until they are written
+//! (`hani_core::Voxels`): thousands of them each start the application, and a
+//! copy costs its map and not its 40 MB of voxels (issue 649). A user would
+//! have 16 ms for it at New sculpt, and up to 40 MB held for as long as the
+//! application runs that no figure counts, so there it is not kept.
 
-use std::sync::OnceLock;
-
-use glam::{IVec3, Vec3};
+use glam::Vec3;
 use hani_core::Volume;
-
-use super::{MODEL_RADIUS_MM, VOXEL_SIZE_MM};
 
 /// A ball about the origin, every brick of it to be meshed.
 pub(super) fn ball(voxel_size: f32, radius_mm: f32) -> Volume {
-    static USUAL: OnceLock<Volume> = OnceLock::new();
-    if (voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM) {
-        USUAL.get_or_init(|| seeded(voxel_size, radius_mm)).duplicated(IVec3::ZERO)
-    } else {
-        seeded(voxel_size, radius_mm)
+    #[cfg(test)]
+    if let Some(copy) = tests::copy_of_the_kept(voxel_size, radius_mm) {
+        return copy;
     }
+    seeded(voxel_size, radius_mm)
 }
 
 fn seeded(voxel_size: f32, radius_mm: f32) -> Volume {
@@ -41,9 +33,21 @@ fn seeded(voxel_size: f32, radius_mm: f32) -> Volume {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::OnceLock;
+
+    use glam::IVec3;
     use hani_core::testing::assert_same_field;
 
+    use super::super::{MODEL_RADIUS_MM, VOXEL_SIZE_MM};
     use super::*;
+
+    /// A copy of the usual ball, if that is the one asked for. The one kept is
+    /// a body of its own that nothing can write: every caller has a copy.
+    pub(super) fn copy_of_the_kept(voxel_size: f32, radius_mm: f32) -> Option<Volume> {
+        static USUAL: OnceLock<Volume> = OnceLock::new();
+        ((voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM))
+            .then(|| USUAL.get_or_init(|| seeded(voxel_size, radius_mm)).duplicated(IVec3::ZERO))
+    }
 
     /// Two starts are two bodies. A stroke on the first is not in the second,
     /// nor in the ball that is kept, which a third start is a copy of.
