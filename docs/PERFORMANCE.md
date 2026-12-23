@@ -3880,6 +3880,68 @@ line added inside `Volume::voxel_size`, which the whole engine calls, cost
   their own that day (36.9 and 13.9), whatever the number of worktrees; so from
   the fourth busy worktree on (arithmetic) this takes more disk than they did.
 
+### A few builds at once (2026-12-22, issue 627)
+
+`scripts/cargo-serial.sh` gives a run 4 of the machine's processors and lets as
+many run as there is room for, where one ran at a time with 8 jobs and 8 test
+threads. The i7-10850H laptop, 12 threads on 6 cores, 31 GiB, its desktop in
+use. Time, processors busy and memory are of cargo and all it started, from a
+control group of its own, from when the run had its lane; memory is the most
+the tree held at once, sampled four times a second, without the page cache.
+One run each, no other build or test beside them; until 19:01 that day another
+agent's check may have been. Load is `uptime`'s one minute, before and after.
+
+Building the tests of the application and the engine, our four crates anew
+over cloned dependencies, at 158922c8:
+
+| Jobs | Time | Busy | Memory | Load |
+|---:|---:|---:|---:|---|
+| 8 | 198 s | 7.1 | 4.4 GiB | 13.9, 7.4 |
+| 4 | 249 s | 3.9 | 4.1 GiB | 11.7, 5.0 |
+
+Testing, already built, at 7c398494. The first number is `RUST_TEST_THREADS`,
+the second `RAYON_NUM_THREADS`; under `cargo test` a binary has one rayon pool,
+so the two add.
+
+| Threads | Application | Busy | Memory | Load | Engine | Busy | Memory | Load |
+|---|---:|---:|---:|---|---:|---:|---:|---|
+| 8 and 12, as before | 245 s | 10.9 | 5.9 GiB | 12.2, 14.8 | 126 s | 10.0 | 3.2 GiB | 10.9, 12.8 |
+| 4 and 4 | 316 s | 4.8 | 3.9 GiB | 11.4, 4.9 | 141 s | 4.7 | 1.9 GiB | 6.4, 4.9 |
+| **4 and 3** | 357 s | 3.8 | 3.3 GiB | 4.9, 4.3 | 158 s | 4.0 | 2.0 GiB | 4.0, 4.2 |
+
+4 and 3 is the quickest of those tried that stays within 4 processors. The
+largest run held to its share took 4.1 GiB, so 5 is written in the script:
+6 places by memory and 3 by processors, so 3 (arithmetic).
+
+**Three at once are not quicker than three in turn.** The application's tests,
+the engine's tests and a build of the application's tests from cloned
+dependencies, at 7c398494, first in turn, each with the whole machine as
+before, then together at their shares:
+
+| | In turn | Done after | Together, done after |
+|---|---:|---:|---:|
+| Application's tests | 248 s | 248 s | 509 s |
+| Engine's tests | 127 s | 375 s | 320 s |
+| Build | 132 s | 506 s | 274 s |
+| All three | | 506 s | 509 s |
+| Most memory more in use, whole machine | | 5.3 GiB | 5.1 GiB |
+| Highest load | | 15.1 | 12.8 |
+
+18.9 GiB was available at the least, both times, and nothing was swapped. No
+test failed in either. The machine was busy before and is busy now: what
+changes is who waits. A short run no longer stands behind a long one, and a
+long one with others beside it takes twice as long.
+
+What that is worth, by arithmetic and not measured: the 185 build runs in the
+lock's log played again, each asking when it asked and needing the work it held
+the lock for, at 0.75 of that speed alone, 0.60 with one beside it and 0.44
+with two (the first and the last from the tables above, the middle one a guess).
+
+| | Waited in all | Asked to done, mean | Runs under 2 min | Runs over 4 min |
+|---|---:|---:|---:|---:|
+| One at a time | 10.5 h | 5.2 min | 3.9 min | 12.5 min |
+| Three places | 1.9 h | 3.6 min | 1.4 min | 14.9 min |
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

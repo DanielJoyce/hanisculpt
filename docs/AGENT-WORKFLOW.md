@@ -115,9 +115,10 @@ file made and taken away again meanwhile is not seen by either.
   cores / num jobs?" The four builds of November had every processor each;
   now a run is held to 4 jobs and there are as many places as the machine
   has processors and memory for (issue 627; the numbers are in
-  `docs/PERFORMANCE.md`, "A few builds at once"). Whoever waits stands in
-  one line, first come first served. Up to four agents may run at once if
-  they only read.
+  `docs/PERFORMANCE.md`, "A few builds at once"). The machine does no more
+  work in an hour for it: what it gives is that a short run does not wait
+  behind a long one. Whoever waits stands in one line, first come first
+  served. Up to four agents may run at once if they only read.
 - **A run whose result is a time has the machine to itself.** `bench` does so
   by itself, and any other run with `HANI_CARGO_ALONE=1`: it stands in the
   same line, waits at its head until no other run is left, and lets none
