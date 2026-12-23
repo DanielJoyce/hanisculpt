@@ -23,6 +23,9 @@
 //! the brush's own `leaves_constant_alone` asked of each end). A settled
 //! voxel is not visited.
 //!
+//! The same rows answer other questions of a brick: `super::near` asks them
+//! where paint can lie, and what a stroke brought into the band.
+//!
 //! How it is found, cheaply enough to be worth it: a brick is 1024 lines of
 //! 32 voxels, and "holds `INSIDE`" is a bit for each voxel, so a line is a
 //! `u32` ([`Lines`]). "And so does everything within reach" is that bit

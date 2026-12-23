@@ -48,8 +48,8 @@
 //! what landed, for a reason the argmin cannot see: paint is written only in
 //! the band and can be left behind outside it, so "the incoming body is
 //! painted here" has to be checked against the incoming FIELD, not the paint
-//! alone. `PaintField::union_from` takes that predicate from
-//! `Volume::union_paint_from`. Where both bodies are painted in band the
+//! alone. `PaintField::union_from` is told it a brick at a time, by
+//! `Volume::material_in`. Where both bodies are painted in band the
 //! incoming one wins, because its material is what the merge is adding.
 //! Neither rule can unpaint anything. The bricks it overwrites go into the
 //! open stroke's recorder, so undoing a merge puts the target's own paint
