@@ -22,134 +22,149 @@
 //! voxel stands on, which is where the material it is made of came from.
 
 use glam::{IVec3, Vec3};
-use rustc_hash::FxHashMap;
 
-use super::field::{BARE, PaintField, Rgba};
-use crate::brick::{Brick, BrickCoord, NARROW_BAND};
+use super::field::{BARE, PaintBrick, PaintField, Rgba, bricks_between, local_of};
+use crate::brick::{BrickCoord, NARROW_BAND, brick_index};
 use crate::tally::{self, Part};
-use crate::volume::Volume;
+use crate::volume::{Held, Near, Volume, voxels};
 
 /// How far along the normal a new voxel looks for paint, in voxels: the
 /// band's depth either way and one over, so a voxel at the band's far side
-/// finds the one the stroke started from.
+/// finds the one the stroke started from. Less than a brick, so what a
+/// voxel can find is in its own brick or one beside it.
 const REACH: i32 = NARROW_BAND as i32 * 2 + 1;
+
+/// The paint found for the new voxels of one brick in one layer.
+struct Carried {
+    layer: usize,
+    coord: BrickCoord,
+    /// Each voxel's index in the brick, in order, and its paint.
+    paint: Vec<(usize, Rgba)>,
+}
 
 impl Volume {
     /// Carry paint onto the voxels in `lo..=hi` that have come into the
     /// band since the open stroke began and hold none. See the module
     /// documentation. The number of voxels given paint, over every layer.
     pub fn carry_paint_onto_new_surface(&mut self, lo: IVec3, hi: IVec3) -> usize {
-        if self.layer_fields().iter().all(|field| field.is_empty()) {
+        let fields = self.layer_fields();
+        if fields.iter().all(|field| field.is_empty()) {
             return 0;
         }
         let _scanning = tally::during(Part::Scanning);
-        // Which voxels are new to the band, and which way is out at each,
-        // once for every layer: the field is the same under all of them. A
-        // brick with no paint in it or beside it in any layer has none to
-        // be given, the search reaching no further than a brick, and is
-        // passed over: on a body painted in one place, a stroke elsewhere
-        // costs this a look at each brick's neighbours and nothing more.
-        let fields = self.layer_fields();
-        let painted_near = |coord: BrickCoord| {
-            (-1..=1).any(|z| {
-                (-1..=1).any(|y| {
-                    (-1..=1).any(|x| {
-                        let near = BrickCoord(coord.0 + IVec3::new(x, y, z));
-                        fields.iter().any(|field| field.has_brick(near))
-                    })
-                })
-            })
-        };
-        let mut new: Vec<(IVec3, Vec3)> = Vec::new();
-        let (first, last) = (BrickCoord::containing(lo).0, BrickCoord::containing(hi).0);
-        for bz in first.z..=last.z {
-            for by in first.y..=last.y {
-                for bx in first.x..=last.x {
-                    let coord = BrickCoord::new(bx, by, bz);
-                    // A brick saturated throughout now has no voxel in the
-                    // band: most of a stamp's box, and passed over before
-                    // its paint is asked after. Measured on 2026-11-27 with
-                    // `what_carrying_paint_costs`: see `docs/PERFORMANCE.md`.
-                    let Some(brick @ Brick::Dense(_)) = self.brick(coord) else {
-                        continue;
-                    };
-                    if !painted_near(coord) {
-                        continue;
-                    }
-                    let origin = coord.origin();
-                    let from = lo.max(origin);
-                    let to = hi.min(coord.max_voxel());
-                    for z in from.z..=to.z {
-                        for y in from.y..=to.y {
-                            for x in from.x..=to.x {
-                                let voxel = IVec3::new(x, y, z);
-                                let local = voxel - origin;
-                                let now =
-                                    brick.get(local.x as usize, local.y as usize, local.z as usize);
-                                if !PaintField::paintable(now)
-                                    || PaintField::paintable(self.sample_voxel_before(voxel))
-                                {
-                                    continue;
-                                }
-                                let out = self.gradient_of_voxel(voxel);
-                                if out != Vec3::ZERO {
-                                    new.push((voxel, out));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if new.is_empty() {
+        // All of it is found before any is written, so that nothing is
+        // carried twice in one pass.
+        let found: Vec<Carried> =
+            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                .flat_map(|coord| self.carried_into(coord, lo, hi, &fields))
+                .collect();
+        if found.is_empty() {
             return 0;
         }
-        let mut carried = 0;
-        self.edit_each_layer(|volume, _| {
-            let found = carried_in(volume.paint(), &new);
-            if found.is_empty() {
-                return;
-            }
-            carried += found.len();
-            volume.edit_paint(lo, hi, |voxel, _, held, _| {
-                if held[3] != 0 {
-                    return held;
+        self.edit_each_layer(|volume, layer| {
+            for Carried { coord, paint, .. } in found.iter().filter(|found| found.layer == layer) {
+                let origin = coord.origin();
+                let mut within = (IVec3::MAX, IVec3::MIN);
+                for (index, _) in paint {
+                    let voxel = origin + local_of(*index);
+                    within = (within.0.min(voxel), within.1.max(voxel));
                 }
-                found.get(&voxel).copied().unwrap_or(held)
-            });
+                volume.edit_paint(within.0, within.1, |voxel, _, held, _| {
+                    if held[3] != 0 {
+                        return held;
+                    }
+                    let local = (voxel - origin).as_usizevec3();
+                    let index = brick_index(local.x, local.y, local.z);
+                    paint
+                        .binary_search_by_key(&index, |(index, _)| *index)
+                        .map_or(held, |at| paint[at].1)
+                });
+            }
         });
-        carried
+        self.mark_dirty_voxel_range(lo, hi);
+        found.iter().map(|found| found.paint.len()).sum()
     }
 
-    /// Which way is out at `voxel`, by central differences of the field,
-    /// unit length; nought where the field is flat.
-    fn gradient_of_voxel(&self, voxel: IVec3) -> Vec3 {
-        let along = |axis: IVec3| self.sample_voxel(voxel + axis) - self.sample_voxel(voxel - axis);
-        Vec3::new(along(IVec3::X), along(IVec3::Y), along(IVec3::Z)).normalize_or_zero()
+    /// The paint that the new voxels of one brick, in the box `lo..=hi`, take
+    /// in each layer that has some for them.
+    ///
+    /// What costs least is asked first. A brick the stroke has not changed
+    /// has nothing new. One with no paint in it or beside it in any layer has
+    /// none to be given: on a body painted in one place, a stroke elsewhere
+    /// costs a look at each brick's neighbours and nothing more.
+    fn carried_into(
+        &self,
+        coord: BrickCoord,
+        lo: IVec3,
+        hi: IVec3,
+        fields: &[&PaintField],
+    ) -> Vec<Carried> {
+        if !self.changed_by_stroke(coord) {
+            return Vec::new();
+        }
+        let mut layers: Vec<(Near<Option<&PaintBrick>>, Carried)> = fields
+            .iter()
+            .enumerate()
+            .map(|(layer, field)| {
+                let near = Near::round(coord, |coord| field.brick(coord));
+                (near, Carried { layer, coord, paint: Vec::new() })
+            })
+            .filter(|(near, _)| near.any(|brick| brick.is_some()))
+            .collect();
+        if layers.is_empty() {
+            return Vec::new();
+        }
+        let Some(new) = self.new_in_band(coord, lo, hi) else {
+            return Vec::new();
+        };
+        let field = self.field_near(coord);
+        for index in voxels(&new) {
+            let voxel = coord.origin() + local_of(index);
+            // Once for every layer: the field is the same under all of them.
+            let mut out = None;
+            for (near, carried) in &mut layers {
+                if paint_at(near, voxel)[3] != 0 {
+                    continue;
+                }
+                let out = *out.get_or_insert_with(|| way_out(&field, voxel));
+                if out == Vec3::ZERO {
+                    break;
+                }
+                carried.paint.extend(paint_along(near, voxel, out).map(|rgba| (index, rgba)));
+            }
+        }
+        layers
+            .into_iter()
+            .map(|(_, carried)| carried)
+            .filter(|carried| !carried.paint.is_empty())
+            .collect()
     }
 }
 
-/// For each new voxel that holds no paint in `paint`, the paint of the
-/// nearest painted voxel along its normal, the nearer side first at each
-/// step, inward before outward at the same distance.
-fn carried_in(paint: &PaintField, new: &[(IVec3, Vec3)]) -> FxHashMap<IVec3, Rgba> {
-    let mut found = FxHashMap::default();
-    for &(voxel, out) in new {
-        if paint.at(voxel)[3] != 0 {
-            continue;
-        }
-        'search: for step in 1..=REACH {
-            for side in [-1.0_f32, 1.0] {
-                let at = (voxel.as_vec3() + out * (side * step as f32)).round().as_ivec3();
-                let held = paint.at(at);
-                if held != BARE && held[3] != 0 {
-                    found.insert(voxel, held);
-                    break 'search;
-                }
-            }
-        }
-    }
-    found
+/// Which way is out at `voxel`, by central differences of the field, unit
+/// length; nought where the field is flat.
+fn way_out(field: &Near<Held<'_>>, voxel: IVec3) -> Vec3 {
+    let along = |axis: IVec3| field.distance(voxel + axis) - field.distance(voxel - axis);
+    Vec3::new(along(IVec3::X), along(IVec3::Y), along(IVec3::Z)).normalize_or_zero()
+}
+
+#[inline]
+fn paint_at(near: &Near<Option<&PaintBrick>>, voxel: IVec3) -> Rgba {
+    let (brick, index) = near.of(voxel);
+    brick.map_or(BARE, |brick| brick.rgba_at(index))
+}
+
+/// The paint of the nearest painted voxel along the normal through `voxel`,
+/// the nearer side first at each step, inward before outward at the same
+/// distance.
+fn paint_along(near: &Near<Option<&PaintBrick>>, voxel: IVec3, out: Vec3) -> Option<Rgba> {
+    (1..=REACH).find_map(|step| {
+        [-1.0_f32, 1.0].into_iter().find_map(|side| {
+            let at = (voxel.as_vec3() + out * (side * step as f32)).round().as_ivec3();
+            let held = paint_at(near, at);
+            (held[3] != 0).then_some(held)
+        })
+    })
 }
 
 #[cfg(test)]

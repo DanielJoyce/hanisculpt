@@ -33,6 +33,12 @@ pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 mod settled;
 pub use settled::Settled;
 
+// The voxels of a brick that matter to an edit of the paint, as bits. See
+// `volume/near.rs`.
+mod near;
+pub(crate) use near::{Near, voxels};
+pub(crate) use settled::Bits;
+
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.
 mod sampler;

@@ -71,7 +71,7 @@ use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part, voxels_between};
-use crate::volume::{Volume, VolumeStats};
+use crate::volume::{Bits, Volume, VolumeStats, voxels};
 use glam::{IVec3, Vec3};
 
 /// One voxel's paint: sRGB red, green and blue, and coverage.
@@ -194,6 +194,23 @@ pub(crate) enum PaintChange {
 pub struct PaintField {
     bricks: FxHashMap<BrickCoord, PaintBrick>,
     revision: u64,
+}
+
+/// A brick of paint with `theirs` laid over it at the voxels `at`, or `None`
+/// where that changes nothing.
+fn merged_brick(held: Option<&PaintBrick>, theirs: &PaintBrick, at: &Bits) -> Option<PaintBrick> {
+    tally::visited(Grid::Paint, || at.iter().map(|bits| bits.count_ones() as usize).sum());
+    let mut merged: Option<PaintBrick> = None;
+    for index in voxels(at) {
+        let rgba = theirs.rgba_at(index);
+        if rgba == BARE || rgba == held.map_or(BARE, |held| held.rgba_at(index)) {
+            continue;
+        }
+        let brick =
+            merged.get_or_insert_with(|| held.cloned().unwrap_or(PaintBrick::Uniform(BARE)));
+        brick.open()[index] = rgba;
+    }
+    merged
 }
 
 impl PaintField {
@@ -790,36 +807,38 @@ impl PaintField {
         found
     }
 
+    /// Take `other`'s paint at the voxels `admits` says of each brick, and
+    /// keep what is here where the other is bare. `record` is handed each
+    /// brick that changes as it was, once it has been replaced. The bricks
+    /// that changed.
+    ///
+    /// Each brick is worked out from what both fields hold, across the
+    /// cores, and put in place on this thread. One is copied at the first
+    /// voxel of it that changes, and what it was is handed over and not
+    /// copied again.
     pub(crate) fn union_from(
         &mut self,
         other: &PaintField,
-        admits: impl Fn(BrickCoord, usize) -> bool,
+        admits: impl Fn(BrickCoord) -> Option<Bits> + Sync,
         mut record: impl FnMut(BrickCoord, Option<PaintBrick>),
     ) -> Vec<BrickCoord> {
-        let mut changed = Vec::new();
-        for (coord, incoming) in &other.bricks {
-            if matches!(incoming, PaintBrick::Uniform(BARE)) {
-                continue;
-            }
-            let theirs = other.slab(*coord);
-            let mut brick = self.bricks.get(coord).cloned().unwrap_or(PaintBrick::Uniform(BARE));
-            let data = brick.make_dense();
-            let mut moved = false;
-            for (index, held) in data.iter_mut().enumerate() {
-                let rgba = theirs.rgba_at(index);
-                if rgba != BARE && *held != rgba && admits(*coord, index) {
-                    *held = rgba;
-                    moved = true;
-                }
-            }
-            if !moved {
-                continue;
-            }
-            record(*coord, self.bricks.get(coord).cloned());
+        let held = &self.bricks;
+        let merged: Vec<(BrickCoord, PaintBrick)> = other
+            .bricks
+            .par_iter()
+            .filter(|(_, theirs)| !matches!(theirs, PaintBrick::Uniform(BARE)))
+            .filter_map(|(coord, theirs)| {
+                let brick = merged_brick(held.get(coord), theirs, &admits(*coord)?)?;
+                Some((*coord, brick))
+            })
+            .collect();
+        let mut changed = Vec::with_capacity(merged.len());
+        for (coord, brick) in merged {
             // Dense, whatever it now holds: the end of the stroke collapses.
-            self.bricks.insert(*coord, brick);
+            let prior = self.bricks.insert(coord, brick);
             self.touch();
-            changed.push(*coord);
+            record(coord, prior);
+            changed.push(coord);
         }
         changed
     }
@@ -862,7 +881,7 @@ pub(crate) struct PaintParts<'a> {
 }
 
 /// Where voxel `index` of a brick is inside it.
-fn local_of(index: usize) -> IVec3 {
+pub(crate) fn local_of(index: usize) -> IVec3 {
     IVec3::new(
         (index % BRICK_DIM) as i32,
         ((index / BRICK_DIM) % BRICK_DIM) as i32,
@@ -1239,7 +1258,7 @@ impl Volume {
         let flat = other.flattened_paint();
         let changed = parts.paint.union_from(
             &flat,
-            |coord, index| other.has_material_at(coord.origin() + local_of(index)),
+            |coord| other.material_in(coord),
             |coord, prior| {
                 if let Some(recorder) = recorder.as_mut() {
                     recorder.entry(coord).or_insert(prior);

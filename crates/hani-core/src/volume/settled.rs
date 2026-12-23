@@ -41,8 +41,13 @@ use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, INSIDE, OUTSIDE};
 
-const DIM: usize = BRICK_DIM;
+pub(super) const DIM: usize = BRICK_DIM;
 const _: () = assert!(DIM == 32, "a line of a brick is held in a u32");
+
+/// A bit for each voxel of a brick: a `u32` a line, voxel `x` at bit `x`,
+/// lines indexed `y + z * 32`.
+pub(crate) type Bits = [u32; DIM * DIM];
+pub(super) const NO_BITS: Bits = [0; DIM * DIM];
 
 /// The furthest reach the wearing away is done for: with the brick's own 32
 /// voxels, this many either side still fit one `u64`.
@@ -156,15 +161,15 @@ impl Ball {
 }
 
 /// One brick as bits: for each of its lines, which voxels hold [`INSIDE`]
-/// and which hold [`OUTSIDE`]. Lines are indexed `y + z * 32`.
+/// and which hold [`OUTSIDE`].
 #[derive(Clone)]
 pub(super) struct Lines {
-    pub inside: [u32; DIM * DIM],
-    pub outside: [u32; DIM * DIM],
+    pub inside: Bits,
+    pub outside: Bits,
 }
 
 impl Lines {
-    pub(super) const EMPTY: Lines = Lines { inside: [0; DIM * DIM], outside: [0; DIM * DIM] };
+    pub(super) const EMPTY: Lines = Lines { inside: NO_BITS, outside: NO_BITS };
 
     /// Make these the lines of a brick's values.
     pub(super) fn read(&mut self, data: &[f32; BRICK_VOXELS]) {
@@ -184,36 +189,79 @@ impl Lines {
     }
 }
 
-/// Which voxels of one line hold each end of the band, a bit a voxel.
+/// How a voxel is held against a value to make its bit. A voxel that is not a
+/// number is none of these.
+#[derive(Clone, Copy)]
+enum Is {
+    Equal,
+    Below,
+    Above,
+}
+
+/// Which of four voxels are what `is` says of `value`, the first at bit 0.
 #[cfg(target_arch = "x86_64")]
-#[inline]
-fn ends(line: &[f32; DIM]) -> (u32, u32) {
-    use std::arch::x86_64::{_mm_cmpeq_ps, _mm_loadu_ps, _mm_movemask_ps, _mm_set1_ps};
-    let (mut inside, mut outside) = (0u32, 0u32);
-    let (fours, _) = line.as_chunks::<4>();
-    for (index, four) in fours.iter().enumerate() {
-        // SAFETY: SSE2 is part of x86-64, and `four` is four floats, which is
-        // what an unaligned load reads. A line is 32 floats, so there is no
-        // remainder.
-        unsafe {
-            let values = _mm_loadu_ps(four.as_ptr());
-            let at = index * 4;
-            inside |= (_mm_movemask_ps(_mm_cmpeq_ps(values, _mm_set1_ps(INSIDE))) as u32) << at;
-            outside |= (_mm_movemask_ps(_mm_cmpeq_ps(values, _mm_set1_ps(OUTSIDE))) as u32) << at;
-        }
+#[inline(always)]
+fn four(voxels: &[f32; 4], is: Is, value: f32) -> u32 {
+    use std::arch::x86_64::{
+        _mm_cmpeq_ps, _mm_cmpgt_ps, _mm_cmplt_ps, _mm_loadu_ps, _mm_movemask_ps, _mm_set1_ps,
+    };
+    // SAFETY: SSE2 is part of x86-64, and `voxels` is four floats, which is
+    // what an unaligned load reads.
+    unsafe {
+        let (voxels, value) = (_mm_loadu_ps(voxels.as_ptr()), _mm_set1_ps(value));
+        _mm_movemask_ps(match is {
+            Is::Equal => _mm_cmpeq_ps(voxels, value),
+            Is::Below => _mm_cmplt_ps(voxels, value),
+            Is::Above => _mm_cmpgt_ps(voxels, value),
+        }) as u32
     }
-    (inside, outside)
 }
 
 #[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+fn four(voxels: &[f32; 4], is: Is, value: f32) -> u32 {
+    let mut bits = 0;
+    for (x, voxel) in voxels.iter().enumerate() {
+        bits |= u32::from(match is {
+            Is::Equal => *voxel == value,
+            Is::Below => *voxel < value,
+            Is::Above => *voxel > value,
+        }) << x;
+    }
+    bits
+}
+
+/// A line read four voxels at a time, `read` giving the bits of each four:
+/// 32 voxels, so there is no remainder.
+#[inline(always)]
+fn line_of(line: &[f32; DIM], read: impl Fn(&[f32; 4]) -> u32) -> u32 {
+    let mut bits = 0;
+    for (index, voxels) in line.as_chunks::<4>().0.iter().enumerate() {
+        bits |= read(voxels) << (index * 4);
+    }
+    bits
+}
+
+/// Which voxels of one line hold each end of the band.
 #[inline]
 fn ends(line: &[f32; DIM]) -> (u32, u32) {
-    let (mut inside, mut outside) = (0u32, 0u32);
-    for (x, value) in line.iter().enumerate() {
-        inside |= u32::from(*value == INSIDE) << x;
-        outside |= u32::from(*value == OUTSIDE) << x;
-    }
-    (inside, outside)
+    (
+        line_of(line, |voxels| four(voxels, Is::Equal, INSIDE)),
+        line_of(line, |voxels| four(voxels, Is::Equal, OUTSIDE)),
+    )
+}
+
+/// Which voxels of one line are in the band, and so can hold paint:
+/// [`crate::paint::field::PaintField::paintable`], a line at a time.
+#[inline]
+pub(super) fn in_band(line: &[f32; DIM]) -> u32 {
+    line_of(line, |voxels| four(voxels, Is::Above, INSIDE) & four(voxels, Is::Below, OUTSIDE))
+}
+
+/// Which voxels of one line are solid.
+#[inline]
+pub(super) fn below_nought(line: &[f32; DIM]) -> u32 {
+    line_of(line, |voxels| four(voxels, Is::Below, 0.0))
 }
 
 /// A brick with no lines of bits made for it.
@@ -239,7 +287,7 @@ pub(super) struct Surroundings<'a> {
 impl Surroundings<'_> {
     /// The settled voxels of the brick at `brick`, which must be one of the
     /// edit's box and not of the ring.
-    pub(super) fn settled(&self, brick: IVec3, out: &mut [u32; DIM * DIM]) {
+    pub(super) fn settled(&self, brick: IVec3, out: &mut Bits) {
         let local = brick - self.grid_min;
         debug_assert!(
             local.cmpge(IVec3::ONE).all() && local.cmplt(self.grid_size - IVec3::ONE).all(),
@@ -289,31 +337,29 @@ impl Around<'_> {
     }
 }
 
-/// The settled voxels of one brick: a bit for each, a `u32` a line, lines
-/// indexed `y + z * 32`.
+/// The settled voxels of one brick.
 ///
 /// `around` is the brick and its 26 neighbours, `around[(dx + 1) + (dy + 1) *
 /// 3 + (dz + 1) * 9]`. `reach` is how far the edit reads past the voxel it
 /// writes, in voxels, and must be within [`MOST_REACH`].
-pub(super) fn settled_lines(
-    around: &[Around<'_>; 27],
-    reach: i32,
-    claim: Settled,
-    out: &mut [u32; DIM * DIM],
-) {
+pub(super) fn settled_lines(around: &[Around<'_>; 27], reach: i32, claim: Settled, out: &mut Bits) {
     debug_assert!((0..=MOST_REACH).contains(&reach));
     out.fill(0);
     if claim.inside {
-        worn(around, reach as usize, true, out);
+        worn(reach as usize, out, |brick, line| around[brick].line(true, line));
     }
     if claim.outside {
-        worn(around, reach as usize, false, out);
+        worn(reach as usize, out, |brick, line| around[brick].line(false, line));
     }
 }
 
-/// OR into `out` the voxels that hold one end of the band and have nothing
-/// else within `reach` of them on any axis.
-fn worn(around: &[Around<'_>; 27], reach: usize, inside: bool, out: &mut [u32; DIM * DIM]) {
+/// OR into `out` the voxels of a brick whose bit is set and so is that of
+/// every voxel within `reach` of them on any axis. `row` is one line of bits
+/// of one of the 27 bricks, which are laid out as for [`settled_lines`]; of
+/// a brick to either side along the line only the `reach` bits next to the
+/// middle one are looked at.
+#[inline]
+pub(super) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u32) {
     // The brick's own lines and `reach` more on every side, which the
     // neighbours supply.
     let span = DIM + 2 * reach;
@@ -339,10 +385,10 @@ fn worn(around: &[Around<'_>; 27], reach: usize, inside: bool, out: &mut [u32; D
         for y in 0..span {
             let (brick_y, line_y) = across(y);
             let index = line_y + line_z * DIM;
-            let row = brick_y * 3 + brick_z * 9;
-            let left = u64::from(around[row].line(inside, index));
-            let own = u64::from(around[row + 1].line(inside, index));
-            let right = u64::from(around[row + 2].line(inside, index));
+            let brick = brick_y * 3 + brick_z * 9;
+            let left = u64::from(row(brick, index));
+            let own = u64::from(row(brick + 1, index));
+            let right = u64::from(row(brick + 2, index));
             let wide = if reach == 0 {
                 own
             } else {
@@ -495,16 +541,21 @@ mod tests {
     }
 
     #[test]
-    fn a_line_of_bits_is_equality_voxel_by_voxel() {
+    fn a_line_of_bits_is_the_question_asked_voxel_by_voxel() {
         let mut random = Noise::seeded(3);
         for _ in 0..200 {
             let line: [f32; DIM] = std::array::from_fn(|_| {
-                [INSIDE, OUTSIDE, 0.0, -0.0, 2.999_999_8, f32::NAN][random.below(6)]
+                [INSIDE, OUTSIDE, 0.0, -0.0, 2.999_999_8, -1e-30, -4.0, 4.0, f32::NAN]
+                    [random.below(9)]
             });
             let (inside, outside) = ends(&line);
+            let (band, solid) = (in_band(&line), below_nought(&line));
             for (x, value) in line.iter().enumerate() {
                 assert_eq!(inside >> x & 1 == 1, *value == INSIDE);
                 assert_eq!(outside >> x & 1 == 1, *value == OUTSIDE);
+                let paintable = crate::paint::field::PaintField::paintable(*value);
+                assert_eq!(band >> x & 1 == 1, paintable, "{value}");
+                assert_eq!(solid >> x & 1 == 1, *value < 0.0, "{value}");
             }
         }
     }
