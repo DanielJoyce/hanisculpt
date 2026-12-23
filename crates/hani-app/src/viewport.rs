@@ -615,6 +615,22 @@ impl SharedFrame {
             .collect()
     }
 
+    /// Hand `each` every mesh waiting to be uploaded, in the order they were
+    /// published, and give the buffers back as an upload does: what the
+    /// application meshed since this was last asked, for a test with no
+    /// renderer to take them (`app/engine_profile.rs`).
+    #[cfg(test)]
+    pub fn drain_pending_for_tests(&self, mut each: impl FnMut(NodeId, BrickCoord, &BrickMesh)) {
+        let drained = std::mem::take(&mut *self.pending.lock().expect("shared frame poisoned"));
+        let mut spare = self.spare.lock().expect("shared frame poisoned");
+        for PendingUpload { key, mesh } in drained {
+            each(key.body, key.coord, &mesh);
+            if spare.len() < MAX_SPARE_MESHES {
+                spare.push(mesh);
+            }
+        }
+    }
+
     /// What the renderer will be told about paint, for tests that have to
     /// tell "the toggle arrived" from "the toggle was flipped".
     #[cfg(test)]

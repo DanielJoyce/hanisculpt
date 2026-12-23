@@ -76,6 +76,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
+use crate::tally::{self, Grid, voxels_between};
 use crate::volume::VolumeStats;
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
@@ -231,12 +232,23 @@ impl MaskFilter {
 /// Mirrors [`crate::Brick`] one for one, including the allocate-on-the-heap
 /// discipline: 32 KB is small enough to build on the stack and large enough
 /// that doing it in a rayon worker is not worth the argument.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum MaskBrick {
     /// Every voxel holds this byte. Costs no allocation.
     Uniform(u8),
     /// Per voxel stored bytes, indexed by [`brick_index`].
     Dense(Box<[u8; BRICK_VOXELS]>),
+}
+
+/// Written out for the one line that counts it: see [`crate::tally`].
+impl Clone for MaskBrick {
+    fn clone(&self) -> Self {
+        tally::copied(|| self.heap_bytes());
+        match self {
+            MaskBrick::Uniform(value) => MaskBrick::Uniform(*value),
+            MaskBrick::Dense(data) => MaskBrick::Dense(data.clone()),
+        }
+    }
 }
 
 impl MaskBrick {
@@ -247,8 +259,15 @@ impl MaskBrick {
         MaskBrick::Dense(data)
     }
 
-    /// Promote a uniform brick so individual voxels can be written.
+    /// This brick's voxels, to be written from end to end, and counted as a
+    /// visit to all of them: see [`crate::Brick::make_dense`].
     pub(crate) fn make_dense(&mut self) -> &mut [u8; BRICK_VOXELS] {
+        tally::visited(Grid::Mask, || BRICK_VOXELS);
+        self.open()
+    }
+
+    /// [`MaskBrick::make_dense`] for a writer that counts what it visits.
+    pub(crate) fn open(&mut self) -> &mut [u8; BRICK_VOXELS] {
         if let MaskBrick::Uniform(value) = *self {
             *self = MaskBrick::dense_filled(value);
         }
@@ -544,14 +563,14 @@ impl MaskField {
             // that grazes a fully protected brick would otherwise turn 0 heap
             // bytes into 32 KB for no change at all.
             Some(MaskBrick::Uniform(held)) if *held == stored => {}
-            Some(brick) => brick.make_dense()[index] = stored,
+            Some(brick) => brick.open()[index] = stored,
             // An absent brick already stores 0 everywhere, so writing 0 into one
             // is the difference between a mask that costs nothing and one that
             // allocates a brick per voxel the brush passed over.
             None if stored == UNMASKED => {}
             None => {
                 let mut brick = MaskBrick::dense_filled(UNMASKED);
-                brick.make_dense()[index] = stored;
+                brick.open()[index] = stored;
                 self.bricks.insert(coord, brick);
             }
         }
@@ -621,7 +640,8 @@ impl MaskField {
         let inverted = self.inverted;
         let resolve = |byte: u8| resolved(byte, inverted);
 
-        let data = brick.make_dense();
+        let data = brick.open();
+        tally::visited(Grid::Mask, || voxels_between(lo, hi));
         let mut changed = false;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {

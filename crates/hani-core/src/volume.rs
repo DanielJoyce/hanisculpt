@@ -15,6 +15,7 @@ use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNM
 use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
+use crate::tally::{self, Grid, Part};
 use crate::undo::StrokeEdit;
 
 /// Below this many bricks in ONE call, the thread hand off costs more than the
@@ -578,6 +579,7 @@ where
     // brick to a tile -- pays nothing per voxel at all.
     let uniform = freedom.uniform();
     let mut changed = false;
+    let mut visited = tally::Visited::of(Grid::Field);
     for wz in lo.z..=hi.z {
         for wy in lo.y..=hi.y {
             // The voxels of this line the edit cannot change, a bit each.
@@ -598,6 +600,10 @@ where
                 Some(None) => continue,
                 Some(Some((from, to))) => (lo.x.max(from), hi.x.min(to)),
             };
+            visited.add(|| {
+                let mine = (from..=to).filter(|x| (rest >> (x - origin.x)) & 1 == 0);
+                mine.count()
+            });
             let mut wx = from;
             while wx <= to {
                 let across = wx - origin.x;
@@ -984,6 +990,7 @@ impl Volume {
         if self.layers.is_plain() {
             return;
         }
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         // A stroke that changed the field has ended, or an undo has: the
         // relief is built again and what it changed is put together again.
         self.refresh_relief();
@@ -1519,6 +1526,7 @@ impl Volume {
     /// rest of the session. This project has shipped that twice.
     pub fn duplicated(&self, offset_bricks: IVec3) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
+        let _copying = tally::during(Part::Copying);
         // Every field by its name and no `..`, so that one added to `Volume`
         // is asked about here: one forgotten would be missing from the copy,
         // and from whatever is made of it, without a word.
@@ -1582,6 +1590,7 @@ impl Volume {
     #[contracts::debug_ensures(ret.brick_count() == self.brick_count())]
     pub fn shape_only(&self) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
+        let _copying = tally::during(Part::Copying);
         let mut copy = Volume::new(self.voxel_size);
         copy.bricks = self.bricks.clone();
         copy.mark_everything_dirty();
@@ -2054,6 +2063,7 @@ impl Volume {
         // to be meshed, which are the ones anything changed. See
         // `paint/layers.rs`.
         self.put_the_layers_together();
+        tally::marked(|| self.dirty_count());
         for coord in self.remesh_only.drain() {
             if !self.dirty.contains(&coord) {
                 visit(coord);
@@ -2172,10 +2182,12 @@ impl Volume {
         /// Samples in the box below which the copy stays on one core.
         const PARALLEL_SNAPSHOT_THRESHOLD: usize = 8 * BRICK_VOXELS;
 
+        let _copying = tally::during(Part::Copying);
         let lo = lo - IVec3::ONE;
         let hi = hi + IVec3::ONE;
         let size = hi - lo + IVec3::ONE;
         let values = region.resize(lo, hi);
+        tally::copied(|| size_of_val(&*values));
 
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -2417,6 +2429,7 @@ impl Volume {
         // hold them while borrowing the brick map, and put back at the end so
         // the next stamp reuses the same allocations. See the note above on why
         // the mask has to travel this way rather than as a parameter.
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let mut scratch = std::mem::take(&mut self.scratch);
         let mask = std::mem::take(&mut self.mask);
         let masking = use_mask.then_some(&mask);
@@ -2752,7 +2765,7 @@ impl Volume {
             let existed = self.bricks.contains_key(&coord);
             let brick = self.bricks.entry(coord).or_insert(Brick::Uniform(OUTSIDE));
             let was_uniform = matches!(brick, Brick::Uniform(_));
-            let data = brick.make_dense();
+            let data = brick.open();
             let before = if F::SINCE { held_before(self.recorder.as_ref(), coord) } else { None };
 
             let changed = write_voxels(
@@ -2870,7 +2883,7 @@ impl Volume {
             let mut lines = [0u32; BRICK_DIM * BRICK_DIM];
             let detail = matches!(entry.brick, Brick::Dense(_));
             let settled = skips.lines(entry.coord, detail, &mut lines).then_some(&lines);
-            let data = entry.brick.make_dense();
+            let data = entry.brick.open();
             let before = if F::SINCE { held_before(recorder, entry.coord) } else { None };
             entry.changed = write_voxels(
                 data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, before, edit,
@@ -3035,9 +3048,12 @@ impl Volume {
     /// back, while the recorder holds bricks copied out before the stroke wrote
     /// them.
     pub fn end_stroke(&mut self) -> Option<StrokeEdit> {
-        self.mask.collapse();
-        self.paint.collapse();
-        self.layers.collapse_all();
+        {
+            let _scanning = tally::during(Part::Scanning);
+            self.mask.collapse();
+            self.paint.collapse();
+            self.layers.collapse_all();
+        }
         // Each layer's record under its id, the active one's from the
         // volume's own recorder. Taken before the field's, which returns
         // early when no stroke was open.
@@ -3055,7 +3071,10 @@ impl Volume {
         // The stroke is over: what reads the relief reads it fresh again.
         // See `paint/ball.rs`.
         self.refresh_relief();
-        let edit = StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take());
+        let edit = {
+            let _copying = tally::during(Part::Copying);
+            StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take())
+        };
         // A stroke that changed paint and nothing else is still a stroke.
         match edit {
             Some(edit) => Some(edit.with_paints(paints)),
@@ -3120,6 +3139,7 @@ impl Volume {
         if recorder.contains_key(&coord) {
             return false;
         }
+        let _copying = tally::during(Part::Copying);
         let prior = self.bricks.get(&coord).map(Brick::before_a_write);
         self.recorder.as_mut().expect("checked just above").insert(coord, prior);
         true
@@ -3136,6 +3156,7 @@ impl Volume {
     /// mask stroke and seeing the old tint stay is the same class of bug as
     /// undoing a carve and seeing the old triangles stay.
     pub fn apply_edit(&mut self, mut edit: StrokeEdit) -> StrokeEdit {
+        let _copying = tally::during(Part::Copying);
         // The paint half, on the mask half's terms and for its reason: it
         // is baked into the vertices at mesh time.
         let paints = edit.take_paints();
@@ -3216,6 +3237,7 @@ impl Volume {
     /// before the stroke holds one value again, and one that was not there
     /// is gone, where a voxel at a time left 128 KB of that value behind.
     pub fn restore_before(&mut self, lo: IVec3, hi: IVec3) {
+        let _copying = tally::during(Part::Copying);
         let Volume { recorder, bricks, dirty, field_generation, field_touched, relief, .. } = self;
         let Some(recorder) = recorder.as_ref() else {
             return;
@@ -3251,7 +3273,8 @@ impl Volume {
                             // Into the 128 KB it has, with no new ones. A
                             // share of the record's was tried, and the next
                             // edit then allocates every brick again.
-                            brick.make_dense().copy_from_slice(was.as_slice());
+                            brick.open().copy_from_slice(was.as_slice());
+                            tally::copied(|| size_of_val(was.as_slice()));
                         }
                         (Some(was), _) => {
                             bricks.insert(coord, was.clone());
@@ -3301,6 +3324,7 @@ impl Volume {
     /// to. **Polarity is applied on both sides**, so a caller painting
     /// protection paints protection whichever way Invert is pointing.
     pub fn edit_mask(&mut self, lo: IVec3, hi: IVec3, edit: impl Fn(IVec3, Vec3, u8) -> u8) {
+        let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let voxel_size = self.voxel_size;
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -3351,6 +3375,7 @@ impl Volume {
         other: &MaskField,
         also: impl Iterator<Item = BrickCoord>,
     ) {
+        let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let mut mask = std::mem::take(&mut self.mask);
         let mut changed = Vec::new();
         mask.union_max_from(other, also, |coord, prior| {
@@ -3379,11 +3404,13 @@ impl Volume {
     /// own rule, so the average is available at every voxel of the core box
     /// without a bounds check at the rim.
     pub fn snapshot_mask(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
+        let _copying = tally::during(Part::Copying);
         let lo = lo - IVec3::ONE;
         let hi = hi + IVec3::ONE;
         let size = hi - lo + IVec3::ONE;
         let mask = &self.mask;
         let values = region.resize(lo, hi);
+        tally::copied(|| size_of_val(&*values));
 
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -3468,6 +3495,7 @@ impl Volume {
     /// [`crate::mask::MaskField::revision`] is for: the caller caches this and
     /// asks the revision whether the cache is still good.
     pub fn mask_fill(&self) -> f32 {
+        let _scanning = tally::during(Part::Scanning);
         let mut bricks = 0u64;
         let mut sum = 0u64;
         for coord in self.bricks.keys().copied() {
@@ -3691,8 +3719,18 @@ impl Volume {
     /// cost again, so it is gone rather than kept for symmetry. A caller with
     /// no recorder open loses nothing by using this one.
     pub(crate) fn remove_brick_recording(&mut self, coord: BrickCoord) {
+        self.put_brick_recording(coord, None);
+    }
+
+    /// Put `brick` where a brick was, or nothing, handing what was there
+    /// straight to the recorder: [`Volume::remove_brick_recording`] for a
+    /// brick that was rewritten in a copy of its own, away from the volume.
+    pub(crate) fn put_brick_recording(&mut self, coord: BrickCoord, brick: Option<Brick>) {
         self.field_written(coord);
-        let prior = self.bricks.remove(&coord);
+        let prior = match brick {
+            Some(brick) => self.bricks.insert(coord, brick),
+            None => self.bricks.remove(&coord),
+        };
         let Some(recorder) = self.recorder.as_mut() else {
             return;
         };

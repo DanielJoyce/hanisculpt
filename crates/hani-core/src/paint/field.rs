@@ -70,6 +70,7 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, brick_index, gath
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
+use crate::tally::{self, Grid, Part, voxels_between};
 use crate::volume::{Volume, VolumeStats};
 use glam::{IVec3, Vec3};
 
@@ -95,10 +96,21 @@ pub(crate) const fn tone(n: u8) -> Rgba {
 }
 
 /// The paint of one brick: one colour for all of it, or one a voxel.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum PaintBrick {
     Uniform(Rgba),
     Dense(Box<[Rgba; BRICK_VOXELS]>),
+}
+
+/// Written out for the one line that counts it: see [`crate::tally`].
+impl Clone for PaintBrick {
+    fn clone(&self) -> Self {
+        tally::copied(|| self.heap_bytes());
+        match self {
+            PaintBrick::Uniform(rgba) => PaintBrick::Uniform(*rgba),
+            PaintBrick::Dense(data) => PaintBrick::Dense(data.clone()),
+        }
+    }
 }
 
 impl PaintBrick {
@@ -108,7 +120,15 @@ impl PaintBrick {
         PaintBrick::Dense(data)
     }
 
+    /// This brick's voxels, to be written from end to end, and counted as a
+    /// visit to all of them: see [`crate::Brick::make_dense`].
     pub(crate) fn make_dense(&mut self) -> &mut [Rgba; BRICK_VOXELS] {
+        tally::visited(Grid::Paint, || BRICK_VOXELS);
+        self.open()
+    }
+
+    /// [`PaintBrick::make_dense`] for a writer that counts what it visits.
+    pub(crate) fn open(&mut self) -> &mut [Rgba; BRICK_VOXELS] {
         if let PaintBrick::Uniform(rgba) = *self {
             *self = PaintBrick::dense_filled(rgba);
         }
@@ -280,11 +300,11 @@ impl PaintField {
         self.touch();
         match self.bricks.get_mut(&coord) {
             Some(PaintBrick::Uniform(held)) if *held == rgba => {}
-            Some(brick) => brick.make_dense()[index] = rgba,
+            Some(brick) => brick.open()[index] = rgba,
             None if rgba == BARE => {}
             None => {
                 let mut brick = PaintBrick::Uniform(BARE);
-                brick.make_dense()[index] = rgba;
+                brick.open()[index] = rgba;
                 self.bricks.insert(coord, brick);
             }
         }
@@ -316,7 +336,8 @@ impl PaintField {
             PaintBrick::Dense(_) => BARE,
         };
 
-        let data = brick.make_dense();
+        let data = brick.open();
+        tally::visited(Grid::Paint, || voxels_between(lo, hi));
         let mut changed = false;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
@@ -941,6 +962,7 @@ impl Volume {
             },
             "each brick at most once"
         );
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let parts = self.paint_parts();
         let PaintParts { bricks, mask, paint, recorder } = parts;
@@ -990,7 +1012,8 @@ impl Volume {
                 lifted.prior = lifted.brick.clone();
             }
             let brick = lifted.brick.get_or_insert(PaintBrick::Uniform(BARE));
-            let data = brick.make_dense();
+            let data = brick.open();
+            tally::visited(Grid::Paint, || voxels_between(visit.lo, visit.hi));
             for z in visit.lo.z..=visit.hi.z {
                 for y in visit.lo.y..=visit.hi.y {
                     for x in visit.lo.x..=visit.hi.x {
@@ -1119,6 +1142,7 @@ impl Volume {
         hi: IVec3,
         mut edit: impl FnMut(IVec3, Vec3, Rgba, Rgba, u8) -> Rgba,
     ) {
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -1206,6 +1230,7 @@ impl Volume {
     /// Take `other`'s paint wherever `other` has surface: what a merge does
     /// with the paint of the body merged in.
     pub(crate) fn union_paint_from(&mut self, other: &Volume) {
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let parts = self.paint_parts();
         let recorder = parts.recorder;
         // The other body's stack, put together, into this one's active
@@ -1255,6 +1280,8 @@ fn snapshot_field(field: &PaintField, lo: IVec3, hi: IVec3, region: &mut PaintRe
         region.size = (hi - lo + IVec3::ONE).max(IVec3::ZERO);
         region.values.clear();
         region.values.resize(region.size.element_product().max(0) as usize, BARE);
+        let _copying = tally::during(Part::Copying);
+        tally::copied(|| size_of_val(region.values.as_slice()));
         if field.is_empty() {
             return;
         }

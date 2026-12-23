@@ -13,7 +13,8 @@ use super::*;
 use crate::body::Document;
 use crate::brush::{MirrorAxis, Symmetry, SymmetryFrame};
 use crate::generate::feathered;
-use crate::testing::assert_same_field;
+use crate::outline::EDGES_READ;
+use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
 use crate::undo::{History, UndoOutcome};
 
 /// A frame turned by three angles, with its origin where asked.
@@ -116,7 +117,7 @@ fn inside_upward(outline: &[Vec2], q: DVec2) -> bool {
 /// depth.
 fn brute(sweep: &Sweep, at: Vec3) -> (f64, bool, f64) {
     let p = local64(sweep, at);
-    let points = &sweep.outline;
+    let points = sweep.outline();
     let edges = (0..points.len())
         .map(|index| (points[index].as_dvec2(), points[(index + 1) % points.len()].as_dvec2()));
     match sweep.projection {
@@ -322,12 +323,13 @@ proptest! {
     }
 
     /// The brick fill is [`Sweep::value_within`], to the bit, at every voxel:
-    /// the segments it keeps per brick and per block, the even-odd split by
-    /// sorted heights and the saturated blocks change no voxel.
+    /// the edges it leaves out of each box, the tree it asks where they are
+    /// many, the side asked once for a box and the saturated boxes change no
+    /// voxel.
     #[test]
     fn the_brick_fill_is_the_value_to_the_bit(
         projection in projections(),
-        outline in prop::collection::vec((-6.0f32..6.0, -6.0f32..6.0), 3..14),
+        outline in prop::collection::vec((-6.0f32..6.0, -6.0f32..6.0), 3..24),
         on_grid in prop::bool::ANY,
         angles in angles(),
         origin in (-20.0f32..20.0, -20.0f32..20.0, -20.0f32..20.0),
@@ -545,6 +547,92 @@ fn a_thousand_points_fill_to_the_bit() {
             .unwrap();
     for brick in [IVec3::ZERO, IVec3::new(-1, 0, 0), IVec3::new(0, 0, 1), IVec3::new(1, 1, 1)] {
         fill_is_value(&from_eye, brick * BRICK_DIM as i32, 0.25, 1.0).unwrap();
+    }
+}
+
+/// Strokes back and forth, 36 mm across and 44 high, each leaning 15 mm over
+/// its half: the lines a hand hatches on a slant, joined into one outline.
+fn slanting_hatch(strokes: usize) -> Vec<Vec2> {
+    (0..strokes)
+        .map(|stroke| {
+            let x = 36.0 * stroke as f32 / strokes as f32 - 18.0;
+            if stroke % 2 == 0 { Vec2::new(x - 15.0, -22.0) } else { Vec2::new(x + 15.0, 22.0) }
+        })
+        .collect()
+}
+
+/// The edges read for each voxel of the brick at the middle, to measure them
+/// and to tell the side, and the brick held to the value.
+fn read_a_voxel(outline: &[Vec2], projection: Projection, origin: Vec3) -> usize {
+    let voxel = 0.25;
+    let reach = cut_reach(voxel);
+    let sweep = Sweep::new(outline, square(origin), projection, Side::Inside, None).unwrap();
+    let mut values = Box::new([0.0; VOXELS]);
+    let mut work = Workspace::default();
+    EDGES_READ.set(0);
+    sweep.fill_brick(IVec3::ZERO, voxel, reach, &mut values, &mut work);
+    let read = EDGES_READ.get() / VOXELS;
+    fill_is_value(&sweep, IVec3::ZERO, voxel, reach).unwrap();
+    read
+}
+
+/// **A slanting hatch is not asked whole at every voxel.** The box round a
+/// slanting edge is mostly not the edge, so a tree of them holds nearly every
+/// place and opens nearly every box; the edges near a box of voxels are few
+/// all the same.
+#[test]
+fn a_slanting_hatch_reads_few_edges_a_voxel() {
+    let hatch = slanting_hatch(400);
+    let seen: Vec<Vec2> = hatch.iter().map(|point| *point / 80.0).collect();
+    let swept = read_a_voxel(&hatch, Projection::Swept, Vec3::ZERO);
+    let from_eye = read_a_voxel(&seen, Projection::FromEye, Vec3::Z * -80.0);
+    // 59 and 67 of them; 660 and 663 with the tree asked at every voxel.
+    assert!(swept <= 100, "{swept} edges read a voxel, of 400");
+    assert!(from_eye <= 100, "{from_eye} edges read a voxel from the eye, of 400");
+}
+
+/// **An outline that is small and dense is not listed whole for every voxel**
+/// though the brick's middle is as far from all of it as from any: a search
+/// that reads every edge does not make a list of every edge worth its while.
+#[test]
+fn a_small_dense_outline_is_not_tried_whole_at_every_voxel() {
+    let round: Vec<Vec2> =
+        (0..4000).map(|step| Vec2::from_angle(TAU * step as f32 / 4000.0) * (0.3 / 80.0)).collect();
+    let read = read_a_voxel(&round, Projection::FromEye, Vec3::Z * -80.0);
+    // 26 of them; 316 when a list may be as long as all the search looked at.
+    assert!(read <= 100, "{read} edges read a voxel, of 4000");
+}
+
+proptest! {
+    /// What the side of a voxel is told by rests on two promises of
+    /// [`Sweep::disc`]: the picture of every place in a box is in the disc,
+    /// and whatever an outline has in the disc is within two spreads of the
+    /// box's middle, where the box has listed it.
+    #[test]
+    fn a_disc_holds_the_box_and_no_more_than_it_listed(
+        middle in prop::array::uniform3(-20.0f32..20.0),
+        spread in 0.1f32..4.0,
+        size in 0.0f32..7.0,
+        eye in any::<bool>(),
+        way in (0.0f32..TAU, -1.0f32..1.0, 0.0f32..TAU),
+    ) {
+        let projection = if eye { Projection::FromEye } else { Projection::Swept };
+        let outline = [Vec2::ZERO, Vec2::X, Vec2::Y].map(|point| point * 10f32.powf(size));
+        let sweep =
+            Sweep::new(&outline, square(Vec3::ZERO), projection, Side::Inside, None).unwrap();
+        let middle = Vec3::from(middle);
+        let Some((at, radius)) = sweep.disc(middle, spread) else { return Ok(()) };
+
+        let around = Vec2::from_angle(way.0) * (1.0 - way.1 * way.1).sqrt();
+        let voxel = sweep.picture(middle + around.extend(way.1) * spread).unwrap();
+        prop_assert!(voxel.distance(at) <= radius * (1.0 + 1e-4), "{} is not in it", voxel);
+
+        let edge = at + Vec2::from_angle(way.2) * radius;
+        let away = match projection {
+            Projection::Swept => edge.distance(middle.truncate()),
+            Projection::FromEye => ray_distance(edge.extend(1.0).normalize(), middle),
+        };
+        prop_assert!(away <= 2.0 * spread * (1.0 + 1e-4), "{} away, spread {}", away, spread);
     }
 }
 
@@ -771,21 +859,15 @@ fn an_outline_round_material_drops_whole_bricks_and_promotes_few() {
     }
     assert_cut_is_the_value(&before, &volume, &sweep, "a column through a ball");
 
-    // The same column as four planes, for the record: the sweep classes by
-    // the half diagonal, the planes by the half extent along each normal.
-    let mut planes_cut = ball(voxel, Vec3::ZERO, 20.0);
-    let planes: Vec<ClipPlane> = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y]
-        .map(|normal| ClipPlane::new(-normal * COLUMN, normal).unwrap())
-        .to_vec();
-    let by_planes = planes_cut.clip_convex(&planes);
-    eprintln!(
-        "a column {} across: the sweep removed {} and made {} dense; four planes removed {} and made {} dense",
-        2.0 * COLUMN,
-        counts.removed,
-        counts.crossed,
-        by_planes.removed,
-        by_planes.crossed
-    );
+    // The same cut again works through the bricks its wall runs in and moves
+    // no voxel of them: none is changed, recorded for undo or remeshed.
+    volume.drain_dirty(|_| {});
+    volume.begin_stroke();
+    let again = volume.clip_sweep(&sweep);
+    assert!(again.crossed > 0, "the second cut crossed nothing");
+    assert_eq!(again.changed, 0, "bricks changed by a cut already made");
+    assert_eq!(volume.dirty_count(), 0, "bricks to remesh after it");
+    assert!(volume.end_stroke().is_none(), "something to undo after it");
 }
 
 // ---------------------------------------------------------------- mirrors
@@ -999,6 +1081,35 @@ fn undo_restores_the_field_exactly() {
             &ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0),
             what,
         );
+    }
+}
+
+/// A cut marks every brick it leaves drawn differently, and so does its undo:
+/// the ones it goes through, the ones it drops and the ones beside them that
+/// read across.
+#[test]
+fn a_cut_and_its_undo_mark_what_they_draw_differently() {
+    for (what, sweep) in sweeps() {
+        let mut doc = Document::from_volume(ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0));
+        let id = doc.active();
+        let visible = vec![true; doc.nodes().len()];
+        let mut marked = Vec::new();
+        doc.volume_mut(id).unwrap().take_dirty(&mut marked);
+        let whole = meshes(doc.volume(id).unwrap());
+
+        let entry = doc.clip_cutters(&[Cutter::Sweep(sweep)], &visible).entry.unwrap();
+        doc.volume_mut(id).unwrap().take_dirty(&mut marked);
+        let cut = meshes(doc.volume(id).unwrap());
+        assert!(whole != cut, "{what}: nothing was cut");
+        assert_marked_where_drawn_differently(&whole, &cut, &marked, what);
+
+        let mut history = History::new(256 * 1024 * 1024);
+        history.push(entry);
+        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        doc.volume_mut(id).unwrap().take_dirty(&mut marked);
+        let undone = meshes(doc.volume(id).unwrap());
+        assert!(undone == whole, "{what}: undo did not put it back");
+        assert_marked_where_drawn_differently(&cut, &undone, &marked, what);
     }
 }
 

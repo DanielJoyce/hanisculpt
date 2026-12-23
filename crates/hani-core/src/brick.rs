@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use glam::IVec3;
 
+use crate::tally::{self, Grid, Part};
+
 /// Voxels along one edge of a brick.
 ///
 /// This is a tuning knob, not a magic number. Larger bricks mean fewer
@@ -186,6 +188,11 @@ impl Voxels {
     pub(crate) fn shares(&self, other: &Voxels) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+
+    /// Whether another holds these voxels, so that a write copies them.
+    fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
 }
 
 impl std::ops::Deref for Voxels {
@@ -227,12 +234,25 @@ impl Brick {
     /// Voxels another brick shares are copied here, so that what is written
     /// is this brick's alone. **Ask once a brick and never once a voxel**:
     /// see [`Voxels`].
+    ///
+    /// Counted as a visit to every voxel of it ([`crate::tally`]). An edit
+    /// that goes to some of them asks [`Brick::open`] and counts its own.
     pub fn make_dense(&mut self) -> &mut [f32; BRICK_VOXELS] {
+        tally::visited(Grid::Field, || BRICK_VOXELS);
+        self.open()
+    }
+
+    /// [`Brick::make_dense`] for a writer that counts what it visits.
+    pub(crate) fn open(&mut self) -> &mut [f32; BRICK_VOXELS] {
         if let Brick::Uniform(value) = *self {
             *self = Brick::dense_filled(value);
         }
         match self {
-            Brick::Dense(data) => Arc::make_mut(&mut data.0),
+            Brick::Dense(data) => {
+                let _copying = tally::during(Part::Copying);
+                tally::copied(|| if data.is_shared() { size_of_val(&**data) } else { 0 });
+                Arc::make_mut(&mut data.0)
+            }
             Brick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }
@@ -252,7 +272,7 @@ impl Brick {
             // This brick's handle, and the one just taken.
             && Arc::strong_count(&voxels.0) == 2
         {
-            prior.make_dense();
+            prior.open();
         }
         prior
     }
@@ -369,6 +389,7 @@ impl StoredBrick {
             return StoredBrick::Dense(values.clone());
         }
         runs.shrink_to_fit();
+        tally::copied(|| runs.len());
         StoredBrick::Runs(runs.into_boxed_slice())
     }
 
@@ -383,7 +404,8 @@ impl StoredBrick {
         // a corrupted undo rather than a panic anyone can act on. They are
         // `OUTSIDE`, which is what an absent voxel already reads as.
         let mut brick = Brick::dense_filled(OUTSIDE);
-        let values = brick.make_dense();
+        tally::copied(|| brick.heap_bytes());
+        let values = brick.open();
         let mut at = 0;
         let (runs, _) = runs.as_chunks::<RUN_BYTES>();
         for run in runs {

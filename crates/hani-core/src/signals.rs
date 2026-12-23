@@ -57,6 +57,7 @@ use crate::apron::ApronBuffer;
 use crate::body::{Document, NodeId};
 use crate::brick::{APRON_DIM, BrickCoord, NARROW_BAND};
 use crate::mesh::{BrickMesh, KeptScratch, MeshScratch};
+use crate::tally::{self, Part};
 use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume};
 
 /// The largest curvature the byte can carry, in 1/voxel.
@@ -244,6 +245,7 @@ impl Document {
     /// over the whole batch.
     pub fn mesh_dirty_with_cavity(&self, work: &[(NodeId, BrickCoord)], out: &mut [BrickMesh]) {
         assert_eq!(work.len(), out.len(), "one output mesh per dirty brick");
+        let _meshing = tally::during(Part::Meshing);
 
         let one =
             |body: NodeId, coord: BrickCoord, scratch: &mut MeshScratch, mesh: &mut BrickMesh| {
