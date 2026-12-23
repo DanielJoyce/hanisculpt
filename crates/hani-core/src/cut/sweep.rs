@@ -16,8 +16,8 @@
 //! something), or what it leaves out. A far cap along the third axis, when
 //! there is one, stops the cut at that depth.
 //!
-//! Stage K1 of `docs/SKETCH.md` (issue 386). The application does not build
-//! one yet; stage K2 is the sketch that will.
+//! Stage K1 of `docs/SKETCH.md` (issue 386). The application's sketch builds
+//! one (stage K2), and so does a mask by an outline.
 //!
 //! # The value
 //!
@@ -59,27 +59,27 @@
 //!
 //! # What a voxel costs
 //!
-//! A voxel measures only the segments within reach of its block, not all of
-//! them: a crossed brick keeps the segments within reach of it, and each
-//! block of eight voxels a side keeps the ones within reach of the block. So
-//! a voxel's cost grows with how densely the outline runs where it passes the
-//! block, not with how many segments it has elsewhere; an outline of a
-//! thousand points packed into a few millimetres still costs a thousand
-//! there. The even-odd test is split the same way: a segment far from the
-//! block crosses a voxel's ray exactly when its height straddles the
-//! voxel's, and which side of the block it lies on is known once for the
-//! block, so those are counted by a binary search in their sorted heights and
-//! only the near ones are tested. A block no segment reaches is wholly one
-//! side and saturated, and is written without measuring anything. What does
-//! grow with the count is the work of a crossed brick and of a block before
-//! its voxels, a pass over the segments to keep the near ones.
+//! Which edge is nearest and which side a point is on are asked of a tree
+//! over the outline ([`EdgeTree`]), so a brick is classed without a pass over
+//! every edge, however many there are.
+//!
+//! A crossed brick is halved into boxes down to four voxels a side. A box
+//! that no edge can reach is one side throughout and saturated, and is
+//! written without measuring anything; one of four voxels that an edge does
+//! reach is measured. There, only the edges that can be nearest to a voxel of
+//! it are tried: the ones no further from its middle than the nearest is and
+//! its own width. When an outline runs so densely that those are many, each
+//! voxel asks the tree instead, beginning with the edge that was nearest to
+//! the voxel before it. The even-odd rule is asked once for a box the outline
+//! does not run through, and by voxel only in the ones it does. So the cost
+//! goes with the surface the cut makes, and hardly with the count of points.
 //! `docs/PERFORMANCE.md` has the timings.
 //!
 //! What is written is **the value itself, to the bit**, wherever it is less
 //! than the reach in size: `the_brick_fill_is_the_value_to_the_bit` holds the
-//! fast path to [`Sweep::value`] for random outlines, frames and bricks.
-//! Beyond the reach it is the reach, with the value's sign, and the cut and
-//! the mask both saturate there.
+//! fast path to [`Sweep::value`], which walks every edge, for random
+//! outlines, frames and bricks. Beyond the reach it is the reach, with the
+//! value's sign, and the cut and the mask both saturate there.
 //!
 //! A table of the distance on a grid of half a voxel, as the revolve has, was
 //! the other way the plan offered. It was not built: it reads the distance
@@ -91,28 +91,36 @@
 //!
 //! * **No open outlines.** The core takes closed ones; a sketch that is a
 //!   line is closed by its caller (stage K2).
-//! * **Bricks that reach the eye's plane** test every segment for the
-//!   even-odd rule, since a picture of their box is not bounded there. A cut
-//!   from an eye inside the model pays that in the few bricks round it.
+//! * **A box behind the eye** is as far from every facet, the eye being the
+//!   nearest place of each, so the tree has nothing to leave out and tries
+//!   them all. A cut from an eye inside the model pays that where it classes
+//!   the bricks behind it.
 
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec4};
 use rayon::prelude::*;
 
-use crate::brick::{BRICK_DIM, Brick, BrickCoord, NARROW_BAND, OUTSIDE, brick_index};
+use crate::brick::{BRICK_DIM, Brick, BrickCoord, NARROW_BAND, brick_index};
 use crate::brush::Flip;
 use crate::clip::{ClipCounts, ClipPlane, Cut, cut_voxel};
 use crate::mask::{MaskField, UNMASKED};
-use crate::outline::{contains, crosses, edges, segment_distance_squared};
+use crate::outline::{EdgeTree, Nearest, Node, contains, edges, segment_distance_squared};
+use crate::shell::settled;
 use crate::volume::{Freedom, Volume};
 
 /// Voxels in a brick.
 const VOXELS: usize = BRICK_DIM * BRICK_DIM * BRICK_DIM;
 
-/// Voxels along a side of the blocks a crossed brick is measured in.
-const BLOCK: usize = 8;
+/// Voxels along a side of the smallest boxes a crossed brick is halved into.
+const CELL: usize = 4;
 
-/// Crossed bricks measured at once before they are written: enough to keep
-/// every core busy, and 8 MB of values at the most.
+/// The most edges a box of [`CELL`] voxels a side tries at every voxel; with
+/// more in reach each voxel asks the tree. By `what_a_sweep_costs`, asking the
+/// tree always is dearer for 16 to 64 points and never asking it is dearer for
+/// 1000; anywhere from 6 to 24 the timings could not tell apart.
+const FEW: usize = 12;
+
+/// Crossed bricks cut at once before they are put back: enough to keep every
+/// core busy, and 8 MB of bricks at the most.
 const CHUNK: usize = 64;
 
 /// An origin and three orthonormal axes. The outline lies in the plane of
@@ -225,46 +233,60 @@ fn ray_distance(direction: Vec3, p: Vec3) -> f32 {
     if along > 0.0 { (p - direction * along).length() } else { p.length() }
 }
 
+/// No more than the distance from `p`, in the frame, to any facet through the
+/// edges in a box of the picture, as [`Facet::distance`] works it out.
+///
+/// The facets lie in the pyramid from the eye through the box, and `p` is at
+/// least as far from the pyramid as it is past any one of its four sides.
+#[inline]
+fn pyramid_bound(node: &Node, p: Vec3) -> f32 {
+    let slopes = Vec4::new(node.high.x, node.low.x, node.high.y, node.low.y);
+    let past = (Vec4::new(p.x, -p.x, p.y, -p.y) + Vec4::new(-p.z, p.z, -p.z, p.z) * slopes)
+        .max(Vec4::ZERO);
+    let squared = (past * past / (Vec4::ONE + slopes * slopes)).max_element();
+    // A facet's distance is rounded with how far the point is from the eye.
+    squared.sqrt() - 1e-5 * p.length()
+}
+
 /// A closed outline carried through space, as a cutter. See the module
 /// documentation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sweep {
-    outline: Vec<Vec2>,
+    outline: EdgeTree,
     frame: Frame,
     projection: Projection,
     side: Side,
     cap: Option<f32>,
     /// One per edge, from the eye only.
     facets: Vec<Facet>,
-    /// The largest size of a coordinate of the outline: the scale the
-    /// even-odd split's margin is taken against.
-    extent: f32,
-}
-
-/// The circle in the even-odd test's plane that holds the picture of a box.
-struct Disc {
-    centre: Vec2,
-    radius: f32,
 }
 
 /// What a crossed brick keeps between voxels, reused from brick to brick.
 #[derive(Default)]
 pub(crate) struct Workspace {
-    /// Segments within reach of the brick, and of the block.
+    /// The edges that can be nearest to a voxel of the box being measured.
     near: Vec<u32>,
-    block_near: Vec<u32>,
-    /// Segments the even-odd test has to try at every voxel of the brick and
-    /// of the block; the heights of the ends of the ones wholly to the right.
-    candidates: Vec<u32>,
-    right: Vec<f32>,
-    block_candidates: Vec<u32>,
-    block_right: Vec<f32>,
 }
 
-/// How many of `sorted` are above `y`, as the even-odd test counts.
-#[inline]
-fn above(sorted: &[f32], y: f32) -> usize {
-    sorted.len() - sorted.partition_point(|&height| height <= y)
+/// The brick being filled.
+struct Filling<'a> {
+    origin: IVec3,
+    voxel_size: f32,
+    /// Past which the distance is held.
+    reach: f32,
+    /// How far a voxel of a box is from the box's middle, as the distance to
+    /// the surface sees it, for a box whose half extent is one: see
+    /// [`Sweep::across`].
+    across: f32,
+    out: &'a mut [f32; VOXELS],
+    near: &'a mut Vec<u32>,
+}
+
+/// The voxels of a box of `side` voxels a side whose first is `first`.
+fn voxels(first: IVec3, side: i32) -> impl Iterator<Item = IVec3> {
+    (0..side).flat_map(move |z| {
+        (0..side).flat_map(move |y| (0..side).map(move |x| first + IVec3::new(x, y, z)))
+    })
 }
 
 impl Sweep {
@@ -313,17 +335,16 @@ impl Sweep {
         if breadth <= length * 1e-6 {
             return None;
         }
-        let extent = points.iter().fold(0.0f32, |most, point| most.max(point.abs().max_element()));
         let facets = match projection {
             Projection::Swept => Vec::new(),
             Projection::FromEye => edges(&points).map(|(a, b)| Facet::new(a, b)).collect(),
         };
-        Some(Sweep { outline: points, frame, projection, side, cap, facets, extent })
+        Some(Sweep { outline: EdgeTree::new(points), frame, projection, side, cap, facets })
     }
 
     /// The outline as kept: closed, no point repeating the one before it.
     pub fn outline(&self) -> &[Vec2] {
-        &self.outline
+        self.outline.points()
     }
 
     pub fn frame(&self) -> Frame {
@@ -351,6 +372,9 @@ impl Sweep {
 
     /// The signed distance at `at`, in millimetres, positive where material
     /// goes. See the module documentation.
+    ///
+    /// Worked out from every edge, one after another: it is what the brick
+    /// fill is held to, and not what a cut or a shading asks.
     pub fn value(&self, at: Vec3) -> f32 {
         self.value_within(at, f32::INFINITY)
     }
@@ -363,7 +387,7 @@ impl Sweep {
         let nearest = match self.projection {
             Projection::Swept => {
                 let q = p.truncate();
-                edges(&self.outline)
+                edges(self.outline())
                     .fold(f32::INFINITY, |least, (a, b)| {
                         least.min(segment_distance_squared(q, a, b))
                     })
@@ -373,7 +397,7 @@ impl Sweep {
                 self.facets.iter().fold(f32::INFINITY, |least, facet| least.min(facet.distance(p)))
             }
         };
-        let inside = self.picture(p).is_some_and(|q| contains(&self.outline, q));
+        let inside = self.picture(p).is_some_and(|q| contains(self.outline(), q));
         self.combine(nearest.min(reach), inside, p.z)
     }
 
@@ -385,12 +409,13 @@ impl Sweep {
     /// say either.
     pub fn takes(&self, at: Vec3) -> bool {
         let p = self.frame.local(at);
-        // Past the outline's extent the even-odd count is nought, and the
-        // count is the cost.
-        let inside = self
-            .picture(p)
-            .is_some_and(|q| q.abs().max_element() <= self.extent && contains(&self.outline, q));
-        self.combine(1.0, inside, p.z) > 0.0
+        self.combine(1.0, self.inside(p), p.z) > 0.0
+    }
+
+    /// Which side of the outline a point at `p` in the frame is on.
+    #[inline]
+    fn inside(&self, p: Vec3) -> bool {
+        self.picture(p).is_some_and(|q| self.outline.contains(q))
     }
 
     /// Where the even-odd test is made for a point at `p` in the frame:
@@ -430,22 +455,41 @@ impl Sweep {
         }
     }
 
+    /// The edge nearest to `p`, in the frame, and its distance squared when
+    /// swept, plain from the eye; `cap` is a measure of the same kind, past
+    /// which it does not matter. The search begins with the edge `near`.
     #[inline]
-    fn edge(&self, index: u32) -> (Vec2, Vec2) {
-        let index = index as usize;
-        (self.outline[index], self.outline[(index + 1) % self.outline.len()])
+    fn nearest(&self, p: Vec3, near: u32, cap: f32) -> Nearest {
+        match self.projection {
+            Projection::Swept => self.outline.nearest_squared(p.truncate(), near, cap),
+            Projection::FromEye => self.outline.nearest(
+                near,
+                cap,
+                |node| pyramid_bound(node, p),
+                |index| self.facets[index as usize].distance(p),
+            ),
+        }
     }
 
-    /// The distance from `p`, in the frame, to one segment's part of the
-    /// surface: its swept band, or its facet.
-    #[inline]
-    fn edge_distance(&self, index: u32, p: Vec3) -> f32 {
+    /// The edges no further than `limit` from `p`, in the frame, put in `out`.
+    fn within(&self, p: Vec3, limit: f32, out: &mut Vec<u32>) {
         match self.projection {
-            Projection::Swept => {
-                let (a, b) = self.edge(index);
-                segment_distance_squared(p.truncate(), a, b).sqrt()
-            }
-            Projection::FromEye => self.facets[index as usize].distance(p),
+            Projection::Swept => self.outline.within_distance(p.truncate(), limit, out),
+            Projection::FromEye => self.outline.within(
+                limit,
+                |node| pyramid_bound(node, p),
+                |index| self.facets[index as usize].distance(p),
+                out,
+            ),
+        }
+    }
+
+    /// The measure of [`Sweep::nearest`] as a distance.
+    #[inline]
+    fn as_distance(&self, measure: f32) -> f32 {
+        match self.projection {
+            Projection::Swept => measure.sqrt(),
+            Projection::FromEye => measure,
         }
     }
 
@@ -469,21 +513,17 @@ impl Sweep {
     /// depth, so each is bounded by its own reach, and the minimum of the
     /// two bounds bounds the minimum.
     fn range_over_box(&self, centre: Vec3, half: Vec3) -> (f32, f32) {
+        let p = self.frame.local(centre);
+        let nearest = self.as_distance(self.nearest(p, 0, f32::INFINITY).measure);
+        let inside = self.inside(p);
         match self.projection {
             Projection::FromEye => {
-                let middle = self.value(centre);
+                let middle = self.combine(nearest, inside, p.z);
                 let reach = half.length();
                 (middle - reach, middle + reach)
             }
             Projection::Swept => {
-                let p = self.frame.local(centre);
-                let q = p.truncate();
-                let nearest = edges(&self.outline)
-                    .fold(f32::INFINITY, |least, (a, b)| {
-                        least.min(segment_distance_squared(q, a, b))
-                    })
-                    .sqrt();
-                let shape = self.shape(nearest, contains(&self.outline, q), p.z);
+                let shape = self.shape(nearest, inside, p.z);
                 let across = self.across(half);
                 let (mut least, mut most) = (shape - across, shape + across);
                 if let Some(cap) = self.cap {
@@ -517,97 +557,6 @@ impl Sweep {
         }
     }
 
-    /// The circle in the even-odd test's plane that holds every voxel of a
-    /// box, or `None` from the eye when the box comes within half a voxel of
-    /// the eye's plane, where its picture is not bounded.
-    fn disc_of_box(&self, centre: Vec3, half: Vec3, voxel_size: f32) -> Option<Disc> {
-        match self.projection {
-            Projection::Swept => Some(Disc {
-                centre: self.frame.local(centre).truncate(),
-                radius: self.across(half),
-            }),
-            Projection::FromEye => {
-                // A box wholly in front of the eye has the hull of its
-                // corners' pictures for its picture.
-                let mut pictures = [Vec2::ZERO; 8];
-                for (index, picture) in pictures.iter_mut().enumerate() {
-                    let sign = |bit: usize| if index & bit == 0 { -1.0 } else { 1.0 };
-                    let corner = centre + half * Vec3::new(sign(1), sign(2), sign(4));
-                    let p = self.frame.local(corner);
-                    if p.z <= 0.5 * voxel_size {
-                        return None;
-                    }
-                    *picture = p.truncate() / p.z;
-                }
-                let middle = pictures.iter().copied().sum::<Vec2>() / 8.0;
-                let radius =
-                    pictures.iter().map(|picture| picture.distance(middle)).fold(0.0, f32::max);
-                Some(Disc { centre: middle, radius })
-            }
-        }
-    }
-
-    /// Split segments for the even-odd test over a disc: the ones near it go
-    /// in `candidates` to be tried at every voxel; of the rest, the ends'
-    /// heights of those to the right go in `right`, sorted, and those to the
-    /// left are dropped.
-    ///
-    /// A segment that keeps clear of the disc by the margin crosses a voxel's
-    /// ray exactly when its heights straddle the voxel's and it lies to the
-    /// right: the part of it level with the disc cannot pass from one side to
-    /// the other without crossing the disc. Which side, is read where it is
-    /// nearest the disc's height. A segment whose heights do not reach the
-    /// disc's straddles no voxel, and its two ends count the same for every
-    /// voxel, whichever list it lands in.
-    fn split(
-        &self,
-        disc: &Disc,
-        among: impl Iterator<Item = u32>,
-        candidates: &mut Vec<u32>,
-        right: &mut Vec<f32>,
-    ) {
-        candidates.clear();
-        right.clear();
-        // Far above any rounding of a picture or of the crossing's place,
-        // which are some units in the seventh figure.
-        let margin = 1e-4 * (1.0 + disc.centre.abs().max_element() + disc.radius + self.extent);
-        for index in among {
-            let (a, b) = self.edge(index);
-            if segment_distance_squared(disc.centre, a, b).sqrt() <= disc.radius + margin {
-                candidates.push(index);
-                continue;
-            }
-            if a.y == b.y {
-                continue;
-            }
-            let y = disc.centre.y.clamp(a.y.min(b.y), a.y.max(b.y));
-            let x = a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x);
-            if x > disc.centre.x {
-                right.push(a.y);
-                right.push(b.y);
-            }
-        }
-        right.sort_unstable_by(f32::total_cmp);
-    }
-
-    /// Whether a voxel at `p` in the frame is inside, by the split the brick
-    /// and the block made, or by every segment when there is none.
-    #[inline]
-    fn inside_by(&self, p: Vec3, split: Option<(&[u32], &[f32], &[f32])>) -> bool {
-        let Some(q) = self.picture(p) else {
-            return false;
-        };
-        let Some((candidates, right, more_right)) = split else {
-            return contains(&self.outline, q);
-        };
-        let mut odd = (above(right, q.y) + above(more_right, q.y)) % 2 == 1;
-        for &index in candidates {
-            let (a, b) = self.edge(index);
-            odd ^= crosses(a, b, q);
-        }
-        odd
-    }
-
     /// Every voxel of the brick at voxel `origin` filled with
     /// [`Sweep::value_within`] `reach`, to the bit, in the brick's order.
     pub(crate) fn fill_brick(
@@ -618,121 +567,106 @@ impl Sweep {
         out: &mut [f32; VOXELS],
         work: &mut Workspace,
     ) {
-        // Rounding of a place in the frame is far below this; it keeps a
-        // segment at the edge of reach from being dropped by it.
-        let slack = 0.5 * voxel_size;
-        let half = Vec3::splat(0.5 * (BRICK_DIM as f32 - 1.0) * voxel_size);
-        let centre = origin.as_vec3() * voxel_size + half;
-        let middle = self.frame.local(centre);
-        let limit = reach + self.across(half) + slack;
-        work.near.clear();
-        for index in 0..self.outline.len() as u32 {
-            if self.edge_distance(index, middle) <= limit {
-                work.near.push(index);
-            }
-        }
-        let brick_disc = self.disc_of_box(centre, half, voxel_size);
-        if let Some(disc) = &brick_disc {
-            self.split(disc, 0..self.outline.len() as u32, &mut work.candidates, &mut work.right);
-        }
-
-        let block_half = Vec3::splat(0.5 * (BLOCK as f32 - 1.0) * voxel_size);
-        let block_limit = reach + self.across(block_half) + slack;
-        let blocks = (BRICK_DIM / BLOCK) as i32;
-        for bz in 0..blocks {
-            for by in 0..blocks {
-                for bx in 0..blocks {
-                    let first = IVec3::new(bx, by, bz) * BLOCK as i32;
-                    let block_centre = (origin + first).as_vec3() * voxel_size + block_half;
-                    let block_middle = self.frame.local(block_centre);
-                    work.block_near.clear();
-                    for &index in &work.near {
-                        if self.edge_distance(index, block_middle) <= block_limit {
-                            work.block_near.push(index);
-                        }
-                    }
-                    let brick_split = brick_disc
-                        .as_ref()
-                        .map(|_| (work.candidates.as_slice(), work.right.as_slice(), &[][..]));
-                    let voxels = (0..BLOCK as i32).flat_map(|z| {
-                        (0..BLOCK as i32)
-                            .flat_map(move |y| (0..BLOCK as i32).map(move |x| IVec3::new(x, y, z)))
-                    });
-
-                    if work.block_near.is_empty() {
-                        // No segment within reach of any voxel here: one side
-                        // throughout, and saturated.
-                        let at = (origin + first).as_vec3() * voxel_size;
-                        let inside = self.inside_by(self.frame.local(at), brick_split);
-                        for offset in voxels {
-                            let local = first + offset;
-                            let at = (origin + local).as_vec3() * voxel_size;
-                            let depth = self.frame.local(at).z;
-                            out[brick_index(
-                                local.x as usize,
-                                local.y as usize,
-                                local.z as usize,
-                            )] = self.combine(reach, inside, depth);
-                        }
-                        continue;
-                    }
-
-                    let block_split =
-                        match (&brick_disc, self.disc_of_box(block_centre, block_half, voxel_size))
-                        {
-                            (Some(_), Some(disc)) => {
-                                self.split(
-                                    &disc,
-                                    work.candidates.iter().copied(),
-                                    &mut work.block_candidates,
-                                    &mut work.block_right,
-                                );
-                                Some((
-                                    work.block_candidates.as_slice(),
-                                    work.right.as_slice(),
-                                    work.block_right.as_slice(),
-                                ))
-                            }
-                            _ => brick_split,
-                        };
-                    for offset in voxels {
-                        let local = first + offset;
-                        let at = (origin + local).as_vec3() * voxel_size;
-                        let p = self.frame.local(at);
-                        let nearest =
-                            work.block_near.iter().fold(f32::INFINITY, |least, &index| {
-                                least.min(self.edge_distance_squared_or_not(index, p))
-                            });
-                        let nearest = self.finish_distance(nearest);
-                        let inside = self.inside_by(p, block_split);
-                        out[brick_index(local.x as usize, local.y as usize, local.z as usize)] =
-                            self.combine(nearest.min(reach), inside, p.z);
-                    }
-                }
-            }
-        }
+        let across = self.across(Vec3::ONE);
+        let near = &mut work.near;
+        let mut filling = Filling { origin, voxel_size, reach, across, out, near };
+        self.fill_box(&mut filling, IVec3::ZERO, BRICK_DIM as i32, 0);
     }
 
-    /// One segment's distance as the minimum is taken over it: squared for
-    /// the swept band, whose root is taken once after, as
-    /// [`Sweep::value_within`] does; plain for a facet.
+    /// The part of [`Sweep::fill_brick`] in the box of `side` voxels a side
+    /// whose first is `first`, `near` an edge that was nearest close by; the
+    /// one nearest to this box's middle.
+    fn fill_box(&self, filling: &mut Filling, first: IVec3, side: i32, near: u32) -> u32 {
+        let voxel_size = filling.voxel_size;
+        let half = 0.5 * (side as f32 - 1.0) * voxel_size;
+        let middle =
+            self.frame.local((filling.origin + first).as_vec3() * voxel_size + Vec3::splat(half));
+        // How far the distance can be from the middle's anywhere in the box.
+        // Rounding of a place in the frame is far below half a voxel.
+        let spread = half * filling.across + 0.5 * voxel_size;
+        let Nearest { measure, edge } = self.nearest(middle, near, f32::INFINITY);
+        let nearest = self.as_distance(measure);
+        if nearest > filling.reach + spread {
+            // No edge within reach of any voxel here: one side throughout,
+            // and saturated.
+            self.fill_saturated(filling, first, side, self.inside(middle));
+            return edge;
+        }
+        if side as usize > CELL {
+            let side = side / 2;
+            let mut near = edge;
+            for corner in voxels(IVec3::ZERO, 2) {
+                near = self.fill_box(filling, first + corner * side, side, near);
+            }
+            return edge;
+        }
+        // The side changes only across the outline, so a box it does not run
+        // through is one side.
+        let one_side = (nearest > spread).then(|| self.inside(middle));
+        // The nearest edge to any voxel here is this near the middle: the
+        // voxel is no further from the middle's own than the first two, and
+        // the middle from the voxel's no further than all three.
+        self.within(middle, nearest.min(filling.reach) + 2.0 * spread, filling.near);
+        // Past the reach an edge is as good as none, and a measure a little
+        // more than the reach says so.
+        let cap = match self.projection {
+            Projection::Swept => filling.reach * filling.reach,
+            Projection::FromEye => filling.reach,
+        } * (1.0 + 1e-5);
+        let mut near = edge;
+        for local in voxels(first, side) {
+            let at = (filling.origin + local).as_vec3() * voxel_size;
+            let p = self.frame.local(at);
+            let measure = if filling.near.len() <= FEW {
+                self.least_of(filling.near, p)
+            } else {
+                let nearest = self.nearest(p, near, cap);
+                near = nearest.edge;
+                nearest.measure
+            };
+            let inside = one_side.unwrap_or_else(|| self.inside(p));
+            let nearest = self.as_distance(measure).min(filling.reach);
+            filling.out[brick_index(local.x as usize, local.y as usize, local.z as usize)] =
+                self.combine(nearest, inside, p.z);
+        }
+        edge
+    }
+
+    /// The least measure of a few edges, all tried.
     #[inline]
-    fn edge_distance_squared_or_not(&self, index: u32, p: Vec3) -> f32 {
+    fn least_of(&self, few: &[u32], p: Vec3) -> f32 {
         match self.projection {
             Projection::Swept => {
-                let (a, b) = self.edge(index);
-                segment_distance_squared(p.truncate(), a, b)
+                let q = p.truncate();
+                few.iter().fold(f32::INFINITY, |least, &index| {
+                    least.min(self.outline.edge_distance_squared(index, q))
+                })
             }
-            Projection::FromEye => self.facets[index as usize].distance(p),
+            Projection::FromEye => few.iter().fold(f32::INFINITY, |least, &index| {
+                least.min(self.facets[index as usize].distance(p))
+            }),
         }
     }
 
-    /// The minimum of [`Sweep::edge_distance_squared_or_not`] as a distance.
-    #[inline]
-    fn finish_distance(&self, least: f32) -> f32 {
-        match self.projection {
-            Projection::Swept => least.sqrt(),
-            Projection::FromEye => least,
+    /// A box no edge is within reach of, all of it on one side.
+    fn fill_saturated(&self, filling: &mut Filling, first: IVec3, side: i32, inside: bool) {
+        let by_depth = self.cap.is_some()
+            || (self.projection == Projection::FromEye && self.side == Side::Outside);
+        if by_depth {
+            for local in voxels(first, side) {
+                let at = (filling.origin + local).as_vec3() * filling.voxel_size;
+                let depth = self.frame.local(at).z;
+                filling.out[brick_index(local.x as usize, local.y as usize, local.z as usize)] =
+                    self.combine(filling.reach, inside, depth);
+            }
+            return;
+        }
+        let value = self.combine(filling.reach, inside, 0.0);
+        for z in first.z..first.z + side {
+            for y in first.y..first.y + side {
+                let start = brick_index(first.x as usize, y as usize, z as usize);
+                filling.out[start..start + side as usize].fill(value);
+            }
         }
     }
 }
@@ -810,8 +744,6 @@ impl Volume {
         let half = Vec3::splat(0.5 * (BRICK_DIM as f32 * voxel_size - voxel_size));
 
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
-        // A long outline costs each brick's middle a pass over every segment,
-        // so these are worked out on every core.
         let verdicts: Vec<Cut> = coords
             .par_iter()
             .map(|coord| {
@@ -849,57 +781,27 @@ impl Volume {
         }
 
         for chunk in crossing.chunks(CHUNK) {
-            let filled: Vec<Box<[f32; VOXELS]>> = chunk
+            let volume = &*self;
+            let done: Vec<Crossed> = chunk
                 .par_iter()
-                .map_init(Workspace::default, |work, coord| {
-                    let mut values = Box::new([0.0; VOXELS]);
-                    sweep.fill_brick(coord.origin(), voxel_size, reach, &mut values, work);
-                    values
-                })
+                .map_init(
+                    || (Workspace::default(), Box::new([0.0; VOXELS])),
+                    |(work, values), &coord| {
+                        volume.cut_brick(sweep, coord, mask, reach, values, work)
+                    },
+                )
                 .collect();
-            for (&coord, values) in chunk.iter().zip(filled) {
-                let Some(present) = self.brick(coord) else {
-                    continue;
-                };
-                let freedom = Freedom::resolve(mask, coord);
-                let uniform = freedom.uniform();
-                if uniform.is_some_and(|free| free <= 0.0) {
-                    // Fully protected: left where it is, and counted as
-                    // spared only when the cut would have moved a voxel.
-                    let moved = (0..BRICK_DIM).any(|z| {
-                        (0..BRICK_DIM).any(|y| {
-                            (0..BRICK_DIM).any(|x| {
-                                let old = present.get(x, y, z);
-                                let slot = brick_index(x, y, z);
-                                cut_voxel(old, values[slot] / voxel_size, 1.0) != old
-                            })
-                        })
-                    });
-                    if moved {
-                        counts.spared_by_mask += 1;
+            for (&coord, crossed) in chunk.iter().zip(done) {
+                match crossed {
+                    Crossed::Left => counts.crossed += 1,
+                    Crossed::Spared => counts.spared_by_mask += 1,
+                    Crossed::Cut(brick) => {
+                        self.put_brick_recording(coord, brick);
+                        counts.crossed += 1;
+                        counts.changed += 1;
+                        touched.push(coord);
                     }
-                    continue;
                 }
-                self.record_for_undo(coord);
-                let Some(mut brick) = self.take_brick(coord) else {
-                    continue;
-                };
-                counts.crossed += 1;
-                let data = brick.make_dense();
-                for slot in 0..VOXELS {
-                    let free = match uniform {
-                        Some(free) => free,
-                        None => freedom.at(slot),
-                    };
-                    data[slot] = cut_voxel(data[slot], values[slot] / voxel_size, free);
-                }
-                match brick.is_collapsible() {
-                    Some(value) if value >= OUTSIDE => {}
-                    Some(value) => self.insert_brick(coord, Brick::Uniform(value)),
-                    None => self.insert_brick(coord, brick),
-                }
-                counts.changed += 1;
-                touched.push(coord);
             }
         }
 
@@ -908,6 +810,57 @@ impl Volume {
         }
         counts
     }
+
+    /// What a sweep makes of one crossed brick. Nothing is written here, so
+    /// that a chunk of them is done at once.
+    fn cut_brick(
+        &self,
+        sweep: &Sweep,
+        coord: BrickCoord,
+        mask: Option<&MaskField>,
+        reach: f32,
+        values: &mut [f32; VOXELS],
+        work: &mut Workspace,
+    ) -> Crossed {
+        let Some(present) = self.brick(coord) else {
+            return Crossed::Left;
+        };
+        let voxel_size = self.voxel_size();
+        sweep.fill_brick(coord.origin(), voxel_size, reach, values, work);
+        let freedom = Freedom::resolve(mask, coord);
+        let uniform = freedom.uniform();
+        // Fully protected, it is left where it is, and counted as spared only
+        // when the cut would have moved a voxel.
+        let protected = uniform.is_some_and(|free| free <= 0.0);
+        let mut brick = present.clone();
+        let mut moved = false;
+        for (slot, (voxel, value)) in brick.make_dense().iter_mut().zip(values.iter()).enumerate() {
+            let free = match uniform {
+                Some(_) if protected => 1.0,
+                Some(free) => free,
+                None => freedom.at(slot),
+            };
+            let cut = cut_voxel(*voxel, value / voxel_size, free);
+            moved |= cut != *voxel;
+            *voxel = cut;
+        }
+        match (moved, protected) {
+            (false, _) => Crossed::Left,
+            (true, true) => Crossed::Spared,
+            (true, false) => Crossed::Cut(settled(brick)),
+        }
+    }
+}
+
+/// What came of a brick the sweep crosses.
+enum Crossed {
+    /// No voxel of it moves: the outline passes it by, or what goes there had
+    /// gone. It cost a fill, and is neither recorded for undo nor remeshed.
+    Left,
+    /// One would have, and the mask covers it all.
+    Spared,
+    /// What it is now, `None` when nothing is left of it.
+    Cut(Option<Brick>),
 }
 
 #[cfg(test)]

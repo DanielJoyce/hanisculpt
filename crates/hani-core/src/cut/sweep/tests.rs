@@ -116,7 +116,7 @@ fn inside_upward(outline: &[Vec2], q: DVec2) -> bool {
 /// depth.
 fn brute(sweep: &Sweep, at: Vec3) -> (f64, bool, f64) {
     let p = local64(sweep, at);
-    let points = &sweep.outline;
+    let points = sweep.outline();
     let edges = (0..points.len())
         .map(|index| (points[index].as_dvec2(), points[(index + 1) % points.len()].as_dvec2()));
     match sweep.projection {
@@ -322,12 +322,13 @@ proptest! {
     }
 
     /// The brick fill is [`Sweep::value_within`], to the bit, at every voxel:
-    /// the segments it keeps per brick and per block, the even-odd split by
-    /// sorted heights and the saturated blocks change no voxel.
+    /// the edges it leaves out of each box, the tree it asks where they are
+    /// many, the side asked once for a box and the saturated boxes change no
+    /// voxel.
     #[test]
     fn the_brick_fill_is_the_value_to_the_bit(
         projection in projections(),
-        outline in prop::collection::vec((-6.0f32..6.0, -6.0f32..6.0), 3..14),
+        outline in prop::collection::vec((-6.0f32..6.0, -6.0f32..6.0), 3..24),
         on_grid in prop::bool::ANY,
         angles in angles(),
         origin in (-20.0f32..20.0, -20.0f32..20.0, -20.0f32..20.0),
@@ -771,21 +772,15 @@ fn an_outline_round_material_drops_whole_bricks_and_promotes_few() {
     }
     assert_cut_is_the_value(&before, &volume, &sweep, "a column through a ball");
 
-    // The same column as four planes, for the record: the sweep classes by
-    // the half diagonal, the planes by the half extent along each normal.
-    let mut planes_cut = ball(voxel, Vec3::ZERO, 20.0);
-    let planes: Vec<ClipPlane> = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y]
-        .map(|normal| ClipPlane::new(-normal * COLUMN, normal).unwrap())
-        .to_vec();
-    let by_planes = planes_cut.clip_convex(&planes);
-    eprintln!(
-        "a column {} across: the sweep removed {} and made {} dense; four planes removed {} and made {} dense",
-        2.0 * COLUMN,
-        counts.removed,
-        counts.crossed,
-        by_planes.removed,
-        by_planes.crossed
-    );
+    // The same cut again works through the bricks its wall runs in and moves
+    // no voxel of them: none is changed, recorded for undo or remeshed.
+    volume.drain_dirty(|_| {});
+    volume.begin_stroke();
+    let again = volume.clip_sweep(&sweep);
+    assert!(again.crossed > 0, "the second cut crossed nothing");
+    assert_eq!(again.changed, 0, "bricks changed by a cut already made");
+    assert_eq!(volume.dirty_count(), 0, "bricks to remesh after it");
+    assert!(volume.end_stroke().is_none(), "something to undo after it");
 }
 
 // ---------------------------------------------------------------- mirrors

@@ -3014,7 +3014,9 @@ step suits every depth.
 Not done, for a ticket: a sketch's outline thinned before it is cut
 (stage K2 thins a freehand path by Douglas-Peucker at 3 px, which bounds
 the density); "sweep 64" at 22 ms is past the 15 to 20 ms a feature may
-land at; a brick that reaches the eye's plane tests every segment.
+land at; a brick that reaches the eye's plane tests every segment. (The
+cost of a dense outline was mended on 2026-12-23: "An outline by its near
+edges", below.)
 
 ### The cut drawn with the sketch (2026-12-14, issue 387)
 
@@ -3046,7 +3048,9 @@ not measured.
 
 Each is one hitch at the release of a cut, not a cost a stamp or a frame.
 Not done, for a ticket: a cut drawn round or through at over 80 ms,
-against the 15 to 20 ms a feature may land at.
+against the 15 to 20 ms a feature may land at. (Issue 397: how the time
+divides, and what was mended of it on 2026-12-23, is in "An outline by its
+near edges", below.)
 
 What a move of the pointer costs while a Freehand line of 4001 points is
 dragged, with the mirror's twin and without it (`what_a_move_costs`, the
@@ -3123,7 +3127,8 @@ and the field the same to the bit in every round. So the branch is no
 slower, and quicker within this machine's noise at that load; no more
 than that is claimed. A ring reads the same table as an open profile, so it costs
 what an open one of as many bricks does; filling its table walks every
-edge for each cell, as the open one does.
+edge for each cell, as the open one does (until 2026-12-23: "An outline by
+its near edges", below).
 
 Each is one hitch when Revolve is pressed, not a cost a stamp or a frame.
 
@@ -4048,6 +4053,93 @@ memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
 for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
+
+### An outline by its near edges (2026-12-23, issues 393, 410 and 397)
+
+The sweep cutter and the revolve's table each passed over every edge of an
+outline for every block or grid point they worked out. Both now ask one
+tree of boxes over the outline's edges (`EdgeTree`,
+`crates/hani-core/src/outline/tree.rs`), built once for an outline, which
+gives the distance and the side the walk over every edge gives, to the
+bit. No outline is thinned. Besides that, the sweep halves a crossed brick
+down to boxes of four voxels, dropping the edges out of reach as it goes,
+and fills the crossed bricks side by side; a brick it moves no voxel of is
+no longer recorded for undo or remeshed; and the revolve works its table
+out only as far from the outline as a voxel can tell, and fills a block of
+four voxels whole where its middle says that every voxel saturates.
+
+On the i7-10850H, release, each run with the machine to itself
+(`HANI_CARGO_ALONE=1`), "before" being 5ca03696. Load (`uptime`) after the
+three instruments, in the order below: 5.66, 4.86 and 8.35 before; 12.54,
+5.80 and 9.11 after.
+
+**The bench's cut rows** (`benches/budget.rs`, `cut baseline`), one run:
+
+| Row | Crossed | clip, before | clip, after | bricks changed, before | after |
+|---|---|---|---|---|---|
+| 16-plane, through | 37 | 3.0 ms | 2.9 ms | 37 | 37 |
+| sweep 16, through | 37 | 10.7 ms | 5.3 ms | 37 | 36 |
+| sweep 64, through | 79 | 23.3 ms | 8.9 ms | 79 | 36 |
+| sweep 1000, through | 79 | 118.1 ms | 19.3 ms | 79 | 36 |
+| eye 64, through | 33 | 18.0 ms | 7.3 ms | 33 | 24 |
+
+**A revolve** (`what_a_revolve_costs`, `revolve.rs`, ignored), the best of
+three, at a voxel of 0.25 mm:
+
+| Profile | Bricks | before | after |
+|---|---|---|---|
+| Open, an upright line 10 mm out and 25 tall | 48 | 8.4 ms | 6.2 ms |
+| Open, a vase of 64 points | 56 | 9.2 ms | 3.4 ms |
+| Open, an upright line 23 mm out and 16 tall | 144 | 28.1 ms | 14.2 ms |
+| Closed, 48 points, 3.3 mm round, 10 out | 32 | 4.5 ms | 1.9 ms |
+| Closed, 64 points, 8 mm round, 15 out | 120 | 30.4 ms | 7.5 ms |
+| Open, the 503 points below | 656 | 132.9 ms | 31.4 ms |
+| Closed, 503 points, 20 mm round, 25 out | 656 | 103.6 ms | 24.6 ms |
+| Closed, the same of 5000 points | 656 | 309.4 ms | 24.9 ms |
+| Closed, 1256 points, 50 mm round, 60 out | 7438 | 1046.8 ms | 144.4 ms |
+
+**A cut drawn with the sketch** (`what_a_sketched_cut_costs`,
+`app/sketch_cut_tests.rs`, ignored), at its release, the best of three. The
+split is from timers put in by hand for the two runs and not kept: "clip"
+is the cut itself, "loose" the count of loose pieces for the status line.
+
+| Drawn | before | of it clip, loose, remesh | after | of it clip, loose, remesh |
+|---|---|---|---|---|
+| A straight line (a plane) | 23.8 ms | 8, 12, 4 | 24.0 ms | 8, 12, 4 |
+| The bowed drag | 51.6 ms | 36, 11.5, 4 | 29.0 ms | 14, 12, 4 |
+| A loop, to its depth | 64.7 ms | 35, 22, 6 | 46.0 ms | 17, 22, 5 |
+| The same loop, through | 61.2 ms | 34, 22, 5 | 38.8 ms | 12, 21, 5 |
+| A jagged loop of 4001 points, to its depth | 908 ms | 863 to 1024, 21 to 26, 10 | 141 ms | 97 to 100, 21, 9 |
+| A jagged open line of 3600 | 1928 ms | 1900, 18, 10 | 326 ms | 296 to 308, 15, 9 |
+
+The loop to its depth spends 2.5 ms besides on the cap's probes, and the
+jagged one 10.
+
+**How many edges a small box tries at every voxel** before each voxel asks
+the tree (`FEW`, 12), by `what_a_sweep_costs` in milliseconds a brick, on
+one thread and in an ordinary place, load 7.5 to 8.4. The control column,
+which the limit does not touch, varied from 106 to 162 ms at 1000 points
+swept, so only the ends say anything:
+
+| Limit | swept 16 | 64 | 256 | 1000 | from the eye 16 | 64 | 256 | 1000 |
+|---|---|---|---|---|---|---|---|---|
+| none tried, always the tree | 0.76 | 1.17 | 1.57 | 1.87 | 1.24 | 2.27 | 3.12 | 4.24 |
+| 12 | 0.49 | 0.80 | 2.02 | 2.35 | 0.85 | 2.01 | 4.41 | 5.13 |
+| all tried, never the tree | 0.46 | 0.75 | 1.55 | 3.86 | 0.81 | 1.48 | 4.31 | 14.52 |
+
+Considered and dropped: a grid over the outline's box, as issue 393 has it.
+A long straight edge lies in as many cells as it is long, and a place far
+from the outline walks empty cells to reach it; the tree has neither cost.
+
+Not done, for tickets:
+
+- The loose pieces' count is 12 to 22 ms of every sketched cut, a straight
+  line's too, and is now the dearest part of a loop. It does not depend on
+  the outline.
+- The ring of 50 mm at 144 ms is one hitch at Revolve, and grows with the
+  bricks it makes; a line of thousands of wiggles still takes 0.1 to 0.3 s
+  to cut. Making the body off the interface's thread would hide both.
+- A box behind the eye still measures every edge.
 
 ## One table of sections (issue 436, 2026-12-17)
 

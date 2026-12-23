@@ -421,6 +421,11 @@ the same prism do. A table of the distance, as the revolve has, was not
 built (it is not the value to the bit). Not done: open outlines (K2 closes
 them), and a brick that reaches the eye's plane tests every segment.
 
+Since 2026-12-23 (issue 393) the segments near a box are found by a tree of
+boxes over the outline (`EdgeTree`, `outline/tree.rs`), which the revolve's
+table asks too, and the crossed bricks are cut side by side. The values are
+the same to the bit. A box behind the eye still tests every segment.
+
 `outline.rs`, `Sweep`, `Cutter`, and the cut, the mask and the mirror taking
 either. The revolve reads its outline through `outline.rs` and makes what it
 made. No control changes: the application goes on building planes.
@@ -638,7 +643,8 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   of the axis are put on it and the rest folded to one side, an edge lying
   on the axis is left out of the distance (so a loop with a side on the
   axis is filled to it, with no wall there), and the distance is tabled as
-  the open profile's is. One with points more than half a voxel either
+  the open profile's is, both only as far from the outline as a voxel can
+  tell (issue 410). One with points more than half a voxel either
   side is refused (`CrossesAxis`), and one nowhere half a voxel deep is
   `TooThin`.
 - The axis is sticky by pixels. Half a voxel is 1 px at the opening view
