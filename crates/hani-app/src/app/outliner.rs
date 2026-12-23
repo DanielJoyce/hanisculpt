@@ -173,12 +173,12 @@ impl Hani {
     ///
     /// # What it costs, and what is refused rather than evicted
     ///
-    /// The copy is the expensive operation in this application: 765 MB of
-    /// dragon is 6,120 dense bricks, so it is 6,120 allocations and 1.53 GiB of
-    /// memory traffic, and [`Volume::duplicated`]'s own header is why that is
-    /// spelled at the call site instead of hidden behind a `.clone()`.
+    /// The copy shares the field's bricks when it is made, and comes to as much
+    /// again once both are sculpted: another 765 MB for the dragon's 6,120
+    /// dense bricks. [`Volume::duplicated`]'s own header is why that is spelled
+    /// at the call site instead of hidden behind a `.clone()`.
     ///
-    /// So it is refused before it allocates, against both ceilings, with the
+    /// So it is refused before it is made, against both ceilings, with the
     /// numbers in the message -- never allowed through to be recovered from
     /// afterwards. The history is not the constraint: one `Change::NodeAdded`
     /// is a few bytes against a 256 MB budget, and it is the RAM and the mesh
@@ -3457,9 +3457,9 @@ mod body_panel_tests {
     /// **A copy the pool cannot hold is refused before one brick is copied**,
     /// and the refusal names no size, because a copy has none to offer.
     ///
-    /// The 765 MB dragon is 6,120 dense bricks and 1.53 GiB of memory traffic
-    /// (`Volume::duplicated`), so a refusal that arrives after the allocation
-    /// is not a refusal.
+    /// A copy has its mask and its paint copied whole, and may come to the
+    /// body's size again (`Volume::duplicated`), so a refusal that arrives
+    /// after it is made is not a refusal.
     ///
     /// **The copy counter is what asserts that half, and it is not decoration.**
     /// The document's body count and brick total do NOT distinguish the two

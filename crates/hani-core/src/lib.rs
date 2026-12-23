@@ -92,7 +92,7 @@ pub use body::{
 };
 pub use brick::{
     APRON_DIM, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND,
-    OUTSIDE,
+    OUTSIDE, Voxels,
 };
 pub use brush::{
     Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Flip, MaskOp, MirrorAxis,

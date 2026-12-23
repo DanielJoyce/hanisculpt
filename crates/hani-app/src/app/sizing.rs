@@ -119,6 +119,9 @@ impl Hani {
             Moved::Radius => original * (travel * RADIUS_PER_PIXEL).exp(),
             Moved::Weight(_) => original + travel * WEIGHT_PER_PIXEL,
         };
+        // The pointer's moves let what is owed wait, and this one changes
+        // the brush it is laid with. See `app/rows.rs`.
+        self.finish_owed_rows();
         self.set_sized(moved, value.clamp(*range.start(), *range.end()));
         true
     }

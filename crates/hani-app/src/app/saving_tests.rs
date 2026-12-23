@@ -327,6 +327,7 @@ fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
 
     let mut saver = app_with_unsaved_work();
     update(&mut saver, Message::SaveChosen(Some(path.clone())));
+    let _ = saver.settle_saves();
     let said = saver.status.strip_prefix("saved ").expect(&saver.status);
     assert!(said.ends_with(&format!("/{name}")), "save said: {}", saver.status);
     assert!(said.starts_with('…'), "save said: {}", saver.status);
@@ -736,6 +737,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     };
 
     update(&mut working, Message::SaveChosen(Some(path.clone())));
+    let _ = working.settle_saves();
     assert!(working.status.starts_with("saved"), "the first save reported: {}", working.status);
     let first = open("first-recent");
     assert!(same_field(&first, &working), "the first save did not hold the work");
@@ -747,6 +749,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     assert!(!same_field(&first, &working), "the second stroke carved nothing");
     let blocked = crate::files::InTheWay::of(&path);
     update(&mut working, Message::SaveRequested);
+    let _ = working.settle_saves();
 
     assert!(
         working.status.starts_with("could not write"),
@@ -760,11 +763,11 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     assert!(same_field(&open("opened-recent"), &first), "the file is not the first save's work");
 }
 
-/// **An autosave that fails leaves the last one whole, and tells only the
-/// log:** the status line is the user's for what they asked, and an
-/// autosave is not that (issue 477).
+/// **An autosave that fails leaves the last one whole.** The status line has
+/// it once, and is after that the user's again, for what they asked
+/// (`Hani::autosave_failed`).
 #[test]
-fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone() {
+fn a_failed_autosave_leaves_the_last_one_recoverable() {
     let directory = Scratch::new("autosave-fails");
     let path = directory.join("autosave.hani");
     let mut app = app_with_unsaved_work();
@@ -784,10 +787,12 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     release(&mut app);
     assert!(!same_field(&first, &app), "the second stroke carved nothing");
     let blocked = crate::files::InTheWay::of(&path);
+    app.write_autosave();
+    assert!(app.status.starts_with("could not autosave: "), "{}", app.status);
     app.status = "what the user last did".to_string();
     app.write_autosave();
 
-    assert_eq!(app.status, "what the user last did", "a failed autosave spoke on the status line");
+    assert_eq!(app.status, "what the user last did", "it was said at the second try as well");
     assert_same_bytes(&std::fs::read(&path).unwrap(), &kept, "the last autosave, one failed");
     drop(blocked);
     assert!(!app.autosave_left_a_part(), "the failed autosave left its part");
@@ -828,26 +833,34 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
 /// the check works, not that anything calls it, and the gate it is in is
 /// the one standing between an unreadable file and `clear_autosave`.
 ///
-/// Driven through the save's own door, [`replace_checked`], with the check
-/// the save makes and a writer that writes something else than the
-/// document: what a write that reported success and made garbage looks
-/// like. The file before it survives and nothing is left beside it.
+/// Driven through the save's own door, [`super::writer::write_checked`],
+/// with the check the save makes and a writer that writes something else
+/// than the document: what a write that reported success and made garbage
+/// looks like. The file before it survives and nothing is left beside it.
 #[test]
 fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
-    use super::document_io::{Unsaved, replace_checked};
+    use super::writer::{Unsaved, write_checked};
+    use crate::files::{Links, Replacement};
     use std::io::Write;
     let directory = Scratch::new("save-unreadable");
     let path = directory.join("sculpt.hani");
     std::fs::write(&path, b"the previous save, which must survive").unwrap();
     let app = app_with_unsaved_work();
 
-    let saved = replace_checked(
-        &path,
-        |out| out.write_all(b"not a sculpt at all, though every write reported success"),
-        |back| app.check_written(back),
-    );
+    let meant = hani_core::project::Outline::of(&app.doc);
+
+    let saved = write_checked(Replacement::begin(&path, Links::Follow).unwrap(), &meant, |out| {
+        out.write_all(b"not a sculpt at all, though every write reported success")
+            .map_err(Unsaved::written)
+    });
 
     assert!(matches!(saved, Err(Unsaved::Written(_))), "garbage was let through: {saved:?}");
+    // Nor does one that stops half way, as on a full disk.
+    let saved = write_checked(Replacement::begin(&path, Links::Follow).unwrap(), &meant, |out| {
+        out.write_all(&[7; 100_000]).map_err(Unsaved::written)?;
+        Err(Unsaved::written("no space left on device"))
+    });
+    assert!(matches!(saved, Err(Unsaved::Written(_))), "half a file was let through: {saved:?}");
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"the previous save, which must survive",
@@ -857,14 +870,10 @@ fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
 
     // And the same door lets the real document through.
     let state = app.project_state();
-    replace_checked(
-        &path,
-        |out| {
-            hani_core::project::write(out, &app.doc, &state)
-                .map_err(|e| super::refused_project::words(&e))
-        },
-        |back| app.check_written(back),
-    )
+    write_checked(Replacement::begin(&path, Links::Follow).unwrap(), &meant, |out| {
+        hani_core::project::write(out, &app.doc, &state)
+            .map_err(|e| Unsaved::Written(super::refused_project::words(&e)))
+    })
     .expect("the document itself was refused");
     assert!(app.verify_written(&path).is_ok());
 }
@@ -995,6 +1004,101 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
     assert!(!app.history.can_redo());
 }
 
+/// The starting ball, painted all over: the smaller document of the two
+/// measurements below.
+fn painted_all_over() -> Hani {
+    let mut app = app();
+    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
+    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
+    app
+}
+
+/// How long a save holds the thread that draws (issue 518), for the two
+/// documents of [`what_syncing_costs`]: at the press, by the message the
+/// file dialog sends, of which the copy of the document is timed alone too,
+/// and at the answer. And how long the save takes from the one to the other,
+/// on the thread that writes, and what a dab of Draw takes, made at once after
+/// the press and so while the copy is held, and made with no save under way.
+/// Printed, not asserted; the folder is named as there.
+///
+/// ```text
+/// HANI_MEASURE_IN=<folder> cargo test --release -p hani-app -- --ignored --nocapture what_a_save_holds
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_a_save_holds() {
+    use std::time::Instant;
+    let folder = match std::env::var_os("HANI_MEASURE_IN") {
+        Some(parent) => Scratch::under(std::path::Path::new(&parent), "saving"),
+        None => Scratch::new("saving"),
+    };
+    let mut app = painted_all_over();
+    app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+    app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    let dab = |app: &mut Hani| {
+        let began = Instant::now();
+        press(app, centre_of_viewport());
+        release(app);
+        began.elapsed()
+    };
+    for what in ["painted ball", "a third of the voxel"] {
+        let path = folder.join("kept.hani");
+        let mut spent = [const { Vec::new() }; 6];
+        for _ in 0..11 {
+            let began = Instant::now();
+            let copy = app.doc.snapshot();
+            spent[0].push(began.elapsed());
+            drop(copy);
+            let began = Instant::now();
+            update(&mut app, Message::SaveChosen(Some(path.clone())));
+            spent[1].push(began.elapsed());
+            app.autosave.writer.settle();
+            spent[2].push(began.elapsed());
+            let began = Instant::now();
+            update(&mut app, Message::SaveAnswered);
+            spent[3].push(began.elapsed());
+            assert!(app.status.starts_with("saved"), "{}", app.status);
+        }
+        // The dabs after all the presses: one between two presses leaves the
+        // allocator memory that the next copy is made in for less.
+        for _ in 0..11 {
+            update(&mut app, Message::SaveChosen(Some(path.clone())));
+            spent[4].push(dab(&mut app));
+            app.autosave.writer.settle();
+            update(&mut app, Message::SaveAnswered);
+            update(&mut app, Message::Undo);
+            spent[5].push(dab(&mut app));
+            update(&mut app, Message::Undo);
+        }
+        let held = app.doc.active_volume().stats();
+        println!(
+            "{what}, {} bytes, {} dense bricks and {} of paint, of 11:",
+            std::fs::metadata(&path).unwrap().len(),
+            held.dense_bricks,
+            held.paint_dense_bricks
+        );
+        let named = [
+            "the copy alone",
+            "the press",
+            "until it is down",
+            "the answer",
+            "a dab while it is written",
+            "a dab with no save",
+        ];
+        for (name, mut spent) in named.into_iter().zip(spent) {
+            spent.sort();
+            let ms = |at: usize| spent[at].as_secs_f64() * 1000.0;
+            println!("  {name}: median {:.2} ms, worst {:.2} ms", ms(5), ms(10));
+        }
+        update(&mut app, Message::Resample(VOXEL_SIZE_MM / 3.0));
+    }
+}
+
 /// What syncing costs a replacement, for the rule of issue 477: the
 /// `sync_all` of the file before its rename and the sync of its folder
 /// after, each timed alone, for a settings-sized file, for the starting
@@ -1021,13 +1125,7 @@ fn what_syncing_costs() {
         hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).unwrap();
         bytes
     };
-    let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
-    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
-    press(&mut app, centre_of_viewport());
-    release(&mut app);
-    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
+    let mut app = painted_all_over();
     let painted = project(&app);
     update(&mut app, Message::Resample(VOXEL_SIZE_MM / 3.0));
     let large = project(&app);

@@ -927,9 +927,10 @@ pub fn read_under(input: &mut impl Read, ceiling: u64) -> Result<(Document, Proj
 /// What a file says it holds, from its header and node table alone.
 ///
 /// A few hundred bytes rather than gigabytes: the whole point is that this can
-/// be read back straight after a save, on the thread that draws, to check that
-/// what landed on disk is the document that was in memory. See
-/// `Hani::save_project`, which will not delete the crash net until it agrees.
+/// be read back straight after a save, by the thread that wrote it, to check
+/// that what landed on disk is the document it was written from
+/// ([`Outline::of`]). The application's `Writer` does, and a save does not
+/// delete the crash net until the two agree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     pub voxel_size: f32,
@@ -937,6 +938,17 @@ pub struct Outline {
     pub nodes: usize,
     /// Rows that carry a field.
     pub bodies: usize,
+}
+
+impl Outline {
+    /// What a file of `doc` says it holds.
+    pub fn of(doc: &Document) -> Outline {
+        Outline {
+            voxel_size: doc.voxel_size(),
+            nodes: doc.node_count(),
+            bodies: doc.bodies().count(),
+        }
+    }
 }
 
 /// Read a file's header and node table, and stop before the geometry.
@@ -1270,18 +1282,14 @@ fn read_bricks(
         let brick = match tag[0] {
             TAG_UNIFORM => Brick::Uniform(read_distance(input)?),
             TAG_DENSE => {
-                let mut values = vec![0.0f32; BRICK_VOXELS];
+                let mut brick = Brick::dense_filled(0.0);
                 let mut bytes = vec![0u8; BRICK_BYTES];
                 input.read_exact(&mut bytes)?;
-                for (slot, chunk) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                for (slot, chunk) in brick.make_dense().iter_mut().zip(bytes.as_chunks::<4>().0) {
                     let value = f32::from_le_bytes(*chunk);
                     *slot = checked_distance(value)?;
                 }
-                let boxed: Box<[f32; BRICK_VOXELS]> = values
-                    .into_boxed_slice()
-                    .try_into()
-                    .expect("the vector was built at exactly BRICK_VOXELS");
-                Brick::Dense(boxed)
+                brick
             }
             other => return Err(ProjectError::UnknownBrickTag(other)),
         };

@@ -56,7 +56,7 @@
 
 use std::ops::Range;
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
@@ -456,6 +456,38 @@ impl Document {
         };
         doc.assert_invariants();
         doc
+    }
+
+    /// A copy of everything a file holds of this document, to be written on
+    /// another thread while this one is worked on: [`super::io::project::write`]
+    /// puts out the same bytes for the two.
+    ///
+    /// The bodies are copied by [`Volume::duplicated`], so the voxels of the
+    /// field are shared, and the thread that calls it pays for the maps and for
+    /// the mask and the paint, which are copied whole (issue 661). A brick
+    /// written while the copy is held is copied by the write. What is left out
+    /// is what no file holds: a stroke's record, the caches, and the results a
+    /// combining folder is drawn from.
+    #[contracts::debug_ensures(ret.node_count() == self.node_count())]
+    #[contracts::debug_ensures(ret.active() == self.active())]
+    pub fn snapshot(&self) -> Document {
+        // Every field by name, so that one added to the document is asked about
+        // here by the compiler.
+        let Self { voxel_size, nodes, active, next_id, booleans, frames } = self;
+        Self {
+            voxel_size: *voxel_size,
+            nodes: nodes
+                .iter()
+                .map(|node| {
+                    let volume = node.volume().map(|volume| volume.duplicated(IVec3::ZERO));
+                    Node::from_meta(node.meta(), volume)
+                })
+                .collect(),
+            active: *active,
+            next_id: *next_id,
+            booleans: booleans.arrangement(),
+            frames: frames.clone(),
+        }
     }
 
     /// A document rebuilt from a file's node table, in the file's own order.

@@ -57,7 +57,7 @@ class TheCaps(unittest.TestCase):
     def suite(self, processor=90.0, name="suite", **changed):
         fields = {
             "name": name, "processor": processor, "clock": 30.0, "passed": 2, "ignored": 0,
-            "filtered": 0, "tests": {"one": 1.0, "two": 2.0}, "alone": {},
+            "filtered": 0, "tests": {"one": 1.0, "two": 2.0}, "unread": [], "alone": {},
         }
         return test_cost.Suite(**fields | changed)
 
@@ -85,8 +85,26 @@ class TheCaps(unittest.TestCase):
 
     def test_a_suite_that_ran_less_than_all_its_tests_does_not_pass(self):
         self.assertEqual(self.hold()[1], ["suite: its tests did not run"])
-        for less in ({"passed": 0}, {"filtered": 1}, {"tests": {}}, {"tests": {"one": 1.0}}):
+        for less in ({"passed": 0}, {"filtered": 1}, {"tests": {}}):
             self.assertTrue(self.hold(self.suite(1.0, **less))[1], less)
+
+    def test_a_time_or_two_not_read_is_a_warning_and_many_are_a_fault(self):
+        def times(read, unread, passed=100):
+            return self.hold(self.suite(
+                passed=passed,
+                tests={f"read{at}": 0.1 for at in range(read)},
+                unread=[f"unread{at}" for at in range(unread)],
+            ))
+
+        for read, unread, passed in ((99, 1, 100), (90, 10, 100), (1, 1, 2)):
+            said, wrong = times(read, unread, passed)
+            self.assertEqual(wrong, [])
+            (warning,) = [line for line in said if line.startswith("::warning ")]
+            self.assertIn(f"{passed} passed, {read} timed", warning)
+            self.assertIn(f"unread{unread - 1}", warning)
+        self.assertIn("unread10", times(89, 11)[1][0])
+        self.assertTrue(times(0, 0)[1])
+        self.assertFalse(any("::warning" in line for line in times(100, 0)[0]))
 
     def test_a_binary_with_no_cap_of_its_own_has_the_small_one(self):
         self.assertEqual(self.hold(self.suite(), self.suite(4.0, "new"))[1], [])
@@ -110,6 +128,7 @@ class TheCaps(unittest.TestCase):
             self.assertEqual(self.hold(self.with_a_slow_one("let", 29.0))[1], [])
             self.assertTrue(self.hold(self.with_a_slow_one("let", 31.0))[1])
             self.assertIn("let: ", self.hold(self.suite())[1][0])
+            self.assertEqual(self.hold(self.suite(tests={"one": 1.0}, unread=["let"]))[1], [])
 
 
 class TheStep(unittest.TestCase):
@@ -123,7 +142,7 @@ class TheStep(unittest.TestCase):
             for name in test_cost.CAPS:
                 suite = test_cost.Suite(
                     name=name, processor=1.0, clock=1.0, passed=len(names), ignored=0, filtered=0,
-                    tests=dict.fromkeys(names, 0.1), alone={},
+                    tests=dict.fromkeys(names, 0.1), unread=[], alone={},
                 )
                 kept.write(json.dumps(suite._asdict() | changed) + "\n")
                 changed = {}
@@ -151,6 +170,37 @@ class TheStep(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("drawn: passed among the others, and not when run alone", done.stdout)
         self.assertIn("minimal failing input: seed = 1234", done.stdout)
+
+
+class TheTimes(unittest.TestCase):
+    """`times_of`, on what the test runner wrote and what got in among it."""
+
+    def test_a_time_is_read_when_a_program_wrote_in_the_middle_of_its_line(self):
+        # As a run of CI had them (pull request 659), a slicer test's `echo`
+        # among the harness's own.
+        lines = [
+            "test slicer::tests::the_real_orca_install_answers_about_its_plate ... ok <0.000s>",
+            "/tmp/x.3MF",
+            "test slicer::tests::the_roots_cover_every_way_a_slicer_is_packaged ... ok <0.001s>",
+            "test slicer::tests::windows_and_macos_look_where_those_platforms_install ... /tmp/x.stl",
+            "ok <0.002s>",
+            "test ui::tests::every_button_says_what_it_does_on_hover ... ok <0.142s>",
+        ]
+        tests, unread = test_cost.times_of(lines)
+        self.assertEqual([*tests.values()], [0.0, 0.001, 0.002, 0.142])
+        self.assertIn("slicer::tests::windows_and_macos_look_where_those_platforms_install", tests)
+        self.assertEqual(unread, [])
+
+    def test_a_line_is_read_wherever_it_was_cut(self):
+        for cut in (
+            ["test a ... xok <1.500s>"], ["test a ... okx", " <1.500s>"], ["xtest a ... ok <1.500s>"],
+            ["test a ... ok <1.500s>x", ""], ["test a - should panic ... x", "y", "ok <1.500s>"],
+        ):
+            self.assertEqual(test_cost.times_of([*cut, "test b ... ok <2.000s>"]), ({"a": 1.5, "b": 2.0}, []), cut)
+
+    def test_a_test_with_no_time_is_named_and_takes_no_other_ones(self):
+        lines = ["test a ... ", "test b ... ignored, by hand", "<9.000s>", "test c ... ok <1.000s>", "test d ... ok"]
+        self.assertEqual(test_cost.times_of(lines), ({"c": 1.0}, ["a", "d"]))
 
 
 class TheRun(unittest.TestCase):
@@ -181,7 +231,7 @@ class TheRun(unittest.TestCase):
         self.assertIn("test a::left ... ignored\n", done.stdout)
         self.assertEqual(kept["name"], "suite")
         self.assertEqual((kept["passed"], kept["ignored"], kept["filtered"]), (2, 1, 0))
-        self.assertEqual(kept["tests"], {"a::quick": 0.001, "a::slow": 1000.5})
+        self.assertEqual((kept["tests"], kept["unread"]), ({"a::quick": 0.001, "a::slow": 1000.5}, []))
         self.assertGreater(kept["processor"], 0.0)
 
     def test_a_slow_test_is_run_again_by_itself(self):

@@ -36,6 +36,57 @@ On a small part, or on thin or uneven ground, a map about as wide as what
 it was set on could be set down with square pieces of it missing. It no
 longer is. Elsewhere what is set down is the same as before.
 
+### Changed: a stroke along a sketched line is laid as you watch
+
+A long line stroked with Apply held the window until the whole of it was
+laid. It is now laid over the frames that follow, drawn as it goes, with
+*laying the stroke* on the status line, and is still one step to undo. A
+Smooth laid along a line now smooths as one drawn by hand does.
+
+A fast flick of a stamp that is still being laid no longer lands all at once
+because Shift, Ctrl or Alt is held or a finger moves.
+
+### Changed: you can go on working while a project is saved
+
+*Save* and *Save as* held the window still until the file was on the disk,
+however slow the disk. The file is now written in the background, and holds
+the sculpt as it was when you pressed Save, whatever you do to it
+meanwhile. What the window still waits for is a copy of the paint and the
+mask (a fifteenth of a second for a sculpt painted all over whose file is
+350 MB, where the save was a fifth). The status line says *saving* until the
+file is safely down, then *saved*, and the `*` in the title goes only then,
+and stays if you have changed something since. Quitting, *New*, *Open*,
+*Import* and a restart into an update wait for the save, and if it fails
+they do not go ahead: your work is still there, the file you had is as it
+was, and the status line says why. A sculpt that takes more than half the
+memory ceiling is still saved with the window held, since the copy to write
+from might not fit. In the browser nothing has changed.
+
+The autosave is now read back and checked before it takes the place of the
+one before, as a save always was.
+
+### Fixed: *Open* and *Import* could replace work without asking
+
+They ask about unsaved work before the file chooser is up. What you did
+while it was up, or while a model was being read, went when the file came
+in, with no question. That is now asked about before anything is replaced,
+and you are not asked twice about the same work. If you let your work go
+and then choose no file, it is still marked as not saved.
+
+### Fixed: an autosave that failed was tried again without a pause
+
+On a full disk it began again as soon as it had failed, for as long as the
+window was open, and said nothing. It is now tried again two minutes later
+at the soonest, and the status line says once that it failed.
+
+### Changed: a copy of a large body is made at once
+
+Duplicating a body, or anything else that begins from a copy of one, no
+longer copies all its voxels first. The copy shares them with the body it
+came from, and each part gets voxels of its own when one of the two is
+changed there. On an unpainted body of 577 MB the copying took a quarter of a
+second and now takes 5 ms; its mesh takes as long as before.
+
 ### Changed: Shift in Paint blends the paint, and never touches the shape
 
 A stroke with Shift held in Paint, or with a pen's Smooth button,

@@ -699,24 +699,27 @@ As built (`app/sketch_stroke.rs`):
   (`stroke_pixels`), and each step goes through the road a pointer takes:
   the press (`sculpt_press` and the press's tail, `drag_begun`, taken out
   of `on_pointer` for both), a move to each step through `pointer_in`,
-  which batches them as a frame's moves are batched, and the release; then
-  the rows and stamps owed are laid at once, so the stroke is done before
-  the next message. The brush takes `surface_under` and spaces its stamps
+  and the release. The moves wait in the queue a row of stamps waits in
+  (`app/rows.rs`), in groups of four, which is a hand's frame of them
+  (`A_HANDS_MOVES`), and each frame lays the groups it has 8 ms for, one
+  at least. The brush takes `surface_under` and spaces its stamps
   as it always does. So a sketched Line lays, to the byte, the field, the
   paint and the mask a drawn stroke along the same pixels lays, for a
   sculpt brush, the brush turned over with Ctrl, the paint brush, a
   mirror, a masked patch and a row of a picture stamped, at whatever rate
   the drawn stroke's frames come; and it is one undo entry.
 - Smooth is the exception, Shift's and the Smooth brush alike. It makes
-  its wider move once a frame, and the lay has no frames between its
-  moves, so its frame ends at the cap of 64 moves (`MOST_MOVES_KEPT`). A
-  sketched Smooth is to the byte a drawn one whose moves all come 64 to a
-  frame, and not one drawn slower: against a drag of 1 to 4 moves a frame
-  along a 147 px line over a ridge, the review of pull request 413
-  measured 17285 cells differing, the largest by 0.0694, where the stroke
-  moved 25750 cells by up to 0.2865. That a drawn Smooth follows its
-  frame rate was so on `main` before this. Laying the line over several
-  frames would make it a hand's Smooth (ticket 414).
+  its wider move once a frame, so it follows how many moves a frame
+  brings. A sketched Smooth makes it once for each group of four moves,
+  however many groups a frame of the screen lays, so it is to the byte a
+  drawn one of four moves a frame, on every machine (issue 414; until
+  then it was made once for 64).
+- While it is laid the status line says *laying the stroke*. What reads
+  or changes the body, the brush or the view, a turn of the wheel too,
+  lays the rest first: undo then takes the whole stroke back, and a save, a
+  new document, a close, another workspace or the next press finds it
+  whole. A pointer moved, a modifier and a key that does nothing by
+  itself wait. The table is `lets_rows_wait` of `app/message_class.rs`.
 - While it is laid the pressure is full, the lazy lead off and the pen's
   lean nothing, and the three are put back after, with the ring where the
   pointer is. The keys are read at Apply as a press reads them: Shift
@@ -746,10 +749,9 @@ As built (`app/sketch_stroke.rs`):
 - Edit is kept in `sketch.conf` (`stroke_edit`), off to begin with. The
   strip is not kept: Drawn at each start.
 - What it costs is in `docs/PERFORMANCE.md` (`what_a_sketched_stroke_costs`):
-  the drawn stroke's cost, all in one message.
+  the drawn stroke's cost, over the frames after Apply.
 
-Not done: pressure or taper along the line; laying it over several frames
-instead of in one message; a preview of the brush's width along the line;
+Not done: pressure or taper along the line; a preview of the brush's width along the line;
 a rectangle or an ellipse; Freehand, which is the drawn stroke; a sketch
 kept after it is laid, to lay again. It was not seen on a screen.
 

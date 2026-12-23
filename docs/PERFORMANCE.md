@@ -288,9 +288,8 @@ at the next pause.
 
 The one call above is of the new encoder, which copies a dense brick's bytes
 whole where the old one wrote them a value at a time. The old one was not
-timed here. *Save* and *Save as* are still one call, and are faster by
-whatever that is worth; they also read the file back to check it, which this
-did not change.
+timed here. *Save* and *Save as* stayed one call until issue 518 (see "A
+save, off the thread that draws", below).
 
 ### Pointer moves handled once a frame (issue 48)
 
@@ -2782,7 +2781,9 @@ only at the remesh).
   change.
 - A press or a key while stamps are owed lays them all at once (about
   half a second on the ball in the dev profile, the reviewer's figure),
-  and a finger or a Windows pen in Ink mode does so at every move.
+  and a finger or a Windows pen in Ink mode does so at every move. (Since
+  issue 414 a held modifier and a finger's move wait, a press does not: "A stroke
+  laid over the frames after it", below.)
 - Nothing here was seen on a screen, and the frame of a real window (the
   upload, the draw) is not in these figures.
 
@@ -3150,8 +3151,8 @@ The two are the same work, by the same road (the bit-for-bit test holds
 them to it), and differ by this machine's noise at that load. The cost is
 one hitch at Apply for the whole line, where a drawn stroke spreads the
 same work over the frames it is drawn in: within 15 to 20 ms at the
-default brush, about twice that at 12 mm. Laying a long line over several
-frames is not done here; it is a ticket for the lead.
+default brush, about twice that at 12 mm. A long line is laid over several
+frames since issue 414: "A stroke laid over the frames after it", below.
 
 ### A move of a knot with a cable in hand (2026-12-20, issue 571)
 
@@ -3408,9 +3409,44 @@ what a change may cost; a save of the large one pays from 126 to 325 ms,
 up to a third of a second, which it did not before. The rule keeps both
 syncs: a file that is renamed into place
 before its bytes are on the disk can be found empty after a power cut,
-with the old one gone. Moving the save's sync off the thread that draws,
-as the autosave's is (it runs on the writer's own thread), is issue
-518.
+with the old one gone. The save's syncs have since left the thread that
+draws, as the autosave's had (issue 518, "A save, off the thread that
+draws", below). An export's have not.
+
+### A save, off the thread that draws (2026-12-23, issue 518)
+
+A save was one call on the thread that draws: encoding, writing, reading
+back, the two syncs and the rename. That thread now copies the document
+(`Document::snapshot`) and the rest is another thread's
+(`app/saving.rs`, `app/writer.rs`). Measured by `what_a_save_holds`
+(`app/saving_tests.rs`, ignored; `HANI_MEASURE_IN=<a folder on the disk>
+cargo test --release -p hani-app -- --ignored --nocapture
+what_a_save_holds`), 11 of each, the median and the worst, on the same
+laptop and disk, the same night: load 5.43, 7.38, 9.47 after the run
+before the change, and 5.31, 6.56, 7.70 before and 6.06, 6.45, 7.20 after
+the run with it.
+
+| How long the drawing thread is held | Before | At the press | At the answer |
+|---|---|---|---|
+| The starting ball, painted all over, 42,547,884 bytes | 31.09 ms (44.67) | 21.39 ms (21.63) | 1.75 ms (2.00) |
+| That ball at a third of the voxel, 350,766,026 bytes | 221.94 ms (254.67) | 193.49 ms (201.08) | 2.10 ms (9.74) |
+
+The copy alone, timed beside it, is 22.28 ms and 199.48 ms: **the copy is
+the whole of what is left**, so on this disk a large save held the
+window for nearly as long as it did. What has gone is the disk's part,
+which is the part that varies: `what_syncing_costs` in the same run gave
+14.39 ms and 256.25 ms for the sync of the two files, 29.56 and 350.21 at
+the worst (and 0.76 ms for a settings file, which is still synced where
+it is written). A copy has shared the field's bricks since issue 649, and
+the press is 66 ms for the large one and 2 for the small: "A copy of a body
+shares its bricks", below, which has this table's columns measured again.
+
+The file is down 56.89 ms after the press for the small one (61.91 at the
+worst) and 463.52 ms for the large (609.82). A copy could take the
+document's own memory again while it is written, so a document over half the
+memory ceiling is saved as before, in one call on the drawing thread. (With
+the bricks shared it takes the paint, the mask and what is changed meanwhile:
+issue 661.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -4002,9 +4038,9 @@ they use, compiled at level 3 as one crate (issue 647).
 
 The application's 2,023 tests start it 4,888 times (counted in one run), each
 time on the 30 mm ball. The ticket took the ball for most of it, to be made
-once and cloned. It is not most of it, and a clone is no cheaper: a brick's
-voxels are its own (`Brick::Dense` is a box), so a copy of the ball writes the
-same 42 MB. What was done instead is to the start a user runs.
+once and cloned. It is not most of it, and a clone was then no cheaper: a
+brick's voxels were its own, so a copy of the ball wrote the same 42 MB (since
+mended, the next section). What was done instead is to the start a user runs.
 
 The i7-10850H laptop, dev profile (`opt-level = 3` for the engine), the median
 of 25, milliseconds, by a timing test not kept; load 5 to 10 before, 4 to 6
@@ -4131,6 +4167,147 @@ finest level of up to 256 MB (arithmetic), which is kept until the library
 is read again; one that leans no further than its own half-width, about
 27 MB, and the Stud's is about 4.
 
+### A copy of a body shares its bricks (2026-12-23, issue 649)
+
+A dense brick of the field was a box, and every copy of a body a copy of all
+its voxels. The voxels are now shared until one of the holders writes
+(`brick::Voxels`, an `Arc`), and the first write to a brick that another holds
+copies that brick.
+
+The i7-10850H laptop, release, 12 threads, the median, milliseconds, by
+`cargo run --release -p hani-core --example copy_costs`, one run a side, one
+after the other; load 6.6 to 8.1:
+
+| A 30 mm ball | 0.25 mm, 40 MB: before | after | 0.0625 mm, 577 MB: before | after |
+|---|---:|---:|---:|---:|
+| Seeded anew | 16.8 | 16.5 | 249.7 | 237.5 |
+| Copied | 15.9 | **0.11** | 238.4 | **4.8** |
+| The copy dropped | 2.2 | 0.006 | 39.4 | 0.09 |
+| Every brick of a copy written, in a stroke | 28.8 | 12.7 | 1159.6 (an earlier run) | 891.1 |
+| 48 stamps round a ring on a copy, in a stroke | 14.4 | 11.5 | 111.4 (an earlier run) | 81.8 |
+
+So a copy that is wholly rewritten is not dearer than it was, and one that is
+sculpted in part has the rest for nothing. What gains is every road that copies
+a body: a duplicate, a model placed from the library, a body lent as an insert,
+a whole body smoothed, a cut into parts, a boolean. What does not: undo, which
+was run length encoded already (1.98 MB for the ring's 72 bricks, before and
+after), and the autosave, which reads the body and copies nothing.
+
+**The tests** keep the ball the application opens with, one a process, and each
+start copies it (`app/starting_ball.rs`): 16 ms less of one processor a start,
+and 4,888 starts a suite come to about 80 s of processor time (arithmetic; the
+suite was not timed). The application itself makes its ball anew, as it did. To
+keep one there would hold up to 40 MB for as long as it runs, which no figure
+counts, for 16 ms at New sculpt.
+
+**A save** is written from such a copy (issue 518, above), and what the press
+of it holds is the copy. `what_a_save_holds`, main at 05bf5235 and this change
+merged with it, one run a side with the machine to itself, 11 of each, the
+median and the worst; load 9.59 falling to 6.92 over the run before and 6.92 to
+4.45 over the run after:
+
+| How long the drawing thread is held | Before | After |
+|---|---|---|
+| The starting ball, painted all over, 42,547,884 bytes: at the press | 22.97 ms (23.77) | **2.05 ms** (2.15) |
+| the first dab after it, while the file is written | 2.93 ms (3.82) | 2.36 ms (3.24) |
+| a dab with no save under way | 2.26 ms (3.43) | 2.12 ms (2.33) |
+| That ball at a third of the voxel, 350,766,026 bytes: at the press | 180.31 ms (192.75) | **66.29 ms** (68.34) |
+| the first dab after it, while the file is written | 11.18 ms (13.39) | 9.80 ms (14.92) |
+| a dab with no save under way | 9.42 ms (12.86) | 7.66 ms (8.51) |
+
+So the first dab made during a save, which is the one that finds its bricks
+shared, is no dearer than it was. The large document is 2,618 dense bricks of
+field and 1,437 of paint, all of them 128 KB: the field's 343 MB are shared and
+the paint's 188 MB are still copied. A first try at the instrument had a dab and
+two undos between one press and the next, and read 24.60 ms for the same press
+(72.73 at the worst) and 67.61 on main (178.26). That is thought to be the
+allocator, with memory of the round before to make the copy in, and not shown;
+the larger figures are the ones quoted.
+
+**What a stamp costs** is the risk, since every write now asks whether the brick
+is shared. It is asked once a brick. The budget bench, three turns a side
+interleaved, load 6.6 to 8.1: every stamp and every clip is within 7% of what
+it was or faster, and where it is slower the turns of the two overlap; the same
+build differs from itself by up to 20% between turns. (The cut's encoding, 0.2
+to 0.5 ms and not touched, reads 0.76 to 1.21 of what it was.)
+`what_a_stroke_costs` on the ball it opens with, four turns a side on all
+threads and two on one: within the turns' own spread.
+
+On the 577 MB body, all threads, the edit is 4 to 9% slower by the median in
+both of two runs, about 0.1 ms in 2.7. With four turns a side the turns overlap
+(Draw 2.60 to 2.69 ms before, 2.53 to 3.07 after, load 6.8 to 15.3); with two a
+side they do not (2.26 to 2.27 before, 2.33 to 2.38 after). It is thought to be
+the pages of the stroke's record: the instrument is a test, whose ball is a copy
+of the one kept, and resampling it left 40 MB of freed voxels to be used again
+and now leaves none. With an allocator that gives nothing back, three of the
+four rows lose nothing and the fourth, Smooth, still does (2.60 to 2.71). So
+that is likely and not shown.
+
+Two things were found by the bench and mended:
+
+- **The record of a stroke took a handle, and the write made the copy.** The
+  same one copy, but it moved the body's voxels to new memory on every stroke:
+  a slow drag 0.63 to 0.70 ms a stamp, and a cut through the middle of the ball
+  4.4 to 9.2 ms, most of it page faults. Now the record gets the copy
+  (`Brick::before_a_write`), and the body stays where it is. If another body
+  shares the brick, the record does too, and there is still one copy.
+- **A stamp of paint** took 14 to 21% longer, though no line of it had changed:
+  the compiler had made a call of `Sweep::reach`, which is asked of every voxel.
+  It is marked `#[inline]`, and paint is within 5% again.
+
+**What is charged.** A shared brick is counted in full by each that holds it, in
+the readings, the undo's cap and the ceiling on a document. That is too much
+while it is shared and never too little.
+
+Not done: the mask and the paint, still copied whole, which is what a press of
+Save on a painted sculpt now costs; the autosave, which could write a copy on a
+thread of its own; and the save of a document past half the memory ceiling,
+which still holds the window (all issue 661).
+
+### A stroke laid over the frames after it (2026-12-23, issues 414 and 290)
+
+A stroke along a sketched line was laid whole in the message that applied
+it. It now waits in the queue a row of stamps waits in (`app/rows.rs`), in
+groups of four moves, and a frame lays groups until it has spent 8 ms, one
+at least. And a modifier held, a key that does nothing by itself and a
+finger's move no longer have a row's stamps laid all at once.
+
+Measured with `what_a_sketched_stroke_costs`
+(`app/sketch_stroke_tests.rs`) and `what_a_flick_costs_with_a_key_in_its_tail`
+(`app/rows/tests.rs`), both ignored and run by hand in release, the same
+text on `main` at e175ade4 and on the branch, one straight after the other
+on the i7-10850H with no other build of this repository running; load
+(`uptime`) 10.69 after `main`'s run and 7.89 after the branch's, falling
+from the builds before. The best of three for each figure, in milliseconds.
+*Longest* is the longest one message held the window, *whole* is all of
+them from Apply on.
+
+| Line and brush | Longest, before | after | Whole, before | after | Messages |
+|---|---:|---:|---:|---:|---:|
+| Round the ball, 689 px, the default | 57.6 | 9.6 | 57.6 | 48.2 | 7 |
+| the same, radius 12 mm | 105.2 | 13.6 | 105.2 | 91.1 | 10 |
+| the same, the largest | 213.8 | 24.9 | 213.8 | 188.9 | 14 |
+| the same, Smooth | 133.1 | 10.3 | 133.1 | 106.7 | 13 |
+| A zigzag, 1951 px, the default | 136.4 | 8.9 | 136.4 | 128.3 | 16 |
+| the same, radius 12 mm | 339.2 | 11.3 | 339.2 | 260.2 | 30 |
+| the same, the largest | 601.6 | 21.8 | 601.6 | 545.3 | 38 |
+| the same, Smooth | 386.2 | 10.2 | 386.2 | 312.7 | 36 |
+
+A row's flick at 0.0625 mm, with Shift held and repeating in its tail:
+
+| Stamp | Longest, before | after | Whole, before | after | Messages, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| 62 voxels in radius | 140.6 | 106.4 | 245.4 | 250.1 | 2 | 5 |
+| 16 voxels | 71.6 | 11.8 | 83.6 | 83.5 | 2 | 8 |
+
+- **The whole is no longer than it was** for a line. That it came out
+  shorter in all eight was not looked into, and is not claimed as a gain.
+- **The largest brush is a little over a frame**, 22 to 25 ms: a frame
+  that has begun a group finishes it.
+- **The longest at 62 voxels is one stamp**, which a frame cannot divide.
+  What the largest stamp costs is what is left of issue 290.
+- The upload and the draw of a real window are not in these figures.
+
 ### A cap on what the tests cost (2026-12-23, issue 650)
 
 CI holds the processor time of each test binary to a cap, and that of each test
@@ -4147,6 +4324,7 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
 | Intel Xeon Platinum 8573C | 3 | 1,312 to 1,509 | 643 to 719 | 118 to 130 | 22 to 26 |
 | Intel Xeon 6973P-C | 2 | 1,356, 1,384 | 636, 705 | 127, 124 | 23, 24 |
 | AMD EPYC 9V45 | 5 | 846 to 947 | 435 to 488 | 100 to 109 | 14 to 16 |
+| Intel Xeon Platinum 8370C, later | 1 | 1,695 | 897 | 129 | 27 |
 
 - **The clock would not do.** The same tests took 302 to 494 s by it for the
   application and 125 to 243 s for the engine, over the runs of `main` since
@@ -4155,9 +4333,10 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
   less than the reference to half as much again, and by up to 7 in a hundred
   either way on one model. So a cap is for the reference and each other model
   has its factor. The caps are a fifth over the middle of the reference's
-  figures. Of 24 runners asked, seven models answered, and six are measured. A
-  model with no row, as the Xeon Platinum 8370C is, is held to twice the cap,
-  and CI warns that it wants one.
+  figures. The last row is from the CI run of pull request 659, which had pull
+  request 632's tests too: those took the application from 1,152 to 1,195 s on
+  the EPYC 9V74, and the factor leaves that much out (arithmetic). A model with
+  no row is held to twice the cap, and CI warns that it wants one.
 - **A test's own time** is by the clock, from the test runner, among three
   others. The few that take over half the limit are run again, each alone,
   straight after their suite, and their processor time is what is held. That

@@ -60,7 +60,9 @@
 
 use glam::IVec3;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
+use crate::brick::{
+    BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, Voxels, brick_index,
+};
 use crate::volume::Volume;
 
 /// How far outside the surface the flood has to stay, in voxels.
@@ -217,9 +219,10 @@ struct Grid {
     hi: IVec3,
     dims: IVec3,
     kind: Vec<Kind>,
-    /// The dense values of every `Mixed` brick, copied out so the volume is not
-    /// borrowed while it is being written to.
-    values: Vec<Option<Box<[f32; BRICK_VOXELS]>>>,
+    /// The dense values of every `Mixed` brick, shared with the volume so it is
+    /// not borrowed while it is being written to; turned over, and so its own,
+    /// in the search for thin walls.
+    values: Vec<Option<Voxels>>,
     reached: Vec<Option<Mask>>,
 }
 
@@ -302,8 +305,7 @@ pub(crate) fn fill_sealed_cavities(
             }
             Some(Brick::Dense(data)) => {
                 grid.kind[index] = Kind::Mixed;
-                let copy: Box<[f32]> = data.to_vec().into_boxed_slice();
-                grid.values[index] = Some(copy.try_into().expect("length is BRICK_VOXELS"));
+                grid.values[index] = Some(data.clone());
             }
         }
     }
@@ -358,33 +360,30 @@ pub(crate) fn fill_sealed_cavities(
                         writes.push((coord, Brick::Uniform(INSIDE)));
                         filled += BRICK_VOXELS;
                     } else if unreached > 0 {
-                        let mut data = vec![OUTSIDE; BRICK_VOXELS];
-                        for (voxel, value) in data.iter_mut().enumerate() {
+                        let mut brick = Brick::dense_filled(OUTSIDE);
+                        for (voxel, value) in brick.make_dense().iter_mut().enumerate() {
                             if !get(mask, voxel) {
                                 *value = INSIDE;
                             }
                         }
-                        let boxed: Box<[f32]> = data.into_boxed_slice();
-                        writes.push((
-                            coord,
-                            Brick::Dense(boxed.try_into().expect("length is BRICK_VOXELS")),
-                        ));
+                        writes.push((coord, brick));
                         filled += unreached;
                     }
                 }
             },
             Kind::Mixed => {
                 let Some(data) = grid.values[index].as_ref() else { continue };
-                let mut turned: Option<Vec<f32>> = None;
-                for voxel in 0..BRICK_VOXELS {
-                    if data[voxel] >= OUTSIDE_OR_ON_IT && !grid.is_reached(index, voxel) {
-                        turned.get_or_insert_with(|| data.to_vec())[voxel] = INSIDE;
-                        filled += 1;
+                let turns = |voxel: usize| {
+                    data[voxel] >= OUTSIDE_OR_ON_IT && !grid.is_reached(index, voxel)
+                };
+                if let Some(first) = (0..BRICK_VOXELS).find(|voxel| turns(*voxel)) {
+                    let mut brick = Brick::Dense(data.clone());
+                    for (voxel, value) in brick.make_dense().iter_mut().enumerate().skip(first) {
+                        if turns(voxel) {
+                            *value = INSIDE;
+                            filled += 1;
+                        }
                     }
-                }
-                if let Some(turned) = turned {
-                    let boxed: Box<[f32]> = turned.into_boxed_slice();
-                    let mut brick = Brick::Dense(boxed.try_into().expect("length is BRICK_VOXELS"));
                     if let Some(value) = brick.is_collapsible() {
                         brick = Brick::Uniform(value);
                     }
@@ -506,8 +505,13 @@ pub(crate) fn thin_voxels(
             }
             Some(Brick::Dense(data)) => {
                 grid.kind[index] = Kind::Mixed;
-                let copy: Box<[f32]> = data.iter().map(|value| -*value).collect();
-                grid.values[index] = Some(copy.try_into().expect("length is BRICK_VOXELS"));
+                let mut turned = Brick::dense_filled(0.0);
+                for (turned, value) in turned.make_dense().iter_mut().zip(data.iter()) {
+                    *turned = -*value;
+                }
+                if let Brick::Dense(values) = turned {
+                    grid.values[index] = Some(values);
+                }
                 let mut bits = empty_mask();
                 let mut any = false;
                 for (voxel, value) in data.iter().enumerate() {

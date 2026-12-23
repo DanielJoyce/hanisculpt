@@ -241,7 +241,10 @@ walk! {
     Message::UpdateInstallPressed => Message::UpdateInstallPressed,
     Message::UpdateInstallRequested(_) =>
         Message::UpdateInstallRequested(iced::window::Id::unique()),
-    Message::UpdateInstalled(..) => Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)),
+    Message::UpdateInstalled(_, Ok(_)) =>
+        Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)),
+    Message::UpdateInstalled(_, Err(_)) =>
+        Message::UpdateInstalled(iced::window::Id::unique(), Err(String::new())),
     Message::UpdateDownloaded(_) => Message::UpdateDownloaded(Ok(std::path::PathBuf::new())),
     Message::UpdateCheckSet(_) => Message::UpdateCheckSet(true),
     Message::LinkOpened(_) => Message::LinkOpened(String::new()),
@@ -254,6 +257,7 @@ walk! {
     Message::SaveRequested => Message::SaveRequested,
     Message::SaveAsRequested => Message::SaveAsRequested,
     Message::SaveChosen(_) => Message::SaveChosen(None),
+    Message::SaveAnswered => Message::SaveAnswered,
     Message::ExportRequested(_) => Message::ExportRequested(ExportFormat::Stl),
     Message::ExportChosen(..) => Message::ExportChosen(ExportFormat::Stl, None),
     Message::FitTestRequested => Message::FitTestRequested,
@@ -267,6 +271,8 @@ walk! {
     Message::WindowClose => Message::WindowClose,
     Message::ResizeStarted(_) => Message::ResizeStarted(iced::window::Direction::North),
     Message::CloseRequested(_) => Message::CloseRequested(iced::window::Id::unique()),
+    Message::ConfirmAnswered(ConfirmChoice::Discard) =>
+        Message::ConfirmAnswered(ConfirmChoice::Discard),
     Message::ConfirmAnswered(_) => Message::ConfirmAnswered(ConfirmChoice::Cancel),
     Message::SavedThenContinue(_) => Message::SavedThenContinue(None),
     Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
@@ -414,6 +420,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::SizingEnded
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
+                | Message::SaveAnswered
         )
     });
 }
@@ -464,6 +471,7 @@ fn what_keeps_the_rename_open() {
                 | Message::MenuClosed
                 | Message::SizingEnded
                 | Message::MaskPeekEnded
+                | Message::SaveAnswered
                 | Message::Frame
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
@@ -524,6 +532,7 @@ fn what_is_done_by_a_person() {
                     | Message::UpdateInstalled(..)
                     | Message::FitTestChosen(_)
                     | Message::SaveChosen(_)
+                    | Message::SaveAnswered
                     | Message::SavedThenContinue(_)
                     | Message::OpenChosen(_)
                     | Message::ImportChosen(_)
@@ -612,13 +621,40 @@ fn what_lets_rows_wait() {
         matches!(
             message,
             Message::Frame
+                | Message::SaveAnswered
+                | Message::Wake
+                | Message::UpdateChecked(_)
+                | Message::GraphicsNamed(_)
+                | Message::Scale(
+                    ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_)
+                )
+                | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
+                | Message::KeyPressed { .. }
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
                         | PointerEvent::Released { .. }
                         | PointerEvent::Modifiers { .. }
+                        | PointerEvent::Touch { phase: TouchPhase::Moved | TouchPhase::Up, .. }
                 )
         )
     });
+}
+
+/// Of the keys, those `on_key` does something with itself have what is
+/// owed laid first, since what they do may read the body or change it: an
+/// Enter lays a line, Escape drops one, Tab, Space and Backspace. A letter
+/// does not: the message it stands for is asked after it.
+#[test]
+fn a_key_that_does_something_itself_lets_nothing_wait() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    let waits =
+        |key: Key| rows::lets_rows_wait(&Message::KeyPressed { key, modifiers: Modifiers::CTRL });
+    for name in [Named::Escape, Named::Tab, Named::Enter, Named::Backspace, Named::Space] {
+        assert!(!waits(Key::Named(name)), "{name:?} lets a row wait");
+    }
+    for key in [Key::Character("z".into()), Key::Named(Named::ArrowUp), Key::Unidentified] {
+        assert!(waits(key.clone()), "{key:?} has a row laid");
+    }
 }
 
 #[test]
@@ -628,6 +664,7 @@ fn what_lets_stamps_wait() {
             message,
             Message::Frame
                 | Message::PenSample(_)
+                | Message::SaveAnswered
                 | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Released { .. })
         )
     });
@@ -686,6 +723,32 @@ fn what_may_add_rows() {
     });
 }
 
+/// What lets the document go or puts another in its place, and so waits for
+/// a save under way (issue 518); a prompt answered with Save or Cancel does
+/// not, nor does a file to be picked, which asks when it is.
+#[test]
+fn what_waits_for_a_save() {
+    pin("waits_for_a_save", saving::waits_for_a_save, |message| {
+        matches!(
+            message,
+            Message::NewSculpt
+                | Message::ResetSphere
+                | Message::OpenRequested
+                | Message::OpenRecent(_)
+                | Message::OpenChosen(_)
+                | Message::ImportRequested
+                | Message::ImportLoaded(_)
+                | Message::RecoverAutosave
+                | Message::DiscardAutosave
+                | Message::WindowClose
+                | Message::CloseRequested(_)
+                | Message::ConfirmAnswered(ConfirmChoice::Discard)
+                | Message::UpdateInstallRequested(_)
+                | Message::UpdateInstalled(_, Ok(_))
+        )
+    });
+}
+
 /// What a stroke in hand goes on past. The tools, the brushes, the
 /// workspaces and everything of the document end it; what is walked here is
 /// what a hand does in the middle of one, and what no hand does.
@@ -722,6 +785,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::PrinterAnswered(_)
                 | Message::PaletteSynced(_)
                 | Message::UpdateChecked(_)
+                | Message::SaveAnswered
                 | Message::UpdateInstalled(..)
                 | Message::UpdateDownloaded(_)
                 | Message::FitTestChosen(_)
