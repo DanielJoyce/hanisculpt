@@ -4076,9 +4076,17 @@ reach, or is solid before and after.
 - **The map's levels are flat arrays**, and not bodies of bricks: a voxel
   asked cost 115 to 140 ns on one thread and costs 109 to 115.
 
-What is set down is the same to the bit: a property test holds it to a
-stamp that asks every voxel, for maps drawn at random, under the mask and
-off the model's edge.
+What is set down is, to the bit, what a stamp that asks every voxel sets
+down: a property test holds it to that, for maps drawn at random, under the
+mask and off the model's edge. It is not always what the code before set
+down. That left out a brick by the surface's height and slope at the brick's
+middle alone (`stamp.outside(middle)` in `Join::stamp`), which on uneven
+ground is an estimate, and so it missed whole bricks of a map about as wide
+as what it was set on. The review of pull request 662 counted it, for a Stud
+on a ball of radius 34 voxels: none of 12 stamps differ at 32 to 64 voxels
+across, 4 of 12 at 80, 11 at 96 and all 12 at 128. With that one skip taken
+out of the old code, 0 of 1,044 moves differ. On a ball the size of the
+starting one it found no stamp that differs, at 48 to 280 voxels across.
 
 **Measured** in release on the i7-10850H laptop (12 threads) with the two
 instruments of "A map held at its largest" above, the same tests on
@@ -4119,9 +4127,9 @@ set down.
 surface of many maps, and finding the size, 11 to 41 ms of it. The bound
 on the size is the same 67 million voxels, though nothing is copied now
 that would need it (issue 282). A map that leans far past its square has a
-finest level of up to 256 MB while it is in hand (arithmetic); one that
-leans no further than its own half-width, about 27 MB, and the Stud's is
-about 4.
+finest level of up to 256 MB (arithmetic), which is kept until the library
+is read again; one that leans no further than its own half-width, about
+27 MB, and the Stud's is about 4.
 
 ### A cap on what the tests cost (2026-12-23, issue 650)
 

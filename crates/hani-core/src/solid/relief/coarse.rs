@@ -496,8 +496,9 @@ mod tests {
         volume
     }
 
-    /// A stamp set down as it was before issue 281: every voxel of its box
-    /// asked, and what it held before the stroke read from a copy.
+    /// A stamp set down with every voxel of its box asked, and what it held
+    /// before the stroke read from a copy. Before issue 281 it was so but for
+    /// bricks left out by an estimate at their middles, some of them wrongly.
     fn every_voxel(volume: &mut Volume, stamp: &Draped<'_>) {
         let (lo, hi) = stamp.reach(volume).expect("a frame");
         let mut region = FieldRegion::new();
