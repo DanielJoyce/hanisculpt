@@ -19,7 +19,9 @@ use super::adding::Insert;
 use super::test_support::SIZE;
 use super::*;
 use crate::cursor::CursorMood;
-use crate::message::{AddMessage, PaintTouch, PointerButton, PointerEvent};
+use crate::message::{
+    AddMessage, PaintMode, PaintTouch, PaintingMessage, PointerButton, PointerEvent, Workspace,
+};
 
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 600;
@@ -284,4 +286,42 @@ fn pictures_of_the_ring() {
         let camera = Camera { eye: Vec3::new(1.5, 16.0, 6.0), target: Vec3::ZERO };
         picture(&format!("ring-{name}"), &volume, &overlay, &camera);
     }
+}
+
+/// The Smooth touch over paint (issue 575): two colours side by side, each
+/// laid in strokes that overlap, before a blend, after one pass of it along
+/// where they meet, and after five. The strength is the one the touch
+/// starts with. The colours should run into each other with no colour of
+/// neither between them, and the shading of the ball should not move.
+#[test]
+#[ignore = "pictures, to look at: run by hand"]
+fn pictures_of_a_blend() {
+    let middle = Vec2::new(400.0, 300.0);
+    let mut app = test_support::app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Painting(PaintingMessage::Opacity(1.0)));
+    app.brush.radius = 5.0;
+    for (colour, side) in [([178, 34, 34], -1.0), ([240, 200, 40], 1.0)] {
+        update(&mut app, Message::Painting(PaintingMessage::Colour(colour)));
+        update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
+        for pass in 0..4 {
+            let x = side * (18.0 + 22.0 * pass as f32);
+            drag(&mut app, middle + Vec2::new(x, -70.0), middle + Vec2::new(x, 70.0));
+        }
+    }
+    app.brush.radius = 8.0;
+    let (eye, target) = (app.camera.eye(), app.camera.target);
+    let camera = Camera { eye: target + (eye - target) * 0.6, target };
+    let shown = |name: &str, app: &Hani| {
+        picture(name, app.doc.active_volume(), &OverlayBatch::default(), &camera);
+    };
+    shown("blend-before", &app);
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
+    for pass in 0..5 {
+        drag(&mut app, middle + Vec2::new(0.0, -70.0), middle + Vec2::new(0.0, 70.0));
+        if pass == 0 {
+            shown("blend-one-pass", &app);
+        }
+    }
+    shown("blend-five-passes", &app);
 }

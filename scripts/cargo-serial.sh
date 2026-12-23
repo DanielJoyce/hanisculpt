@@ -32,9 +32,12 @@
 # * What keeps a run to its share, each unless already set: `run_jobs` as
 #   CARGO_BUILD_JOBS and as test threads, and one fewer rayon threads, which
 #   were measured at 4 (docs/PERFORMANCE.md, "A few builds at once"). A run
-#   that has the machine to itself gets 8 jobs, 8 tests at a time and as many
-#   rayon threads as rayon likes, as test runs had when the times in that
-#   document were taken.
+#   that has the machine to itself, or that no other had a place beside when
+#   it got its own (`lane_is_lone`), gets 8 jobs and 8 tests at a time, or as
+#   many as there are processors if those are fewer (`wide_threads`), and as
+#   many rayon threads as rayon likes, as test runs had when the times in that
+#   document were taken. It keeps them when others join it: a run's threads
+#   are fixed at its start. A gate asks anew at each of its steps.
 # * In a worktree, build folders of the worktree's own: `target/`, and
 #   `target/check/` for a check or clippy, which may run beside a build and
 #   would wait in one folder for as long as the build compiles (cargo locks a
@@ -161,8 +164,9 @@ if ! [[ $run_jobs =~ ^[1-9][0-9]{0,3}$ ]]; then
     echo "cargo-serial: HANI_CARGO_JOBS is a number of processors, not '$run_jobs'" >&2
     exit 64
 fi
-# The most memory a run was seen to take, in GiB, rounded up: measured,
-# docs/PERFORMANCE.md, "A few builds at once".
+# The most memory a run held to its share was seen to take, in GiB, rounded
+# up: measured, docs/PERFORMANCE.md, "A few builds at once". One that is not
+# (`lane_is_lone`) took 5.9, and there is never more than one of those.
 run_peak=5
 
 # How many runs a machine has places for: the lesser of what its processors
@@ -173,6 +177,42 @@ places_for() {
     local by_processors=$(($1 / $3)) by_memory=$(($2 / run_peak)) places
     places=$((by_processors < by_memory ? by_processors : by_memory))
     echo $((places > 0 ? places : 1))
+}
+
+# The places of this machine, one if it does not say how many processors or
+# how much memory it has. Both are the whole machine's: neither what `taskset`
+# leaves a process nor the memory limit of a container is seen.
+machine_places() {
+    local processors pages page
+    processors=$(getconf _NPROCESSORS_ONLN) || true
+    pages=$(getconf _PHYS_PAGES) || true
+    page=$(getconf PAGESIZE) || true
+    if [[ "$processors $pages $page" =~ ^[1-9][0-9]*\ [1-9][0-9]*\ [1-9][0-9]*$ ]]; then
+        places_for "$processors" $((pages * page / 1024 / 1024 / 1024)) "$run_jobs"
+    else
+        echo 1
+    fi
+}
+
+# The jobs, and the tests at a time, of a run that need not keep to a share: 8,
+# or the processors if they are fewer, or a share if the machine does not say.
+wide_threads() {
+    local processors
+    processors=$(getconf _NPROCESSORS_ONLN) || true
+    [[ $processors =~ ^[1-9][0-9]*$ ]] || processors=$run_jobs
+    echo $((processors < 8 ? processors : 8))
+}
+
+# The lane of a run of SUBCOMMAND (`gate` for a whole gate): see the head of
+# this file.
+#
+#   lane_for SUBCOMMAND
+lane_for() {
+    case "$1" in
+        check | c | clippy) echo check ;;
+        bench) echo alone ;;
+        *) if [ -n "${HANI_CARGO_ALONE:-}" ]; then echo alone; else echo build; fi ;;
+    esac
 }
 
 lane_say() { echo "$(basename "$0" .sh): $*; waiting" >&2; }
@@ -243,6 +283,22 @@ lane_take_place() {
     done
 }
 
+# Whether no other of the places 1 to PLACES is taken. The caller has
+# lane_place, so no other run is told yes meanwhile. The answer holds for as
+# long as the caller is at the head of the line too; the gate, which asks at
+# each step, is not, and has how it was at that moment. A run that looks for a
+# place just then may find one held by the asking, and waits for it that long.
+# A run given its processors by HANI_CARGO_JOBS is to have those.
+#
+#   lane_is_lone COMMON PLACES
+lane_is_lone() {
+    local place
+    [ -z "${HANI_CARGO_JOBS:-}" ] || return
+    for ((place = 1; place <= $2; place++)); do
+        [ "$place" = "$lane_place" ] || flock --nonblock "$1/hani-cargo-place-$place.lock" true || return
+    done
+}
+
 # Takes a lane, waiting for it if it must, and holds it until `lane_let_go` or
 # the end of the process and of all that it started. LANE is `check`, `build`
 # for a run with a share of the machine, or `alone` for one that has it to
@@ -269,17 +325,21 @@ lane_take_place() {
 #   `main` into its branch ends that.
 # * `hani-cargo-place-N.lock`, a place.
 #
+# lane_wide is then `yes` if the run need not keep to a share.
+#
 # There is no count to go wrong: the kernel lets go of each lock when the last
 # process that holds it has ended, however it ended.
 lane_log=""
 lane_times=""
 lane_whose=""
 lane_place=""
+lane_wide=""
 lane_held=()
 lane_take() {
-    local asked got name command line places gib
+    local asked got name command line places
     printf -v asked '%(%s)T' -1
     lane_place=""
+    lane_wide=""
     if [ "$2" = check ]; then
         lane_lock "$1/hani-cargo-check.lock" "another check or clippy is running here or in a worktree" || return
         lane_held+=("$lane_opened")
@@ -292,14 +352,15 @@ lane_take() {
         if [ "$2" = alone ]; then
             lane_lock "$1/hani-cargo.lock" "this run has the machine to itself, and others have not ended" || return
             lane_place=all
+            lane_wide=yes
         else
             lane_lock "$1/hani-cargo.lock" "a run that has the machine to itself has not ended" --shared || return
         fi
         lane_held+=("$lane_opened")
         if [ -z "$lane_place" ]; then
-            gib=$(($(getconf _PHYS_PAGES) * $(getconf PAGESIZE) / 1024 / 1024 / 1024))
-            places=$(places_for "$(getconf _NPROCESSORS_ONLN)" "$gib" "$run_jobs")
+            places=$(machine_places)
             lane_take_place "$1" "$places" || return
+            if lane_is_lone "$1" "$places"; then lane_wide=yes; fi
         fi
         exec {line}>&-
     fi
@@ -322,6 +383,13 @@ lane_take() {
 # passes 256 KiB, some 3,500 lines (arithmetic). A run killed with SIGKILL
 # writes no line, and one whose cargo outlives it writes when it ended itself,
 # though that cargo still holds the lane.
+#
+# With `over`, all that the run was for has returned by itself, and the locks
+# are taken off, though a process it left behind has them open too (a compiler
+# cache's daemon would). Without, as when this process alone is told to end,
+# only its own descriptors are closed, and what still runs keeps the lane.
+#
+#   lane_let_go [over]
 lane_let_go() {
     [ -n "$lane_log" ] || return 0
     local let_go kept held
@@ -336,6 +404,7 @@ lane_let_go() {
     ) 2>/dev/null 7>>"$lane_log" || true
     lane_log=""
     for held in "${lane_held[@]}"; do
+        [ "${1:-}" != over ] || flock --unlock "$held" || true
         exec {held}>&-
     done
     lane_held=()
@@ -378,27 +447,7 @@ for argument in "$@"; do
 done
 
 # Which lane, and which build folder: see the head of this file.
-lane="build"
-[ -z "${HANI_CARGO_ALONE:-}" ] || lane="alone"
-case "$subcommand" in
-    check | c | clippy) lane="check" ;;
-    bench) lane="alone" ;;
-esac
-
-if [ "$lane" = alone ]; then
-    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
-    export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
-else
-    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$run_jobs}"
-    export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$run_jobs}"
-    # nextest gives each test a process, and so a rayon pool of its own: the
-    # two multiply there.
-    export NEXTEST_TEST_THREADS="${NEXTEST_TEST_THREADS:-$run_jobs}"
-    if [ "$subcommand" = nextest ]; then
-        export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
-    fi
-    export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-$((run_jobs > 1 ? run_jobs - 1 : 1))}"
-fi
+lane=$(lane_for "$subcommand")
 
 # Refuses a CARGO_TARGET_DIR that is another checkout's: cargo would call that
 # one's crates fresh and run its code (see the head of this file). A folder is
@@ -494,7 +543,24 @@ esac
 
 if [ -z "${HANI_CARGO_NO_LOCK:-}" ]; then
     lane_take "$common" "$lane" "$here" "$subcommand"
+elif [ "$lane" = alone ]; then
+    lane_wide=yes
 fi
+
+# nextest gives each test a process, and so a rayon pool of its own: tests at
+# a time and rayon's threads multiply there.
+if [ "$subcommand" = nextest ]; then
+    export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
+fi
+if [ -n "$lane_wide" ]; then
+    threads=$(wide_threads)
+else
+    threads=$run_jobs
+    export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-$((run_jobs > 1 ? run_jobs - 1 : 1))}"
+fi
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$threads}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$threads}"
+export NEXTEST_TEST_THREADS="${NEXTEST_TEST_THREADS:-$threads}"
 
 # A build that starts without the dependencies is slow and right, so nothing
 # that fails in there stops the run.
@@ -504,4 +570,6 @@ fi
 
 status=0
 cargo "$@" || status=$?
+# From 128 it was ended by a signal, and what it had started may still run.
+[ "$status" -ge 128 ] || lane_let_go over
 exit "$status"

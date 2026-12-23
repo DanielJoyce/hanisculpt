@@ -475,6 +475,12 @@ fn a_stroke_is_refused_on_a_document_past_the_ceiling() {
         assert_eq!(kept(&app), before, "{touch:?} past the ceiling laid paint");
 
         let mut app = coated_and_a_layer();
+        // Smooth blends what the layer has, so it is given some.
+        if touch == PaintTouch::Smooth {
+            for message in a_stroke() {
+                update(&mut app, message);
+            }
+        }
         update(&mut app, Message::PaintTouchChosen(touch));
         under_the_charge(&mut app, 0);
         let revision = app.history.revision();

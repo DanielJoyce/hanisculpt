@@ -53,11 +53,11 @@ were already running. The lead's own cache is not this setting's.
    whether a fixer could start on it, and suggests a queue. That is the one
    place the lead waits for an answer, and the queue starts on a yes.
 2. A `fixer` takes the first: a test that fails as the maintainer saw, the
-   cause, the mend, the whole gate, a pull request.
+   cause, the mend, the gate (`--tests`), a pull request.
 3. A `reviewer` attacks the pull request with probes of its own and posts a
    report: what holds the merge, what is a ticket, what it could not break.
 4. What holds the merge goes back to the same fixer as a second commit,
-   gated by `scripts/gate.sh --changed`, and the same reviewer re-checks it.
+   gated by `scripts/gate.sh --tests NAME...`, and the same reviewer re-checks it.
    A third failed round goes to a Fable agent.
 5. `/land`: CI green on the pull request's head, a merge commit, the session's branch and `pages`
    brought forward, the on-screen checks added to issue 299, the agents
@@ -73,10 +73,10 @@ standing as a comment on either. A new session can pick up from there.
 | When | What |
 |---|---|
 | while working | `scripts/cargo-serial.sh check`, a test by name |
-| before a pull request opens | `scripts/gate.sh`, the whole gate, on the tree as committed |
-| on a further commit | `scripts/gate.sh --changed` |
-| on a further commit, where `--changed` is still the whole gate and the review touched little | `scripts/gate.sh --tests NAME...`, which says of itself that it is not the gate before a merge |
-| at the merge | CI, green on the commit that is the pull request's head |
+| at every push from a Claude session | the formatting, the dashes and the guides, by the hook `guard-bash.py` |
+| before a pull request opens, and on a further commit | `scripts/gate.sh --tests NAME...`, on the tree as committed, with the modules touched for names |
+| the same, for a change to how things are built or to the gate itself, or with no test to name | `scripts/gate.sh --changed` |
+| at the merge | CI, which runs everything, green on the commit that is the pull request's head |
 
 Each gate prints which it was, on a line to quote: what it was compared
 with, what it left out and why. Whoever reads a pull request reads that line
@@ -103,6 +103,17 @@ file made and taken away again meanwhile is not seen by either.
 
 ## Why each rule
 
+- **The tests of what was touched here, all of them on GitHub.** The
+  maintainer, 2026-12-23: "What if agents only run tests in the modules or
+  crates they directly touch? ... we can let CI/CD then do a full run." Of the
+  last 100 runs of CI on pull requests 21 had failed: 12 at the formatting, 2
+  at the guides, 1 at an outage, 5 at a test of the crate that the branch
+  changed, and 1 at a test of another crate, on random input. What local
+  gates had caught before a push is not in that count. The price is that a
+  break elsewhere is known when CI ends, 16 to 22 minutes on.
+- **A push is checked for its formatting.** Each of those 12 was a commit of
+  work in progress, pushed with nothing run on it; the settings and the
+  toolchain here are CI's own.
 - **A few builds at once, each with a share.** On 2026-11-30 four agents
   and the lead compiled at once and took the maintainer's laptop to a load
   average of 57 on 12 threads: "serial 1 at a time for anything implementing/compiling ... My
@@ -118,11 +129,17 @@ file made and taken away again meanwhile is not seen by either.
   `docs/PERFORMANCE.md`, "A few builds at once"). The machine does no more
   work in an hour for it: what it gives is that a short run does not wait
   behind a long one. Whoever waits stands in one line, first come first
-  served. Up to four agents may run at once if they only read.
+  served. A run that gets its place when no other is taken has 8 jobs and 8
+  tests at a time and keeps them: by itself the application's tests are then
+  done in two thirds of the time, and the engine's, or a build, in four
+  fifths. Those that join it are slower for that, a short one by three
+  tenths, and all of them together end when they would have (issue 634;
+  measured, the same place). A gate keeps its place and asks anew at each
+  step whether another is taken (issue 637). Up to four agents may run at once if they only read.
 - **A run whose result is a time has the machine to itself.** `bench` does so
   by itself, and any other run with `HANI_CARGO_ALONE=1`: it stands in the
   same line, waits at its head until no other run is left, and lets none
-  begin until it is done.
+  begin until it is done. A whole gate can be run so too.
 - **Two runs in one worktree take turns.** They share its `target/`, where
   cargo would make the second wait while it held a place.
 - **A worktree that has not merged `main` since issue 627** still takes the
@@ -138,7 +155,11 @@ file made and taken away again meanwhile is not seen by either.
   their own, at 4 jobs, and from a worktree use a folder of their own
   (`target/check/`), because cargo locks a build folder for as long as it
   compiles into it. So an agent finds out whether its change compiles with a
-  check, and waits for a place only to run tests.
+  check, and waits for a place only to run tests. The check is beside the
+  places and not among them, so with three places taken it is 16 threads on
+  the laptop's 12 (3 x 4 + 4, arithmetic) while it lasts. If one of the three
+  began with nothing beside it, it is about 23: the application's tests
+  kept 10.9 processors busy that way (measured), and 10.9 + 3 x 4 is 22.9.
 - **A gate runs what the change can reach.** Measured on 2026-12-22 on a
   quiet machine (issue 613): the whole gate is 1095 s, of which the core's
   tests are 375 s, the application's 561 s, the renderer's 94 s, and the
@@ -148,6 +169,18 @@ file made and taken away again meanwhile is not seen by either.
   lets through only what it knows, and the scan of the sources is there
   because a document can be compiled into a crate: every page of
   `docs/help/` is.
+- **A run that returned has given its place back.** A lock is held by every
+  process that has it open, and a compiler cache's daemon, or anything else a
+  run leaves behind, would have kept the place, the worktree's turn and the
+  machine from every `bench` for as long as it lived. So when cargo has
+  returned by itself the locks are taken off for all of them (issue 634).
+  When a signal ended the run they are not: what still runs then is the run.
+- **A step that did not run has failed.** With the machine's memory not to be
+  had, an error in the arithmetic of the places made bash drop the gate's
+  whole loop, and the gate said that it had passed (found in the review of
+  pull request 633). The gate now fails for each step with no result,
+  whatever the reason, and for each that uses cargo in which cargo did not
+  say that it finished.
 - **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
   the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
   twenty were found, some eleven hours old.

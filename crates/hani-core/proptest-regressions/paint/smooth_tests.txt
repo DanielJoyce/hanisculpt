@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4c582811383ccf51bbae9cd48340bbde0341c3d1938dccb6a1c7532d6160bc4e # shrinks to own = [0, 0, 0, 1], mean = [0, 0, 1, 1], share = 0.009803951
+cc bc5139d9b1e287a7f3af98856b1eb22808a8f17573617e669418312397970d4e # shrinks to paints = [[0, 0, 0, 0], [0, 0, 1, 112], [3, 134, 4, 94]], towards = (0.23354149, -0.2893437, 0.4844076), radius = 3.813747, strength = 0.91056365

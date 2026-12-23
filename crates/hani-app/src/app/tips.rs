@@ -38,6 +38,7 @@ pub(super) fn touch(touch: PaintTouch) -> &'static str {
         PaintTouch::Contrast => "A contrast paint on a layer of its own: tints, pools in recesses",
         PaintTouch::Airbrush => "Sprayed while held, building up by flow and pressure",
         PaintTouch::Decal => "A picture dabbed on where you click",
+        PaintTouch::Smooth => "Blends the paint under it together; Shift does it with any touch",
     }
 }
 

@@ -24,7 +24,7 @@
 //! `app/decal_slots.rs`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use glam::Vec2;
 use hani_core::paint::decal::{BuiltInPicture, Dab, Picture};
@@ -45,6 +45,22 @@ const DIRECTORY: &str = "decals";
 const CLICK_PX: f32 = 4.0;
 /// How soft an edge may be, as a share of the picture's size.
 const SOFT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
+
+/// The six pictures that come with the application, in
+/// `BuiltInPicture::ALL`'s order, each read into its slots and every slot in
+/// the picture's own colour. Drawn once a run: the picture and its slots are
+/// behind an `Arc` and nothing writes to them, so a [`DecalState`] has a copy
+/// of each to set the slots of. Drawing the six is about 4.6 ms, and a start
+/// makes two of [`DecalState`] (issue 631).
+static BUILT_IN: LazyLock<Vec<Held>> = LazyLock::new(|| {
+    BuiltInPicture::ALL
+        .into_iter()
+        .map(|which| {
+            let picture = Arc::new(which.picture());
+            Held::new(which.label().to_string(), picture, KeptAt::BuiltIn(which), "")
+        })
+        .collect()
+});
 
 /// A dab under way.
 #[derive(Debug, Clone)]
@@ -74,7 +90,7 @@ pub(super) struct DecalState {
     pub as_stamp: bool,
     pub soft: f32,
     /// The six that come with the application, in `BuiltInPicture::ALL`'s
-    /// order, each read into its slots once.
+    /// order.
     built_in: Vec<Held>,
     /// The user's own pictures, by name.
     pub own: Vec<Held>,
@@ -93,19 +109,14 @@ impl Default for DecalState {
     /// The six that come with the application, and none of the user's own.
     fn default() -> Self {
         let kept = super::decal_slots::built_in_kept();
-        let built_in = BuiltInPicture::ALL
-            .into_iter()
-            .map(|which| {
-                let held = kept
+        let built_in = BUILT_IN
+            .iter()
+            .map(|held| {
+                let lines = kept
                     .iter()
-                    .find(|(label, _)| label == which.label())
+                    .find(|(label, _)| *label == held.name)
                     .map_or("", |(_, lines)| lines.as_str());
-                Held::new(
-                    which.label().to_string(),
-                    Arc::new(which.picture()),
-                    KeptAt::BuiltIn(which),
-                    held,
-                )
+                held.clone().set_as(lines)
             })
             .collect();
         Self {
@@ -372,7 +383,7 @@ impl Hani {
 
     /// Whether a drag of the paint brush is a decal's.
     pub(super) fn dabbing(&self) -> bool {
-        self.touch.kind == PaintTouch::Decal
+        self.stroke_touch() == PaintTouch::Decal
     }
 
     /// A press or a move of the Decal touch: where it goes, how big and
@@ -727,6 +738,8 @@ mod taking_in_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::decal_slots::SlotPaint;
+    use crate::app::layers::Metal;
     use crate::app::test_support::covered_voxels;
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
@@ -780,6 +793,27 @@ mod tests {
         );
         dab(&mut app, Vector { x: CENTRE.x + 2.0, y: CENTRE.y });
         assert_eq!(app.doc.active_volume().layers().len(), 2, "a second dab made another layer");
+    }
+
+    /// The pictures that come with the application are drawn once a run, and
+    /// a slot set in one application is set in no other, open already or
+    /// opened after (issue 631).
+    #[test]
+    fn the_built_in_pictures_are_drawn_once_and_set_apart() {
+        let (mut set, other) = (DecalState::default(), DecalState::default());
+        for ((a, b), which) in
+            set.built_ins().iter().zip(other.built_ins()).zip(BuiltInPicture::ALL)
+        {
+            assert!(Arc::ptr_eq(&a.picture, &b.picture), "{} was drawn twice", a.name);
+            assert_eq!(*a.picture, which.picture(), "{}", a.name);
+        }
+        let own = other.held().paints.clone();
+        let paint = SlotPaint { colour: [1, 2, 3], metal: Metal::Chrome };
+        assert_ne!(own[0], paint);
+        set.held_mut().expect("the star").paints[0] = paint;
+        assert_eq!(set.held().paints[0], paint);
+        assert_eq!(other.held().paints, own, "an application open already was set too");
+        assert_eq!(DecalState::default().held().paints, own, "one opened after was set too");
     }
 
     /// A built-in stamp is chosen as a stamp, and any picture can be either.

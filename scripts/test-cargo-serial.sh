@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# The rules of cargo-serial.sh, seed-target.sh, lock-log.sh and the removal in
-# trees.sh, tried on a toy: a repository of two crates and one dependency with
-# a build script, and worktrees of it, in `.claude/scratch/` of this checkout.
-# It has locks, a log and a CARGO_HOME of its own, needs no network, and
-# takes about ten seconds.
+# The rules of cargo-serial.sh, seed-target.sh, lock-log.sh, the removal in
+# trees.sh, and of gate.sh its place and that no step passes without a run,
+# tried on a toy: a repository of two crates and one dependency with a build
+# script, and worktrees of it, in `.claude/scratch/` of this checkout. It has
+# locks, a log and a CARGO_HOME of its own, needs no network, and takes about
+# fifteen seconds.
 #
 #   scripts/test-cargo-serial.sh
 #
-# Run by hand after a change to any of the four: the gate does not run it. It
+# Run by hand after a change to any of the five: the gate does not run it. It
 # wants a filesystem with copy-on-write clones, and fails without one.
 
 set -euo pipefail
@@ -18,7 +19,21 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 scratch="$(dirname "$scripts")/.claude/scratch"
 mkdir -p "$scratch"
 toy=$(mktemp -d "$scratch/toy.XXXXXX")
-trap 'rm -rf "$toy"' EXIT
+# What still runs is ended first: when a rule fails, stand-ins wait for a word
+# that will not come. Each has the toy's path in its environment (this process
+# has not: what it exports later is not shown there). A second look, for one
+# that was just being started.
+tidy() {
+    local environ left
+    for _ in 1 2; do
+        mapfile -t left < <(grep -lsF "$toy" /proc/[0-9]*/environ)
+        for environ in "${left[@]}"; do
+            kill -KILL "$(basename "${environ%/environ}")" 2>/dev/null || true
+        done
+    done
+    rm -rf "$toy"
+}
+trap tidy EXIT
 
 echo x >"$toy/one"
 if ! cp --reflink=always "$toy/one" "$toy/two" 2>/dev/null; then
@@ -84,7 +99,7 @@ crate "$main/crates/engine" engine "some-dep = { git = \"file://$toy/dep\" }\n"
 speaks "$main/crates/engine" main
 crate "$main/crates/app" app 'engine = { path = "../engine" }\n'
 printf 'fn main() { println!("{}", engine::says()); }\n#[test]\nfn passes() {}\n' >"$main/crates/app/src/main.rs"
-cp "$scripts"/{cargo-serial,seed-target,lock-log,trees}.sh "$main/scripts/"
+cp "$scripts"/{cargo-serial,seed-target,lock-log,trees,gate}.sh "$main/scripts/"
 printf '/target\n' >"$main/.gitignore"
 git init -q --bare -b main "$toy/origin"
 git -C "$main" init -q -b main
@@ -282,6 +297,8 @@ exec {events}<>"$toy/events"
 cat >"$toy/stands/cargo" <<EOF
 #!/bin/bash
 env >"$toy/at/\$RUN.env"
+echo \$\$ >"$toy/at/\$RUN.pid"
+if [ -n "\${TOY_LEAVES:-}" ]; then read -r -t 120 _ <>"$toy/at/left" & fi
 echo "begun \$RUN" >"$toy/events"
 read -r -t 120 _ <>"$toy/at/\$RUN"
 echo "ended \$RUN" >"$toy/events"
@@ -289,8 +306,8 @@ EOF
 cat >"$toy/stands/getconf" <<'EOF'
 #!/bin/bash
 case "$1" in
-    _NPROCESSORS_ONLN) echo "${TOY_PROCESSORS:-12}" ;;
-    _PHYS_PAGES) echo $((64 * 1024 * 256)) ;;
+    _NPROCESSORS_ONLN) echo "${TOY_PROCESSORS-12}" ;;
+    _PHYS_PAGES) echo "${TOY_PAGES-$((64 * 1024 * 256))}" ;;
     PAGESIZE) echo 4096 ;;
 esac
 EOF
@@ -306,13 +323,13 @@ EOF
 # With TOY_GOT a waiter for a place says that it has it, and is slow to end.
 cat >"$toy/stands/flock" <<EOF
 #!/bin/bash
-if [ -z "\${TOY_GOT:-}" ] || [ "\$1" = --nonblock ] || [ "\$1" = 7 ]; then exec $(command -v flock) "\$@"; fi
+if [ -z "\${TOY_GOT:-}" ] || [ "\$1" = --nonblock ] || [ "\$1" = --unlock ] || [ "\$1" = 7 ]; then exec $(command -v flock) "\$@"; fi
 $(command -v setpriv) --pdeathsig KILL $(command -v flock) "\$@"
 echo "got \$RUN" >"$toy/events"
 read -r -t 120 _ <>"$toy/at/late"
 EOF
 chmod +x "$toy"/stands/*
-mkfifo "$toy/at/late"
+mkfifo "$toy/at/late" "$toy/at/left"
 for tree in 1 2 3 4 5 6; do
     git -C "$main" worktree add -q --detach "$toy/at-$tree" main
     mkdir -p "$toy/at-$tree/target/check"
@@ -376,7 +393,7 @@ next_in_any_order() { # RULE EVENT...
     echo "ok      $rule"
 }
 had() { # NAME: what the run was given to keep it to its share
-    grep -E '^(CARGO_BUILD_JOBS|RUST_TEST_THREADS|RAYON_NUM_THREADS)=' "$toy/at/$1.env" | sort | paste -sd' '
+    grep -E '^(CARGO_BUILD_JOBS|NEXTEST_TEST_THREADS|RAYON_NUM_THREADS|RUST_TEST_THREADS)=' "$toy/at/$1.env" | sort | paste -sd' '
 }
 held() { # how many of the three places are
     local place count=0
@@ -413,7 +430,11 @@ let_go four five three
 next_in_any_order "and all end" "ended four" "ended five" "ended three"
 rule "the log says which place each had" test "$(tail -n 6 "$log" | cut -f7 | sort | paste -sd' ')" = " 1 1 2 2 3"
 rule "the fourth the one that came free" test "$(place_of 4)" = "$(place_of 2)"
-rule "each run is held to its share" test "$(had one)" = "CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=3 RUST_TEST_THREADS=4"
+share="CARGO_BUILD_JOBS=4 NEXTEST_TEST_THREADS=4 RAYON_NUM_THREADS=3 RUST_TEST_THREADS=4"
+wide() { echo "CARGO_BUILD_JOBS=$1 NEXTEST_TEST_THREADS=$1 RUST_TEST_THREADS=$1"; } # THREADS
+rule "each run is held to its share" test "$(had two)/$(had three)/$(had four)/$(had five)" = "$share/$share/$share/$share"
+rule "but the first, which nothing was beside" test "$(had one)" = "$(wide 8)"
+rule "and the check is held to it" test "$(had six)" = "$share"
 
 begin one 1 -- test
 next "a run begins" "begun one"
@@ -445,7 +466,7 @@ next "and then the short one" "ended timed" "begun short"
 let_go short
 next "which ends" "ended short"
 rule "the log says that they had every place" test "$(tail -n 3 "$log" | cut -f7 | paste -sd' ')" = "all all 1"
-rule "a run alone is not held to a share" test "$(had bench)" = "CARGO_BUILD_JOBS=8 RUST_TEST_THREADS=8"
+rule "a run alone is not held to a share" test "$(had bench)" = "$(wide 8)"
 
 # Killed outright, at each step.
 for run in "one 1" "two 2" "three 3"; do
@@ -501,6 +522,51 @@ rule "and gave the other back" test "$(held)" -eq 2
 let_go three four
 next_in_any_order "and both end" "ended three" "ended four"
 
+# A process that a run leaves behind, as a compiler cache's daemon would be.
+begin one 1 TOY_LEAVES=yes -- test
+next "a run begins that will leave a process" "begun one"
+let_go one
+next "and ends" "ended one"
+rule "it has no place though what it left still runs" test "$(held)" -eq 0
+begin bench 1 -- bench
+next "nor the turn, nor the house" "begun bench"
+let_go bench
+next "    which end" "ended bench"
+begin one 1 -- test
+next "a run begins" "begun one"
+kill -TERM "${runs[one]}"
+wait "${runs[one]}" 2>/dev/null || true
+begin again 1 -- test
+next "a wrapper that is told to end keeps its lane while its cargo runs" \
+    "again: another run of this checkout has not ended; waiting"
+end one
+next "    and no longer" "ended one" "begun again"
+let_go again
+next "    and ends" "ended again"
+begin one 1 TOY_LEAVES=yes -- test
+next "a run begins that will leave a process" "begun one"
+kill -PIPE "$(cat "$toy/at/one.pid")" # the one that bash says nothing of
+wait "${runs[one]}" 2>/dev/null || true
+rule "when a signal ended its cargo, what is left keeps the place" test "$(held)" -eq 1
+begin one 1 -- nextest run
+next "and the checkout's turn" "one: another run of this checkout has not ended; waiting"
+echo >"$toy/at/left"
+echo >"$toy/at/left"
+next "until that ends too" "begun one"
+let_go one
+next "    and ends" "ended one"
+rule "nextest, a process for each test, has one rayon thread in each" test "$(had one)" = "CARGO_BUILD_JOBS=8 NEXTEST_TEST_THREADS=8 RAYON_NUM_THREADS=1 RUST_TEST_THREADS=8"
+
+begin one 1 -- test
+next "a run begins" "begun one"
+own="CARGO_BUILD_JOBS=1 NEXTEST_TEST_THREADS=2 RAYON_NUM_THREADS=5 RUST_TEST_THREADS=3"
+# shellcheck disable=SC2086 # four settings
+begin two 2 $own -- nextest run
+next "and one beside it with settings of its own" "begun two"
+let_go one two
+next_in_any_order "which end" "ended one" "ended two"
+rule "it keeps each of them" test "$(had two)" = "$own"
+
 # A checkout from before there were places takes the house as its one lock.
 mkfifo "$toy/at/older"
 RUN=older flock "$main/.git/hani-cargo.lock" "$toy/stands/cargo" &
@@ -531,10 +597,24 @@ begin one 1 TOY_PROCESSORS=2 -- test
 next "with fewer processors than a run gets there is a place" "begun one"
 begin two 2 TOY_PROCESSORS=2 -- test
 next "and one only" "two: every place has a run (1), and this one is next; waiting"
+rule "a run alone there has as many threads as processors" test "$(had one)" = "$(wide 2)"
 let_go one
 next "which the second gets" "ended one" "begun two"
 let_go two
 next "and ends" "ended two"
+for unsaid in TOY_PROCESSORS= TOY_PROCESSORS=undefined TOY_PAGES= TOY_PAGES=undefined; do
+    begin one 1 "$unsaid" -- test
+    next "a machine that does not say what it has, $unsaid, has a place" "begun one"
+    begin two 2 "$unsaid" -- test
+    next "    and one only" "two: every place has a run (1), and this one is next; waiting"
+    case "$unsaid" in
+        TOY_PROCESSORS*) rule "    and a share's threads" test "$(had one)" = "$(wide 4)" ;;
+    esac
+    let_go one
+    next "    which the second gets" "ended one" "begun two"
+    let_go two
+    next "    and ends" "ended two"
+done
 begin one 1 HANI_CARGO_JOBS=6 -- test
 next "a trial of six jobs" "begun one"
 let_go one
@@ -577,6 +657,88 @@ done
 wait "${racers[@]}" || true
 rule "of many that race for two places, all run" test "$(wc -l <"$toy/beside")" -eq 48
 rule "two at once, and never three" test "$(sort -n "$toy/beside" | tail -n 1)" -eq 2
+
+# The gate. cargo here says what a cargo says that has tested something, but
+# with TOY_SILENT, or told to be quiet, not that it finished. With TOY_STEPS it
+# says when a test begins, and waits for a word. With TOY_LEAVES a test leaves
+# a process, and with TOY_ENDED a signal then ends it.
+mkdir "$toy/gates"
+cat >"$toy/gates/cargo" <<EOF
+#!/bin/bash
+echo "\$1 \$CARGO_BUILD_JOBS \$RUST_TEST_THREADS" >>"$toy/gated"
+[ -n "\${TOY_SILENT:-}" ] || [ "\${CARGO_TERM_QUIET:-}" = true ] || echo "    Finished in no time"
+echo "test result: ok. 1 passed; 0 failed; 0 ignored"
+[ "\$1" = test ] || exit 0
+if [ -n "\${TOY_STEPS:-}" ]; then echo "begun a test" >"$toy/events" && read -r -t 120 _ <>"$toy/at/gate"; fi
+if [ -n "\${TOY_LEAVES:-}" ]; then read -r -t 120 _ <>"$toy/at/left" & fi
+[ -z "\${TOY_ENDED:-}" ] || kill -PIPE \$\$
+EOF
+chmod +x "$toy/gates/cargo"
+steps="clippy core release"
+gate() { # [VARIABLE=VALUE...]: $steps of it in the first worktree
+    : >"$toy/gated"
+    # shellcheck disable=SC2086 # words
+    (cd "$toy/at-1" && env PATH="$toy/gates:$toy/stands:$PATH" "$@" scripts/gate.sh $steps >"$toy/gate" 2>&1)
+}
+gated() { paste -sd, "$toy/gated"; }
+begin two 2 -- test
+next "a run begins" "begun two"
+rule "a gate beside it, whose steps pass, has passed" gate
+let_go two
+next "    which ends" "ended two"
+rule "each step ran, with a share" test "$(gated)" = "clippy 4 4,test 4 4,check 4 4"
+rule "in one place" test "$(tail -n 2 "$log" | head -n 1 | cut -f4-)" = "build${tab}at-1${tab}gate${tab}2"
+rule "a gate with nothing beside it passes" gate
+rule "its tests are not held to a share" test "$(gated)" = "clippy 4 4,test 8 8,check 4 4"
+rule "and it has one place" test "$(tail -n 1 "$log" | cut -f4-)" = "build${tab}at-1${tab}gate${tab}1"
+rule "a gate with the machine to itself passes" gate HANI_CARGO_ALONE=1
+rule "its tests have the settings of a run alone" test "$(gated)" = "clippy 4 4,test 8 8,check 4 4"
+rule "and it has every place" test "$(tail -n 1 "$log" | cut -f4-)" = "build${tab}at-1${tab}gate${tab}all"
+mkfifo "$toy/at/gate"
+exec {gate_word}<>"$toy/at/gate"
+begin two 2 -- test
+next "a run begins" "begun two"
+steps="core app core"
+gate TOY_STEPS=yes &
+runs[gate]=$!
+next "and a gate beside it" "begun a test"
+let_go two
+next "the run ends" "ended two"
+end gate
+next "and the gate's second step begins" "begun a test"
+begin three 3 -- test
+next "another run joins it" "begun three"
+end gate
+next "and its third begins" "begun a test"
+end gate
+rule "it passes" wait "${runs[gate]}"
+let_go three
+next "the other ends" "ended three"
+exec {gate_word}>&-
+steps="clippy core release"
+rule "only the step that nothing was beside had no share" test "$(gated)" = "test 4 4,test 8 8,test 4 4"
+left_ends() { # what a gate left ends, and its place is free
+    echo >"$toy/at/left"
+    flock --timeout 20 "$main/.git/hani-cargo-place-1.lock" true
+}
+rule "a gate that leaves a process passes" gate TOY_LEAVES=yes
+rule "and has no place though that still runs" test "$(held)" -eq 0
+rule "    which ends" left_ends
+rule "one whose cargo a signal ended fails" not gate TOY_LEAVES=yes TOY_ENDED=yes
+rule "and what is left keeps the place" test "$(held)" -eq 1
+rule "    until it ends" left_ends
+rule "a gate told to be quiet passes" gate CARGO_TERM_QUIET=true
+rule "a gate on a machine that does not say what it has passes" gate TOY_PAGES=
+rule "and ran each step" test "$(wc -l <"$toy/gated")" -eq 3
+rule "a gate whose cargo does nothing fails" not gate TOY_SILENT=yes
+rule "at each step" test "$(grep -c '^  FAILED .*(cargo did not finish)' "$toy/gate")" -eq 3
+# An error in arithmetic makes bash drop the whole command it is in: here the
+# loop over the steps, and with it what looks at a step's status.
+# shellcheck disable=SC2016 # it is the script that is to say so
+sed -i 's/^lane_say() {/lane_take() { echo $((1 1)); }\n&/; s/^lane_take() {$/lane_was() {/' "$toy/at-1/scripts/cargo-serial.sh"
+rule "a gate that never came to its steps fails" not gate
+rule "and says so of each" test "$(grep -c '^  FAILED .* did not run$' "$toy/gate")" -eq 3
+git -C "$toy/at-1" checkout -q scripts
 
 # The log of the lanes.
 before=$(wc -l <"$log")

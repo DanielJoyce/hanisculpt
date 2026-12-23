@@ -170,10 +170,13 @@ Rest the pointer on a button to see what it does.
   strip that is used as its button comes up: the ring and the bar show
   what the stroke is doing until the button comes up. **Ctrl** or **Alt**
   held carves instead of adding.
+- **In Paint, Shift blends the paint** and never changes the shape,
+  whichever touch is picked: see *Blending paint*, in *Paints*.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
   brush, Move, the mask, each paint tool, a row of stamps (the size of its
   stamps) and a cable (its thickness). A sculpt brush is one tool wherever
-  it is: Smooth set in Sculpt is what Shift smooths with in Paint. The
+  it is. In Paint, Shift blends with the strength and falloff of the
+  *Smooth* touch, and not with those of Sculpt's Smooth. The
   paint brush taken up in Sculpt keeps numbers apart from the one in
   Paint. A tool you have not used yet starts at the size and falloff in
   hand when you first pick it. The mask's falloff is its own, and choosing
@@ -266,7 +269,8 @@ Rest the pointer on a button to see what it does.
   back, as a drawn one does. A closed line is stroked round and ends
   where it began.
   - Held when the line is used: **Shift** smooths, as one quick pass of
-    the brush would, which is a little different from a slow one;
+    the brush would, which is a little different from a slow one, and in
+    Paint blends the paint;
     **Ctrl** or **Alt**, or the pen's eraser, carves instead of adding,
     or with the paint brush takes paint off. A line used as its button
     comes up (a Line with Edit off) smooths if Shift or the pen's Smooth

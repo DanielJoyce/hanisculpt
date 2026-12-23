@@ -138,7 +138,7 @@ impl Hani {
     pub(super) fn no_room_for_a_stroke(&mut self) -> bool {
         use crate::message::PaintTouch;
         let paint = self.effective_brush().kind == hani_core::BrushKind::Paint;
-        if paint && (self.painting.picking || self.touch.kind == PaintTouch::Fill) {
+        if paint && (self.painting.picking || self.stroke_touch() == PaintTouch::Fill) {
             return false;
         }
         match self.room().already_past() {

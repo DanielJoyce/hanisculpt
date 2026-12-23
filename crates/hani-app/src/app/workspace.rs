@@ -311,10 +311,11 @@ impl Hani {
     ///   left, the mode's own first tool is taken up, or measuring if that
     ///   is refused. Only the gizmo is ever refused: Print's first tool,
     ///   nothing in hand, never is, so Print never falls back to measuring.
-    /// - In Paint a drag never strokes the field either, but with Shift,
-    ///   which smooths under any brush: Paint's tools are painting, the
-    ///   mask and measuring (`Workspace::tools`), and nothing in it offers
-    ///   a brush of the palette. One could be left in hand all the same.
+    /// - In Paint a drag never strokes the field either, Shift held or not:
+    ///   Shift blends paint there (`app/shift_smooths.rs`). Paint's tools
+    ///   are painting, the mask and measuring (`Workspace::tools`), and
+    ///   nothing in it offers a brush of the palette. One could be left in
+    ///   hand all the same.
     ///   Paint remembers the mask as its tool, and come back to with the
     ///   mask up, the brush under the mask was Sculpt's: the mask put down
     ///   left it in hand, and a drag sculpted (issue 265; *Rivets*, Paint,

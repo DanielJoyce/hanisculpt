@@ -146,14 +146,14 @@ fn mix(one: [u8; 3], other: [u8; 3], t: f32) -> [u8; 3] {
 
 /// What the field says of the surface at a voxel of the band.
 #[derive(Debug, Clone, Copy)]
-struct Surface {
+pub(super) struct Surface {
     position: Vec3,
-    normal: Vec3,
+    pub(super) normal: Vec3,
     crease: f32,
 }
 
 impl Volume {
-    fn surface_at(&self, voxel: IVec3) -> Surface {
+    pub(super) fn surface_at(&self, voxel: IVec3) -> Surface {
         let sample = |offset: IVec3| self.sample_voxel(voxel + offset);
         let centre = sample(IVec3::ZERO);
         let around = [

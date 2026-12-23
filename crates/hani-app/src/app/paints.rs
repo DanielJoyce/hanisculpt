@@ -478,8 +478,8 @@ impl Hani {
         let offered: Vec<PaintTouch> = PaintTouch::ALL.to_vec();
         // Four to a row and no more: five in one row, seen on a screen,
         // cut the end off "Loaded". Five are laid out as three and two.
-        // Eight are three, three and two: four in a row clipped "Wash",
-        // seen on a screen.
+        // Nine are three rows of three: four in a row clipped "Wash", seen
+        // on a screen.
         let rows: Vec<&[PaintTouch]> = match offered.len() {
             0..=4 => vec![&offered[..]],
             _ => offered.chunks(3).collect(),
@@ -514,7 +514,7 @@ impl Hani {
             // No settings: the buttons alone. Wash and Contrast showed
             // Pooling and Pooling reach until issue 270, piece 4 made FILM,
             // on the Layers tab, the one place they are drawn.
-            PaintTouch::Loaded | PaintTouch::Wash | PaintTouch::Contrast => {}
+            PaintTouch::Loaded | PaintTouch::Wash | PaintTouch::Contrast | PaintTouch::Smooth => {}
             PaintTouch::Airbrush => picker = picker.push(self.airbrush_settings()),
             PaintTouch::Decal => picker = picker.push(self.decal_settings()),
             PaintTouch::Drybrush => {
