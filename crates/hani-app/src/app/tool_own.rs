@@ -33,13 +33,11 @@
 //! Every tool that reads a radius has one of its own, and every tool that
 //! reads a falloff one of its own (`ToolInHand::reads`):
 //!
-//! - each sculpt brush, by its kind, Move among them: one tool wherever it
-//!   is, so that Smooth set in Sculpt is what Shift smooths with in Paint,
-//!   where no sculpt brush can be taken up;
+//! - each sculpt brush, by its kind, Move among them;
 //! - the mask, its shapes included, which read none and keep the mask's;
 //! - each paint tool, by its touch (Loaded, Drybrush, Sponge, Wash,
-//!   Contrast, Airbrush, Decal; Fill reads no radius and keeps one unread)
-//!   and by its bench: the paint brush taken up in Sculpt by the rail is
+//!   Contrast, Airbrush, Decal, Smooth; Fill reads no radius and keeps one
+//!   unread) and by its bench: the paint brush taken up in Sculpt by the rail is
 //!   Sculpt's, and leaves Paint's as it was, as each bench has always found
 //!   its brush as it was left (`app/brush_in_hand.rs`);
 //! - a row of stamps, whose radius is the size of each stamp (`StampRow`);
@@ -57,8 +55,9 @@
 //!
 //! starts with what is in hand the first time it is: its radius and its
 //! falloff are the ones in hand, and its strength is its kind's own
-//! default (`BrushKind::default_strength`, the mask's
-//! [`super::MAX_MASK_STRENGTH`]), as the strength table was seeded. From
+//! default (`BrushKind::default_strength`, the Smooth touch's the Smooth
+//! brush's, the mask's [`super::MAX_MASK_STRENGTH`]), as the strength table
+//! was seeded. From
 //! then on they are its own. This is not a table of defaults for each
 //! tool (issue 444).
 //!
@@ -115,6 +114,8 @@ impl Owner {
     fn first(self, in_hand: Own) -> Own {
         let strength = match self {
             Self::Brush(kind) => kind.default_strength(),
+            // What it does is what Smooth does, so it starts as strong.
+            Self::Paint(_, PaintTouch::Smooth) => BrushKind::Smooth.default_strength(),
             Self::Paint(..) => BrushKind::Paint.default_strength(),
             Self::Mask => MAX_MASK_STRENGTH,
             // Neither reads a strength, so neither is ever whose one is.

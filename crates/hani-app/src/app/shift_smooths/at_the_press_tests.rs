@@ -30,7 +30,8 @@ enum With {
     Brush(BrushKind),
     Mask,
     Insert(Insert),
-    /// The paint brush, in Paint, where Shift smooths the shape.
+    /// The paint brush, in Paint, over a stroke of paint already laid,
+    /// which Shift blends (issue 575).
     Paint,
     /// Draw laid along a Line drawn on its Stroke strip, Edit off: the
     /// line's release is its Apply.
@@ -83,8 +84,9 @@ fn hold(app: &mut Hani, by: By, down: bool) {
     }
 }
 
-/// An application with `with` in hand. For the mask, a stroke of it
-/// already laid across the ball, so that a blur has something to blur.
+/// An application with `with` in hand. For the mask and the paint brush, a
+/// stroke of it already laid across the ball, so that a blur and a blend
+/// have something to work on.
 fn holding(with: With) -> Hani {
     let mut app = opened();
     update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
@@ -101,6 +103,7 @@ fn holding(with: With) -> Hani {
         With::Paint => {
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
             assert_eq!(app.brush.kind, BrushKind::Paint, "{with:?}");
+            drag(&mut app, &across(), 1);
         }
         With::SketchDraw | With::SketchCable => {
             if with == With::SketchCable {

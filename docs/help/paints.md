@@ -33,7 +33,7 @@ kind chosen in it does; the table below has them all.
 
 A wash's or a contrast's touch wants a layer of its own; taking up a paint
 of another kind while one of those touches is in hand changes the touch to
-*Loaded*.
+*Loaded*. So does taking up a paint with *Smooth* in hand, which lays none.
 
 The kinds of the paints in the index were read from their product lines and
 names. Where one is wrong, change it on your rack in the paint card. Clear
@@ -42,6 +42,32 @@ Flat Clear, Mr Hobby's Clear and Flat Clear, Mr Paint's Super Clears,
 Reaper's sealers, Revell's Clear) are varnishes too. A search by nearest
 colour leaves varnishes out, a varnish having no colour to be near, unless
 the kind asked for is Varnish.
+
+## Blending paint
+
+The **Smooth** touch blends the paint that is there and lays none. In Paint,
+**Shift** held, or a pen's button set to *Smooth while held*, does the same
+with any other touch picked. The shape of the model is not changed.
+
+- Each stamp of the brush takes the paint under it some of the way to the
+  average of that paint, so an edge between two colours goes soft, and going
+  over a place again and again brings all of it to one colour. A small brush
+  along an edge softens the edge; a wide one evens out what it covers.
+- *Strength* and *Falloff* are the touch's own, set with *Smooth* picked.
+  Under Shift the size is that of the touch in hand (*Smooth*'s own under
+  one that has no size). The pattern, the pen's pressure and the mirrors act
+  as they do on any stroke of paint.
+- Only the active layer is blended, whatever kind of layer it is. Where the
+  brush reaches past the edge of the paint, the edge fades out. On a layer
+  with no paint on it nothing happens, and the status line says so.
+- What the mask protects is neither changed nor mixed in.
+- On a Varnish layer the amount of varnish is blended. A finish is one or
+  another and cannot be mixed, so where two meet, a point goes over to the
+  other finish only where more of it comes in than stays.
+
+With *Smooth* picked, the ways of painting, the colour in hand and *Coat the
+body* are greyed, as it uses none of them. With the paint brush taken up in
+Sculpt, Shift smooths the shape, as it does with every brush there.
 
 ## Varnish
 

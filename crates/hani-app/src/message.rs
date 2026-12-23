@@ -896,10 +896,14 @@ pub enum PaintTouch {
     Airbrush,
     /// A picture dabbed on. See `app/decal.rs`.
     Decal,
+    /// Lays no colour: draws the paint under the brush together. What Shift
+    /// does under any touch in Paint. See `app/shift_smooths.rs` and
+    /// [`hani_core::paint::smooth`].
+    Smooth,
 }
 
 impl PaintTouch {
-    pub const ALL: [PaintTouch; 8] = [
+    pub const ALL: [PaintTouch; 9] = [
         PaintTouch::Loaded,
         PaintTouch::Wash,
         PaintTouch::Contrast,
@@ -908,7 +912,15 @@ impl PaintTouch {
         PaintTouch::Fill,
         PaintTouch::Airbrush,
         PaintTouch::Decal,
+        PaintTouch::Smooth,
     ];
+
+    /// Whether a paint taken up that is put on in no way of its own puts
+    /// this touch away for Loaded: a wash's and a contrast's, which want a
+    /// layer of their own blend, and Smooth, which lays no paint.
+    pub fn gives_way_to_a_paint(self) -> bool {
+        matches!(self, PaintTouch::Wash | PaintTouch::Contrast | PaintTouch::Smooth)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -920,6 +932,7 @@ impl PaintTouch {
             PaintTouch::Fill => "Fill",
             PaintTouch::Airbrush => "Airbrush",
             PaintTouch::Decal => "Decal",
+            PaintTouch::Smooth => "Smooth",
         }
     }
 }

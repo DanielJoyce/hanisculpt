@@ -756,7 +756,8 @@ impl Hani {
         // other touch is the user's to choose after, and its layer follows
         // it (`app/layers.rs`): a contrast drybrushed is a contrast layer
         // set by hand in the layers block. A plain paint keeps the touch in
-        // hand, unless that touch was a wash's or a contrast's. In the
+        // hand, unless that touch was a wash's or a contrast's, or Smooth,
+        // which lays none. In the
         // Decal touch a paint is taken up to give a slot of the picture
         // (`app/decal_slots.rs`): the touch stays, and the layer, which the
         // dab chooses for itself.
@@ -764,7 +765,7 @@ impl Hani {
         match paint.kind.touch() {
             _ if decal => {}
             Some(touch) => self.touch.kind = touch,
-            None if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) => {
+            None if self.touch.kind.gives_way_to_a_paint() => {
                 self.touch.kind = PaintTouch::Loaded;
             }
             None => {}
@@ -792,7 +793,8 @@ impl Hani {
     /// coats with; and the active layer is suited to it, a Varnish layer
     /// ("Varnish") over one that has paint. Erasing, no layer changes, as
     /// for any paint taken up. The touch in hand stays, but
-    /// for a wash's or a contrast's, which want layers of their own: a
+    /// for a wash's or a contrast's, which want layers of their own, and
+    /// Smooth, which lays nothing: a
     /// varnish is brushed, sponged, sprayed or poured on as paint is. Until
     /// then a varnish from the rack was its index colour, white or grey,
     /// on a Normal layer. In the Decal touch a varnish gives a slot no
@@ -806,7 +808,7 @@ impl Hani {
         self.painting.coats.varnish = paint.varnish();
         self.painting.metal = super::layers::Metal::No;
         self.painting.varnish = true;
-        if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) {
+        if self.touch.kind.gives_way_to_a_paint() {
             self.touch.kind = PaintTouch::Loaded;
         }
         // Said first, so that what the layer did is said over it.
@@ -1251,6 +1253,10 @@ mod tests {
         assert_eq!(app.touch.kind, PaintTouch::Wash);
         rack(&mut app, RackMessage::Picked(at(Kind::Paint)));
         assert_eq!(app.touch.kind, PaintTouch::Loaded, "a plain paint kept the wash's touch");
+        // Smooth lays no paint, so a paint taken up is not left unlaid.
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
+        rack(&mut app, RackMessage::Picked(at(Kind::Paint)));
+        assert_eq!(app.touch.kind, PaintTouch::Loaded, "a paint taken up kept Smooth");
         rack(&mut app, RackMessage::Picked(at(Kind::Metallic)));
         assert!(active(&app).metal, "a metallic is not on a metal layer");
         assert_eq!(active(&app).blend, Blend::Normal);

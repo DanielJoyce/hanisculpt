@@ -214,7 +214,7 @@ sudo usermod -aG input $USER
 | --- | --- |
 | left drag | sculpt |
 | ctrl left drag | invert the brush |
-| hold shift | smooth, whatever brush is selected, as held when the stroke begins |
+| hold shift | smooth, whatever brush is selected, as held when the stroke begins; in Paint, blend the paint and leave the shape alone |
 | right or middle drag | orbit |
 | shift right drag | pan |
 | space | the current tool's settings, at the cursor; again, or escape, puts it away |
@@ -559,7 +559,8 @@ true of it too, and what it adds is this.
   runs over a panel until a crease, an edge or a different paint stops it;
   or sprayed with the *Airbrush*, which builds up while it is held, by its
   flow and the pen's pressure, sprays wider on what is further away, and
-  can be given a faint overspray. Five brush sizes, from *Detail* to
+  can be given a faint overspray. *Smooth*, or Shift with any other touch,
+  blends the paint already there and leaves the shape alone. Five brush sizes, from *Detail* to
   *Large*, and the drybrush's own three, set the radius in one press.
   A stroke is at most one coat however often it crosses itself (where
   it overlaps itself the soft edges add up to a coat, with no paler

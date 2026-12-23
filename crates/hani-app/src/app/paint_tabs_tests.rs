@@ -60,6 +60,12 @@ fn twice(keys: &[&'static str]) -> Vec<&'static str> {
     again
 }
 
+/// The weight a touch lays with: the colour brush's Opacity, and
+/// Strength for Smooth, which lays no colour.
+fn weight_of(touch: PaintTouch) -> &'static str {
+    if touch == PaintTouch::Smooth { "brush.strength" } else { "paint.opacity" }
+}
+
 /// On no tab of Paint is a number drawn twice, with every panel open, for
 /// every way of painting and every touch with the paint brush in hand,
 /// and with the mask. Until piece 4 the Library tab drew the colour
@@ -81,7 +87,7 @@ fn no_number_is_drawn_twice_on_a_tab_of_paint() {
                 let keys = tab_keys(&app, *tab);
                 assert!(twice(&keys).is_empty(), "{mode:?}, {touch:?}, {tab:?}: twice {keys:?}");
                 if *tab == DockTab::Tool {
-                    assert!(keys.contains(&"paint.opacity"), "{mode:?}, {touch:?}: {keys:?}");
+                    assert!(keys.contains(&weight_of(touch)), "{mode:?}, {touch:?}: {keys:?}");
                 }
             }
         }
@@ -144,8 +150,8 @@ fn the_films_numbers_are_drawn_in_film_alone() {
 }
 
 /// The Space card and the PAINTS menu draw what they drew before piece 4:
-/// the card the colour brush's Opacity and no touch's settings, the menu
-/// no number at all, for every touch.
+/// the card the touch's weight and no touch's settings, the menu no
+/// number at all, for every touch.
 #[test]
 fn the_space_card_and_the_paints_menu_are_as_they_were() {
     let mut app = app();
@@ -157,7 +163,7 @@ fn the_space_card_and_the_paints_menu_are_as_they_were() {
         assert!(app.palette_popup().is_some(), "the PAINTS menu is not up");
         assert_eq!(
             keys_of(|| app.colour_picker(app.takes().weight.number.on.card)),
-            ["paint.opacity"],
+            [weight_of(touch)],
             "{touch:?}"
         );
         assert_eq!(keys_of(|| app.palette_popup()), Vec::<&str>::new(), "{touch:?}");
@@ -166,13 +172,13 @@ fn the_space_card_and_the_paints_menu_are_as_they_were() {
 
 /// TOUCH draws the chosen touch's settings, and nothing for Loaded, Wash
 /// or Contrast, which have none since their Pooling and Pooling reach went
-/// to FILM.
+/// to FILM, nor for Smooth, whose numbers are the brush's.
 #[test]
 fn touch_draws_the_settings_of_the_touch_chosen() {
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     open_everything(&mut app);
-    for touch in [PaintTouch::Loaded, PaintTouch::Wash, PaintTouch::Contrast] {
+    for touch in [PaintTouch::Loaded, PaintTouch::Wash, PaintTouch::Contrast, PaintTouch::Smooth] {
         update(&mut app, Message::PaintTouchChosen(touch));
         assert_eq!(keys_of(|| app.touch_block()), Vec::<&str>::new(), "{touch:?}");
     }

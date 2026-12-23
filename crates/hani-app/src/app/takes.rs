@@ -274,7 +274,7 @@ pub(super) enum ToolInHand {
     /// (`app/sketch_mask.rs`, issue 388).
     MaskShape,
     /// A paint touch laid along the stroke: Loaded, Wash, Contrast,
-    /// Drybrush, Sponge.
+    /// Drybrush, Sponge, and Smooth, which blends along it and lays none.
     PaintStroke,
     Fill,
     Airbrush,
@@ -459,8 +459,14 @@ impl Hani {
     /// What is in hand, as the brush's controls see it. In the order
     /// `rail_lit` asks: measuring over every tool, then the tool, a part
     /// in hand, the stamp, and the brush's kind; Shift over a part or the
-    /// stamp in Sculpt is the Smooth brush, before either.
+    /// stamp in Sculpt is the Smooth brush, before either, and Shift in
+    /// Paint is the Smooth touch, whichever touch is picked.
     pub(super) fn tool_in_hand(&self) -> ToolInHand {
+        // The Smooth touch strokes as Loaded does, over a Fill or a Decal
+        // too. See `app/shift_smooths.rs`.
+        if !self.measure.armed && self.blends_by_shift() {
+            return ToolInHand::PaintStroke;
+        }
         // Shift over an insert or the stamp is the Smooth brush. See
         // `app/shift_smooths.rs`: only with the Sculpt tool, where the tool
         // in hand, Shift aside, is that part or the stamp. Measuring is
@@ -512,7 +518,8 @@ impl Hani {
                 | PaintTouch::Drybrush
                 | PaintTouch::Sponge
                 | PaintTouch::Wash
-                | PaintTouch::Contrast => ToolInHand::PaintStroke,
+                | PaintTouch::Contrast
+                | PaintTouch::Smooth => ToolInHand::PaintStroke,
             },
             _ => ToolInHand::Field,
         }
@@ -561,7 +568,9 @@ impl Hani {
         };
 
         let painting = self.painting_now();
-        let shown = if painting {
+        // The Smooth touch blends by a strength; the others lay an opacity.
+        let opacity = self.weighs_opacity();
+        let shown = if opacity {
             Weighs::Opacity
         } else if mask {
             Weighs::MaskStrength
@@ -573,8 +582,8 @@ impl Hani {
             shown,
             number: Number {
                 on: weight_on,
-                keys: keyed(weight_on, if painting { OPACITY_KEY } else { STRENGTH_KEY }),
-                range: Range::Carried(if painting {
+                keys: keyed(weight_on, if opacity { OPACITY_KEY } else { STRENGTH_KEY }),
+                range: Range::Carried(if opacity {
                     super::painting::OPACITY_RANGE
                 } else {
                     MIN_STRENGTH..=self.max_strength()
@@ -765,12 +774,14 @@ pub(super) enum Greyable {
     Symmetry,
     /// The bar's Stroke strip.
     StrokeShape,
+    /// The colour in hand, the ways of painting it and *Coat the body*.
+    Colour,
 }
 
 impl Greyable {
     /// Every control that can be greyed, for the tests that ask each.
     #[cfg(test)]
-    pub(super) const ALL: [Greyable; 11] = [
+    pub(super) const ALL: [Greyable; 12] = [
         Greyable::Radius,
         Greyable::Weight,
         Greyable::Falloff,
@@ -782,6 +793,7 @@ impl Greyable {
         Greyable::Stamp,
         Greyable::Symmetry,
         Greyable::StrokeShape,
+        Greyable::Colour,
     ];
 }
 
@@ -804,6 +816,8 @@ mod why {
     pub(super) const NO_PATTERN_CHOSEN: &str = "Choose a pattern first";
     pub(super) const LAID_TAKES_NO_LEAD: &str = "A stroke laid along a sketch takes no lead";
     pub(super) const LAID_TAKES_NO_PEN: &str = "A stroke laid along a sketch takes no pen";
+    pub(super) const LAYS_NO_COLOUR: &str =
+        "Smooth blends the paint that is there and lays no colour";
     pub(super) const NO_RADIUS: &str = "The tool in hand has no radius";
     pub(super) const NO_WEIGHT: &str = "The tool in hand has no strength or opacity";
     pub(super) const NO_FALLOFF: &str = "The tool in hand has no falloff";
@@ -848,6 +862,7 @@ impl Hani {
             (G::Stamp, _) => why::DOES_NOT_STAMP,
             (G::Symmetry, _) => why::NOT_MIRRORED,
             (G::StrokeShape, _) => why::NO_RUN_OF_STAMPS,
+            (G::Colour, _) => why::LAYS_NO_COLOUR,
         }
     }
 

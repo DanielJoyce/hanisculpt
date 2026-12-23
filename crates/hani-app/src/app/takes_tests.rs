@@ -56,6 +56,8 @@ pub(in crate::app) enum Row {
     Fill,
     Airbrush,
     Decal,
+    /// Paint's Smooth touch, which blends the paint that is there.
+    Blend,
     Mask,
     MaskBlur,
     MaskSharpen,
@@ -105,6 +107,7 @@ fn row_of_touch(touch: PaintTouch) -> Row {
         PaintTouch::Fill => Row::Fill,
         PaintTouch::Airbrush => Row::Airbrush,
         PaintTouch::Decal => Row::Decal,
+        PaintTouch::Smooth => Row::Blend,
     }
 }
 
@@ -217,6 +220,7 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
         Row::Fill => painting(PaintTouch::Fill),
         Row::Airbrush => painting(PaintTouch::Airbrush),
         Row::Decal => painting(PaintTouch::Decal),
+        Row::Blend => painting(PaintTouch::Smooth),
         Row::Mask => masking(None),
         Row::MaskBlur => masking(Some(MaskFilter::Blur)),
         Row::MaskSharpen => masking(Some(MaskFilter::Sharpen)),
@@ -398,6 +402,7 @@ fn today(row: Row) -> &'static str {
         Row::Fill => "GGGxx OLLL+ GGGcc -GG - -- GG L+ xx - G G-Gx ---",
         Row::Airbrush => "LLL++ OLLL+ GGGcc -GG - -- GL L+ +x - G G-Gx ---",
         Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G G-Gx ---",
+        Row::Blend => "LLL++ SLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
@@ -1637,6 +1642,7 @@ fn greyable_all_holds_each_control_in_its_place() {
             Greyable::Stamp => 8,
             Greyable::Symmetry => 9,
             Greyable::StrokeShape => 10,
+            Greyable::Colour => 11,
         };
         assert_eq!(Greyable::ALL[at], control);
     }
