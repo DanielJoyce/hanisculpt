@@ -1320,7 +1320,7 @@ mod mask_tool_tests {
 #[cfg(test)]
 mod mask_verb_tests {
     use super::*;
-    use crate::app::test_support::stored_mask;
+    use crate::app::test_support::{amount_step, stored_mask};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -1532,16 +1532,6 @@ mod mask_verb_tests {
         update(&mut app, Message::CloseRequested(id));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the drag's entry was lost");
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
-    }
-
-    /// What the Amount slider sends for a step, held or by an arrow key
-    /// (which sends no release at all): the step, and its release owed.
-    fn amount_step(amount: f32) -> Message {
-        Message::FieldSet(
-            "mask.amount",
-            Box::new(Message::MaskAmountChanged(amount)),
-            crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
-        )
     }
 
     fn bench_opened(app: &mut Hani) {
@@ -1846,6 +1836,17 @@ mod mask_verb_tests {
         assert_eq!(app.doc.active_volume().mask_fill(), fill, "Undo laid the old mask here");
     }
 
+    /// The same of what is asked for before a file is chosen: the gesture is
+    /// ended when the file is there, asked about, and let go.
+    fn the_gesture_is_asked_about_and_stays_behind(file_is_there: impl FnOnce(&mut Hani)) {
+        the_gesture_stays_behind(|app| {
+            file_is_there(app);
+            assert!(app.confirm.is_some(), "the gesture was replaced unasked");
+            assert!(app.mask_grab.is_none(), "the gesture is held under the question");
+            update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        });
+    }
+
     #[test]
     fn a_new_sculpt_ends_the_gesture_first() {
         the_gesture_stays_behind(|app| update(app, Message::NewSculpt));
@@ -1854,7 +1855,9 @@ mod mask_verb_tests {
     #[test]
     fn an_open_ends_the_gesture_first() {
         let (_folder, path) = a_plain_project("496-open");
-        the_gesture_stays_behind(|app| update(app, Message::OpenChosen(Some(path))));
+        the_gesture_is_asked_about_and_stays_behind(|app| {
+            update(app, Message::OpenChosen(Some(path)))
+        });
     }
 
     #[test]
@@ -1874,7 +1877,7 @@ mod mask_verb_tests {
 
     #[test]
     fn an_import_ends_the_gesture_first() {
-        the_gesture_stays_behind(|app| {
+        the_gesture_is_asked_about_and_stays_behind(|app| {
             let imported = crate::app::test_support::imported_with(None);
             let payload = crate::message::ImportPayload::new(Ok(imported));
             update(app, Message::ImportLoaded(payload));
@@ -1886,7 +1889,7 @@ mod mask_verb_tests {
     #[test]
     fn an_open_from_the_shelf_ends_the_gesture_first() {
         let bytes = std::fs::read(a_plain_project("496-shelf").1).unwrap();
-        the_gesture_stays_behind(|app| {
+        the_gesture_is_asked_about_and_stays_behind(|app| {
             let fetched = crate::message::ShelfMessage::Fetched {
                 name: "496-shelf".to_string(),
                 result: Ok(Some(std::sync::Arc::new(bytes))),

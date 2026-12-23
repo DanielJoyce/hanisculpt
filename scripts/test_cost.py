@@ -38,6 +38,12 @@ The times come from the test runner's `--report-time`, which it gives a stable
 compiler only with `RUSTC_BOOTSTRAP=1`. That is set for the test binary and
 not for cargo, so nothing is compiled by it. A toolchain that no longer takes
 it fails every test step, at once and saying so.
+
+A program that a test starts writes to the same output, and what it writes can
+land in the middle of a test's line, which the test runner writes in pieces. So
+a time is looked for from the test's name on, over the lines that follow. One
+that is not found is a warning with the test's name. Only when many are not
+found is it a fault: see `UNREAD`.
 """
 
 import json
@@ -86,11 +92,19 @@ MACHINES = {
     "INTEL(R) XEON(R) PLATINUM 8573C": {"hanisculpt": 1.25, "hani_core": 1.21, ANY: 1.24},
     "Intel(R) Xeon(R) 6973P-C": {"hanisculpt": 1.22, "hani_core": 1.19, ANY: 1.25},
     "AMD EPYC 9V45 96-Core Processor": {"hanisculpt": 0.80, "hani_core": 0.82, ANY: 1.05},
+    "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": {"hanisculpt": 1.45, "hani_core": 1.58, ANY: 1.38},
 }
 UNKNOWN = {ANY: 2.0}
 
+# The share of a suite's times that may go unread, and one may in any. A line is
+# lost to a program that a test started, and of the 2,062 tests hardly any start
+# one. A test runner that writes its times another way loses them all, and then
+# no test is held to a limit.
+UNREAD = 0.1
+
 REPORT_TIME = ["-Z", "unstable-options", "--report-time"]
-TEST = re.compile(r"^test (\S+)(?: - should panic)? \.\.\. ok <([0-9.]+)s>$")
+TEST = re.compile(r"test (\S+)(?: - should panic)? \.\.\. ")
+ENDED = re.compile(r"<([0-9.]+)s>|ignored")
 RESULT = re.compile(
     r"^test result: \w+\. (\d+) passed; \d+ failed; (\d+) ignored; \d+ measured; (\d+) filtered out"
 )
@@ -106,6 +120,7 @@ class Suite(NamedTuple):
     ignored: int
     filtered: int
     tests: dict  # name: seconds by the clock, among the others
+    unread: list  # the names of those whose time was not found
     # name: the seconds of processor time of a run by itself, and the lines it
     # wrote if it did not pass; of each of `slow`
     alone: dict
@@ -151,6 +166,24 @@ def name_of(binary):
     return re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(binary))
 
 
+def times_of(lines):
+    """The time of each test that ran, by its name, and the names of those that
+    have none. Asked only of tests that all passed: a test has a time or was
+    ignored."""
+    tests, unread, waiting = {}, [], None
+    for line in lines:
+        rest = line
+        if began := TEST.search(line):
+            if waiting:
+                unread.append(waiting)
+            waiting, rest = began[1], line[began.end():]
+        if waiting and (ended := ENDED.search(rest)):
+            if ended[1]:
+                tests[waiting] = float(ended[1])
+            waiting = None
+    return tests, unread + ([waiting] if waiting else [])
+
+
 def run(binary, arguments, kept_in):
     status, processor, clock, lines = spend([binary, *arguments, *REPORT_TIME], with_times())
     results = [found for found in map(RESULT.match, lines) if found]
@@ -158,7 +191,7 @@ def run(binary, arguments, kept_in):
     if results and status == 0:
         passed, ignored, filtered = (int(count) for count in results[-1].groups())
         name = name_of(binary)
-        tests = {found[1]: float(found[2]) for found in map(TEST.match, lines) if found}
+        tests, unread = times_of(lines)
         suite = Suite(
             name=name,
             processor=processor,
@@ -167,6 +200,7 @@ def run(binary, arguments, kept_in):
             ignored=ignored,
             filtered=filtered,
             tests=tests,
+            unread=unread,
             alone={test: alone(binary, test) for test, _ in slow(name, tests, model_of_processor())},
         )
         with open(kept_in, "a", encoding="utf-8") as file:
@@ -197,7 +231,7 @@ def hold(suites, model):
         if not any(suite.name == name for suite in suites):
             wrong.append(f"{name}: its tests did not run")
     for test in LET_OVER:
-        if not any(test in suite.tests for suite in suites):
+        if not any(test in suite.tests or test in suite.unread for suite in suites):
             wrong.append(f"{test}: let over the limit in LET_OVER, and no test of that name ran")
     for suite in suites:
         if suite.passed == 0 and suite.name not in CAPS:
@@ -207,11 +241,21 @@ def hold(suites, model):
             f"{suite.name}: {suite.processor:.0f} s of processor time, cap {cap:.0f} s here"
             f" ({suite.clock:.0f} s by the clock, {suite.passed} passed, {suite.ignored} ignored)"
         )
-        if suite.filtered or not suite.passed or len(suite.tests) != suite.passed:
+        if suite.filtered or not suite.passed:
             wrong.append(
-                f"{suite.name}: not the whole of its tests, or their times were not read:"
-                f" {suite.passed} passed, {suite.filtered} left out, {len(suite.tests)} timed"
+                f"{suite.name}: not the whole of its tests:"
+                f" {suite.passed} passed, {suite.filtered} left out"
             )
+        if len(suite.tests) != suite.passed:
+            missing = abs(suite.passed - len(suite.tests))
+            text = (
+                f"{suite.name}: {suite.passed} passed, {len(suite.tests)} timed; no time was read of"
+                f" {', '.join(suite.unread[:20]) or 'any that it named'}"
+            )
+            if missing > max(1, UNREAD * suite.passed):
+                wrong.append(text)
+            else:
+                said.append(f"::warning title=The caps on test time::{text}")
         if suite.processor > cap:
             slowest = sorted(suite.tests.items(), key=lambda test: -test[1])
             over = suite.processor - cap

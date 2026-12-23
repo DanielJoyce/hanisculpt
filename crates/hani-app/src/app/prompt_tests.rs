@@ -710,6 +710,7 @@ fn saving_from_the_prompt_writes_the_file_and_then_acts() {
 
     update(&mut app, Message::NewSculpt);
     update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
+    let _ = app.settle_saves();
 
     assert!(app.confirm.is_none(), "the prompt stayed up after a good save");
     assert!(!app.history.can_undo(), "the pending New did not run after the save");
@@ -730,6 +731,7 @@ fn a_failed_save_from_the_prompt_does_not_continue() {
 
     update(&mut app, Message::NewSculpt);
     update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
+    let _ = app.settle_saves();
 
     assert!(app.status.contains("could not"), "reported: {}", app.status);
     assert_eq!(

@@ -18,8 +18,9 @@
 //! `said::is_a_press_or_release`, `flush::done_by_a_person`,
 //! `rows::lets_rows_wait`, `shape_reading::lets_stamps_wait` and
 //! `shape_reading::reads_the_films`, `workbench::leaves_the_bench`,
-//! `folds::may_add_rows` and `dropped_drag::lets_a_stroke_go_on`.
-//! `app/message_class_tests.rs` pins what each answers for every message.
+//! `folds::may_add_rows`, `dropped_drag::lets_a_stroke_go_on` and
+//! `saving::waits_for_a_save`. `app/message_class_tests.rs` pins what each
+//! answers for every message.
 //!
 //! Being an action is what lets the line a message writes win over the
 //! prompt of the tool in hand (`app/said.rs`). So the reply to something a
@@ -34,7 +35,7 @@
 //! is asked whether it waits for the next key ([`waits_for_the_next_key`]).
 
 use crate::message::{
-    CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
+    ConfirmChoice, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
     ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage, TouchPhase,
     TurnMessage,
 };
@@ -56,6 +57,7 @@ pub(super) struct Class {
     pub(super) leaves_the_bench: bool,
     pub(super) may_add_rows: bool,
     pub(super) lets_a_stroke_go_on: bool,
+    pub(super) waits_for_a_save: bool,
 }
 
 /// Most messages: somebody's action, which may add a row, and asks
@@ -75,6 +77,7 @@ const ACTION: Class = Class {
     leaves_the_bench: false,
     may_add_rows: true,
     lets_a_stroke_go_on: false,
+    waits_for_a_save: false,
 };
 
 /// An answer that came back by itself, a wake of the clock or a device, or
@@ -94,6 +97,7 @@ const BY_ITSELF: Class = Class {
     leaves_the_bench: false,
     may_add_rows: true,
     lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
 };
 
 /// The answer to something a person asked for: a file picked, a download
@@ -115,6 +119,7 @@ const ANSWER: Class = Class {
     leaves_the_bench: false,
     may_add_rows: true,
     lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
 };
 
 /// What a person does in the middle of a stroke and goes on with it: an
@@ -133,6 +138,7 @@ const IN_A_STROKE: Class = Class {
     leaves_the_bench: false,
     may_add_rows: true,
     lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
 };
 
 /// The answer that takes what a person picked in hand: a brush, a map, a
@@ -152,6 +158,7 @@ const TAKEN_IN_HAND: Class = Class {
     leaves_the_bench: false,
     may_add_rows: true,
     lets_a_stroke_go_on: false,
+    waits_for_a_save: false,
 };
 
 /// A key, a menu shut, the end of a sizing or a peek: what happens round
@@ -170,6 +177,7 @@ const ROUND_A_GESTURE: Class = Class {
     leaves_the_bench: false,
     may_add_rows: true,
     lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
 };
 
 /// What the welcome card and the File menu both offer, and what opens
@@ -188,6 +196,7 @@ const OPENS_ANOTHER: Class = Class {
     leaves_the_bench: true,
     may_add_rows: true,
     lets_a_stroke_go_on: false,
+    waits_for_a_save: true,
 };
 
 /// Keeping the document, or replacing or closing it: a request that may
@@ -209,6 +218,27 @@ const ABOUT_THE_DOCUMENT: Class = Class {
     leaves_the_bench: true,
     may_add_rows: true,
     lets_a_stroke_go_on: false,
+    waits_for_a_save: false,
+};
+
+/// Letting the document go, by closing the window or by a start again: about
+/// the document as the ones above, and it waits for a save under way, so
+/// that what is let go is known to be in its file or is asked about.
+const LETS_THE_DOCUMENT_GO: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: true,
+    may_add_rows: true,
+    lets_a_stroke_go_on: false,
+    waits_for_a_save: true,
 };
 
 impl Message {
@@ -233,6 +263,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: false,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Pressed { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -248,6 +279,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Released { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -263,6 +295,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Scrolled { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -278,6 +311,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Modifiers { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -293,6 +327,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Moved, .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -308,6 +343,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Touch {
                 phase: TouchPhase::Down | TouchPhase::Up,
@@ -326,6 +362,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             // A pen's sample is taken at the top of `update`, before the
             // guards; its stamps wait as the pointer's do.
@@ -343,6 +380,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             // The SpaceMouse and the kernel's pen send a wake, and their
             // moves are taken on the frame. The window measured (its
@@ -393,6 +431,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Studio(
                 StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
@@ -405,7 +444,7 @@ impl Message {
             Message::PrinterAnswered(..)
             | Message::PaletteSynced(..)
             | Message::UpdateDownloaded(..)
-            | Message::UpdateInstalled(..)
+            | Message::UpdateInstalled(_, Err(_))
             | Message::FitTestChosen(..)
             | Message::Cores(CoresMessage::Measured(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
@@ -416,13 +455,47 @@ impl Message {
                 | ShelfMessage::Fetched { .. }
                 | ShelfMessage::Deleted { .. },
             ) => ANSWER,
+            // The end of an update closes the window, and waits for a save
+            // under way.
+            Message::UpdateInstalled(_, Ok(_)) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: true,
+            },
+            // A save is down, or is not. Its line is said over a prompt, and
+            // it comes in the middle of whatever is being done, which goes on.
+            Message::SaveAnswered => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: true,
+                lets_stamps_wait: true,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
             // The answers that keep the document or put another in its
             // place: about the document, as their asking was.
             Message::SaveChosen(_)
             | Message::SavedThenContinue(_)
-            | Message::OpenChosen(_)
-            | Message::ImportChosen(_)
-            | Message::ImportLoaded(_) => Class {
+            | Message::ImportChosen(_) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -436,6 +509,24 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
+            },
+            // And the ones that put another document in this one's place.
+            Message::OpenChosen(_) | Message::ImportLoaded(_) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
             },
             Message::KeyPressed { .. }
             | Message::MenuClosed
@@ -458,6 +549,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             // Changing the tool keeps a placement going, and ends a stroke
             // of the tool put down.
@@ -475,6 +567,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::BodyRenameEdited(_) => Class {
                 keeps_the_gizmo_armed: false,
@@ -490,6 +583,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::WelcomeClosed => Class {
                 keeps_the_gizmo_armed: false,
@@ -505,6 +599,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             // The sculpts a browser keeps (`app/shelf.rs`): offered by the
             // welcome card, and about the document, whose name the card
@@ -523,14 +618,16 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::NewSculpt
             | Message::OpenRequested
             | Message::ImportRequested
             | Message::OpenRecent(_) => OPENS_ANOTHER,
             // The File menu's entries that ask after the printer, or take
-            // away a crash net unopened, and nothing of the document.
-            Message::PrinterChecked | Message::DiscardAutosave => Class {
+            // away a crash net unopened, and nothing of the document. The
+            // net is taken away once no thread writes, which a save does.
+            Message::DiscardAutosave => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
@@ -544,12 +641,44 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
             },
-            // The File menu's entries that keep the document or put
-            // another in its place.
+            Message::PrinterChecked => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
+            },
+            // The File menu's entry that puts the crash net in the
+            // document's place, and the ones that keep the document.
+            Message::RecoverAutosave => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
+            },
             Message::SaveRequested
             | Message::SaveAsRequested
-            | Message::RecoverAutosave
             | Message::Shelf(ShelfMessage::ToComputer) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
@@ -564,6 +693,7 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             // An export, and the 3MF a slicer is handed, bake the colours
             // the films are put together into, so they are finished first.
@@ -581,6 +711,7 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             // The file an export is written to: an answer, about the
             // document.
@@ -598,15 +729,34 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
                 lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::Export(_)
             | Message::FitTestRequested
-            | Message::ResetSphere
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
+            Message::ResetSphere
             | Message::WindowClose
             | Message::CloseRequested(_)
             // Installing an update closes the window, as closing it does.
-            | Message::UpdateInstallRequested(_)
-            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
+            | Message::UpdateInstallRequested(_) => LETS_THE_DOCUMENT_GO,
+            // The prompt answered with what lets the work go, which waits to
+            // hear whether it is saved.
+            Message::ConfirmAnswered(ConfirmChoice::Discard) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
+            },
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
@@ -676,7 +826,7 @@ impl Message {
             | Message::TitleBarDoubleClicked
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
-            | Message::ConfirmAnswered(..)
+            | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)

@@ -288,9 +288,8 @@ at the next pause.
 
 The one call above is of the new encoder, which copies a dense brick's bytes
 whole where the old one wrote them a value at a time. The old one was not
-timed here. *Save* and *Save as* are still one call, and are faster by
-whatever that is worth; they also read the file back to check it, which this
-did not change.
+timed here. *Save* and *Save as* stayed one call until issue 518 (see "A
+save, off the thread that draws", below).
 
 ### Pointer moves handled once a frame (issue 48)
 
@@ -3406,9 +3405,44 @@ what a change may cost; a save of the large one pays from 126 to 325 ms,
 up to a third of a second, which it did not before. The rule keeps both
 syncs: a file that is renamed into place
 before its bytes are on the disk can be found empty after a power cut,
-with the old one gone. Moving the save's sync off the thread that draws,
-as the autosave's is (it runs on the writer's own thread), is issue
-518.
+with the old one gone. The save's syncs have since left the thread that
+draws, as the autosave's had (issue 518, "A save, off the thread that
+draws", below). An export's have not.
+
+### A save, off the thread that draws (2026-12-23, issue 518)
+
+A save was one call on the thread that draws: encoding, writing, reading
+back, the two syncs and the rename. That thread now copies the document
+(`Document::snapshot`) and the rest is another thread's
+(`app/saving.rs`, `app/writer.rs`). Measured by `what_a_save_holds`
+(`app/saving_tests.rs`, ignored; `HANI_MEASURE_IN=<a folder on the disk>
+cargo test --release -p hani-app -- --ignored --nocapture
+what_a_save_holds`), 11 of each, the median and the worst, on the same
+laptop and disk, the same night: load 5.43, 7.38, 9.47 after the run
+before the change, and 5.31, 6.56, 7.70 before and 6.06, 6.45, 7.20 after
+the run with it.
+
+| How long the drawing thread is held | Before | At the press | At the answer |
+|---|---|---|---|
+| The starting ball, painted all over, 42,547,884 bytes | 31.09 ms (44.67) | 21.39 ms (21.63) | 1.75 ms (2.00) |
+| That ball at a third of the voxel, 350,766,026 bytes | 221.94 ms (254.67) | 193.49 ms (201.08) | 2.10 ms (9.74) |
+
+The copy alone, timed beside it, is 22.28 ms and 199.48 ms: **the copy is
+the whole of what is left**, so on this disk a large save held the
+window for nearly as long as it did. What has gone is the disk's part,
+which is the part that varies: `what_syncing_costs` in the same run gave
+14.39 ms and 256.25 ms for the sync of the two files, 29.56 and 350.21 at
+the worst (and 0.76 ms for a settings file, which is still synced where
+it is written). A copy has shared the field's bricks since issue 649, and
+the press is 66 ms for the large one and 2 for the small: "A copy of a body
+shares its bricks", below, which has this table's columns measured again.
+
+The file is down 56.89 ms after the press for the small one (61.91 at the
+worst) and 463.52 ms for the large (609.82). A copy could take the
+document's own memory again while it is written, so a document over half the
+memory ceiling is saved as before, in one call on the drawing thread. (With
+the bricks shared it takes the paint, the mask and what is changed meanwhile:
+issue 661.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -4082,6 +4116,30 @@ suite was not timed). The application itself makes its ball anew, as it did. To
 keep one there would hold up to 40 MB for as long as it runs, which no figure
 counts, for 16 ms at New sculpt.
 
+**A save** is written from such a copy (issue 518, above), and what the press
+of it holds is the copy. `what_a_save_holds`, main at 05bf5235 and this change
+merged with it, one run a side with the machine to itself, 11 of each, the
+median and the worst; load 9.59 falling to 6.92 over the run before and 6.92 to
+4.45 over the run after:
+
+| How long the drawing thread is held | Before | After |
+|---|---|---|
+| The starting ball, painted all over, 42,547,884 bytes: at the press | 22.97 ms (23.77) | **2.05 ms** (2.15) |
+| the first dab after it, while the file is written | 2.93 ms (3.82) | 2.36 ms (3.24) |
+| a dab with no save under way | 2.26 ms (3.43) | 2.12 ms (2.33) |
+| That ball at a third of the voxel, 350,766,026 bytes: at the press | 180.31 ms (192.75) | **66.29 ms** (68.34) |
+| the first dab after it, while the file is written | 11.18 ms (13.39) | 9.80 ms (14.92) |
+| a dab with no save under way | 9.42 ms (12.86) | 7.66 ms (8.51) |
+
+So the first dab made during a save, which is the one that finds its bricks
+shared, is no dearer than it was. The large document is 2,618 dense bricks of
+field and 1,437 of paint, all of them 128 KB: the field's 343 MB are shared and
+the paint's 188 MB are still copied. A first try at the instrument had a dab and
+two undos between one press and the next, and read 24.60 ms for the same press
+(72.73 at the worst) and 67.61 on main (178.26). That is thought to be the
+allocator, with memory of the round before to make the copy in, and not shown;
+the larger figures are the ones quoted.
+
 **What a stamp costs** is the risk, since every write now asks whether the brick
 is shared. It is asked once a brick. The budget bench, three turns a side
 interleaved, load 6.6 to 8.1: every stamp and every clip is within 7% of what
@@ -4117,8 +4175,10 @@ Two things were found by the bench and mended:
 the readings, the undo's cap and the ceiling on a document. That is too much
 while it is shared and never too little.
 
-Not done: the mask and the paint, still copied whole; and the autosave, which
-could now write a copy on a thread of its own.
+Not done: the mask and the paint, still copied whole, which is what a press of
+Save on a painted sculpt now costs; the autosave, which could write a copy on a
+thread of its own; and the save of a document past half the memory ceiling,
+which still holds the window (all issue 661).
 
 ### A cap on what the tests cost (2026-12-23, issue 650)
 
@@ -4136,6 +4196,7 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
 | Intel Xeon Platinum 8573C | 3 | 1,312 to 1,509 | 643 to 719 | 118 to 130 | 22 to 26 |
 | Intel Xeon 6973P-C | 2 | 1,356, 1,384 | 636, 705 | 127, 124 | 23, 24 |
 | AMD EPYC 9V45 | 5 | 846 to 947 | 435 to 488 | 100 to 109 | 14 to 16 |
+| Intel Xeon Platinum 8370C, later | 1 | 1,695 | 897 | 129 | 27 |
 
 - **The clock would not do.** The same tests took 302 to 494 s by it for the
   application and 125 to 243 s for the engine, over the runs of `main` since
@@ -4144,9 +4205,10 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
   less than the reference to half as much again, and by up to 7 in a hundred
   either way on one model. So a cap is for the reference and each other model
   has its factor. The caps are a fifth over the middle of the reference's
-  figures. Of 24 runners asked, seven models answered, and six are measured. A
-  model with no row, as the Xeon Platinum 8370C is, is held to twice the cap,
-  and CI warns that it wants one.
+  figures. The last row is from the CI run of pull request 659, which had pull
+  request 632's tests too: those took the application from 1,152 to 1,195 s on
+  the EPYC 9V74, and the factor leaves that much out (arithmetic). A model with
+  no row is held to twice the cap, and CI warns that it wants one.
 - **A test's own time** is by the clock, from the test runner, among three
   others. The few that take over half the limit are run again, each alone,
   straight after their suite, and their processor time is what is held. That

@@ -6,8 +6,10 @@
 //! document was out, and the application called it from the thread that
 //! draws: its own figure for an autosave of a large scan was 430 ms, which is
 //! twenty six frames gone every two minutes. A document cannot be handed to
-//! another thread to write, because its bricks are owned and not shared, and
-//! a copy made to hand over costs what the write did.
+//! another thread to write while this one goes on changing it. A copy can
+//! ([`Document::snapshot`]), and a save somebody asked for makes one; an
+//! autosave nobody asked for does not stop the drawing even for that (whether
+//! it should, now that a copy shares the field's bricks, is issue 661).
 //!
 //! So the write is cut up. [`Pieces`] puts out the same bytes [`super::write`]
 //! does, a few megabytes a call, into a buffer. The thread that draws makes a
@@ -458,6 +460,28 @@ mod tests {
         for sections in 0u8..32 {
             let budgets = [0, 7 + usize::from(sections) * 18_311];
             pieces_are_the_whole_and_read_back_to_the_bit(sections, &budgets);
+        }
+    }
+
+    /// A snapshot's file is the document's own, with none of the sections and
+    /// with each of them, an inverted mask among it, and stays so when the
+    /// document it was taken of is changed.
+    #[test]
+    fn a_snapshot_is_written_as_the_document_was_when_it_was_taken() {
+        for sections in [0u8, 1, 2, 4, 8, 16, 31] {
+            let (mut doc, state) = document_with(sections);
+            doc.active_volume_mut().mask_mut().set_inverted(true);
+            let bytes = whole(&doc, &state);
+
+            let snapshot = doc.snapshot();
+            doc.active_volume_mut().seed_sphere(Vec3::ZERO, 3.0);
+            doc.add_body("a later one", Volume::new(0.5));
+            assert!(whole(&doc, &state) != bytes, "the change is in the document's file");
+
+            assert!(
+                whole(&snapshot, &state) == bytes,
+                "sections {sections:#07b}: the snapshot is not the document it was taken of"
+            );
         }
     }
 

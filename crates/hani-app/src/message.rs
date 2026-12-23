@@ -1228,6 +1228,15 @@ impl ImportPayload {
     }
 }
 
+/// One import is itself and no other: a `Volume` is not compared.
+impl PartialEq for ImportPayload {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ImportPayload {}
+
 impl std::fmt::Debug for ImportPayload {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str("ImportPayload(..)")
@@ -1835,6 +1844,9 @@ pub enum Message {
     SaveRequested,
     SaveAsRequested,
     SaveChosen(Option<std::path::PathBuf>),
+    /// The thread that writes a save is done with one: what it came to is
+    /// waiting. See `app/saving.rs`.
+    SaveAnswered,
     /// Export, in two halves for the same reason: ask, then write.
     ExportRequested(ExportFormat),
     ExportChosen(ExportFormat, Option<std::path::PathBuf>),

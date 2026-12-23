@@ -459,7 +459,8 @@ impl Hani {
 
         // What the sculpt is called, and whether it has unwritten changes. The
         // star matches the window title, which shares `document_name`.
-        let title = format!("{}{}", self.document_name(), if self.unsaved { "*" } else { "" });
+        let title =
+            format!("{}{}", self.document_name(), if self.marked_unsaved() { "*" } else { "" });
 
         // The window controls. The window is undecorated, so if these are not
         // here there is no way to minimise, maximise or close it at all.
