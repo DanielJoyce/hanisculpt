@@ -4077,8 +4077,9 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
   model with no row, as the Xeon Platinum 8370C is, is held to twice the cap,
   and CI warns that it wants one.
 - **A test's own time** is by the clock, from the test runner, among three
-  others. The few that take over half the limit are run again, each alone, and
-  their processor time is what is held.
+  others. The few that take over half the limit are run again, each alone,
+  straight after their suite, and their processor time is what is held. That
+  costs a CI run a minute or two: 58 to 138 s by the clock in the runs above.
 - **Tried and dropped:** a small program timed first, to say how fast a runner
   is. It took 2.5 to 3.5 s on one model, and did not go as the tests go.
 

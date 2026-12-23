@@ -151,14 +151,6 @@ jobs:
             exit 1
           fi
 
-      # Issue 650. The caps are in scripts/test_cost.py, which says what may be
-      # done about a step that fails here. Not in the gate: a cap is for these
-      # runners' processors.
-      - name: What the tests cost
-        env:
-          HANI_TEST_COST: ${{ runner.temp }}/test-cost
-        run: scripts/test_cost.py hold
-
       # hani-core must stay free of UI, windowing and GPU dependencies. That
       # is what keeps the shell choice reversible: swapping Iced for something
       # else has to touch hani-app only. Checked rather than trusted, because
@@ -172,6 +164,14 @@ jobs:
             exit 1
           fi
           echo "hani-core is clean"
+
+      # Issue 650. The caps are in scripts/test_cost.py, which says what may be
+      # done about a step that fails here. Not in the gate: a cap is for these
+      # runners' processors. Last, so that a cap gone over skips no other check.
+      - name: What the tests cost
+        env:
+          HANI_TEST_COST: ${{ runner.temp }}/test-cost
+        run: scripts/test_cost.py hold
 
   # **A survey, not a gate.** The open beta ships on three platforms and this
   # workspace has only ever been compiled on one, so the `cfg(not(linux))`

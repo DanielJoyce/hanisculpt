@@ -27,10 +27,12 @@ desktop, whose processor is another again and is shared with other work.
 Tests need more: raising it is a line in a pull request that says why.
 
 **No test over a limit of its own.** The test runner gives each test's time by
-the clock, among the others. Those that took over half the limit are run again,
-each alone, and it is the processor time of that run which is held to the
+the clock, among the others. Those that took over half the limit `run` runs
+again, each alone, and it is the processor time of that run which is held to the
 limit. A test that keeps all four of a runner's processors busy can take twice
-the limit and still end within half of it: that one is not looked at.
+the limit and still end within half of it: that one is not looked at. One that
+does not pass alone is a fault, and `hold` prints what it said: a property test
+draws new cases, and the case that failed it is nowhere else.
 
 The times come from the test runner's `--report-time`, which it gives a stable
 compiler only with `RUSTC_BOOTSTRAP=1`. That is set for the test binary and
@@ -59,12 +61,12 @@ CAPS = {
 OTHERS = 5
 
 # One test, alone, in the same seconds, and those let over it: the test, its own
-# limit, and why.
+# limit, and why. A test that is renamed or gone takes its line here with it.
 A_TEST = 35
 LET_OVER = {
     "brush::stamp::tests::passing_over_bricks_changes_nothing_of_a_press": (
         160,
-        "its drags are drawn at random, 32 of them; 73 to 116 s were measured (issue 650)",
+        "its drags are drawn at random, 32 of them; 44 to 118 s were measured (issue 650)",
     ),
     "brush::stamp::tests::a_drag_mirrored_twice_passes_over_the_bricks_it_cannot_change": (
         45,
@@ -98,22 +100,36 @@ class Suite(NamedTuple):
     """One run of a test binary, as `run` wrote it down."""
 
     name: str
-    binary: str
-    folder: str
-    environment: dict
     processor: float
     clock: float
     passed: int
     ignored: int
     filtered: int
     tests: dict  # name: seconds by the clock, among the others
+    # name: the seconds of processor time of a run by itself, and the lines it
+    # wrote if it did not pass; of each of `slow`
+    alone: dict
 
 
-def spend(command, folder=None, environment=None, shown=True):
+def factor_of(suite, model):
+    factors = MACHINES.get(model, UNKNOWN)
+    return factors.get(suite, factors[ANY])
+
+
+def slow(suite, tests, model):
+    """The tests that took over half their limit by the clock, slowest first,
+    each with its limit."""
+    for test, clock in sorted(tests.items(), key=lambda test: -test[1]):
+        limit = (LET_OVER[test][0] if test in LET_OVER else A_TEST) * factor_of(suite, model)
+        if clock > limit / 2:
+            yield test, limit
+
+
+def spend(command, environment=None, shown=True):
     """Runs a command: its exit status, seconds of processor time, seconds by
     the clock, and the lines it wrote."""
     began = time.monotonic()
-    child = subprocess.Popen(command, cwd=folder, env=environment, stdout=subprocess.PIPE)
+    child = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE)
     lines = []
     for line in child.stdout:
         if shown:
@@ -136,46 +152,39 @@ def name_of(binary):
 
 
 def run(binary, arguments, kept_in):
-    status, processor, clock, lines = spend([binary, *arguments, *REPORT_TIME], None, with_times())
+    status, processor, clock, lines = spend([binary, *arguments, *REPORT_TIME], with_times())
     results = [found for found in map(RESULT.match, lines) if found]
-    if results:
+    # Tests that failed say so themselves, and nothing holds them to a cap.
+    if results and status == 0:
         passed, ignored, filtered = (int(count) for count in results[-1].groups())
+        name = name_of(binary)
+        tests = {found[1]: float(found[2]) for found in map(TEST.match, lines) if found}
         suite = Suite(
-            name=name_of(binary),
-            binary=os.path.abspath(binary),
-            folder=os.getcwd(),
-            # What cargo tells a test, for a run of one test without cargo.
-            environment={
-                name: value
-                for name, value in os.environ.items()
-                if name.startswith("CARGO") or name == "LD_LIBRARY_PATH"
-            },
+            name=name,
             processor=processor,
             clock=clock,
             passed=passed,
             ignored=ignored,
             filtered=filtered,
-            tests={found[1]: float(found[2]) for found in map(TEST.match, lines) if found},
+            tests=tests,
+            alone={test: alone(binary, test) for test, _ in slow(name, tests, model_of_processor())},
         )
         with open(kept_in, "a", encoding="utf-8") as file:
             file.write(json.dumps(suite._asdict()) + "\n")
     return status if status >= 0 else 128 - status
 
 
-def alone(suite, test):
-    """The processor time of one test run by itself, or None if it failed."""
-    status, processor, _, lines = spend(
-        [suite.binary, "--exact", test], suite.folder, {**os.environ, **suite.environment}, False
-    )
+def alone(binary, test):
+    """The processor time of one test run by itself, and what it wrote if it
+    did not pass."""
+    status, processor, _, lines = spend([binary, "--exact", test], shown=False)
     results = [found for found in map(RESULT.match, lines) if found]
-    return processor if status == 0 and results and results[-1][1] == "1" else None
+    passed = status == 0 and results and results[-1][1] == "1"
+    return processor, None if passed else [*lines, f"exit status {status}"]
 
 
-def hold(suites, model, alone):
-    """What to say of the suites, and what is wrong with them.
-
-    `alone(suite, test)` is asked for the time of a test by itself."""
-    factors = MACHINES.get(model, UNKNOWN)
+def hold(suites, model):
+    """What to say of the suites, and what is wrong with them."""
     said = [f"processor: {model}"]
     wrong = []
     if model not in MACHINES:
@@ -187,35 +196,35 @@ def hold(suites, model, alone):
     for name in CAPS:
         if not any(suite.name == name for suite in suites):
             wrong.append(f"{name}: its tests did not run")
+    for test in LET_OVER:
+        if not any(test in suite.tests for suite in suites):
+            wrong.append(f"{test}: let over the limit in LET_OVER, and no test of that name ran")
     for suite in suites:
         if suite.passed == 0 and suite.name not in CAPS:
             continue
-        factor = factors.get(suite.name, factors[ANY])
-        cap = CAPS.get(suite.name, OTHERS) * factor
+        cap = CAPS.get(suite.name, OTHERS) * factor_of(suite.name, model)
         said.append(
             f"{suite.name}: {suite.processor:.0f} s of processor time, cap {cap:.0f} s here"
             f" ({suite.clock:.0f} s by the clock, {suite.passed} passed, {suite.ignored} ignored)"
         )
-        if suite.filtered or not suite.passed or not suite.tests:
+        if suite.filtered or not suite.passed or len(suite.tests) != suite.passed:
             wrong.append(
                 f"{suite.name}: not the whole of its tests, or their times were not read:"
                 f" {suite.passed} passed, {suite.filtered} left out, {len(suite.tests)} timed"
             )
-        slowest = sorted(suite.tests.items(), key=lambda test: -test[1])
         if suite.processor > cap:
+            slowest = sorted(suite.tests.items(), key=lambda test: -test[1])
             over = suite.processor - cap
             wrong.append(
                 f"{suite.name}: {suite.processor:.0f} s of processor time is {over:.0f} s"
                 f" ({over / cap:.0%}) over its cap of {cap:.0f} s here; the slowest by the clock:"
             )
             wrong += [f"    {clock:6.1f} s  {test}" for test, clock in slowest[:20]]
-        for test, clock in slowest:
-            limit = (LET_OVER[test][0] if test in LET_OVER else A_TEST) * factor
-            if clock <= limit / 2:
-                continue
-            took = alone(suite, test)
-            if took is None:
-                wrong.append(f"{test}: failed when run alone")
+        for test, limit in slow(suite.name, suite.tests, model):
+            took, failed = suite.alone[test]
+            if failed:
+                wrong.append(f"{test}: passed among the others, and not when run alone, which said:")
+                wrong += [f"    {line}" for line in failed]
                 continue
             said.append(f"    alone {took:5.1f} s, limit {limit:.0f} s here  {test}")
             if took > limit:
@@ -243,7 +252,7 @@ def main(arguments):
         sys.exit("test_cost: run BINARY ARGS..., or hold")
     with open(kept_in, encoding="utf-8") as file:
         suites = [Suite(**json.loads(line)) for line in file]
-    said, wrong = hold(suites, model_of_processor(), alone)
+    said, wrong = hold(suites, model_of_processor())
     print("\n".join(said))
     if wrong:
         print("\nThe caps are in scripts/test_cost.py, which says what may be done about them.")
