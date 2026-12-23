@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The mask's door (`volume/mask_edit.rs`), and the two tools that say what
+//! they cannot change through it, held to the same edit with every brick
+//! visited on one core; and what it marks (issues 667, 503 and 508).
+
+use glam::{IVec3, Vec3};
+use proptest::prelude::*;
+
+use super::{Volume, without_settled};
+use crate::brick::{BRICK_DIM, BrickCoord};
+use crate::mask::PROTECTED;
+use crate::mask::stroke::{MaskOp, MaskStroke};
+use crate::testing::tally::{Grid, counted};
+use crate::testing::{assert_marked_where_drawn_differently, float_in, meshes, same_grids};
+use crate::{Brush, BrushDirection, BrushScratch, MirrorAxis, Stamp, Symmetry};
+
+const SIDE: i32 = BRICK_DIM as i32;
+
+/// A ball with some of it masked: a slab protected whole, bricks of one value
+/// among it, and a soft ramp beside it.
+fn body(inverted: bool) -> Volume {
+    let mut volume = Volume::new(1.0);
+    volume.seed_sphere(Vec3::ZERO, 26.0);
+    if inverted {
+        volume.flip_mask_polarity();
+    }
+    let (lo, hi) = (IVec3::splat(-2 * SIDE), IVec3::splat(2 * SIDE - 1));
+    volume.edit_mask(lo, hi, |voxel, _, _| match voxel.x {
+        ..0 => PROTECTED,
+        x if voxel.y < 0 => (255 - x * 8).max(0) as u8,
+        _ => 0,
+    });
+    volume.mask_mut().collapse();
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// `edit` done as the application does it and with every shortcut off, in a
+/// stroke or out of one: the same after it, undone and redone. How many
+/// bricks of the mask its record holds.
+fn both_ways(
+    start: &Volume,
+    stroke: bool,
+    edit: impl Fn(&mut Volume),
+) -> Result<Option<usize>, String> {
+    let run = |volume: &mut Volume| {
+        if stroke {
+            volume.begin_stroke();
+        }
+        edit(volume);
+        if stroke { volume.end_stroke() } else { None }
+    };
+    let (mut one, mut other) = (start.duplicated(IVec3::ZERO), start.duplicated(IVec3::ZERO));
+    let record = run(&mut one);
+    let whole = without_settled(|| run(&mut other));
+    same_grids(&one, &other)?;
+    let (Some(record), Some(whole)) = (record, whole) else {
+        return Ok(None);
+    };
+    if record.mask_len() != whole.mask_len() {
+        return Err(format!("{} bricks recorded, not {}", record.mask_len(), whole.mask_len()));
+    }
+    let bricks = record.mask_len();
+    let redo = one.apply_edit(record);
+    let redo_whole = other.apply_edit(whole);
+    same_grids(&one, start).map_err(|why| format!("undone, {why}"))?;
+    same_grids(&other, start).map_err(|why| format!("undone, of all: {why}"))?;
+    one.apply_edit(redo);
+    other.apply_edit(redo_whole);
+    same_grids(&one, &other).map_err(|why| format!("redone, {why}"))?;
+    Ok(Some(bricks))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// Any box, small enough for one core or big enough for all of them, by
+    /// an edit that reads what is there and leaves some of it alone.
+    #[test]
+    fn an_edit_of_the_mask_is_the_same_across_the_cores(
+        lo in prop::array::uniform3(-40_i32..10),
+        span in prop::array::uniform3(0_i32..60),
+        inverted in any::<bool>(),
+        stroke in any::<bool>(),
+        add in any::<u8>(),
+    ) {
+        let lo = IVec3::from_array(lo);
+        let agreed = both_ways(&body(inverted), stroke, |volume| {
+            volume.edit_mask(lo, lo + IVec3::from_array(span), |voxel, _, held| {
+                if voxel.element_sum() % 3 == 0 { held } else { held.wrapping_add(add) }
+            });
+        });
+        prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
+    }
+
+    /// Any stroke of the mask brush, raising, lowering or blurring, mirrored
+    /// or not, over protected, soft and free, stamps crossing each other.
+    #[test]
+    fn a_stroke_of_the_mask_is_the_stroke_of_every_voxel(
+        op in prop_oneof![Just(MaskOp::Raise), Just(MaskOp::Lower), Just(MaskOp::Blur)],
+        at in prop::array::uniform3(-26.0_f32..26.0),
+        step in prop::array::uniform3(-6.0_f32..6.0),
+        radius in 2.0_f32..24.0,
+        strength in float_in(0.05..=1.0),
+        inverted in any::<bool>(),
+        mirrored in any::<bool>(),
+    ) {
+        let brush = Brush { radius, strength, ..Brush::default() };
+        let symmetry = Symmetry::OFF.with_axis(MirrorAxis::X, mirrored);
+        let agreed = both_ways(&body(inverted), true, |volume| {
+            let mut stroke = MaskStroke::new();
+            stroke.begin();
+            let mut scratch = BrushScratch::new();
+            for at_step in [0.0, 1.0, 2.0, 0.5] {
+                let centre = Vec3::from_array(at) + Vec3::from_array(step) * at_step;
+                let stamp = Stamp::new(centre, Vec3::X, BrushDirection::Add);
+                stroke.stamp(&brush, volume, &stamp, op, symmetry, Vec3::ZERO, &mut scratch);
+            }
+        });
+        prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
+    }
+
+    /// Whatever box is written, every brick drawn differently after it is
+    /// marked. The mask shows as the overlay, which a mesh carries.
+    #[test]
+    fn an_edit_of_the_mask_marks_what_is_drawn_differently(
+        lo in prop::array::uniform3(-34_i32..30),
+        span in prop::array::uniform3(0_i32..12),
+        value in any::<u8>(),
+    ) {
+        let mut volume = body(false);
+        let lo = IVec3::from_array(lo);
+        let before = meshes(&volume);
+        volume.edit_mask(lo, lo + IVec3::from_array(span), |_, _, _| value);
+        let mut marked = Vec::new();
+        volume.take_dirty(&mut marked);
+        assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, "a mask box");
+    }
+}
+
+/// A brick the edit leaves as it was stays as it was: of one value or not
+/// there at all, out of the record and unmarked; and what changed marks
+/// itself and its neighbours, not the box round all of it.
+#[test]
+fn a_brick_the_edit_leaves_alone_is_left_alone() {
+    let start = body(false);
+    let (lo, hi) = (IVec3::splat(-2 * SIDE), IVec3::splat(2 * SIDE - 1));
+    let ends = [lo + 4, hi - 4];
+    let edit = |voxel: IVec3, _: Vec3, held: u8| if ends.contains(&voxel) { !held } else { held };
+    let record =
+        both_ways(&start, true, |volume| volume.edit_mask(lo, hi, edit)).expect("the same");
+    assert_eq!(record, Some(2), "bricks recorded");
+
+    let mut volume = start.duplicated(IVec3::ZERO);
+    volume.take_dirty(&mut Vec::new());
+    volume.edit_mask(lo, hi, edit);
+    for coord in start.mask().brick_coords() {
+        if !ends.map(BrickCoord::containing).contains(&coord) {
+            let (was, is) = (start.mask().slab(coord).fill(), volume.mask().slab(coord).fill());
+            assert_eq!(was, is, "{coord:?} was opened");
+        }
+    }
+    let mut marked = Vec::new();
+    volume.take_dirty(&mut marked);
+    assert!(!marked.is_empty(), "nothing was marked");
+    for coord in marked {
+        let beside = ends
+            .iter()
+            .any(|&end| (coord.0 - BrickCoord::containing(end).0).abs().max_element() <= 1);
+        assert!(beside, "{coord:?} marked, and neither changed nor beside one that did");
+    }
+}
+
+/// A brush over what is already masked solid visits none of it, and one over
+/// a corner of its box that its ball misses does not either.
+#[test]
+fn a_mask_brush_opens_no_brick_it_has_nothing_to_give() {
+    let brush = Brush { radius: 20.0, strength: 1.0, ..Brush::default() };
+    let visited = |op, at: Vec3| {
+        let mut volume = body(false);
+        let ((), tally) = counted(|| {
+            let mut stroke = MaskStroke::new();
+            stroke.begin();
+            let stamp = Stamp::new(at, Vec3::X, BrushDirection::Add);
+            let mut scratch = BrushScratch::new();
+            stroke.stamp(&brush, &mut volume, &stamp, op, Symmetry::OFF, Vec3::ZERO, &mut scratch);
+        });
+        tally.visited_in(Grid::Mask)
+    };
+    let solid = Vec3::new(-30.0, 0.0, 0.0);
+    assert_eq!(visited(MaskOp::Raise, solid), 0, "raised what was raised");
+    assert_eq!(visited(MaskOp::Blur, solid), 0, "blurred what is one value all round");
+    assert!(visited(MaskOp::Lower, solid) > 0, "lowered nothing");
+    // The bricks past x = 0 and y = 0 both start 15 voxels off on two axes,
+    // which is 21.2 off.
+    let by_a_corner = Vec3::new(-15.0, -15.0, -16.0);
+    let box_of_it = 41_u64.pow(3);
+    let opened = visited(MaskOp::Lower, by_a_corner);
+    assert!(opened > 0 && opened < box_of_it, "opened {opened} of {box_of_it}");
+}

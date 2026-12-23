@@ -358,3 +358,7 @@ mod twins_tests;
 // The verdict on a brick against its oracle, on each road that asks it.
 #[cfg(test)]
 mod skip_both_ways_tests;
+
+// A Move's three grids against the same, of every brick visited on one core.
+#[cfg(test)]
+mod move_grids_tests;

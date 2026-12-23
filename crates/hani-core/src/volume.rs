@@ -61,6 +61,11 @@ pub use mask_region::RegionOp;
 #[cfg(test)]
 mod marks_tests;
 
+// The mask's door leaves what every voxel visited on one core leaves. See
+// `volume/mask_edit_tests.rs`.
+#[cfg(test)]
+mod mask_edit_tests;
+
 // What reads or writes every voxel gives what a voxel at a time gives. See
 // `volume/scan_tests.rs`.
 #[cfg(test)]
@@ -1967,7 +1972,7 @@ impl Volume {
     ///
     /// What lets a stroke lay one layer however often it crosses itself:
     /// every stamp works from what was there before any of them. See
-    /// `brush::compound::layer`, and [`Volume::edit_paint_over`], which is
+    /// `brush::compound::layer`, and [`Volume::edit_paint_where`], which is
     /// the same idea for paint.
     pub fn snapshot_before(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
         self.snapshot_of(lo, hi, region, |coord| self.brick_before(coord));

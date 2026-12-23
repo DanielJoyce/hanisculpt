@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A Move writes three grids, and plans each: it opens no brick it can say
+//! it does not change, and writes the rest across the cores. Held here to the
+//! same Move with every brick of its box visited, a voxel at a time on one
+//! core: the field, the mask as it is stored, the paint of every layer, and
+//! what undo and redo make of them, all to the bit (issue 667).
+//!
+//! The drag goes out and comes back. That is where a skip is easily wrong: a
+//! brick the lock knows as one value, that a longer drag has since written,
+//! is the very one that has to be written again.
+
+use glam::{IVec3, Vec3};
+use proptest::prelude::*;
+
+use super::skip::Skipping;
+use super::*;
+use crate::brick::{BRICK_DIM, BrickCoord};
+use crate::mask::PROTECTED;
+use crate::paint::layers::Blend;
+use crate::testing::same_grids;
+use crate::testing::tally::{Grid, Tally, counted};
+use crate::volume::without_settled;
+
+const CENTRE: Vec3 = Vec3::splat(48.0);
+const RADIUS: f32 = 30.0;
+
+/// What is masked before the Move.
+#[derive(Clone, Copy, Debug)]
+enum Masking {
+    None,
+    /// A soft ball of protection, about a place on the surface.
+    Soft(Vec3, f32),
+    /// Every second brick protected whole, and the others free.
+    Checker,
+    /// Everything protected but a ball by the surface, with a soft edge.
+    AllBut(Vec3, f32),
+}
+
+/// A ball in three layers of paint under `masking`: the lowest layer coats
+/// all of it in one colour, the next has a patch of stripes, and the top one
+/// a brick or two and nothing else.
+fn body(masking: Masking, inverted: bool) -> Volume {
+    let mut volume = Volume::new(1.0);
+    volume.seed_sphere(CENTRE, RADIUS);
+    let (lo, hi) = (IVec3::splat(8), IVec3::splat(88));
+    volume.edit_paint(lo, hi, |_, _, _, _| [200, 40, 30, 255]);
+    volume.add_layer("stripes", Blend::default()).expect("room for a layer");
+    volume.edit_paint(lo, IVec3::new(88, 50, 88), |voxel, _, _, _| {
+        [(voxel.x * 9) as u8, (voxel.y * 5) as u8, 90, (voxel.z * 4) as u8]
+    });
+    volume.add_layer("a corner", Blend::default()).expect("room for a layer");
+    volume.edit_paint(IVec3::splat(64), hi, |_, _, _, _| [10, 220, 30, 128]);
+    if inverted {
+        volume.flip_mask_polarity();
+    }
+    let soft = |distance: f32, radius: f32| {
+        ((1.0 - distance / radius).clamp(0.0, 1.0) * 1.6 * 255.0).min(255.0).round() as u8
+    };
+    volume.edit_mask(lo - BRICK_DIM as i32, hi + BRICK_DIM as i32, |voxel, position, _| {
+        match masking {
+            Masking::None => 0,
+            Masking::Soft(at, radius) => soft(position.distance(at), radius),
+            Masking::AllBut(at, radius) => PROTECTED - soft(position.distance(at), radius),
+            Masking::Checker => {
+                let brick = BrickCoord::containing(voxel).0;
+                if (brick.x + brick.y + brick.z) % 2 == 0 { PROTECTED } else { 0 }
+            }
+        }
+    });
+    // As a stroke leaves them: a brick of one value is one.
+    volume.mask_mut().collapse();
+    volume.edit_each_layer(|volume, _| volume.paint_mut().collapse());
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// One gesture through `drags`, and what undo and redo leave after it.
+fn moved(
+    start: &Volume,
+    (brush, at): (&Brush, Vec3),
+    (symmetry, centre): (Symmetry, Vec3),
+    drags: &[Vec3],
+    skipping: Skipping,
+) -> ([Volume; 3], Tally) {
+    let mut volume = start.duplicated(IVec3::ZERO);
+    let (edit, tally) = counted(|| {
+        volume.begin_stroke();
+        let mut stroke = MoveStroke::new();
+        stroke.begin(BrushScratch::new().settle(&mut volume), brush, at, symmetry, centre);
+        for drag in drags {
+            let to = at + *drag;
+            stroke.drag_to_where(BrushScratch::new().settle(&mut volume), to, 1.0, skipping);
+        }
+        stroke.end();
+        volume.end_stroke()
+    });
+    let copy = |volume: &Volume| volume.duplicated(IVec3::ZERO);
+    let after = copy(&volume);
+    let Some(edit) = edit else {
+        return ([copy(&after), copy(&after), after], tally);
+    };
+    let redo = volume.apply_edit(edit);
+    let undone = copy(&volume);
+    volume.apply_edit(redo);
+    ([after, undone, volume], tally)
+}
+
+/// The two ways agree on `drags`; what each visited.
+fn both_ways(
+    start: &Volume,
+    grip: (&Brush, Vec3),
+    symmetry: (Symmetry, Vec3),
+    drags: &[Vec3],
+) -> Result<[Tally; 2], String> {
+    let (planned, some) = moved(start, grip, symmetry, drags, Skipping::On);
+    let (whole, all) = without_settled(|| moved(start, grip, symmetry, drags, Skipping::Off));
+    for (what, (one, other)) in ["moved", "undone", "redone"].iter().zip(planned.iter().zip(&whole))
+    {
+        same_grids(one, other).map_err(|why| format!("{what}: {why}"))?;
+    }
+    Ok([some, all])
+}
+
+fn on_the_ball((theta, phi): (f32, f32)) -> Vec3 {
+    CENTRE + RADIUS * Vec3::new(phi.cos() * theta.cos(), phi.sin(), phi.cos() * theta.sin())
+}
+
+fn symmetry() -> impl Strategy<Value = (Symmetry, Vec3)> {
+    let mirrored = Symmetry::OFF.with_axis(MirrorAxis::X, true);
+    prop_oneof![
+        Just((Symmetry::OFF, Vec3::ZERO)),
+        Just((mirrored, CENTRE)),
+        Just((mirrored.with_radial(3, MirrorAxis::Y), CENTRE + Vec3::new(1.5, -2.0, 0.5))),
+    ]
+}
+
+fn place() -> impl Strategy<Value = Vec3> {
+    (0.0_f32..6.28, -1.5_f32..1.5).prop_map(on_the_ball)
+}
+
+fn masking() -> impl Strategy<Value = Masking> {
+    prop_oneof![
+        Just(Masking::None),
+        (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::Soft(at, radius)),
+        Just(Masking::Checker),
+        (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::AllBut(at, radius)),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// For any mask, either way up, any grip, any symmetry, and a drag that
+    /// goes out and comes some or all of the way back.
+    #[test]
+    fn a_planned_move_is_the_move_of_every_voxel(
+        masking in masking(),
+        inverted in any::<bool>(),
+        at in place(),
+        symmetry in symmetry(),
+        radius in 8.0_f32..20.0,
+        out in prop::array::uniform3(-16.0_f32..16.0),
+        back in prop_oneof![Just(0.0_f32), 0.0_f32..0.6],
+    ) {
+        let start = body(masking, inverted);
+        let brush = Brush { kind: BrushKind::Move, radius, strength: 0.9, ..Brush::default() };
+        let out = Vec3::from_array(out);
+        let drags = [out * 0.5, out, out * back];
+        let agreed = both_ways(&start, (&brush, at), symmetry, &drags);
+        prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
+    }
+}
+
+/// A Move over a body of which all but a ball is protected opens few bricks
+/// of any of the three grids, and leaves what opening them all leaves. The
+/// masked Move of the ticket.
+#[test]
+fn a_masked_move_opens_only_what_it_can_change() {
+    let at = CENTRE + Vec3::X * RADIUS;
+    let start = body(Masking::AllBut(at, 12.0), false);
+    let brush = Brush { kind: BrushKind::Move, radius: 40.0, strength: 0.9, ..Brush::default() };
+    let drags = [Vec3::Y * 8.0, Vec3::Y * 2.0];
+    let [some, all] =
+        both_ways(&start, (&brush, at), (Symmetry::OFF, Vec3::ZERO), &drags).expect("the same");
+    for grid in [Grid::Field, Grid::Mask, Grid::Paint] {
+        let (some, all) = (some.visited_in(grid), all.visited_in(grid));
+        assert!(some > 0, "{grid:?}: nothing was visited");
+        assert!(some * 2 < all, "{grid:?}: visited {some} voxels of {all}");
+    }
+}
