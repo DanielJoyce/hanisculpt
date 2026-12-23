@@ -12,7 +12,7 @@ use super::skip::{Alone, Plane, Stamped};
 use super::{
     Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, MAX_STAMP_VOXELS,
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Skipping, Stamp, Symmetry, admit, build_up,
-    compound, reach, runs,
+    compound, runs,
 };
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::volume::{BrickPreview, Volume};

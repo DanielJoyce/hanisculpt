@@ -25,12 +25,22 @@
 //! this branch makes Smooth's wider move once a frame
 //! (`BrushScratch::smooth_by_frames`); a line that says `frames` is taken
 //! out for main, which has neither.
+//!
+//! `HANI_THREADS=n` lays the strokes on `n` threads (0: as many as the
+//! machine has) and then times by the clock, since one thread's time on a
+//! core is no longer the stamp's: for that the machine wants to be idle
+//! (`HANI_CARGO_ALONE=1 scripts/cargo-serial.sh run ...`). `HANI_RADII=a,b`
+//! lays strokes of those radii, in voxels, in place of the three.
 
 use glam::Vec3;
 use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp, Volume};
 
-/// The time this thread has been on a core, in nanoseconds.
-fn on_core() -> u64 {
+/// The time this thread has been on a core, in nanoseconds; with
+/// `by_the_clock`, the time since `began`.
+fn on_core(by_the_clock: bool, began: std::time::Instant) -> u64 {
+    if by_the_clock {
+        return began.elapsed().as_nanos() as u64;
+    }
     std::fs::read_to_string("/proc/thread-self/schedstat")
         .ok()
         .and_then(|line| line.split_whitespace().next().and_then(|first| first.parse().ok()))
@@ -38,17 +48,27 @@ fn on_core() -> u64 {
 }
 
 fn main() {
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("a pool");
+    let threads: usize =
+        std::env::var("HANI_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool");
+    let radii: Option<Vec<f32>> = std::env::var("HANI_RADII")
+        .ok()
+        .map(|list| list.split(',').filter_map(|radius| radius.trim().parse().ok()).collect());
     let frame: usize = std::env::var("HANI_FRAME").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
-    println!("frames of {frame} stamps");
+    println!("frames of {frame} stamps, on {} threads", pool.current_num_threads());
     println!("| stroke | frames | mean ms | median ms | 95th ms | most ms |");
     println!("|---|---|---|---|---|---|");
-    for (name, radius_voxels) in [
-        ("ball, 3 mm at 0.25 mm", 12.0_f32),
-        ("3 mm at 0.0625 mm", 48.0),
-        ("8 mm at 0.0625 mm", 128.0),
-    ] {
-        let times = pool.install(|| stroke(radius_voxels, frame));
+    let named = [
+        ("ball, 3 mm at 0.25 mm".to_owned(), 12.0_f32),
+        ("3 mm at 0.0625 mm".to_owned(), 48.0),
+        ("8 mm at 0.0625 mm".to_owned(), 128.0),
+    ];
+    let strokes = match radii {
+        Some(radii) => radii.iter().map(|&radius| (format!("{radius} voxels"), radius)).collect(),
+        None => named.to_vec(),
+    };
+    for (name, radius_voxels) in strokes {
+        let times = pool.install(|| stroke(radius_voxels, frame, threads != 1));
         let mut sorted = times.clone();
         sorted.sort_by(f64::total_cmp);
         let at = |share: f64| sorted[((sorted.len() - 1) as f64 * share).round() as usize];
@@ -64,8 +84,11 @@ fn main() {
 }
 
 /// Three strokes of Smooth at 0.5 with a brush of `radius_voxels`, and the
-/// milliseconds of a core each frame of `frame` stamps took.
-fn stroke(radius_voxels: f32, frame: usize) -> Vec<f64> {
+/// milliseconds of a core each frame of `frame` stamps took, or with
+/// `by_the_clock` the milliseconds that passed.
+fn stroke(radius_voxels: f32, frame: usize, by_the_clock: bool) -> Vec<f64> {
+    let began = std::time::Instant::now();
+    let on_core = || on_core(by_the_clock, began);
     let voxel = 1.0_f32;
     let ball = 4.0 * radius_voxels;
     let mut volume = Volume::new(voxel);

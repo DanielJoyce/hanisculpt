@@ -682,7 +682,13 @@ impl Smoothed<'_> {
     /// blur keeps, has no way, and all of it is faced.
     #[inline]
     pub(crate) fn shift(&self, foot: Vec3, six: [f32; 6], own: f32) -> (f32, f32) {
-        let [blurred, slope, way_x, way_y, way_z, _] = self.at(foot);
+        self.faced(self.at(foot), six, own)
+    }
+
+    /// [`Smoothed::shift`], of a cell already read at the foot.
+    #[inline]
+    fn faced(&self, cell: Cell, six: [f32; 6], own: f32) -> (f32, f32) {
+        let [blurred, slope, way_x, way_y, way_z, _] = cell;
         let slope = if slope < FLAT { FLAT } else { slope };
         let shift = blurred / slope;
         if !self.ways {
@@ -704,13 +710,6 @@ impl Smoothed<'_> {
             along
         };
         (shift, facing)
-    }
-
-    /// EXPERIMENT: the way up from the blurred surface at `foot`, and how
-    /// far `foot` stands from it, in voxels.
-    pub(crate) fn stands(&self, foot: Vec3) -> (Vec3, f32) {
-        let [_, _, x, y, z, far] = self.at(foot);
-        (Vec3::new(x, y, z), far)
     }
 }
 
