@@ -1021,8 +1021,9 @@ fn painted_all_over() -> Hani {
 /// documents of [`what_syncing_costs`]: at the press, by the message the
 /// file dialog sends, of which the copy of the document is timed alone too,
 /// and at the answer. And how long the save takes from the one to the other,
-/// on the thread that writes. Printed, not asserted; the folder is named as
-/// there.
+/// on the thread that writes, and what a dab of Draw takes, made at once after
+/// the press and so while the copy is held, and made with no save under way.
+/// Printed, not asserted; the folder is named as there.
 ///
 /// ```text
 /// HANI_MEASURE_IN=<folder> cargo test --release -p hani-app -- --ignored --nocapture what_a_save_holds
@@ -1038,9 +1039,16 @@ fn what_a_save_holds() {
     let mut app = painted_all_over();
     app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    let dab = |app: &mut Hani| {
+        let began = Instant::now();
+        press(app, centre_of_viewport());
+        release(app);
+        began.elapsed()
+    };
     for what in ["painted ball", "a third of the voxel"] {
         let path = folder.join("kept.hani");
-        let mut spent = [const { Vec::new() }; 4];
+        let mut spent = [const { Vec::new() }; 6];
         for _ in 0..11 {
             let began = Instant::now();
             let copy = app.doc.snapshot();
@@ -1056,8 +1064,32 @@ fn what_a_save_holds() {
             spent[3].push(began.elapsed());
             assert!(app.status.starts_with("saved"), "{}", app.status);
         }
-        println!("{what}, {} bytes, of 11:", std::fs::metadata(&path).unwrap().len());
-        let named = ["the copy alone", "the press", "until it is down", "the answer"];
+        // The dabs after all the presses: one between two presses leaves the
+        // allocator memory that the next copy is made in for less.
+        for _ in 0..11 {
+            update(&mut app, Message::SaveChosen(Some(path.clone())));
+            spent[4].push(dab(&mut app));
+            app.autosave.writer.settle();
+            update(&mut app, Message::SaveAnswered);
+            update(&mut app, Message::Undo);
+            spent[5].push(dab(&mut app));
+            update(&mut app, Message::Undo);
+        }
+        let held = app.doc.active_volume().stats();
+        println!(
+            "{what}, {} bytes, {} dense bricks and {} of paint, of 11:",
+            std::fs::metadata(&path).unwrap().len(),
+            held.dense_bricks,
+            held.paint_dense_bricks
+        );
+        let named = [
+            "the copy alone",
+            "the press",
+            "until it is down",
+            "the answer",
+            "a dab while it is written",
+            "a dab with no save",
+        ];
         for (name, mut spent) in named.into_iter().zip(spent) {
             spent.sort();
             let ms = |at: usize| spent[at].as_secs_f64() * 1000.0;

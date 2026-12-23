@@ -4,11 +4,12 @@
 //!
 //! The save used to be one call on the thread that draws: encoding, writing,
 //! reading back, syncing and renaming, 222 ms for a file of 350 MB. What that
-//! thread pays now is a copy of the document ([`Document::snapshot`]), 193 ms
-//! of the 222 until a copy shares its bricks (issue 649), and the disk no
-//! longer counts (`docs/PERFORMANCE.md`). So the file is what the document was
-//! at the press whatever is done to it afterwards; the rest is the writing
-//! thread's (`app/writer.rs`).
+//! thread pays now is a copy of the document ([`Document::snapshot`]), which
+//! shares the field's bricks and has the mask and the paint copied whole: 66 ms
+//! for that file, which is painted all over, and the disk no longer
+//! counts (`docs/PERFORMANCE.md`). So the file is what the document was at the
+//! press whatever is done to it afterwards; the rest is the writing thread's
+//! (`app/writer.rs`).
 //!
 //! What follows a save follows its answer ([`Hani::save_answered`]) and not
 //! the press:
@@ -173,7 +174,10 @@ impl Hani {
     }
 
     /// Whether the memory ceiling has room for one more copy of the document
-    /// beside it and the copies being written.
+    /// beside it and the copies being written, each counted at its full size.
+    /// That is what one comes to if every brick is changed while it is written;
+    /// one that is not changed shares its bricks and takes much less (issue
+    /// 661).
     fn has_room_for_a_copy(&self) -> bool {
         let copies = 1 + self.saves.waiting.len() as u64 + u64::from(self.saves.under_way());
         let charged = hani_core::project::charged(&self.doc);
@@ -181,7 +185,7 @@ impl Hani {
     }
 
     /// Save with no copy made, on the thread that draws: for a document past
-    /// half the memory ceiling, where a copy would go past the ceiling.
+    /// half the memory ceiling, where a copy could go past the ceiling.
     fn save_in_place(&mut self, path: PathBuf) -> Task<Message> {
         self.take_every_answer();
         self.autosave.settle();
