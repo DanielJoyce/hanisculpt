@@ -439,7 +439,7 @@ impl Reached {
     /// [`Volume::edit_voxels_leaving`] has them.
     pub(super) fn leave(&self, coord: BrickCoord, lines: &mut [u32; BRICK_DIM * BRICK_DIM]) {
         let reached = &self.brick(coord).reached;
-        for (z, layer) in lines.chunks_exact_mut(BRICK_DIM).enumerate() {
+        for (z, layer) in lines.as_chunks_mut::<BRICK_DIM>().0.iter_mut().enumerate() {
             for (y, line) in layer.iter_mut().enumerate() {
                 let row = (reached[z >> BLOCK_SHIFT] >> ((y >> BLOCK_SHIFT) * BLOCKS)) as u8;
                 for block in 0..BLOCKS {
