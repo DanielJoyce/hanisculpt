@@ -5,7 +5,7 @@
 # trees.sh, tried on a toy: a repository of two crates and one dependency with
 # a build script, and worktrees of it, in `.claude/scratch/` of this checkout.
 # It has locks, a log and a CARGO_HOME of its own, needs no network, and
-# takes about half a minute.
+# takes about ten seconds.
 #
 #   scripts/test-cargo-serial.sh
 #

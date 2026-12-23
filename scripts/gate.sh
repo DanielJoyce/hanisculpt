@@ -36,8 +36,9 @@
 # checkout's last gate is kept, passed or failed: the next gate of the same
 # checkout removes it, and any gate removes those of checkouts that are
 # gone, once their gate has ended (`run_folder_make` in cargo-serial.sh
-# says how that is known). The whole gate takes about a quarter of an hour on
-# the maintainer's laptop. A step that fails does not stop the ones after
+# says how that is known). The whole gate took 11 min 20 s on the maintainer's
+# laptop with nothing beside it and the tree built before (2026-12-22); it
+# takes longer beside other runs. A step that fails does not stop the ones after
 # it: the summary says which failed, and the exit status is the number of
 # steps that did.
 #
