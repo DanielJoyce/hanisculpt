@@ -18,7 +18,8 @@
 //! `said::is_a_press_or_release`, `flush::done_by_a_person`,
 //! `rows::lets_rows_wait`, `shape_reading::lets_stamps_wait` and
 //! `shape_reading::reads_the_films`, `workbench::leaves_the_bench`,
-//! `folds::may_add_rows` and `Hani::held_for_a_save` in `app/saving.rs`. `app/message_class_tests.rs` pins what each
+//! `folds::may_add_rows`, `dropped_drag::lets_a_stroke_go_on` and
+//! `saving::waits_for_a_save`. `app/message_class_tests.rs` pins what each
 //! answers for every message.
 //!
 //! Being an action is what lets the line a message writes win over the
@@ -55,12 +56,13 @@ pub(super) struct Class {
     pub(super) reads_the_films: bool,
     pub(super) leaves_the_bench: bool,
     pub(super) may_add_rows: bool,
+    pub(super) lets_a_stroke_go_on: bool,
     pub(super) waits_for_a_save: bool,
 }
 
 /// Most messages: somebody's action, which may add a row, and asks
-/// nothing else of the guards. A held gesture is finished first, a rename
-/// is committed, owed rows and stamps are laid.
+/// nothing else of the guards. A held gesture is finished first, a stroke
+/// among them, a rename is committed, owed rows and stamps are laid.
 const ACTION: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
@@ -74,6 +76,7 @@ const ACTION: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
     waits_for_a_save: false,
 };
 
@@ -93,6 +96,7 @@ const BY_ITSELF: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: true,
     waits_for_a_save: false,
 };
 
@@ -114,6 +118,46 @@ const ANSWER: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
+};
+
+/// What a person does in the middle of a stroke and goes on with it: an
+/// action, with the stroke's button still down.
+const IN_A_STROKE: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+    lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
+};
+
+/// The answer that takes what a person picked in hand: a brush, a map, a
+/// model, a decal, a stamp's picture. An answer, and a change of what is in
+/// hand.
+const TAKEN_IN_HAND: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: false,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+    lets_a_stroke_go_on: false,
     waits_for_a_save: false,
 };
 
@@ -132,6 +176,7 @@ const ROUND_A_GESTURE: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: true,
     waits_for_a_save: false,
 };
 
@@ -150,6 +195,7 @@ const OPENS_ANOTHER: Class = Class {
     reads_the_films: false,
     leaves_the_bench: true,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
     waits_for_a_save: true,
 };
 
@@ -171,6 +217,7 @@ const ABOUT_THE_DOCUMENT: Class = Class {
     reads_the_films: false,
     leaves_the_bench: true,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
     waits_for_a_save: false,
 };
 
@@ -190,6 +237,7 @@ const LETS_THE_DOCUMENT_GO: Class = Class {
     reads_the_films: false,
     leaves_the_bench: true,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
     waits_for_a_save: true,
 };
 
@@ -214,6 +262,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: false,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Pressed { .. }) => Class {
@@ -229,6 +278,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Released { .. }) => Class {
@@ -244,6 +294,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Scrolled { .. }) => Class {
@@ -259,6 +310,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Modifiers { .. }) => Class {
@@ -274,6 +326,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Moved, .. }) => Class {
@@ -289,6 +342,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Touch {
@@ -307,6 +361,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             // A pen's sample is taken at the top of `update`, before the
@@ -324,6 +379,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             // The SpaceMouse and the kernel's pen send a wake, and their
@@ -336,6 +392,25 @@ impl Message {
             | Message::GraphicsNamed(_)
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
+            // The brush's size and strength set, by a key or a number: the
+            // stroke goes on with them. The keys that show the mask, throw
+            // the lens (which ends what is drawn through it,
+            // `Hani::project`) and set the mirror; undo and redo, and a
+            // button of the pen that is set to one, which end the stroke
+            // themselves (`Hani::settled_for_a_history_step`); and the
+            // pointer coming up over the turn picture, which the stroke's
+            // own release follows.
+            Message::SizingStarted(..)
+            | Message::BrushRadiusScaled(..)
+            | Message::BrushRadiusChanged(..)
+            | Message::BrushStrengthChanged(..)
+            | Message::MaskPeekStarted
+            | Message::Lens(..)
+            | Message::SymmetryAxisToggled(..)
+            | Message::PenButton(..)
+            | Message::Undo
+            | Message::Redo
+            | Message::Turn(..) => IN_A_STROKE,
             // A modifier or a lock pressed alone is held round a gesture
             // (Shift for a slider's fine step, Ctrl before the wheel, AltGr
             // on the way to a character), and a dead key or Compose is on
@@ -355,8 +430,15 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
+            Message::Studio(
+                StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
+            )
+            | Message::Models(ModelsMessage::FileTaken(_))
+            | Message::Maps(MapsMessage::Taken(_))
+            | Message::Decal(DecalMessage::TakenIn(_)) => TAKEN_IN_HAND,
             // Answers: a file picked, a download, a printer, a timing, what
             // a browser keeps, a picture of the window taken.
             Message::PrinterAnswered(..)
@@ -365,12 +447,6 @@ impl Message {
             | Message::UpdateInstalled(_, Err(_))
             | Message::FitTestChosen(..)
             | Message::Cores(CoresMessage::Measured(_))
-            | Message::Studio(
-                StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
-            )
-            | Message::Models(ModelsMessage::FileTaken(_))
-            | Message::Maps(MapsMessage::Taken(_))
-            | Message::Decal(DecalMessage::TakenIn(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
             | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
             | Message::Shelf(
@@ -394,6 +470,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: true,
             },
             // A save is down, or is not. Its line is said over a prompt, and
@@ -411,6 +488,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
             // The answers that keep the document or put another in its
@@ -430,6 +508,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             // And the ones that put another document in this one's place.
@@ -446,16 +525,17 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: true,
             },
             Message::KeyPressed { .. }
             | Message::MenuClosed
             | Message::SizingEnded
             | Message::MaskPeekEnded => ROUND_A_GESTURE,
-            // Changing the tool keeps a placement going; framing the
-            // active body is how a user gets back to what they are
-            // placing, and changes no document state at all.
-            Message::ToolChanged(_) | Message::CameraFramedOnActive => Class {
+            // Framing the active body is how a user gets back to what they
+            // are placing, and changes no document state at all: a stroke
+            // goes on through it as through the other moves of the camera.
+            Message::CameraFramedOnActive => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -468,6 +548,25 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
+            // Changing the tool keeps a placement going, and ends a stroke
+            // of the tool put down.
+            Message::ToolChanged(_) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             Message::BodyRenameEdited(_) => Class {
@@ -483,6 +582,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             Message::WelcomeClosed => Class {
@@ -498,6 +598,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             // The sculpts a browser keeps (`app/shelf.rs`): offered by the
@@ -516,6 +617,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             Message::NewSculpt
@@ -538,6 +640,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: true,
             },
             Message::PrinterChecked => Class {
@@ -553,6 +656,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             // The File menu's entry that puts the crash net in the
@@ -570,6 +674,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: true,
             },
             Message::SaveRequested
@@ -587,6 +692,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             // An export, and the 3MF a slicer is handed, bake the colours
@@ -604,6 +710,7 @@ impl Message {
                 reads_the_films: true,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             // The file an export is written to: an answer, about the
@@ -621,6 +728,7 @@ impl Message {
                 reads_the_films: true,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
             Message::Export(_)
@@ -646,6 +754,7 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
                 waits_for_a_save: true,
             },
             Message::Shelf(
@@ -662,16 +771,11 @@ impl Message {
             | Message::BugReportCopied
             | Message::BugReportDismissed
             | Message::BrushKindChanged(..)
-            | Message::BrushRadiusChanged(..)
-            | Message::BrushStrengthChanged(..)
             | Message::FalloffChanged(..)
             | Message::PatternChanged(..)
             | Message::PatternScaleChanged(..)
             | Message::PatternDepthChanged(..)
-            | Message::SymmetryAxisToggled(..)
             | Message::Radial(..)
-            | Message::BrushRadiusScaled(..)
-            | Message::SizingStarted(..)
             | Message::DynamicRadiusToggled(..)
             | Message::PressedNothing
             | Message::OrientFace(..)
@@ -702,14 +806,11 @@ impl Message {
             | Message::Kept(..)
             | Message::Lighting(..)
             | Message::Snip(..)
-            | Message::PenButton(..)
             | Message::PenButtonSet(..)
             | Message::PressureToggled(..)
             | Message::PressureCurveChanged(..)
             | Message::TiltToggled(..)
             | Message::ResetPressurePeak
-            | Message::Undo
-            | Message::Redo
             | Message::RecentCleared
             | Message::WelcomeOpened
             | Message::UpdateDownloadRequested
@@ -763,7 +864,6 @@ impl Message {
             | Message::ThumbnailsToggled
             | Message::ShowMaskToggled
             | Message::MaskTintChanged(..)
-            | Message::MaskPeekStarted
             | Message::Studio(..)
             | Message::Form(..)
             | Message::Hollow(..)
@@ -772,10 +872,8 @@ impl Message {
             | Message::Reference(..)
             | Message::Keep(..)
             | Message::Scale(..)
-            | Message::Lens(..)
             | Message::Ceiling(..)
             | Message::DockWidth(..)
-            | Message::Turn(..)
             | Message::Revolve(..)
             | Message::Add(..)
             | Message::Models(..)

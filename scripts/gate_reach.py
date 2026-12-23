@@ -71,7 +71,7 @@ ROWS = [
     ),
     (
         (".github/", "scripts/cargo-serial.sh", "scripts/gate.sh")
-        + ("scripts/gate_reach.py", "scripts/gate_reach_test.py"),
+        + ("scripts/gate_names.py", "scripts/gate_reach.py", "scripts/gate_reach_test.py"),
         EVERYTHING,
         "the gate itself",
     ),

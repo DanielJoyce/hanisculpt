@@ -3,12 +3,13 @@
 //! What each guard of `update` answers for every message there is (issue
 //! 426).
 //!
-//! `update_once` asks twelve questions of a message before it does what
+//! `update_once` asks thirteen questions of a message before it does what
 //! the message says: whether it keeps an armed gizmo, closes the welcome
 //! card or the File menu, keeps a rename open, is somebody's action, is
-//! done by a person now, is a press or a release, lets owed rows or waiting stamps wait, reads the
-//! films, leaves the workbench, may add a row. Each is pinned here, for
-//! every variant of [`Message`], against what it is meant to answer.
+//! done by a person now, is a press or a release, lets owed rows or
+//! waiting stamps wait, lets a stroke in hand go on, reads the films,
+//! leaves the workbench, may add a row. Each is pinned here, for every
+//! variant of [`Message`], against what it is meant to answer.
 //!
 //! # Every variant, kept whole by the compiler
 //!
@@ -718,6 +719,60 @@ fn what_waits_for_a_save() {
                 | Message::ConfirmAnswered(ConfirmChoice::Discard)
                 | Message::UpdateInstallRequested(_)
                 | Message::UpdateInstalled(_, Ok(_))
+        )
+    });
+}
+
+/// What a stroke in hand goes on past. The tools, the brushes, the
+/// workspaces and everything of the document end it; what is walked here is
+/// what a hand does in the middle of one, and what no hand does.
+#[test]
+fn what_a_stroke_goes_on_past() {
+    pin("lets_a_stroke_go_on", dropped_drag::lets_a_stroke_go_on, |message| {
+        matches!(
+            message,
+            // The pointer, the pen and the keys round a gesture.
+            Message::Pointer(_)
+                | Message::PenSample(_)
+                | Message::PenButton(..)
+                // These two end the stroke themselves.
+                | Message::Undo
+                | Message::Redo
+                | Message::MenuClosed
+                | Message::SizingStarted(_)
+                | Message::SizingEnded
+                | Message::BrushRadiusScaled(_)
+                | Message::BrushRadiusChanged(_)
+                | Message::BrushStrengthChanged(_)
+                | Message::SymmetryAxisToggled(_)
+                | Message::MaskPeekStarted
+                | Message::MaskPeekEnded
+                | Message::Lens(_)
+                | Message::CameraFramedOnActive
+                | Message::Turn(_)
+                // The clock, a device and the window.
+                | Message::Frame
+                | Message::Wake
+                | Message::GraphicsNamed(_)
+                | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
+                // An answer that changes nothing in hand.
+                | Message::PrinterAnswered(_)
+                | Message::PaletteSynced(_)
+                | Message::UpdateChecked(_)
+                | Message::SaveAnswered
+                | Message::UpdateInstalled(..)
+                | Message::UpdateDownloaded(_)
+                | Message::FitTestChosen(_)
+                | Message::Reference(ReferenceMessage::Loaded(..))
+                | Message::Cores(CoresMessage::Measured(_))
+                | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
+                | Message::Shelf(
+                    ShelfMessage::Listed(_)
+                        | ShelfMessage::Saved { .. }
+                        | ShelfMessage::Fetched { .. }
+                        | ShelfMessage::Deleted { .. }
+                )
+                | Message::KeyPressed { .. }
         )
     });
 }

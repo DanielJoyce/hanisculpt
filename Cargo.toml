@@ -119,8 +119,16 @@ opt-level = 3
 # rounds. So sixteen seconds more to build after an edit to the core, and
 # seventy-one fewer to run the two suites. A backtrace through the core
 # still names its inlined frames, from the debug information.
+#
+# That information is the lines alone: a backtrace has the function, the file
+# and the line of each frame, and a debugger no variables. Measured on
+# 2026-12-22 (issue 642) with the machine to itself, one line changed in the
+# redistance, two rounds: the engine's unit tests build in 40 and 41 s in
+# place of 61 and 60, and the application's in 36 and 23 in place of 43 and
+# 30.
 [profile.dev.package.hani-core]
 opt-level = 3
+debug = "line-tables-only"
 
 [profile.bench]
 debug = true

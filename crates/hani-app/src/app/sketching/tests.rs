@@ -362,6 +362,77 @@ fn a_right_press_mid_polyline_is_not_a_point() {
     assert!(!app.unsaved, "a right press cut");
 }
 
+/// A card opened mid-drag drops a line half drawn: nothing cut, nothing
+/// left on the screen, and the release after it cuts nothing (issue 583).
+/// What was placed before the drag stays: the points of a Polyline, which
+/// Enter then cuts with, and a line up in Edit with the knot in hand.
+#[test]
+fn a_card_drops_a_drag_of_the_sketch_and_keeps_what_was_placed() {
+    let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
+    let button = PointerButton::Left;
+    let under_a_card = |app: &mut Hani| {
+        update(app, Message::PreferencesOpened);
+        assert!(app.drag.is_none(), "a drag is still held under the card");
+        pointer(app, PointerEvent::Released { button });
+        update(app, Message::PreferencesClosed);
+        assert_eq!(top_and_bottom(app), (true, true), "the drag was applied: {}", app.status);
+        assert_eq!(app.history.stats().undo_entries, 0);
+    };
+    let pressed = |x, y| PointerEvent::Pressed { button, position: at(x, y), size: SIZE };
+    let to = |x, y| PointerEvent::Moved { position: at(x, y), size: SIZE };
+
+    for shape in [Shape::Line, Shape::Freehand, Shape::Polyline] {
+        let mut app = cut_with(shape);
+        pointer(&mut app, pressed(0.1, 0.5));
+        pointer(&mut app, to(0.5, 0.5));
+        pointer(&mut app, to(0.9, 0.5));
+        under_a_card(&mut app);
+        assert!(app.sketch.sketcher.picture().is_none() || shape == Shape::Polyline);
+        // And the next line is one of its own.
+        update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Line)));
+        drag(&mut app, at(0.1, 0.5), at(0.9, 0.5));
+        assert_eq!(top_and_bottom(&app), (false, true), "{shape:?}: {}", app.status);
+    }
+
+    let mut app = cut_with(Shape::Polyline);
+    click(&mut app, at(0.1, 0.5));
+    click(&mut app, at(0.9, 0.5));
+    pointer(&mut app, pressed(0.95, 0.9));
+    pointer(&mut app, to(0.5, 0.9));
+    under_a_card(&mut app);
+    assert!(app.sketch.sketcher.picture().is_some(), "the points placed before were lost");
+
+    let mut app = cut_with(Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::Edit(true)));
+    drag(&mut app, at(0.1, 0.5), at(0.9, 0.5));
+    assert!(app.sketch.sketcher.is_up(), "no line up in Edit");
+    pointer(&mut app, pressed(0.9, 0.5));
+    pointer(&mut app, to(0.9, 0.52));
+    under_a_card(&mut app);
+    assert!(app.sketch.sketcher.is_up(), "the line in Edit was lost with its knot");
+    key(&mut app, Named::Enter);
+    assert_eq!(top_and_bottom(&app), (false, true), "{}", app.status);
+}
+
+/// The projection switched mid-drag drops a sketch being drawn whole, the
+/// points a Polyline has already with it: they were placed through the
+/// projection that went.
+#[test]
+fn the_lens_thrown_mid_drag_drops_the_whole_sketch() {
+    let mut app = cut_with(Shape::Polyline);
+    click(&mut app, at(0.1, 0.5));
+    click(&mut app, at(0.9, 0.5));
+    let position = at(0.95, 0.9);
+    let button = PointerButton::Left;
+    let pressed = PointerEvent::Pressed { button, position, size: SIZE };
+    update(&mut app, Message::Pointer(pressed));
+    assert!(app.drag.is_some());
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    assert!(app.drag.is_none() && !app.sketch.sketcher.is_up(), "a sketch outlived its lens");
+    update(&mut app, Message::Pointer(PointerEvent::Released { button }));
+    assert!(!app.sketch.sketcher.is_up() && !app.unsaved);
+}
+
 /// A right press during the drag of a Line is ignored, and the release of
 /// the left button cuts as it would have.
 #[test]

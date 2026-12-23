@@ -36,16 +36,17 @@
 //! Enter, the closing click of a Polyline or a Curve, Edit on) reads the
 //! keys at that press, even with a knot of the sketch held. Which it is,
 //! `Hani::sketch_event` is told by its caller, and passes on as a `Begun`:
-//! the Apply asks no drag. While the sketch's drag is held, the ring and
-//! the bar show what its release would apply.
+//! the Apply asks no drag. While a line's drag is held, the ring and the bar
+//! show what its release would apply; while a knot's is, whose release
+//! applies nothing, what an Apply now would.
 //!
 //! Here is the rule, once: [`Hani::smoothing`] and [`Hani::smooths_over`],
 //! each the stroke's while one is under way and the keys' otherwise. They
 //! are asked by the press (`Hani::sculpt_to`), the brush a stroke runs
 //! with, what the tool in hand reads (`Hani::tool_in_hand`, and through it
 //! the bar, the Space card, the ring, the S and U drags and the brackets),
-//! the prompts and the release (`Hani::release_the_press`). The Tool tab
-//! stays the tool in hand's, as it stays Draw's under Shift.
+//! and the prompts. The Tool tab stays the tool in hand's, as it stays
+//! Draw's under Shift.
 //!
 //! Over something to set down, in Sculpt only: in Transform's Place a part
 //! in hand is set down whatever keys are held, as before, and Shift begins
@@ -87,8 +88,11 @@ impl Hani {
     }
 
     /// What the stroke or the sketch's drag under way began as, if one is.
+    /// None while a knot of a sketch up in Edit is dragged: the Apply is
+    /// still to come, and reads the keys at its own press (issue 609).
     fn begun(&self) -> Option<Begun> {
         match self.drag?.kind {
+            DragKind::Cutting(..) if self.sketch.sketcher.editing() => None,
             DragKind::Sculpt(_, begun) | DragKind::Masking(begun) | DragKind::Cutting(_, begun) => {
                 Some(begun)
             }
@@ -129,33 +133,6 @@ impl Hani {
     /// alone.
     pub(super) fn stroke_touch(&self) -> PaintTouch {
         if self.blends_by_shift() { PaintTouch::Smooth } else { self.touch.kind }
-    }
-
-    /// At the press of a stroke that smooths over what is in hand: stop
-    /// drawing the preview of an insert's press that an earlier drag left
-    /// behind. At a press any press still held is stale, left by a drag that
-    /// ended without its release (a number key, a new document, a card
-    /// opened over it). The press itself is let go at the release
-    /// (`Hani::release_the_press`).
-    pub(super) fn drop_a_stale_preview(&mut self) {
-        if self.smooths_over() && !self.inserts.preview.is_empty() {
-            self.inserts.preview.clear();
-            self.refresh_overlay();
-        }
-    }
-
-    /// What the release of a drag of Sculpt or of the mask does with an
-    /// insert's press: sets down what it holds (`Hani::add_released`),
-    /// unless the drag smoothed over it. A smoothing sets nothing down and
-    /// lets go of whatever press another drag left behind, by whatever road
-    /// that drag ended. Its stroke was closed on that road, so nothing is
-    /// put back.
-    pub(super) fn release_the_press(&mut self) {
-        if self.smooths_over() {
-            self.let_go_of_the_press();
-        } else {
-            self.add_released();
-        }
     }
 
     /// Whether the pointer's moves kept for the frame (`Hani::pointer_in`)

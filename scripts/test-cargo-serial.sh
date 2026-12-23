@@ -100,6 +100,7 @@ speaks "$main/crates/engine" main
 crate "$main/crates/app" app 'engine = { path = "../engine" }\n'
 printf 'fn main() { println!("{}", engine::says()); }\n#[test]\nfn passes() {}\n' >"$main/crates/app/src/main.rs"
 cp "$scripts"/{cargo-serial,seed-target,lock-log,trees,gate}.sh "$main/scripts/"
+: >"$main/scripts/gate_names.py" # it has read every test there is
 printf '/target\n' >"$main/.gitignore"
 git init -q --bare -b main "$toy/origin"
 git -C "$main" init -q -b main
@@ -728,6 +729,13 @@ rule "one whose cargo a signal ended fails" not gate TOY_LEAVES=yes TOY_ENDED=ye
 rule "and what is left keeps the place" test "$(held)" -eq 1
 rule "    until it ends" left_ends
 rule "a gate told to be quiet passes" gate CARGO_TERM_QUIET=true
+printf '#!/bin/bash\n/usr/bin/env -S PATH=/usr/bin:/bin find "$@"\nexit 1\n' >"$toy/gates/find"
+chmod +x "$toy/gates/find"
+steps="core release"
+rule "a gate that cannot look through a temporary folder passes" gate
+rule "and asks at its first step too whether it is alone" test "$(gated)" = "test 8 8,check 4 4"
+rm "$toy/gates/find"
+steps="clippy core release"
 rule "a gate on a machine that does not say what it has passes" gate TOY_PAGES=
 rule "and ran each step" test "$(wc -l <"$toy/gated")" -eq 3
 rule "a gate whose cargo does nothing fails" not gate TOY_SILENT=yes

@@ -342,6 +342,13 @@ Rest the pointer on a button to see what it does.
   back to the mask, and putting it down leaves the brush you had. A stroke
   still under way when you switch ends there. None of this is kept when
   the application closes.
+- **A stroke interrupted is kept.** Another button pressed, another brush
+  or tool taken up, or a card such as Preferences opened while you are
+  still drawing ends the stroke where it is: what you drew stays, and one
+  undo takes it back. Undo pressed in the middle of a stroke takes back
+  that stroke. A shape or a cable still being dragged out is dropped
+  instead, and undo pressed then drops it and takes back nothing else. A
+  drag of the gizmo's handle is given up if another button is pressed.
 - **A part in hand does not change the brush under it.** Put the part
   away and the brush you had comes back as it was. A shape shares the
   brush's size; a cable has a thickness of its own. A part goes on whole,
