@@ -345,6 +345,18 @@ impl Hani {
         self.refresh_overlay();
     }
 
+    /// The ring's drag ended without its release. A handle or a point held
+    /// is let go where it is; a ring being drawn goes, and proposes nothing.
+    /// A cut proposed before stays.
+    pub(super) fn ring_let_go(&mut self) {
+        if self.ring_cut.held.is_some() {
+            self.ring_released();
+            return;
+        }
+        self.ring_cut.press = None;
+        self.ring_cut.radius_px = 0.0;
+    }
+
     /// The ring let go: the cut it proposes.
     pub(super) fn ring_released(&mut self) {
         if let Some(held) = self.ring_cut.held.take() {
@@ -625,6 +637,7 @@ impl Hani {
         self.ring_cut.proposal = None;
         self.ring_cut.press = None;
         if had {
+            self.abandon_a_line_in_hand();
             self.refresh_overlay();
         }
         had
@@ -1794,6 +1807,107 @@ mod tests {
             app.add_ring_preview(&mut batch);
             assert!(batch.surfaces.is_empty(), "a ring is drawn back from {to:?}");
         }
+    }
+
+    /// A ring half drawn when a card opens is dropped: no press, nothing
+    /// drawn, and its release proposes nothing. A cut already proposed
+    /// stays, its point let go where it was dragged to (issue 583).
+    #[test]
+    fn a_card_drops_a_ring_half_drawn_and_keeps_one_proposed() {
+        let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
+        let button = PointerButton::Left;
+        let drag = |app: &mut Hani, from: Vec2, to: Vec2| {
+            let position = |at: Vec2| Vector::new(at.x, at.y);
+            pointer(app, PointerEvent::Pressed { button, position: position(from), size: SIZE });
+            pointer(app, PointerEvent::Moved { position: position(to), size: SIZE });
+            update(app, Message::Frame);
+        };
+        // What the renderer was last handed, and not what would be built.
+        let drawn = |app: &Hani| app.shared.overlay_snapshot().lines.len();
+        let under_a_card = |app: &mut Hani| {
+            update(app, Message::PreferencesOpened);
+            assert!(app.drag.is_none(), "still held under the card");
+            assert!(app.ring_cut.press.is_none(), "the press was kept");
+            assert!(app.ring_cut.held.is_none(), "the point was kept in hand");
+            assert_eq!(app.ring_cut.radius_px, 0.0);
+            pointer(app, PointerEvent::Released { button });
+            assert_eq!(app.doc.bodies().count(), 1);
+            assert_eq!(app.history.stats().undo_entries, 0);
+        };
+
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        take_up_part(&mut app);
+        let middle = Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0);
+        app.refresh_overlay();
+        let without = drawn(&app);
+        drag(&mut app, middle, middle + Vec2::X * 60.0);
+        assert!(app.ring_cut.press.is_some(), "no ring under way: {}", app.status);
+        assert!(drawn(&app) > without, "the ring under way is not drawn");
+        under_a_card(&mut app);
+        assert_eq!(drawn(&app), without, "the ring half drawn is still on the screen");
+        assert!(app.ring_cut.proposal.is_none(), "a ring half drawn proposed a cut");
+
+        // A point of a cut proposed, dragged along the arm: as its release
+        // leaves it.
+        let dragged = || {
+            let mut app = armed_with_a_cut();
+            app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
+            app.fit_the_ring();
+            let proposal = app.ring_cut.proposal.clone().expect("a cut");
+            let towards = app.camera.eye() - proposal.ring.centre;
+            let facing = |at: Vec3| (at - proposal.ring.centre).dot(towards);
+            let points = proposal.points.iter();
+            let (_, point) =
+                points.max_by(|a, b| facing(a.1).total_cmp(&facing(b.1))).expect("one");
+            let pixel = |at: Vec3| {
+                super::super::measure::to_pixels(&app.camera, at, app.viewport_size).expect("seen")
+            };
+            let (from, to) = (pixel(*point), pixel(*point + Vec3::X * 1.5));
+            drag(&mut app, from, to);
+            assert!(app.ring_cut.held.is_some(), "no point was taken");
+            app
+        };
+        let mut let_go = dragged();
+        pointer(&mut let_go, PointerEvent::Released { button });
+        let mut app = dragged();
+        under_a_card(&mut app);
+        let lifts = |app: &Hani| app.ring_cut.proposal.as_ref().expect("a cut").lifts;
+        assert!(lifts(&app).iter().any(|lift| lift.abs() > 1.0), "the point was not raised");
+        assert_eq!(lifts(&app), lifts(&let_go), "not where its release leaves it");
+    }
+
+    /// A second button during a ring's drag does nothing, as during a line
+    /// of the cut: the first one's release still proposes the ring. It took
+    /// the drag, and the ring stayed drawn with its press kept.
+    #[test]
+    fn a_second_button_during_a_ring_is_ignored() {
+        let middle = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
+        let run = |second: bool| {
+            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+            take_up_part(&mut app);
+            let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
+            let pressed = |button| PointerEvent::Pressed { button, position: middle, size: SIZE };
+            let to = |x: f32| PointerEvent::Moved {
+                position: Vector::new(middle.x + x, middle.y),
+                size: SIZE,
+            };
+            pointer(&mut app, pressed(PointerButton::Left));
+            pointer(&mut app, to(60.0));
+            assert!(app.ring_cut.press.is_some(), "no ring under way: {}", app.status);
+            let view = app.camera.yaw;
+            if second {
+                pointer(&mut app, pressed(PointerButton::Right));
+                pointer(&mut app, to(90.0));
+                pointer(&mut app, PointerEvent::Released { button: PointerButton::Right });
+                assert!(app.ring_cut.press.is_some(), "the second button took the ring");
+            }
+            pointer(&mut app, to(300.0));
+            pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });
+            assert!(app.drag.is_none() && app.ring_cut.press.is_none());
+            assert_eq!(app.camera.yaw, view, "the second button turned the view");
+            (app.status.clone(), app.ring_cut.proposal.is_some())
+        };
+        assert_eq!(run(true), run(false));
     }
 
     /// Part put down for another tool puts its ring down with it, as a
