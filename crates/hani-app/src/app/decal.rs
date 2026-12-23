@@ -383,7 +383,7 @@ impl Hani {
 
     /// Whether a drag of the paint brush is a decal's.
     pub(super) fn dabbing(&self) -> bool {
-        self.touch.kind == PaintTouch::Decal
+        self.stroke_touch() == PaintTouch::Decal
     }
 
     /// A press or a move of the Decal touch: where it goes, how big and

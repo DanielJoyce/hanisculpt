@@ -151,7 +151,7 @@ pub fn laid(before: Rgba, pigment: Pigment, amount: f32) -> Rgba {
 
 /// sRGB to linear light, a byte at a time, from a table: a stamp asks this
 /// of three channels of every voxel under it, and the curve is a power.
-fn light(byte: u8) -> f32 {
+pub(super) fn light(byte: u8) -> f32 {
     static TABLE: std::sync::LazyLock<[f32; 256]> =
         std::sync::LazyLock::new(|| std::array::from_fn(|byte| linear([byte as u8; 3])[0]));
     TABLE[usize::from(byte)]
@@ -217,7 +217,7 @@ impl Encode {
     }
 }
 
-fn encode(colour: [f32; 3]) -> [u8; 3] {
+pub(super) fn encode(colour: [f32; 3]) -> [u8; 3] {
     static ENCODE: std::sync::LazyLock<Encode> = std::sync::LazyLock::new(Encode::new);
     colour.map(|c| ENCODE.byte(c))
 }
@@ -400,6 +400,24 @@ impl Sweep {
         (self.from.min(self.to) - extent, self.from.max(self.to) + extent)
     }
 
+    /// The bricks the sweep can reach, each with the box of its voxels
+    /// that is inside [`Sweep::bounds`]. A brick it cannot reach is passed
+    /// over: the corners of the box round a stamp are most of it.
+    fn bricks(self, volume: &Volume) -> impl Iterator<Item = (BrickCoord, IVec3, IVec3)> + use<> {
+        let voxel_size = volume.voxel_size();
+        let (low, high) = self.bounds();
+        let (lo, hi) = volume.voxel_bounds(low, high);
+        bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).filter_map(
+            move |coord| {
+                if !self.may_reach_brick(coord, voxel_size) {
+                    return None;
+                }
+                let (from, to) = (lo.max(coord.origin()), hi.min(coord.max_voxel()));
+                (!from.cmpgt(to).any()).then_some((coord, from, to))
+            },
+        )
+    }
+
     /// How far `position` is from the path, across the surface, as a share
     /// of the radius: 0 on the path, 1 at the brush's rim. More than 1,
     /// and out of the brush, for a point further than a radius above or
@@ -438,6 +456,17 @@ pub(crate) fn dab_reach(brush: &Brush, stamp: &Stamp) -> impl Fn(Vec3) -> f32 + 
         let (across, pressed) = sweep.reach(position);
         falloff.weight(across) * pressed
     }
+}
+
+/// The bricks [`dab_reach`] can be more than nought in, each with the box
+/// of its voxels that is under the brush.
+pub(super) fn dab_bricks(
+    volume: &Volume,
+    brush: &Brush,
+    stamp: &Stamp,
+) -> Vec<(BrickCoord, IVec3, IVec3)> {
+    let here = End::of(stamp);
+    Sweep::between(here, here, brush.radius).bricks(volume).collect()
 }
 
 /// One end of a sweep: where a stamp was, which way the surface faced
@@ -639,24 +668,10 @@ impl PaintStroke {
         // stamp and put back after it, the bricks written across every
         // core (`Volume::edit_paint_across_cores`). A brick's coverage is
         // only made when the stamp has something to lay in it.
-        let mut visits: Vec<PaintVisit<Option<Cover>>> =
-            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
-                .filter_map(|coord| {
-                    let origin = coord.origin();
-                    let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
-                    // A brick the sweep cannot reach is passed over: the
-                    // corners of the box round a stamp are most of it.
-                    if !sweep.may_reach_brick(coord, voxel_size) {
-                        return None;
-                    }
-                    (!from.cmpgt(to).any()).then(|| PaintVisit {
-                        coord,
-                        lo: from,
-                        hi: to,
-                        state: coverage.remove(&coord),
-                    })
-                })
-                .collect();
+        let mut visits: Vec<PaintVisit<Option<Cover>>> = sweep
+            .bricks(volume)
+            .map(|(coord, lo, hi)| PaintVisit { coord, lo, hi, state: coverage.remove(&coord) })
+            .collect();
         volume.edit_paint_across_cores(
             &mut visits,
             |cover, voxel, index, position, held, before, protection| {

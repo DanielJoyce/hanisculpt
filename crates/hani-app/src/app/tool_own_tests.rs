@@ -18,8 +18,8 @@ use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, key_up
 use super::super::{Hani, Tool};
 use super::{Own, Owner};
 use crate::message::{
-    AddMessage, MeasureMessage, Message, PointerEvent, Rail, SketchMessage, StudioMessage,
-    Workspace,
+    AddMessage, MeasureMessage, Message, PaintTouch, PointerEvent, Rail, SketchMessage,
+    StudioMessage, Workspace,
 };
 
 fn studio(app: &mut Hani, message: StudioMessage) {
@@ -377,16 +377,11 @@ fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
     assert_eq!(app.brush.radius, most, "Smooth came out larger than the document allows");
 }
 
-/// A sculpt brush is one tool wherever it is: Smooth's strength and
-/// falloff set in Sculpt are what Shift smooths with in Paint, where no
-/// sculpt brush can be taken up to set them (the review of pull request
-/// 574, H1).
-///
-/// With Smooth kept by its bench as well as its kind, it failed on the
-/// first assertion in Paint: Smooth's first numbers there, which nobody
-/// can set, against (Sharp, 0.6).
+/// What Shift blends with in Paint is Paint's Smooth touch, with numbers of
+/// its own (issue 575): what is set on Sculpt's Smooth does not reach it,
+/// what is set on the touch does, and Sculpt's Smooth is as it was left.
 #[test]
-fn smooth_set_in_sculpt_is_what_shift_smooths_with_in_paint() {
+fn shift_in_paint_blends_with_the_smooth_touchs_own_numbers() {
     let mut app = app();
     kind(&mut app, BrushKind::Smooth);
     update(&mut app, Message::BrushStrengthChanged(0.6));
@@ -397,8 +392,22 @@ fn smooth_set_in_sculpt_is_what_shift_smooths_with_in_paint() {
     assert_eq!(app.brush.kind, BrushKind::Paint, "Paint opened on a sculpt brush");
     modifiers(&mut app, true, false, false);
     let brush = app.effective_brush();
-    assert_eq!((brush.falloff, brush.strength), (FalloffCurve::Sharp, 0.6), "not Smooth's own");
-    assert_ne!(app.profile_for(brush).shape, Shape::Round);
+    assert_eq!(brush.kind, BrushKind::Paint, "Shift in Paint has a sculpt brush");
+    // Not taken up yet, it is as it would be first taken up: the falloff in
+    // hand, and as strong as Smooth starts.
+    let first = BrushKind::Smooth.default_strength();
+    assert_eq!((brush.falloff, brush.strength), (app.brush.falloff, first));
+    modifiers(&mut app, false, false, false);
+
+    let loaded = app.brush.strength;
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
+    update(&mut app, Message::BrushStrengthChanged(0.8));
+    falloff(&mut app, FalloffCurve::Linear);
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+    assert_eq!(app.brush.strength, loaded, "Loaded took the Smooth touch's strength");
+    modifiers(&mut app, true, false, false);
+    let brush = app.effective_brush();
+    assert_eq!((brush.falloff, brush.strength), (FalloffCurve::Linear, 0.8), "not the touch's own");
     modifiers(&mut app, false, false, false);
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     assert_eq!(app.brush.kind, BrushKind::Draw);

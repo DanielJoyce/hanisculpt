@@ -230,7 +230,11 @@ impl Hani {
                     "Measure: click two points on the model",
                 ),
                 Rail::Move => (IconName::BrushMove, "Move", "Move: a drag carries the surface"),
-                Rail::Paint => (IconName::BrushPaint, "Paint", "Paint"),
+                Rail::Paint => (
+                    IconName::BrushPaint,
+                    if smoothing && on { "smooth" } else { "Paint" },
+                    "Paint",
+                ),
                 Rail::Mask => (
                     IconName::Mask,
                     match (on, smoothing) {

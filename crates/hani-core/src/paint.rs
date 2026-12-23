@@ -37,6 +37,7 @@ mod mask_share_tests;
 pub mod occlusion;
 #[cfg(test)]
 mod properties;
+pub mod smooth;
 pub mod spray;
 pub mod stroke;
 

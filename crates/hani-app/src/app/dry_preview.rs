@@ -51,11 +51,11 @@ impl Hani {
     /// what a press would make, with the Drybrush or the Sponge touch, over
     /// the model, with no stroke under way. Not with another tool over the
     /// paint brush, the mask's among them (issue 585), and not under Shift,
-    /// which smooths in the paint brush's place.
+    /// which blends paint in Paint and smooths the shape in Sculpt.
     pub(super) fn shows_the_catch(&self) -> bool {
         self.tool_in_hand() == ToolInHand::PaintStroke
             && self.effective_brush().kind == hani_core::BrushKind::Paint
-            && matches!(self.touch.kind, PaintTouch::Drybrush | PaintTouch::Sponge)
+            && matches!(self.stroke_touch(), PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
             && self.hover.is_some()
     }
@@ -219,9 +219,10 @@ mod tests {
 
     /// The catch is drawn only where a press would lay a stroke of the
     /// drybrush or the sponge: with the paint brush lit on the rail, in
-    /// Paint or taken up in Sculpt, and Shift not held, which smooths in
-    /// its place. Over every other tool of every workspace, with the paint
-    /// brush under it or not, it is not (issue 585).
+    /// Paint or taken up in Sculpt, and Shift not held, which in Paint
+    /// blends in its place and in Sculpt smooths. Over every other tool of
+    /// every workspace, with the paint brush under it or not, it is not
+    /// (issue 585).
     ///
     /// On `main` it failed at Paint with the mask up (Shift held or not),
     /// the maintainer's own case, at Paint with Measure, and at Transform

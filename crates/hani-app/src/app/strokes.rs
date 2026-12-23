@@ -4,7 +4,9 @@
 //! paint and move drags, the pen, and the stroke's end. Moved out of
 //! `app.rs` (issue 189).
 
+use super::tool_own::Owner;
 use super::*;
+use crate::message::PaintTouch;
 
 impl Hani {
     /// Count the stamps just laid into the frame being timed.
@@ -124,6 +126,14 @@ impl Hani {
             // Nothing in hand, Print's, has no name.
             (Tool::Look, _) => String::new(),
             (Tool::Transform, _) => "MOVE".to_string(),
+            // The Smooth touch by its name, picked or meant by Shift: what
+            // it does is not what "Paint" says.
+            (Tool::Sculpt, _)
+                if self.effective_brush().kind == BrushKind::Paint
+                    && self.stroke_touch() == PaintTouch::Smooth =>
+            {
+                PaintTouch::Smooth.label().to_uppercase()
+            }
             (Tool::Sculpt, _) => self.effective_brush().kind.label().to_uppercase(),
         }
     }
@@ -460,6 +470,11 @@ impl Hani {
             self.decal_to(pixel, start);
             return;
         }
+        let touch = self.stroke_touch();
+        if touch == PaintTouch::Smooth && self.doc.active_volume().paint().is_empty() {
+            self.status = "nothing is painted on this layer to smooth".to_string();
+            return;
+        }
         self.arm_recorder();
 
         let started = Instant::now();
@@ -467,13 +482,13 @@ impl Hani {
         if start {
             self.stroke.begin(point, &mut self.stamp_centres);
         } else {
-            let spacing = self.brush.spacing(self.doc.voxel_size());
+            let spacing = self.effective_brush().spacing(self.doc.voxel_size());
             self.stroke.advance(point, spacing, &mut self.stamp_centres);
         }
 
         // A fill is not a stroke: the paint is poured where the pointer is.
         // See `app/painting.rs`.
-        if self.touch.kind == crate::message::PaintTouch::Fill {
+        if touch == PaintTouch::Fill {
             self.pour_colour(point, direction);
             self.remesh_dirty();
             return;
@@ -483,13 +498,20 @@ impl Hani {
         // Pressure scales what a stamp lays (`hani_core::paint::stroke`),
         // and it can size the brush: see `app/studio.rs`.
         let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
-        let brush = self.studio.sized(self.brush, pressure);
+        let brush = self.studio.sized(self.effective_brush(), pressure);
 
         for index in 0..self.stamp_centres.len() {
             let centre = self.stamp_centres[index];
             let normal = lean_normal(self.doc.active_volume().gradient_world(centre), lean);
             let stamp =
                 Stamp::new(centre, normal, direction).with_pressure(pressure).with_tangent(tangent);
+            // Smooth lays no colour, so none of what a colour is laid by.
+            if touch == PaintTouch::Smooth {
+                let symmetry = self.framed_symmetry();
+                let volume = self.doc.active_volume_mut();
+                brush.smooth_paint_symmetric(volume, &stamp, symmetry, MIRROR_CENTRE);
+                continue;
+            }
             // A loaded brush is upstream's stamp, reached through the coat;
             // a drybrush or a sponge is the same stamp asked one more
             // question per voxel. See `app/paints.rs`.
@@ -537,9 +559,10 @@ impl Hani {
         // After Move, which wants the pointer itself: every stamping brush
         // can be led. See `app/studio.rs`.
         let pixel = self.studio.follow(pixel, start);
-        // Paint has no field path either. `effective_brush` so that shift
-        // still smooths with the paint brush selected, as it does with every
-        // other.
+        // Paint has no field path either. `effective_brush`, which in Paint
+        // is the paint brush under Shift too, whatever is in hand, and with
+        // the paint brush taken up in Sculpt is Smooth there. See
+        // `app/shift_smooths.rs`.
         if self.effective_brush().kind == BrushKind::Paint {
             self.paint_to(pixel, direction, start);
             return;
@@ -645,9 +668,13 @@ impl Hani {
     /// of the brush in hand at first, and over Draw's 0.15 a Shift stroke was
     /// a smooth too gentle to reach past the six neighbours; the maintainer
     /// said of it "smooth doesn't seem strong enough", and Shift is how
-    /// Smooth is mostly used. Over Paint, whose card has its colour where a
-    /// strength would be, it is Smooth's strength too. The strength is set by
-    /// choosing Smooth and setting it there; Draw's own is left alone.
+    /// Smooth is mostly used. The strength is set by choosing Smooth and
+    /// setting it there; Draw's own is left alone.
+    ///
+    /// **In Paint it is the paint brush, with the strength and the falloff of
+    /// its Smooth touch** (issue 575), and what it lays is
+    /// [`Hani::stroke_touch`]. Over the paint brush taken up in Sculpt it is
+    /// Sculpt's Smooth.
     ///
     /// **And with Smooth's own falloff** (its Round shape too, in
     /// [`Hani::profile_for`]), since each tool has its own (issue 446). The
@@ -667,7 +694,12 @@ impl Hani {
         if !smoothing || self.tool == Tool::Mask {
             return self.brush;
         }
-        let smooth = self.own(self.owner_of(BrushKind::Smooth));
+        let (kind, owner) = if self.blends_by_shift() {
+            (BrushKind::Paint, Owner::Paint(self.bench(), PaintTouch::Smooth))
+        } else {
+            (BrushKind::Smooth, self.owner_of(BrushKind::Smooth))
+        };
+        let smooth = self.own(owner);
         // The radius of the tool in hand where it reads one, so that the
         // ring does not jump when Shift goes down over Draw; Smooth's own
         // where it reads none. Decided by the maintainer on 2026-12-20, of
@@ -682,13 +714,7 @@ impl Hani {
         } else {
             smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())
         };
-        Brush {
-            kind: BrushKind::Smooth,
-            radius,
-            strength: smooth.strength,
-            falloff: smooth.falloff,
-            ..self.brush
-        }
+        Brush { kind, radius, strength: smooth.strength, falloff: smooth.falloff, ..self.brush }
     }
 
     /// Direction for a new stroke, honouring the invert modifier, the eraser

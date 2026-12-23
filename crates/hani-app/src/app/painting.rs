@@ -23,6 +23,7 @@ use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::takes::Greyable;
 use crate::message::{Message, PaintMode, PaintTouch, PaintingMessage};
 use crate::theme;
 
@@ -197,7 +198,9 @@ impl Hani {
             // is the paint brush's), so with the mask in hand *Pick from
             // model* is greyed and its message refused, PAINT IN HAND being
             // drawn with the mask too (the review of pull request 354).
-            PaintingMessage::PickArmed if self.tool == super::Tool::Mask => {}
+            // Nor with the Smooth touch, which lays no colour.
+            PaintingMessage::PickArmed
+                if self.tool == super::Tool::Mask || self.lays_no_colour().is_some() => {}
             PaintingMessage::PickArmed => self.painting.picking = !self.painting.picking,
             PaintingMessage::Coated => self.coat_the_body_in_colour(),
             // See `app/pooling.rs`.
@@ -266,14 +269,15 @@ impl Hani {
     }
 
     /// The blend the brush in hand wants its layer to have, or nothing
-    /// while erasing, which takes paint off whatever layer is active. A
+    /// while erasing, which takes paint off whatever layer is active, and
+    /// with the Smooth touch, which blends the paint of whatever one is. A
     /// wash's and a contrast's touch want their own; otherwise a glaze
     /// tints and wants a Glaze layer, and a paint covers and wants a
     /// Normal one.
     pub(super) fn blend_in_hand(&self) -> Option<hani_core::paint::layers::Blend> {
         use hani_core::paint::layers::Blend;
         match (self.painting.mode, self.touch.kind) {
-            (PaintMode::Erase, _) => None,
+            (PaintMode::Erase, _) | (_, PaintTouch::Smooth) => None,
             (_, PaintTouch::Wash) => Some(Blend::Wash),
             (_, PaintTouch::Contrast) => Some(Blend::Contrast),
             (PaintMode::Glaze, _) => Some(Blend::Glaze),
@@ -290,7 +294,16 @@ impl Hani {
     /// A layer the memory ceiling refuses leaves the touch and the way of
     /// painting as they were (`app/ceiling.rs`): the layer a touch wants is
     /// known only from the touch, so it is set, asked, and put back.
+    ///
+    /// Smooth blends the paint of whatever layer is active and lays none,
+    /// so choosing it moves no layer, keeps the way of painting and what is
+    /// in hand for the touch chosen after it, and puts the eyedropper away.
     pub(super) fn touch_chosen(&mut self, touch: PaintTouch) {
+        if touch == PaintTouch::Smooth {
+            self.touch.kind = touch;
+            self.painting.picking = false;
+            return;
+        }
         let before = (self.touch.kind, self.painting.mode);
         self.touch.kind = touch;
         self.painting.mode = self.mode_in_hand();
@@ -334,10 +347,13 @@ impl Hani {
             self.painting.stroke.begin();
         }
         let catch = match self.touch.kind {
-            // The airbrush lays no stamps: see `app/airbrush.rs`.
-            PaintTouch::Loaded | PaintTouch::Fill | PaintTouch::Airbrush | PaintTouch::Decal => {
-                Catch::All
-            }
+            // The airbrush lays no stamps: see `app/airbrush.rs`. Nor does
+            // Smooth: see `Hani::paint_to`.
+            PaintTouch::Loaded
+            | PaintTouch::Fill
+            | PaintTouch::Airbrush
+            | PaintTouch::Decal
+            | PaintTouch::Smooth => Catch::All,
             // A wash and a contrast go on where the brush goes: their layer's
             // blend pools them, by the surface's occlusion, when the stack is
             // put together. Pooled here too, by the local crease, they pooled
@@ -438,7 +454,8 @@ impl Hani {
     ///
     /// - The mode: Erase takes paint off, and Paint and Glaze both lay it
     ///   (a glaze is laid as paint is, on a Glaze layer). The touch, the
-    ///   paint in hand (a metal, a varnish) and the Decal play no part.
+    ///   paint in hand (a metal, a varnish) and the Decal play no part,
+    ///   but that Smooth greys the button ([`Hani::lays_no_colour`]).
     /// - The layer: on a Varnish layer the opacity is full, and what is
     ///   laid is the varnish's finish, not the colour. So the question is
     ///   the layer's and not [`Hani::lays_a_finish`]'s, which asks the touch
@@ -493,32 +510,51 @@ impl Hani {
                 .label("flat colour, no light")
                 .on_toggle(|_| Message::FlatPaintToggled)
                 .text_size(theme::LABEL_SIZE),
-            crate::ui::tip(
+            crate::ui::tip_unless(
                 button(text("Coat the body").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
-                    .on_press(Message::Painting(PaintingMessage::Coated)),
+                    .on_press_maybe(
+                        self.lays_no_colour()
+                            .is_none()
+                            .then_some(Message::Painting(PaintingMessage::Coated)),
+                    ),
                 self.coat_tip(),
+                self.lays_no_colour(),
             ),
         ]
         .spacing(theme::S2)
         .into()
     }
 
+    /// Why the ways of painting, the colour in hand and *Coat the body* are
+    /// greyed (`Hani::why_greyed`): with the Smooth touch chosen, which
+    /// reads none of them. Not under Shift, as the rest of the tab stays
+    /// the tool in hand's.
+    fn lays_no_colour(&self) -> Option<&'static str> {
+        self.greyed_why(self.touch.kind == PaintTouch::Smooth, Greyable::Colour)
+    }
+
     /// The ways of painting, one lit.
     fn paint_modes(&self) -> Element<'_, Message> {
+        let greyed = self.lays_no_colour();
         PaintMode::ALL
             .into_iter()
             .fold(row![].spacing(theme::S1), |assembled, mode| {
-                assembled.push(crate::ui::tip(
+                assembled.push(crate::ui::tip_unless(
                     button(text(mode.label()).size(theme::LABEL_SIZE))
                         .width(Length::Fill)
-                        .style(if mode == self.mode_in_hand() {
-                            theme::tool_button_active
-                        } else {
-                            theme::tool_button
+                        .style(match (mode == self.mode_in_hand(), greyed) {
+                            (true, None) => theme::tool_button_active,
+                            (true, Some(_)) => theme::tool_button_lit_greyed,
+                            (false, _) => theme::tool_button,
                         })
-                        .on_press(Message::Painting(PaintingMessage::Mode(mode))),
+                        .on_press_maybe(
+                            greyed
+                                .is_none()
+                                .then_some(Message::Painting(PaintingMessage::Mode(mode))),
+                        ),
                     super::tips::paint_mode(mode),
+                    greyed,
                 ))
             })
             .into()
@@ -558,6 +594,7 @@ impl Hani {
             None => crate::ui::swatch_button(swatch_colour(colour), 28.0, 18.0, new_paint_tip),
         }
         .fitted(2.0)
+        .greyed(self.lays_no_colour())
         .on_press(Message::Designer(crate::message::DesignerMessage::New));
         // The button is as wide as the row will let it be and no wider: at
         // its own width, beside three three-digit numbers, its label broke
@@ -568,7 +605,7 @@ impl Hani {
                 Some(finish) => format!("{} varnish", finish.label()),
                 None => format!("{:3} {:3} {:3}", colour[0], colour[1], colour[2]),
             }),
-            crate::ui::tip(
+            crate::ui::tip_unless(
                 button(text("Pick from model").size(theme::LABEL_SIZE))
                     .width(Length::Fill)
                     .style(if painting.picking {
@@ -577,10 +614,11 @@ impl Hani {
                         theme::tool_button
                     })
                     .on_press_maybe(
-                        (self.tool != super::Tool::Mask)
+                        (self.tool != super::Tool::Mask && self.lays_no_colour().is_none())
                             .then_some(Message::Painting(PaintingMessage::PickArmed)),
                     ),
                 "Click the model to take the colour there, with the brush in hand",
+                self.lays_no_colour(),
             ),
         ]
         .spacing(theme::S2)

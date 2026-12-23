@@ -46,7 +46,8 @@ changes the numbers in the voxels under it:
   brush. A brush under about eight voxels only blends.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
   brush does, at the Smooth brush's strength and falloff and the radius of
-  the brush in hand (Smooth's own under a tool that has no size). With the
+  the brush in hand (Smooth's own under a tool that has no size). In Paint
+  they blend the paint instead, and leave the shape alone. With the
   mask in hand, Shift blurs the mask at the mask's own size, strength and
   falloff. Whether a stroke smooths or blurs is settled when the button
   goes down, and pressing or letting go of Shift after that does not
