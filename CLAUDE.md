@@ -252,6 +252,23 @@ the numbers are from, and a before and an after for each change. A change
 made for speed quotes both, from `what_a_stroke_costs` or a bench, and says
 when the build machine could not measure it (it has no graphics card).
 
+**The engine first, then the operation.** Asked for by the maintainer on
+2026-12-23: *"When trying to optimize a brush/operation, examine if engine
+improvements first would benefit everyone"*. So before a brush or an
+operation is made quicker:
+
+1. Find where its time goes, by measuring: copying, visiting voxels that do
+   not change, remeshing bricks that did not, holding the drawing thread, or
+   its own arithmetic.
+2. If it is one of the first four, other operations very likely pay it too.
+   Look for them, and mend it where they share it, with this operation as
+   its first user. Issue 667 holds that work, its order and what is already
+   shared.
+3. If it is the operation's own arithmetic, mend it there.
+4. Say in the pull request which it was and what showed it. A mend made in
+   one operation for a cause that others share needs a reason, and a ticket
+   to share it.
+
 ## House style
 
 - **The interface is controls, not prose.** Said by the maintainer on
