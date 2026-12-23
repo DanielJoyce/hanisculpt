@@ -268,8 +268,13 @@ fn lone_lump_by_frames(ground: Ground, high: f32, aside: f32, radius: f32) -> Ve
         .collect()
 }
 
-/// The most of a lump's first height that one frame may take.
-const MOST_IN_A_FRAME: f32 = 0.5;
+/// The most of a lump's first height that one frame may take. Measured on
+/// 2026-12-23 over the sixteen rows of the two tests: 0.28 at the most (the
+/// lumps 4 high, which a frame of two stamps may bring down two voxels),
+/// and 0.19 of the lump as tall as the brush of 12 is wide to its middle.
+/// The law before issue 274 took 0.42 to 0.69, and the same carrying read
+/// by a normal made a unit length 0.35 to 0.40 of the lumps 4 high.
+const MOST_IN_A_FRAME: f32 = 0.32;
 
 /// The least of a lump's first height that a pass takes while the lump
 /// stands over a voxel. Little, since a lump beside the line has its top by
@@ -282,6 +287,10 @@ const LEAST_IN_A_PASS: f32 = 0.01;
 /// it, and loses no more than [`MOST_IN_A_FRAME`] of its height in any one
 /// frame. Lumps of 4, 8 and 12 voxels under the middle of brushes of 12 and
 /// 30, and one of 8 beside the line, 0.45 of the radius off.
+///
+/// Each of the two tests takes six to ten seconds: sixteen bodies, the
+/// ticket's ball of 60 voxels among them, are each made a distance field
+/// whole before the stroke, as the ticket's fixture is.
 fn lumps_come_down_on(ground: Ground) {
     let mut faults = Vec::new();
     for radius in [12.0_f32, 30.0] {

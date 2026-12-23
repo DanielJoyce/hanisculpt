@@ -111,20 +111,27 @@
 //! stamps and only W of its height, stood as a needle and went whole (issue
 //! 274).
 //!
-//! So the surface is carried toward the blurred one, and a voxel moves by
-//! the part of the move that lies along its own normal: the whole of it on
-//! a lump's top, none on a side that faces along the ground, and none where
-//! the normal faces away. A lump then comes down from its top and keeps its
-//! width while it does. The way is the gradient of a coarse distance to the
-//! blurred surface, swept over the copy's cells with the copy
+//! So the field is carried toward the blurred surface, and a voxel's value
+//! changes by the move times how much the field rises along the way there,
+//! which is what carrying a field a short way does to it: the whole of the
+//! move on a lump's top, none on a side that faces along the ground, and
+//! none where the field faces away. A lump then comes down from its top
+//! and keeps its width while it does. The rise is read between the voxel
+//! and the neighbour its new value comes from, and is not made a unit
+//! length: inside a thin tip the field rises along the axis by less than
+//! one a voxel, and a normal of unit length would say all the axis faces
+//! the ground squarely and take it faster than the sides
+//! ([`Smoothed::shift`]). The way is the gradient of a coarse distance to
+//! the blurred surface, swept over the copy's cells with the copy
 //! (`reach/way.rs`) and kept in them; the blur's own gradient will not do,
 //! since above its reach it is the lump's own.
 //!
 //! No voxel goes further in a stamp than it did, so the band holds as it
-//! held and nothing is made a distance again afterwards. A tall lump's top
-//! still comes down at most a voxel a stamp at full weight, and its last
-//! few voxels, once it is a voxel or two wide, go in a frame by the blend:
-//! see what is not done in the Smooth row of `docs/STUDIO-PLAN.md`.
+//! held and nothing is made a distance again afterwards. A lump's top
+//! comes down a stamp's weight of a voxel a stamp at the most, so a broad
+//! bump that used to go by its sides coming in takes longer at a middling
+//! strength: see what is not done in the Smooth row of
+//! `docs/STUDIO-PLAN.md`.
 //!
 //! # What reads what
 //!
@@ -479,8 +486,9 @@ impl Smoothed<'_> {
 
     /// [`Smoothed::shift`] at the points of the surface below four voxels
     /// along X from `first`, given their six neighbours in
-    /// `FieldRegion::neighbours`' order and what each holds (`value`: for a
-    /// stamp's write, the mean of its neighbours), for those whose
+    /// `FieldRegion::neighbours`' order, what each is taken to hold where
+    /// its surface is looked for (`value`: for a stamp's write, the mean of
+    /// its neighbours) and what each holds (`own`), for those whose
     /// bit is set in `lanes` and not in `settled` and where the field has a
     /// way it faces: the shifts and those lanes, or nothing if there are
     /// none. To the bits [`Further::write`] has, a voxel at a time.
@@ -494,7 +502,7 @@ impl Smoothed<'_> {
         &self,
         six: [std::arch::x86_64::__m128; 6],
         first: IVec3,
-        value: std::arch::x86_64::__m128,
+        (value, own): (std::arch::x86_64::__m128, std::arch::x86_64::__m128),
         settled: std::arch::x86_64::__m128,
         lanes: i32,
     ) -> Option<FourShifts> {
@@ -611,12 +619,18 @@ impl Smoothed<'_> {
             let one = _mm_set1_ps(1.0);
             let shift = _mm_div_ps(blurred, slope);
             let facing = if smoothed.ways {
+                // `if (way > 0.0) == goes_in { up - own } else { own - down }`
+                let goes_in = _mm_cmpgt_ps(shift, zero);
+                let rise = |way: __m128, up: __m128, down: __m128| {
+                    let other = _mm_xor_ps(_mm_cmpgt_ps(way, zero), goes_in);
+                    choose(other, _mm_sub_ps(own, down), _mm_sub_ps(up, own))
+                };
                 let along = _mm_add_ps(
                     _mm_add_ps(
-                        _mm_mul_ps(_mm_mul_ps(x, _mm_set1_ps(0.5)), way_x),
-                        _mm_mul_ps(_mm_mul_ps(y, _mm_set1_ps(0.5)), way_y),
+                        _mm_mul_ps(rise(way_x, up_x, down_x), way_x),
+                        _mm_mul_ps(rise(way_y, up_y, down_y), way_y),
                     ),
-                    _mm_mul_ps(_mm_mul_ps(z, _mm_set1_ps(0.5)), way_z),
+                    _mm_mul_ps(rise(way_z, up_z, down_z), way_z),
                 );
                 hold(along, zero, one)
             } else {
@@ -628,10 +642,11 @@ impl Smoothed<'_> {
 
     /// How far the surface through `foot`, a point on it in voxels, is from
     /// where the blur puts it, in voxels: positive where it goes in, so that
-    /// the values about it grow. And how much of that the surface there
-    /// faces, `facing` being the way the field faces at it: one where it
-    /// faces the blurred surface squarely, nothing where it is side on to
-    /// it or faces away.
+    /// the values about it grow. And how much of that the field faces at
+    /// the voxel, which holds `own` among its `six` neighbours
+    /// (`FieldRegion::neighbours`' order): one where a distance faces the
+    /// blurred surface squarely, nothing where it is side on to it or
+    /// faces away.
     ///
     /// The blur is read as a distance, its value over its gradient: the
     /// blur of a field clamped three voxels out has a gradient well under
@@ -643,8 +658,18 @@ impl Smoothed<'_> {
     /// says ([`Further::write`]).
     ///
     /// The facing is what keeps a lump from becoming a needle (issue 274).
-    /// A surface moved a distance along one way moves, along its own
-    /// normal, by that distance times the cosine between the two. The top
+    /// A field carried a short distance against the way changes, at a
+    /// voxel, by that distance times how much it rises along the way,
+    /// read on the side the voxel's new value comes from: between it and
+    /// the neighbour up the way where the surface goes in, down the way
+    /// where it comes out. That is the field's own gradient along the way
+    /// and is not made a unit length. Inside a thin tip the field rises
+    /// slowly along the axis, and the tip is carried down whole; a normal
+    /// made a unit length said all the axis faces the ground squarely and
+    /// took it faster than the sides. Half the difference of the two
+    /// neighbours did less well: a lump as tall as the brush's radius lost
+    /// a third of its height in one frame, where this reading takes a
+    /// fifth (`reach/lumps_tests.rs`). The top
     /// of a lump faces the ground the blur keeps, and comes down. Its sides
     /// are side on to that ground, and stay where they are; read without
     /// the facing they came in as fast as the top came down, and a lump
@@ -656,14 +681,21 @@ impl Smoothed<'_> {
     /// it. A copy whose blur has no surface, as of a plate thinner than the
     /// blur keeps, has no way, and all of it is faced.
     #[inline]
-    pub(crate) fn shift(&self, foot: Vec3, facing: Vec3) -> (f32, f32) {
+    pub(crate) fn shift(&self, foot: Vec3, six: [f32; 6], own: f32) -> (f32, f32) {
         let [blurred, slope, way_x, way_y, way_z] = self.at(foot);
         let slope = if slope < FLAT { FLAT } else { slope };
         let shift = blurred / slope;
         if !self.ways {
             return (shift, 1.0);
         }
-        let along = facing.x * way_x + facing.y * way_y + facing.z * way_z;
+        let [up_x, down_x, up_y, down_y, up_z, down_z] = six;
+        let goes_in = shift > 0.0;
+        let rise = |way: f32, up: f32, down: f32| {
+            if (way > 0.0) == goes_in { up - own } else { own - down }
+        };
+        let along = rise(way_x, up_x, down_x) * way_x
+            + rise(way_y, up_y, down_y) * way_y
+            + rise(way_z, up_z, down_z) * way_z;
         let facing = if along < 0.0 {
             0.0
         } else if along > 1.0 {
@@ -806,7 +838,8 @@ impl Further<'_> {
                     voxel.y as f32 - y * inverse * average,
                     voxel.z as f32 - z * inverse * average,
                 );
-                let (shift, facing) = self.smoothed.shift(foot, Vec3::new(x, y, z) * 0.5);
+                let six = [up_x, down_x, up_y, down_y, up_z, down_z];
+                let (shift, facing) = self.smoothed.shift(foot, six, value);
                 let shift = if shift < -self.most {
                     -self.most
                 } else if shift > self.most {
@@ -876,7 +909,7 @@ impl Further<'_> {
                 // neighbours, and for those the blend is all.
                 // `write`'s own steps from the shift.
                 if let Some((shift, facing, reaching)) =
-                    self.smoothed.shift_four(six, first, average, settled, lanes)
+                    self.smoothed.shift_four(six, first, (average, value), settled, lanes)
                 {
                     let most = _mm_set1_ps(self.most);
                     let shift = hold(shift, _mm_sub_ps(zero, most), most);
@@ -1922,6 +1955,13 @@ mod tests {
     /// four passes of a brush of 30: at 0.4 the ball came in 1.39 voxels and
     /// the bump lost 7.73 of its 9.98, at 0.8 1.96 and 8.72; one blur of that
     /// brush takes 0.47 (arithmetic).
+    ///
+    /// Since issue 274 the bump comes down from its top and its sides do not
+    /// come in to meet, so at 0.4 it takes longer: measured, 2026-12-23, the
+    /// ball came in 1.28 and the bump lost 4.73 of its 9.98, at 0.8 1.84 and
+    /// 8.28. Its top comes down a stamp's weight of a voxel a stamp at the
+    /// most. The least this asks of four passes went from 0.6 of the bump to
+    /// 0.4 with that.
     #[test]
     fn a_smoothed_ball_comes_in_as_a_blur_takes_it() {
         let across = 20.0;
@@ -1942,8 +1982,9 @@ mod tests {
             let shrink = was - out_along(&plain, centre, Vec3::Y);
             let taken =
                 first - (out_along(&volume, centre, Vec3::Y) - out_along(&plain, centre, Vec3::Y));
+            println!("at {strength}: the bump lost {taken} of {first}, the ball came in {shrink}");
             assert!(taken < first + 0.15, "at {strength} the bump left a dent: {taken} of {first}");
-            assert!(taken > 0.6 * first, "at {strength} four passes took {taken} of {first}");
+            assert!(taken > 0.4 * first, "at {strength} four passes took {taken} of {first}");
             assert!(shrink > 0.0, "at {strength} the ball grew {}", -shrink);
             assert!(
                 shrink < 5.0 * a_blur,

@@ -58,9 +58,10 @@
 //! stamp, and for several
 //! where their weights are alike, as the weights of stamps a quarter of a
 //! radius apart are. Held, as each stamp's is, to `Σ fᵢ mᵢ`, `mᵢ` what a
-//! stamp may move the surface, and then the part of it that lies along the
-//! voxel's own normal, as a stamp's is ([`Smoothed::shift`], which gives the
-//! frame the same `d` and the same facing as it gives a stamp). The mask is
+//! stamp may move the surface, and then times the field's gradient along the
+//! way to the copy's surface, as a stamp's is ([`Smoothed::shift`], which
+//! gives the frame the same `d` and the same facing as it gives a stamp). The
+//! mask is
 //! let in after, as the blends that may overshoot let it in
 //! (`super::super::admit`).
 //!
@@ -642,7 +643,7 @@ impl Wider<'_> {
             voxel.y as f32 - y * inverse * value,
             voxel.z as f32 - z * inverse * value,
         );
-        self.moved(value, weights, self.smoothed.shift(foot, Vec3::new(x, y, z) * 0.5))
+        self.moved(value, weights, self.smoothed.shift(foot, six, value))
     }
 
     /// Four voxels along X from `here`, those whose bit is set in `lanes`,
@@ -699,7 +700,7 @@ impl Wider<'_> {
                 settled = _mm_and_ps(settled, _mm_cmpeq_ps(next, value));
             }
             if let Some((shift, facing, reaching)) =
-                self.smoothed.shift_four(six, here, value, settled, lanes)
+                self.smoothed.shift_four(six, here, (value, value), settled, lanes)
             {
                 let (mut shifts, mut facings) = ([0.0_f32; 4], [0.0_f32; 4]);
                 _mm_storeu_ps(shifts.as_mut_ptr(), shift);
