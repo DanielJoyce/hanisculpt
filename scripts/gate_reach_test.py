@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """The gate's `reach` step: `gate_reach.py` answers as it should, its rows
-name what the crates' sources read, and `gate.sh` runs what it answers.
+name what the crates' sources read, `gate_names.py` reads the tests' names,
+and `gate.sh` runs what the two answer.
 
     scripts/gate_reach_test.py
 
@@ -35,6 +36,7 @@ import unittest
 sys.dont_write_bytecode = True  # no scripts/__pycache__
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
+import gate_names  # noqa: E402
 import gate_reach  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -73,6 +75,7 @@ CASES = [
     ([".github/workflows/ci.yml"], WHOLE),
     (["scripts/gate.sh"], WHOLE),
     (["scripts/gate_reach.py"], WHOLE),
+    (["scripts/gate_names.py"], WHOLE),
     (["scripts/cargo-serial.sh"], WHOLE),
     # What no row names, beside something that one does.
     (["README.md", "scripts/trees.sh"], WHOLE),
@@ -326,16 +329,102 @@ if arguments[0] == "test":
         open(os.environ["FAKE_EDIT"], "a").write("edited\\n")
         if os.environ.get("FAKE_BACK"):
             open(os.environ["FAKE_EDIT"], "w").write(was)
-    test = arguments[2] + "::only"
-    names = arguments[4:]
+    test = arguments[2].replace("-", "_") + "::only"
+    names = arguments[arguments.index("--") + 1:] if "--" in arguments else []
     ran = not names or any(name in test for name in names)
     if arguments[2] == "hani-gpu":
         print("     Running tests/offscreen.rs (x)")
+    if os.environ.get("FAKE_UNREAD") == arguments[2]:
+        print("test hidden::one ... ok")
     if ran:
         how = " - should panic" if arguments[2] == "hani-core" else ""
         print(f"test {test}{how} ... ok")
     print(f"test result: ok. {int(ran)} passed; 0 failed; 0 ignored; 0 measured")
 """
+
+
+# The source of a crate, with the test that the fake cargo runs of it.
+SOURCE = "mod {name} {{\n    #[test]\n    fn only() {{}}\n}}\n"
+
+
+class TheNames(unittest.TestCase):
+    """What `gate_names.py` reads of the sources, and what it answers."""
+
+    def read(self, root, files):
+        """The tests of a crate's root, of these files."""
+        with tempfile.TemporaryDirectory(prefix="gate-reach-test.") as folder:
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+                with open(os.path.join(folder, path), "w", encoding="utf-8") as file:
+                    file.write(text)
+            path = os.path.join(folder, root)
+            return gate_names.tests_of(path, folder=os.path.dirname(path))
+
+    def test_each_way_to_write_a_test_is_read(self):
+        one = "#[test]\nfn one() {}\n"
+        self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": one}), {"one"})
+        for lines in (
+            "#[test]\n#[ignore = \"slow\"]\n#[should_panic]\nfn one() {}\n",
+            "#[test]\n// fn two() {}\npub(crate) fn one() {}\n",
+            "proptest! {\n    #[test]\n    fn one(a in 0..4u32) {}\n}\n",
+            "#[cfg(test)]\nfn two() {}\n// #[test]\nfn three() {}\n" + one,
+        ):
+            self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": lines}), {"one"}, lines)
+
+    def test_a_module_is_followed_to_where_it_is(self):
+        one = "#[test]\nfn one() {}\n"
+        within = "mod a {\n    #[test]\n    fn one() {}\n    fn f() {\n    }\n}\n#[test]\nfn two() {}\n"
+        self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": within}), {"a::one", "two"})
+        for files in (
+            {"src/lib.rs": "pub mod a;\n", "src/a.rs": "mod b;\n", "src/a/b.rs": one},
+            {"src/lib.rs": "mod a;\n", "src/a/mod.rs": "mod b;\n", "src/a/b/mod.rs": one},
+            {"src/lib.rs": "mod a {\n    mod b;\n}\n", "src/a/b.rs": one},
+            {"src/lib.rs": "mod a;\n", "src/a.rs": '#[path = "b_tests.rs"]\nmod b;\n', "src/b_tests.rs": one},
+            {"src/lib.rs": '#[path = "x/y.rs"]\nmod a;\n', "src/x/y.rs": "mod b;\n", "src/x/b.rs": one},
+        ):
+            self.assertEqual(self.read("src/lib.rs", files), {"a::b::one"}, files)
+        # A file of `tests/` has its modules beside it.
+        self.assertEqual(self.read("tests/t.rs", {"tests/t.rs": "mod a;\n", "tests/a.rs": one}), {"a::one"})
+
+    def test_a_test_that_a_macro_makes_may_have_any_word_of_its_calls(self):
+        macro = "macro_rules! made {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n"
+        calls = "made!(one);\nfn other() {}\nmade!(\n    two,\n    three\n);\nfn last() {}\n"
+        self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": macro + calls}), {"made", "one", "two", "three"})
+
+    def test_a_name_answers_with_the_binaries_it_is_in(self):
+        crates = {
+            "a": {"--lib": {"volume::one", "mesh::two"}, "--test seams": {"volume_seam"}},
+            "b": {"--bin b": {"panel::one"}},
+        }
+        for names, answer in (
+            (["volume::"], {"a": "--lib"}),
+            (["volume"], {"a": "--lib --test seams"}),
+            (["seam", "one"], {"a": "--lib --test seams", "b": "--bin b"}),
+            (["three"], {}),
+        ):
+            self.assertEqual(gate_names.where(names, crates), answer, names)
+
+    def test_a_log_names_what_was_not_read(self):
+        log = "running 4 tests\ntest a ... ok\ntest b - should panic ... ok\ntest c ... ignored, slow\n"
+        log += "test d ... FAILED\ntest result: FAILED. 2 passed\n"
+        self.assertEqual(gate_names.unread(log, {"--lib": {"a"}, "--test t": {"d"}}), ["b", "c"])
+
+    def test_every_file_of_the_crates_with_a_test_is_read(self):
+        seen = set()
+        lines_of = gate_names.lines_of
+
+        def noted(path):
+            seen.add(os.path.realpath(path))
+            return lines_of(path)
+
+        gate_names.lines_of = noted
+        self.addCleanup(setattr, gate_names, "lines_of", lines_of)
+        gate_names.binaries()
+        self.assertTrue(seen)
+        for folder, _, names in os.walk(os.path.join(ROOT, "crates")):
+            for path in (os.path.join(folder, name) for name in names if name.endswith(".rs")):
+                if any(gate_names.A_TEST.match(line) for line in lines_of(path)):
+                    self.assertIn(os.path.realpath(path), seen)
 
 
 class ARepository(unittest.TestCase):
@@ -361,7 +450,7 @@ class ARepository(unittest.TestCase):
         self.git("init", "--quiet", "--initial-branch=main")
         self.write("README.md", "one\n")
         for crate in ("hani-core", "hani-gpu", "hani-app"):
-            self.write(f"crates/{crate}/src/lib.rs", f"// {crate}\n" * 9)
+            self.write(f"crates/{crate}/src/lib.rs", f"// {crate}\n" * 9 + SOURCE.format(name=crate.replace("-", "_")))
         self.base = self.commit("the first")
         self.main_is(self.base)
         self.git("checkout", "--quiet", "-b", "claude/x")
@@ -466,7 +555,7 @@ class TheGate(ARepository):
 
     def setUp(self):
         super().setUp()
-        for script in ("gate.sh", "gate_reach.py", "cargo-serial.sh"):
+        for script in ("gate.sh", "gate_names.py", "gate_reach.py", "cargo-serial.sh"):
             os.makedirs(os.path.join(self.root, "scripts"), exist_ok=True)
             shutil.copy2(os.path.join(ROOT, "scripts", script), os.path.join(self.root, "scripts"))
         for free in ("scripts/no-dashes.sh", ".claude/hooks/guide-on-read.py"):
@@ -483,6 +572,14 @@ class TheGate(ARepository):
                 "name": name,
                 "manifest_path": os.path.join(folder[name], "Cargo.toml"),
                 "dependencies": [{"path": folder[need]} for need in needs[name]],
+                "targets": [
+                    {
+                        "name": name.replace("-", "_"),
+                        "kind": ["lib"],
+                        "src_path": os.path.join(folder[name], "src/lib.rs"),
+                        "test": True,
+                    }
+                ],
             }
             for name in needs
         ]
@@ -498,6 +595,10 @@ class TheGate(ARepository):
             "FAKE_LOG": os.path.join(self.top, "log"),
             "FAKE_METADATA": os.path.join(self.top, "metadata"),
         }
+
+    def change(self, crate):
+        with open(os.path.join(self.root, "crates", crate, "src/lib.rs"), "a") as file:
+            file.write("// changed\n")
 
     def gate(self, *arguments, **environment):
         """The exit status, what it printed, and the crates it tested."""
@@ -525,7 +626,7 @@ class TheGate(ARepository):
             self.assertIn(f"  ok      {step}  ", said)
 
     def test_changed_runs_what_is_reached_and_names_what_it_stood_on(self):
-        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        self.change("hani-app")
         status, said, tested = self.gate("--changed")
         self.assertEqual((status, tested), (0, ["-p hani-app"]), said)
         at = self.git("rev-parse", "--short", "HEAD")
@@ -552,14 +653,14 @@ class TheGate(ARepository):
         self.assertIn("FAILED  tree  the files changed while the gate ran, or git could not say", said)
 
     def test_a_tree_that_changes_while_the_gate_runs_fails_a_chosen_gate(self):
-        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        self.change("hani-app")
         edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
         status, said, _ = self.gate("--changed", FAKE_EDIT=edit)
         self.assertEqual(status, 1, said)
         self.assertIn("FAILED  tree  the files changed", said)
 
     def test_a_file_edited_and_put_back_while_the_gate_runs_fails_it_too(self):
-        self.write("crates/hani-app/src/lib.rs", "changed\n")
+        self.change("hani-app")
         edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
         status, said, _ = self.gate("--changed", FAKE_EDIT=edit, FAKE_BACK="yes")
         self.assertEqual(status, 1, said)
@@ -570,32 +671,58 @@ class TheGate(ARepository):
         self.assertIn("note    tree  written while the gate ran", said)
 
     def test_the_tests_named_run_in_the_crates_reached(self):
-        self.write("crates/hani-gpu/src/lib.rs", "changed\n")
+        self.change("hani-gpu")
         status, said, tested = self.gate("--tests", "app::only")
         self.assertEqual(status, 0, said)
-        self.assertEqual(tested, ["-p hani-gpu -- app::only", "-p hani-app -- app::only"])
+        self.assertEqual(tested, ["-p hani-app --lib -- app::only"])
         self.assertIn("  ok      tests  app::only: 1 ran", said)
         self.assertNotIn("ok      release", said)
         self.assertIn(
             ", 1 file differs: of the tests only those named; left out release,"
-            " and what nothing that differs reaches: core\n",
+            " and what nothing that differs reaches: core,"
+            " and what has no test of those names: gpu\n",
             said,
         )
         # Where every step is reached, the line does not say that they all ran.
-        self.write("crates/hani-core/src/lib.rs", "changed\n")
-        said = self.gate("--tests", "app::only")[1]
+        self.change("hani-core")
+        status, said, tested = self.gate("--tests", "app::only", "gpu", "core")
+        self.assertEqual((status, len(tested)), (0, 3), said)
         self.assertIn(": of the tests only those named; left out release\n", said)
         self.assertNotIn("every step", said)
 
+    def test_without_the_names_what_is_reached_is_built_whole(self):
+        self.change("hani-gpu")
+        self.write("scripts/gate_names.py", "raise SystemExit(1)\n")
+        self.commit("a reader that fails")
+        status, said, tested = self.gate("--tests", "app::only")
+        self.assertNotEqual(status, 0, said)
+        self.assertEqual(tested, [f"-p {name} -- app::only" for name in ("hani-core", "hani-gpu", "hani-app")])
+        # Nor is a step passed whose log it could not be asked of.
+        self.assertIn("(scripts/gate_names.py did not read its log)", said)
+
+    def test_a_name_that_is_read_wrongly_does_not_pass(self):
+        # Its binary is built, and the runner says that no such test is there.
+        self.write("crates/hani-app/src/lib.rs", SOURCE.format(name="imagined"))
+        status, said, tested = self.gate("--tests", "imagined")
+        self.assertEqual((status, tested), (1, ["-p hani-app --lib -- imagined"]), said)
+        self.assertIn("FAILED  tests  imagined: no test of that name ran", said)
+
+    def test_a_test_that_ran_and_was_not_read_fails_its_step(self):
+        for arguments in ((), ("--tests", "core::only")):
+            self.change("hani-core")
+            status, said, _ = self.gate(*arguments, FAKE_UNREAD="hani-core")
+            self.assertEqual(status, 1, said)
+            self.assertIn("(scripts/gate_names.py did not read hidden::one)", said)
+
     def test_a_name_that_no_test_has_fails(self):
-        self.write("crates/hani-gpu/src/lib.rs", "changed\n")
+        self.change("hani-gpu")
         status, said, _ = self.gate("--tests", "app::only", "nothing")
         self.assertEqual(status, 1, said)
         self.assertIn("FAILED  tests  nothing: no test of that name ran", said)
         # The core's is not reached, so it is not run, and that is said.
         self.assertEqual(self.gate("--tests", "core::only")[0], 1)
         # What the test runner writes after a name is not in the name.
-        self.write("crates/hani-core/src/lib.rs", "changed\n")
+        self.change("hani-core")
         status, said, _ = self.gate("--tests", "core::only", "panic")
         self.assertEqual(status, 1, said)
         self.assertIn("  ok      tests  core::only: 1 ran", said)

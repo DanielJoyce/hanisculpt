@@ -9,7 +9,8 @@
 #   scripts/gate.sh --changed       only the steps that the files which differ
 #                                   from main can reach
 #   scripts/gate.sh --tests NAME... the same less `release`, and of the tests
-#                                   only those whose name holds a NAME
+#                                   only those whose name holds a NAME, with
+#                                   nothing built that has none of them
 #
 # Steps: dashes guides reach fmt clippy wasm core gpu app release
 #
@@ -20,18 +21,24 @@
 # change reaches is answered by `scripts/gate_reach.py`, which run by itself
 # prints the answer and runs nothing; what it does not know runs everything.
 # The gate says on a line of its own, at its start and its end, which gate
-# this was, what it was compared with and what was left out. With `--tests`
-# each NAME must have run a test, in whichever crate it is, or the gate
-# fails. Both fail if the files at the end are not those at the start, or if
-# one was written or moved between (its change time says so), put back or
-# not: some of the steps ran on other files. A file that was made and taken
+# this was, what it was compared with and what was left out.
+#
+# Which test binaries have a test of a NAME is answered by
+# `scripts/gate_names.py`, which reads the names from the sources (issue 642).
+# A wrong answer does not pass: with `--tests` each NAME must have run a test,
+# in whichever crate it is, or the gate fails, and in every gate a step that
+# ran a test which that script did not read fails.
+#
+# `--changed` and `--tests` fail if the files at the end are not those at the
+# start, or if one was written or moved between (its change time says so), put
+# back or not: some of the steps ran on other files. A file that was made and taken
 # away again while they ran is not seen.
 #
 # From its first step that builds to its end, the gate holds one of the
 # machine's places (`lane_take` in scripts/cargo-serial.sh), or with
 # HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
-# Other worktrees build and test beside it in the other places. A step that
-# begins with nothing beside it is not held to a share. The dashes,
+# Other worktrees build and test beside it in the other places. A test
+# step that begins with nothing beside it is not held to a share. The dashes,
 # guides, reach and fmt steps build nothing and take none, so
 # `scripts/gate.sh dashes guides reach fmt` never waits behind another
 # worktree's build.
@@ -108,6 +115,9 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 free_steps="dashes guides reach fmt"
 build_steps="clippy wasm core gpu app release"
 all_steps="$free_steps $build_steps"
+# With --tests, the options that build only the binaries of a crate with a
+# test of a name, by the crate's step.
+declare -A binaries=()
 
 # What gate_reach.py says of the tree as it stands: sets reach_steps,
 # reach_against, reach_why, reach_at, reach_tree and reach_touched. If it
@@ -163,7 +173,27 @@ case "${1:-}" in
             esac
         done
         chosen=yes
-        steps=${reach_steps% release}
+        # Without an answer, all of what is reached is built.
+        if named=$(python3 scripts/gate_names.py "${wanted[@]}"); then
+            while IFS=$'\t' read -r crate options; do
+                [ -z "$crate" ] || binaries[${crate#hani-}]=$options
+            done <<<"$named"
+        else
+            binaries=([core]="" [gpu]="" [app]="")
+        fi
+        steps=""
+        nameless=""
+        for step in ${reach_steps% release}; do
+            case "$step" in
+                core | gpu | app)
+                    if [ -z "${binaries[$step]+known}" ]; then
+                        nameless="$nameless $step"
+                        continue
+                    fi
+                    ;;
+            esac
+            steps="$steps $step"
+        done
         unreached=""
         for step in $build_steps; do
             case " $reach_steps release " in
@@ -172,7 +202,7 @@ case "${1:-}" in
             esac
         done
         which="--tests ${wanted[*]}, CI runs the rest before a merge, $reach_against: of the tests only those named"
-        which="$which; left out release${unreached:+, and what nothing that differs reaches:$unreached}"
+        which="$which; left out release${unreached:+, and what nothing that differs reaches:$unreached}${nameless:+, and what has no test of those names:$nameless}"
         ;;
     "")
         steps=$all_steps
@@ -321,6 +351,12 @@ run() {
                 status=1
                 note="$note (no test ran)"
             fi
+            local unread
+            unread=$(python3 scripts/gate_names.py --unread "hani-$step" "$log" | paste -sd' ') || unread="its log"
+            if [ -n "$unread" ]; then
+                status=1
+                note="$note (scripts/gate_names.py did not read $unread)"
+            fi
             ;;
     esac
     local took=$((SECONDS - started))
@@ -338,8 +374,9 @@ run() {
 for step in $steps; do
     case " $free_steps " in
         *" $step "*) ;;
-        *) take_a_place && share_or_all ;;
+        *) take_a_place; share_or_all ;;
     esac
+    # shellcheck disable=SC2086 # the options of a crate's binaries are words
     case "$step" in
         dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
@@ -347,7 +384,7 @@ for step in $steps; do
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
-        core | gpu | app) run "$step" "$serial" test -p "hani-$step" ${wanted[@]+-- "${wanted[@]}"} ;;
+        core | gpu | app) run "$step" "$serial" test -p "hani-$step" ${binaries[$step]:-} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
 done
