@@ -1134,6 +1134,12 @@ fn a_merge_down_keeps_what_is_seen() {
     let mut most_metal = 0.0f32;
     let mut most_pooled = 0u8;
     let mut pairs = 0;
+    // One body for every pair: its relief, which the pooling blends read, is
+    // rolled once and paint does not change it. Each pair begins on the one
+    // layer left and paints every cell of it anew.
+    let mut volume = ball();
+    let fresh = volume.layers().metas()[0].clone();
+    let cells = shell(&volume);
     for lower_blend in Blend::ALL {
         for upper_blend in Blend::ALL {
             for (lower_metal, lower_chrome) in finishes {
@@ -1146,13 +1152,16 @@ fn a_merge_down_keeps_what_is_seen() {
                     {
                         continue;
                     }
-                    let mut volume = ball();
-                    let meta = volume.layers().metas()[0].clone();
+                    // The pair before may have kept its tint's own layer.
+                    if volume.layers().len() > 1 {
+                        volume.delete_layer(1);
+                    }
+                    assert_eq!(volume.layers().len(), 1, "a pair begins on one layer");
                     let set = LayerMeta {
                         blend: lower_blend,
                         metal: lower_metal,
                         chrome: lower_chrome,
-                        ..meta
+                        ..fresh.clone()
                     };
                     volume.set_layer_meta(0, set);
                     volume.edit_paint(IVec3::splat(-20), IVec3::splat(20), |cell, _, _, _| {
@@ -1166,7 +1175,6 @@ fn a_merge_down_keeps_what_is_seen() {
                         [30, 60, 160, upper_alpha(cell)]
                     });
                     drained(&mut volume);
-                    let cells = shell(&volume);
                     let before = seen_at(&volume, &cells);
                     let merged = volume.merge_layer_down(1);
                     assert!(merged.is_ok(), "{lower:?} under {upper:?}: {merged:?}");

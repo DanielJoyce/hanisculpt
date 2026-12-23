@@ -15,7 +15,9 @@ use iced::advanced::subscription::{self, Event};
 use iced::futures::stream::BoxStream;
 use iced::futures::{FutureExt, StreamExt};
 
-use super::super::test_support::{SIZE, app, app_with_unsaved_work, centre_of_viewport, update};
+use super::super::test_support::{
+    SIZE, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
+};
 use super::*;
 use crate::message::{PaintTouch, PointerButton, PointerEvent, TouchPhase};
 
@@ -296,19 +298,6 @@ fn a_finger_held_still_becomes_a_stroke_by_frames() {
 /// only when the subscription answers a redraw with one, as in the window.
 #[test]
 fn the_airbrush_held_still_lays_paint_by_the_frames_it_asks_for() {
-    let coverage = |app: &Hani| -> u64 {
-        let volume = app.doc.active_volume();
-        volume
-            .brick_coords()
-            .flat_map(|coord| {
-                let origin = coord.origin();
-                (0..32 * 32 * 32).map(move |index| {
-                    origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024)
-                })
-            })
-            .map(|cell| u64::from(volume.paint().at(cell)[3]))
-            .sum()
-    };
     let mut app = quiet();
     update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
     update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));

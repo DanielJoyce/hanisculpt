@@ -436,7 +436,17 @@ mod tests {
     }
 
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The same over a 10 mm ball, for a test that coats the whole body or
+    /// asks what holds whatever its size
+    /// ([`with_ball`](crate::app::test_support::with_ball)).
+    fn app_on_a_small_ball() -> Hani {
+        set_up(crate::app::test_support::with_ball(10.0))
+    }
+
+    fn set_up(mut app: Hani) -> Hani {
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
         app
@@ -449,7 +459,7 @@ mod tests {
     /// Each coat is its layers, and one undo.
     #[test]
     fn each_coat_is_its_layers_and_one_undo() {
-        let mut app = app();
+        let mut app = app_on_a_small_ball();
         coats(&mut app, CoatsMessage::BaseCoat);
         assert_eq!(names(&app), ["Base coat", "Paint"]);
         coats(&mut app, CoatsMessage::Zenithal);

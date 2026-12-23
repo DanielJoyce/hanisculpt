@@ -24,7 +24,12 @@ use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
+mod readings;
 mod scratch;
+pub use readings::{
+    Bytes, assert_same_bytes, digest_of, field_digest, mask_bytes, painted_cells,
+    same_bricks_and_field, solid_voxels, stored_mask, voxels_that_differ,
+};
 pub use scratch::Scratch;
 
 /// A seeded xorshift.
@@ -342,7 +347,7 @@ mod tests {
     /// One brick of a fixture: absent, a tile, or dense, with some voxels
     /// set to other values (a later one of the same voxel wins).
     #[derive(Debug, Clone)]
-    enum Kept {
+    pub(super) enum Kept {
         Absent,
         Tile(f32),
         Dense(f32, Vec<(usize, f32)>),
@@ -396,7 +401,7 @@ mod tests {
         prop_oneof![Just(OUTSIDE), Just(0.0_f32), Just(-0.0_f32), Just(-1.0_f32), Just(0.25_f32)]
     }
 
-    fn kept() -> impl Strategy<Value = Kept> {
+    pub(super) fn kept() -> impl Strategy<Value = Kept> {
         prop_oneof![
             Just(Kept::Absent),
             value().prop_map(Kept::Tile),
@@ -418,7 +423,7 @@ mod tests {
     /// three other pairs agreeing by chance came up about one case in
     /// seventy, and a fault in one branch of the comparison went unseen
     /// (the review of pull request 484).
-    fn pair() -> impl Strategy<Value = (Vec<Kept>, Vec<Kept>)> {
+    pub(super) fn pair() -> impl Strategy<Value = (Vec<Kept>, Vec<Kept>)> {
         (proptest::collection::vec(kept(), 4), 0..4_usize, change()).prop_map(|(a, at, change)| {
             let mut b = a.clone();
             b[at] = match change {
@@ -430,7 +435,7 @@ mod tests {
     }
 
     /// Four bricks side by side, each kept as `bricks` says.
-    fn volume(bricks: &[Kept]) -> Volume {
+    pub(super) fn volume(bricks: &[Kept]) -> Volume {
         let mut volume = Volume::new(0.25);
         for (at, kept) in bricks.iter().enumerate() {
             let coord = BrickCoord::new(at as i32 % 2, at as i32 / 2, 0);

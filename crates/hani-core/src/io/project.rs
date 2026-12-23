@@ -1369,7 +1369,7 @@ mod tests {
     use super::*;
     use crate::body::NodeId;
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
-    use crate::testing::Noise;
+    use crate::testing::{Noise, assert_same_bytes};
 
     fn sculpted() -> Volume {
         let mut volume = Volume::new(0.5);
@@ -1492,7 +1492,7 @@ mod tests {
         let mut second = Vec::new();
         write(&mut first, &doc, &state).unwrap();
         write(&mut second, &doc, &state).unwrap();
-        assert_eq!(first, second);
+        assert_same_bytes(&first, &second, "two writes of one volume");
     }
 
     #[test]
@@ -2168,7 +2168,7 @@ mod tests {
         let (doc, state) = read(&mut bytes.as_slice()).expect("this build refused its own file");
         let mut again = Vec::new();
         write(&mut again, &doc, &state).expect("write failed");
-        assert_eq!(bytes, again);
+        assert_same_bytes(&bytes, &again, "read and written again");
         assert_eq!(
             mask_stream_at(&bytes, 1) + EMPTY_MASK_BYTES,
             bytes.len(),
@@ -2383,7 +2383,7 @@ mod tests {
         // failing on CI. `Document::nodes` is a `Vec` for exactly this reason.
         let mut again = Vec::new();
         write(&mut again, &doc, &state).expect("write failed");
-        assert_eq!(first, again, "two writes of one document differ");
+        assert_same_bytes(&first, &again, "two writes of one document");
 
         let mut progress = Progress::default();
         let (reread, reread_state) = read_reporting(&mut first.as_slice(), &mut progress)
@@ -3065,7 +3065,7 @@ mod tests {
         let mut second = Vec::new();
         write(&mut first, &doc, &state).expect("write failed");
         write(&mut second, &doc, &state).expect("write failed");
-        assert_eq!(first, second, "two saves of one masked document differ");
+        assert_same_bytes(&first, &second, "two saves of one masked document");
 
         let (reread, reread_state) = read(&mut first.as_slice()).expect("read failed");
         let mut third = Vec::new();
@@ -3416,9 +3416,13 @@ mod tests {
         use crate::brush::Symmetry;
         use crate::combine::{BoolOp, BoolState};
         use crate::reference::References;
-        let mut doc = sculpted_doc();
+        // Two bodies, each a small ball in one brick: every byte of the
+        // sections is a file to read, bodies and all (issue 195).
+        let mut first = Volume::new(0.5);
+        first.seed_sphere(Vec3::splat(8.0), 4.0);
+        let mut doc = Document::from_volume(first);
         let body = doc.active();
-        // A second body, small and in one brick, whose paint stays one plain
+        // A second body, whose paint stays one plain
         // layer: the paint of a body with a stack is in the layers' section,
         // so the paint's own section needs a body without one.
         let mut second = Volume::new(0.5);
@@ -3439,7 +3443,7 @@ mod tests {
         // second layer over it, so that the paint and its layers have
         // sections too: small ones, so that a test can cut every byte.
         let volume = doc.volume_mut(body).expect("the body");
-        let (low, high) = (IVec3::new(36, -3, -3), IVec3::new(44, 3, 3));
+        let (low, high) = (IVec3::new(20, 13, 13), IVec3::new(28, 19, 19));
         volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
         volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
         volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);
@@ -3557,8 +3561,9 @@ mod tests {
     #[test]
     fn a_file_cut_anywhere_in_its_sections_is_refused_as_cut_short() {
         let Sectioned { plain, bytes: sectioned, at } = sectioned();
+        let sections = sections_from(&sectioned, at);
         for end in at + 1..sectioned.len() {
-            let boundary = sections_from(&sectioned, at).iter().any(|(_, range)| range.end == end);
+            let boundary = sections.iter().any(|(_, range)| range.end == end);
             let result = read(&mut &sectioned[..end]);
             if boundary {
                 result.unwrap_or_else(|error| panic!("cut after a whole section: {error:?}"));

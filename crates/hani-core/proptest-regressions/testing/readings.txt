@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 37ff4fc63bd697cdc0078fbc35a9e99f775bd294aa570d2d27f05694cbb85698 # shrinks to bricks = [Absent, Absent, Tile(3.0), Absent]
+cc 8e3c9d64a5afeba95a7acd3c3ebc4ad7f7eda2557a1effd27afbfa14bb5672ff # shrinks to (a, b) = ([Absent, Absent, Tile(3.0), Absent], [Absent, Absent, Absent, Absent])
+cc 2e5ca92b5f819ea8e5160ce43678d0ec2b9111421d522236c771c4b74228abce # shrinks to bricks = [Absent, Absent, Absent, Absent], edits = [(IVec3(0, 0, 0), IVec3(31, 31, 31), 255)], inverted = true

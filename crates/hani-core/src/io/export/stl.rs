@@ -239,7 +239,7 @@ mod tests {
         let mut through = Vec::new();
         write(&mesh, &mut alone).unwrap();
         write_all(&[("Body 1", &mesh)], &mut through).unwrap();
-        assert_eq!(alone, through, "the N-body path changed the one-body file");
+        crate::testing::assert_same_bytes(&alone, &through, "one body by the N-body path");
         assert_eq!(size_of(&mesh), size_of_all(&[("Body 1", &mesh)]));
     }
 

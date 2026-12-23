@@ -1453,7 +1453,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::same_field;
+    use crate::app::test_support::{same_field, solid_voxels};
     use crate::message::{PointerButton, PointerEvent, Workspace};
     use hani_core::{BrushKind, BrushScratch};
 
@@ -2668,24 +2668,6 @@ mod tests {
         (left, right)
     }
 
-    /// How many voxels of the body in hand are inside it.
-    fn solid_voxels(app: &Hani) -> usize {
-        let volume = app.doc.active_volume();
-        let (low, high) = volume.world_bounds().expect("a body");
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        let mut count = 0;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    if volume.sample_voxel(glam::IVec3::new(x, y, z)) < 0.0 {
-                        count += 1;
-                    }
-                }
-            }
-        }
-        count
-    }
-
     /// The soft join goes wider than the field's own distances: a shape
     /// set down with the widest fills more of the crease than one with
     /// the widest there was before, a shape taken out leaves a rounder
@@ -2772,20 +2754,8 @@ mod tests {
         // just avoid that as it takes a click to dismiss"). One body, named
         // as it was, with less in it than before; and one undo takes the
         // cut back, and no more than the cut.
-        let filled = |app: &Hani| {
-            let volume = app.doc.volume(body).expect("the body");
-            let mut inside = 0_usize;
-            for coord in volume.brick_coords() {
-                let origin = coord.origin();
-                for index in 0..hani_core::BRICK_DIM.pow(3) {
-                    let d = hani_core::BRICK_DIM as i32;
-                    let i = index as i32;
-                    let voxel = origin + glam::IVec3::new(i % d, i / d % d, i / (d * d));
-                    inside += usize::from(volume.sample_voxel(voxel) < 0.0);
-                }
-            }
-            inside
-        };
+        let filled =
+            |app: &Hani| hani_core::testing::solid_voxels(app.doc.volume(body).expect("the body"));
         app.control = true;
         drag_placing(&mut app, MIDDLE + Vec2::new(-50.0, -40.0), MIDDLE + Vec2::new(-20.0, -40.0));
         app.control = false;

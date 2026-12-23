@@ -7,6 +7,7 @@
 use super::test_support::*;
 use super::*;
 use hani_core::BrushKind;
+use hani_core::testing::assert_same_bytes;
 use iced::Vector;
 use std::time::Duration;
 
@@ -393,7 +394,7 @@ fn a_project_from_an_older_build_says_so_on_the_status_line() {
     assert!(before_held.0.undo_entries > 0, "the fixture left nothing to undo");
     update(&mut opener, Message::OpenRecent(path.clone()));
 
-    assert_eq!(std::fs::read(&path).expect("read failed"), bytes, "the older file was changed");
+    assert_same_bytes(&std::fs::read(&path).expect("read failed"), &bytes, "the older file");
     assert!(written(&opener) == before, "a refused open changed the document in hand");
     assert_eq!(
         held(&opener),
@@ -787,7 +788,7 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     app.write_autosave();
 
     assert_eq!(app.status, "what the user last did", "a failed autosave spoke on the status line");
-    assert_eq!(std::fs::read(&path).unwrap(), kept, "a failed autosave changed the last one");
+    assert_same_bytes(&std::fs::read(&path).unwrap(), &kept, "the last autosave, one failed");
     drop(blocked);
     assert!(!app.autosave_left_a_part(), "the failed autosave left its part");
 

@@ -1110,7 +1110,17 @@ mod tests {
     }
 
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The same over a 10 mm ball, for a test that coats the whole body or
+    /// asks what holds whatever its size
+    /// ([`with_ball`](crate::app::test_support::with_ball)).
+    fn app_on_a_small_ball() -> Hani {
+        set_up(crate::app::test_support::with_ball(10.0))
+    }
+
+    fn set_up(mut app: Hani) -> Hani {
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
         app
@@ -1194,7 +1204,7 @@ mod tests {
     /// over an empty layer makes that layer a wash.
     #[test]
     fn a_paint_chosen_takes_its_colour_and_its_kind_suits_the_layer() {
-        let mut app = app();
+        let mut app = app_on_a_small_ball();
         let starter = Rack::starter();
         update(&mut app, Message::LibraryKey(2));
         assert_eq!(
@@ -1282,7 +1292,7 @@ mod tests {
             (Kind::Wash, PaintTouch::Wash, Blend::Wash),
         ] {
             // Erased with, then painted with again: still what it was.
-            let mut app = app();
+            let mut app = app_on_a_small_ball();
             update(&mut app, Message::Painting(PaintingMessage::Coated));
             rack(&mut app, RackMessage::Picked(at(kind)));
             assert_eq!(app.touch_in_hand(), touch);
@@ -1321,7 +1331,7 @@ mod tests {
         }
 
         // A touch that is not one of the three is lit whatever the layer.
-        let mut app = app();
+        let mut app = app_on_a_small_ball();
         rack(&mut app, RackMessage::Picked(at(Kind::Contrast)));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
         update(&mut app, Message::Layers(LayersMessage::Chosen(0)));

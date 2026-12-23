@@ -616,7 +616,17 @@ mod tests {
     /// The application with the paint brush in hand, as it starts: in
     /// colour.
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The same over a 10 mm ball, for a test that coats the whole body or
+    /// asks what holds whatever its size
+    /// ([`with_ball`](crate::app::test_support::with_ball)).
+    fn app_on_a_small_ball() -> Hani {
+        set_up(crate::app::test_support::with_ball(10.0))
+    }
+
+    fn set_up(mut app: Hani) -> Hani {
         update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
         app
     }
@@ -960,7 +970,7 @@ mod tests {
         ];
         let mut arms = BTreeSet::new();
         for (name, on_varnish, erasing, setup) in cases {
-            let mut app = app();
+            let mut app = app_on_a_small_ball();
             set(&mut app, PaintingMessage::Colour([120, 40, 200]));
             set(&mut app, PaintingMessage::Opacity(0.3));
             setup(&mut app);
@@ -1292,20 +1302,10 @@ mod tests {
             .position(|paint| paint.kind == crate::paint_index::Kind::Wash)
             .expect("the starter rack has a wash");
         update(&mut app, Message::Rack(RackMessage::Picked(wash)));
-        let seen = |app: &Hani| {
+        let seen = |app: &Hani| -> std::collections::HashMap<IVec3, Rgba> {
             let volume = app.doc.active_volume();
-            let mut seen = std::collections::HashMap::new();
-            for coord in volume.brick_coords() {
-                for index in 0..32 * 32 * 32 {
-                    let cell =
-                        coord.origin() + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                    let rgba = volume.display_paint().at(cell);
-                    if rgba[3] != 0 {
-                        seen.insert(cell, rgba);
-                    }
-                }
-            }
-            seen
+            let cells = hani_core::testing::painted_cells(volume, volume.display_paint());
+            cells.into_iter().filter(|(_, rgba)| rgba[3] != 0).collect()
         };
         press(&mut app, Vector::new(300.0, 300.0));
         for step in 1..=20 {
@@ -1343,29 +1343,13 @@ mod tests {
     /// `held(app, 0)` is the bottom layer's paint, to the byte.
     fn held(app: &Hani, index: usize) -> Vec<(IVec3, Rgba)> {
         let volume = app.doc.active_volume();
-        let field = volume.layer_fields()[index];
-        every(app, field)
+        hani_core::testing::painted_cells(volume, volume.layer_fields()[index])
     }
 
     /// What is seen at `cells`: the stack put together.
     fn seen_at(app: &Hani, cells: &[IVec3]) -> Vec<Rgba> {
         let shown = app.doc.active_volume().display_paint();
         cells.iter().map(|cell| shown.at(*cell)).collect()
-    }
-
-    fn every(app: &Hani, field: &PaintField) -> Vec<(IVec3, Rgba)> {
-        let volume = app.doc.active_volume();
-        let mut out = Vec::new();
-        for coord in volume.brick_coords() {
-            for index in 0..32 * 32 * 32 {
-                let cell = coord.origin() + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                let rgba = field.at(cell);
-                if rgba != BARE {
-                    out.push((cell, rgba));
-                }
-            }
-        }
-        out
     }
 
     /// The active layer's blend, and how many layers there are.
@@ -1487,7 +1471,7 @@ mod tests {
     fn erase_changes_no_layer_and_the_mode_shown_follows_the_layer() {
         use crate::message::LayersMessage;
         use hani_core::paint::layers::Blend;
-        let mut app = app();
+        let mut app = app_on_a_small_ball();
         set(&mut app, PaintingMessage::Coated);
         set(&mut app, PaintingMessage::Mode(PaintMode::Glaze));
         stroke_seen(&mut app);
