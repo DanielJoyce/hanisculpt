@@ -17,6 +17,7 @@ that went wrong.
 | `scripts/test-cargo-serial.sh` | script | the rules of those three, tried on a toy repository |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts; with `--changed`, the steps a change can reach; with `--tests NAME...`, the lints and the tests named |
 | `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
+| `scripts/test_cost.py` | script | in CI, what each test binary cost in processor time, held to the caps written in it |
 | `scripts/gate_names.py` | script | which test binaries have a test of a name, read from the sources; `gate.sh --tests` builds those |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
