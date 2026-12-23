@@ -3988,13 +3988,67 @@ since `Cargo.toml` changed, and the engine's step 53. The same gate took 5 min
 15 s on a machine shared with other builds, which is where the issue is from.
 
 The engine's 84 s to build (`cargo test --timings`) are those of one
-compilation, the unit tests'. Beside it the plain library is compiled for the tests in
-`tests/`, 32 s, and then 13 binaries are linked at a third to half a second
-each, 9 of them examples. With the unit tests alone (`--lib`) it is 60 s, and
+compilation, the unit tests'. Beside it the plain library is compiled for the
+tests in `tests/`, 32 s, and then 13 binaries are linked at a third to half a
+second each, 9 of them examples. With the unit tests alone (`--lib`) it is 60 s, and
 40 s with the lines alone for the engine's debug information (`Cargo.toml` has
 those numbers). The same for the application's own crate gave 14 s in place of
 17 and was not taken. What is left is the engine's 1454 unit tests and all that
 they use, compiled at level 3 as one crate (issue 647).
+
+### What an application costs to start (2026-12-22, issue 631)
+
+The application's 2,023 tests start it 4,888 times (counted in one run), each
+time on the 30 mm ball. The ticket took the ball for most of it, to be made
+once and cloned. It is not most of it, and a clone is no cheaper: a brick's
+voxels are its own (`Brick::Dense` is a box), so a copy of the ball writes the
+same 42 MB. What was done instead is to the start a user runs.
+
+The i7-10850H laptop, dev profile (`opt-level = 3` for the engine), the median
+of 25, milliseconds, by a timing test not kept; load 5 to 10 before, 4 to 6
+after:
+
+| | 12 threads, before | after | 1 thread, before | after |
+|---|---:|---:|---:|---:|
+| One application, `Hani::with_tablet` | 29.2 | **17.2** | 86.3 | **52.6** |
+| Seeding the ball | 16.7 | 16.8 | 16.6 | 17.0 |
+| Copying the ball | 15.8 | 15.7 | 15.6 | 15.7 |
+| Meshing its 872 bricks | 8.1 | 7.3 | 47.3 | 39.9 |
+| The advice on detail, which asks the body's bounds | 2.1 | 1.1 | 13.1 | 3.4 |
+| Drawing the six built-in pictures, twice a start | 4.6 | 0.0 | 4.7 | 0.0 |
+
+The lines are each timed alone and do not add up to the first: memory given
+back by one is had cheaply by the next. Three things were mended.
+
+- **A brick with no voxels of its own** beside one that has them gathered its
+  34-cubed apron before it was known to be empty: 544 of the ball's 552, none
+  of which has a triangle. The layer of each neighbour that the apron reads is
+  now read in place (`Volume::neighbourhood_has_no_surface`): 9.6 to 2.7 ms
+  for the 552, old and new in one process on one thread.
+- **`Volume::surface_bounds`** went voxel by voxel, with a branch and the
+  voxel's place worked out for each; it goes a line at a time: 17.0 to 3.3 ms, measured the same way.
+- **The built-in decal pictures** are drawn once a run.
+
+The application's tests, already built, `HANI_CARGO_ALONE=1`, one run each:
+
+| | Time | Processor time | Load, before and after the run |
+|---|---:|---:|---|
+| Before, at 05803276, 2,022 tests | 243 s | 2,622 s | 7.0, 14.6 |
+| After, 2,023 tests | 217 s | 2,312 s | 3.4, 15.0 |
+
+The desktop was busier at the start of the first, so some of the difference
+may be that. 34 ms a start would be 165 s of processor time (arithmetic); the
+rest is not accounted for one by one: other remeshes and bounds in the tests,
+and `join_tests`, which no longer runs the old default where it only printed
+it.
+
+Tried and dropped: writing the ball a line at a time (16.4 and 16.2 ms, the
+compiler did it already; about 9 of them are the system handing out the
+memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
+for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
+a start on one thread (arithmetic), which only tests would do, in the door
+every remesh goes through.
+
 
 ## One table of sections (issue 436, 2026-12-17)
 

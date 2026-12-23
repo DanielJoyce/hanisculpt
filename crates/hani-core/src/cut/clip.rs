@@ -88,9 +88,10 @@
 //! dirties 669 bricks and 540 of them mesh to zero triangles -- a cut removes
 //! material, so most of what it dirties ends up empty on one side or solid on
 //! the other -- and each still paid a 34-cubed apron gather and a full
-//! surface-nets pass to say so. Two gates in `Volume::mesh_brick` now answer
-//! from the neighbourhood's stored form and from a linear scan of the gathered
-//! apron. See `Volume::neighbourhood_has_no_surface`.
+//! surface-nets pass to say so. Two gates in `Volume::mesh_brick` now answer:
+//! from what the neighbours would put in the apron, for a brick with no voxels
+//! of its own, and from a linear scan of the gathered apron for the rest. See
+//! `Volume::neighbourhood_has_no_surface`.
 //!
 //! **The undo encode was serial and is embarrassingly parallel.** Every brick
 //! run-length encodes independently and `StrokeEdit::from_recording` did them

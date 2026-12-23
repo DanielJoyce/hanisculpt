@@ -217,26 +217,17 @@ fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Crossings, Crossings
 /// would with each set down alone, to within what the mesher's reading of
 /// the voxels a voxel off it allows, and nothing between the two is made
 /// solid. Half a voxel apart and nearer, the two are drawn together.
-/// Printed beside it: what the old default of 3 voxels did to the pairs.
+/// The old default of 3 voxels bridged the pairs a voxel apart, which is what
+/// says that a bridge would be seen.
 #[test]
 fn at_the_defaults_a_shape_beside_another_is_not_changed_by_it() {
     for radius in [1.0, 2.0, 4.0] {
         for gap in [1.0, 2.0, 4.0, 8.0] {
             let (shown, baked) = two_balls(None, radius, gap);
-            let (old_shown, old_baked) = two_balls(Some(3.0), radius, gap);
             eprintln!(
-                "{radius} mm, {gap} voxels apart: at the default, over {} edges a crossing moved up \
-                 to {:.3} shown and {:.3} baked, {} and {} bridged; at the old default of 3, up to \
-                 {:.3} and {:.3}, {} and {} bridged",
-                shown.edges,
-                shown.moved,
-                baked.moved,
-                shown.bridged,
-                baked.bridged,
-                old_shown.moved,
-                old_baked.moved,
-                old_shown.bridged,
-                old_baked.bridged
+                "{radius} mm, {gap} voxels apart: over {} edges a crossing moved up to {:.3} shown \
+                 and {:.3} baked, {} and {} bridged",
+                shown.edges, shown.moved, baked.moved, shown.bridged, baked.bridged
             );
             assert!(shown.edges > 0, "{radius} mm, {gap} voxels apart: nothing measured");
             // Where a field is nought, a voxel or more from the other ball,
@@ -263,6 +254,7 @@ fn at_the_defaults_a_shape_beside_another_is_not_changed_by_it() {
             // And the bake has the crossings the folder showed.
             assert_eq!(baked, shown, "{radius} mm, {gap} voxels apart, baked");
             if gap == 1.0 {
+                let (old_shown, _) = two_balls(Some(3.0), radius, gap);
                 assert!(old_shown.bridged > 0, "the old default bridged {radius} mm a voxel apart");
             }
         }
