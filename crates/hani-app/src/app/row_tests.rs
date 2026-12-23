@@ -53,10 +53,20 @@ pub(super) fn released() -> Message {
     Message::Pointer(PointerEvent::Released { button: PointerButton::Left })
 }
 
-/// A drag through `points` as the window gives one: the press at the first,
-/// then the moves, `per_frame` of them between two frames, the release, and
-/// frames until nothing is left to do.
+/// A drag through `points` as the window gives one, [`held`], and then its
+/// release, and frames until nothing is left to do.
 pub(super) fn drag(app: &mut Hani, points: &[[f32; 2]], per_frame: usize) {
+    held(app, points, per_frame);
+    update(app, released());
+    for _ in 0..4 {
+        update(app, Message::Frame);
+    }
+}
+
+/// The press and the moves of a drag through `points`, its button left
+/// down: the press at the first, then the moves, `per_frame` of them
+/// between two frames.
+pub(super) fn held(app: &mut Hani, points: &[[f32; 2]], per_frame: usize) {
     let (first, rest) = points.split_first().expect("a press");
     update(app, moved(*first));
     update(app, Message::Frame);
@@ -66,10 +76,6 @@ pub(super) fn drag(app: &mut Hani, points: &[[f32; 2]], per_frame: usize) {
         for to in moves {
             update(app, moved(*to));
         }
-        update(app, Message::Frame);
-    }
-    update(app, released());
-    for _ in 0..4 {
         update(app, Message::Frame);
     }
 }

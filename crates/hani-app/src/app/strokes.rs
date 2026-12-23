@@ -528,11 +528,11 @@ impl Hani {
     }
 
     pub(super) fn sculpt_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
+        // Every drag's end takes the press of an insert with it. See
+        // `app/dropped_drag.rs`.
+        debug_assert!(!start || self.inserts.press.is_none(), "a press outlived its drag");
         // Shift over an insert or the stamp smooths, and what the drag is
         // was taken at its press. See `app/shift_smooths.rs`.
-        if start {
-            self.drop_a_stale_preview();
-        }
         let smooths_over = self.smooths_over();
         // A shape or a cable being added is a gesture of its own too. See
         // `app/adding.rs`.

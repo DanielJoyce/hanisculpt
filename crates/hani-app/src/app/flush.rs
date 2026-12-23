@@ -74,6 +74,7 @@
 
 use iced::Task;
 
+use super::dropped_drag::Ending;
 use super::{Document, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
@@ -210,18 +211,15 @@ impl Hani {
     /// The one door every swap of the whole document goes through: a new
     /// sculpt, an open (from a file, the recent list, the autosave, the
     /// browser's shelf, a replay), an import, and the workbench either way.
-    /// The stroke, the drag and every gesture in progress end on the
-    /// document in place first ([`Self::end_gestures`]), so none becomes an
-    /// undo entry of the next one; then the document `next` makes of what
-    /// is in place then is put there, and what named a body or a point of
-    /// the one that went goes with it. Hands back the document put aside,
-    /// and what the ending paid.
+    /// The drag and every gesture in progress end on the document in place
+    /// first ([`Self::end_gestures`]), so none becomes an undo entry of the
+    /// next one; then the document `next` makes of what is in place then is
+    /// put there, and what named a body or a point of the one that went goes
+    /// with it. Hands back the document put aside, and what the ending paid.
     pub(super) fn replace_document(
         &mut self,
         next: impl FnOnce(&Self) -> Document,
     ) -> (Document, Task<Message>) {
-        self.finish_stroke();
-        self.drag = None;
         let paid = self.end_gestures();
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
@@ -255,6 +253,8 @@ impl Hani {
     /// name, for one held with nothing owed. Afterwards nothing is owed and
     /// no gesture is held.
     pub(super) fn end_gestures(&mut self) -> Task<Message> {
+        // The drag first, a stroke or any other: see `app/dropped_drag.rs`.
+        self.end_the_drag(Ending::Dropped);
         let owed = std::mem::take(&mut self.owed);
         let paid: Vec<Task<Message>> =
             owed.into_values().map(|released| self.dispatch(released)).collect();
