@@ -962,7 +962,7 @@ impl Volume {
             },
             "each brick at most once"
         );
-        let _visiting = tally::during(Part::Visiting);
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let parts = self.paint_parts();
         let PaintParts { bricks, mask, paint, recorder } = parts;
@@ -1142,7 +1142,7 @@ impl Volume {
         hi: IVec3,
         mut edit: impl FnMut(IVec3, Vec3, Rgba, Rgba, u8) -> Rgba,
     ) {
-        let _visiting = tally::during(Part::Visiting);
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -1230,6 +1230,7 @@ impl Volume {
     /// Take `other`'s paint wherever `other` has surface: what a merge does
     /// with the paint of the body merged in.
     pub(crate) fn union_paint_from(&mut self, other: &Volume) {
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let parts = self.paint_parts();
         let recorder = parts.recorder;
         // The other body's stack, put together, into this one's active

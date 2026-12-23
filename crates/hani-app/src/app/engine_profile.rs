@@ -153,7 +153,9 @@ impl Meter {
         spending.messages += 1;
         spending.whole += took;
         spending.parts.copying += parts.copying;
-        spending.parts.visiting += parts.visiting;
+        for (all, grid) in spending.parts.visiting.iter_mut().zip(parts.visiting) {
+            *all += grid;
+        }
         spending.parts.meshing += parts.meshing;
         if took > spending.longest {
             spending.longest = took;
@@ -466,6 +468,12 @@ fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
 
+/// What is left of `whole` once its parts are taken out of it.
+fn rest_of(whole: Duration, parts: &tally::Spent) -> Duration {
+    let visiting: Duration = parts.visiting.iter().sum();
+    whole.saturating_sub(parts.copying + visiting + parts.meshing)
+}
+
 /// What the common operations copy, visit, mark and mesh, beside what they
 /// changed. The same on any machine and at any load. Printed, not asserted,
 /// and run by itself, since it turns on counters the whole process shares:
@@ -522,27 +530,35 @@ fn what_the_operations_count() {
 fn what_the_operations_take() {
     tally::clock(true);
     println!(
-        "| Operation | Whole, ms | Copying | Visiting | Meshing | The rest | Longest message \
-         | Of it copying | visiting | meshing |\n|---|---|---|---|---|---|---|---|---|---|"
+        "| Operation | Whole, ms | Copying | Visiting the field | the mask | the paint | Meshing \
+         | The rest | Longest message |\n|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
         let spent = operation.played(Meter::timing);
         let parts = spent.parts;
-        let rest = spent.whole.saturating_sub(parts.copying + parts.visiting + parts.meshing);
+        let [field, mask, paint] = parts.visiting;
         println!(
-            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
+            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
             operation.name,
             ms(spent.whole),
             ms(parts.copying),
-            ms(parts.visiting),
+            ms(field),
+            ms(mask),
+            ms(paint),
             ms(parts.meshing),
-            ms(rest),
+            ms(rest_of(spent.whole, &parts)),
             ms(spent.longest),
-            ms(spent.longest_parts.copying),
-            ms(spent.longest_parts.visiting),
-            ms(spent.longest_parts.meshing),
         );
-        eprintln!("    {}: the longest was {}", operation.name, spent.longest_was);
+        let longest = &spent.longest_parts;
+        eprintln!(
+            "    {}: the longest was {}, copying {:.1}, visiting {:.1?}, meshing {:.1}, the rest {:.1}",
+            operation.name,
+            spent.longest_was,
+            ms(longest.copying),
+            longest.visiting.map(ms),
+            ms(longest.meshing),
+            ms(rest_of(spent.longest, longest)),
+        );
     }
     tally::clock(false);
 }

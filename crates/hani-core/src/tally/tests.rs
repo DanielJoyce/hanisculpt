@@ -309,7 +309,7 @@ fn each_moment_is_charged_once_to_the_innermost_part() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     let mut clock = Clock::started(start);
-    clock.begin(Part::Visiting, at(0));
+    clock.begin(Part::Visiting(Grid::Mask), at(0));
     clock.begin(Part::Copying, at(5));
     clock.end(at(9));
     clock.end(at(10));
@@ -317,7 +317,7 @@ fn each_moment_is_charged_once_to_the_innermost_part() {
     clock.end(at(15));
     let ms = Duration::from_millis;
     let spent = clock.taken(at(20));
-    assert_eq!(spent, Spent { copying: ms(4), visiting: ms(6), meshing: ms(2) });
+    assert_eq!(spent, Spent { copying: ms(4), visiting: [ms(0), ms(6), ms(0)], meshing: ms(2) });
     assert_eq!(clock.taken(at(30)), Spent::default(), "handed over once");
 }
 

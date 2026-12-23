@@ -61,7 +61,7 @@ pub enum Grid {
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub enum Part {
     Copying,
-    Visiting,
+    Visiting(Grid),
     Meshing,
 }
 
@@ -269,7 +269,8 @@ mod on {
     #[derive(Debug, Default, Clone, Copy, PartialEq)]
     pub struct Spent {
         pub copying: Duration,
-        pub visiting: Duration,
+        /// By [`Grid`], as the voxels are counted.
+        pub visiting: [Duration; 3],
         pub meshing: Duration,
     }
 
@@ -307,7 +308,7 @@ mod on {
             let passed = now - std::mem::replace(&mut self.since, now);
             match self.under_way.last() {
                 Some(Part::Copying) => self.spent.copying += passed,
-                Some(Part::Visiting) => self.spent.visiting += passed,
+                Some(Part::Visiting(grid)) => self.spent.visiting[*grid as usize] += passed,
                 Some(Part::Meshing) => self.spent.meshing += passed,
                 None => {}
             }

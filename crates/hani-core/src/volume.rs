@@ -990,7 +990,7 @@ impl Volume {
         if self.layers.is_plain() {
             return;
         }
-        let _visiting = tally::during(Part::Visiting);
+        let _visiting = tally::during(Part::Visiting(Grid::Paint));
         // A stroke that changed the field has ended, or an undo has: the
         // relief is built again and what it changed is put together again.
         self.refresh_relief();
@@ -2462,7 +2462,7 @@ impl Volume {
         // hold them while borrowing the brick map, and put back at the end so
         // the next stamp reuses the same allocations. See the note above on why
         // the mask has to travel this way rather than as a parameter.
-        let _visiting = tally::during(Part::Visiting);
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let mut scratch = std::mem::take(&mut self.scratch);
         let mask = std::mem::take(&mut self.mask);
         let masking = use_mask.then_some(&mask);
@@ -3354,7 +3354,7 @@ impl Volume {
     /// to. **Polarity is applied on both sides**, so a caller painting
     /// protection paints protection whichever way Invert is pointing.
     pub fn edit_mask(&mut self, lo: IVec3, hi: IVec3, edit: impl Fn(IVec3, Vec3, u8) -> u8) {
-        let _visiting = tally::during(Part::Visiting);
+        let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let voxel_size = self.voxel_size;
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -3405,6 +3405,7 @@ impl Volume {
         other: &MaskField,
         also: impl Iterator<Item = BrickCoord>,
     ) {
+        let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let mut mask = std::mem::take(&mut self.mask);
         let mut changed = Vec::new();
         mask.union_max_from(other, also, |coord, prior| {
