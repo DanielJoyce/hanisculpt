@@ -125,7 +125,9 @@ fn write_project(
 
 impl Hani {
     /// The file a plain Save goes to: the one the last save under way is
-    /// going to, or the one the document is in.
+    /// going to, or the one the document is in. A browser's Save goes to its
+    /// shelf (`app/shelf.rs`) and has no such file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save_target(&self) -> Option<PathBuf> {
         self.saves.last_path().map(Path::to_path_buf).or_else(|| self.project_path.clone())
     }
