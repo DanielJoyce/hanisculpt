@@ -4054,8 +4054,7 @@ every remesh goes through.
 A dense brick of the field was a box, and every copy of a body a copy of all
 its voxels. The voxels are now shared until one of the holders writes
 (`brick::Voxels`, an `Arc`), and the first write to a brick that another holds
-copies that brick. The ball the application opens with is made once a process
-and copied (`app/starting_ball.rs`).
+copies that brick.
 
 The i7-10850H laptop, release, 12 threads, the median, milliseconds, by
 `cargo run --release -p hani-core --example copy_costs`, one run a side, one
@@ -4072,11 +4071,16 @@ after the other; load 6.6 to 8.1:
 So a copy that is wholly rewritten is not dearer than it was, and one that is
 sculpted in part has the rest for nothing. What gains is every road that copies
 a body: a duplicate, a model placed from the library, a body lent as an insert,
-a whole body smoothed, a cut into parts, a boolean, the start. What does not:
-undo, which was run length encoded already (1.98 MB for the ring's 72 bricks,
-before and after), and the autosave, which reads the body and copies nothing. A
-start costs 16 ms less of one processor; 4,888 starts a suite come to about 80 s of processor time
-(arithmetic; the suite was not timed).
+a whole body smoothed, a cut into parts, a boolean. What does not: undo, which
+was run length encoded already (1.98 MB for the ring's 72 bricks, before and
+after), and the autosave, which reads the body and copies nothing.
+
+**The tests** keep the ball the application opens with, one a process, and each
+start copies it (`app/starting_ball.rs`): 16 ms less of one processor a start,
+and 4,888 starts a suite come to about 80 s of processor time (arithmetic; the
+suite was not timed). The application itself makes its ball anew, as it did. To
+keep one there would hold up to 40 MB for as long as it runs, which no figure
+counts, for 16 ms at New sculpt.
 
 **What a stamp costs** is the risk, since every write now asks whether the brick
 is shared. It is asked once a brick. The budget bench, three turns a side
@@ -4090,11 +4094,12 @@ threads and two on one: within the turns' own spread.
 On the 577 MB body, all threads, the edit is 4 to 9% slower by the median in
 both of two runs, about 0.1 ms in 2.7. With four turns a side the turns overlap
 (Draw 2.60 to 2.69 ms before, 2.53 to 3.07 after, load 6.8 to 15.3); with two a
-side they do not (2.26 to 2.27 before, 2.33 to 2.38 after). It is thought to be the pages of the stroke's
-record: the instrument starts an application and resamples its ball, which left
-40 MB of freed voxels to be used again and now leaves none. With an allocator
-that gives nothing back, three of the four rows lose nothing and the fourth,
-Smooth, still does (2.60 to 2.71). So that is likely and not shown.
+side they do not (2.26 to 2.27 before, 2.33 to 2.38 after). It is thought to be
+the pages of the stroke's record: the instrument is a test, whose ball is a copy
+of the one kept, and resampling it left 40 MB of freed voxels to be used again
+and now leaves none. With an allocator that gives nothing back, three of the
+four rows lose nothing and the fourth, Smooth, still does (2.60 to 2.71). So
+that is likely and not shown.
 
 Two things were found by the bench and mended:
 
@@ -4110,11 +4115,44 @@ Two things were found by the bench and mended:
 
 **What is charged.** A shared brick is counted in full by each that holds it, in
 the readings, the undo's cap and the ceiling on a document. That is too much
-while it is shared and never too little. The ball that is kept is counted by
-nobody: 40 MB at most a process, while no body shares it any more.
+while it is shared and never too little.
 
 Not done: the mask and the paint, still copied whole; and the autosave, which
 could now write a copy on a thread of its own.
+
+### A cap on what the tests cost (2026-12-23, issue 650)
+
+CI holds the processor time of each test binary to a cap, and that of each test
+run alone to a limit. The numbers are in `scripts/test_cost.py`, which says what
+may be done about a run that goes over. What the figures were made from: main at
+e5a7e7b4 on GitHub's `ubuntu-latest`, four processors, one run of all the tests
+a job, the user and system time of the test binary, by `wait4`, in seconds.
+
+| Processor of the runner | Jobs | Application | Engine | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| Intel Xeon 6975P-C, the reference | 4 | 1,106 to 1,141 | 544 to 588 | 99 to 101 | 19.3 to 19.8 |
+| AMD EPYC 9V74 | 1 | 1,152 | 621 | 127 | 20.5 |
+| AMD EPYC 7763 | 2 | 1,385, 1,401 | 781, 810 | 144, 150 | 24.9, 25.5 |
+| Intel Xeon Platinum 8573C | 3 | 1,312 to 1,509 | 643 to 719 | 118 to 130 | 22 to 26 |
+| Intel Xeon 6973P-C | 2 | 1,356, 1,384 | 636, 705 | 127, 124 | 23, 24 |
+| AMD EPYC 9V45 | 5 | 846 to 947 | 435 to 488 | 100 to 109 | 14 to 16 |
+
+- **The clock would not do.** The same tests took 302 to 494 s by it for the
+  application and 125 to 243 s for the engine, over the runs of `main` since
+  pull request 628.
+- **Processor time wanders by the model of the processor,** from a fifth
+  less than the reference to half as much again, and by up to 7 in a hundred
+  either way on one model. So a cap is for the reference and each other model
+  has its factor. The caps are a fifth over the middle of the reference's
+  figures. Of 24 runners asked, seven models answered, and six are measured. A
+  model with no row, as the Xeon Platinum 8370C is, is held to twice the cap,
+  and CI warns that it wants one.
+- **A test's own time** is by the clock, from the test runner, among three
+  others. The few that take over half the limit are run again, each alone,
+  straight after their suite, and their processor time is what is held. That
+  costs a CI run a minute or two: 58 to 138 s by the clock in the runs above.
+- **Tried and dropped:** a small program timed first, to say how fast a runner
+  is. It took 2.5 to 3.5 s on one model, and did not go as the tests go.
 
 ## One table of sections (issue 436, 2026-12-17)
 
