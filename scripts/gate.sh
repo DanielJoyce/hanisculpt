@@ -13,7 +13,8 @@
 #
 # Steps: dashes guides reach fmt clippy wasm core gpu app release
 #
-# `--changed` and `--tests` are for a further commit on an open pull request
+# `--changed` is the gate before a merge, with CI green on the same commit.
+# `--tests` is not: it is for a further commit on an open pull request
 # (issue 611; docs/AGENT-WORKFLOW.md says what runs when). Which steps a
 # change reaches is answered by `scripts/gate_reach.py`, which run by itself
 # prints the answer and runs nothing; what it does not know runs everything.
@@ -26,11 +27,12 @@
 # away again while they ran is not seen.
 #
 # From its first step that builds to its end, the gate holds one of the
-# machine's places (`lane_take` in scripts/cargo-serial.sh), so its steps do
-# not each queue again. Other worktrees build and test beside it in the other
-# places. The dashes, guides, reach and fmt steps build nothing and take
-# none, so `scripts/gate.sh dashes guides reach fmt` never waits behind
-# another worktree's build.
+# machine's places (`lane_take` in scripts/cargo-serial.sh), or with
+# HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
+# Other worktrees build and test beside it in the other places. The dashes,
+# guides, reach and fmt steps build nothing and take none, so
+# `scripts/gate.sh dashes guides reach fmt` never waits behind another
+# worktree's build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
 # checkout's last gate is kept, passed or failed: the next gate of the same
@@ -68,6 +70,10 @@
 # step fails when no test of `tests/offscreen.rs` ran: the library's tests
 # passing say nothing of the render tests, which could be gone or all
 # ignored.
+#
+# A step that uses cargo fails when cargo does not say that it finished, and
+# the gate fails when a step it was to run has no result: that a step gave no
+# error says nothing if it did not run (issue 634).
 #
 # The guides step is `.claude/hooks/guide-on-read.py --check`: each guide
 # under docs/guidelines/ is short enough to be shown whole, has paths that
@@ -222,12 +228,15 @@ tests_folders() {
 placed=""
 take_a_place() {
     [ -n "$placed" ] && return
-    if ! lane_take "$common" build "$here" gate; then
+    if ! lane_take "$common" "$(lane_for gate)" "$here" gate; then
         echo "gate: no place to build in could be taken" >&2
         exit 70
     fi
     trap lane_let_go EXIT
     export HANI_CARGO_NO_LOCK=1
+    # Its steps cannot see whether it had the machine to itself at its start.
+    # shellcheck disable=SC2154 # set by lane_take
+    [ -z "$lane_wide" ] || export HANI_CARGO_ALONE=1
     placed=yes
     # Counted from here: what appeared while this gate waited is not its own.
     tests_folders >"$logs/temporary-before"
@@ -235,6 +244,10 @@ take_a_place() {
 
 summary=()
 failed=0
+# The steps that have run to their end, and whether a signal ended one, which
+# may have left something running.
+finished=""
+signalled=""
 
 # The passed, failed and ignored counts of every "test result:" line of a log.
 counts() {
@@ -270,11 +283,20 @@ run() {
     echo "gate: $step"
     local status=0
     "$@" >"$log" 2>&1 || status=$?
+    [ "$status" -lt 128 ] || signalled=yes
     local note=""
     if [ "$step" = gpu ] && [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! ran_offscreen "$log"; then
         status=1
         note="$note (no test of tests/offscreen.rs ran)"
     fi
+    case " $build_steps " in
+        *" $step "*)
+            if [ "$status" -eq 0 ] && ! grep -q '  Finished' "$log"; then
+                status=1
+                note="$note (cargo did not finish)"
+            fi
+            ;;
+    esac
     case "$step" in
         core | gpu | app)
             if [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! awk '/^test result:/ && $4 > 0 { ran = 1 } END { exit !ran }' "$log"; then
@@ -292,6 +314,7 @@ run() {
         failed=$((failed + 1))
         summary+=("FAILED  $step  ${tests:-exit $status}  ${took}s$note  see $log")
     fi
+    finished="$finished $step"
 }
 
 for step in $steps; do
@@ -308,6 +331,17 @@ for step in $steps; do
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
         core | gpu | app) run "$step" "$serial" test -p "hani-$step" ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
+    esac
+done
+
+# Every step ran, whatever kept one from it.
+for step in $steps; do
+    case " $finished " in
+        *" $step "*) ;;
+        *)
+            failed=$((failed + 1))
+            summary+=("FAILED  $step  did not run")
+            ;;
     esac
 done
 
@@ -372,4 +406,5 @@ else
     echo "gate: $failed step(s) FAILED"
     grep -h -E "^test .* FAILED$|panicked at|^error" "$logs"/*.log | sort -u | head -20
 fi
+[ -n "$signalled" ] || lane_let_go over
 exit "$failed"
