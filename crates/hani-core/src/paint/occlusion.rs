@@ -359,6 +359,18 @@ mod tests {
         assert_eq!(volume.pooling(), *POOLING_RANGE.end());
     }
 
+    /// A copy pools as its source does, so what is saved from one, or put
+    /// together in one before the setting is given to it, is the same film.
+    #[test]
+    fn a_copy_pools_as_its_source_does() {
+        let mut volume = Volume::new(1.0);
+        volume.set_pooling(3.0);
+        volume.set_pooling_reach(*POOLING_REACH_RANGE.end());
+        let copy = volume.duplicated(glam::IVec3::ZERO);
+        assert_eq!(copy.pooling(), 3.0);
+        assert_eq!(copy.pooling_reach(), *POOLING_REACH_RANGE.end());
+    }
+
     /// A single ball is open everywhere and is no crease: a film thins on it
     /// evenly, by how convex it is.
     #[test]

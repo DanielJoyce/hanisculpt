@@ -2584,7 +2584,9 @@ What it says:
   the lead's ruling in the brief: it is what a copy holds, and what is wanted is a
   coarse preview while a map this size is dragged, as a shape has
   (`app/insert_preview.rs`), or a stamp that reads the body a slab at a
-  time as `Join::add` does and has no box to outgrow. Neither is built.
+  time as `Join::add` does and has no box to outgrow. Since issue 281 a
+  stamp copies nothing: "A map dragged large", below, has what a move
+  costs now.
 - **The release in Transform is a quarter of what it was** at 64 voxels
   across. It reads the bricks the stroke wrote, once, where it built the
   map's shape and its plate again as a solid, voxel by voxel over the
@@ -3430,18 +3432,21 @@ the run with it.
 | That ball at a third of the voxel, 350,766,026 bytes | 221.94 ms (254.67) | 193.49 ms (201.08) | 2.10 ms (9.74) |
 
 The copy alone, timed beside it, is 22.28 ms and 199.48 ms: **the copy is
-the whole of what is left**, so on this disk a large save holds the
+the whole of what is left**, so on this disk a large save held the
 window for nearly as long as it did. What has gone is the disk's part,
 which is the part that varies: `what_syncing_costs` in the same run gave
 14.39 ms and 256.25 ms for the sync of the two files, 29.56 and 350.21 at
 the worst (and 0.76 ms for a settings file, which is still synced where
-it is written). A copy of a body that shares its bricks until one is
-written is issue 649, and `Document::snapshot` is a copy of the bodies.
+it is written). A copy has shared the field's bricks since issue 649, and
+the press is 66 ms for the large one and 2 for the small: "A copy of a body
+shares its bricks", below, which has this table's columns measured again.
 
 The file is down 56.89 ms after the press for the small one (61.91 at the
-worst) and 463.52 ms for the large (609.82). A copy takes the document's
-own memory again while it is written, so a document over half the memory
-ceiling is saved as before, in one call on the drawing thread.
+worst) and 463.52 ms for the large (609.82). A copy could take the
+document's own memory again while it is written, so a document over half the
+memory ceiling is saved as before, in one call on the drawing thread. (With
+the bricks shared it takes the paint, the mask and what is changed meanwhile:
+issue 661.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -4033,9 +4038,9 @@ they use, compiled at level 3 as one crate (issue 647).
 
 The application's 2,023 tests start it 4,888 times (counted in one run), each
 time on the 30 mm ball. The ticket took the ball for most of it, to be made
-once and cloned. It is not most of it, and a clone is no cheaper: a brick's
-voxels are its own (`Brick::Dense` is a box), so a copy of the ball writes the
-same 42 MB. What was done instead is to the start a user runs.
+once and cloned. It is not most of it, and a clone was then no cheaper: a
+brick's voxels were its own, so a copy of the ball wrote the same 42 MB (since
+mended, the next section). What was done instead is to the start a user runs.
 
 The i7-10850H laptop, dev profile (`opt-level = 3` for the engine), the median
 of 25, milliseconds, by a timing test not kept; load 5 to 10 before, 4 to 6
@@ -4081,6 +4086,183 @@ memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
 for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
+
+### A map dragged large (2026-12-23, issue 281)
+
+One move of a displacement map held at its largest was a quarter to a
+third of a second. The stamp copied its whole box of the body as it was
+before the stroke, 67 million samples, and then asked the map at every
+voxel of the box within its reach. Most of that box is out of the map's
+reach, or is solid before and after.
+
+**What changed** (`hani-core`, `solid/relief.rs`, `solid/relief/coarse.rs`,
+`volume.rs`):
+
+- **No copy.** The stroke's undo record already has every brick an edit
+  writes as it was before the stroke, so the stamp reads that
+  (`Volume::edit_voxels_since`). A brick the stamp does not write is not
+  read at all.
+- **Only near what it changes.** The box is judged first in blocks of 4
+  voxels a side, from the least and the most each block of the map's own
+  field and of the surface's height can be. A block that cannot change is
+  left, and one that can only be filled is filled, without asking a voxel.
+  Blocks asked voxel by voxel at the largest: 25,949 (Stud), 13,645 (Horn)
+  and 19,538 (Shingle), counted, of about a million in the box
+  (arithmetic: 67 million over 64).
+- **The map's levels are flat arrays**, and not bodies of bricks: a voxel
+  asked cost 115 to 140 ns on one thread and costs 109 to 115.
+
+What is set down is, to the bit, what a stamp that asks every voxel sets
+down: a property test holds it to that, for maps drawn at random, under the
+mask and off the model's edge. It is not always what the code before set
+down. That left out a brick by the surface's height and slope at the brick's
+middle alone (`stamp.outside(middle)` in `Join::stamp`), which on uneven
+ground is an estimate, and so it missed whole bricks of a map about as wide
+as what it was set on. The review of pull request 662 counted it, for a Stud
+on a ball of radius 34 voxels: none of 12 stamps differ at 32 to 64 voxels
+across, 4 of 12 at 80, 11 at 96 and all 12 at 128. With that one skip taken
+out of the old code, 0 of 1,044 moves differ. On a ball the size of the
+starting one it found no stamp that differs, at 48 to 280 voxels across.
+
+**Measured** in release on the i7-10850H laptop (12 threads) with the two
+instruments of "A map held at its largest" above, the same tests on
+`origin/main` (`c05c03d3`) and on this branch, one run each, other builds
+on the machine waiting while each ran. **The load average was 13.8 as the
+first began and 6.7 as it ended, and 5.8 and 8.2 for the second**
+(`uptime`). Milliseconds a move, in Sculpt; in Transform within 31 of it
+before and 2 after:
+
+| | Voxels across | Before | After | Of it, writing | Of it, finding the size |
+|---|---:|---:|---:|---:|---:|
+| Stud, at its largest | 280 | 245 | **32** | 191.7 to 18.7 | 35 to 6 |
+| Horn, at its largest | 281 | 272 | **21** | 214.7 to 9.7 | 32 to 6 |
+| Shingle, at its largest | 301 | 222 | **35** | 162.2 to 19.8 | 33 to 8 |
+| Stud, Horn, Shingle | 64 | 6.0 / 7.0 / 6.3 | 3.4 / 3.0 / 2.9 | | |
+
+With symmetry, all the stamps together held to what one may be, Stud /
+Horn / Shingle:
+
+| | Stamps | Before | After |
+|---|---:|---:|---:|
+| No mirror | 1 | 228 / 266 / 212 | **24 / 18 / 28** |
+| Mirror X | 2 | 265 / 319 / 272 | **32 / 24 / 35** |
+| Mirrors X, Y and Z | 8 | 343 / 409 / 341 | **54 / 50 / 72** |
+| Eight copies round an axis | 8 | 361 / 420 / 353 | **56 / 47 / 95** |
+| Sixteen copies round an axis | 16 | 457 / 491 / 433 | **81 / 78 / 101** |
+| Sixteen copies and three mirrors | 64 | 682 / 670 / 633 | **173 / 147 / 210** |
+
+The release in Transform, which reads the bricks the stroke wrote, is as
+it was: 25 to 43 ms before and 24 to 48 after, at the largest.
+
+**No preview was built.** The ticket's other way was a coarse picture of
+the map while the pointer moves, set down once on release. One map at its
+largest is at about 30 ms without it, and what is drawn is what will be
+set down.
+
+**Not done.** With three mirrors or more a move is 50 to 210 ms: the
+surface of many maps, and finding the size, 11 to 41 ms of it. The bound
+on the size is the same 67 million voxels, though nothing is copied now
+that would need it (issue 282). A map that leans far past its square has a
+finest level of up to 256 MB (arithmetic), which is kept until the library
+is read again; one that leans no further than its own half-width, about
+27 MB, and the Stud's is about 4.
+
+### A copy of a body shares its bricks (2026-12-23, issue 649)
+
+A dense brick of the field was a box, and every copy of a body a copy of all
+its voxels. The voxels are now shared until one of the holders writes
+(`brick::Voxels`, an `Arc`), and the first write to a brick that another holds
+copies that brick.
+
+The i7-10850H laptop, release, 12 threads, the median, milliseconds, by
+`cargo run --release -p hani-core --example copy_costs`, one run a side, one
+after the other; load 6.6 to 8.1:
+
+| A 30 mm ball | 0.25 mm, 40 MB: before | after | 0.0625 mm, 577 MB: before | after |
+|---|---:|---:|---:|---:|
+| Seeded anew | 16.8 | 16.5 | 249.7 | 237.5 |
+| Copied | 15.9 | **0.11** | 238.4 | **4.8** |
+| The copy dropped | 2.2 | 0.006 | 39.4 | 0.09 |
+| Every brick of a copy written, in a stroke | 28.8 | 12.7 | 1159.6 (an earlier run) | 891.1 |
+| 48 stamps round a ring on a copy, in a stroke | 14.4 | 11.5 | 111.4 (an earlier run) | 81.8 |
+
+So a copy that is wholly rewritten is not dearer than it was, and one that is
+sculpted in part has the rest for nothing. What gains is every road that copies
+a body: a duplicate, a model placed from the library, a body lent as an insert,
+a whole body smoothed, a cut into parts, a boolean. What does not: undo, which
+was run length encoded already (1.98 MB for the ring's 72 bricks, before and
+after), and the autosave, which reads the body and copies nothing.
+
+**The tests** keep the ball the application opens with, one a process, and each
+start copies it (`app/starting_ball.rs`): 16 ms less of one processor a start,
+and 4,888 starts a suite come to about 80 s of processor time (arithmetic; the
+suite was not timed). The application itself makes its ball anew, as it did. To
+keep one there would hold up to 40 MB for as long as it runs, which no figure
+counts, for 16 ms at New sculpt.
+
+**A save** is written from such a copy (issue 518, above), and what the press
+of it holds is the copy. `what_a_save_holds`, main at 05bf5235 and this change
+merged with it, one run a side with the machine to itself, 11 of each, the
+median and the worst; load 9.59 falling to 6.92 over the run before and 6.92 to
+4.45 over the run after:
+
+| How long the drawing thread is held | Before | After |
+|---|---|---|
+| The starting ball, painted all over, 42,547,884 bytes: at the press | 22.97 ms (23.77) | **2.05 ms** (2.15) |
+| the first dab after it, while the file is written | 2.93 ms (3.82) | 2.36 ms (3.24) |
+| a dab with no save under way | 2.26 ms (3.43) | 2.12 ms (2.33) |
+| That ball at a third of the voxel, 350,766,026 bytes: at the press | 180.31 ms (192.75) | **66.29 ms** (68.34) |
+| the first dab after it, while the file is written | 11.18 ms (13.39) | 9.80 ms (14.92) |
+| a dab with no save under way | 9.42 ms (12.86) | 7.66 ms (8.51) |
+
+So the first dab made during a save, which is the one that finds its bricks
+shared, is no dearer than it was. The large document is 2,618 dense bricks of
+field and 1,437 of paint, all of them 128 KB: the field's 343 MB are shared and
+the paint's 188 MB are still copied. A first try at the instrument had a dab and
+two undos between one press and the next, and read 24.60 ms for the same press
+(72.73 at the worst) and 67.61 on main (178.26). That is thought to be the
+allocator, with memory of the round before to make the copy in, and not shown;
+the larger figures are the ones quoted.
+
+**What a stamp costs** is the risk, since every write now asks whether the brick
+is shared. It is asked once a brick. The budget bench, three turns a side
+interleaved, load 6.6 to 8.1: every stamp and every clip is within 7% of what
+it was or faster, and where it is slower the turns of the two overlap; the same
+build differs from itself by up to 20% between turns. (The cut's encoding, 0.2
+to 0.5 ms and not touched, reads 0.76 to 1.21 of what it was.)
+`what_a_stroke_costs` on the ball it opens with, four turns a side on all
+threads and two on one: within the turns' own spread.
+
+On the 577 MB body, all threads, the edit is 4 to 9% slower by the median in
+both of two runs, about 0.1 ms in 2.7. With four turns a side the turns overlap
+(Draw 2.60 to 2.69 ms before, 2.53 to 3.07 after, load 6.8 to 15.3); with two a
+side they do not (2.26 to 2.27 before, 2.33 to 2.38 after). It is thought to be
+the pages of the stroke's record: the instrument is a test, whose ball is a copy
+of the one kept, and resampling it left 40 MB of freed voxels to be used again
+and now leaves none. With an allocator that gives nothing back, three of the
+four rows lose nothing and the fourth, Smooth, still does (2.60 to 2.71). So
+that is likely and not shown.
+
+Two things were found by the bench and mended:
+
+- **The record of a stroke took a handle, and the write made the copy.** The
+  same one copy, but it moved the body's voxels to new memory on every stroke:
+  a slow drag 0.63 to 0.70 ms a stamp, and a cut through the middle of the ball
+  4.4 to 9.2 ms, most of it page faults. Now the record gets the copy
+  (`Brick::before_a_write`), and the body stays where it is. If another body
+  shares the brick, the record does too, and there is still one copy.
+- **A stamp of paint** took 14 to 21% longer, though no line of it had changed:
+  the compiler had made a call of `Sweep::reach`, which is asked of every voxel.
+  It is marked `#[inline]`, and paint is within 5% again.
+
+**What is charged.** A shared brick is counted in full by each that holds it, in
+the readings, the undo's cap and the ceiling on a document. That is too much
+while it is shared and never too little.
+
+Not done: the mask and the paint, still copied whole, which is what a press of
+Save on a painted sculpt now costs; the autosave, which could write a copy on a
+thread of its own; and the save of a document past half the memory ceiling,
+which still holds the window (all issue 661).
 
 ### A stroke laid over the frames after it (2026-12-23, issues 414 and 290)
 

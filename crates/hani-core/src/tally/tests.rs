@@ -190,10 +190,11 @@ fn paint_written_across_the_cores_counts_each_bricks_box() {
     assert_eq!(tally, Tally { visited: [0, 0, 2_000], ..Tally::default() });
 }
 
-/// Two bricks of field, one of mask and one of paint. A brick of one value has
-/// nothing on the heap and copies nothing.
+/// Two bricks of field, one of mask and one of paint. The field's are shared
+/// and copied by the first write to either body, a brick at a time; the mask's
+/// and the paint's are copied there and then.
 #[test]
-fn a_body_copied_whole_copies_every_dense_brick_of_the_three_grids() {
+fn a_body_copied_whole_copies_its_mask_and_paint_and_its_field_when_written() {
     let mut volume = one_brick();
     // Near its surface, where a voxel can hold paint.
     volume.edit_voxels(TEN.0, TEN.1, |_, _, _| -1.0);
@@ -202,8 +203,20 @@ fn a_body_copied_whole_copies_every_dense_brick_of_the_three_grids() {
     volume.insert_brick(BrickCoord::new(5, 0, 0), crate::Brick::Uniform(INSIDE));
     volume.edit_mask(TEN.0, TEN.1, |_, _, _| PROTECTED);
     volume.edit_paint(TEN.0, TEN.1, |_, _, _, _| [200, 0, 0, 255]);
-    let (_, tally) = counted(|| volume.duplicated(IVec3::ZERO));
-    assert_eq!(tally, Tally { copied_bytes: 2 * FIELD + MASK + PAINT, ..Tally::default() });
+    let (mut copy, tally) = counted(|| volume.duplicated(IVec3::ZERO));
+    assert_eq!(tally, Tally { copied_bytes: MASK + PAINT, ..Tally::default() });
+
+    let ((), tally) = counted(|| solid(&mut copy, TEN));
+    assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(1_000) });
+    // The body has that brick to itself now, and still shares the other: its
+    // undo record holds the shared voxels too, and the write copies them once.
+    let ((), tally) = counted(|| solid(&mut volume, TEN));
+    assert_eq!(tally, visited_field(1_000));
+    let ((), tally) = counted(|| {
+        volume.begin_stroke();
+        solid(&mut volume, (TEN.0 + next, TEN.1 + next));
+    });
+    assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(1_000) });
 }
 
 /// A plane at 14 with everything past it cut away, over a body of two bricks:
@@ -226,9 +239,9 @@ fn a_cut_goes_over_the_whole_of_a_brick_it_crosses_and_none_of_one_it_drops() {
 }
 
 /// Two bodies that share one brick, and one of them has a second: the shared
-/// one is gone over, and the other is copied as it is.
+/// one is gone over, and the other is taken in as it is, shared.
 #[test]
-fn a_merge_goes_over_a_brick_both_have_and_copies_one_only_the_other_has() {
+fn a_merge_goes_over_a_brick_both_have_and_shares_one_only_the_other_has() {
     let mut volume = one_brick();
     let mut other = Volume::new(1.0);
     let next = IVec3::X * 32;
@@ -236,8 +249,8 @@ fn a_merge_goes_over_a_brick_both_have_and_copies_one_only_the_other_has() {
     solid(&mut other, (TEN.0 + next, TEN.1 + next));
     volume.begin_stroke();
     let (_, tally) = counted(|| volume.union_from(&other));
-    // The record for undo is the other brick copied: the second was not there.
-    assert_eq!(tally, Tally { copied_bytes: 2 * FIELD, ..visited_field(BRICK) });
+    // The record for undo of the first: the second was not there.
+    assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(BRICK) });
 }
 
 /// A change in the middle of a brick is meshed again in that brick alone, and

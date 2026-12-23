@@ -18,11 +18,13 @@
 //!
 //! # What is counted, and what is not
 //!
-//! - **Bytes copied**: what a copy sets down. A brick of the field, the mask or
-//!   the paint that is cloned, a box gathered for a brush to read, a brick put
-//!   back from the stroke's record, and a brick encoded for the history or
-//!   decoded out of it. What the mesher gathers to mesh a brick is meshing and
-//!   is not here.
+//! - **Bytes copied**: what a copy sets down, when it is set down. A brick of
+//!   the mask or the paint that is cloned; a brick of the field at the first
+//!   write that finds its voxels shared, which is where it is copied
+//!   ([`crate::brick::Voxels`]), or for the stroke's record; a box gathered for
+//!   a brush to read; a brick put back from that record; and a brick encoded
+//!   for the history or decoded out of it. What the mesher gathers to mesh a
+//!   brick is meshing and is not here.
 //! - **Voxels visited**: the voxels an edit's loop went to, whether it changed
 //!   them or not. A field edit counts each line it walks, less what it passes
 //!   over; a mask or paint edit counts its box in each brick; **a brick opened

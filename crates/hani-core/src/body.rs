@@ -463,10 +463,12 @@ impl Document {
     /// another thread while this one is worked on: [`super::io::project::write`]
     /// puts out the same bytes for the two.
     ///
-    /// The bodies are copied by [`Volume::duplicated`], so this costs what
-    /// copying every brick costs, and the thread that calls it pays that. What
-    /// is left out is what no file holds: a stroke's record, the caches, and
-    /// the results a combining folder is drawn from.
+    /// The bodies are copied by [`Volume::duplicated`], so the voxels of the
+    /// field are shared, and the thread that calls it pays for the maps and for
+    /// the mask and the paint, which are copied whole (issue 661). A brick
+    /// written while the copy is held is copied by the write. What is left out
+    /// is what no file holds: a stroke's record, the caches, and the results a
+    /// combining folder is drawn from.
     #[contracts::debug_ensures(ret.node_count() == self.node_count())]
     #[contracts::debug_ensures(ret.active() == self.active())]
     pub fn snapshot(&self) -> Document {

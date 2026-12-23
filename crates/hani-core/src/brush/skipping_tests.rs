@@ -10,7 +10,7 @@
 //! happens to sit a couple of bricks away.
 
 use super::*;
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
+use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::brush::FalloffCurve;
 use crate::mask::PROTECTED;
 use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
@@ -42,7 +42,7 @@ fn stamp_at(centre: Vec3, normal: Vec3, direction: BrushDirection) -> Stamp {
 /// a stamp has to reach two of them before it finds a constant it is
 /// allowed to skip. The slab puts that within a radius the test can afford
 /// to run, and every dense brick in it is the same brick, so building one
-/// and cloning it costs a memcpy instead of a million evaluations.
+/// and cloning it costs nothing instead of a million evaluations.
 pub(in crate::brush) fn slab(surface: f32) -> Volume {
     let mut volume = Volume::new(1.0);
     let span = -1..=7;
@@ -61,7 +61,8 @@ pub(in crate::brush) fn slab(surface: f32) -> Volume {
                     // Left absent, which already reads as OUTSIDE.
                 } else {
                     let brick = transition.get_or_insert_with(|| {
-                        let mut data = vec![0.0_f32; BRICK_VOXELS];
+                        let mut brick = Brick::dense_filled(0.0);
+                        let data = brick.make_dense();
                         for vz in 0..BRICK_DIM {
                             for vy in 0..BRICK_DIM {
                                 for vx in 0..BRICK_DIM {
@@ -71,9 +72,7 @@ pub(in crate::brush) fn slab(surface: f32) -> Volume {
                                 }
                             }
                         }
-                        let data: Box<[f32; BRICK_VOXELS]> =
-                            data.into_boxed_slice().try_into().expect("one brick of values");
-                        Brick::Dense(data)
+                        brick
                     });
                     volume.insert_brick(coord, brick.clone());
                 }

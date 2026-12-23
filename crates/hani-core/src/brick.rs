@@ -2,9 +2,11 @@
 
 //! Brick geometry, storage and the constants that define the volume lattice.
 
+use std::sync::Arc;
+
 use glam::IVec3;
 
-use crate::tally::{self, Grid};
+use crate::tally::{self, Grid, Part};
 
 /// Voxels along one edge of a brick.
 ///
@@ -151,46 +153,84 @@ pub const fn apron_index(x: usize, y: usize, z: usize) -> usize {
     x + y * APRON_DIM + z * APRON_DIM * APRON_DIM
 }
 
+/// The voxels of a dense brick, shared by every copy of it until one is
+/// written (issue 649).
+///
+/// A copy of a body was a copy of all its voxels: 15.7 ms for the 30 mm ball
+/// the application opens with, as long as seeding it anew. Most copies are
+/// then changed in a few bricks or in none, so a copy is a second handle on
+/// the same 128 KB, and a brick is copied by the first write to it that finds
+/// another handle.
+///
+/// **There is one way to write, [`Brick::make_dense`]**, and it hands out the
+/// whole brick: asking whether another holds these voxels is one atomic
+/// operation, which is nothing once a brick and would not be once a voxel.
+/// To read, this is the array it derefs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Voxels(Arc<[f32; BRICK_VOXELS]>);
+
+impl Voxels {
+    /// Voxels nobody else holds, every one of them `value`.
+    ///
+    /// Made in place on the heap and not on the stack, which 128 KB would
+    /// overflow on a default thread.
+    fn filled(value: f32) -> Self {
+        let voxels: Arc<[f32]> = std::iter::repeat_n(value, BRICK_VOXELS).collect();
+        // The length is BRICK_VOXELS by construction, so this cannot fail.
+        Voxels(voxels.try_into().expect("length is BRICK_VOXELS"))
+    }
+
+    /// Whether these are the very same voxels as `other`'s and not a copy:
+    /// then they are equal, and nothing need be read to know it.
+    pub(crate) fn shares(&self, other: &Voxels) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Whether another holds these voxels, so that a write copies them.
+    fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+}
+
+impl std::ops::Deref for Voxels {
+    type Target = [f32; BRICK_VOXELS];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// The contents of one brick.
+///
+/// A clone of one is cheap: a tile is its value, and a dense brick's
+/// [`Voxels`] are shared until either is written.
 ///
 /// `Uniform` is the VDB tile concept and it is not an optimisation, it is
 /// required for correctness. A brick deep inside a solid holds no detail, but
 /// its value still has to read as negative when a neighbouring brick gathers
 /// its apron. If absent bricks simply defaulted to "outside", every brick on
 /// the inner boundary of a solid would grow a spurious surface.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Brick {
     /// Every voxel holds this value. Costs no allocation.
     Uniform(f32),
     /// Per voxel distance values, indexed by [`brick_index`].
-    Dense(Box<[f32; BRICK_VOXELS]>),
-}
-
-/// Written out for the one line that counts it: see [`crate::tally`].
-impl Clone for Brick {
-    fn clone(&self) -> Self {
-        tally::copied(|| self.heap_bytes());
-        match self {
-            Brick::Uniform(value) => Brick::Uniform(*value),
-            Brick::Dense(data) => Brick::Dense(data.clone()),
-        }
-    }
+    Dense(Voxels),
 }
 
 impl Brick {
-    /// A dense brick with every voxel set to `value`.
-    ///
-    /// Allocates on the heap directly rather than building the array on the
-    /// stack, which at 128 KB would overflow a default thread stack.
+    /// A dense brick with every voxel set to `value`: what every dense brick
+    /// begins as, to be filled in through [`Brick::make_dense`].
     pub fn dense_filled(value: f32) -> Self {
-        let data: Box<[f32]> = vec![value; BRICK_VOXELS].into_boxed_slice();
-        // The length is BRICK_VOXELS by construction, so this cannot fail.
-        let data: Box<[f32; BRICK_VOXELS]> = data.try_into().expect("length is BRICK_VOXELS");
-        Brick::Dense(data)
+        Brick::Dense(Voxels::filled(value))
     }
 
-    /// This brick's voxels, to be written from end to end: a uniform brick is
-    /// promoted to dense, and a dense one is as it was.
+    /// This brick's voxels to write, a tile's made dense first.
+    ///
+    /// Voxels another brick shares are copied here, so that what is written
+    /// is this brick's alone. **Ask once a brick and never once a voxel**:
+    /// see [`Voxels`].
     ///
     /// Counted as a visit to every voxel of it ([`crate::tally`]). An edit
     /// that goes to some of them asks [`Brick::open`] and counts its own.
@@ -205,9 +245,33 @@ impl Brick {
             *self = Brick::dense_filled(value);
         }
         match self {
-            Brick::Dense(data) => data,
+            Brick::Dense(data) => {
+                let _copying = tally::during(Part::Copying);
+                tally::copied(|| if data.is_shared() { size_of_val(&**data) } else { 0 });
+                Arc::make_mut(&mut data.0)
+            }
             Brick::Uniform(_) => unreachable!("just promoted to dense"),
         }
+    }
+
+    /// This brick as it is now, for the record of a brick about to be
+    /// written.
+    ///
+    /// One copy is made of voxels nobody else holds, whichever of the two
+    /// takes it, and it is the record's: the body goes on writing where it
+    /// is. With a clone here the write would move the body's voxels to new
+    /// memory every stroke, which measured 10% on a slow drag and twice the
+    /// time of a cut through the middle of a ball. Voxels another body shares
+    /// are shared by the record too, and the write makes the one copy.
+    pub(crate) fn before_a_write(&self) -> Brick {
+        let mut prior = self.clone();
+        if let Brick::Dense(voxels) = self
+            // This brick's handle, and the one just taken.
+            && Arc::strong_count(&voxels.0) == 2
+        {
+            prior.open();
+        }
+        prior
     }
 
     /// Value at a voxel local to this brick. Coordinates must be in range.
@@ -220,6 +284,12 @@ impl Brick {
     }
 
     /// Heap bytes this brick holds, excluding the enum itself.
+    ///
+    /// **Voxels that are shared are counted in full by each that holds
+    /// them.** So a body's bytes are what it can come to once every brick of
+    /// it is written, and a sum over bodies, or of a body and its history, is
+    /// never less than the memory held. A share of the count would be: the
+    /// next write takes 128 KB that no figure had room for.
     #[inline]
     pub fn heap_bytes(&self) -> usize {
         match self {
@@ -261,8 +331,7 @@ impl Brick {
 /// **History only, never the live volume.** Sculpting needs random access to
 /// every voxel and a run table cannot give it without a search; the live
 /// [`Brick`] is untouched and no edit path pays anything for this. The cost is
-/// one pass over a brick when it enters history and one when it leaves, which
-/// is the same order as the memcpy it replaces.
+/// one pass over a brick when it enters history and one when it leaves.
 ///
 /// Runs are `(f32, u16)` packed as six bytes with no padding -- a `struct` of
 /// those two would be eight, aligned, and throw away a quarter of the saving.
@@ -282,7 +351,7 @@ pub enum StoredBrick {
     /// data I measured" is not a bound, and an encoder that can lose is one
     /// that will lose on the one model that matters. Whichever is smaller
     /// wins, so this is at worst exactly what it replaced.
-    Dense(Box<[f32; BRICK_VOXELS]>),
+    Dense(Voxels),
 }
 
 /// Bytes one run occupies: an `f32` and a `u16`, packed.
@@ -291,12 +360,6 @@ const RUN_BYTES: usize = 6;
 impl StoredBrick {
     /// Encode a live brick for history.
     pub fn encode(brick: &Brick) -> Self {
-        let stored = Self::encoded(brick);
-        tally::copied(|| stored.heap_bytes());
-        stored
-    }
-
-    fn encoded(brick: &Brick) -> Self {
         let values = match brick {
             Brick::Uniform(value) => return StoredBrick::Uniform(*value),
             Brick::Dense(values) => values,
@@ -320,40 +383,37 @@ impl StoredBrick {
         runs.extend_from_slice(&current.to_le_bytes());
         runs.extend_from_slice(&(count as u16).to_le_bytes());
         if runs.len() >= BRICK_VOXELS * size_of::<f32>() {
-            return StoredBrick::Dense(Box::new(**values));
+            return StoredBrick::Dense(values.clone());
         }
         runs.shrink_to_fit();
+        tally::copied(|| runs.len());
         StoredBrick::Runs(runs.into_boxed_slice())
     }
 
     /// Rebuild the live brick this was encoded from, bit for bit.
     pub fn decode(&self) -> Brick {
-        let brick = self.decoded();
-        tally::copied(|| brick.heap_bytes());
-        brick
-    }
-
-    fn decoded(&self) -> Brick {
         let runs = match self {
             StoredBrick::Uniform(value) => return Brick::Uniform(*value),
-            StoredBrick::Dense(values) => return Brick::Dense(Box::new(**values)),
+            StoredBrick::Dense(values) => return Brick::Dense(values.clone()),
             StoredBrick::Runs(runs) => runs,
         };
-        let mut values: Vec<f32> = Vec::with_capacity(BRICK_VOXELS);
+        // A table that decoded short would leave voxels nobody wrote, which is
+        // a corrupted undo rather than a panic anyone can act on. They are
+        // `OUTSIDE`, which is what an absent voxel already reads as.
+        let mut brick = Brick::dense_filled(OUTSIDE);
+        tally::copied(|| brick.heap_bytes());
+        let values = brick.open();
+        let mut at = 0;
         let (runs, _) = runs.as_chunks::<RUN_BYTES>();
         for run in runs {
             let value = f32::from_le_bytes([run[0], run[1], run[2], run[3]]);
             let count = u16::from_le_bytes([run[4], run[5]]) as usize;
-            values.resize(values.len() + count, value);
+            let end = (at + count).min(BRICK_VOXELS);
+            values[at..end].fill(value);
+            at += count;
         }
-        debug_assert_eq!(values.len(), BRICK_VOXELS, "a run table decoded to the wrong length");
-        // A table that decoded short would index out of bounds later, which is
-        // a corrupted undo rather than a panic anyone can act on. Pad rather
-        // than trust: `OUTSIDE` is what an absent voxel already reads as.
-        values.resize(BRICK_VOXELS, OUTSIDE);
-        let data: Box<[f32]> = values.into_boxed_slice();
-        let data: Box<[f32; BRICK_VOXELS]> = data.try_into().expect("length is BRICK_VOXELS");
-        Brick::Dense(data)
+        debug_assert_eq!(at, BRICK_VOXELS, "a run table decoded to the wrong length");
+        brick
     }
 
     /// What this costs the budget that holds it.
@@ -432,5 +492,61 @@ mod tests {
         let mut brick = Brick::Uniform(INSIDE);
         let data = brick.make_dense();
         assert!(data.iter().all(|v| *v == INSIDE));
+    }
+
+    /// Where a dense brick's voxels are.
+    fn place(brick: &Brick) -> *const f32 {
+        match brick {
+            Brick::Dense(values) => values.as_ptr(),
+            Brick::Uniform(_) => panic!("a tile has no voxels"),
+        }
+    }
+
+    #[test]
+    fn a_shared_brick_is_copied_by_the_first_write_and_no_later_one() {
+        let kept = Brick::dense_filled(0.5);
+        let mut written = kept.clone();
+        assert_eq!(place(&written), place(&kept), "a clone copied the voxels");
+
+        written.make_dense()[7] = -0.5;
+        assert_eq!(kept.get(7, 0, 0), 0.5, "the write reached the other brick");
+        let own = place(&written);
+        assert_ne!(own, place(&kept));
+
+        written.make_dense()[8] = -0.5;
+        assert_eq!(place(&written), own, "voxels nobody shares were copied again");
+    }
+
+    /// What the record of a stroke costs is one copy a brick, and a brick
+    /// nobody shares stays where it is.
+    #[test]
+    fn a_record_leaves_the_voxels_where_they_are_unless_they_are_shared() {
+        let mut brick = Brick::dense_filled(0.5);
+        let at = place(&brick);
+        let prior = brick.before_a_write();
+        brick.make_dense()[7] = -0.5;
+        assert_eq!(place(&brick), at, "the write moved the brick");
+        assert_eq!(prior.get(7, 0, 0), 0.5, "the write reached the record");
+
+        let other = brick.clone();
+        let prior = brick.before_a_write();
+        assert_eq!(place(&prior), at, "a shared brick was copied for the record");
+        brick.make_dense()[7] = 0.25;
+        assert_eq!(place(&other), at);
+        assert_eq!(prior.get(7, 0, 0), -0.5, "the write reached the record");
+    }
+
+    /// History keeps a brick that does not compress by sharing it too, and
+    /// both ways round.
+    #[test]
+    fn a_stored_brick_shares_the_voxels_it_cannot_compress() {
+        let mut brick = Brick::dense_filled(0.0);
+        for (index, value) in brick.make_dense().iter_mut().enumerate() {
+            *value = index as f32;
+        }
+        let stored = StoredBrick::encode(&brick);
+        let StoredBrick::Dense(values) = &stored else { panic!("it was compressed") };
+        assert_eq!(values.as_ptr(), place(&brick));
+        assert_eq!(place(&stored.decode()), place(&brick));
     }
 }

@@ -450,10 +450,9 @@ mod tests {
                 Kept::Tile(value) => volume.insert_brick(coord, Brick::Uniform(*value)),
                 Kept::Dense(fill, odd) => {
                     let mut brick = Brick::dense_filled(*fill);
-                    if let Brick::Dense(values) = &mut brick {
-                        for (index, value) in odd {
-                            values[*index] = *value;
-                        }
+                    let values = brick.make_dense();
+                    for (index, value) in odd {
+                        values[*index] = *value;
                     }
                     volume.insert_brick(coord, brick);
                 }

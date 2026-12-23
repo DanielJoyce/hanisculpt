@@ -40,15 +40,25 @@ use crate::region::floor_parts;
 /// absent brick, which reads as [`OUTSIDE`], or a uniform one), or an
 /// array.
 #[derive(Clone, Copy)]
-enum Held<'a> {
+pub enum Held<'a> {
     Uniform(f32),
     Dense(&'a [f32; BRICK_VOXELS]),
 }
 
-impl Held<'_> {
+impl<'a> Held<'a> {
+    /// What `brick` holds, one that is not there among them.
+    #[inline]
+    pub(super) fn of(brick: Option<&'a Brick>) -> Self {
+        match brick {
+            None => Held::Uniform(OUTSIDE),
+            Some(Brick::Uniform(value)) => Held::Uniform(*value),
+            Some(Brick::Dense(values)) => Held::Dense(values),
+        }
+    }
+
     /// The value at a voxel local to the brick.
     #[inline(always)]
-    fn at(self, local: IVec3) -> f32 {
+    pub fn at(self, local: IVec3) -> f32 {
         match self {
             Held::Uniform(value) => value,
             Held::Dense(values) => {
@@ -110,11 +120,7 @@ impl<'a> Sampler<'a> {
         } else {
             self.volume.bricks.get(&coord)
         };
-        match brick {
-            None => Held::Uniform(OUTSIDE),
-            Some(Brick::Uniform(value)) => Held::Uniform(*value),
-            Some(Brick::Dense(values)) => Held::Dense(values),
-        }
+        Held::of(brick)
     }
 
     /// The brick at `coord`, kept from here on.
