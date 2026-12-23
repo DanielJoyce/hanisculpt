@@ -2519,7 +2519,8 @@ read, above). The ticket's further step, the lent body or the map's shape
 copied into a dense block for the drag so that a read needs no map at all.
 Every other caller of `sample_world` (the brushes' own reads, paint, the
 cut and the tools) reads as it did: `sample_world` itself is unchanged and
-is what the sampler is held to. Not seen on a screen: the rings, the pick
+is what the sampler is held to. (Since issue 650 it makes a sampler for its
+one read, and the tests hold both to eight reads of a voxel.) Not seen on a screen: the rings, the pick
 and the stamps are the same to the bit by their sums, so there is nothing
 new to look at, only less time between a pointer move and its ring.
 
@@ -4360,8 +4361,8 @@ middle. On the 8573C the factor for the two is now 1.30, which leaves its
 dearest job 12 in a hundred under each cap (arithmetic).
 
 Processor time wanders too much on the desk to say what one test cost, so each
-was counted in instructions, in user space, by `perf stat`, each test in a
-process of its own (Intel Core i7-10850H; the counts do not go by the load, and
+was counted in instructions, in user space, by the processor's own counter
+(`perf_event_open`), each test in a process of its own (Intel Core i7-10850H; the counts do not go by the load, and
 of a test that draws nothing at random they repeat to the digit). In thousands
 of millions:
 
@@ -4377,11 +4378,25 @@ of millions:
 | `no_touch_of_the_paint_brush_...` | 102 | 38 | start on a 30 mm ball (10 now) |
 
 A test's `with_ball` also no longer makes the 30 mm ball and throws it away.
+That was about 53 ms of processor time a test when these were counted. The
+tests have since come to keep one starting ball and copy it (issue 649), so it
+would be less now.
 
-Part of the engine's saving is the engine, to the same bits as before: the
-brick of a voxel is found by a shift, the mask's filter and the reading between
-voxels do less for each value, and a thread that meshes keeps its scratch from
-one brick to the next.
+Part of the engine's saving is the engine, to the same bits as before:
+
+- The brick of a voxel is found by a shift, and the mask's filter does less for
+  each value.
+- The flood that gives each node of the far field its nearest point of the
+  surface (`paint/far_field.rs`) goes a row of eight nodes at a time, with its
+  block looked up once or twice a row and not once a node, and passes over a
+  block that nothing has reached.
+- A thread that meshes keeps its scratch from one brick to the next
+  (`mesh/kept.rs`).
+- `sample_world` and `gradient_world` read through a `Sampler` made for the
+  call. Measured with `sample_costs` (release, i7-10850H, the least of fifteen,
+  a load of 5 to 7), against a first go here that looked the brick up once by
+  hand: a read 55 to 59 ns before and 32 after, a gradient 373 to 385 ns and
+  191 to 193. The sums of what was read are the same.
 
 Not done: more tests were made cheaper and put back, since no rule had been
 taken out to see the cheaper one fail. They are listed on issue 650, with what

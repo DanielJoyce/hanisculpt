@@ -255,9 +255,10 @@ impl Volume {
 
                 // Gather the source over this brick's own inverse image once,
                 // then read it from a flat array. A trilinear sample is eight
-                // reads and `sample_world` does each as a hash lookup, so a
-                // dense brick was paying 262,144 of them -- measured at 68.7 ns
-                // a sample against 20.1 ns through a gathered region. This is
+                // reads, and `sample_world` did each as a hash lookup, so a
+                // dense brick paid 262,144 of them: 68.7 ns a sample was
+                // measured then, against 20.1 ns through a gathered region. It
+                // looks a brick up once now (issue 650). This is
                 // the same treatment `Volume::resampled` has always had; the
                 // two loops are siblings and only this one was missing it.
                 //

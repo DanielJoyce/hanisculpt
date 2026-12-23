@@ -79,9 +79,7 @@ fn window(places: crate::paths::Places, radius_mm: f32) -> Hani {
 /// redistance, bake and remesh over it a tenth of the work. Not for a test
 /// that aims at pixels where the 30 mm ball is.
 ///
-/// The application starts on this ball, so the 30 mm one is never made
-/// (until issue 650 it was, and thrown away: about 53 ms of processor time
-/// a test, `docs/PERFORMANCE.md`).
+/// The application starts on this ball, so the 30 mm one is not asked for.
 pub(super) fn with_ball(radius_mm: f32) -> Hani {
     Hani::with_tablet_over(crate::tablet::Tablet::inert(), radius_mm)
 }
