@@ -269,8 +269,6 @@ fn a_brick_is_marked_once_for_each_time_it_is_handed_over() {
     assert_eq!(tally, Tally { marked: 8, ..Tally::default() });
 }
 
-/// Tests run beside one another: one that does not count is not in the count
-/// of one that does.
 /// Two bodies of one dense brick each in a folder that combines them. A box
 /// of the first is edited: that body's brick is marked, and the same brick of
 /// the result, which is folded again from both, a whole brick each.
@@ -292,6 +290,8 @@ fn a_boolean_groups_result_is_folded_and_marked_beside_its_body() {
     assert_eq!(tally, Tally { marked: 2, ..visited_field(1_000 + 2 * BRICK) });
 }
 
+/// Tests run beside one another: one that does not count is not in the count
+/// of one that does.
 #[test]
 fn what_another_thread_does_is_not_counted() {
     let ((), tally) = counted(|| {
@@ -323,6 +323,49 @@ fn each_moment_is_charged_once_to_the_innermost_part() {
     let wanted = Spent { copying: ms(4), visiting, scanning: ms(1), meshing: ms(2) };
     assert_eq!(spent, wanted);
     assert_eq!(clock.taken(at(30)), Spent::default(), "handed over once");
+}
+
+/// Each door that writes the mask or the paint charges its time to that grid
+/// and to no other, and a merge to all three. A door that lost its span would
+/// lose its time to the rest, or to the span round it, and still count its
+/// voxels. That there was time is asked, and never how much.
+#[test]
+fn the_doors_charge_their_time_to_the_grid_they_write() {
+    let red = [200, 0, 0, 255];
+    let body = |lift: i32| {
+        let mut volume = Volume::new(1.0);
+        let (lo, hi) = (TEN.0 + lift, TEN.1 + lift);
+        // Near its surface, where a voxel can hold paint.
+        volume.edit_voxels(lo, hi, |_, _, _| -1.0);
+        volume.edit_mask(lo, hi, |_, _, _| PROTECTED);
+        volume.edit_paint(lo, hi, |_, _, _, _| red);
+        volume
+    };
+    let grids_charged = |edit: &mut dyn FnMut()| {
+        clock(true);
+        edit();
+        let visiting = spent().visiting;
+        clock(false);
+        visiting.map(|time| time > Duration::ZERO)
+    };
+    let mut volume = one_brick();
+    let mask = grids_charged(&mut || volume.edit_mask(TEN.0, TEN.1, |_, _, _| PROTECTED));
+    assert_eq!(mask, [false, true, false], "the mask's door");
+    let paint = grids_charged(&mut || volume.edit_paint(TEN.0, TEN.1, |_, _, _, _| red));
+    assert_eq!(paint, [false, false, true], "the paint's door");
+    let mut visits =
+        [PaintVisit { coord: BrickCoord::new(0, 0, 0), lo: TEN.0, hi: TEN.1, state: () }];
+    let across = grids_charged(&mut || {
+        volume.edit_paint_across_cores(&mut visits, |(), _, _, _, _, _, _| red);
+    });
+    assert_eq!(across, [false, false, true], "the paint's door across the cores");
+
+    let (mut volume, other) = (body(0), body(3));
+    volume.begin_stroke();
+    let merge = grids_charged(&mut || {
+        volume.union_from(&other);
+    });
+    assert_eq!(merge, [true, true, true], "a merge");
 }
 
 /// A clock that is off has no time for anything, nor for what began before it

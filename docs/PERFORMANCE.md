@@ -4543,9 +4543,10 @@ brick dropped, or put back whole as an undo does, changes and is not visited.
 13.55 before it, from runs that then ended, and 7.54 after. A run before it
 agreed within 4 in a hundred on every whole over 20 ms. The tree is main at
 d7beb8f5, which has shared bricks (658), the large map (662) and the stroke
-over frames (665). It has neither the mesher's kept scratch (671) nor the
-outline measured by its near edges (659), which is to quicken the loop and the
-revolve. Scanning is reading voxels and writing none.
+over frames (665), and not the mesher's kept scratch (671). **The loop and the
+revolve, in both tables, are from before the outline measured by its near edges
+(659)**, which made both quicker: they are not what those two cost now. Scanning
+is reading voxels and writing none.
 
 | Operation | Whole | Copying | Visiting the field | the mask | the paint | Scanning | Meshing | The rest | Longest message |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -4594,8 +4595,10 @@ cost the same.
    field's. The field's door plans what to skip and runs across the cores.
    `edit_mask` and `edit_paint` run on one core. The first skips nothing in its
    box, and the second only the bricks and the voxels with no surface. The
-   masked Move asks nearly the same of a voxel in field and mask, and goes over
-   96M of the field at 5 ns each and 198M of the mask at 26 ns (arithmetic). Of
+   masked Move asks nearly the same of a voxel in field and mask. It goes over
+   96M of the field, across all the cores, in 5 ns of the clock each, and 198M
+   of the mask, on one core, in 26 (arithmetic, from the voxels by grid that
+   the instrument prints under its table). Of
    the paint's, 3,706 ms are the merge's union, which is a loop of its own and
    wants a mend of its own, 738 the resample's, and about 1,200 `edit_paint`'s.
    The marks (issue 664) are the last part of this step: at most 865 ms of the
@@ -4613,9 +4616,10 @@ cost the same.
 
 - **The mask is the masked Move:** 5,214 of 7,080 ms. The same drag with no
   mask is 1,282.
-- **A merge is its paint:** 3,706 of 4,036 ms, on one core. For each painted
-  voxel it asks the other body for material, which is up to 28 lookups of the
-  field.
+- **A merge is its paint:** 3,706 of 4,036 ms, on one core. For each voxel whose
+  paint in the other body differs from what is there, it asks that body for
+  material, which is up to 28 lookups of the field. How much of the time is
+  those lookups was not split.
 - **Carrying paint is about half of a Draw or a wide Smooth** on a painted body.
   The search for new surface (`carry_paint_onto_new_surface`) is on one core and
   is most of the scanning, and the paint visited is what it then writes through.
@@ -4635,7 +4639,10 @@ cost the same.
 (scanning) and not counted. The coarse preview of a shape being dragged, and
 what is made of a shape or a map before it is joined, are timed in the rest and
 their voxels are not counted. Copies made on the worker threads inside an edit
-are in the bytes, and their time is in visiting. A boolean group's visiting is
+are in the bytes, and their time is in visiting. So is that of a brick of the
+mask or the paint copied for undo inside an edit, on the drawing thread too:
+about 22 ms of the masked Move and 6 of the largest Draw (measured by the
+review of pull request 673, with plain timers). A boolean group's visiting is
 charged to the field, though it folds paint too. Only the active layer's paint
 is compared for what changed. What of a time is allocation or page faults was
 not separated (scratch made anew for each piece of work would show there). The
