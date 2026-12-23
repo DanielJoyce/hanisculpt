@@ -18,7 +18,9 @@ use super::super::test_support::{BodyBytes, body_bytes, update};
 use super::tests::{across, keys, lay_then, opened};
 use super::*;
 use crate::app::adding::Insert;
-use crate::message::{AddMessage, Message, PointerButton, PointerEvent, SketchMessage, Workspace};
+use crate::message::{
+    AddMessage, Message, PointerButton, PointerEvent, SketchMessage, StudioMessage, Workspace,
+};
 use crate::pen::{PenAction, PenButton};
 use crate::sketch::Shape;
 use hani_core::BrushKind;
@@ -30,6 +32,8 @@ enum With {
     Brush(BrushKind),
     Mask,
     Insert(Insert),
+    /// The stamp in Sculpt, one of them.
+    Stamp,
     /// The paint brush, in Paint, over a stroke of paint already laid,
     /// which Shift blends (issue 575).
     Paint,
@@ -43,6 +47,8 @@ enum With {
     SketchMask,
 }
 
+/// All but the stamp, which has a test of its own at the one pace that
+/// found a fault in it, for what each kind here costs.
 const EVERY: [With; 10] = [
     With::Brush(BrushKind::Draw),
     With::Brush(BrushKind::Clay),
@@ -99,6 +105,11 @@ fn holding(with: With) -> Hani {
         With::Insert(insert) => {
             update(&mut app, Message::Add(AddMessage::Chosen(Some(insert))));
             assert_eq!(app.inserts.what, Some(insert), "{with:?}: {}", app.status);
+        }
+        With::Stamp => {
+            update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+            update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.0)));
+            assert!(app.stamping(), "{with:?}");
         }
         With::Paint => {
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
@@ -244,6 +255,17 @@ fn the_pens_smooth_button_half_way_through_a_stroke_changes_nothing() {
     every_stroke_changed_half_way(By::Pen, &[false, true], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
 }
 
+/// The stamp is a path of its own: its moves too wait for the frame when
+/// the pen's button changes (issue 609).
+#[test]
+fn the_pens_smooth_button_half_way_through_a_stamp_changes_nothing() {
+    let wrong: Vec<String> = [false, true]
+        .into_iter()
+        .flat_map(|pressed| changed_half_way(With::Stamp, By::Pen, pressed, THREE_A_FRAME))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The sketch kinds, set to Edit: a line drawn stays up until its Apply.
 const SKETCHED: [With; 3] = [With::SketchDraw, With::SketchCable, With::SketchMask];
 
@@ -272,6 +294,8 @@ fn entered(with: With, by: By, at_enter: bool, knot: Option<bool>) -> Left {
         assert!(app.drag.is_some(), "{with:?}: the knot was not taken");
     }
     hold(&mut app, by, at_enter);
+    // What is shown is what Enter is about to apply, a knot held or not.
+    assert_eq!(app.smoothing(), at_enter, "{with:?}, {by:?}, knot {knot:?}: not Enter's shown");
     super::super::sketch_stroke_tests::key(&mut app, iced::keyboard::key::Named::Enter);
     if knot.is_some() {
         update(&mut app, pointer(PointerEvent::Released { button: PointerButton::Left }));

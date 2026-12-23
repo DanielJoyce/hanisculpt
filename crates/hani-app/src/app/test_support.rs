@@ -158,6 +158,22 @@ pub(super) fn key_window_event(
     character: &str,
     modifiers: iced::keyboard::Modifiers,
 ) -> iced::Event {
+    key_pressed_event(character, modifiers, false)
+}
+
+/// [`key_window_event`] as the keyboard repeats it while the key is held.
+pub(super) fn key_repeat_event(
+    character: &str,
+    modifiers: iced::keyboard::Modifiers,
+) -> iced::Event {
+    key_pressed_event(character, modifiers, true)
+}
+
+fn key_pressed_event(
+    character: &str,
+    modifiers: iced::keyboard::Modifiers,
+    repeat: bool,
+) -> iced::Event {
     iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
         key: iced::keyboard::Key::Character(character.into()),
         modified_key: iced::keyboard::Key::Character(character.into()),
@@ -167,7 +183,7 @@ pub(super) fn key_window_event(
         location: iced::keyboard::Location::Standard,
         modifiers,
         text: None,
-        repeat: false,
+        repeat,
     })
 }
 
