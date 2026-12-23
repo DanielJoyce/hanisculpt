@@ -118,10 +118,13 @@ def cheap_faults(folder: str) -> str:
 
     def run(*words):
         try:
-            return subprocess.run(words, capture_output=True, text=True, timeout=10, cwd=top)
+            return subprocess.run(words, capture_output=True, text=True, timeout=10, cwd=top, env=here)
         except Exception:
             return None
 
+    # A hook is told the session's own checkout, and the guides' check would
+    # look there and not in the worktree that is pushed.
+    here = {name: value for name, value in os.environ.items() if name != "CLAUDE_PROJECT_DIR"}
     top = folder or None
     asked = run("git", "rev-parse", "--show-toplevel")
     if asked is None or asked.returncode != 0:
