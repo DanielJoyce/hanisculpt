@@ -81,7 +81,9 @@ MACHINES = {
     REFERENCE: {ANY: 1.0},
     "AMD EPYC 9V74 80-Core Processor": {"hanisculpt": 1.02, "hani_core": 1.10, ANY: 1.27},
     "AMD EPYC 7763 64-Core Processor": {"hanisculpt": 1.22, "hani_core": 1.40, ANY: 1.44},
-    "INTEL(R) XEON(R) PLATINUM 8573C": {"hanisculpt": 1.34, "hani_core": 1.29, ANY: 1.34},
+    "INTEL(R) XEON(R) PLATINUM 8573C": {"hanisculpt": 1.25, "hani_core": 1.21, ANY: 1.24},
+    "Intel(R) Xeon(R) 6973P-C": {"hanisculpt": 1.22, "hani_core": 1.19, ANY: 1.25},
+    "AMD EPYC 9V45 96-Core Processor": {"hanisculpt": 0.80, "hani_core": 0.82, ANY: 1.05},
 }
 UNKNOWN = {ANY: 2.0}
 
