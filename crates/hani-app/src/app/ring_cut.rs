@@ -637,6 +637,7 @@ impl Hani {
         self.ring_cut.proposal = None;
         self.ring_cut.press = None;
         if had {
+            self.abandon_a_line_in_hand();
             self.refresh_overlay();
         }
         had
@@ -1821,6 +1822,8 @@ mod tests {
             pointer(app, PointerEvent::Moved { position: position(to), size: SIZE });
             update(app, Message::Frame);
         };
+        // What the renderer was last handed, and not what would be built.
+        let drawn = |app: &Hani| app.shared.overlay_snapshot().lines.len();
         let under_a_card = |app: &mut Hani| {
             update(app, Message::PreferencesOpened);
             assert!(app.drag.is_none(), "still held under the card");
@@ -1835,9 +1838,13 @@ mod tests {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         take_up_part(&mut app);
         let middle = Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0);
+        app.refresh_overlay();
+        let without = drawn(&app);
         drag(&mut app, middle, middle + Vec2::X * 60.0);
         assert!(app.ring_cut.press.is_some(), "no ring under way: {}", app.status);
+        assert!(drawn(&app) > without, "the ring under way is not drawn");
         under_a_card(&mut app);
+        assert_eq!(drawn(&app), without, "the ring half drawn is still on the screen");
         assert!(app.ring_cut.proposal.is_none(), "a ring half drawn proposed a cut");
 
         // A point of a cut proposed, dragged along the arm: as its release

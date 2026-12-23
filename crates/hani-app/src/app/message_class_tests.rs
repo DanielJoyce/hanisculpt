@@ -698,6 +698,9 @@ fn what_a_stroke_goes_on_past() {
             Message::Pointer(_)
                 | Message::PenSample(_)
                 | Message::PenButton(..)
+                // These two end the stroke themselves.
+                | Message::Undo
+                | Message::Redo
                 | Message::MenuClosed
                 | Message::SizingStarted(_)
                 | Message::SizingEnded

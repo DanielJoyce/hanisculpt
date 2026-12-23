@@ -1895,17 +1895,12 @@ fn key_event(
         return None;
     }
     match event {
-        // A held Space repeats, and Space opens and shuts a card: a repeat
-        // would strobe it (`app/at_pointer.rs`). Every other key goes on
-        // repeating: `[` and `]` step the brush size as long as they are held.
+        // A key held is one press, but for the few that are meant to go on:
+        // `viewport::acts_while_held` says which.
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            repeat: true,
-            ..
-        }) => None,
-        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-            Some(Message::KeyPressed { key, modifiers })
-        }
+            key, modifiers, repeat, ..
+        }) => (!repeat || crate::viewport::acts_while_held(&key, modifiers))
+            .then_some(Message::KeyPressed { key, modifiers }),
         // The window moved to a screen of another density, or the system's
         // factor changed: the pictures made at the pixels there were are
         // made again. See `Hani::picture_pixels`.
@@ -2628,13 +2623,9 @@ impl Hani {
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
     fn undo(&mut self) {
-        // A stroke in hand is the step taken back, and a drag of Radial
-        // copies still open is one too. See `app/dropped_drag.rs` and
-        // `app/symmetry_frame.rs`.
-        self.finish_a_stroke_in_hand();
-        self.finish_symmetry_drag();
-        // See `app/said.rs`.
-        self.unsay_at_a_history_step();
+        if !self.settled_for_a_history_step() {
+            return;
+        }
         let shown = self.saved_nodes();
         let before = self.body_ids();
         let layer = self.layer_in_hand();
@@ -2649,11 +2640,9 @@ impl Hani {
     }
 
     fn redo(&mut self) {
-        // As before an undo.
-        self.finish_a_stroke_in_hand();
-        self.finish_symmetry_drag();
-        // See `app/said.rs`.
-        self.unsay_at_a_history_step();
+        if !self.settled_for_a_history_step() {
+            return;
+        }
         let shown = self.saved_nodes();
         let before = self.body_ids();
         let layer = self.layer_in_hand();
@@ -3646,14 +3635,8 @@ impl Hani {
                 // of it", and the gesture is undone by throwing it away rather
                 // than by inverting it -- `pinned` is what the placement was
                 // before the button went down.
-                if let Some(gizmo) = &mut self.gizmo
-                    && gizmo.grabbed.is_some()
-                {
-                    gizmo.placement = gizmo.pinned;
-                    gizmo.grabbed = None;
-                    self.drag = None;
-                    self.refresh_gizmo();
-                    self.status = "cancelled the drag".to_string();
+                if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Transforming(_))) {
+                    self.end_the_drag(dropped_drag::Ending::Abandoned);
                     return Task::none();
                 }
                 // A sketch drawn or up, whatever is in hand now, is thrown
@@ -3672,7 +3655,6 @@ impl Hani {
                 // A ring or the cut it proposed is dropped, the tool still in
                 // hand. See `app/ring_cut.rs`.
                 if self.tool == Tool::Part && self.ring_escaped() {
-                    self.drag = None;
                     return Task::none();
                 }
                 if matches!(self.tool, Tool::Cut | Tool::Part) {

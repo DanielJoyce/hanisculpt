@@ -357,10 +357,11 @@ impl Message {
             // The brush's size and strength set, by a key or a number: the
             // stroke goes on with them. The keys that show the mask, throw
             // the lens (which ends what is drawn through it,
-            // `Hani::project`) and set the mirror; a button of the pen,
-            // whose undo ends the stroke by the door every undo goes
-            // through; and the pointer coming up over the turn picture,
-            // which the stroke's own release follows.
+            // `Hani::project`) and set the mirror; undo and redo, and a
+            // button of the pen that is set to one, which end the stroke
+            // themselves (`Hani::settled_for_a_history_step`); and the
+            // pointer coming up over the turn picture, which the stroke's
+            // own release follows.
             Message::SizingStarted(..)
             | Message::BrushRadiusScaled(..)
             | Message::BrushRadiusChanged(..)
@@ -369,6 +370,8 @@ impl Message {
             | Message::Lens(..)
             | Message::SymmetryAxisToggled(..)
             | Message::PenButton(..)
+            | Message::Undo
+            | Message::Redo
             | Message::Turn(..) => IN_A_STROKE,
             // A modifier or a lock pressed alone is held round a gesture
             // (Shift for a slider's fine step, Ctrl before the wheel, AltGr
@@ -658,8 +661,6 @@ impl Message {
             | Message::PressureCurveChanged(..)
             | Message::TiltToggled(..)
             | Message::ResetPressurePeak
-            | Message::Undo
-            | Message::Redo
             | Message::RecentCleared
             | Message::WelcomeOpened
             | Message::UpdateDownloadRequested

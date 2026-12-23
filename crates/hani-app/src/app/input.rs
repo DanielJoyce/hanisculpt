@@ -167,7 +167,10 @@ impl Hani {
             }
             ButtonAction::ToggleSymmetry => {
                 // Through the same gate the strip uses, and not a bare
-                // `toggled`: see `toggle_mirror`.
+                // `toggled`: see `toggle_mirror`. It is an entry of the
+                // history, so what the gizmo moved is one before it, as the
+                // guard on the messages has it for the strip and the key.
+                self.disarm_gizmo(true);
                 self.toggle_mirror(MirrorAxis::X);
             }
         }
@@ -495,15 +498,10 @@ impl Hani {
                 // Cancelled exactly as Escape cancels, rather than ignoring the
                 // press: ignoring it leaves the user in a modal drag with no
                 // exit that anything on screen tells them about.
-                if let Some(live) = &mut self.gizmo
-                    && live.grabbed.is_some()
-                    && self.drag.is_some_and(|drag| drag.button != button)
-                {
-                    live.placement = live.pinned;
-                    live.grabbed = None;
-                    self.drag = None;
-                    self.refresh_gizmo();
-                    self.status = "cancelled the drag".to_string();
+                if self.drag.is_some_and(|drag| {
+                    drag.button != button && matches!(drag.kind, DragKind::Transforming(_))
+                }) {
+                    self.end_the_drag(Ending::Abandoned);
                     return;
                 }
 

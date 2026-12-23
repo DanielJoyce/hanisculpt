@@ -9,7 +9,9 @@
 //! not yet set down is held to nothing at all.
 
 use super::super::row_tests::{self, CENTRE, drag, held, line, moved, released};
-use super::super::test_support::{BodyBytes, body_bytes, digest, mask_bytes, update, with_ball};
+use super::super::test_support::{
+    BodyBytes, Scratch, body_bytes, digest, key_repeat_event, key_window_event, update, with_ball,
+};
 use super::super::{DragKind, Hani, Tool};
 use crate::app::adding::Insert;
 use crate::devices::spacemouse::ButtonAction;
@@ -17,6 +19,7 @@ use crate::message::{
     AddMessage, ConfirmChoice, LensMessage, Message, PointerButton, PointerEvent, StudioMessage,
     Workspace,
 };
+use crate::pen::{PenAction, PenButton};
 use hani_core::BrushKind;
 use hani_core::solid::Form;
 
@@ -27,6 +30,9 @@ enum With {
     Mask,
     /// The paint brush, in Paint.
     Paint,
+    /// Shift held over the paint brush, across a stroke of paint already
+    /// there.
+    Blend,
     /// Shift held over a part in hand.
     Smoothing,
     /// The stamp: one, or a row every so many widths.
@@ -37,7 +43,7 @@ enum With {
 
 impl With {
     /// What works on the model as it is dragged, and is kept.
-    const STROKES: [With; 7] = [
+    const STROKES: [With; 8] = [
         With::Brush(BrushKind::Draw),
         With::Brush(BrushKind::Move),
         With::Mask,
@@ -45,6 +51,7 @@ impl With {
         With::Smoothing,
         With::Stamp(0.0),
         With::Stamp(1.0),
+        With::Blend,
     ];
     /// What sets nothing down before its release.
     const PARTS: [With; 3] = [
@@ -151,6 +158,14 @@ fn holding(with: With) -> Hani {
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
             update(&mut app, Message::BrushRadiusChanged(1.0));
             assert_eq!(app.brush.kind, BrushKind::Paint);
+        }
+        With::Blend => {
+            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            update(&mut app, Message::BrushRadiusChanged(1.0));
+            let middle = CENTRE[0] + 30.0;
+            drag(&mut app, &line([middle, CENTRE[1] - 40.0], [middle, CENTRE[1] + 50.0], 5), 1);
+            shift(&mut app, true);
+            assert!(app.blends_by_shift());
         }
         With::Smoothing => {
             take_up(&mut app, Insert::Shape(Form::Ball));
@@ -291,6 +306,11 @@ fn a_mask_and_a_paint_stroke_taken_from_the_hand_are_kept() {
 }
 
 #[test]
+fn a_blend_taken_from_the_hand_is_kept() {
+    a_stroke_is_kept(With::STROKES[7]);
+}
+
+#[test]
 fn a_smoothing_taken_from_the_hand_is_kept() {
     a_stroke_is_kept(With::STROKES[4]);
 }
@@ -382,47 +402,79 @@ fn a_document_put_aside_takes_its_stroke_with_it() {
     }
 }
 
-/// Undo and redo pressed in the middle of a stroke, by the keys and by a
-/// button of the puck, which goes past the messages' guards. The undo takes
-/// back the stroke in hand and no other, a redo brings it back whole, and a
-/// redo in the middle of a stroke has nothing to bring back.
+/// How a step of the history is asked for. The last two go past the
+/// guards every message meets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum By {
+    Keys,
+    Puck,
+    Pen,
+}
+
+impl By {
+    const EVERY: [By; 3] = [By::Keys, By::Puck, By::Pen];
+
+    fn run(self, app: &mut Hani, action: ButtonAction) {
+        match self {
+            By::Keys => {
+                let message = match action {
+                    ButtonAction::Undo => Message::Undo,
+                    ButtonAction::Redo => Message::Redo,
+                    ButtonAction::ToggleSymmetry => {
+                        Message::SymmetryAxisToggled(hani_core::MirrorAxis::X)
+                    }
+                    other => panic!("no key for {other:?} here"),
+                };
+                update(app, message);
+            }
+            By::Puck => app.run_puck_button(action),
+            By::Pen => {
+                // Bound without a message, which would end the drag itself.
+                app.pen_buttons.bindings.set(PenButton::Upper, PenAction::Run(action));
+                update(app, Message::PenButton(PenButton::Upper, true));
+                update(app, Message::PenButton(PenButton::Upper, false));
+            }
+        }
+    }
+}
+
+/// Undo and redo pressed in the middle of a stroke. The undo takes back the
+/// stroke in hand and no other, and nothing of it is laid by the moves that
+/// go on after; a redo brings it back whole, and a redo in the middle of a
+/// stroke has nothing to bring back.
 #[test]
 fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
-    type Do = fn(&mut Hani);
-    let keys: [Do; 2] = [|app| update(app, Message::Undo), |app| update(app, Message::Redo)];
-    let puck: [Do; 2] = [
-        |app| app.run_puck_button(ButtonAction::Undo),
-        |app| app.run_puck_button(ButtonAction::Redo),
-    ];
-    for with in [With::STROKES[0], With::Mask, With::Smoothing, With::Stamp(0.0)] {
+    for with in With::STROKES {
+        // Move is a stroke of the brush as Draw is.
+        if with == With::STROKES[1] {
+            continue;
+        }
         let mut whole = holding(with);
         let before = left(&whole);
         held(&mut whole, &across(), 1);
         update(&mut whole, released());
         settle(&mut whole);
         let whole = left(&whole);
-        for (by, [undo, redo]) in [("keys", keys), ("puck", puck)] {
-            let case = format!("{with:?}, {by}");
+        for by in By::EVERY {
+            let case = format!("{with:?}, {by:?}");
             let mut app = holding(with);
             held(&mut app, &across(), 1);
-            undo(&mut app);
+            by.run(&mut app, ButtonAction::Undo);
             nothing_is_held(&app, &case);
-            assert_eq!(digest(&app), before.body.field, "{case}: the undo left some of the stroke");
-            assert_eq!(
-                mask_bytes(&app),
-                before.body.mask,
-                "{case}: the undo left some of the mask"
-            );
-            assert_eq!(app.history.stats().undo_entries, 0, "{case}");
+            assert!(left(&app).body == before.body, "{case}: the undo left some of the stroke");
             update(&mut app, moved([end()[0] + 30.0, end()[1]]));
+            settle(&mut app);
             update(&mut app, released());
-            redo(&mut app);
+            settle(&mut app);
+            assert!(left(&app).body == before.body, "{case}: the stroke went on past the undo");
+            assert_eq!(app.history.stats().undo_entries, before.entries, "{case}");
+            by.run(&mut app, ButtonAction::Redo);
             settle(&mut app);
             assert!(left(&app) == whole, "{case}: the redo is not the whole stroke");
 
             let mut app = holding(with);
             held(&mut app, &across(), 1);
-            redo(&mut app);
+            by.run(&mut app, ButtonAction::Redo);
             nothing_is_held(&app, &case);
             update(&mut app, released());
             settle(&mut app);
@@ -431,9 +483,161 @@ fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
     }
 }
 
+/// Undo and redo with a part or a cable in hand put that down and stop
+/// there: the stroke before it is still on the model and still the entry on
+/// top, and the next undo is the one that takes it.
+#[test]
+fn undo_and_redo_with_a_part_in_hand_only_drop_it() {
+    for with in With::PARTS {
+        for by in By::EVERY {
+            for action in [ButtonAction::Undo, ButtonAction::Redo] {
+                let case = format!("{with:?}, {by:?}, {action:?}");
+                let mut app = holding(With::STROKES[0]);
+                let fresh = digest(&app);
+                drag(&mut app, &across(), 1);
+                let With::Insert(insert) = with else { unreachable!("{with:?} is no part") };
+                take_up(&mut app, insert);
+                let before = left(&app);
+                assert_eq!(before.entries, 1);
+                held(&mut app, &across(), 1);
+                assert!(app.inserts.press.is_some(), "{case}: nothing was dragged");
+                by.run(&mut app, action);
+                nothing_is_held(&app, &case);
+                update(&mut app, moved([end()[0] + 30.0, end()[1]]));
+                update(&mut app, released());
+                settle(&mut app);
+                assert!(left(&app) == before, "{case}: more than the part went");
+                by.run(&mut app, ButtonAction::Undo);
+                assert_eq!(digest(&app), fresh, "{case}: the next undo is not the stroke's");
+            }
+        }
+    }
+}
+
+/// A stroke, and the body then moved by the gizmo's handle, which is still
+/// held or let go. What was moved is in no entry until the gizmo is put
+/// away.
+fn a_body_moved(let_go: bool) -> Hani {
+    let mut app = holding(With::STROKES[0]);
+    drag(&mut app, &across(), 1);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    if app.tool != Tool::Transform {
+        update(&mut app, Message::ToolChanged(Tool::Transform));
+    }
+    let origin = app.gizmo.expect("the gizmo is armed").origin();
+    let size = app.viewport_size;
+    let scale = crate::gizmo::world_per_pixel(&app.camera, origin, size.y);
+    let along = |pixels: f32| {
+        let at = origin + glam::Vec3::X * (pixels * scale);
+        crate::app::measure::to_pixels(&app.camera, at, size).expect("in the view").to_array()
+    };
+    let path = [along(34.0), along(80.0)];
+    held(&mut app, &path, 1);
+    assert!(app.gizmo.expect("armed").grabbed.is_some(), "no handle was taken");
+    if let_go {
+        update(&mut app, released());
+        settle(&mut app);
+    }
+    app
+}
+
+/// Undo, redo and the mirror asked for by the keys, a button of the puck or
+/// one of the pen, while a body is being moved: the same document and the
+/// same history whichever was asked, and every step taken back in turn, to
+/// the ball before the stroke. The puck's and the pen's went past the guard
+/// that makes the move an entry, and the stroke before it was undone under
+/// a body that had moved: it could never be taken back.
+#[test]
+fn a_step_asked_for_past_the_guards_finds_the_gizmo_s_move_an_entry() {
+    let fresh = digest(&holding(With::STROKES[0]));
+    for let_go in [true, false] {
+        for action in [ButtonAction::Undo, ButtonAction::Redo, ButtonAction::ToggleSymmetry] {
+            let run = |by: By| {
+                let mut app = a_body_moved(let_go);
+                by.run(&mut app, action);
+                update(&mut app, released());
+                settle(&mut app);
+                let after = (digest(&app), app.history.stats().undo_entries);
+                let mut walk = Vec::new();
+                for _ in 0..4 {
+                    by.run(&mut app, ButtonAction::Undo);
+                    settle(&mut app);
+                    walk.push(digest(&app));
+                }
+                (after, walk)
+            };
+            let case = format!("{action:?}, let go {let_go}");
+            let keys = run(By::Keys);
+            assert_eq!(*keys.1.last().expect("undos"), fresh, "{case}: the keys do not walk back");
+            for by in [By::Puck, By::Pen] {
+                assert!(run(by) == keys, "{case}: {by:?} is not as the keys");
+            }
+        }
+    }
+}
+
+/// Escape, and a second button, with the gizmo's handle in hand: the body
+/// is where it was at the press, no entry made, and the gizmo still armed.
+#[test]
+fn the_gizmo_s_drag_given_up_is_as_if_never_made() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    let escape =
+        Message::KeyPressed { key: Key::Named(Named::Escape), modifiers: Modifiers::empty() };
+    for message in [escape, down(PointerButton::Right, CENTRE)] {
+        let case = format!("{message:?}");
+        let mut app = a_body_moved(false);
+        update(&mut app, message);
+        nothing_is_held(&app, &case);
+        assert_eq!(app.status, "cancelled the drag");
+        let gizmo = app.gizmo.expect("still armed");
+        assert!(gizmo.grabbed.is_none(), "{case}: the handle is still held");
+        assert_eq!(gizmo.placement, gizmo.pinned, "{case}: the body stayed dragged");
+        update(&mut app, Message::ToolChanged(Tool::Sculpt));
+        assert_eq!(app.history.stats().undo_entries, 1, "{case}: a move was kept");
+    }
+}
+
+/// A number key still held as a stroke is begun, repeating all through it:
+/// the stroke is the one with no key held. Each repeat was a press, and the
+/// first one ended the stroke.
+#[test]
+fn a_number_key_held_through_a_stroke_does_not_end_it() {
+    let run = |repeats: bool| {
+        let mut app = holding(With::STROKES[0]);
+        let window = iced::window::Id::unique();
+        let status = iced::event::Status::Ignored;
+        let none = iced::keyboard::Modifiers::empty();
+        let press = super::super::key_event(key_window_event("2", none), status, window);
+        update(&mut app, press.expect("a key pressed is a message"));
+        update(&mut app, Message::BrushRadiusChanged(1.0));
+        let path = across();
+        for at in 1..path.len() {
+            // `held` presses at its first point, so the rest are moves.
+            if at == 1 {
+                held(&mut app, &path[..2], 1);
+            } else {
+                update(&mut app, moved(path[at]));
+                update(&mut app, Message::Frame);
+            }
+            if repeats
+                && let Some(message) =
+                    super::super::key_event(key_repeat_event("2", none), status, window)
+            {
+                update(&mut app, message);
+            }
+        }
+        update(&mut app, released());
+        settle(&mut app);
+        left(&app)
+    };
+    let alone = run(false);
+    assert_eq!(alone.entries, 1);
+    assert!(run(true) == alone, "a held number key cut the stroke short");
+}
+
 /// What a hand does in the middle of a stroke does not end it: the brush
-/// sized or its strength set, the symmetry turned on, a frame, a modifier. Then the release
-/// ends it as one entry.
+/// sized or its strength set, the symmetry turned on, a frame, a modifier.
+/// Then the release ends it as one entry.
 #[test]
 fn a_stroke_goes_on_past_what_a_hand_does_in_it() {
     let mid = || {
@@ -544,11 +748,13 @@ fn a_turn_of_the_view_ends_as_the_workspace_changes() {
 /// ended, whose release never comes.
 #[test]
 fn the_autosave_does_not_wait_for_a_stroke_a_card_ended() {
+    let directory = Scratch::new("dropped-drag-net");
     let mut app = holding(With::STROKES[0]);
-    held(&mut app, &across(), 1);
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.unsaved = true;
+    assert!(app.autosave_due().is_some(), "the fixture has nowhere to write its net");
+    held(&mut app, &across(), 1);
     assert!(app.autosave_due().is_none(), "the net was due in the middle of a stroke");
     update(&mut app, Message::PreferencesOpened);
-    assert!(!app.stroke.is_active() && app.drag.is_none() && !app.rows_owed());
-    assert_eq!(app.autosave_due().is_some(), app.net.written().is_some());
+    assert!(app.autosave_due().is_some(), "the net still waits for the stroke's release");
 }

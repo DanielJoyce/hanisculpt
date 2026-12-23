@@ -354,20 +354,30 @@ mod tests {
     }
 
     /// An undo while stamps wait finishes the stroke first, then undoes it;
-    /// a redo brings back the stroke as laid at once.
+    /// a redo brings back the stroke as laid at once. By the keys, and by a
+    /// button of the puck, which is not a message and passes the guard that
+    /// lays them.
     #[test]
     fn an_undo_while_stamps_wait_finishes_the_stroke_and_then_undoes_it() {
         let at_once = at_once();
-        let mut app = app();
-        set_relief_in_background(true);
-        stroke(&mut app);
-        assert!(!app.painting.waiting.is_empty(), "no stamp waited");
-        update(&mut app, Message::Undo);
-        assert!(app.painting.waiting.is_empty(), "stamps still wait after the undo");
-        assert!(painted_cells(&app).iter().all(|(_, rgba)| rgba[3] == 0), "the undo left paint");
-        update(&mut app, Message::Redo);
-        set_relief_in_background(false);
-        assert!(painted_cells(&app) == at_once, "the redo brought back other paint");
+        type Undo = fn(&mut Hani);
+        let keys: Undo = |app| update(app, Message::Undo);
+        let puck: Undo = |app| app.run_puck_button(crate::spacemouse::ButtonAction::Undo);
+        for (by, undo) in [("the keys", keys), ("the puck", puck)] {
+            let mut app = app();
+            set_relief_in_background(true);
+            stroke(&mut app);
+            assert!(!app.painting.waiting.is_empty(), "no stamp waited");
+            undo(&mut app);
+            assert!(app.painting.waiting.is_empty(), "{by}: stamps still wait after the undo");
+            assert!(
+                painted_cells(&app).iter().all(|(_, rgba)| rgba[3] == 0),
+                "{by}: the undo left paint"
+            );
+            update(&mut app, Message::Redo);
+            set_relief_in_background(false);
+            assert!(painted_cells(&app) == at_once, "{by}: the redo brought back other paint");
+        }
     }
 
     /// A stroke taken from the hand while its stamps wait is whole before

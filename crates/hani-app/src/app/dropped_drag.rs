@@ -11,8 +11,9 @@
 //! in no undo entry, a shape's press left for the next drag to set down,
 //! its preview left on the screen.
 //!
-//! [`Hani::end_the_drag`] is the one end of a drag, both ways. It matches
-//! every kind and names each, so a new kind has to say what becomes of it.
+//! [`Hani::end_the_drag`] is the one end of a drag, in each of its ways
+//! ([`Ending`]). It matches every kind and names each, so a new kind has to
+//! say what becomes of it.
 //!
 //! # What becomes of a drag taken from the hand
 //!
@@ -25,9 +26,13 @@
 //!   Polyline has, and a sketch up in Edit, stay (`Sketcher::let_go`).
 //! * **A ring half drawn** is dropped, and one proposed stays
 //!   (`Hani::ring_let_go`).
-//! * **The gizmo's handle** is let go where it was dragged to. A second
-//!   button and Escape abandon the drag instead, and say so where they do.
+//! * **The gizmo's handle** is let go where it was dragged to.
 //! * A turn, a pan and a size being dragged are where they are.
+//!
+//! Escape abandons what it finds in the hand, which is not the same: the
+//! gizmo goes back to where it stood at the press, as it does at a second
+//! button's, and the line goes with its points
+//! ([`Hani::abandon_a_line_in_hand`]).
 //!
 //! # Who asks
 //!
@@ -45,7 +50,8 @@
 //!   **a workspace entered** (`Hani::workspace_entered`) and **the lens
 //!   thrown** (`Hani::project`), which are also reached with no message;
 //! * **undo and redo**, which a button of the puck or the pen reaches past
-//!   the messages' guards ([`Hani::finish_a_stroke_in_hand`]).
+//!   the messages' guards ([`Hani::settled_for_a_history_step`]). A shape or
+//!   a cable in hand is the step taken back, and the history is not touched.
 //!
 //! The release that arrives after any of these finds no drag, and does
 //! nothing.
@@ -61,6 +67,8 @@ pub(super) enum Ending {
     Released,
     /// Something else took it out of the hand.
     Dropped,
+    /// The person gave it up: Escape, or a second button on the gizmo.
+    Abandoned,
 }
 
 /// Whether a stroke of the brush or of the mask goes on past `message`: the
@@ -106,7 +114,7 @@ impl Hani {
         let Some(drag) = self.drag else {
             return;
         };
-        let dropped = how == Ending::Dropped;
+        let dropped = how != Ending::Released;
         match drag.kind {
             // A stamp and a smoothing hold no press of an insert, and are
             // strokes in either arm.
@@ -148,11 +156,22 @@ impl Hani {
             // the drag rather than its motion: a bake per frame would be
             // hundreds of trilinear passes for one gesture, and the preview
             // box is what stands in for the model in the meantime.
+            //
+            // Abandoned, there is nothing to bake: the field is still the
+            // one of the press, and the placement goes back to it.
             DragKind::Transforming(_) => {
+                let abandoned = how == Ending::Abandoned;
                 if let Some(live) = &mut self.gizmo {
                     live.grabbed = None;
+                    if abandoned {
+                        live.placement = live.pinned;
+                    }
                 }
-                self.rebake_gizmo();
+                if abandoned {
+                    self.status = "cancelled the drag".to_string();
+                } else {
+                    self.rebake_gizmo();
+                }
                 self.refresh_gizmo();
             }
             // Nothing waits on the end of these. A right click opens
@@ -183,6 +202,36 @@ impl Hani {
     pub(super) fn finish_a_stroke_in_hand(&mut self) {
         if self.drag.is_some_and(|drag| drag.kind.is_a_stroke()) {
             self.end_the_drag(Ending::Dropped);
+        }
+    }
+
+    /// Before a step of the history, whoever asks for it: what is not yet
+    /// an entry becomes one, so that the step is over the whole of what was
+    /// done. A stroke in hand, stamps that wait, what the gizmo moved, and a
+    /// drag of Radial copies.
+    ///
+    /// `false` when the step is already taken: a shape or a cable was being
+    /// dragged out, and is given up. It was in no entry, so the entry on top
+    /// is the stroke before it, which nobody asked to have back.
+    #[must_use]
+    pub(super) fn settled_for_a_history_step(&mut self) -> bool {
+        let a_part_in_hand =
+            self.drag.is_some_and(|drag| drag.kind.is_a_stroke()) && self.inserts.press.is_some();
+        self.finish_a_stroke_in_hand();
+        self.finish_waiting_stamps();
+        self.disarm_gizmo(true);
+        self.finish_symmetry_drag();
+        // See `app/said.rs`.
+        self.unsay_at_a_history_step();
+        !a_part_in_hand
+    }
+
+    /// Give up a line, a sketch or a ring being drawn, by Escape or by the
+    /// tool that owns it being put down. What was drawn before the drag is
+    /// the caller's to drop.
+    pub(super) fn abandon_a_line_in_hand(&mut self) {
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..))) {
+            self.end_the_drag(Ending::Abandoned);
         }
     }
 

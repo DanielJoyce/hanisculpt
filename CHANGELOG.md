@@ -65,6 +65,16 @@ dropped, and its outline goes with it. Until now the outline could stay on
 the screen, or the shape could be set down by the tool you changed to. A
 line of the cut half drawn when a card opens is dropped too, and a second
 button pressed while a ring of Part is drawn does nothing, as with a line.
+Undo or redo with a shape or a cable in hand drops that and does nothing
+more: until now undo took back the stroke before it as well.
+
+Undo and redo by a button of the SpaceMouse or of the pen do what the keys
+do while a body is being moved in Transform. Until now they left the move
+out of the history, and the stroke before it could not be taken back.
+
+A key held down is one press. Only **[** and **]**, undo and redo, and
+Backspace go on while they are held. Until now a number key, for one, took
+its brush up again at every repeat.
 
 ### Fixed: Shift pressed or let go partway through a stroke changed it
 
