@@ -3942,6 +3942,32 @@ with two (the first and the last from the tables above, the middle one a guess).
 | One at a time | 10.5 h | 5.2 min | 3.9 min | 12.5 min |
 | Three places | 1.9 h | 3.6 min | 1.4 min | 14.9 min |
 
+### A run with nothing beside it (2026-12-22, issue 634)
+
+A run's threads are fixed when it starts, and it cannot know who will join it.
+The application's tests alone, and joined after 60 s by the engine's tests and
+a second run of the application's, each of those at 4 and 3. The same laptop
+and the same instrument, at 05803276, all built before, one run each. The
+machine was held for each round, so no other build or test was beside it.
+
+| First run's threads | Alone | Joined: first run | Engine | Second application | All done after | Highest memory of the first | Load when the first ended |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 and 3 | 357 s (above) | 576 s | 323 s | 577 s | 637 s | 3.4 GiB | 8.5 |
+| 8 and 4 | 296 s | 489 s | 366 s | 580 s | 641 s | 4.5 GiB | 11.1 |
+| **8 and 12** | 245 s (above) | 410 s | 415 s | 592 s | 653 s | 5.6 GiB | 21.0 |
+
+So a run that begins with every other place empty has 8 and 12: 112 s less by
+itself. Joined, it is 166 s sooner, the short run beside it 92 s later (29 in a
+hundred) and the long one 15 s; the three times add up to 59 s less, and the
+last is done 16 s later. The last two are small enough to be the noise of one
+run each. The first run then uses more of the processors for the same tests:
+2735 s of them against 2116 s.
+
+The runs in the lock's log played again as above (200 by then), by arithmetic
+and with the speeds of this table, those for two at once a guess: 55 to 59 of
+them begin with nothing beside them, and from asked to done is 4.3 min in the
+mean against 4.9, and for the runs under 2 min 1.7 against 1.9.
+
 ### What an application costs to start (2026-12-22, issue 631)
 
 The application's 2,023 tests start it 4,888 times (counted in one run), each
@@ -3994,6 +4020,7 @@ memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
 for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
+
 
 ## One table of sections (issue 436, 2026-12-17)
 

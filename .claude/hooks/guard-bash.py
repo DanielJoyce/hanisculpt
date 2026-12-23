@@ -14,7 +14,7 @@ Refused:
   matches the shell running the loop, so such a loop never ends: on
   2026-11-30 over twenty were found, some eleven hours old.
 * cargo building or testing other than through `scripts/cargo-serial.sh`,
-  which is what keeps it to one build at a time on this machine.
+  which is what keeps it to a few builds at once on this machine.
 * A bare `git stash` or `git stash pop`: the stash is shared by every
   worktree, and a pop takes whatever is on top, whoever put it there.
 * `spectacle` taking the whole screen: the screen is the maintainer's.
@@ -145,7 +145,7 @@ def verdict(command: str, cwd: str = ""):
             "Run cargo through "
             + serial_script()
             + " with the same arguments (environment such as RUSTFLAGS goes "
-            "before it as usual). It keeps this machine to one build at a time, "
+            "before it as usual). It keeps this machine to a few builds at once, "
             "gives each worktree a build folder of its own, and gives tests state "
             "folders of their own. scripts/gate.sh runs the whole gate. "
             "(cargo fmt, cargo metadata and the like are not held.)",

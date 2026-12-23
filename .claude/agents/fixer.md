@@ -31,7 +31,7 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 ## The machine is the maintainer's laptop
 
-- **One build at a time, and one check beside it.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). A build, a test or a bench waits its turn behind any other, builds in your worktree's own `target/` (seeded with clones of the main checkout's dependencies, so the first build takes two to three minutes and the ones after it seconds), and gives tests state folders of their own. Do not set `CARGO_TARGET_DIR`. `check` and `clippy` have a lock and a directory of their own and do not wait behind another worktree's test run: find out whether a change compiles with a check, and take the build lock only when you have something to run. `scripts/gate.sh` runs the whole gate.
+- **A few builds at once, and one check beside them.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). A build, a test or a bench waits for one of the machine's places (three on this one, four processors each), builds in your worktree's own `target/` (seeded with clones of the main checkout's dependencies, so the first build takes two to three minutes and the ones after it seconds), and gives tests state folders of their own. Do not set `CARGO_TARGET_DIR`. `check` and `clippy` have a lock and a directory of their own and do not wait behind another worktree's test run: find out whether a change compiles with a check, and take a place only when you have something to run. A run whose result is a time is `bench`, or has `HANI_CARGO_ALONE=1` before it: it has the machine to itself, so keep it short. `scripts/gate.sh` runs the whole gate.
 - **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`): `pgrep -f` matches the loop's own shell and it never ends. A command that runs for more than about three minutes is moved to the background by the harness, whatever timeout you gave it. When that happens, start nothing else that builds, do not poll its output, and wait for its notification: it comes.
 - **Do not launch the application or touch the desktop.** Offscreen rendering inside tests is fine. Say in the pull request that it was not seen on a screen, and list what the maintainer should look for, one line each, as things to do and see.
 - Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
@@ -42,11 +42,11 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issues, no changes to `CLAUDE.md`, to `.claude/` or to permissions. (A guide under `docs/guidelines/` is a document, and is yours to keep true.) No names or email addresses of the maintainer in anything sent to an outside service.
 
-## The gate, all of it, before the pull request
+## The gate, before the pull request
 
-`scripts/gate.sh`, on the tree as committed. The whole of it takes about fifteen minutes; it will be moved to the background, and you wait for its notification. Quote its summary lines. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
+`scripts/gate.sh --changed`, on the tree as committed: the steps that what you changed can reach, and all of them where it cannot tell. All of them take eleven minutes and more; it will be moved to the background, and you wait for its notification. Quote its summary lines, and the one that says what it left out and why. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
 
-On a further commit run `scripts/gate.sh --changed`, and quote the line that says what it left out. Where that is still everything and the review touched little, `scripts/gate.sh --tests NAME...` with the tests of what you changed, and say that it was that.
+The same on a further commit. Where that is still everything and the review touched little, `scripts/gate.sh --tests NAME...` with the tests of what you changed, and say that it was that.
 
 ## The pull request
 
