@@ -104,6 +104,28 @@
 //! mask. Each voxel's own move is held to that, and no more is asked of the
 //! stamp as a whole.
 //!
+//! # A lump comes down and does not wear thin
+//!
+//! Held to a voxel and no more, every part of a lump's surface went the same
+//! way in along its own normal: a lump of half-width W lost its width in W
+//! stamps and only W of its height, stood as a needle and went whole (issue
+//! 274).
+//!
+//! So the surface is carried toward the blurred one, and a voxel moves by
+//! the part of the move that lies along its own normal: the whole of it on
+//! a lump's top, none on a side that faces along the ground, and none where
+//! the normal faces away. A lump then comes down from its top and keeps its
+//! width while it does. The way is the gradient of a coarse distance to the
+//! blurred surface, swept over the copy's cells with the copy
+//! (`reach/way.rs`) and kept in them; the blur's own gradient will not do,
+//! since above its reach it is the lump's own.
+//!
+//! No voxel goes further in a stamp than it did, so the band holds as it
+//! held and nothing is made a distance again afterwards. A tall lump's top
+//! still comes down at most a voxel a stamp at full weight, and its last
+//! few voxels, once it is a voxel or two wide, go in a frame by the blend:
+//! see what is not done in the Smooth row of `docs/STUDIO-PLAN.md`.
+//!
 //! # What reads what
 //!
 //! The copy is made from the field before the stamp, and the normal and the
@@ -127,6 +149,7 @@ mod frame;
 mod laid;
 mod press;
 mod tidy;
+mod way;
 
 pub(crate) use frame::Frame;
 pub use laid::laid_reach;
@@ -216,9 +239,10 @@ pub(crate) struct ReachScratch {
     means: Vec<f32>,
     /// The blur.
     blurred: Vec<f32>,
-    /// What a pass along one axis of the blur is made in.
+    /// What a pass along one axis of the blur is made in; after the blur,
+    /// how far each cell is from the blurred surface ([`way::distances`]).
     spare: Vec<f32>,
-    /// The blur and its gradient, per cell, over the cells read.
+    /// What a stamp reads of the copy ([`Cell`]), over the cells read.
     packed: Vec<Cell>,
     /// What `packed` is a copy of, while the next stamps may use it.
     kept: Option<Kept>,
@@ -279,11 +303,17 @@ struct Shape {
     origin: Vec3,
     inverse_step: f32,
     dims: IVec3,
+    ways: bool,
 }
 
 impl Shape {
     fn of(smoothed: &Smoothed) -> Shape {
-        Shape { origin: smoothed.origin, inverse_step: smoothed.inverse_step, dims: smoothed.dims }
+        Shape {
+            origin: smoothed.origin,
+            inverse_step: smoothed.inverse_step,
+            dims: smoothed.dims,
+            ways: smoothed.ways,
+        }
     }
 
     fn over<'a>(self, cells: &'a [Cell]) -> Smoothed<'a> {
@@ -292,6 +322,7 @@ impl Shape {
             origin: self.origin,
             inverse_step: self.inverse_step,
             dims: self.dims,
+            ways: self.ways,
             cells: &cells[..count],
         }
     }
@@ -352,21 +383,27 @@ impl ReachScratch {
     }
 }
 
-/// What [`Smoothed::shift_four`] makes of four voxels: their shifts, and
-/// which of them have one.
+/// What [`Smoothed::shift_four`] makes of four voxels: how far each is
+/// from the copy's surface, how much of that it faces, and which of them
+/// have a shift at all.
 #[cfg(target_arch = "x86_64")]
-pub(crate) type FourShifts = (std::arch::x86_64::__m128, std::arch::x86_64::__m128);
+pub(crate) type FourShifts =
+    (std::arch::x86_64::__m128, std::arch::x86_64::__m128, std::arch::x86_64::__m128);
 
-/// One cell of the copy: the blurred field and the length of its gradient,
-/// in voxels.
-type Cell = [f32; 2];
+/// How many numbers a cell of the copy holds.
+const NUMBERS: usize = 5;
+
+/// One cell of the copy: the blurred field, the length of its gradient in
+/// voxels, and the way out of the blurred surface from there
+/// ([`way::way`]), a length of one or none.
+type Cell = [f32; NUMBERS];
 
 /// Two cells mixed, `share` of the way from `a` to `b`. Written out so that
 /// [`Smoothed::shift_four`] can make the same steps four voxels at a time
 /// and come to the same bits.
 #[inline(always)]
 fn mix(a: Cell, b: Cell, share: f32) -> Cell {
-    [a[0] * (1.0 - share) + b[0] * share, a[1] * (1.0 - share) + b[1] * share]
+    std::array::from_fn(|n| a[n] * (1.0 - share) + b[n] * share)
 }
 
 /// The blurred copy of the field over a box, on a grid of cells.
@@ -375,6 +412,9 @@ pub(crate) struct Smoothed<'a> {
     origin: Vec3,
     inverse_step: f32,
     dims: IVec3,
+    /// Whether the blur has a surface among the cells, and so each cell a
+    /// way to it.
+    ways: bool,
     cells: &'a [Cell],
 }
 
@@ -522,7 +562,7 @@ impl Smoothed<'_> {
                 active >> lane & 1 == 0
                     || (0..3).all(|axis| base[axis][lane] == base[axis][first_active])
             });
-            let [blurred, slope] = if same {
+            let [blurred, slope, way_x, way_y, way_z] = if same {
                 let index = smoothed.index([
                     base[0][first_active],
                     base[1][first_active],
@@ -548,32 +588,50 @@ impl Smoothed<'_> {
                     let x11 = lerp(c(plane + row), c(plane + row + 1), along[0]);
                     lerp(lerp(x00, x10, along[1]), lerp(x01, x11, along[1]), along[2])
                 };
-                [number(0), number(1)]
+                [number(0), number(1), number(2), number(3), number(4)]
             } else {
-                // A voxel at a time, and then its two numbers dealt out a
+                // A voxel at a time, and then its numbers dealt out a
                 // number to a lane.
-                let mut read = [[0.0_f32; 4]; 2];
+                let mut read = [[0.0_f32; 4]; NUMBERS];
                 for lane in 0..4 {
                     if active >> lane & 1 != 0 {
                         let index = smoothed.index([base[0][lane], base[1][lane], base[2][lane]]);
                         let cell = smoothed
                             .between(index, [share[0][lane], share[1][lane], share[2][lane]]);
-                        read[0][lane] = cell[0];
-                        read[1][lane] = cell[1];
+                        for (numbers, number) in read.iter_mut().zip(cell) {
+                            numbers[lane] = number;
+                        }
                     }
                 }
-                [_mm_loadu_ps(read[0].as_ptr()), _mm_loadu_ps(read[1].as_ptr())]
+                read.map(|numbers| _mm_loadu_ps(numbers.as_ptr()))
             };
             // `Smoothed::shift`.
             let flat = _mm_set1_ps(FLAT);
             let slope = choose(_mm_cmplt_ps(slope, flat), flat, slope);
-            Some((_mm_div_ps(blurred, slope), reaching))
+            let one = _mm_set1_ps(1.0);
+            let shift = _mm_div_ps(blurred, slope);
+            let facing = if smoothed.ways {
+                let along = _mm_add_ps(
+                    _mm_add_ps(
+                        _mm_mul_ps(_mm_mul_ps(x, _mm_set1_ps(0.5)), way_x),
+                        _mm_mul_ps(_mm_mul_ps(y, _mm_set1_ps(0.5)), way_y),
+                    ),
+                    _mm_mul_ps(_mm_mul_ps(z, _mm_set1_ps(0.5)), way_z),
+                );
+                hold(along, zero, one)
+            } else {
+                one
+            };
+            Some((shift, facing, reaching))
         }
     }
 
     /// How far the surface through `foot`, a point on it in voxels, is from
     /// where the blur puts it, in voxels: positive where it goes in, so that
-    /// the values about it grow.
+    /// the values about it grow. And how much of that the surface there
+    /// faces, `facing` being the way the field faces at it: one where it
+    /// faces the blurred surface squarely, nothing where it is side on to
+    /// it or faces away.
     ///
     /// The blur is read as a distance, its value over its gradient: the
     /// blur of a field clamped three voxels out has a gradient well under
@@ -581,13 +639,39 @@ impl Smoothed<'_> {
     /// from it, at a horn's tip, well outside its own blurred copy, it reads
     /// further than it is, and where the blur is flat its gradient is taken
     /// for the least there is and it reads as far as can be; both the right
-    /// way, and a stamp moves a voxel no further than it may whatever this
+    /// sign, and a stamp moves a voxel no further than it may whatever this
     /// says ([`Further::write`]).
+    ///
+    /// The facing is what keeps a lump from becoming a needle (issue 274).
+    /// A surface moved a distance along one way moves, along its own
+    /// normal, by that distance times the cosine between the two. The top
+    /// of a lump faces the ground the blur keeps, and comes down. Its sides
+    /// are side on to that ground, and stay where they are; read without
+    /// the facing they came in as fast as the top came down, and a lump
+    /// taller than half its width was a needle and then nothing. The way to
+    /// the blurred surface is not the blur's own gradient, which above the
+    /// blur's reach is the lump's: see [`way`]. A surface facing away is
+    /// left, not moved the other way: a thing wholly above the blurred
+    /// surface comes down from its top, and is not grown from below to meet
+    /// it. A copy whose blur has no surface, as of a plate thinner than the
+    /// blur keeps, has no way, and all of it is faced.
     #[inline]
-    pub(crate) fn shift(&self, foot: Vec3) -> f32 {
-        let [blurred, slope] = self.at(foot);
+    pub(crate) fn shift(&self, foot: Vec3, facing: Vec3) -> (f32, f32) {
+        let [blurred, slope, way_x, way_y, way_z] = self.at(foot);
         let slope = if slope < FLAT { FLAT } else { slope };
-        blurred / slope
+        let shift = blurred / slope;
+        if !self.ways {
+            return (shift, 1.0);
+        }
+        let along = facing.x * way_x + facing.y * way_y + facing.z * way_z;
+        let facing = if along < 0.0 {
+            0.0
+        } else if along > 1.0 {
+            1.0
+        } else {
+            along
+        };
+        (shift, facing)
     }
 }
 
@@ -722,7 +806,7 @@ impl Further<'_> {
                     voxel.y as f32 - y * inverse * average,
                     voxel.z as f32 - z * inverse * average,
                 );
-                let shift = self.smoothed.shift(foot);
+                let (shift, facing) = self.smoothed.shift(foot, Vec3::new(x, y, z) * 0.5);
                 let shift = if shift < -self.most {
                     -self.most
                 } else if shift > self.most {
@@ -731,8 +815,8 @@ impl Further<'_> {
                     shift
                 };
                 // From the blend on to the copy's surface, as far as a
-                // stamp may go.
-                target += shift * self.degree;
+                // stamp may go and as much as the surface here faces it.
+                target += shift * facing * self.degree;
             }
         }
         let full = (from + (target - from) * weight).clamp(INSIDE, OUTSIDE);
@@ -791,12 +875,15 @@ impl Further<'_> {
                 // Most fours are all at an end of the band with their
                 // neighbours, and for those the blend is all.
                 // `write`'s own steps from the shift.
-                if let Some((shift, reaching)) =
+                if let Some((shift, facing, reaching)) =
                     self.smoothed.shift_four(six, first, average, settled, lanes)
                 {
                     let most = _mm_set1_ps(self.most);
                     let shift = hold(shift, _mm_sub_ps(zero, most), most);
-                    let further = _mm_add_ps(average, _mm_mul_ps(shift, _mm_set1_ps(self.degree)));
+                    let further = _mm_add_ps(
+                        average,
+                        _mm_mul_ps(_mm_mul_ps(shift, facing), _mm_set1_ps(self.degree)),
+                    );
                     target = choose(reaching, further, average);
                 }
             }
@@ -1100,8 +1187,8 @@ pub(crate) fn smoothed_over<'s>(
     shape.over(&scratch.packed)
 }
 
-/// Blur the cells' means of `plan` into `blurred`, and pack the blur and its
-/// gradient into `packed`: how to read them comes back.
+/// Blur the cells' means of `plan` into `blurred`, and pack what a stamp
+/// reads of it into `packed` ([`Cell`]): how to read them comes back.
 fn finish(
     plan: &Plan,
     means: &[f32],
@@ -1118,10 +1205,15 @@ fn finish(
     // fourth power of the cell over the blur's width and not the second: a
     // gradient a little short at the surface is a distance a little long.
     let blurred = &blurred[..count];
+    // Which way the blurred surface lies from each cell: not the blur's own
+    // gradient, which says so only as far as the blur reaches (`way`). Made
+    // where a pass of the blur was, which is done with.
+    let ways = way::distances(blurred, dims, reach, spare);
+    let far = &spare[..count];
     let skip = (2 + reach) as usize;
     let inner = dims - IVec3::splat(2 * skip as i32);
     let inner_count = (inner.x * inner.y * inner.z) as usize;
-    packed.resize(inner_count, [0.0; 2]);
+    packed.resize(inner_count, [0.0; NUMBERS]);
     let row = dims.x as usize;
     let plane = (dims.x * dims.y) as usize;
     let inverse = 1.0 / (12.0 * step as f32);
@@ -1137,7 +1229,8 @@ fn finish(
                         * inverse
                 };
                 let slope = Vec3::new(across(1), across(row), across(plane)).length();
-                slab[x + y * inner.x as usize] = [blurred[index], slope];
+                let out = if ways { way::way(far, index, row, plane) } else { Vec3::ZERO };
+                slab[x + y * inner.x as usize] = [blurred[index], slope, out.x, out.y, out.z];
             }
         }
     };
@@ -1157,6 +1250,7 @@ fn finish(
             + Vec3::new((step_f - 1.0) * 0.5, (step_f - every_f) * 0.5, (step_f - every_f) * 0.5),
         inverse_step: 1.0 / step_f,
         dims: inner,
+        ways,
     }
 }
 
@@ -1496,6 +1590,9 @@ mod frame_tests;
 
 #[cfg(test)]
 mod door_tests;
+
+#[cfg(test)]
+mod lumps_tests;
 
 #[cfg(test)]
 mod monotone_tests;

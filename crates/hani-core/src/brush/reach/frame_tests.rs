@@ -61,7 +61,7 @@ pub(super) fn draw() -> Brush {
 /// The band in a box: (voxels in it, |grad| off one by more than a half,
 /// neighbours more than 1.5 apart, of those across a brick's face, voxels
 /// under a half with no neighbour of the other sign).
-fn health(volume: &Volume, lo: IVec3, hi: IVec3) -> (usize, usize, usize, usize, usize) {
+pub(super) fn health(volume: &Volume, lo: IVec3, hi: IVec3) -> (usize, usize, usize, usize, usize) {
     let (mut band, mut off, mut jumps, mut seam, mut ghosts) = (0, 0, 0, 0, 0);
     let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
     for z in lo.z..=hi.z {

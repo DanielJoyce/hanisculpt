@@ -58,8 +58,11 @@
 //! stamp, and for several
 //! where their weights are alike, as the weights of stamps a quarter of a
 //! radius apart are. Held, as each stamp's is, to `Σ fᵢ mᵢ`, `mᵢ` what a
-//! stamp may move the surface. The mask is let in after, as the blends that
-//! may overshoot let it in (`super::super::admit`).
+//! stamp may move the surface, and then the part of it that lies along the
+//! voxel's own normal, as a stamp's is ([`Smoothed::shift`], which gives the
+//! frame the same `d` and the same facing as it gives a stamp). The mask is
+//! let in after, as the blends that may overshoot let it in
+//! (`super::super::admit`).
 //!
 //! What differs: the copy is made at a group's first kept stamp, from the
 //! field before its blend, as a stamp's own is made; and the group has one
@@ -611,10 +614,15 @@ impl Wider<'_> {
     /// to `held`, over `count` stamps, and the copy's
     /// surface `shift` from it: see the module documentation.
     #[inline]
-    fn moved(&self, value: f32, (sum, held, count): (f32, f32, u32), shift: f32) -> f32 {
+    fn moved(
+        &self,
+        value: f32,
+        (sum, held, count): (f32, f32, u32),
+        (shift, facing): (f32, f32),
+    ) -> f32 {
         let share = (sum / count as f32).min(1.0);
         let moved = (1.0 - (1.0 - share).powi(count as i32)) * shift;
-        (value + moved.clamp(-held, held)).clamp(INSIDE, OUTSIDE)
+        (value + moved.clamp(-held, held) * facing).clamp(INSIDE, OUTSIDE)
     }
 
     /// One voxel, its six neighbours read from `region`.
@@ -634,7 +642,7 @@ impl Wider<'_> {
             voxel.y as f32 - y * inverse * value,
             voxel.z as f32 - z * inverse * value,
         );
-        self.moved(value, weights, self.smoothed.shift(foot))
+        self.moved(value, weights, self.smoothed.shift(foot, Vec3::new(x, y, z) * 0.5))
     }
 
     /// Four voxels along X from `here`, those whose bit is set in `lanes`,
@@ -690,15 +698,17 @@ impl Wider<'_> {
             for next in six {
                 settled = _mm_and_ps(settled, _mm_cmpeq_ps(next, value));
             }
-            if let Some((shift, reaching)) =
+            if let Some((shift, facing, reaching)) =
                 self.smoothed.shift_four(six, here, value, settled, lanes)
             {
-                let mut shifts = [0.0_f32; 4];
+                let (mut shifts, mut facings) = ([0.0_f32; 4], [0.0_f32; 4]);
                 _mm_storeu_ps(shifts.as_mut_ptr(), shift);
+                _mm_storeu_ps(facings.as_mut_ptr(), facing);
                 let moving = _mm_movemask_ps(reaching) & lanes;
                 for lane in 0..4 {
                     if moving >> lane & 1 != 0 {
-                        values[lane] = self.moved(values[lane], at(lane), shifts[lane]);
+                        values[lane] =
+                            self.moved(values[lane], at(lane), (shifts[lane], facings[lane]));
                     }
                 }
             }

@@ -586,7 +586,7 @@ fn axis_min(
 /// the arithmetic. Solve with one neighbour, then two, then three, taking the
 /// first that stays consistent -- a candidate is only valid while it is at
 /// least as large as every neighbour it was built from.
-fn godunov(a: f32, b: f32, c: f32) -> f32 {
+pub(crate) fn godunov(a: f32, b: f32, c: f32) -> f32 {
     let mut sorted = [a, b, c];
     sorted.sort_by(f32::total_cmp);
     let [first, second, third] = sorted;
