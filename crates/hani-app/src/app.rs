@@ -4294,6 +4294,10 @@ impl Hani {
 mod camera_tests;
 #[cfg(test)]
 mod cut_tests;
+// What the common operations share of the engine's cost (issue 667). See
+// `app/engine_profile.rs`.
+#[cfg(test)]
+mod engine_profile;
 #[cfg(test)]
 mod ghost_tests;
 // Help's Open the issue tracker (issue 433). See `app/help_menu_tests.rs`.
