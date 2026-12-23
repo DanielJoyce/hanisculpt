@@ -26,9 +26,14 @@ use std::time::Duration;
 
 /// Draw a Line across the ball and let it go, which applies it.
 fn line_applied(app: &mut Hani) {
+    part_of_a_line_applied(app, 1.0);
+}
+
+/// The same with a line that goes only so much of the way across.
+fn part_of_a_line_applied(app: &mut Hani, share: f32) {
     let (from, to) = across(app);
     pressed(app, from);
-    moved(app, to);
+    moved(app, from.lerp(to, share));
     released(app);
 }
 
@@ -66,6 +71,9 @@ fn frames_until_laid(app: &mut Hani) -> usize {
 /// the last is laid and none before, and the status line saying so until
 /// then. Smooth among them: what a frame of the window has time for is not
 /// in the stroke.
+///
+/// Over a second in the dev profile (3.5 s on an i7-10850H): seven setups,
+/// each a line laid twice on a ball of its own.
 #[test]
 fn a_line_is_laid_over_the_frames_after_it_and_is_the_same_stroke() {
     for setup in SETUPS {
@@ -96,7 +104,8 @@ fn a_line_is_laid_over_the_frames_after_it_and_is_the_same_stroke() {
 }
 
 /// **A sponge's line, whose stamps wait for the shape read in the
-/// background, is laid by the frames too**, and is the line laid whole.
+/// background, is laid by the frames too**, and is the line laid whole. A
+/// quarter of the line, since a sponge's stamps are dear in the dev profile.
 #[test]
 fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     use hani_core::paint::ball::set_relief_in_background;
@@ -107,7 +116,7 @@ fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     };
     let mut reference = sponge();
     let before = body_bytes(&reference);
-    line_applied(&mut reference);
+    part_of_a_line_applied(&mut reference, 0.25);
     let reference = body_bytes(&reference);
     assert_ne!(reference.paint, before.paint, "nothing was laid");
 
@@ -115,7 +124,7 @@ fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     let entries = app.history.stats().undo_entries;
     app.studio.rows.budget = Some(Duration::ZERO);
     set_relief_in_background(true);
-    line_applied(&mut app);
+    part_of_a_line_applied(&mut app, 0.25);
     assert!(app.rows_owed(), "the whole line was laid as it was applied");
     frames_until_laid(&mut app);
     // An action finishes what still waits for the shape.
@@ -126,7 +135,7 @@ fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     // And one in the middle of the line finds both laid.
     let mut app = sponge();
     app.studio.rows.budget = Some(Duration::ZERO);
-    line_applied(&mut app);
+    part_of_a_line_applied(&mut app, 0.25);
     update(&mut app, Message::BrushRadiusChanged(2.0));
     set_relief_in_background(false);
     assert!(app.painting.waiting.is_empty(), "stamps wait for the shape after an action");
