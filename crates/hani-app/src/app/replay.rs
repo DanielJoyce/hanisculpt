@@ -569,7 +569,9 @@ impl Hani {
         // their messages), so it leaves by the door a close goes through:
         // what is owed is paid and the settings not yet kept are kept
         // (`app/flush.rs`). Not through `guard`, which would stop to ask
-        // about the stroke it played.
+        // about the stroke it played. A save pressed meanwhile is waited
+        // for (`app/saving.rs`).
+        drop(self.settle_saves());
         self.flush_settings().chain(iced::exit())
     }
 

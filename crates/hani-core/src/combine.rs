@@ -248,6 +248,14 @@ pub struct Booleans {
     built_for: Option<u64>,
 }
 
+impl Booleans {
+    /// The arrangement without the results built from it, which is what a file
+    /// holds.
+    pub(crate) fn arrangement(&self) -> Booleans {
+        Booleans { states: self.states.clone(), ..Default::default() }
+    }
+}
+
 /// A brick of a shape being worked out: one value, or every voxel's.
 enum Tile {
     Uniform(f32),

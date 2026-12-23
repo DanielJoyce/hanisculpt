@@ -11,7 +11,9 @@
 //! This is that step, taken a little differently from how it was named. A
 //! document cannot be handed to another thread, because its bricks are owned
 //! and not shared, and encoding all of it to a buffer first would still be
-//! the whole copy in one frame. So the encoding is cut up
+//! the whole copy in one frame. (A save makes that copy, `app/saving.rs`:
+//! somebody asked for it, and it has to be of the document as it was at the
+//! press. Nobody asked for this.) So the encoding is cut up
 //! ([`hani_core::project::Pieces`]): between two frames this thread makes
 //! one piece of a few megabytes, which is a copy and takes about a
 //! millisecond, and hands it to a thread that does the writing. The file is
@@ -25,25 +27,25 @@
 //! application is next idle. So a write only ever finishes across a run of
 //! frames in which nothing was asked of the document.
 //!
-//! By the one writer (`files/replacing.rs`), begun here on the thread that
-//! draws and finished on the writing thread: a part beside the autosave,
-//! synced and renamed over it, so that a crash during the write cannot
-//! destroy the autosave before it. The syncing is on the writing thread,
-//! and costs the drawing nothing.
+//! The file is written as a save's is, by the same thread and the same door
+//! (`app/writer.rs`): a part beside the autosave, begun here, and read back,
+//! synced and renamed over it on the writing thread, so that a crash during
+//! the write cannot destroy the autosave before it.
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use web_time::Instant;
 
 use crate::files::{Links, Replacement};
+use contracts::debug_requires;
 use hani_core::ProjectState;
-use hani_core::project::Pieces;
+use hani_core::project::{Outline, Pieces};
 
 use super::Hani;
+use super::writer::{Unsaved, Writer, write_checked};
 
 /// About how many bytes are encoded between two frames.
 ///
@@ -83,9 +85,9 @@ struct Job {
 #[derive(Debug, Default)]
 pub(super) struct Autosave {
     job: Option<Job>,
-    /// The thread of the write that last began, to wait for where it matters
-    /// that it is over.
-    writer: Mutex<Option<JoinHandle<()>>>,
+    /// The thread that writes, a save's as well as the net's, so that the
+    /// two are never written at one time.
+    pub(super) writer: Writer,
     /// Whether the status line has said that the document cannot be
     /// autosaved, since it was last known to fit ([`Autosave::fits`]).
     refusal_said: bool,
@@ -96,7 +98,7 @@ impl Autosave {
     /// next refusal is said anew. The one place the flag is cleared, asked
     /// by the three doors that know it: an autosave begun
     /// ([`Hani::begin_autosave`]), a save that went through
-    /// ([`Hani::clear_autosave`]), and a document put in place of another
+    /// (`app/saving.rs`), and a document put in place of another
     /// ([`Hani::replace_document`]: New, Open, Recover, an import, the
     /// workbench).
     pub(super) fn fits(&mut self) {
@@ -126,10 +128,7 @@ impl Autosave {
     /// Wait until no thread is writing. For the moments a file is about to
     /// be read or removed, so that a write just ending does not land after.
     pub(super) fn settle(&self) {
-        let writer = self.writer.lock().expect("the autosave's writer").take();
-        if let Some(writer) = writer {
-            let _ = writer.join();
-        }
+        self.writer.settle();
     }
 }
 
@@ -146,27 +145,27 @@ pub(super) fn net_part(path: &std::path::Path) -> std::io::Result<Replacement> {
 fn write_pieces(
     pieces: Receiver<Vec<u8>>,
     spare: std::sync::mpsc::Sender<Vec<u8>>,
-    mut part: Replacement,
+    part: Replacement,
+    meant: Outline,
     path: PathBuf,
     whole: Arc<AtomicBool>,
 ) {
-    let written = (|| -> std::io::Result<()> {
+    let written = write_checked(part, &meant, |out| {
         for piece in pieces {
-            part.write_all(&piece)?;
+            out.write_all(&piece).map_err(Unsaved::written)?;
             // Back to be filled again. Nobody may be there to take it.
             let _ = spare.send(piece);
         }
-        Ok(())
-    })();
+        if whole.load(Ordering::Acquire) { Ok(()) } else { Err(Unsaved::GivenUp) }
+    });
     match written {
-        Ok(()) if whole.load(Ordering::Acquire) => match part.finish() {
-            Ok(()) => log::info!("autosaved to {}", path.display()),
-            Err(error) => log::warn!("could not replace {}: {error}", path.display()),
-        },
-        // Given up part way: not a failure, and nothing to say. Dropped, the
-        // part is removed.
-        Ok(()) => {}
-        Err(error) => log::warn!("could not autosave to {}: {error}", path.display()),
+        Ok(()) => log::info!("autosaved to {}", path.display()),
+        // Not a failure, and nothing to say.
+        Err(Unsaved::GivenUp) => {}
+        Err(Unsaved::Written(why)) => {
+            log::warn!("could not autosave to {}: {why}", path.display());
+        }
+        Err(Unsaved::Replaced(why)) => log::warn!("could not replace {}: {why}", path.display()),
     }
 }
 
@@ -183,7 +182,9 @@ impl Hani {
     /// user is reading for the action they asked for, and an autosave is not
     /// one.
     ///
-    /// Returns whether a write is now in flight.
+    /// Returns whether a write is now in flight. None is begun while a save
+    /// is written ([`Hani::autosave_due`]): this would wait for it below.
+    #[debug_requires(!self.saves.under_way())]
     pub(super) fn begin_autosave(&mut self) -> bool {
         let Some(path) = self.net.written().map(std::path::Path::to_path_buf) else {
             return false;
@@ -237,17 +238,13 @@ impl Hani {
         let (spare_out, spare) = std::sync::mpsc::channel();
         let whole = Arc::new(AtomicBool::new(false));
         let for_writer = Arc::clone(&whole);
-        let spawned = std::thread::Builder::new()
-            .name("autosave".to_string())
-            .spawn(move || write_pieces(pieces_in, spare_out, part, path, for_writer));
-        match spawned {
-            Ok(writer) => {
-                *self.autosave.writer.lock().expect("the autosave's writer") = Some(writer);
-            }
-            Err(error) => {
-                log::warn!("could not start the autosave's thread: {error}");
-                return false;
-            }
+        let meant = Outline::of(&self.doc);
+        let started = self.autosave.writer.start("autosave", move || {
+            write_pieces(pieces_in, spare_out, part, meant, path, for_writer);
+        });
+        if let Err(error) = started {
+            log::warn!("could not start the autosave's thread: {error}");
+            return false;
         }
         self.autosave.job = Some(Job {
             pieces,
@@ -363,12 +360,10 @@ impl Hani {
 
     /// Throw the crash net away, once its work is safely somewhere else.
     pub(super) fn clear_autosave(&mut self) {
-        // A write in flight is of a document that has just been saved, and
+        // A write in flight is of a document that is saved or let go, and
         // one just ending must not land after the removal below.
         self.autosave.abandon();
         self.autosave.settle();
-        // A document that saved fits: the next refusal is said anew.
-        self.autosave.fits();
         // Only where this session writes: never a net that stands, offered
         // and not dealt with (issue 558), nor a refused net left at its name.
         if let Some(path) = self.net.written() {

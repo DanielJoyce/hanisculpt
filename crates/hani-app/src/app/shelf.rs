@@ -72,7 +72,8 @@ impl Hani {
         let mut bytes = Vec::new();
         hani_core::project::write_under(&mut bytes, &self.doc, &state, self.ceiling)
             .map_err(|error| super::refused_project::words(&error))?;
-        self.check_written(&mut bytes.as_slice())?;
+        let meant = hani_core::project::Outline::of(&self.doc);
+        super::writer::reads_back_as(&mut bytes.as_slice(), &meant)?;
         Ok(bytes)
     }
 

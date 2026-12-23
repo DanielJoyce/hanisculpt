@@ -662,6 +662,14 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the next free name instead, which the status line names. In a folder that
   cannot be written nothing is saved aside, and the status line says the
   autosave is off.
+- A save is written in the background, and you can go on working. The file
+  holds the sculpt as it was when you pressed Save. The status line says
+  *saving* until it is down, and the `*` in the title, which marks work in
+  no file, goes only then, and stays if you have changed something since.
+  Quitting, *New*, *Open*, *Import* and a restart into an update wait for
+  the save; if it fails, they do not go ahead. A sculpt that takes more
+  than half the memory ceiling (below) is saved with the window held until
+  the file is down.
 - A save is written beside the file and put in its place only when it is
   whole, so a save that fails, or a crash in the middle of one, leaves the
   file you had as it was. So a save or an export needs a folder it can

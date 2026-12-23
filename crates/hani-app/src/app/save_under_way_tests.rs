@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What may be done while a save is written (`app/saving.rs`, issue 518):
+//! every one of these holds the writing thread back with [`HeldBack`], does
+//! something, and lets it go. No test here waits on a clock.
+
+use iced_runtime::Action;
+use iced_runtime::futures::futures::StreamExt;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
+
+use super::test_support::*;
+use super::*;
+
+/// The writing thread, kept busy until this is dropped, so that a save asked
+/// for meanwhile stays under way for as long as a test wants it to.
+struct HeldBack {
+    _until: Sender<()>,
+}
+
+impl HeldBack {
+    fn of(app: &Hani) -> Self {
+        let (until, let_go) = channel::<()>();
+        let held = app.autosave.writer.start("held back", move || {
+            let _ = let_go.recv();
+        });
+        held.expect("a thread to hold the writer back with");
+        Self { _until: until }
+    }
+}
+
+/// An application with its tasks run, as the window's runtime runs them:
+/// what a task answers is sent back, and a window asked to close is noted.
+struct Running {
+    app: Hani,
+    tasks: VecDeque<Task<Message>>,
+    closed: bool,
+    /// The file the document is saved to, in a folder of the test's own.
+    path: PathBuf,
+    folder: Scratch,
+}
+
+impl Running {
+    /// One with a stroke in its document, a net of its own, and no file.
+    fn new(name: &str) -> Self {
+        let folder = Scratch::new(name);
+        let mut app = app_with_unsaved_work();
+        app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+        app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+        let path = folder.join("sculpt.hani");
+        Self { app, tasks: VecDeque::new(), closed: false, path, folder }
+    }
+
+    /// Send a message, and keep the task it gives back for [`Self::run`].
+    fn send(&mut self, message: Message) {
+        let task = self.app.update(message);
+        self.tasks.push_back(task);
+    }
+
+    fn save_to(&mut self, path: &Path) {
+        self.send(Message::SaveChosen(Some(path.to_path_buf())));
+    }
+
+    /// Run every task there is, and those of the messages they answer with.
+    /// The writer must have been let go, or this waits for ever.
+    fn run(&mut self) {
+        while let Some(task) = self.tasks.pop_front() {
+            let Some(mut actions) = iced_runtime::task::into_stream(task) else { continue };
+            while let Some(action) = pollster::block_on(actions.next()) {
+                match action {
+                    Action::Output(message) => self.send(message),
+                    Action::Window(iced_runtime::window::Action::Close(_)) => self.closed = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Another stroke, beside the last.
+    fn change(&mut self) {
+        let before = digest(&self.app);
+        press(&mut self.app, centre_of_viewport() + iced::Vector::new(24.0, 0.0));
+        release(&mut self.app);
+        assert_ne!(digest(&self.app), before, "the second stroke changed nothing");
+        assert!(self.app.unsaved, "the second stroke is not marked");
+    }
+
+    fn starred(&self) -> bool {
+        self.app.title().contains('*')
+    }
+}
+
+/// The digest of the document in the file at `path`.
+fn in_file(path: &Path) -> u64 {
+    let mut opened = app();
+    opened.open_project(path);
+    assert_eq!(opened.project_path.as_deref(), Some(path), "it did not open: {}", opened.status);
+    digest(&opened)
+}
+
+/// Put a folder with something in it where the file a save is writing is to
+/// go: the write goes through and the rename does not, which is a save that
+/// fails as late as one can.
+fn block_the_rename(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    std::fs::create_dir_all(path.join("in the way")).expect("a folder in the file's place");
+}
+
+/// The file is what the document was at the press, and what is done while it
+/// is written is still to be saved.
+#[test]
+fn a_save_is_of_the_document_as_it_was_at_the_press() {
+    let mut it = Running::new("save-at-the-press");
+    let path = it.path.clone();
+    let at_the_press = digest(&it.app);
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    drop(held);
+    it.run();
+
+    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
+    assert_eq!(in_file(&path), at_the_press, "the file has what was done after the press");
+    assert!(it.app.unsaved && it.starred(), "the later stroke was taken for saved");
+}
+
+/// The marker, the title, the document's file, the net and the status line
+/// all follow the answer and not the press.
+#[test]
+fn nothing_is_said_to_be_saved_before_it_is() {
+    let mut it = Running::new("save-says");
+    let path = it.path.clone();
+    it.app.write_autosave();
+    it.app.autosave.settle();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+
+    assert!(it.app.status.starts_with("saving "), "{}", it.app.status);
+    assert!(it.app.document_unsaved() && it.starred(), "marked saved while it is written");
+    assert!(it.app.project_path.is_none(), "the document has a file that is not written");
+    assert!(!path.exists() && wrote_a_net(&it.app), "the net went before the save was down");
+    drop(held);
+    it.run();
+
+    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
+    assert!(!it.app.document_unsaved() && !it.starred(), "still marked after the save");
+    assert_eq!(it.app.project_path.as_deref(), Some(path.as_path()));
+    assert!(path.is_file() && !wrote_a_net(&it.app), "the net outlived the save");
+}
+
+/// A save that fails at its last step leaves the net, puts the marker back
+/// and says so, with nothing changed since the press and with something.
+#[test]
+fn a_save_that_fails_late_puts_the_marker_back() {
+    for changed in [false, true] {
+        let mut it = Running::new("save-fails-late");
+        let path = it.path.clone();
+        it.app.write_autosave();
+        it.app.autosave.settle();
+        let held = HeldBack::of(&it.app);
+        it.save_to(&path);
+        if changed {
+            it.change();
+        }
+        block_the_rename(&path);
+        drop(held);
+        it.run();
+
+        assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
+        assert!(it.app.unsaved && it.starred(), "a failed save cleared the marker");
+        assert!(it.app.project_path.is_none(), "a failed save adopted the path");
+        assert!(wrote_a_net(&it.app), "a failed save took the net");
+        assert!(crate::files::parts_in(&it.folder).is_empty(), "a failed save left its part");
+    }
+}
+
+/// What lets the document go waits for the save, and then is done.
+#[test]
+fn a_quit_and_an_open_wait_for_the_save() {
+    let other = Running::new("save-then-open-other");
+    let mut other_app = other.app;
+    other_app.save_project(&other.path);
+
+    let id = iced::window::Id::unique();
+    for message in [
+        Message::CloseRequested(id),
+        Message::UpdateInstalled(id, Ok(2)),
+        Message::OpenRecent(other.path.clone()),
+        Message::OpenChosen(Some(other.path.clone())),
+        Message::NewSculpt,
+    ] {
+        let mut it = Running::new("save-then-go");
+        let path = it.path.clone();
+        it.change();
+        let work = digest(&it.app);
+        let held = HeldBack::of(&it.app);
+        it.save_to(&path);
+        it.send(message.clone());
+
+        assert!(it.app.confirm.is_none(), "{message:?} asked about work being saved");
+        assert_eq!(digest(&it.app), work, "{message:?} let the document go");
+        drop(held);
+        it.run();
+
+        assert_eq!(in_file(&path), work, "{message:?} lost the work");
+        assert!(it.app.confirm.is_none(), "{message:?} asked about work that is saved");
+        let closes = matches!(message, Message::CloseRequested(_) | Message::UpdateInstalled(..));
+        assert_eq!(it.closed, closes, "{message:?}");
+        assert_eq!(digest(&it.app) == work, closes, "{message:?} was forgotten");
+    }
+}
+
+/// If the save fails, what waited for it is not done: no work goes with it.
+#[test]
+fn a_quit_and_an_open_do_not_follow_a_save_that_fails() {
+    let id = iced::window::Id::unique();
+    let other = Scratch::new("save-fails-then-open");
+    let other = other.join("other.hani");
+    app().save_project(&other);
+    for message in [Message::CloseRequested(id), Message::NewSculpt] {
+        let mut it = Running::new("save-fails-then-go");
+        let path = it.path.clone();
+        let work = digest(&it.app);
+        let held = HeldBack::of(&it.app);
+        it.save_to(&path);
+        it.send(message.clone());
+        // A file chosen is opened with nothing more asked.
+        it.send(Message::OpenChosen(Some(other.clone())));
+        block_the_rename(&path);
+        drop(held);
+        it.run();
+
+        assert!(!it.closed, "{message:?} closed the window on a failed save");
+        assert_eq!(digest(&it.app), work, "{message:?} let the document go");
+        assert!(it.app.status.starts_with("could not"), "{}", it.app.status);
+        // Asked again, it asks, as it does of any unsaved work.
+        it.send(message.clone());
+        assert!(it.app.confirm.is_some(), "{message:?} did not ask");
+    }
+}
+
+/// An update that has put the new build in place is not asked for twice:
+/// where the save before it fails, the close is asked about instead.
+#[test]
+fn an_update_in_place_asks_when_the_save_before_it_fails() {
+    let mut it = Running::new("save-fails-then-update");
+    let path = it.path.clone();
+    let id = iced::window::Id::unique();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.app.installing_update = true;
+    it.send(Message::UpdateInstalled(id, Ok(2)));
+    block_the_rename(&path);
+    drop(held);
+    it.run();
+
+    assert!(!it.closed, "the window closed on work in no file");
+    assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)));
+    assert!(!it.app.installing_update, "the install is still said to run");
+}
+
+/// A quit after a change made while the save was written asks about that
+/// change once the save is down.
+#[test]
+fn a_quit_asks_about_what_was_done_after_the_press() {
+    let mut it = Running::new("save-change-quit");
+    let path = it.path.clone();
+    let id = iced::window::Id::unique();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    it.send(Message::CloseRequested(id));
+    drop(held);
+    it.run();
+
+    assert!(!it.closed, "the later stroke went with the window");
+    assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)));
+}
+
+/// "Save and close" closes when the save is down, and a second press of it
+/// is the first again.
+#[test]
+fn save_and_close_closes_after_the_save() {
+    let mut it = Running::new("save-and-close");
+    let path = it.path.clone();
+    it.app.save_project(&path);
+    it.change();
+    let work = digest(&it.app);
+    let id = iced::window::Id::unique();
+    it.send(Message::CloseRequested(id));
+    let held = HeldBack::of(&it.app);
+    it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
+    it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
+
+    assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)), "it went on before the save");
+    assert_eq!(it.app.saves.waiting(), 0, "the second press asked for a second save");
+    drop(held);
+    it.run();
+    assert!(it.closed && it.app.confirm.is_none(), "it did not go on after the save");
+    assert_eq!(in_file(&path), work);
+}
+
+/// It does not close on what was done to the document since the press: the
+/// prompt stays up, and asks about that.
+#[test]
+fn save_and_close_asks_about_what_came_after_the_press() {
+    let mut it = Running::new("save-and-asked-again");
+    let path = it.path.clone();
+    let id = iced::window::Id::unique();
+    it.send(Message::CloseRequested(id));
+    let held = HeldBack::of(&it.app);
+    it.send(Message::SavedThenContinue(Some(path.clone())));
+    // As work begun before the prompt and landing under it leaves it.
+    it.app.unsaved = true;
+    drop(held);
+    it.run();
+
+    assert!(path.is_file(), "{}", it.app.status);
+    assert!(!it.closed, "it closed on a change in no file");
+    assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)));
+}
+
+/// Cancel while that save is written takes back the close and not the save;
+/// a save that fails leaves the prompt up and the window open.
+#[test]
+fn save_and_close_can_be_cancelled_and_can_fail() {
+    for fails in [false, true] {
+        let mut it = Running::new("save-and-not-close");
+        let path = it.path.clone();
+        let id = iced::window::Id::unique();
+        it.send(Message::CloseRequested(id));
+        let held = HeldBack::of(&it.app);
+        it.send(Message::SavedThenContinue(Some(path.clone())));
+        if fails {
+            block_the_rename(&path);
+        } else {
+            it.send(Message::ConfirmAnswered(ConfirmChoice::Cancel));
+        }
+        drop(held);
+        it.run();
+
+        assert!(!it.closed, "it closed (the save failed: {fails})");
+        assert_eq!(it.app.confirm.is_some(), fails, "the prompt (the save failed: {fails})");
+        assert_eq!(it.app.document_unsaved(), fails);
+        assert_eq!(path.is_file(), !fails);
+    }
+}
+
+/// Of saves of one file the last is what is in it, and one overtaken before
+/// it began is left out. A plain Save goes where the last one went.
+#[test]
+fn the_last_save_of_a_file_is_what_it_holds() {
+    let mut it = Running::new("save-twice");
+    let path = it.path.clone();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    it.send(Message::SaveRequested);
+    it.send(Message::SaveRequested);
+    assert_eq!(it.app.saves.waiting(), 1, "one save of the file is enough to wait");
+    let last = digest(&it.app);
+    drop(held);
+    it.run();
+
+    assert_eq!(in_file(&path), last, "the earlier save was the last to be written");
+    assert!(!it.app.document_unsaved(), "{}", it.app.status);
+    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
+}
+
+/// Save As while a save runs writes both files, each as it was at its own
+/// press, and the document is then in the second.
+#[test]
+fn a_save_as_while_a_save_runs_writes_both() {
+    let mut it = Running::new("save-then-save-as");
+    let (path, second) = (it.path.clone(), it.folder.join("second.hani"));
+    let first = digest(&it.app);
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    it.save_to(&second);
+    let last = digest(&it.app);
+    drop(held);
+    it.run();
+
+    assert_eq!(in_file(&path), first);
+    assert_eq!(in_file(&second), last);
+    assert_eq!(it.app.project_path.as_deref(), Some(second.as_path()));
+    assert!(!it.app.document_unsaved());
+}
+
+/// A save that fails with another after it: the later one has the work, so
+/// the marker goes with it, and the failure is still said at the end.
+#[test]
+fn a_failure_is_said_though_a_later_save_goes_through() {
+    let mut it = Running::new("save-fails-then-save-as");
+    let (path, second) = (it.path.clone(), it.folder.join("second.hani"));
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.save_to(&second);
+    block_the_rename(&path);
+    drop(held);
+    it.run();
+
+    assert!(second.is_file() && !it.app.document_unsaved());
+    let said = &it.app.status;
+    assert!(said.starts_with("saved ") && said.contains("; could not replace "), "{said}");
+
+    // And the other way about: what the one that failed had is in no file.
+    let mut it = Running::new("save-as-fails-after-a-save");
+    let (path, second) = (it.path.clone(), it.folder.join("second.hani"));
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    it.save_to(&second);
+    block_the_rename(&second);
+    drop(held);
+    it.run();
+    assert!(it.app.unsaved, "the stroke after the first save is marked saved");
+    assert_eq!(it.app.project_path.as_deref(), Some(path.as_path()));
+    assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
+}
+
+/// An autosave part way through is given up for a save, and does not land
+/// after it: with the save down there is no net.
+#[test]
+fn an_autosave_under_way_does_not_outlive_a_save() {
+    let mut it = Running::new("autosave-then-save");
+    let path = it.path.clone();
+    assert!(it.app.begin_autosave(), "the fixture needs an autosave under way");
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    assert!(!it.app.autosave.in_flight(), "the autosave went on beside the save");
+    drop(held);
+    it.run();
+    it.app.autosave.settle();
+
+    assert!(path.is_file(), "{}", it.app.status);
+    assert!(!wrote_a_net(&it.app), "the autosave landed after the save");
+    assert!(crate::files::parts_in(&it.folder).is_empty(), "the autosave left its part");
+}
+
+/// No autosave begins while a save is written, though one is due for what
+/// was done since the press, and one begins after it.
+#[test]
+fn an_autosave_waits_for_the_save_under_way() {
+    let mut it = Running::new("save-then-autosave");
+    let path = it.path.clone();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.change();
+    it.app.last_autosave = Instant::now() - Duration::from_secs(600);
+    it.app.last_activity = Instant::now() - Duration::from_secs(60);
+    assert!(it.app.autosave_due().is_none(), "an autosave is due beside a save");
+    update(&mut it.app, Message::Wake);
+    assert!(!it.app.autosave.in_flight(), "an autosave began beside a save");
+    drop(held);
+    it.run();
+
+    wait_out_the_interval(&mut it.app);
+    assert!(wrote_a_net(&it.app), "no autosave was begun after the save");
+}
+
+/// The answer to a save reaches the document though the workbench was
+/// entered meanwhile and has the test piece in its place.
+#[test]
+fn the_answer_reaches_a_document_put_aside_by_the_workbench() {
+    use super::workbench::Piece;
+    use crate::message::WorkbenchMessage;
+    for fails in [false, true] {
+        let mut it = Running::new("save-then-workbench");
+        let path = it.path.clone();
+        let held = HeldBack::of(&it.app);
+        it.save_to(&path);
+        it.send(Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        assert!(it.app.on_the_bench());
+        if fails {
+            block_the_rename(&path);
+        }
+        drop(held);
+        it.run();
+        it.send(Message::Workbench(WorkbenchMessage::Left));
+
+        assert_eq!(it.app.unsaved, fails, "{}", it.app.status);
+        assert_eq!(it.app.project_path.is_some(), !fails);
+    }
+}
+
+/// With no room under the memory ceiling for a copy, a save is written where
+/// it is asked for: slower, and never past the ceiling.
+#[test]
+fn with_no_room_for_a_copy_a_save_is_written_at_the_press() {
+    let mut it = Running::new("save-in-place");
+    let path = it.path.clone();
+    let charged = hani_core::project::charged(&it.app.doc);
+    with_ceiling(&mut it.app, charged * 2 - 1);
+    it.app.write_autosave();
+    it.save_to(&path);
+    assert!(!it.app.saves.under_way(), "a copy was made past the ceiling");
+    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
+    assert!(path.is_file() && !it.app.unsaved && !wrote_a_net(&it.app));
+
+    with_ceiling(&mut it.app, charged * 2);
+    it.save_to(&path);
+    assert!(it.app.saves.under_way(), "with room for a copy it was written at the press");
+    it.run();
+}

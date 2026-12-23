@@ -1835,6 +1835,9 @@ pub enum Message {
     SaveRequested,
     SaveAsRequested,
     SaveChosen(Option<std::path::PathBuf>),
+    /// The thread that writes a save is done with one: what it came to is
+    /// waiting. See `app/saving.rs`.
+    SaveAnswered,
     /// Export, in two halves for the same reason: ask, then write.
     ExportRequested(ExportFormat),
     ExportChosen(ExportFormat, Option<std::path::PathBuf>),

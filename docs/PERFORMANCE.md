@@ -288,9 +288,8 @@ at the next pause.
 
 The one call above is of the new encoder, which copies a dense brick's bytes
 whole where the old one wrote them a value at a time. The old one was not
-timed here. *Save* and *Save as* are still one call, and are faster by
-whatever that is worth; they also read the file back to check it, which this
-did not change.
+timed here. *Save* and *Save as* stayed one call until issue 518 (see "A
+save, off the thread that draws", below).
 
 ### Pointer moves handled once a frame (issue 48)
 
@@ -3406,9 +3405,9 @@ what a change may cost; a save of the large one pays from 126 to 325 ms,
 up to a third of a second, which it did not before. The rule keeps both
 syncs: a file that is renamed into place
 before its bytes are on the disk can be found empty after a power cut,
-with the old one gone. Moving the save's sync off the thread that draws,
-as the autosave's is (it runs on the writer's own thread), is issue
-518.
+with the old one gone. The save's syncs have since left the thread that
+draws, as the autosave's had (issue 518, "A save, off the thread that
+draws", below). An export's have not.
 
 ### A write of the settings (2026-12-17, issue 450)
 

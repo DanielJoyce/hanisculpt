@@ -240,7 +240,10 @@ walk! {
     Message::UpdateInstallPressed => Message::UpdateInstallPressed,
     Message::UpdateInstallRequested(_) =>
         Message::UpdateInstallRequested(iced::window::Id::unique()),
-    Message::UpdateInstalled(..) => Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)),
+    Message::UpdateInstalled(_, Ok(_)) =>
+        Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)),
+    Message::UpdateInstalled(_, Err(_)) =>
+        Message::UpdateInstalled(iced::window::Id::unique(), Err(String::new())),
     Message::UpdateDownloaded(_) => Message::UpdateDownloaded(Ok(std::path::PathBuf::new())),
     Message::UpdateCheckSet(_) => Message::UpdateCheckSet(true),
     Message::LinkOpened(_) => Message::LinkOpened(String::new()),
@@ -253,6 +256,7 @@ walk! {
     Message::SaveRequested => Message::SaveRequested,
     Message::SaveAsRequested => Message::SaveAsRequested,
     Message::SaveChosen(_) => Message::SaveChosen(None),
+    Message::SaveAnswered => Message::SaveAnswered,
     Message::ExportRequested(_) => Message::ExportRequested(ExportFormat::Stl),
     Message::ExportChosen(..) => Message::ExportChosen(ExportFormat::Stl, None),
     Message::FitTestRequested => Message::FitTestRequested,
@@ -266,6 +270,8 @@ walk! {
     Message::WindowClose => Message::WindowClose,
     Message::ResizeStarted(_) => Message::ResizeStarted(iced::window::Direction::North),
     Message::CloseRequested(_) => Message::CloseRequested(iced::window::Id::unique()),
+    Message::ConfirmAnswered(ConfirmChoice::Discard) =>
+        Message::ConfirmAnswered(ConfirmChoice::Discard),
     Message::ConfirmAnswered(_) => Message::ConfirmAnswered(ConfirmChoice::Cancel),
     Message::SavedThenContinue(_) => Message::SavedThenContinue(None),
     Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
@@ -413,6 +419,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::SizingEnded
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
+                | Message::SaveAnswered
         )
     });
 }
@@ -463,6 +470,7 @@ fn what_keeps_the_rename_open() {
                 | Message::MenuClosed
                 | Message::SizingEnded
                 | Message::MaskPeekEnded
+                | Message::SaveAnswered
                 | Message::Frame
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
@@ -523,6 +531,7 @@ fn what_is_done_by_a_person() {
                     | Message::UpdateInstalled(..)
                     | Message::FitTestChosen(_)
                     | Message::SaveChosen(_)
+                    | Message::SaveAnswered
                     | Message::SavedThenContinue(_)
                     | Message::OpenChosen(_)
                     | Message::ImportChosen(_)
@@ -611,6 +620,7 @@ fn what_lets_rows_wait() {
         matches!(
             message,
             Message::Frame
+                | Message::SaveAnswered
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
                         | PointerEvent::Released { .. }
@@ -627,6 +637,7 @@ fn what_lets_stamps_wait() {
             message,
             Message::Frame
                 | Message::PenSample(_)
+                | Message::SaveAnswered
                 | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Released { .. })
         )
     });
@@ -682,5 +693,31 @@ fn what_leaves_the_bench() {
 fn what_may_add_rows() {
     pin("may_add_rows", folds::may_add_rows, |message| {
         !matches!(message, Message::Frame | Message::Pointer(PointerEvent::Moved { .. }))
+    });
+}
+
+/// What lets the document go or puts another in its place, and so waits for
+/// a save under way (issue 518); a prompt answered with Save or Cancel does
+/// not, nor does a file to be picked, which asks when it is.
+#[test]
+fn what_waits_for_a_save() {
+    pin("waits_for_a_save", saving::waits_for_a_save, |message| {
+        matches!(
+            message,
+            Message::NewSculpt
+                | Message::ResetSphere
+                | Message::OpenRequested
+                | Message::OpenRecent(_)
+                | Message::OpenChosen(_)
+                | Message::ImportRequested
+                | Message::ImportLoaded(_)
+                | Message::RecoverAutosave
+                | Message::DiscardAutosave
+                | Message::WindowClose
+                | Message::CloseRequested(_)
+                | Message::ConfirmAnswered(ConfirmChoice::Discard)
+                | Message::UpdateInstallRequested(_)
+                | Message::UpdateInstalled(_, Ok(_))
+        )
     });
 }

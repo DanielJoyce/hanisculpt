@@ -114,6 +114,7 @@ fn a_refusal_after_a_save_is_said_anew() {
 
     update(&mut app, Message::Layers(LayersMessage::Deleted(1)));
     update(&mut app, Message::SaveChosen(Some(directory.join("sculpt.hani"))));
+    let _ = app.settle_saves();
     assert!(app.status.starts_with("saved"), "the save under the ceiling said: {}", app.status);
 
     add_a_coated_layer_past(&mut app, ceiling);
@@ -136,6 +137,7 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
     let (mut writer, _) = painted_twice();
     update(&mut writer, Message::Layers(LayersMessage::Deleted(1)));
     update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    let _ = writer.settle_saves();
     assert!(writer.status.starts_with("saved"), "the file was not written: {}", writer.status);
 
     let (mut app, ceiling) = painted_twice();
@@ -191,6 +193,7 @@ fn a_save_past_the_ceiling_is_refused_and_keeps_the_work() {
     let paint = painted(&app);
 
     update(&mut app, Message::SaveChosen(Some(path.clone())));
+    let _ = app.settle_saves();
     assert!(
         app.status.starts_with("could not write ")
             && app.status.contains(": with its paint layers it comes to about ")
@@ -205,6 +208,7 @@ fn a_save_past_the_ceiling_is_refused_and_keeps_the_work() {
 
     update(&mut app, Message::Layers(LayersMessage::Deleted(1)));
     update(&mut app, Message::SaveChosen(Some(path.clone())));
+    let _ = app.settle_saves();
     assert!(app.status.starts_with("saved"), "with a layer removed the save said: {}", app.status);
     assert!(!app.unsaved && path.exists(), "with a layer removed nothing was saved");
 }
@@ -217,6 +221,7 @@ fn a_file_past_the_ceiling_is_refused_by_open_with_its_words() {
     let path = directory.join("sculpt.hani");
     let (mut writer, ceiling) = painted_twice();
     update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    let _ = writer.settle_saves();
     assert!(writer.status.starts_with("saved"), "the file was not written: {}", writer.status);
 
     let mut opener = app();
