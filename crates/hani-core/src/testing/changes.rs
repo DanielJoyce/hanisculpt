@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rayon::prelude::*;
+
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::mask::{MaskSlab, UNMASKED};
 use crate::paint::field::{BARE, PaintSlab, Rgba};
@@ -124,46 +126,36 @@ impl Kept {
 /// The voxels of one grid that `read` answers otherwise than `kept` holds,
 /// which then holds what was read. `there` is where the body has bricks now,
 /// and `none` what a brick that is not kept reads as.
-fn compare<'a, T: Copy + PartialEq>(
+fn compare<'a, T: Copy + PartialEq + Send + Sync + 'a>(
     kept: &mut Grid<T>,
     there: BTreeSet<BrickCoord>,
     none: T,
     whole: &mut u64,
-    read: impl Fn(BrickCoord) -> Read<'a, T>,
-) -> u64
-where
-    T: 'a,
-{
-    let coords: Vec<BrickCoord> = there
-        .iter()
-        .copied()
-        .chain(kept.keys().filter(|at| !there.contains(at)).copied())
-        .collect();
-    let mut changed = 0;
-    for coord in coords {
-        let before = kept.get(&coord);
-        let after = read(coord);
-        let count = |one: &[T], value: T| one.iter().filter(|cell| **cell != value).count();
-        let differ = match (before.unwrap_or(&Held::Whole(none)), &after) {
-            (Held::Whole(was), Read::Whole(is)) => {
-                *whole += u64::from(was != is);
-                if was == is && before.is_some() {
-                    continue;
-                }
-                0
-            }
-            (Held::Whole(was), Read::Each(cells)) => count(cells, *was),
-            (Held::Each(cells), Read::Whole(is)) => count(cells, *is),
+    read: impl Fn(BrickCoord) -> Read<'a, T> + Sync,
+) -> u64 {
+    let gone = kept.keys().filter(|at| !there.contains(at));
+    let coords: Vec<BrickCoord> = there.iter().chain(gone).copied().collect();
+    // The voxels that differ in a brick, or `None` where it reads as it did.
+    let differ = |coord: &BrickCoord| {
+        let count = |cells: &[T], value: T| cells.iter().filter(|cell| **cell != value).count();
+        match (kept.get(coord).unwrap_or(&Held::Whole(none)), read(*coord)) {
+            (Held::Whole(was), Read::Whole(is)) => (*was != is).then_some((0, 1)),
+            (Held::Whole(was), Read::Each(cells)) => Some((count(cells, *was), 0)),
+            (Held::Each(cells), Read::Whole(is)) => Some((count(cells, is), 0)),
+            (Held::Each(was), Read::Each(is)) if was[..] == *is => None,
             (Held::Each(was), Read::Each(is)) => {
-                if was[..] == is[..] {
-                    continue;
-                }
-                was.iter().zip(is.iter()).filter(|(was, is)| was != is).count()
+                Some((was.iter().zip(is).filter(|(was, is)| was != is).count(), 0))
             }
-        };
-        debug_assert!(differ <= BRICK_VOXELS);
-        changed += differ as u64;
-        match after {
+        }
+    };
+    let found: Vec<_> =
+        coords.par_iter().filter_map(|at| differ(at).map(|differ| (*at, differ))).collect();
+    let mut changed = 0;
+    for (coord, (voxels, bricks)) in found {
+        debug_assert!(voxels <= BRICK_VOXELS);
+        changed += voxels as u64;
+        *whole += bricks;
+        match read(coord) {
             Read::Whole(value) if value == none => {
                 kept.remove(&coord);
             }

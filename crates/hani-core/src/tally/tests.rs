@@ -15,8 +15,10 @@ use web_time::Instant;
 
 use super::on::Clock;
 use super::{Grid, Part, Spent, Tally, clock, counted, during, spent, voxels_between};
+use crate::body::Document;
 use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
+use crate::combine::{BoolOp, BoolState};
 use crate::mask::PROTECTED;
 use crate::paint::field::{PaintRegion, PaintVisit};
 use crate::region::FieldRegion;
@@ -269,6 +271,27 @@ fn a_brick_is_marked_once_for_each_time_it_is_handed_over() {
 
 /// Tests run beside one another: one that does not count is not in the count
 /// of one that does.
+/// Two bodies of one dense brick each in a folder that combines them. A box
+/// of the first is edited: that body's brick is marked, and the same brick of
+/// the result, which is folded again from both, a whole brick each.
+#[test]
+fn a_boolean_groups_result_is_folded_and_marked_beside_its_body() {
+    let mut doc = Document::from_volume(one_brick());
+    let first = doc.active();
+    let second = doc.insert_body(1, 0, "B", one_brick());
+    let (folder, _) = doc.group(first, "Group").expect("room for a folder");
+    doc.move_to_folder(second, Some(folder)).expect("moved");
+    doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 });
+    doc.take_dirty(&mut Vec::new());
+
+    let ((), tally) = counted(|| {
+        let volume = doc.volume_mut(first).expect("the first body");
+        volume.edit_voxels(TEN.0, TEN.1, |_, _, _| -1.0);
+        doc.take_dirty(&mut Vec::new());
+    });
+    assert_eq!(tally, Tally { marked: 2, ..visited_field(1_000 + 2 * BRICK) });
+}
+
 #[test]
 fn what_another_thread_does_is_not_counted() {
     let ((), tally) = counted(|| {

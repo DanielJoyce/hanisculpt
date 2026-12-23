@@ -1544,7 +1544,9 @@ impl Document {
             });
         }
         // The boolean groups' results follow their operands. See `combine.rs`.
+        let of_bodies = out.len();
         self.refresh_booleans(out);
+        tally::marked(|| out.len() - of_bodies);
     }
 
     /// Mark every brick of every body as needing a remesh.

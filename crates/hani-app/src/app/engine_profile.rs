@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the common operations spend on what the engine does for all of them
-//! (issue 667, step 1): one table over thirteen kinds of operation on one
-//! large model, through the application's own messages and pointer events.
+//! (issue 667, step 1): fifteen operations on one large model, through the
+//! application's own messages and pointer events, as two tables.
 //!
 //! **Counts first, and times apart.** The counts come from the engine's doors
 //! (`hani_core::testing::tally`), and what they are held against does not:
@@ -51,15 +51,18 @@ impl Before {
         before
     }
 
-    /// The voxels changed since this was last asked, over every body. One
+    /// The voxels changed since this was last asked, over every body and
+    /// every boolean group's shown result, which is a field of its own. One
     /// that has left the document is not counted: nothing of it was written.
     fn changes(&mut self, app: &Hani) -> Changed {
         let mut changed = Changed::default();
-        for (id, volume) in app.doc.bodies() {
+        let shown = |id| app.doc.volume(id).or_else(|| app.doc.boolean_result(id));
+        let ids = app.doc.nodes().iter().map(|node| node.id);
+        for (id, volume) in ids.filter_map(|id| Some((id, shown(id)?))) {
             let kept = self.bodies.entry(id).or_insert_with(|| Kept::nothing(volume.voxel_size()));
             changed.add(kept.changes(volume));
         }
-        self.bodies.retain(|id, _| app.doc.volume(*id).is_some());
+        self.bodies.retain(|id, _| shown(*id).is_some());
         changed
     }
 
@@ -84,7 +87,8 @@ impl Before {
 /// its times when it was played to be timed.
 #[derive(Default)]
 struct Spending {
-    dense_bricks: usize,
+    /// The document as it was before the first message.
+    model: hani_core::VolumeStats,
     messages: u32,
     copied_bytes: u64,
     visited: [u64; 3],
@@ -210,41 +214,51 @@ impl Meter {
 /// The large model, or a smaller one of `voxel`: the starting ball painted
 /// all over, with the half of it on the left of the view masked when
 /// `masked`, the mask's edge eight voxels wide.
+///
+/// Both by the volume's own doors, as `feather_a_mask` of `app/replay.rs` lays
+/// its mask. The Fill touch reaches as many voxels as its limit allows, which
+/// is not the whole of this ball, and lays one colour, so that paint carried
+/// to where it already was would look like paint left alone.
+///
+/// Within a stroke, as every brush lays both: it is the end of a stroke that
+/// folds a mask brick of one value away, and a mask laid outside one stays
+/// 32 KB in every brick of the body, which no body in the application is.
 fn model(voxel: f32, masked: bool) -> Hani {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
-    update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
-    press(&mut app, centre_of_viewport());
-    release(&mut app);
-    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
     if voxel != VOXEL_SIZE_MM {
         update(&mut app, Message::Resample(voxel));
     }
-    if masked {
-        mask_the_left_half(&mut app);
-    }
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::Frame);
-    app
-}
-
-/// By the volume's own door, as `feather_a_mask` of `app/replay.rs` lays its:
-/// a stroke of the mask brush would leave the edge where the brush went.
-fn mask_the_left_half(app: &mut Hani) {
+    app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
     let across = |app: &Hani, x: f32| {
         app.surface_under(Vec2::new(SIZE.x / 2.0 + x, SIZE.y / 2.0)).expect("the ball is there")
     };
-    let right = (across(app, 100.0) - across(app, -100.0)).normalize();
+    let right = (across(&app, 100.0) - across(&app, -100.0)).normalize();
     let volume = app.doc.active_volume_mut();
     let coords: Vec<_> = volume.brick_coords().collect();
-    for coord in coords {
+    volume.begin_stroke();
+    for coord in &coords {
+        volume.edit_paint(coord.origin(), coord.max_voxel(), |cell, _, _, _| {
+            // A level every eight voxels, back and forth along each axis: a
+            // file keeps runs of one colour, and a colour a voxel has none.
+            let level =
+                |along: i32| (along.div_euclid(8).rem_euclid(510) - 255).unsigned_abs() as u8;
+            [level(cell.x), level(cell.y), level(cell.z), u8::MAX]
+        });
+    }
+    for coord in coords.iter().filter(|_| masked) {
         volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
             ((0.5 - cell.as_vec3().dot(right) / 8.0).clamp(0.0, 1.0) * f32::from(u8::MAX)) as u8
         });
     }
+    volume.end_stroke();
+    let laid = volume.stats();
+    assert_eq!(laid.mask_dense_bricks > 0, masked, "{laid:?}");
+    assert!(laid.mask_dense_bricks * 2 < laid.dense_bricks, "the mask was not folded: {laid:?}");
     app.remesh_dirty();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Frame);
+    app
 }
 
 /// `count` moves `step` pixels apart, the first at `from`.
@@ -359,8 +373,8 @@ fn operations() -> Vec<Operation> {
         on(
             "A merge of two bodies",
             |app| {
-                update(app, Message::Add(AddMessage::SeparateToggled(true)));
                 chosen(app, Insert::Shape(Form::Ball));
+                update(app, Message::Add(AddMessage::SeparateToggled(true)));
                 let points = moves((400.0, 300.0), (30.0, 0.0), 5);
                 press(app, points[0]);
                 for position in points {
@@ -371,6 +385,11 @@ fn operations() -> Vec<Operation> {
                 release(app);
                 update(app, Message::Add(AddMessage::Chosen(None)));
                 assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+                // The large body into the small one: a new body goes in below,
+                // and a merge goes down, so this is the way it is without the
+                // rows being put in another order first.
+                let upper = app.doc.nodes()[0].id;
+                update(app, Message::BodySelected(upper));
             },
             |app, meter| {
                 meter.say(app, Message::BodyMergedDown);
@@ -433,7 +452,7 @@ impl Operation {
         let mut app = model(self.voxel, self.masked);
         (self.ready)(&mut app);
         let mut meter = meter(&app);
-        meter.spending.dense_bricks = app.doc.totals().dense_bricks;
+        meter.spending.model = app.doc.totals();
         (self.does)(&mut app, &mut meter);
         meter.spending
     }
@@ -447,16 +466,16 @@ fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
 
-/// What the common operations spend on copying, on voxels that do not change
-/// and on bricks drawn as they were, counted and then timed. Printed, not
-/// asserted, and run alone:
+/// What the common operations copy, visit, mark and mesh, beside what they
+/// changed. The same on any machine and at any load. Printed, not asserted,
+/// and run by itself, since it turns on counters the whole process shares:
 ///
 /// ```text
-/// cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_share
+/// cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_count
 /// ```
 #[test]
 #[ignore = "a measurement, not a test"]
-fn what_the_operations_share() {
+fn what_the_operations_count() {
     tally::count_everywhere(true);
     println!(
         "| Operation | Messages | Visited, M | Changed, M | Marked | Drawn differently \
@@ -477,21 +496,33 @@ fn what_the_operations_share() {
             millions(written),
         );
         eprintln!(
-            "    {}: {} dense bricks; field, mask, paint visited {:.2?}, changed {:.2?}, {} \
-             bricks whole; {} meshed",
+            "    {}: {} bricks dense of the field, {} of the mask, {} of the paint; field, mask, paint visited {:?}, changed {:?}, {} bricks \
+             whole; {} meshed",
             operation.name,
-            spent.dense_bricks,
-            spent.visited.map(millions),
-            spent.changed.voxels.map(millions),
+            spent.model.dense_bricks,
+            spent.model.mask_dense_bricks,
+            spent.model.paint_dense_bricks,
+            spent.visited,
+            spent.changed.voxels,
             spent.changed.whole,
             spent.meshed,
         );
     }
     tally::count_everywhere(false);
+}
 
+/// How long the same operations take, and how long of it is copying,
+/// visiting and meshing. Run alone, on a machine with nothing else to do:
+///
+/// ```text
+/// cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_take
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_the_operations_take() {
     tally::clock(true);
     println!(
-        "\n| Operation | Whole, ms | Copying | Visiting | Meshing | The rest | Longest message \
+        "| Operation | Whole, ms | Copying | Visiting | Meshing | The rest | Longest message \
          | Of it copying | visiting | meshing |\n|---|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
