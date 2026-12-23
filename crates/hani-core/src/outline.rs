@@ -17,6 +17,12 @@
 use glam::Vec2;
 use rayon::prelude::*;
 
+mod tree;
+
+#[cfg(test)]
+pub(crate) use tree::EDGES_READ;
+pub(crate) use tree::{EdgeTree, Nearest, Node};
+
 /// Distance from `point` to the segment from `from` to `to`, clamped to its
 /// ends. A segment of no length is its one point.
 pub fn distance_to_segment(point: Vec2, from: Vec2, to: Vec2) -> f32 {
@@ -65,8 +71,9 @@ pub fn contains(outline: &[Vec2], p: Vec2) -> bool {
 }
 
 /// Signed distance from `p` to a closed outline, negative inside by the
-/// even-odd rule.
-pub fn signed_distance(outline: &[Vec2], p: Vec2) -> f32 {
+/// even-odd rule, by a walk over every edge: what [`EdgeTree`] is held to.
+#[cfg(test)]
+pub(crate) fn signed_distance(outline: &[Vec2], p: Vec2) -> f32 {
     let mut nearest = f32::INFINITY;
     let mut inside = false;
     for (a, b) in edges(outline) {
@@ -79,12 +86,16 @@ pub fn signed_distance(outline: &[Vec2], p: Vec2) -> f32 {
     if inside { -distance } else { distance }
 }
 
+/// Grid points along a side of the tiles a [`Table`] is filled in.
+const TILE: usize = 8;
+
 /// An outline's signed distance on a grid, read bilinearly.
 ///
 /// The revolve's way of making the cost per voxel not grow with the number of
 /// points: the distance is worked out once per grid point and every voxel
 /// reads four of them. A point off the grid reads its nearest edge of it, so
 /// a caller makes the grid cover everything it will ask about.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Table {
     low: Vec2,
     step: f32,
@@ -94,27 +105,88 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    /// The grid from `low` to at least `high`, `step` apart.
-    pub(crate) fn new(outline: &[Vec2], low: Vec2, high: Vec2, step: f32) -> Self {
-        Self::from_fn(low, high, step, |at| signed_distance(outline, at))
+    /// The grid from `low` to at least `high`, `step` apart. A distance of
+    /// `reach` or more is held at `reach`, with its sign; one of less is the
+    /// distance to the bit.
+    ///
+    /// Filled a tile at a time. A tile no edge is within reach of is one side
+    /// throughout, and is written from its middle; so what a grid costs goes
+    /// with the length of the outline and not with the area it is spread over
+    /// times its points (issue 410).
+    #[contracts::debug_requires(step > 0.0 && reach > 0.0)]
+    #[contracts::debug_ensures(ret.values.iter().all(|value| value.abs() <= reach))]
+    pub(crate) fn new(outline: &EdgeTree, low: Vec2, high: Vec2, step: f32, reach: f32) -> Self {
+        let width = ((high.x - low.x) / step).ceil() as usize + 2;
+        let height = ((high.y - low.y) / step).ceil() as usize + 2;
+        // From the middle of a tile to its corner, and half a step for the
+        // rounding of a place.
+        let half = 0.5 * (TILE - 1) as f32;
+        let spread = (half * std::f32::consts::SQRT_2 + 0.5) * step;
+        let mut values = vec![0.0; width * height];
+        values.par_chunks_mut(width * TILE).enumerate().for_each(|(tile, rows)| {
+            let row = tile * TILE;
+            let mut near = 0;
+            let mut listed = Vec::new();
+            for column in (0..width).step_by(TILE) {
+                let columns = column..(column + TILE).min(width);
+                let middle = low + (Vec2::new(column as f32, row as f32) + half) * step;
+                let nearest = outline.nearest_squared(middle, near, f32::INFINITY);
+                near = nearest.edge;
+                let distance = nearest.measure.sqrt();
+                let inside = outline.contains(middle);
+                let one_side = (distance > spread).then_some(inside);
+                // The edges that can be nearest to a grid point of the tile,
+                // or lie between it and the middle, when they are fewer than
+                // the tree looks at: as in a box of the sweep.
+                let limit = distance.min(reach) + 2.0 * spread;
+                let short = distance <= reach + spread
+                    && outline.slack() <= spread
+                    && outline.within_distance(middle, limit, nearest.asked as usize, &mut listed);
+                for (up, values) in rows.chunks_mut(width).enumerate() {
+                    if let Some(inside) = one_side.filter(|_| distance > reach + spread) {
+                        values[columns.clone()].fill(if inside { -reach } else { reach });
+                        continue;
+                    }
+                    let mut near = nearest.edge;
+                    for x in columns.clone() {
+                        let at = low + Vec2::new(x as f32, (row + up) as f32) * step;
+                        let measure = if short {
+                            outline.least_squared(&listed, at)
+                        } else {
+                            let cap = reach * reach * (1.0 + 1e-5);
+                            let nearest = outline.nearest_squared(at, near, cap);
+                            near = nearest.edge;
+                            nearest.measure
+                        };
+                        let distance = measure.sqrt().min(reach);
+                        let inside = match one_side {
+                            Some(inside) => inside,
+                            None if short => outline.contains_from(&listed, middle, inside, at),
+                            None => outline.contains(at),
+                        };
+                        values[x] = if inside { -distance } else { distance };
+                    }
+                }
+            }
+        });
+        Table { low, step, width, height, values }
     }
 
     /// The grid from `low` to at least `high`, `step` apart, of what
-    /// `distance` says at each grid point. The revolve's ring reads its own
-    /// signed distance through this (`crate::revolve`).
+    /// `distance` says at each grid point, one after another: what
+    /// [`Table::new`] is held to.
+    #[cfg(test)]
     pub(crate) fn from_fn(
         low: Vec2,
         high: Vec2,
         step: f32,
-        distance: impl Fn(Vec2) -> f32 + Sync,
+        distance: impl Fn(Vec2) -> f32,
     ) -> Self {
         let width = ((high.x - low.x) / step).ceil() as usize + 2;
         let height = ((high.y - low.y) / step).ceil() as usize + 2;
         let values = (0..width * height)
-            .into_par_iter()
             .map(|index| {
-                let at = low + Vec2::new((index % width) as f32, (index / width) as f32) * step;
-                distance(at)
+                distance(low + Vec2::new((index % width) as f32, (index / width) as f32) * step)
             })
             .collect();
         Table { low, step, width, height, values }

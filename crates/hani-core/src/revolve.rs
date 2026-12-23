@@ -39,9 +39,17 @@
 //! solid. A ring whose deepest point inside is less than half a voxel deep
 //! is refused as [`RevolveError::TooThin`].
 //!
+//! # What it costs
+//!
 //! The outline's distance is worked out once on a grid of half a voxel in
 //! `(r, h)` (a [`crate::outline`] table) and read bilinearly per voxel, so the
-//! cost per voxel does not grow with the number of points drawn.
+//! cost per voxel does not grow with the number of points drawn. The table
+//! asks a tree over the outline's edges ([`EdgeTree`]) which is nearest, and
+//! only near the outline: further off than [`TABLE_REACH`] every voxel
+//! saturates, and the table holds that and a sign. A brick is classed by the
+//! tree too, and one the surface runs through is filled in blocks of four
+//! voxels a side, each written whole when the table at its middle shows that
+//! all of it saturates. What is left is the surface: `docs/PERFORMANCE.md`.
 //!
 //! # Not done
 //!
@@ -53,13 +61,28 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
-use crate::outline::{Table, crosses, edges, segment_distance_squared};
+use crate::outline::{EdgeTree, Table};
 use crate::shell::{settled, voxel_of};
 use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
 
 /// Moved to [`crate::outline`], where the sweep cutter reads it too.
 pub use crate::outline::thinned;
+
+/// Voxels along a side of the blocks a brick is filled in.
+const BLOCK: usize = 4;
+
+/// The size of the table's value at a block's middle, in voxels, from which
+/// every voxel of the block saturates: the band, half a block's diagonal, and
+/// 0.36 of a voxel at each for the table, which reads the distance between
+/// grid points half a voxel apart.
+const SATURATED: f32 = NARROW_BAND + 0.5 * (BLOCK - 1) as f32 * 1.7321 + 0.72;
+
+/// How far from the outline, in voxels, the table's distance is worked out.
+/// A read between a held grid point and one that is not is less than the
+/// reach by no more than the way between them, 0.71 of a voxel, and that is
+/// still [`SATURATED`].
+const TABLE_REACH: f32 = SATURATED + 0.72;
 
 /// A revolve: the axis, as a point on it and its direction, and the profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,26 +147,6 @@ fn ring(profile: &[Vec2], tolerance: f32) -> Result<Vec<Vec2>, RevolveError> {
         .collect())
 }
 
-/// Signed distance from `p`, with `p.x >= 0`, to the surface a ring makes,
-/// negative inside by the even-odd rule. An edge with both ends on the axis
-/// is left out of the distance, being inside the solid; it never counts in
-/// the even-odd rule either, since a ray toward `+x` from `p.x >= 0` cannot
-/// cross an edge at `x = 0`.
-fn ring_distance(ring: &[Vec2], p: Vec2) -> f32 {
-    let mut nearest = f32::INFINITY;
-    let mut inside = false;
-    for (a, b) in edges(ring) {
-        if a.x != 0.0 || b.x != 0.0 {
-            nearest = nearest.min(segment_distance_squared(p, a, b));
-        }
-        if crosses(a, b, p) {
-            inside = !inside;
-        }
-    }
-    let distance = nearest.sqrt();
-    if inside { -distance } else { distance }
-}
-
 /// The solid a revolve makes, at `voxel_size`, every brick marked dirty.
 #[contracts::debug_requires(voxel_size > 0.0 && voxel_size.is_finite())]
 #[contracts::debug_requires(how.origin.is_finite() && how.axis.is_finite())]
@@ -156,29 +159,19 @@ pub fn revolve(voxel_size: f32, how: &Revolve) -> Result<Volume, RevolveError> {
             return Err(RevolveError::TooShort);
         }
         let ring = ring(&how.profile, voxel_size * 0.5)?;
-        return spun(voxel_size, how, &ring, |low, high, step| {
-            let table = Table::from_fn(low, high, step, |at| ring_distance(&ring, at));
-            // The deepest grid point inside, against half a voxel: a ring of
-            // no width anywhere would spin into a hairline.
-            (table.least() <= -0.5 * voxel_size).then_some(table)
-        });
+        return spun(voxel_size, how, &EdgeTree::beside_axis(ring));
     }
     if how.profile.len() < 2 {
         return Err(RevolveError::TooShort);
     }
-    let polygon = outline(&how.profile);
-    spun(voxel_size, how, &polygon, |low, high, step| Some(Table::new(&polygon, low, high, step)))
+    spun(voxel_size, how, &EdgeTree::new(outline(&how.profile)))
 }
 
-/// The solid of the meridian section `polygon` bounds, whose distance
-/// `table` tabulates over the box it is given, spun about `how`'s axis.
-/// `table` says `None` for a section too thin to make anything.
-fn spun(
-    voxel_size: f32,
-    how: &Revolve,
-    polygon: &[Vec2],
-    table: impl FnOnce(Vec2, Vec2, f32) -> Option<Table>,
-) -> Result<Volume, RevolveError> {
+/// The solid of the meridian section `section` bounds, spun about `how`'s
+/// axis. A ring is refused when no grid point of the table is half a voxel
+/// deep in it: of no width anywhere, it would spin into a hairline.
+fn spun(voxel_size: f32, how: &Revolve, section: &EdgeTree) -> Result<Volume, RevolveError> {
+    let polygon = section.points();
     let axis = how.axis.try_normalize().unwrap_or(Vec3::Y);
     let reach = polygon.iter().fold(0.0f32, |most, p| most.max(p.x.abs()));
     let low_h = polygon.iter().fold(f32::INFINITY, |least, p| least.min(p.y));
@@ -188,17 +181,21 @@ fn spun(
     }
     let band = NARROW_BAND * voxel_size;
     let margin = band + 2.0 * voxel_size;
-    let table = table(
+    let table = Table::new(
+        section,
         Vec2::new(0.0, low_h - margin),
         Vec2::new(reach + margin, high_h + margin),
         voxel_size * 0.5,
-    )
-    .ok_or(RevolveError::TooThin)?;
-    let distance = |world: Vec3| {
+        TABLE_REACH * voxel_size,
+    );
+    if how.closed && table.least() > -0.5 * voxel_size {
+        return Err(RevolveError::TooThin);
+    }
+    // Where a point is in the half plane: how far from the axis, and along it.
+    let place = |world: Vec3| {
         let q = world - how.origin;
         let h = q.dot(axis);
-        let r = (q - h * axis).length();
-        table.at(Vec2::new(r, h))
+        Vec2::new((q - h * axis).length(), h)
     };
 
     // The box round a cylinder of radius `reach + margin` along the axis.
@@ -228,9 +225,9 @@ fn spun(
             let origin = coord.origin();
             let centre =
                 (origin.as_vec3() + Vec3::splat((BRICK_DIM as f32 - 1.0) * 0.5)) * voxel_size;
-            let middle = distance(centre);
-            // The table is a distance, so it changes no faster than the
-            // point does; half a voxel of grid error is in the slack.
+            let middle = section.signed_distance(place(centre));
+            // A distance changes no faster than the point does; the table's
+            // error, under half a voxel, is in the slack.
             if middle - half_diagonal >= band + voxel_size {
                 return None;
             }
@@ -239,12 +236,12 @@ fn spun(
             }
             let mut brick = Brick::dense_filled(OUTSIDE);
             let data = brick.make_dense();
-            for z in 0..BRICK_DIM {
-                for y in 0..BRICK_DIM {
-                    for x in 0..BRICK_DIM {
-                        let at = voxel_of(origin, x, y, z).as_vec3() * voxel_size;
-                        data[brick_index(x, y, z)] =
-                            (distance(at) / voxel_size).clamp(INSIDE, OUTSIDE);
+            for z in (0..BRICK_DIM).step_by(BLOCK) {
+                for y in (0..BRICK_DIM).step_by(BLOCK) {
+                    for x in (0..BRICK_DIM).step_by(BLOCK) {
+                        fill_block(data, origin, [x, y, z], voxel_size, |world| {
+                            table.at(place(world))
+                        });
                     }
                 }
             }
@@ -262,10 +259,40 @@ fn spun(
     Ok(volume)
 }
 
+/// The voxels of one block of the brick at `origin`, its first at `first`,
+/// from the distance in millimetres.
+#[inline]
+fn fill_block(
+    data: &mut [f32],
+    origin: glam::IVec3,
+    first: [usize; 3],
+    voxel_size: f32,
+    distance: impl Fn(Vec3) -> f32,
+) {
+    let [left, low, near] = first;
+    let half = 0.5 * (BLOCK - 1) as f32;
+    let corner = voxel_of(origin, left, low, near).as_vec3();
+    let middle = distance((corner + half) * voxel_size) / voxel_size;
+    let one_side = (middle.abs() >= SATURATED).then(|| middle.clamp(INSIDE, OUTSIDE));
+    for z in near..near + BLOCK {
+        for y in low..low + BLOCK {
+            let row = &mut data[brick_index(left, y, z)..][..BLOCK];
+            if let Some(value) = one_side {
+                row.fill(value);
+                continue;
+            }
+            for (x, voxel) in row.iter_mut().enumerate() {
+                let at = voxel_of(origin, left + x, y, z).as_vec3() * voxel_size;
+                *voxel = (distance(at) / voxel_size).clamp(INSIDE, OUTSIDE);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outline::{contains, signed_distance};
+    use crate::outline::{contains, crosses, edges, segment_distance_squared, signed_distance};
     use proptest::prelude::*;
     use proptest::test_runner::TestCaseResult;
 
@@ -409,6 +436,88 @@ mod tests {
             vec![4758542585010522101, 1519075132216448693, 10839674257941381158],
             "the revolve's field moved"
         );
+    }
+
+    /// Signed distance from `p`, with `p.x >= 0`, to the surface a ring makes,
+    /// by a walk over every edge: one with both ends on the axis is inside the
+    /// solid and is left out.
+    fn ring_distance(ring: &[Vec2], p: Vec2) -> f32 {
+        let mut nearest = f32::INFINITY;
+        let mut inside = false;
+        for (a, b) in edges(ring) {
+            if a.x != 0.0 || b.x != 0.0 {
+                nearest = nearest.min(segment_distance_squared(p, a, b));
+            }
+            inside ^= crosses(a, b, p);
+        }
+        if inside { -nearest.sqrt() } else { nearest.sqrt() }
+    }
+
+    /// **What the table and the blocks leave out changes no voxel.** Every
+    /// voxel of a revolve, and of a brick's width round it, is what a table
+    /// worked out from every edge at every grid point reads there, to the
+    /// bit: a dense lumpy ring with a side on the axis, thicker than the
+    /// table's reach, and a zigzag line, on a skew axis.
+    #[test]
+    fn a_revolve_is_the_table_of_every_edge_at_every_voxel() {
+        let voxel = 0.5;
+        let lumpy: Vec<Vec2> = (0..200)
+            .map(|step| {
+                let angle = std::f32::consts::TAU * step as f32 / 200.0;
+                let radius = 6.5 + (9.0 * angle).sin();
+                Vec2::new((6.0 + radius * angle.cos()).max(0.0), radius * angle.sin())
+            })
+            .collect();
+        let zigzag =
+            [(-3.0, -4.0), (9.0, -1.0), (-2.0, 2.0), (4.0, 4.5), (1.0, -3.0)].map(Vec2::from);
+        for (profile, closed) in [(lumpy, true), (zigzag.to_vec(), false)] {
+            let how = Revolve {
+                origin: Vec3::new(1.5, -2.0, 0.75),
+                axis: Vec3::new(0.3, 1.0, -0.2),
+                profile,
+                closed,
+            };
+            let made = revolve(voxel, &how).expect("a solid");
+            let section = if closed {
+                ring(&how.profile, voxel * 0.5).expect("one side of the axis")
+            } else {
+                outline(&how.profile)
+            };
+            let far = section.iter().fold(Vec2::ZERO, |most, p| most.max(p.abs()));
+            let (low, high) = section
+                .iter()
+                .fold((far.y, -far.y), |(low, high), p| (low.min(p.y), high.max(p.y)));
+            let margin = (NARROW_BAND + 2.0) * voxel;
+            let table = Table::from_fn(
+                Vec2::new(0.0, low - margin),
+                Vec2::new(far.x + margin, high + margin),
+                voxel * 0.5,
+                |at| {
+                    if closed { ring_distance(&section, at) } else { signed_distance(&section, at) }
+                },
+            );
+            let axis = how.axis.normalize();
+            let first = BrickCoord::containing((how.origin / voxel).as_ivec3() - 48).0;
+            let last = BrickCoord::containing((how.origin / voxel).as_ivec3() + 48).0;
+            let mut held = 0;
+            for coord in (first.x..=last.x).flat_map(|x| {
+                (first.y..=last.y)
+                    .flat_map(move |y| (first.z..=last.z).map(move |z| BrickCoord::new(x, y, z)))
+            }) {
+                held += usize::from(made.brick(coord).is_some());
+                for slot in 0..BRICK_DIM.pow(3) {
+                    let (x, y) = (slot % BRICK_DIM, slot / BRICK_DIM % BRICK_DIM);
+                    let cell = voxel_of(coord.origin(), x, y, slot / (BRICK_DIM * BRICK_DIM));
+                    let q = cell.as_vec3() * voxel - how.origin;
+                    let h = q.dot(axis);
+                    let distance = table.at(Vec2::new((q - h * axis).length(), h));
+                    let want = (distance / voxel).clamp(INSIDE, OUTSIDE);
+                    let got = made.sample_voxel(cell);
+                    assert_eq!(got.to_bits(), want.to_bits(), "voxel {cell}: {got}, not {want}");
+                }
+            }
+            assert_eq!(held, made.brick_count(), "a brick lies outside what was looked at");
+        }
     }
 
     // --- a closed profile: a ring ------------------------------------------
@@ -852,6 +961,19 @@ mod tests {
             ),
             ("closed, a loop of 48 points, 3.3 mm round, 10 out", circle(10.0, 0.0, 3.3, 48), true),
             ("closed, a loop of 64 points, 8 mm round, 15 out", circle(15.0, 0.0, 8.0, 64), true),
+            // The large ones of issue 410.
+            ("open, the loop of 503 points below", circle(25.0, 0.0, 20.0, 503), false),
+            (
+                "closed, a loop of 503 points, 20 mm round, 25 out",
+                circle(25.0, 0.0, 20.0, 503),
+                true,
+            ),
+            ("closed, the same of 5000 points", circle(25.0, 0.0, 20.0, 5000), true),
+            (
+                "closed, a loop of 1256 points, 50 mm round, 60 out",
+                circle(60.0, 0.0, 50.0, 1256),
+                true,
+            ),
         ];
         for (name, profile, closed) in cases {
             let how = Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile, closed };
