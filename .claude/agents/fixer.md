@@ -44,9 +44,9 @@ No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issu
 
 ## The gate, before the pull request
 
-`scripts/gate.sh --changed`, on the tree as committed: the steps that what you changed can reach, and all of them where it cannot tell. All of them take eleven minutes and more; it will be moved to the background, and you wait for its notification. Quote its summary lines, and the one that says what it left out and why. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
+`scripts/gate.sh --tests NAME...`, on the tree as committed: the formatting, the guides, clippy on the whole workspace and for the browser, and the tests whose path holds a NAME. Name every module you touched and those your new tests are in (`app::decal`, `volume::`), and any other that you know leans on what you changed. Do not run whole suites here: CI runs everything on the pull request. A change to how things are built or to the gate itself, or one with no test to name, takes `scripts/gate.sh --changed` instead. It may be moved to the background, and you wait for its notification. Quote its summary lines, and the one that says what it left out. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
 
-The same on a further commit. Where that is still everything and the review touched little, `scripts/gate.sh --tests NAME...` with the tests of what you changed, and say that it was that.
+The same on a further commit. A push is refused while the formatting, the dashes or the guides are at fault, a checkpoint too: run `cargo fmt --all` before you commit.
 
 ## The pull request
 
