@@ -38,8 +38,8 @@ before that file existed does not see them until `/hooks` is opened once
 or the session is started again.
 
 The same file sets `subagentPromptCacheTtl` to `1h`. An agent waits
-for a place to build in for longer than the five minutes a subagent's prompt cache
-is kept by default, and then writes its whole context again. Measured on
+for a place to build in for longer than the five minutes a subagent's prompt
+cache is kept by default, and then writes its whole context again. Measured on
 2026-12-18 from the transcripts of six agents at work: every cache write
 at five minutes before the setting, at one hour after it, on agents that
 were already running. The lead's own cache is not this setting's.
@@ -103,9 +103,9 @@ file made and taken away again meanwhile is not seen by either.
 
 ## Why each rule
 
-- **A few builds at once, each with a share.** On 2026-11-30 four agents and the lead compiled
-  at once and took the maintainer's laptop to a load average of 57 on 12
-  threads: "serial 1 at a time for anything implementing/compiling ... My
+- **A few builds at once, each with a share.** On 2026-11-30 four agents
+  and the lead compiled at once and took the maintainer's laptop to a load
+  average of 57 on 12 threads: "serial 1 at a time for anything implementing/compiling ... My
   poor laptop." It was held by a sentence in each brief, and agents still
   started builds beside one another. So `cargo-serial.sh` took a lock that
   every worktree shares, and the hook refuses cargo that does not go
@@ -127,8 +127,7 @@ file made and taken away again meanwhile is not seen by either.
 - **A worktree that has not merged `main` since issue 627** still takes the
   one lock of before. That is safe and slow: its run waits until no other
   has a place, and then has the machine to itself. It does not stand in the
-  line, so on a busy machine it may wait for hours. Merge `main` into its
-  branch.
+  line, so on a busy machine it may wait long. Merge `main` into its branch.
 - **One check beside the builds.** Until 2026-12-15 a `cargo check` or a
   clippy waited behind the same lock as everything else, and so behind
   another worktree's whole test run: minutes in which tests run and nothing

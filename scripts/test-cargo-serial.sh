@@ -4,8 +4,8 @@
 # The rules of cargo-serial.sh, seed-target.sh, lock-log.sh and the removal in
 # trees.sh, tried on a toy: a repository of two crates and one dependency with
 # a build script, and worktrees of it, in `.claude/scratch/` of this checkout.
-# It has a lock, a log and a CARGO_HOME of its own, needs no network, and
-# takes about ten seconds.
+# It has locks, a log and a CARGO_HOME of its own, needs no network, and
+# takes about half a minute.
 #
 #   scripts/test-cargo-serial.sh
 #
@@ -27,7 +27,8 @@ if ! cp --reflink=always "$toy/one" "$toy/two" 2>/dev/null; then
 fi
 
 # A caller's own settings are not the toy's.
-unset CARGO_TARGET_DIR HANI_CARGO_NO_LOCK HANI_RUN_LEFT RUSTFLAGS
+unset CARGO_TARGET_DIR HANI_CARGO_NO_LOCK HANI_CARGO_ALONE HANI_CARGO_JOBS HANI_RUN_LEFT RUSTFLAGS
+unset CARGO_BUILD_JOBS RUST_TEST_THREADS NEXTEST_TEST_THREADS RAYON_NUM_THREADS
 export CARGO_HOME="$toy/cargo-home"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=toy GIT_AUTHOR_EMAIL=toy@localhost
 export GIT_COMMITTER_NAME=toy GIT_COMMITTER_EMAIL=toy@localhost
@@ -268,15 +269,322 @@ rule "and that is said" grep -q "seed-target: nothing says whether a cargo is wr
 rule "and the others are" test -d "$toy/no-locks/target/release/deps"
 for lock in "$main"/target/debug/.cargo-{lock,build-lock}; do mv "$lock.away" "$lock"; done
 
-# The log of the locks.
+# The places. cargo here is a stand-in that says it has begun and runs until
+# it is told to end, and the machine is what the stand-in for getconf says.
+# What the runs do and what the wrapper says to them comes in one stream, in
+# the order it happened, so that a rule is an order of events and no time is
+# read. The 20 s is for an event that never comes: then the rule fails, and
+# as all that follows would be out of step, the test ends there.
+mkdir "$toy/stands" "$toy/at" "$toy/tmp"
+export TMPDIR="$toy/tmp"
+mkfifo "$toy/events"
+exec {events}<>"$toy/events"
+cat >"$toy/stands/cargo" <<EOF
+#!/bin/bash
+env >"$toy/at/\$RUN.env"
+echo "begun \$RUN" >"$toy/events"
+read -r -t 120 _ <>"$toy/at/\$RUN"
+echo "ended \$RUN" >"$toy/events"
+EOF
+cat >"$toy/stands/getconf" <<'EOF'
+#!/bin/bash
+case "$1" in
+    _NPROCESSORS_ONLN) echo "${TOY_PROCESSORS:-12}" ;;
+    _PHYS_PAGES) echo $((64 * 1024 * 256)) ;;
+    PAGESIZE) echo 4096 ;;
+esac
+EOF
+# With TOY_LATE a waiter is held back before it asks for its signal.
+cat >"$toy/stands/setpriv" <<EOF
+#!/bin/bash
+if [ -n "\${TOY_LATE:-}" ]; then
+    echo "late \$RUN" >"$toy/events"
+    read -r -t 120 _ <>"$toy/at/late"
+fi
+exec $(command -v setpriv) "\$@"
+EOF
+# With TOY_GOT a waiter for a place says that it has it, and is slow to end.
+cat >"$toy/stands/flock" <<EOF
+#!/bin/bash
+if [ -z "\${TOY_GOT:-}" ] || [ "\$1" = --nonblock ] || [ "\$1" = 7 ]; then exec $(command -v flock) "\$@"; fi
+$(command -v setpriv) --pdeathsig KILL $(command -v flock) "\$@"
+echo "got \$RUN" >"$toy/events"
+read -r -t 120 _ <>"$toy/at/late"
+EOF
+chmod +x "$toy"/stands/*
+mkfifo "$toy/at/late"
+for tree in 1 2 3 4 5 6; do
+    git -C "$main" worktree add -q --detach "$toy/at-$tree" main
+    mkdir -p "$toy/at-$tree/target/check"
+    touch "$toy/at-$tree/target/.hani-seeded" "$toy/at-$tree/target/check/.hani-seeded"
+done
 log="$main/.git/hani-cargo.log"
+tab=$'\t'
+declare -A runs=()
+begin() { # NAME TREE [VARIABLE=VALUE...] -- ARGUMENTS
+    local name=$1 tree=$2 variables=() keep
+    shift 2
+    while [ "$1" != -- ]; do variables+=("$1") && shift; done
+    shift
+    [ -p "$toy/at/$name" ] || mkfifo "$toy/at/$name"
+    (cd "$toy/at-$tree" && exec env RUN="$name" PATH="$toy/stands:$PATH" "${variables[@]}" scripts/cargo-serial.sh "$@") \
+        >/dev/null 2> >(while IFS= read -r line; do echo "$name: ${line#cargo-serial: }" >"$toy/events"; done) &
+    runs[$name]=$!
+    # Held open, so that `end` does not wait for the run to be reading.
+    # shellcheck disable=SC2034 # it is the opening that counts
+    exec {keep}<>"$toy/at/$name"
+}
+end() { echo >"$toy/at/$1"; }
+let_go() { # NAME...: ended, and their wrappers too, so that their lines are written
+    local name
+    for name in "$@"; do end "$name"; done
+    for name in "$@"; do wait "${runs[$name]}" || true; done
+}
+killed() { # NAME: SIGKILL to the wrapper alone
+    kill -KILL "${runs[$1]}"
+    wait "${runs[$1]}" 2>/dev/null || true
+}
+stopped() { # after a FAILED line
+    echo "test-cargo-serial: stopped there"
+    kill -KILL "${runs[@]}" 2>/dev/null
+    exit 1
+}
+next() { # RULE PATTERN...: these are the next events, in this order
+    local rule=$1 wanted event
+    shift
+    for wanted in "$@"; do
+        IFS= read -r -t 20 -u "$events" event || event="nothing for 20 s"
+        # shellcheck disable=SC2053 # a pattern
+        if [[ $event != $wanted ]]; then
+            printf 'FAILED  %s\n        wanted: %s\n        it was: %s\n' "$rule" "$wanted" "$event"
+            stopped
+        fi
+    done
+    echo "ok      $rule"
+}
+next_in_any_order() { # RULE EVENT...
+    local rule=$1 count event got=()
+    shift
+    for ((count = $#; count > 0; count--)); do
+        IFS= read -r -t 20 -u "$events" event || break
+        got+=("$event")
+    done
+    if ! diff <(printf '%s\n' "$@" | sort) <(printf '%s\n' "${got[@]}" | sort); then
+        echo "FAILED  $rule"
+        stopped
+    fi
+    echo "ok      $rule"
+}
+had() { # NAME: what the run was given to keep it to its share
+    grep -E '^(CARGO_BUILD_JOBS|RUST_TEST_THREADS|RAYON_NUM_THREADS)=' "$toy/at/$1.env" | sort | paste -sd' '
+}
+held() { # how many of the three places are
+    local place count=0
+    for place in 1 2 3; do
+        flock --nonblock "$main/.git/hani-cargo-place-$place.lock" true || count=$((count + 1))
+    done
+    echo "$count"
+}
+place_of() { grep "${tab}at-$1${tab}" "$log" | tail -n 1 | cut -f7; } # TREE
+full="every place has a run (3), and this one is next; waiting"
+behind="other runs are in line for a place; waiting"
+alone="this run has the machine to itself, and others have not ended; waiting"
+
+begin one 1 -- test
+next "a run begins" "begun one"
+begin two 2 -- build
+next "a second beside it" "begun two"
+begin three 3 -- run
+next "and a third: four jobs each, on twelve processors" "begun three"
+begin four 4 -- test
+next "a fourth waits, and is told why" "four: $full"
+begin five 5 -- test
+next "and a fifth stands in line behind it" "five: $behind"
+begin six 6 -- check
+next "a check runs beside a full house" "begun six"
+let_go six
+next "and ends" "ended six"
+let_go two
+next_in_any_order "the fourth begins when any of the three has ended, and the fifth is next" \
+    "ended two" "begun four" "five: $full"
+let_go one
+next "and then the fifth" "ended one" "begun five"
+let_go four five three
+next_in_any_order "and all end" "ended four" "ended five" "ended three"
+rule "the log says which place each had" test "$(tail -n 6 "$log" | cut -f7 | sort | paste -sd' ')" = " 1 1 2 2 3"
+rule "the fourth the one that came free" test "$(place_of 4)" = "$(place_of 2)"
+rule "each run is held to its share" test "$(had one)" = "CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=3 RUST_TEST_THREADS=4"
+
+begin one 1 -- test
+next "a run begins" "begun one"
+begin again 1 -- test
+next "a second of the same checkout waits for the first" "again: another run of this checkout has not ended; waiting"
+begin two 2 -- test
+next "and meanwhile is not in the line" "begun two"
+begin three 3 -- test
+next "and has no place" "begun three"
+let_go one
+next "then it begins" "ended one" "begun again"
+
+begin bench 4 -- bench
+next "a bench waits for every place" "bench: $alone"
+begin timed 5 HANI_CARGO_ALONE=1 -- test
+next "another run that wants the machine to itself stands behind it" "timed: $behind"
+begin short 6 -- test
+next "and so does a short run that came later" "short: $behind"
+let_go again
+let_go two
+let_go three
+next_in_any_order "the bench begins when the last has ended, before either" \
+    "ended again" "ended two" "ended three" "begun bench" "timed: $alone"
+let_go bench
+next_in_any_order "then the second, by itself" \
+    "ended bench" "begun timed" "short: a run that has the machine to itself has not ended; waiting"
+let_go timed
+next "and then the short one" "ended timed" "begun short"
+let_go short
+next "which ends" "ended short"
+rule "the log says that they had every place" test "$(tail -n 3 "$log" | cut -f7 | paste -sd' ')" = "all all 1"
+rule "a run alone is not held to a share" test "$(had bench)" = "CARGO_BUILD_JOBS=8 RUST_TEST_THREADS=8"
+
+# Killed outright, at each step.
+for run in "one 1" "two 2" "three 3"; do
+    # shellcheck disable=SC2086 # a name and a number
+    begin $run -- test
+    next "a run begins" "begun ${run% *}"
+done
+killed one
+begin four 4 -- test
+next "a wrapper that is killed keeps its place while its cargo runs" "four: $full"
+begin five 5 -- test
+next "one more waits" "five: $behind"
+begin six 6 -- test
+next "and another" "six: $behind"
+killed four
+next "when the head of the line is killed the next is at its head" "five: $full"
+killed six
+end one
+next "a cargo that ends gives its place back, whatever became of its wrapper" "ended one" "begun five"
+begin bench 4 -- bench
+next "a bench waits" "bench: $alone"
+begin again 6 -- test
+next "and one behind it" "again: $behind"
+killed bench
+next "a bench that is killed while it waits lets the next come up" "again: $full"
+let_go two
+next "which gets a place" "ended two" "begun again"
+begin bench 4 TOY_LATE=yes -- bench
+next "a bench is about to wait" "bench: $alone" "late bench"
+begin short 1 -- test
+next "and one behind it" "short: $behind"
+killed bench
+end late
+next "when it is killed just then, its waiter does not wait on in the line" "short: $full"
+let_go three
+next "and the next gets a place" "ended three" "begun short"
+let_go five again short
+next_in_any_order "and all end" "ended five" "ended again" "ended short"
+
+# Two places come free at once, and the run at the head has both.
+for run in "one 1" "two 2" "three 3"; do
+    # shellcheck disable=SC2086 # a name and a number
+    begin $run -- test
+    next "a run begins" "begun ${run% *}"
+done
+begin four 4 TOY_GOT=yes -- test
+next "a fourth waits" "four: $full"
+let_go one two
+next_in_any_order "two places come free, and it has both" "ended one" "ended two" "got four" "got four"
+end late
+next "it begins" "begun four"
+rule "and gave the other back" test "$(held)" -eq 2
+let_go three four
+next_in_any_order "and both end" "ended three" "ended four"
+
+# A checkout from before there were places takes the house as its one lock.
+mkfifo "$toy/at/older"
+RUN=older flock "$main/.git/hani-cargo.lock" "$toy/stands/cargo" &
+runs[older]=$!
+next "a run of an older script begins" "begun older"
+begin one 1 -- test
+next "while it goes, none of these does" \
+    "one: a run that has the machine to itself has not ended; waiting"
+let_go older
+next "then they do" "ended older" "begun one"
+rule "and while one of these goes, none of an older script's does" not flock --nonblock "$main/.git/hani-cargo.lock" true
+
+for asked in "--version" "test --help" "bench -h" "help test" "+toy clippy --version" "fmt --all"; do
+    # shellcheck disable=SC2086 # words
+    begin nothing 1 -- $asked
+    next "a call that builds nothing waits for nothing: $asked" "begun nothing"
+    let_go nothing
+    next "    and ends" "ended nothing"
+done
+begin asks 1 -- run it --help
+next "but a program that is run and asked for help is a run" "asks: another run of this checkout has not ended; waiting"
+let_go one
+next "    which begins in its turn" "ended one" "begun asks"
+let_go asks
+next "    and ends" "ended asks"
+
+begin one 1 TOY_PROCESSORS=2 -- test
+next "with fewer processors than a run gets there is a place" "begun one"
+begin two 2 TOY_PROCESSORS=2 -- test
+next "and one only" "two: every place has a run (1), and this one is next; waiting"
+let_go one
+next "which the second gets" "ended one" "begun two"
+let_go two
+next "and ends" "ended two"
+begin one 1 HANI_CARGO_JOBS=6 -- test
+next "a trial of six jobs" "begun one"
+let_go one
+next "ends" "ended one"
+rule "and was given six" grep -qx CARGO_BUILD_JOBS=6 "$toy/at/one.env"
+begin one 1 HANI_CARGO_JOBS=none -- test
+next "a number of jobs that is none is refused" "one: HANI_CARGO_JOBS is a number of processors, not 'none'"
+rule "with an exit status" not wait "${runs[one]}"
+
+places() { # PROCESSORS GIB JOBS WANTED, were the peak of a run 5 GiB
+    # shellcheck source=/dev/null disable=SC2034 # places_for reads it
+    [ "$(. "$scripts/cargo-serial.sh" && run_peak=5 && places_for "$1" "$2" "$3")" = "$4" ]
+}
+rule "places are processors by jobs" places 12 31 4 3
+rule "or fewer, where memory gives fewer" places 64 31 4 6
+rule "and never none, for want of processors" places 2 31 4 1
+rule "or of memory" places 12 3 4 1
+
+# Six worktrees race for two places, eight times each. cargo here notes how
+# many run beside it.
+mkdir "$toy/races" "$toy/racing"
+cat >"$toy/races/cargo" <<EOF
+#!/bin/bash
+touch "$toy/racing/\$\$"
+for _ in 1 2 3 4 5; do most="\$most \$(find "$toy/racing" -type f | wc -l)"; done
+printf '%s\n' \$most | sort -n | tail -n 1 >>"$toy/beside"
+rm "$toy/racing/\$\$"
+EOF
+chmod +x "$toy/races/cargo"
+racers=()
+for tree in 1 2 3 4 5 6; do
+    (
+        cd "$toy/at-$tree"
+        for ((i = 0; i < 8; i++)); do
+            TOY_PROCESSORS=8 PATH="$toy/races:$toy/stands:$PATH" scripts/cargo-serial.sh run
+        done
+    ) >/dev/null 2>&1 &
+    racers+=($!)
+done
+wait "${racers[@]}" || true
+rule "of many that race for two places, all run" test "$(wc -l <"$toy/beside")" -eq 48
+rule "two at once, and never three" test "$(sort -n "$toy/beside" | tail -n 1)" -eq 2
+
+# The log of the lanes.
 before=$(wc -l <"$log")
 serial "$toy/a" check
 serial "$toy/a" --config "$toy/cargo-home" run
 (cd "$toy/a" && HANI_CARGO_NO_LOCK=1 scripts/cargo-serial.sh run >/dev/null 2>&1)
-rule "each run that takes a lock writes one line, and no other does" test "$(($(wc -l <"$log") - before))" -eq 2
-tab=$'\t'
-rule "of six fields, with no path" not grep -qvE "^[0-9]+${tab}[0-9]+${tab}[0-9]+${tab}(build|check)${tab}[^/${tab}]+${tab}([a-z-]+|\?)$" "$log"
+rule "each run that takes a lane writes one line, and no other does" test "$(($(wc -l <"$log") - before))" -eq 2
+rule "of six fields, and a build's place, with no path" not grep -qvE "^([0-9]+${tab}){3}(check${tab}[^/${tab}]+${tab}([a-z-]+|\?)|build${tab}[^/${tab}]+${tab}([a-z-]+|\?)${tab}([0-9]+|all))$" "$log"
 # shellcheck disable=SC2016 # the dollars are awk's
 rule "asked, got and let go in that order" awk -F'\t' '$1 > $2 || $2 > $3 { bad = 1 } END { exit bad }' "$log"
 rule "with the lane and the worktree" grep -qE "${tab}check${tab}a${tab}check$" "$log"
@@ -285,7 +593,7 @@ serial "$toy/b" check
 rule "it is cut to its last lines" test "$(wc -l <"$log")" -eq 2000
 rule "and the newest is among them" grep -qE "${tab}check${tab}b${tab}check$" "$log"
 
-printf '%s\n' "0${tab}60${tab}100${tab}build${tab}x${tab}test" "100${tab}100${tab}4000${tab}build${tab}x${tab}gate" \
+printf '%s\n' "0${tab}60${tab}100${tab}build${tab}x${tab}test" "100${tab}100${tab}4000${tab}build${tab}x${tab}gate${tab}2" \
     "10${tab}15${tab}20${tab}check${tab}y${tab}clippy" >"$log"
 cp "$log" "$toy/whole"
 cat >"$toy/expected" <<'EOF'
@@ -295,6 +603,8 @@ x                        build      2    0:01:00    0:01:00    1:05:40    1:05:0
 y                        check      1    0:00:05    0:00:05    0:00:05    0:00:05
 (all)                    build      2    0:01:00    0:01:00    1:05:40    1:05:00
 (all)                    check      1    0:00:05    0:00:05    0:00:05    0:00:05
+(place all)              build      1    0:01:00    0:01:00    0:00:40    0:00:40
+(place 2)                build      1    0:00:00    0:00:00    1:05:00    1:05:00
 EOF
 rule "lock-log.sh adds it up" diff "$toy/expected" <(cd "$main" && TZ=UTC scripts/lock-log.sh)
 

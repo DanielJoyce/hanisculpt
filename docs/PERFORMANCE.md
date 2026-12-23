@@ -87,6 +87,10 @@ and after any of the renderer's tickets.
 cargo test --release -p hani-app -- --ignored --nocapture what_a_stroke_costs
 ```
 
+In a Claude session it is `HANI_CARGO_ALONE=1 scripts/cargo-serial.sh test ...`,
+and so is every other measurement here that is a test: other runs build and
+test beside one that does not ask to be alone. `bench` is alone by itself.
+
 A ring drawn on the ball the application opens with, and on the same ball at a
 quarter of the voxel size (4610 dense bricks), through the application's own
 pointer path. No renderer is involved, so the upload and draw rows are empty.

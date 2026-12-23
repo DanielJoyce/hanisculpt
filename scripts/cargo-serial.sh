@@ -1,29 +1,40 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# cargo, one build at a time on this machine, and one check beside it.
+# cargo, a few builds at a time on this machine, each with a share of it, and
+# one check beside them.
 #
 #   scripts/cargo-serial.sh test -p hani-core
 #   scripts/cargo-serial.sh check -p hani-core --tests
 #   RUSTFLAGS="-D warnings" scripts/cargo-serial.sh clippy --workspace --all-targets
+#   HANI_CARGO_ALONE=1 scripts/cargo-serial.sh test --release ... what_a_stroke_costs
 #
 # Every argument goes to cargo as it is. What this adds:
 #
-# * A lock shared by the main checkout and every worktree of it, so a second
-#   cargo waits for the first instead of running beside it. The maintainer,
-#   2026-11-30, after four builds at once took the laptop to a load of 57:
-#   "serial 1 at a time for anything implementing/compiling".
-# * A second lock, for `check` and `clippy` alone. They generate no code,
-#   link nothing and run nothing, and until 2026-12-15 one of them waited
-#   behind another worktree's whole test run, which is minutes of running
-#   tests and no compiling at all. The maintainer, that day, with six agents
-#   queued behind one lock: "Now is that a full build lock or on checks too?
-#   Because they only need full builds on tests." So: one build, test or
-#   bench at a time as before, and beside it at most one check or clippy,
-#   held to 4 jobs. Worked out, not measured: 8 threads of a test run and 4
-#   of a check are the machine's 12.
-# * CARGO_BUILD_JOBS and RUST_TEST_THREADS of 8 (4 jobs for a check that
-#   runs beside a build), unless already set.
+# * A place for each build, test or bench, on the main checkout and every
+#   worktree of it together. The maintainer, 2026-11-30, after four builds at
+#   once, each with every processor, took the laptop to a load of 57: "serial
+#   1 at a time for anything implementing/compiling". And on 2026-12-22, after
+#   agents had waited hours for one another: "the build lock could be a mutex
+#   where number of builds allowed = num cores / num jobs?" (issue 627). So a
+#   run gets `run_jobs` processors, there are as many places as the machine
+#   has room for such runs (`places_for`), and a run waits for one
+#   (`lane_take`).
+# * A run whose result is a time has the machine to itself, every place of it:
+#   `bench`, and any with HANI_CARGO_ALONE=1. (But for a check, which has its
+#   own lane.)
+# * A lane for `check` and `clippy` alone, one at a time. They generate no
+#   code, link nothing and run nothing, and until 2026-12-15 one of them
+#   waited behind another worktree's whole test run. The maintainer, that day:
+#   "Now is that a full build lock or on checks too? Because they only need
+#   full builds on tests."
+# * No lane for a call that builds nothing: `fmt`, `--version`, `test --help`.
+# * What keeps a run to its share, each unless already set: `run_jobs` as
+#   CARGO_BUILD_JOBS and as test threads, and one fewer rayon threads, which
+#   were measured at 4 (docs/PERFORMANCE.md, "A few builds at once"). A run
+#   that has the machine to itself gets 8 jobs, 8 tests at a time and as many
+#   rayon threads as rayon likes, as test runs had when the times in that
+#   document were taken.
 # * In a worktree, build folders of the worktree's own: `target/`, and
 #   `target/check/` for a check or clippy, which may run beside a build and
 #   would wait in one folder for as long as the build compiles (cargo locks a
@@ -39,7 +50,7 @@
 # * With CARGO_TARGET_DIR set, that folder in their place, not seeded, for one
 #   checkout: the first to be given it is written in it, and any other is
 #   refused (`given_folder` below). `--target-dir` is not looked at.
-# * A line for each lock taken, in `hani-cargo.log` beside the locks:
+# * A line for each lane taken, in `hani-cargo.log` beside the locks:
 #   `lane_let_go` below. `scripts/lock-log.sh` reads it back.
 # * For a test or bench run, a folder of its own in the temporary directory
 #   (`hani-test-home.XXXXXX` under ${TMPDIR:-/tmp}), removed when the run
@@ -59,7 +70,7 @@
 #   each entry, each ended by a NUL (a name may hold a newline). That is what
 #   the tests did not tidy.
 #
-# Set HANI_CARGO_NO_LOCK=1 to skip the lock (the gate takes it once, before
+# Set HANI_CARGO_NO_LOCK=1 to take no lane (the gate takes a place once, before
 # its first step that builds, holds it to the end and calls cargo under it).
 #
 # Sourced (`. scripts/cargo-serial.sh`, as gate.sh does for its logs), it
@@ -142,32 +153,155 @@ run_folder_remove() {
     fi
 }
 
-# Takes the lock of a lane, `build` or `check`, waiting for it if it must,
-# and holds it on descriptor 9 until `lane_let_go` or the end of the process
-# and of all that it started. COMMON is the repository's own folder (`.git` of
-# the main checkout); CHECKOUT and COMMAND are for the log.
+# The share of the machine that one run gets, in processors: the one number
+# that is set. HANI_CARGO_JOBS is another for a trial, and counts for the run
+# that is given it and not for those beside it.
+run_jobs=${HANI_CARGO_JOBS:-4}
+if ! [[ $run_jobs =~ ^[1-9][0-9]{0,3}$ ]]; then
+    echo "cargo-serial: HANI_CARGO_JOBS is a number of processors, not '$run_jobs'" >&2
+    exit 64
+fi
+# The most memory a run was seen to take, in GiB, rounded up: measured,
+# docs/PERFORMANCE.md, "A few builds at once".
+run_peak=5
+
+# How many runs a machine has places for: the lesser of what its processors
+# and its memory give, and never none.
+#
+#   places_for PROCESSORS GIB JOBS
+places_for() {
+    local by_processors=$(($1 / $3)) by_memory=$(($2 / run_peak)) places
+    places=$((by_processors < by_memory ? by_processors : by_memory))
+    echo $((places > 0 ? places : 1))
+}
+
+lane_say() { echo "$(basename "$0" .sh): $*; waiting" >&2; }
+
+# Becomes a flock with ARGUMENTS that ends with the process PARENT, however
+# that ends: a run that was killed does not stand in line. The signal is sent
+# only when a parent dies after it was asked for, so whether it had died by
+# then is looked at after.
+#
+#   lane_flock PARENT ARGUMENTS...
+lane_flock() {
+    # shellcheck disable=SC2016 # the dollars are the inner shell's
+    exec setpriv --pdeathsig KILL sh -c '[ "$PPID" = "$0" ] && exec flock "$@"' "$@"
+}
+
+# Opens FILE, takes its lock (`--shared` for one that others may share), and
+# leaves the descriptor in lane_opened. If it must wait it first says WHY.
+#
+#   lane_lock FILE WHY [--shared]
+lane_opened=""
+lane_lock() {
+    local parent=$BASHPID
+    exec {lane_opened}>>"$1" || return
+    if ! flock --nonblock ${3:+"$3"} "$lane_opened"; then
+        lane_say "$2"
+        (lane_flock "$parent" ${3:+"$3"} "$lane_opened")
+    fi
+}
+
+# Takes the first of the places 1 to PLACES that is free, or that comes free,
+# and sets lane_place. flock waits for one file and there is one for each
+# place, so when none is free a waiter is started for each, and the first to
+# end decides. A lock belongs to the open file and not to the process that
+# asked for it, so what a waiter got is held here. The others are stopped and
+# their files closed, which gives back a place that was got a moment later.
+#
+#   lane_take_place COMMON PLACES
+lane_take_place() {
+    local parent=$BASHPID place opened ended files=() waiters=()
+    for ((place = 1; place <= $2; place++)); do
+        exec {opened}>>"$1/hani-cargo-place-$place.lock" || return
+        files[place]=$opened
+        if flock --nonblock "$opened"; then
+            lane_place=$place
+            break
+        fi
+    done
+    if [ -z "$lane_place" ]; then
+        lane_say "every place has a run ($2), and this one is next"
+        for place in "${!files[@]}"; do
+            lane_flock "$parent" "${files[place]}" &
+            waiters[place]=$!
+        done
+        wait -n -p ended "${waiters[@]}" || return
+        for place in "${!waiters[@]}"; do
+            [ "${waiters[place]}" != "$ended" ] || lane_place=$place
+        done
+        kill "${waiters[@]}" 2>/dev/null || true
+        wait "${waiters[@]}" 2>/dev/null || true
+    fi
+    for place in "${!files[@]}"; do
+        opened=${files[place]}
+        if [ "$place" = "$lane_place" ]; then
+            lane_held+=("$opened")
+        else
+            exec {opened}>&-
+        fi
+    done
+}
+
+# Takes a lane, waiting for it if it must, and holds it until `lane_let_go` or
+# the end of the process and of all that it started. LANE is `check`, `build`
+# for a run with a share of the machine, or `alone` for one that has it to
+# itself. COMMON is the repository's own folder (`.git` of the main checkout);
+# CHECKOUT and COMMAND are for the log, and CHECKOUT for whose turn it is.
 #
 #   lane_take COMMON LANE CHECKOUT COMMAND
+#
+# `check` is one lock. The others take, in this order, each a file:
+#
+# * `hani-cargo-turn.lock` in the checkout's own git folder: two runs of one
+#   checkout share its `target/`, and take turns before either is in the line.
+# * `hani-cargo-line.lock`, the line: only the run at its head asks for what
+#   follows, and lets go of the line when it has it. So a run that wants the
+#   whole machine is not passed by the short ones that come after it, and two
+#   of them never hold half each. The kernel wakes those who wait in the order
+#   they came (640 of 640 tried on Linux 7.3; flock(2) does not promise it).
+# * `hani-cargo.lock`, the house: shared by every run that has a place, and
+#   held by one alone for `alone`, which is every place at once, however many
+#   the others count. Until issue 627 this file was the one build lock, and a
+#   checkout from before still takes it so: such a run waits until no run has
+#   a place and then has the machine to itself. It does not stand in the line,
+#   so while places are taken one after another it may wait long. Merging
+#   `main` into its branch ends that.
+# * `hani-cargo-place-N.lock`, a place.
+#
+# There is no count to go wrong: the kernel lets go of each lock when the last
+# process that holds it has ended, however it ended.
 lane_log=""
 lane_times=""
 lane_whose=""
+lane_place=""
+lane_held=()
 lane_take() {
-    local file waiting asked got name command
-    case "$2" in
-        check)
-            file="$1/hani-cargo-check.lock"
-            waiting="another check or clippy"
-            ;;
-        *)
-            file="$1/hani-cargo.lock"
-            waiting="another cargo"
-            ;;
-    esac
+    local asked got name command line places gib
     printf -v asked '%(%s)T' -1
-    exec 9>"$file"
-    if ! flock --nonblock 9; then
-        echo "$(basename "$0" .sh): $waiting is running here or in a worktree; waiting for it" >&2
-        flock 9
+    lane_place=""
+    if [ "$2" = check ]; then
+        lane_lock "$1/hani-cargo-check.lock" "another check or clippy is running here or in a worktree" || return
+        lane_held+=("$lane_opened")
+    else
+        name=$(git -C "$3" rev-parse --absolute-git-dir) || return
+        lane_lock "$name/hani-cargo-turn.lock" "another run of this checkout has not ended" || return
+        lane_held+=("$lane_opened")
+        lane_lock "$1/hani-cargo-line.lock" "other runs are in line for a place" || return
+        line=$lane_opened
+        if [ "$2" = alone ]; then
+            lane_lock "$1/hani-cargo.lock" "this run has the machine to itself, and others have not ended" || return
+            lane_place=all
+        else
+            lane_lock "$1/hani-cargo.lock" "a run that has the machine to itself has not ended" --shared || return
+        fi
+        lane_held+=("$lane_opened")
+        if [ -z "$lane_place" ]; then
+            gib=$(($(getconf _PHYS_PAGES) * $(getconf PAGESIZE) / 1024 / 1024 / 1024))
+            places=$(places_for "$(getconf _NPROCESSORS_ONLN)" "$gib" "$run_jobs")
+            lane_take_place "$1" "$places" || return
+        fi
+        exec {line}>&-
     fi
     printf -v got '%(%s)T' -1
     # The worktree's name and not its path, and of the command one plain word:
@@ -177,19 +311,20 @@ lane_take() {
     [[ $command =~ ^[a-z][a-z-]*$ ]] || command="?"
     lane_log="$1/hani-cargo.log"
     lane_times="$asked"$'\t'"$got"
-    lane_whose="$2"$'\t'"${name//[[:cntrl:]]/?}"$'\t'"$command"
+    lane_whose="${2/alone/build}"$'\t'"${name//[[:cntrl:]]/?}"$'\t'"$command${lane_place:+$'\t'$lane_place}"
 }
 
-# Lets the lane's lock go, if this process took one, and writes its line in
-# the log: when it asked for the lock, when it got it and when it let go
-# (seconds since 1970), the lane, the worktree's name and cargo's subcommand
-# (`gate` for a whole gate), with tabs between. The log is cut to its last
-# 2,000 lines when it passes 256 KiB, some 3,500 lines (arithmetic). A run
-# killed with SIGKILL writes no line, and one whose cargo outlives it writes
-# when it ended itself, though that cargo still holds the lock.
+# Lets go of what this process took, if it took a lane, and writes its line in
+# the log: when it asked for the lane, when it got it and when it let go
+# (seconds since 1970), `build` or `check`, the worktree's name, cargo's
+# subcommand (`gate` for a whole gate) and, for a build, its place, a number
+# or `all`, with tabs between. The log is cut to its last 2,000 lines when it
+# passes 256 KiB, some 3,500 lines (arithmetic). A run killed with SIGKILL
+# writes no line, and one whose cargo outlives it writes when it ended itself,
+# though that cargo still holds the lane.
 lane_let_go() {
     [ -n "$lane_log" ] || return 0
-    local let_go kept
+    local let_go kept held
     printf -v let_go '%(%s)T' -1
     (
         flock 7
@@ -200,7 +335,10 @@ lane_let_go() {
         fi
     ) 2>/dev/null 7>>"$lane_log" || true
     lane_log=""
-    exec 9>&-
+    for held in "${lane_held[@]}"; do
+        exec {held}>&-
+    done
+    lane_held=()
 }
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -208,6 +346,19 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then
 fi
 
 set -euo pipefail
+
+# What builds nothing takes no lane and makes nothing: a cargo with no
+# subcommand or with one that only reads or formats the sources, and one asked
+# for help or its version straight after its subcommand. Further on, such a
+# word may be for the program that is run.
+words=("$@")
+[[ ${words[0]:-} != +* ]] || words=("${words[@]:1}")
+case "${words[0]:-}" in
+    "" | help | version | --list | -h | --help | -V | --version | fmt | metadata | tree) exec cargo "$@" ;;
+esac
+case "${words[1]:-}" in
+    -h | --help | -V | --version) exec cargo "$@" ;;
+esac
 
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 main=$(dirname "$common")
@@ -226,17 +377,28 @@ for argument in "$@"; do
     esac
 done
 
-# Which lock, and which build folder: see the head of this file.
+# Which lane, and which build folder: see the head of this file.
 lane="build"
+[ -z "${HANI_CARGO_ALONE:-}" ] || lane="alone"
 case "$subcommand" in
     check | c | clippy) lane="check" ;;
+    bench) lane="alone" ;;
 esac
 
-if [ "$lane" = check ] && [ -z "${HANI_CARGO_NO_LOCK:-}" ]; then
-    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+if [ "$lane" = alone ]; then
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
+    export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
+else
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$run_jobs}"
+    export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$run_jobs}"
+    # nextest gives each test a process, and so a rayon pool of its own: the
+    # two multiply there.
+    export NEXTEST_TEST_THREADS="${NEXTEST_TEST_THREADS:-$run_jobs}"
+    if [ "$subcommand" = nextest ]; then
+        export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
+    fi
+    export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-$((run_jobs > 1 ? run_jobs - 1 : 1))}"
 fi
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
-export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
 
 # Refuses a CARGO_TARGET_DIR that is another checkout's: cargo would call that
 # one's crates fresh and run its code (see the head of this file). A folder is
