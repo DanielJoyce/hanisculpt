@@ -78,40 +78,53 @@ impl Hani {
     /// What was to be put in the document's place is here: do `action`, and
     /// ask first if there is work the answer before it was not about. Or
     /// nothing is (`None`), and the document stays.
+    ///
+    /// A gesture in hand is ended before the marker is looked at: some mark
+    /// the document only at their release, which may be owed still.
     pub(super) fn replace_now(&mut self, action: Option<PendingAction>) -> Task<Message> {
-        let stands = self.the_answer_stands();
-        match action {
-            Some(action) if stands => self.run_pending(action),
-            Some(action) => self.guard(action),
-            None => Task::none(),
-        }
+        let Some(action) = action else {
+            self.the_answer_stands();
+            return Task::none();
+        };
+        let ended = self.end_gestures();
+        let replaced =
+            if self.the_answer_stands() { self.run_pending(action) } else { self.guard(action) };
+        Task::batch([ended, replaced])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::{Scratch, app, app_with_unsaved_work, digest, update};
-    use crate::message::ImportPayload;
+    use crate::app::test_support::{
+        Scratch, amount_step, app, app_with_unsaved_work, centre_of_viewport, digest, press,
+        release, update, with_ball,
+    };
+    use crate::message::{AfterFetch, ImportPayload, ShelfMessage};
     use hani_core::PrimitiveKind;
 
-    /// The two ways from an answer to a document in the place of this one.
+    /// The ways from an answer to a document in the place of this one.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Road {
         Open,
         Import,
+        /// A sculpt kept in the browser, fetched after the answer. The same
+        /// code runs on the desktop, so it is driven here.
+        Shelf,
     }
 
-    const ROADS: [Road; 2] = [Road::Open, Road::Import];
+    const ROADS: [Road; 3] = [Road::Open, Road::Import, Road::Shelf];
 
     impl Road {
-        /// The menu item: the chooser is up after it, or the question is.
+        /// The menu item: the chooser is up after it, or the sculpt being
+        /// fetched, or the question is up.
         fn ask(self, app: &mut Hani) {
             update(
                 app,
                 match self {
                     Road::Open => Message::OpenRequested,
                     Road::Import => Message::ImportRequested,
+                    Road::Shelf => Message::Shelf(ShelfMessage::Open("Kept".into())),
                 },
             );
         }
@@ -121,26 +134,36 @@ mod tests {
             match self {
                 Road::Open => {
                     let path = folder.join("chosen.hani");
-                    crate::app::test_support::with_ball(6.0).save_project(&path);
+                    with_ball(6.0).save_project(&path);
                     update(app, Message::OpenChosen(Some(path)));
                 }
                 Road::Import => {
                     update(app, Message::ImportChosen(Some(folder.join("chosen.stl"))));
                     update(app, Message::ImportLoaded(a_mesh_read()));
                 }
+                Road::Shelf => {
+                    let bytes = with_ball(6.0).project_bytes().unwrap();
+                    update(app, fetched(Ok(Some(std::sync::Arc::new(bytes)))));
+                }
             }
         }
 
-        /// The chooser dismissed.
+        /// The chooser dismissed, or the sculpt not there any more.
         fn dismiss(self, app: &mut Hani) {
             update(
                 app,
                 match self {
                     Road::Open => Message::OpenChosen(None),
                     Road::Import => Message::ImportChosen(None),
+                    Road::Shelf => fetched(Ok(None)),
                 },
             );
         }
+    }
+
+    fn fetched(result: Result<Option<std::sync::Arc<Vec<u8>>>, String>) -> Message {
+        let name = "Kept".into();
+        Message::Shelf(ShelfMessage::Fetched { name, result, then: AfterFetch::Open })
     }
 
     fn a_mesh_read() -> ImportPayload {
@@ -187,6 +210,40 @@ mod tests {
                 discard(&mut app);
                 change(&mut app);
                 road.choose(&mut app, &folder);
+                discard(&mut app);
+                assert_ne!(app.documents, documents, "{road:?}: Discard did not go on");
+            }
+        }
+    }
+
+    /// A gesture still in hand when the file is there is work as well: a
+    /// stroke held, and a step of the mask's Amount, which marks the document
+    /// at a release still owed. It is ended, as one entry, and asked about.
+    #[test]
+    fn a_gesture_in_hand_when_the_file_is_there_is_asked_about() {
+        for road in ROADS {
+            for stroke in [true, false] {
+                let folder = Scratch::new("let-go-in-hand");
+                let mut app = app();
+                if !stroke {
+                    update(&mut app, Message::ToolChanged(Tool::Mask));
+                    press(&mut app, centre_of_viewport());
+                    release(&mut app);
+                }
+                app.unsaved = false;
+                road.ask(&mut app);
+                let (documents, entries) = (app.documents, app.history.stats().undo_entries);
+                if stroke {
+                    press(&mut app, centre_of_viewport());
+                } else {
+                    update(&mut app, amount_step(0.6));
+                }
+                assert_eq!(app.history.stats().undo_entries, entries, "nothing is in hand");
+
+                road.choose(&mut app, &folder);
+                assert!(app.confirm.is_some(), "{road:?}, stroke {stroke}: replaced unasked");
+                assert_eq!(app.documents, documents, "{road:?}, stroke {stroke}");
+                assert_eq!(app.history.stats().undo_entries, entries + 1, "{road:?}, {stroke}");
                 discard(&mut app);
                 assert_ne!(app.documents, documents, "{road:?}: Discard did not go on");
             }
@@ -247,6 +304,7 @@ mod tests {
                                 hani_core::import::read_path(&missing).map(|_| unreachable!());
                             update(&mut app, Message::ImportLoaded(ImportPayload::new(failed)));
                         }
+                        Road::Shelf => update(&mut app, fetched(Err("no store".into()))),
                     }
                     assert!(app.status.starts_with("could not "), "{}", app.status);
                 }
@@ -301,32 +359,5 @@ mod tests {
         Road::Import.choose(&mut app, &folder);
         assert!(app.confirm.is_some(), "two bodies were replaced on another's answer");
         assert_eq!(app.documents, documents);
-    }
-
-    /// A sculpt kept in the browser is fetched after the answer, and what is
-    /// done until it comes is asked about too.
-    #[test]
-    fn a_sculpt_fetched_from_the_browser_asks_the_same() {
-        use crate::message::{AfterFetch, ShelfMessage};
-        let bytes = std::sync::Arc::new(app().project_bytes().unwrap());
-        for changed in [false, true] {
-            let mut app = app_with_unsaved_work();
-            let documents = app.documents;
-            update(&mut app, Message::Shelf(ShelfMessage::Open("Kept".into())));
-            discard(&mut app);
-            if changed {
-                change(&mut app);
-            }
-            update(
-                &mut app,
-                Message::Shelf(ShelfMessage::Fetched {
-                    name: "Kept".into(),
-                    result: Ok(Some(std::sync::Arc::clone(&bytes))),
-                    then: AfterFetch::Open,
-                }),
-            );
-            assert_eq!(app.confirm.is_some(), changed);
-            assert_eq!(app.documents == documents, changed);
-        }
     }
 }
