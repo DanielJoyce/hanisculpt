@@ -1240,15 +1240,15 @@ mod tests {
         // The guard that keeps this from becoming a way to open an arbitrary
         // file with an arbitrary program.
         //
-        // `/bin/echo` rather than `/bin/true`: macOS ships no `/bin/true`, and
-        // that alone failed this test the first time the crate was built there
-        // -- the guard was fine, the fixture was not. Windows gets `cmd.exe`
-        // for the same reason. All three exist and all three spawn, which is
-        // the only property the passing cases need.
+        // `/usr/bin/true` and not `/bin/true`, which macOS does not have.
+        // Windows gets `cmd.exe`. All that the passing cases need is that it
+        // is there and starts. It must also say nothing: what a slicer writes
+        // goes where this program's own output goes, past the test runner,
+        // and an `echo` here cut another test's line in two in CI.
         let slicer = if cfg!(target_os = "windows") {
             PathBuf::from(r"C:\Windows\System32\cmd.exe")
         } else {
-            PathBuf::from("/bin/echo")
+            PathBuf::from("/usr/bin/true")
         };
         assert!(open(&slicer, Path::new("/tmp/x.hani")).is_err());
         assert!(open(&slicer, Path::new("/tmp/x")).is_err());
