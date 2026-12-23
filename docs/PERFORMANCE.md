@@ -2584,7 +2584,9 @@ What it says:
   the lead's ruling in the brief: it is what a copy holds, and what is wanted is a
   coarse preview while a map this size is dragged, as a shape has
   (`app/insert_preview.rs`), or a stamp that reads the body a slab at a
-  time as `Join::add` does and has no box to outgrow. Neither is built.
+  time as `Join::add` does and has no box to outgrow. Since issue 281 a
+  stamp copies nothing: "A map dragged large", below, has what a move
+  costs now.
 - **The release in Transform is a quarter of what it was** at 64 voxels
   across. It reads the bricks the stroke wrote, once, where it built the
   map's shape and its plate again as a solid, voxel by voxel over the
@@ -4084,6 +4086,86 @@ memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
 for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
+
+### A map dragged large (2026-12-23, issue 281)
+
+One move of a displacement map held at its largest was a quarter to a
+third of a second. The stamp copied its whole box of the body as it was
+before the stroke, 67 million samples, and then asked the map at every
+voxel of the box within its reach. Most of that box is out of the map's
+reach, or is solid before and after.
+
+**What changed** (`hani-core`, `solid/relief.rs`, `solid/relief/coarse.rs`,
+`volume.rs`):
+
+- **No copy.** The stroke's undo record already has every brick an edit
+  writes as it was before the stroke, so the stamp reads that
+  (`Volume::edit_voxels_since`). A brick the stamp does not write is not
+  read at all.
+- **Only near what it changes.** The box is judged first in blocks of 4
+  voxels a side, from the least and the most each block of the map's own
+  field and of the surface's height can be. A block that cannot change is
+  left, and one that can only be filled is filled, without asking a voxel.
+  Blocks asked voxel by voxel at the largest: 25,949 (Stud), 13,645 (Horn)
+  and 19,538 (Shingle), counted, of about a million in the box
+  (arithmetic: 67 million over 64).
+- **The map's levels are flat arrays**, and not bodies of bricks: a voxel
+  asked cost 115 to 140 ns on one thread and costs 109 to 115.
+
+What is set down is, to the bit, what a stamp that asks every voxel sets
+down: a property test holds it to that, for maps drawn at random, under the
+mask and off the model's edge. It is not always what the code before set
+down. That left out a brick by the surface's height and slope at the brick's
+middle alone (`stamp.outside(middle)` in `Join::stamp`), which on uneven
+ground is an estimate, and so it missed whole bricks of a map about as wide
+as what it was set on. The review of pull request 662 counted it, for a Stud
+on a ball of radius 34 voxels: none of 12 stamps differ at 32 to 64 voxels
+across, 4 of 12 at 80, 11 at 96 and all 12 at 128. With that one skip taken
+out of the old code, 0 of 1,044 moves differ. On a ball the size of the
+starting one it found no stamp that differs, at 48 to 280 voxels across.
+
+**Measured** in release on the i7-10850H laptop (12 threads) with the two
+instruments of "A map held at its largest" above, the same tests on
+`origin/main` (`c05c03d3`) and on this branch, one run each, other builds
+on the machine waiting while each ran. **The load average was 13.8 as the
+first began and 6.7 as it ended, and 5.8 and 8.2 for the second**
+(`uptime`). Milliseconds a move, in Sculpt; in Transform within 31 of it
+before and 2 after:
+
+| | Voxels across | Before | After | Of it, writing | Of it, finding the size |
+|---|---:|---:|---:|---:|---:|
+| Stud, at its largest | 280 | 245 | **32** | 191.7 to 18.7 | 35 to 6 |
+| Horn, at its largest | 281 | 272 | **21** | 214.7 to 9.7 | 32 to 6 |
+| Shingle, at its largest | 301 | 222 | **35** | 162.2 to 19.8 | 33 to 8 |
+| Stud, Horn, Shingle | 64 | 6.0 / 7.0 / 6.3 | 3.4 / 3.0 / 2.9 | | |
+
+With symmetry, all the stamps together held to what one may be, Stud /
+Horn / Shingle:
+
+| | Stamps | Before | After |
+|---|---:|---:|---:|
+| No mirror | 1 | 228 / 266 / 212 | **24 / 18 / 28** |
+| Mirror X | 2 | 265 / 319 / 272 | **32 / 24 / 35** |
+| Mirrors X, Y and Z | 8 | 343 / 409 / 341 | **54 / 50 / 72** |
+| Eight copies round an axis | 8 | 361 / 420 / 353 | **56 / 47 / 95** |
+| Sixteen copies round an axis | 16 | 457 / 491 / 433 | **81 / 78 / 101** |
+| Sixteen copies and three mirrors | 64 | 682 / 670 / 633 | **173 / 147 / 210** |
+
+The release in Transform, which reads the bricks the stroke wrote, is as
+it was: 25 to 43 ms before and 24 to 48 after, at the largest.
+
+**No preview was built.** The ticket's other way was a coarse picture of
+the map while the pointer moves, set down once on release. One map at its
+largest is at about 30 ms without it, and what is drawn is what will be
+set down.
+
+**Not done.** With three mirrors or more a move is 50 to 210 ms: the
+surface of many maps, and finding the size, 11 to 41 ms of it. The bound
+on the size is the same 67 million voxels, though nothing is copied now
+that would need it (issue 282). A map that leans far past its square has a
+finest level of up to 256 MB (arithmetic), which is kept until the library
+is read again; one that leans no further than its own half-width, about
+27 MB, and the Stud's is about 4.
 
 ### A copy of a body shares its bricks (2026-12-23, issue 649)
 

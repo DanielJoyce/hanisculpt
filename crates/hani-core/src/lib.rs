@@ -127,6 +127,6 @@ pub use undo::{
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{
-    BrickPreview, BrickVerdict, EditCost, PlanStats, Sampler, Settled, Volume, VolumeStats,
+    BrickPreview, BrickVerdict, EditCost, Held, PlanStats, Sampler, Settled, Volume, VolumeStats,
     VoxelEdit,
 };
