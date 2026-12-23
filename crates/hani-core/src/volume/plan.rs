@@ -28,8 +28,9 @@ use crate::paint::field::bricks_between;
 /// Measured, and it matters in both directions. Sending a small stamp to a
 /// thread pool cost more than it saved and put the fast drag case over its
 /// budget. Two bricks' worth of voxels sits comfortably between the two
-/// regimes, and the mask's and the paint's edits were measured against it
-/// too: `docs/PERFORMANCE.md`, under issue 667.
+/// regimes. The mask's edits and the paint's break even below it, at about a
+/// third of a brick and at one (`docs/PERFORMANCE.md`, under issue 667), so
+/// neither is ever sent out at a loss.
 pub(crate) const PARALLEL_VOXEL_THRESHOLD: i64 = 2 * BRICK_VOXELS as i64;
 
 /// What is known about one brick before an edit decides whether to touch it.

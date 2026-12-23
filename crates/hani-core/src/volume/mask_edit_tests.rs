@@ -218,3 +218,46 @@ fn a_mask_brush_opens_no_brick_it_has_nothing_to_give() {
     let box_of_it = 41_u64.pow(3);
     assert!(opened > 0 && opened < box_of_it, "opened {opened} of {box_of_it}");
 }
+
+/// From how many voxels an edit of the mask or of the paint is worth sending
+/// to the cores: the same box on one and across them, the pool left to go to
+/// sleep before each as it is between two events. To see both sides of
+/// [`super::plan::PARALLEL_VOXEL_THRESHOLD`], set it to 1 for the run.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_an_edit_across_the_cores_costs() {
+    let time = |edit: &dyn Fn(&mut Volume, usize)| {
+        let mut volume = Volume::new(1.0);
+        volume.seed_sphere(Vec3::ZERO, 26.0);
+        volume.begin_stroke();
+        let mut took: Vec<f64> = (0..41)
+            .map(|round| {
+                std::thread::sleep(std::time::Duration::from_millis(3));
+                let started = web_time::Instant::now();
+                edit(&mut volume, round);
+                started.elapsed().as_secs_f64() * 1e6
+            })
+            .collect();
+        took.sort_by(f64::total_cmp);
+        took[took.len() / 2]
+    };
+    // A distance and a blend, which is about what a stamp does with a voxel.
+    let amount = |at: Vec3, round: usize| ((at.length() * 6.0) as usize + round) as u8;
+    for side in [4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 64] {
+        let (lo, hi) = (IVec3::splat(-side / 2), IVec3::splat(side / 2 - 1));
+        let mask = |volume: &mut Volume, round: usize| {
+            volume.edit_mask(lo, hi, |_, at, _| amount(at, round));
+        };
+        let paint = |volume: &mut Volume, round: usize| {
+            volume.edit_paint(lo, hi, |_, at, _, _| [amount(at, round), 40, 30, 255]);
+        };
+        eprintln!(
+            "{:>7} voxels of 8 bricks: mask {:7.1} us on one core, {:7.1} across; paint {:7.1}, {:7.1}",
+            side.pow(3),
+            without_settled(|| time(&mask)),
+            time(&mask),
+            without_settled(|| time(&paint)),
+            time(&paint),
+        );
+    }
+}

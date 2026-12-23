@@ -425,3 +425,60 @@ mod tests {
         assert_eq!(profile[4..], was[4..], "past the eraser's radius");
     }
 }
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+    use crate::brush::BrushDirection;
+
+    /// The twin of the paint's `what_a_stamp_of_paint_costs`.
+    #[test]
+    #[ignore = "a measurement, not a claim: run by hand, in release"]
+    fn what_a_stamp_of_the_mask_costs() {
+        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0)] {
+            let brush = Brush { radius, ..Brush::default() };
+            // Twenty stamps a quarter of a radius apart, as a stroke lays
+            // them; the middle of eleven strokes, each on what the last left.
+            let mut volume = Volume::new(voxel);
+            volume.seed_sphere(Vec3::ZERO, 30.0);
+            let mut time_of = |op: MaskOp| {
+                let mut took: Vec<f64> = (0..11)
+                    .map(|_| {
+                        let mut stroke = MaskStroke::new();
+                        let mut scratch = BrushScratch::new();
+                        volume.begin_stroke();
+                        stroke.begin();
+                        let started = web_time::Instant::now();
+                        for step in 0..20 {
+                            let at = Vec3::new(step as f32 * radius * 0.25, 0.0, 30.0);
+                            let stamp = Stamp::new(at, Vec3::Z, BrushDirection::Add);
+                            let off = Symmetry::OFF;
+                            stroke.stamp(
+                                &brush,
+                                &mut volume,
+                                &stamp,
+                                op,
+                                off,
+                                Vec3::ZERO,
+                                &mut scratch,
+                            );
+                        }
+                        let each = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
+                        let _ = volume.end_stroke();
+                        each
+                    })
+                    .collect();
+                took.sort_by(f64::total_cmp);
+                took[took.len() / 2]
+            };
+            let raise = time_of(MaskOp::Raise);
+            let blur = time_of(MaskOp::Blur);
+            let lower = time_of(MaskOp::Lower);
+            eprintln!(
+                "{:.0} voxels of radius at {voxel} mm: raise {raise:.3} ms a stamp, blur \
+                 {blur:.3}, lower {lower:.3}",
+                radius / voxel
+            );
+        }
+    }
+}
