@@ -308,8 +308,9 @@ class WhatTheSourcesRead(unittest.TestCase):
                 self.assertEqual(reads("crates/a/src/b/c.rs", text, "crates/a", files_too), [])
 
 
-# A cargo that builds nothing: it says what crates there are, passes a check,
-# and "runs" the one test each crate has if a name given is in its name.
+# A cargo that builds nothing: it says what crates there are, says that it
+# finished (the gate fails a step whose cargo did not), and "runs" the one test
+# each crate has if a name given is in its name.
 CARGO = """#!/usr/bin/env python3
 import os, sys
 arguments = sys.argv[1:]
@@ -317,6 +318,8 @@ with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(" ".join(arguments) + "\\n")
 if arguments[0] == "metadata":
     print(open(os.environ["FAKE_METADATA"]).read())
+else:
+    print("    Finished `dev` profile in 0s", file=sys.stderr)
 if arguments[0] == "test":
     if os.environ.get("FAKE_EDIT"):
         was = open(os.environ["FAKE_EDIT"]).read()
@@ -601,7 +604,7 @@ class TheGate(ARepository):
     def test_what_it_does_not_take_is_refused(self):
         for arguments in (["--tests"], ["--tests", ""], ["--tests", "--ignored"]):
             self.assertEqual(self.gate(*arguments)[0], 64, arguments)
-        for arguments in (["--changed", "core"], ["--other"], ["nothing"]):
+        for arguments in (["--changed", "core"], ["--other"], ["nothing"], [" "]):
             self.assertEqual(self.gate(*arguments)[0], 64, arguments)
 
 

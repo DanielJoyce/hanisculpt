@@ -22,7 +22,7 @@ Probes are untracked files while they run, and come out again. Keep copies of th
 
 ## The machine is the maintainer's laptop
 
-- **One build at a time, and one check beside it.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). `check` and `clippy` do not wait behind another worktree's test run; a test does. Run a narrow test by name unless a whole suite is the point.
+- **A few builds at once, and one check beside them.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). `check` and `clippy` do not wait behind another worktree's test run; a test waits for one of the machine's places. A run whose result is a time is `bench`, or has `HANI_CARGO_ALONE=1` before it: it has the machine to itself, so keep it short. Run a narrow test by name unless a whole suite is the point.
 - **Read which gate the author quotes,** for which commit, and what it left out. `scripts/gate_reach.py` in your worktree says what it should have been.
 - **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`). A command that runs for more than about three minutes is moved to the background by the harness, whatever timeout you gave it: start nothing else that builds, do not poll, and wait for its notification.
 - **Do not launch the application or touch the desktop.** Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.

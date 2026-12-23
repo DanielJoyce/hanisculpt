@@ -3942,6 +3942,86 @@ with two (the first and the last from the tables above, the middle one a guess).
 | One at a time | 10.5 h | 5.2 min | 3.9 min | 12.5 min |
 | Three places | 1.9 h | 3.6 min | 1.4 min | 14.9 min |
 
+### A run with nothing beside it (2026-12-22, issue 634)
+
+A run's threads are fixed when it starts, and it cannot know who will join it.
+The application's tests alone, and joined after 60 s by the engine's tests and
+a second run of the application's, each of those at 4 and 3. The same laptop
+and the same instrument, at 05803276, all built before, one run each. The
+machine was held for each round, so no other build or test was beside it.
+
+| First run's threads | Alone | Joined: first run | Engine | Second application | All done after | Highest memory of the first | Load when the first ended |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 and 3 | 357 s (above) | 576 s | 323 s | 577 s | 637 s | 3.4 GiB | 8.5 |
+| 8 and 4 | 296 s | 489 s | 366 s | 580 s | 641 s | 4.5 GiB | 11.1 |
+| **8 and 12** | 245 s (above) | 410 s | 415 s | 592 s | 653 s | 5.6 GiB | 21.0 |
+
+So a run that begins with every other place empty has 8 and 12: 112 s less by
+itself. Joined, it is 166 s sooner, the short run beside it 92 s later (29 in a
+hundred) and the long one 15 s; the three times add up to 59 s less, and the
+last is done 16 s later. The last two are small enough to be the noise of one
+run each. The first run then uses more of the processors for the same tests:
+2735 s of them against 2116 s.
+
+The runs in the lock's log played again as above (200 by then), by arithmetic
+and with the speeds of this table, those for two at once a guess: 55 to 59 of
+them begin with nothing beside them, and from asked to done is 4.3 min in the
+mean against 4.9, and for the runs under 2 min 1.7 against 1.9.
+
+### What an application costs to start (2026-12-22, issue 631)
+
+The application's 2,023 tests start it 4,888 times (counted in one run), each
+time on the 30 mm ball. The ticket took the ball for most of it, to be made
+once and cloned. It is not most of it, and a clone is no cheaper: a brick's
+voxels are its own (`Brick::Dense` is a box), so a copy of the ball writes the
+same 42 MB. What was done instead is to the start a user runs.
+
+The i7-10850H laptop, dev profile (`opt-level = 3` for the engine), the median
+of 25, milliseconds, by a timing test not kept; load 5 to 10 before, 4 to 6
+after:
+
+| | 12 threads, before | after | 1 thread, before | after |
+|---|---:|---:|---:|---:|
+| One application, `Hani::with_tablet` | 29.2 | **17.2** | 86.3 | **52.6** |
+| Seeding the ball | 16.7 | 16.8 | 16.6 | 17.0 |
+| Copying the ball | 15.8 | 15.7 | 15.6 | 15.7 |
+| Meshing its 872 bricks | 8.1 | 7.3 | 47.3 | 39.9 |
+| The advice on detail, which asks the body's bounds | 2.1 | 1.1 | 13.1 | 3.4 |
+| Drawing the six built-in pictures, twice a start | 4.6 | 0.0 | 4.7 | 0.0 |
+
+The lines are each timed alone and do not add up to the first: memory given
+back by one is had cheaply by the next. Three things were mended.
+
+- **A brick with no voxels of its own** beside one that has them gathered its
+  34-cubed apron before it was known to be empty: 544 of the ball's 552, none
+  of which has a triangle. The layer of each neighbour that the apron reads is
+  now read in place (`Volume::neighbourhood_has_no_surface`): 9.6 to 2.7 ms
+  for the 552, old and new in one process on one thread.
+- **`Volume::surface_bounds`** went voxel by voxel, with a branch and the
+  voxel's place worked out for each; it goes a line at a time: 17.0 to 3.3 ms, measured the same way.
+- **The built-in decal pictures** are drawn once a run.
+
+The application's tests, already built, `HANI_CARGO_ALONE=1`, one run each:
+
+| | Time | Processor time | Load, before and after the run |
+|---|---:|---:|---|
+| Before, at 05803276, 2,022 tests | 243 s | 2,622 s | 7.0, 14.6 |
+| After, 2,023 tests | 217 s | 2,312 s | 3.4, 15.0 |
+
+The desktop was busier at the start of the first, so some of the difference
+may be that. 34 ms a start would be 165 s of processor time (arithmetic); the
+rest is not accounted for one by one: other remeshes and bounds in the tests,
+and `join_tests`, which no longer runs the old default where it only printed
+it.
+
+Tried and dropped: writing the ball a line at a time (16.4 and 16.2 ms, the
+compiler did it already; about 9 of them are the system handing out the
+memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
+for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
+a start on one thread (arithmetic), which only tests would do, in the door
+every remesh goes through.
+
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

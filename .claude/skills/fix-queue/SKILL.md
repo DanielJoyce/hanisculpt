@@ -19,7 +19,7 @@ If the queue came from the `pick` skill in this session, both steps are done: th
 
 ## For each ticket (or group), in order
 
-**Only one thing builds on this machine.** A fixer and a reviewer never run at the same time, and the next fixer starts when the pull request before it has merged. Up to four `scout` agents may read beside a build.
+**The machine builds three things at once** (`scripts/cargo-serial.sh`: its processors by four). So no more than three agents that build, fixers and reviewers counted together: a fourth only waits. With one build at a time and four agents, on 2026-12-22, a fixer waited 240 of its 300 minutes for the lock. Tickets on the same files go one after the other. Up to four `scout` agents may read beside them. `scripts/lock-log.sh` says who waited.
 
 1. **Brief the fixer.** Start an agent of type `fixer` with `model: "opus"` and `isolation: "worktree"` **on the call itself**, and a name to send messages to. The definition names both too, and that is not enough: the first fixer started under it (2026-12-05, issue 301) was given a name and neither of the two on the call, was started as a teammate of the session, ran on the lead's model and was given no worktree. If the type is not found (a session that was open before `.claude/agents/` existed does not know it), start a `general-purpose` agent the same way whose prompt begins by telling it to read `.claude/agents/fixer.md` and take it as its instructions. Then look: `git worktree list` shows a worktree of its own, and the main checkout is still on your branch. Its standing rules are its own, so the brief is only what is particular:
    - the ticket numbers, and the maintainer's own words on them, quoted;
@@ -33,7 +33,7 @@ If the queue came from the `pick` skill in this session, both steps are done: th
    - what holds the merge goes back to the same fixer (SendMessage to it by name) as a second commit: the findings, the reviewer's probes, and what is NOT for this round;
    - what is a ticket, file now: `gh issue create`, with how it was shown and whether it was on `main` already;
    - a wording fault in something a user reads, you may mend yourself in a commit of words only.
-4. **Second round:** send the new commit to the same reviewer (SendMessage) for a re-check limited to what changed. The second commit is gated by `scripts/gate.sh --changed`, or by `--tests` where that is still everything; the fixer's report quotes the line that says what was left out.
+4. **Second round:** send the new commit to the same reviewer (SendMessage) for a re-check limited to what changed. The second commit is gated by `scripts/gate.sh --tests NAME...`, as the first; the fixer's report quotes the line that says what was left out.
 5. **A third round that still fails review** goes to a Fable agent, not back to the same fixer: start a `fixer` with `model: "fable"` on the call, on the same branch, with the whole history of findings. (The maintainer, 2026-11-30: "If an opus agent seems stuck then feel free to hand off to a fable instance. Especially after 3 tries.")
 6. **When the verdict is merge and CI is green,** run the `land` skill on the pull request. Then the next ticket.
 
