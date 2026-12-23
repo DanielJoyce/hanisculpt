@@ -23,30 +23,34 @@ name: Release
 # handed a tester a moving target while he was mid-way through reproducing an
 # updater defect.
 #
-# `paths-ignore` skips the run entirely rather than producing a skipped one, so
+# `paths` skips the run entirely rather than producing a skipped one, so
 # `run_number` does not advance and the build ordinals stay gapless. A push
-# touching code AND documentation still releases: the filter only skips when
-# EVERY changed file matches, which is the behaviour we want. A release with no
+# touching code AND documentation still releases: one changed file that is let
+# through is enough, which is the behaviour we want. A release with no
 # code change at all is still one `workflow_dispatch` away.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - '!.gitignore'
       # What the agents' workflow is made of (docs/AGENT-WORKFLOW.md): none
       # of it is in a build.
-      - '.claude/**'
-      - 'scripts/cargo-serial.sh'
-      - 'scripts/gate.sh'
-      - 'scripts/gate_reach.py'
-      - 'scripts/gate_reach_test.py'
-      - 'scripts/lock-log.sh'
-      - 'scripts/seed-target.sh'
-      - 'scripts/test-cargo-serial.sh'
-      - 'scripts/trees.sh'
+      - '!.claude/**'
+      - '!scripts/cargo-serial.sh'
+      - '!scripts/gate.sh'
+      - '!scripts/gate_reach.py'
+      - '!scripts/gate_reach_test.py'
+      - '!scripts/lock-log.sh'
+      - '!scripts/seed-target.sh'
+      - '!scripts/test-cargo-serial.sh'
+      - '!scripts/trees.sh'
+      # The Help pages are compiled into the application (issue 618). Last,
+      # since the last line that matches a file decides.
+      - 'docs/help/**'
   workflow_dispatch:
     inputs:
       all_platforms:
@@ -216,7 +220,7 @@ jobs:
       # **Read the ordinal back out of the binary that was just built.**
       #
       # This step exists because of one specific, silent failure. `build.rs`
-      # returns early when `HANI_COMMIT` is set -- which this workflow sets --
+      # returns early when `HANI_COMMIT` is set -- which a workflow may do --
       # so a `HANI_BUILD` emission placed after that guard never runs; and
       # `Swatinem/rust-cache` will happily serve a warm build-script output, so
       # a binary can be published reporting the PREVIOUS run's ordinal with

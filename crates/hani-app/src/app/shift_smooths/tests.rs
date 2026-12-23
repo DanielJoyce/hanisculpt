@@ -7,8 +7,8 @@
 //! application's messages and pointer events, with a frame between moves
 //! as the window gives them (`row_tests::drag`).
 
-use super::super::row_tests::{CENTRE, digest, drag, held, line};
-use super::super::test_support::{app, same_field, update};
+use super::super::row_tests::{CENTRE, drag, held, line};
+use super::super::test_support::{app, digest, same_field, update};
 use super::*;
 use crate::app::adding::Insert;
 use crate::app::maps::MapOf;

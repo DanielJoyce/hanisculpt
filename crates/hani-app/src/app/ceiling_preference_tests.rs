@@ -60,7 +60,7 @@ fn under_the_charge(app: &mut Hani, less: u64) {
 #[derive(Debug, PartialEq)]
 struct Kept {
     metas: Vec<hani_core::paint::layers::LayerMeta>,
-    paint: Vec<hani_core::paint::field::Rgba>,
+    paint: hani_core::testing::Bytes,
     revision: u64,
     charged: u64,
 }
@@ -68,7 +68,7 @@ struct Kept {
 fn kept(app: &Hani) -> Kept {
     Kept {
         metas: app.doc.active_volume().layers().metas(),
-        paint: painted(app),
+        paint: paint_bytes(app),
         revision: app.history.revision(),
         charged: charged(app),
     }

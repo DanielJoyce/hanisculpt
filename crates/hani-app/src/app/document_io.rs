@@ -932,7 +932,7 @@ mod export_tests {
     }
 
     use hani_core::BrickCoord;
-    use hani_core::testing::Scratch;
+    use hani_core::testing::{Scratch, assert_same_bytes};
 
     fn app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
@@ -1339,7 +1339,7 @@ mod export_tests {
         assert!(report.is_printable());
         let mut expected = Vec::new();
         hani_core::export::stl::write(&mesh, &mut expected).unwrap();
-        assert_eq!(written, expected, "the N-body path changed a one-body STL");
+        assert_same_bytes(&written, &expected, "a one-body STL by the N-body path");
     }
 
     /// The user's own filament slots reach the exported package.

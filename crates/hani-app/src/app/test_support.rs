@@ -100,27 +100,43 @@ pub(super) fn same_field(one: &Hani, other: &Hani) -> bool {
     hani_core::testing::same_field(one.doc.active_volume(), other.doc.active_volume())
 }
 
-/// Every byte of the mask over every brick of the body, in order: what two
-/// masks are compared by, bit for bit. Resolved, so a test that changes
-/// the polarity compares that besides. Moved here from
-/// `sketch_mask_tests.rs` for the Move's (issue 424).
-pub(super) fn mask_bytes(app: &Hani) -> Vec<u8> {
-    let volume = app.doc.active_volume();
-    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
-    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-    let dim = hani_core::BRICK_DIM as i32;
-    let mask = volume.mask();
-    coords
-        .into_iter()
-        .flat_map(|coord| {
-            let origin = coord.origin();
-            (0..dim).flat_map(move |z| {
-                (0..dim)
-                    .flat_map(move |y| (0..dim).map(move |x| origin + glam::IVec3::new(x, y, z)))
-            })
-        })
-        .map(|cell| mask.at(cell))
-        .collect()
+/// Every bit of the active body's field in one number, the bricks it stores
+/// among it: [`hani_core::testing::field_digest`]. Two applications both at
+/// hand are asked with [`same_field`], or with
+/// [`hani_core::testing::same_bricks_and_field`], which hash nothing.
+pub(super) fn digest(app: &Hani) -> u64 {
+    hani_core::testing::field_digest(app.doc.active_volume())
+}
+
+/// Every byte of the active body's mask over every brick of the body, in
+/// order, the polarity resolved: [`hani_core::testing::mask_bytes`].
+pub(super) fn mask_bytes(app: &Hani) -> hani_core::testing::Bytes {
+    hani_core::testing::mask_bytes(app.doc.active_volume())
+}
+
+/// Every brick the active body's mask stores, and the bytes in it:
+/// [`hani_core::testing::stored_mask`].
+pub(super) fn stored_mask(app: &Hani) -> Vec<(hani_core::BrickCoord, hani_core::testing::Bytes)> {
+    hani_core::testing::stored_mask(app.doc.active_volume())
+}
+
+/// Everything a stroke can change of the active body: a digest of its
+/// field, where its paint is and what it is, and its mask. Two are equal
+/// where the bodies are, and one prints in a line.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct BodyBytes {
+    pub(super) field: u64,
+    pub(super) paint: hani_core::testing::Bytes,
+    pub(super) mask: hani_core::testing::Bytes,
+}
+
+pub(super) fn body_bytes(app: &Hani) -> BodyBytes {
+    BodyBytes { field: digest(app), paint: paint_bytes(app), mask: mask_bytes(app) }
+}
+
+/// How many voxels of the active body are inside it.
+pub(super) fn solid_voxels(app: &Hani) -> usize {
+    hani_core::testing::solid_voxels(app.doc.active_volume())
 }
 
 pub(super) fn press(app: &mut Hani, at: Vector) {
@@ -208,25 +224,36 @@ pub(super) fn drag_holding(app: &mut Hani, key: &str) {
 
 // --- paint ---------------------------------------------------------------
 
-/// Every painted voxel of the active body. Moved here from
-/// `painting.rs`'s tests for `sizing_tests.rs` (issue 442).
-pub(super) fn painted(app: &Hani) -> Vec<hani_core::paint::field::Rgba> {
+/// Every painted voxel of the active body's active layer, and where it is:
+/// [`hani_core::testing::painted_cells`].
+pub(super) fn painted_cells(app: &Hani) -> Vec<(glam::IVec3, hani_core::paint::field::Rgba)> {
     let volume = app.doc.active_volume();
-    let mut paint = Vec::new();
-    if volume.paint().is_empty() {
-        return paint;
-    }
-    for coord in volume.brick_coords() {
-        let origin = coord.origin();
-        for index in 0..32 * 32 * 32 {
-            let cell = origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-            let rgba = volume.paint().at(cell);
-            if rgba != hani_core::paint::field::BARE {
-                paint.push(rgba);
-            }
-        }
-    }
-    paint
+    hani_core::testing::painted_cells(volume, volume.paint())
+}
+
+/// [`painted_cells`] as bytes, for comparing: printed, it is a line.
+pub(super) fn paint_bytes(app: &Hani) -> hani_core::testing::Bytes {
+    let cells = painted_cells(app).into_iter();
+    let bytes = cells.flat_map(|(cell, rgba)| {
+        cell.to_array().into_iter().flat_map(i32::to_le_bytes).chain(rgba)
+    });
+    hani_core::testing::Bytes(bytes.collect())
+}
+
+/// The paint of every painted voxel of the active body, in order.
+pub(super) fn painted(app: &Hani) -> Vec<hani_core::paint::field::Rgba> {
+    painted_cells(app).into_iter().map(|(_, rgba)| rgba).collect()
+}
+
+/// How many voxels of the active body have any paint over them.
+pub(super) fn covered_voxels(app: &Hani) -> usize {
+    painted(app).iter().filter(|rgba| rgba[3] != 0).count()
+}
+
+/// How much paint is on the active body: how covered each voxel is, out of
+/// 255, summed.
+pub(super) fn coverage(app: &Hani) -> u64 {
+    painted(app).iter().map(|rgba| u64::from(rgba[3])).sum()
 }
 
 /// How covered the most covered of `paint` is, out of 255.

@@ -13,8 +13,8 @@
 
 use std::sync::Mutex;
 
-use super::super::row_tests::{CENTRE, digest, drag, line};
-use super::super::test_support::{mask_bytes, painted, update};
+use super::super::row_tests::{CENTRE, drag, line};
+use super::super::test_support::{BodyBytes, body_bytes, update};
 use super::tests::{across, keys, lay_then, opened};
 use super::*;
 use crate::app::adding::Insert;
@@ -138,20 +138,13 @@ fn down() -> Vec<[f32; 2]> {
 /// Everything a stroke leaves, once a part set down is finished.
 #[derive(Debug, Clone, PartialEq)]
 struct Left {
-    field: u64,
-    mask: Vec<u8>,
-    paint: Vec<hani_core::paint::field::Rgba>,
+    body: BodyBytes,
     undo_entries: usize,
 }
 
 fn left(app: &mut Hani) -> Left {
     app.finish_placed();
-    Left {
-        field: digest(app),
-        mask: mask_bytes(app),
-        paint: painted(app),
-        undo_entries: app.history_stats.undo_entries,
-    }
+    Left { body: body_bytes(app), undo_entries: app.history_stats.undo_entries }
 }
 
 /// The stroke laid at `pace` with Shift held from before its press to after

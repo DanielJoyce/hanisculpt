@@ -14,7 +14,9 @@ use hani_core::brush::BrushKind;
 use hani_core::{MirrorAxis, PatternKind};
 use iced::Vector;
 
-use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, same_field, update};
+use super::super::test_support::{
+    SIZE, app, centre_of_viewport, key_down, painted_cells, same_field, update,
+};
 use super::super::{Hani, Tool};
 use super::{Heeds, State};
 use crate::message::{
@@ -71,27 +73,6 @@ fn press_once(app: &mut Hani, aside: f32) {
         }),
     );
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
-}
-
-/// Every voxel of the active body that holds paint, with where it is.
-fn paint_bits(app: &Hani) -> Vec<(glam::IVec3, hani_core::paint::field::Rgba)> {
-    let volume = app.doc.active_volume();
-    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
-    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-    let dim = hani_core::BRICK_DIM as i32;
-    let mut paint = Vec::new();
-    for coord in coords {
-        let origin = coord.origin();
-        for index in 0..dim * dim * dim {
-            let cell =
-                origin + glam::IVec3::new(index % dim, (index / dim) % dim, index / (dim * dim));
-            let rgba = volume.paint().at(cell);
-            if rgba != hani_core::paint::field::BARE {
-                paint.push((cell, rgba));
-            }
-        }
-    }
-    paint
 }
 
 fn sculpting(kind: BrushKind) -> Hani {
@@ -176,7 +157,7 @@ fn the_airbrush_reads_no_mirror() {
         } else {
             stroke(&mut app, 60.0);
         }
-        paint_bits(&app)
+        painted_cells(&app)
     };
     let alone = sprayed(PaintTouch::Airbrush, false);
     assert!(!alone.is_empty(), "the airbrush laid nothing");
@@ -203,7 +184,7 @@ fn a_fill_reads_no_radius() {
         } else {
             stroke(&mut app, 0.0);
         }
-        paint_bits(&app)
+        painted_cells(&app)
     };
     let small = laid(PaintTouch::Fill, 2.0);
     assert!(!small.is_empty(), "the Fill laid nothing");

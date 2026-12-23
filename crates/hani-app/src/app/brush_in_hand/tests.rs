@@ -20,9 +20,8 @@ use proptest::test_runner::TestCaseResult;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::super::picture_in_hand::Bench;
-use super::super::row_tests::{
-    CENTRE, app, digest, drag, line, moved, pressed, released, set, update,
-};
+use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released, set, update};
+use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
 use crate::message::{
     AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,

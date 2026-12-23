@@ -12,13 +12,13 @@
 //! finish. Now a varnish is a kind of its own, laid on a Varnish layer as
 //! its finish, by any touch.
 
-use super::test_support::{SIZE, app, press, release, update};
+use super::test_support::{SIZE, app, painted, press, release, update};
 use super::*;
 use crate::message::{CoatsMessage, DesignerMessage, PaintTouch, RackMessage};
 use crate::paint_index::{self, Kind};
 use glam::IVec3;
 use hani_core::paint::Finish;
-use hani_core::paint::field::{BARE, Rgba};
+use hani_core::paint::field::Rgba;
 use hani_core::paint::layers::Blend;
 use iced::Vector;
 
@@ -46,39 +46,15 @@ fn varnish_in_hand() -> Hani {
     app
 }
 
-/// Every voxel of the active layer with paint on it.
-fn laid(app: &Hani) -> Vec<Rgba> {
-    let volume = app.doc.active_volume();
-    let mut out = Vec::new();
-    for coord in volume.brick_coords() {
-        let origin = coord.origin();
-        for index in 0..32 * 32 * 32 {
-            let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-            let rgba = volume.paint().at(cell);
-            if rgba != BARE {
-                out.push(rgba);
-            }
-        }
-    }
-    out
-}
-
 /// What is seen of every painted voxel: its colour, and whether a gloss
-/// coat is on it.
+/// coat is on it. Every seventh, for the finish is asked a voxel at a time.
 fn seen(app: &Hani) -> Vec<(IVec3, Rgba, f32)> {
     let volume = app.doc.active_volume();
-    let mut out = Vec::new();
-    for coord in volume.brick_coords() {
-        let origin = coord.origin();
-        for index in (0..32 * 32 * 32).step_by(7) {
-            let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-            let rgba = volume.display_paint().at(cell);
-            if rgba != BARE {
-                out.push((cell, rgba, volume.finish_at(cell).coat));
-            }
-        }
-    }
-    out
+    hani_core::testing::painted_cells(volume, volume.display_paint())
+        .into_iter()
+        .step_by(7)
+        .map(|(cell, rgba)| (cell, rgba, volume.finish_at(cell).coat))
+        .collect()
 }
 
 /// Taken up, a gloss varnish leaves the colour in hand, makes its layer a
@@ -103,7 +79,7 @@ fn a_varnish_from_the_rack_is_brushed_on_clear_and_glossy() {
         });
     }
     release(&mut app);
-    let coat = laid(&app);
+    let coat = painted(&app);
     assert!(coat.len() > 500, "the stroke laid {} voxels", coat.len());
     assert!(coat.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]), "a colour was laid");
     app.remesh_dirty();
@@ -136,7 +112,7 @@ fn a_varnish_is_sprayed_and_poured_as_a_finish() {
             }
         }
         release(&mut app);
-        let coat = laid(&app);
+        let coat = painted(&app);
         assert!(coat.len() > 50, "{touch:?} laid {} voxels", coat.len());
         assert!(
             coat.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]),
@@ -237,13 +213,13 @@ fn a_varnish_taken_up_while_erasing_leaves_the_layer() {
     let erase = crate::message::PaintingMessage::Mode(crate::message::PaintMode::Erase);
     update(&mut app, Message::Painting(erase));
     let before = active_layer(&app);
-    let red: u32 = laid(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
+    let red: u32 = painted(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
     let at = app.painting.rack.rack().paints.len() - 1;
     update(&mut app, Message::Rack(RackMessage::Picked(at)));
     assert_eq!(active_layer(&app), before, "a varnish taken up while erasing changed the layer");
     press(&mut app, CENTRE);
     release(&mut app);
-    let left: u32 = laid(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
+    let left: u32 = painted(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
     assert!(left < red, "nothing was erased: {left} of {red}");
 }
 
@@ -282,7 +258,7 @@ fn a_colour_chosen_by_any_road_leaves_the_varnish() {
         assert!(!app.lays_a_finish(), "by {road} what is in hand still says varnish");
         press(&mut app, CENTRE);
         release(&mut app);
-        let paint = laid(&app);
+        let paint = painted(&app);
         assert!(!paint.is_empty(), "by {road} a stroke laid nothing");
         assert!(
             paint.iter().all(|rgba| rgba[..3] == app.painting.colour),
@@ -314,28 +290,14 @@ fn a_second_varnish_goes_on_the_plainly_named_layer() {
     assert_eq!(app.painting.coats.varnish, Finish::Matte);
 }
 
-/// Every layer's name, blend, and the paint on it.
-fn every_layer(app: &Hani) -> Vec<(String, Blend, Vec<Rgba>)> {
+/// A layer's name, its blend, and the paint on it.
+type Laid = (String, Blend, Vec<(IVec3, Rgba)>);
+
+fn every_layer(app: &Hani) -> Vec<Laid> {
     let volume = app.doc.active_volume();
-    let coords: Vec<_> = volume.brick_coords().collect();
-    volume
-        .layer_stack()
-        .into_iter()
-        .map(|(meta, field)| {
-            let mut paint = Vec::new();
-            for coord in &coords {
-                let origin = coord.origin();
-                for index in 0..32 * 32 * 32 {
-                    let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                    let rgba = field.at(cell);
-                    if rgba != BARE {
-                        paint.push(rgba);
-                    }
-                }
-            }
-            (meta.name, meta.blend, paint)
-        })
-        .collect()
+    let laid = |field| hani_core::testing::painted_cells(volume, field);
+    let stack = volume.layer_stack().into_iter();
+    stack.map(|(meta, field)| (meta.name, meta.blend, laid(field))).collect()
 }
 
 /// A dab of the built-in Hazard stamp across the middle of the view.
@@ -376,11 +338,11 @@ fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
     let (_, blend, paint) = stack.last().expect("the varnish's layer");
     assert_eq!(*blend, Blend::Varnish);
     assert!(!paint.is_empty(), "the stamp laid no finish");
-    assert!(paint.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]));
+    assert!(paint.iter().all(|(_, rgba)| rgba[..3] == [Finish::Gloss.code(), 0, 0]));
     for (name, blend, paint) in &stack {
         if *blend != Blend::Varnish {
             assert!(
-                paint.iter().all(|rgba| rgba[..3] != [Finish::Gloss.code(), 0, 0]),
+                paint.iter().all(|(_, rgba)| rgba[..3] != [Finish::Gloss.code(), 0, 0]),
                 "{name} holds the gloss's code as a colour"
             );
         }
@@ -407,10 +369,13 @@ fn a_stamp_after_a_paint_is_that_paint_on_a_decal_layer() {
     let stack = every_layer(&app);
     let (name, blend, paint) = stack.last().expect("a layer");
     assert_eq!((name.as_str(), *blend), ("Decal: Hazard", Blend::Normal));
-    assert!(!paint.is_empty() && paint.iter().all(|rgba| rgba[..3] == colour), "{name}");
+    assert!(!paint.is_empty() && paint.iter().all(|(_, rgba)| rgba[..3] == colour), "{name}");
     for (name, blend, paint) in &stack {
         if *blend != Blend::Varnish {
-            assert!(paint.iter().all(|rgba| rgba[..3] != [Finish::Gloss.code(), 0, 0]), "{name}");
+            assert!(
+                paint.iter().all(|(_, rgba)| rgba[..3] != [Finish::Gloss.code(), 0, 0]),
+                "{name}"
+            );
         }
     }
 }
@@ -444,7 +409,7 @@ fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
     release(&mut app);
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
     update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
-    let red = laid(&app);
+    let red = painted(&app);
     let matte = paint_index::index()
         .iter()
         .position(|paint| paint.brand == "AKRC" && paint.name == "Flat Varnish")
@@ -457,9 +422,9 @@ fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
     assert_eq!(app.painting.coats.varnish, Finish::Matte);
     press(&mut app, CENTRE);
     release(&mut app);
-    assert!(laid(&app).iter().all(|rgba| rgba[..3] == [Finish::Matte.code(), 0, 0]));
+    assert!(painted(&app).iter().all(|rgba| rgba[..3] == [Finish::Matte.code(), 0, 0]));
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
-    assert_eq!(laid(&app), red, "a stroke laid on the red");
+    assert_eq!(painted(&app), red, "a stroke laid on the red");
 
     // A colour, while erasing on a Varnish layer, then Paint.
     let top = app.doc.active_volume().layers().len() - 1;
@@ -527,10 +492,10 @@ fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     press(&mut app, CENTRE);
     release(&mut app);
     let count = |app: &Hani, finish: Finish| {
-        laid(app).iter().filter(|rgba| rgba[0] == finish.code()).count()
+        painted(app).iter().filter(|rgba| rgba[0] == finish.code()).count()
     };
     let matte = count(&app, Finish::Matte);
-    assert!(matte > 500 && matte == laid(&app).len(), "the matte coat laid {matte}");
+    assert!(matte > 500 && matte == painted(&app).len(), "the matte coat laid {matte}");
 
     update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Gloss)));
     update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
@@ -545,7 +510,7 @@ fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     let (matte, gloss) = (count(&app, Finish::Matte), count(&app, Finish::Gloss));
     assert_eq!(count(&app, Finish::Satin), 0, "the edge of the gloss read as satin");
     assert!(gloss > 100 && matte > 100, "{gloss} gloss and {matte} matte");
-    assert_eq!(gloss + matte, laid(&app).len());
+    assert_eq!(gloss + matte, painted(&app).len());
 
     update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Satin)));
     update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));

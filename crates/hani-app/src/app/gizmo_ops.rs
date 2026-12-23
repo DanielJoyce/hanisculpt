@@ -519,6 +519,7 @@ impl Hani {
 #[cfg(test)]
 mod gizmo_tests {
     use super::*;
+    use crate::app::test_support::{digest, same_field};
     use hani_core::{Bake, BrickCoord, warps_made_on_this_thread};
     use iced::Vector;
 
@@ -695,28 +696,6 @@ mod gizmo_tests {
         // Just over half way along, clear of the centre box and the arrowhead.
         let grip = project(app, origin + Vec3::X * (34.0 * scale));
         (grip, (grip - middle).normalize())
-    }
-
-    /// Every stored voxel of the active body, for comparing two states value by
-    /// value rather than through a sampled surface.
-    fn field(app: &Hani) -> Vec<(BrickCoord, Vec<f32>)> {
-        let volume = app.doc.active_volume();
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-        coords
-            .into_iter()
-            .map(|coord| {
-                let mut values = Vec::new();
-                let origin = coord.origin();
-                for index in 0..(hani_core::BRICK_DIM as i32).pow(3) {
-                    let dim = hani_core::BRICK_DIM as i32;
-                    let local =
-                        glam::IVec3::new(index % dim, (index / dim) % dim, index / (dim * dim));
-                    values.push(volume.sample_voxel(origin + local));
-                }
-                (coord, values)
-            })
-            .collect()
     }
 
     /// A drag along the X arrow, `pixels` of screen travel.
@@ -1037,7 +1016,7 @@ mod gizmo_tests {
             }
             assert!(app.gizmo.is_none(), "{road}");
             assert_eq!(app.history.stats().undo_entries, before + 1, "{road}: not one entry");
-            assert!(field(&app) == field(&let_go), "{road}: not where the release leaves it");
+            assert!(same_field(&app, &let_go), "{road}: not where the release leaves it");
         }
     }
 
@@ -1210,7 +1189,7 @@ mod gizmo_tests {
     fn dragging_out_and_back_within_a_gesture_bakes_nothing() {
         let mut app = app();
         arm(&mut app);
-        let before = field(&app);
+        let before = digest(&app);
         let warps = warps_made_on_this_thread();
 
         let (grip, along) = x_shaft_grip(&app);
@@ -1223,7 +1202,7 @@ mod gizmo_tests {
             Bake::Identity,
             "coming back to the press pixel left a placement behind"
         );
-        assert_eq!(field(&app), before, "the field moved after a drag out and back");
+        assert_eq!(digest(&app), before, "the field moved after a drag out and back");
         assert_eq!(warps_made_on_this_thread(), warps, "a round trip ran a trilinear pass");
     }
 
@@ -1313,17 +1292,17 @@ mod gizmo_tests {
     fn escape_leaves_the_body_bit_identical() {
         let mut app = app();
         arm(&mut app);
-        let before = field(&app);
+        let before = digest(&app);
 
         turn_a_ring(&mut app, 0.6);
-        assert_ne!(field(&app), before, "the fixture's transform changed nothing");
+        assert_ne!(digest(&app), before, "the fixture's transform changed nothing");
         let entries = app.history_stats.undo_entries;
 
         update(&mut app, Message::MenuClosed);
 
         assert!(app.gizmo.is_none(), "escape left the gizmo armed");
         assert_eq!(app.tool, Tool::Sculpt);
-        assert_eq!(field(&app), before, "escape did not put the field back bit for bit");
+        assert_eq!(digest(&app), before, "escape did not put the field back bit for bit");
         assert_eq!(app.history_stats.undo_entries, entries, "an abandoned session pushed an entry");
     }
 
@@ -1541,7 +1520,7 @@ mod gizmo_tests {
     #[test]
     fn arming_and_disarming_without_dragging_costs_nothing() {
         let mut app = app();
-        let before = field(&app);
+        let before = digest(&app);
         let entries = app.history_stats.undo_entries;
 
         arm(&mut app);
@@ -1550,7 +1529,7 @@ mod gizmo_tests {
 
         assert!(app.gizmo.is_none(), "the toggle did not put it away");
         assert_eq!(app.tool, Tool::Sculpt);
-        assert_eq!(field(&app), before);
+        assert_eq!(digest(&app), before);
         assert_eq!(app.history_stats.undo_entries, entries, "an untouched session pushed an entry");
         assert!(!app.unsaved, "an untouched session marked the document dirty");
     }
@@ -1583,20 +1562,20 @@ mod gizmo_tests {
     #[test]
     fn undoing_while_the_gizmo_is_armed_commits_it_first_and_then_undoes_it() {
         let mut app = app();
-        let before = field(&app);
+        let before = digest(&app);
         arm(&mut app);
         drag_the_x_arrow(&mut app, 120.0);
-        assert_ne!(field(&app), before, "the fixture did not move the body");
+        assert_ne!(digest(&app), before, "the fixture did not move the body");
 
         update(&mut app, Message::Undo);
 
-        assert_eq!(field(&app), before, "undo did not reach the transform");
+        assert_eq!(digest(&app), before, "undo did not reach the transform");
     }
 
     /// **Asserting on the document is not enough, and this is the assertion
     /// that says so.**
     ///
-    /// The test above passed while the bug was live: it reads `field(&app)`,
+    /// The test above passed while the bug was live: it reads `digest(&app)`,
     /// which is the document, and the document was always right. What was
     /// wrong was that nothing told the renderer -- a field arriving from the
     /// history carries an EMPTY dirty set, because whatever remeshed it last
@@ -1638,14 +1617,14 @@ mod gizmo_tests {
     #[test]
     fn a_gesture_that_returns_to_the_identity_puts_the_base_back_rather_than_copying_it() {
         let mut app = app();
-        let before = field(&app);
+        let before = digest(&app);
         arm(&mut app);
         let copies = hani_core::volume::copies_made_on_this_thread();
         let warps = warps_made_on_this_thread();
         let undoable = app.history.can_undo();
 
         drag_the_x_arrow(&mut app, 40.0);
-        assert_ne!(field(&app), before, "the fixture did not move the body");
+        assert_ne!(digest(&app), before, "the fixture did not move the body");
         drag_the_x_arrow(&mut app, -40.0);
 
         assert_eq!(
@@ -1653,7 +1632,7 @@ mod gizmo_tests {
             hani_core::Similarity::IDENTITY,
             "the fixture did not bring the placement back to the identity"
         );
-        assert_eq!(field(&app), before, "the body did not come back bit for bit");
+        assert_eq!(digest(&app), before, "the body did not come back bit for bit");
         assert_eq!(
             hani_core::volume::copies_made_on_this_thread(),
             copies,

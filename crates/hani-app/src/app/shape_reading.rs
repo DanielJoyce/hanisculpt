@@ -265,6 +265,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::painted_cells;
     use crate::message::{PaintTouch, PointerButton, PointerEvent};
     use hani_core::BrushKind;
     use hani_core::paint::ball::set_relief_in_background;
@@ -320,27 +321,11 @@ mod tests {
         panic!("the shape was never read");
     }
 
-    /// Every voxel's paint on the active body, painted or not.
-    fn paint(app: &Hani) -> Vec<Rgba> {
-        let volume = app.doc.active_volume();
-        let mut coords: Vec<_> = volume.brick_coords().collect();
-        coords.sort_unstable();
-        let mut out = Vec::new();
-        for coord in coords {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                out.push(volume.paint().at(cell));
-            }
-        }
-        out
-    }
-
     /// The sponge's stroke laid at once: what the others are held to.
-    fn at_once() -> Vec<Rgba> {
+    fn at_once() -> Vec<(glam::IVec3, Rgba)> {
         let mut app = app();
         stroke(&mut app);
-        paint(&app)
+        painted_cells(&app)
     }
 
     /// Its stamps wait while the shape is read, the status line says so
@@ -349,7 +334,10 @@ mod tests {
     #[test]
     fn a_stroke_whose_stamps_wait_lays_what_it_lays_at_once() {
         let at_once = at_once();
-        assert!(at_once.iter().filter(|rgba| rgba[3] > 0).count() > 200, "the sponge laid little");
+        assert!(
+            at_once.iter().filter(|(_, rgba)| rgba[3] > 0).count() > 200,
+            "the sponge laid little"
+        );
         let mut app = app();
         set_relief_in_background(true);
         stroke(&mut app);
@@ -359,10 +347,10 @@ mod tests {
         set_relief_in_background(false);
         assert!(app.painting.waiting.is_empty());
         assert_ne!(app.status, READING, "the status line still says the shape is being read");
-        assert!(paint(&app) == at_once, "the waited-for stroke laid other paint");
+        assert!(painted_cells(&app) == at_once, "the waited-for stroke laid other paint");
         // One stroke, one undo.
         update(&mut app, Message::Undo);
-        assert!(paint(&app).iter().all(|rgba| rgba[3] == 0), "the undo left paint");
+        assert!(painted_cells(&app).iter().all(|(_, rgba)| rgba[3] == 0), "the undo left paint");
     }
 
     /// An undo while stamps wait finishes the stroke first, then undoes it;
@@ -376,10 +364,10 @@ mod tests {
         assert!(!app.painting.waiting.is_empty(), "no stamp waited");
         update(&mut app, Message::Undo);
         assert!(app.painting.waiting.is_empty(), "stamps still wait after the undo");
-        assert!(paint(&app).iter().all(|rgba| rgba[3] == 0), "the undo left paint");
+        assert!(painted_cells(&app).iter().all(|(_, rgba)| rgba[3] == 0), "the undo left paint");
         update(&mut app, Message::Redo);
         set_relief_in_background(false);
-        assert!(paint(&app) == at_once, "the redo brought back other paint");
+        assert!(painted_cells(&app) == at_once, "the redo brought back other paint");
     }
 
     /// A stroke taken from the hand while its stamps wait is whole before
@@ -395,9 +383,12 @@ mod tests {
         assert!(app.drag.is_none(), "the stroke is still held");
         assert!(app.painting.waiting.is_empty(), "stamps still wait after the undo");
         assert_eq!(app.history.stats().undo_entries, 0, "{}", app.status);
-        assert!(paint(&app).iter().all(|rgba| rgba[3] == 0), "the undo left paint");
+        assert!(painted_cells(&app).iter().all(|(_, rgba)| rgba[3] == 0), "the undo left paint");
         update(&mut app, Message::Redo);
-        assert!(paint(&app).iter().any(|rgba| rgba[3] > 0), "the redo brought back nothing");
+        assert!(
+            painted_cells(&app).iter().any(|(_, rgba)| rgba[3] > 0),
+            "the redo brought back nothing"
+        );
     }
 
     /// What a sponge would catch under the ring is shown once the shape

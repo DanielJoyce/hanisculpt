@@ -588,19 +588,19 @@ fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
         let points = line(&app);
         draw_up(&mut app, Shape::Polyline, &points, false);
         let (nodes, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
-        let fresh = super::row_tests::digest(&app);
+        let fresh = super::test_support::digest(&app);
         smoothing(&mut app, pen, true);
         update(&mut app, Message::Sketch(SketchMessage::Apply));
         smoothing(&mut app, pen, false);
         assert!(!app.sketch.sketcher.is_up(), "{cable:?}: Apply left the line up");
-        assert_ne!(super::row_tests::digest(&app), fresh, "{cable:?}: nothing was smoothed");
+        assert_ne!(super::test_support::digest(&app), fresh, "{cable:?}: nothing was smoothed");
         assert!(same_field(&app, &by_the_brush), "{cable:?}: not the Smooth brush along the line");
         assert_eq!(app.doc.node_count(), nodes, "{cable:?}: a body was added");
         assert!(app.inserts.placed.is_none(), "{cable:?}: a cable was placed");
         assert!(app.inserts.press.is_none(), "{cable:?}: a press is held");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{cable:?}: not one entry");
         update(&mut app, Message::Undo);
-        assert_eq!(super::row_tests::digest(&app), fresh, "{cable:?}: the undo left a change");
+        assert_eq!(super::test_support::digest(&app), fresh, "{cable:?}: the undo left a change");
         assert_eq!(app.doc.node_count(), nodes, "{cable:?}: the undo took away a body");
     }
 }

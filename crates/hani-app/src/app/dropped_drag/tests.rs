@@ -8,8 +8,8 @@
 //! same field, mask and paint to the bit, and the same one entry. A thing
 //! not yet set down is held to nothing at all.
 
-use super::super::row_tests::{self, CENTRE, digest, drag, held, line, moved, released};
-use super::super::test_support::{mask_bytes, painted, update, with_ball};
+use super::super::row_tests::{self, CENTRE, drag, held, line, moved, released};
+use super::super::test_support::{BodyBytes, body_bytes, digest, mask_bytes, update, with_ball};
 use super::super::{DragKind, Hani, Tool};
 use crate::app::adding::Insert;
 use crate::devices::spacemouse::ButtonAction;
@@ -198,9 +198,7 @@ fn end() -> [f32; 2] {
 /// Everything a drag leaves on the document.
 #[derive(Debug, Clone, PartialEq)]
 struct Left {
-    field: u64,
-    mask: Vec<u8>,
-    paint: Vec<hani_core::paint::field::Rgba>,
+    body: BodyBytes,
     nodes: usize,
     entries: usize,
     unsaved: bool,
@@ -208,9 +206,7 @@ struct Left {
 
 fn left(app: &Hani) -> Left {
     Left {
-        field: digest(app),
-        mask: mask_bytes(app),
-        paint: painted(app),
+        body: body_bytes(app),
         nodes: app.doc.node_count(),
         entries: app.history_stats.undo_entries,
         unsaved: app.unsaved,
@@ -243,10 +239,14 @@ fn the_next_stroke_is_its_own(app: &mut Hani, case: &str) {
     let before = left(app);
     drag(app, &line([CENTRE[0] - 20.0, CENTRE[1] - 40.0], [CENTRE[0] - 50.0, CENTRE[1]], 3), 1);
     let after = left(app);
-    assert_ne!(after.field, before.field, "{case}: the next stroke did nothing");
+    assert_ne!(after.body.field, before.body.field, "{case}: the next stroke did nothing");
     assert_eq!(after.entries, before.entries + 1, "{case}: the next stroke is not one entry");
     update(app, Message::Undo);
-    assert_eq!(digest(app), before.field, "{case}: one undo of the next stroke took more or less");
+    assert_eq!(
+        digest(app),
+        before.body.field,
+        "{case}: one undo of the next stroke took more or less"
+    );
 }
 
 /// `with` dragged and let go, and the same drag ended by each road: the
@@ -407,8 +407,12 @@ fn undo_and_redo_mid_stroke_find_the_stroke_whole() {
             held(&mut app, &across(), 1);
             undo(&mut app);
             nothing_is_held(&app, &case);
-            assert_eq!(digest(&app), before.field, "{case}: the undo left some of the stroke");
-            assert_eq!(mask_bytes(&app), before.mask, "{case}: the undo left some of the mask");
+            assert_eq!(digest(&app), before.body.field, "{case}: the undo left some of the stroke");
+            assert_eq!(
+                mask_bytes(&app),
+                before.body.mask,
+                "{case}: the undo left some of the mask"
+            );
             assert_eq!(app.history.stats().undo_entries, 0, "{case}");
             update(&mut app, moved([end()[0] + 30.0, end()[1]]));
             update(&mut app, released());
