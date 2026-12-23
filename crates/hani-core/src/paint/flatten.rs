@@ -315,7 +315,7 @@ impl BrickOut {
         if rgba == BARE && slot.is_none() {
             return;
         }
-        slot.get_or_insert_with(|| PaintBrick::dense_filled(BARE)).make_dense()[voxel] = rgba;
+        slot.get_or_insert_with(|| PaintBrick::dense_filled(BARE)).open()[voxel] = rgba;
     }
 
     fn store(self, coord: BrickCoord, laid: &mut Laid) {

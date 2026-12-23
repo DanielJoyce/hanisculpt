@@ -4,6 +4,8 @@
 
 use glam::IVec3;
 
+use crate::tally::{self, Grid};
+
 /// Voxels along one edge of a brick.
 ///
 /// This is a tuning knob, not a magic number. Larger bricks mean fewer
@@ -156,12 +158,23 @@ pub const fn apron_index(x: usize, y: usize, z: usize) -> usize {
 /// its value still has to read as negative when a neighbouring brick gathers
 /// its apron. If absent bricks simply defaulted to "outside", every brick on
 /// the inner boundary of a solid would grow a spurious surface.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Brick {
     /// Every voxel holds this value. Costs no allocation.
     Uniform(f32),
     /// Per voxel distance values, indexed by [`brick_index`].
     Dense(Box<[f32; BRICK_VOXELS]>),
+}
+
+/// Written out for the one line that counts it: see [`crate::tally`].
+impl Clone for Brick {
+    fn clone(&self) -> Self {
+        tally::copied(|| self.heap_bytes());
+        match self {
+            Brick::Uniform(value) => Brick::Uniform(*value),
+            Brick::Dense(data) => Brick::Dense(data.clone()),
+        }
+    }
 }
 
 impl Brick {
@@ -176,9 +189,18 @@ impl Brick {
         Brick::Dense(data)
     }
 
-    /// Promote a uniform brick to dense so individual voxels can be written.
-    /// Dense bricks are returned unchanged.
+    /// This brick's voxels, to be written from end to end: a uniform brick is
+    /// promoted to dense, and a dense one is as it was.
+    ///
+    /// Counted as a visit to every voxel of it ([`crate::tally`]). An edit
+    /// that goes to some of them asks [`Brick::open`] and counts its own.
     pub fn make_dense(&mut self) -> &mut [f32; BRICK_VOXELS] {
+        tally::visited(Grid::Field, || BRICK_VOXELS);
+        self.open()
+    }
+
+    /// [`Brick::make_dense`] for a writer that counts what it visits.
+    pub(crate) fn open(&mut self) -> &mut [f32; BRICK_VOXELS] {
         if let Brick::Uniform(value) = *self {
             *self = Brick::dense_filled(value);
         }
@@ -269,6 +291,12 @@ const RUN_BYTES: usize = 6;
 impl StoredBrick {
     /// Encode a live brick for history.
     pub fn encode(brick: &Brick) -> Self {
+        let stored = Self::encoded(brick);
+        tally::copied(|| stored.heap_bytes());
+        stored
+    }
+
+    fn encoded(brick: &Brick) -> Self {
         let values = match brick {
             Brick::Uniform(value) => return StoredBrick::Uniform(*value),
             Brick::Dense(values) => values,
@@ -300,6 +328,12 @@ impl StoredBrick {
 
     /// Rebuild the live brick this was encoded from, bit for bit.
     pub fn decode(&self) -> Brick {
+        let brick = self.decoded();
+        tally::copied(|| brick.heap_bytes());
+        brick
+    }
+
+    fn decoded(&self) -> Brick {
         let runs = match self {
             StoredBrick::Uniform(value) => return Brick::Uniform(*value),
             StoredBrick::Dense(values) => return Brick::Dense(Box::new(**values)),

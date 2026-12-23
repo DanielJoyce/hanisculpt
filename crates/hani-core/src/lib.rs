@@ -69,6 +69,8 @@ pub mod signals;
 pub mod similarity;
 pub mod solid;
 pub mod surface;
+// What an operation copies, visits and marks, counted for the tests.
+mod tally;
 // The tests' own helpers, for this crate's tests and, behind the
 // `test-support` feature, the application's (issue 195).
 #[cfg(any(test, feature = "test-support"))]

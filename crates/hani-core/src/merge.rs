@@ -65,6 +65,7 @@
 
 use crate::body::{Document, NodeId};
 use crate::brick::{BRICK_VOXELS, Brick, INSIDE, OUTSIDE};
+use crate::tally::{self, Part};
 use crate::undo::{Change, Entry, predicted_prior_bytes, removed_node_bytes};
 use crate::volume::Volume;
 
@@ -203,6 +204,7 @@ impl Volume {
             "an unbracketed merge records nothing and is silent total data loss"
         );
 
+        let _visiting = tally::during(Part::Visiting);
         let mut written = 0usize;
         for coord in other.brick_coords() {
             let source = other.brick(coord);

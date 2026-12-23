@@ -32,6 +32,12 @@ pub use readings::{
 };
 pub use scratch::Scratch;
 
+/// What an operation copies, visits and marks (`tally.rs`), counted for a test
+/// by [`tally::counted`] and for an instrument by [`tally::count_everywhere`].
+pub mod tally {
+    pub use crate::tally::{Grid, Spent, Tally, clock, count_everywhere, counted, spent, taken};
+}
+
 /// A seeded xorshift.
 ///
 /// Hand rolled rather than pulled in: `rand` is not a dependency of this

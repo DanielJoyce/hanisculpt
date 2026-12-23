@@ -143,6 +143,7 @@ use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, b
 use crate::brush::{Flip, Symmetry};
 use crate::mask::{MaskField, UNMASKED};
 use crate::sweep::Cutter;
+use crate::tally::{self, Part};
 use crate::undo::{Change, Entry};
 use crate::volume::{Freedom, Volume};
 
@@ -684,6 +685,7 @@ impl Volume {
     /// Split out only so that [`Volume::with_mask_lifted`] can hold the mask
     /// across it; everything the cut does is here.
     fn clip_convex_masked(&mut self, planes: &[ClipPlane], mask: Option<&MaskField>) -> ClipCounts {
+        let _visiting = tally::during(Part::Visiting);
         let voxel_size = self.voxel_size();
         let band_mm = NARROW_BAND * voxel_size;
         let brick_mm = BRICK_DIM as f32 * voxel_size;

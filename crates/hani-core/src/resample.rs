@@ -25,6 +25,7 @@ use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::region::FieldRegion;
+use crate::tally::{self, Part};
 use crate::volume::Volume;
 
 /// Samples above which a new brick reads through the volume rather than
@@ -85,6 +86,7 @@ impl Volume {
     /// The work that remains runs across every core.
     pub fn resampled(&self, voxel_size: f32) -> Volume {
         assert!(voxel_size > 0.0, "voxel size must be positive");
+        let _visiting = tally::during(Part::Visiting);
 
         let mut resampled = Volume::new(voxel_size);
         // Before the empty-field return, not after it: a mask can protect empty
