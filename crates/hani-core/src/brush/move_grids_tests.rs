@@ -180,8 +180,8 @@ proptest! {
         inverted in any::<bool>(),
         at in grip(),
         symmetry in symmetry(),
-        radius in 8.0_f32..20.0,
-        out in prop::array::uniform3(-16.0_f32..16.0),
+        radius in 8.0_f32..30.0,
+        out in prop::array::uniform3(-20.0_f32..20.0),
         back in prop_oneof![Just(0.0_f32), 0.0_f32..0.6],
     ) {
         let start = body(masking, inverted);

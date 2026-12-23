@@ -72,18 +72,23 @@ fn both_ways(
     Ok(Some(bricks))
 }
 
-/// A box at the surface of [`body`] and by a border between bricks, which it
-/// may cross or stop short of.
+/// A box round a point of the surface of [`body`], up to three voxels each
+/// way, that ends at a border between bricks, begins at it or crosses it.
 fn by_a_border() -> impl Strategy<Value = (IVec3, IVec3)> {
-    let across = prop::array::uniform3(-6_i32..1);
-    (0.0_f32..6.28, 0..3_usize, -4_i32..3, across, prop::array::uniform3(0_i32..7)).prop_map(
-        |(angle, axis, off, back, span)| {
-            let around = 26.0 * Vec3::new(0.0, angle.cos(), angle.sin());
-            let at =
-                [around, Vec3::new(around.y, 0.0, around.z), Vec3::new(around.y, around.z, 0.0)];
-            let mut lo = at[axis].round().as_ivec3() + IVec3::from_array(back);
-            lo[axis] = off;
-            (lo, IVec3::from_array(span))
+    let each_way = || prop::array::uniform3(0_i32..4).prop_map(IVec3::from_array);
+    let along = prop_oneof![Just((-3, -1)), Just((-1, -1)), Just((0, 2)), Just((-2, 1))];
+    (0.0_f32..6.28, 0..3_usize, along, each_way(), each_way()).prop_map(
+        |(angle, axis, along, below, above)| {
+            let (one, other) = (26.0 * angle.cos(), 26.0 * angle.sin());
+            let at = [
+                Vec3::new(0.0, one, other),
+                Vec3::new(one, 0.0, other),
+                Vec3::new(one, other, 0.0),
+            ][axis];
+            let at = at.round().as_ivec3();
+            let (mut lo, mut hi) = (at - below, at + above);
+            (lo[axis], hi[axis]) = along;
+            (lo, hi)
         },
     )
 }
@@ -141,12 +146,12 @@ proptest! {
     /// marked. The mask shows as the overlay, which a mesh carries.
     #[test]
     fn an_edit_of_the_mask_marks_what_is_drawn_differently(
-        (lo, span) in by_a_border(),
+        (lo, hi) in by_a_border(),
         value in any::<u8>(),
     ) {
         let mut volume = body(false);
         let before = meshes(&volume);
-        volume.edit_mask(lo, lo + span, |_, _, _| value);
+        volume.edit_mask(lo, hi, |_, _, _| value);
         let mut marked = Vec::new();
         volume.take_dirty(&mut marked);
         assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, "a mask box");
