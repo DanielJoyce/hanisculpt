@@ -8,8 +8,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::apron::ApronBuffer;
 use crate::brick::{
-    APRON_DIM, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND,
-    OUTSIDE, StoredBrick, apron_index, brick_index,
+    APRON_DIM, APRON_HALO, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE,
+    NARROW_BAND, OUTSIDE, StoredBrick, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, MeshScratch, bricks_reached, mesh_apron};
@@ -46,6 +46,11 @@ pub use mask_region::RegionOp;
 // `volume/marks_tests.rs`.
 #[cfg(test)]
 mod marks_tests;
+
+// What reads or writes every voxel gives what a voxel at a time gives. See
+// `volume/scan_tests.rs`.
+#[cfg(test)]
+mod scan_tests;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 
@@ -1673,14 +1678,10 @@ impl Volume {
         self.gather_apron(coord, &mut scratch.apron);
         if !apron_straddles_zero(scratch.apron.samples()) {
             // **The second gate, and it catches what the first cannot.**
-            // `neighbourhood_has_no_surface` decides from the stored form alone
-            // and gives up the moment any of the 27 is dense -- which is most
-            // of the bricks along a cut face, since the face itself is dense.
-            // Their aprons still turn out to be all one sign surprisingly
-            // often: an absent brick beside a solid one only owns boundary
-            // quads where the solid's outermost voxel layer actually straddles
-            // within this brick's own apron window, and after a cut it usually
-            // does not.
+            // `neighbourhood_has_no_surface` does not ask a brick that has
+            // voxels of its own, and one of those can be all one sign: the
+            // band is three voxels wide on each side of the surface, so it
+            // reaches into bricks the surface does not.
             //
             // The gather has been paid by this point and is mostly `memcpy` of
             // contiguous runs. What is skipped is surface nets over 35,937
@@ -1810,8 +1811,8 @@ fn apron_straddles_zero(samples: &[f32; APRON_VOXELS]) -> bool {
 }
 
 impl Volume {
-    /// Whether no surface can pass through a brick, decided from its
-    /// neighbourhood's stored form alone.
+    /// Whether no surface can pass through a brick with no voxels of its own,
+    /// decided without gathering its apron.
     ///
     /// **This is the cut's single biggest saving, and it is a saving on the
     /// remesh rather than on the cut.** Measured on the budget harness: a plane
@@ -1825,47 +1826,76 @@ impl Volume {
     /// # Why it is sound
     ///
     /// A brick's mesh comes from its apron, and the apron is gathered from
-    /// exactly this brick and its 26 neighbours. If every one of them is stored
-    /// as a single value -- a tile, or absent, which reads as [`OUTSIDE`] --
-    /// then the apron is piecewise constant with no value other than those.
-    /// Surface nets emits a vertex only where a cell's corners straddle zero,
-    /// so if all of those values are strictly one side of zero, no cell can
-    /// straddle and the mesh is empty.
+    /// exactly this brick and its 26 neighbours. One stored as a single value
+    /// -- a tile, or absent, which reads as [`OUTSIDE`] -- puts that value in
+    /// it and no other. A `Dense` neighbour puts in only what lies within
+    /// [`APRON_HALO`] of this brick: a face of 1,024 voxels, an edge of 32 or
+    /// a corner, which are read where they are. Surface nets emits a vertex
+    /// only where a cell's corners straddle zero, so if all of those values
+    /// are strictly one side of zero, no cell can straddle and the mesh is
+    /// empty.
     ///
-    /// A `Dense` neighbour takes the slow path even if every voxel in it
-    /// happens to share a sign. That is deliberate: proving it would cost the
-    /// 32,768-voxel scan this is trying to avoid, and a dense brick beside a
-    /// changed one is nearly always a brick with surface in it.
+    /// Until issue 631 any `Dense` neighbour sent the brick to the gather, and
+    /// that is most of the bricks round a shell: of the 872 of the starting
+    /// ball, 552 have no voxels of their own, 544 of those gathered an apron,
+    /// and none of them had a triangle.
+    ///
+    /// A brick that is itself `Dense` is not asked: its own 32,768 voxels
+    /// would have to be read, which is what this is trying to avoid, and it
+    /// nearly always has surface in it.
     ///
     /// **Zero is treated as a crossing**, not as a sign. `>= 0` and `> 0` split
     /// the lattice differently and the mesher's convention is not this
     /// function's to assume, so a stored zero anywhere sends the brick down the
     /// full path rather than guessing which side it belongs to.
     fn neighbourhood_has_no_surface(&self, coord: BrickCoord) -> bool {
-        let mut positive = 0u32;
-        let mut negative = 0u32;
+        if matches!(self.bricks.get(&coord), Some(Brick::Dense(_))) {
+            return false;
+        }
+        // Which voxels of a neighbour, a step along an axis away, the apron
+        // reads.
+        let read = |step: i32| match step {
+            -1 => BRICK_DIM - APRON_HALO..BRICK_DIM,
+            0 => 0..BRICK_DIM,
+            _ => 0..APRON_HALO,
+        };
+        let mut positive = false;
+        let mut negative = false;
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
                     let neighbour = BrickCoord(coord.0 + IVec3::new(dx, dy, dz));
-                    let value = match self.bricks.get(&neighbour) {
+                    let mut neither = false;
+                    let mut note = |value: f32| {
+                        let (above, below) = (value > 0.0, value < 0.0);
+                        positive |= above;
+                        negative |= below;
+                        // Nought, or not a number.
+                        neither |= !(above | below);
+                    };
+                    match self.bricks.get(&neighbour) {
                         // Absent reads as outside, which is the common case and
                         // the one this exists for: the air a cut opens up.
-                        None => OUTSIDE,
-                        Some(Brick::Uniform(value)) => *value,
-                        Some(Brick::Dense(_)) => return false,
-                    };
-                    if value > 0.0 {
-                        positive += 1;
-                    } else if value < 0.0 {
-                        negative += 1;
-                    } else {
+                        None => note(OUTSIDE),
+                        Some(Brick::Uniform(value)) => note(*value),
+                        Some(Brick::Dense(data)) => {
+                            for z in read(dz) {
+                                for y in read(dy) {
+                                    let line = brick_index(0, y, z);
+                                    for value in &data[line..line + BRICK_DIM][read(dx)] {
+                                        note(*value);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if neither || (positive && negative) {
                         return false;
                     }
                 }
             }
         }
-        positive == 0 || negative == 0
+        true
     }
 
     /// Mesh many bricks at once, across every core.
@@ -3604,22 +3634,8 @@ impl Volume {
                 let Some(Brick::Dense(data)) = self.brick(*coord) else {
                     return None;
                 };
-                let origin = coord.origin();
-                let mut lo = IVec3::MAX;
-                let mut hi = IVec3::MIN;
-                for (index, value) in data.iter().enumerate() {
-                    if value.abs() >= NARROW_BAND {
-                        continue;
-                    }
-                    let local = IVec3::new(
-                        (index % BRICK_DIM) as i32,
-                        ((index / BRICK_DIM) % BRICK_DIM) as i32,
-                        (index / (BRICK_DIM * BRICK_DIM)) as i32,
-                    );
-                    lo = lo.min(origin + local);
-                    hi = hi.max(origin + local);
-                }
-                (lo != IVec3::MAX).then_some((lo, hi))
+                let (lo, hi) = band_bounds(data)?;
+                Some((coord.origin() + lo, coord.origin() + hi))
             })
             .reduce_with(|a, b| (a.0.min(b.0), a.1.max(b.1)));
         found.map(|(lo, hi)| (self.voxel_position(lo), self.voxel_position(hi)))
@@ -3641,6 +3657,37 @@ impl Volume {
         }
         Some((minimum.as_vec3() * self.voxel_size, maximum.as_vec3() * self.voxel_size))
     }
+}
+
+/// The lowest and the highest voxel of a brick inside the narrow band, on
+/// each axis, or `None` where there is none.
+///
+/// A line at a time, with no branch and no index worked out for a voxel, so
+/// that the compiler does several voxels at once. Voxel by voxel it was
+/// 13 ms of the 86 the application's start took on one processor
+/// (issue 631).
+fn band_bounds(data: &[f32; BRICK_VOXELS]) -> Option<(IVec3, IVec3)> {
+    let mut lo = IVec3::MAX;
+    let mut hi = IVec3::MIN;
+    // For each x, whether any line had a voxel of the band there.
+    let mut across = [0u32; BRICK_DIM];
+    let (lines, _) = data.as_chunks::<BRICK_DIM>();
+    for (index, line) in lines.iter().enumerate() {
+        let mut any = 0;
+        for (value, across) in line.iter().zip(&mut across) {
+            let inside = u32::from(value.abs() >= NARROW_BAND) ^ 1;
+            *across |= inside;
+            any |= inside;
+        }
+        if any != 0 {
+            let (y, z) = ((index % BRICK_DIM) as i32, (index / BRICK_DIM) as i32);
+            (lo.y, hi.y) = (lo.y.min(y), hi.y.max(y));
+            (lo.z, hi.z) = (lo.z.min(z), hi.z.max(z));
+        }
+    }
+    lo.x = across.iter().position(|any| *any != 0)? as i32;
+    hi.x = across.iter().rposition(|any| *any != 0)? as i32;
+    Some((lo, hi))
 }
 
 #[inline]
