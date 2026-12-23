@@ -149,8 +149,13 @@ impl Hani {
     }
 
     /// What the status bar shows, and whether it is the status line (and
-    /// not a prompt).
+    /// not a prompt). While a sketched line's stroke is laid, that it is
+    /// (`app/rows.rs`): asked of what is owed and not written anywhere, so
+    /// that it goes with the last of it and covers nothing said meanwhile.
     pub(super) fn status_shown(&self) -> (&str, bool) {
+        if self.laying_a_line() {
+            return (super::rows::LAYING, false);
+        }
         match self.prompt() {
             Some(prompt) if is_held(prompt) || !self.said_still() => (prompt, false),
             _ => (&self.status, true),

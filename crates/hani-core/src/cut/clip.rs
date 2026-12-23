@@ -726,9 +726,7 @@ impl Volume {
                 // OUTSIDE, so dropping it is both correct and free.
                 Cut::Removes => {
                     // One call, because the brick being dropped IS the prior
-                    // undo needs: recording and then removing copies 128 KB
-                    // and immediately throws the original away. See
-                    // `Volume::remove_brick_recording`.
+                    // undo needs. See `Volume::remove_brick_recording`.
                     self.remove_brick_recording(coord);
                     counts.changed += 1;
                     counts.removed += 1;
@@ -779,9 +777,10 @@ impl Volume {
                         continue;
                     }
                     // Recorded before the brick is taken, because the recorder
-                    // reads the prior contents out of the map. That copy is the
-                    // one undo needs; taking rather than cloning avoids making a
-                    // second one of every brick along the cut.
+                    // reads the prior contents out of the map. That is the one
+                    // copy undo needs. Taking the brick rather than cloning it
+                    // keeps the map from holding it as well, and the write from
+                    // making a second.
                     self.record_for_undo(coord);
                     let Some(mut brick) = self.take_brick(coord) else {
                         continue;

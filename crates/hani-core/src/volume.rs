@@ -35,7 +35,7 @@ pub use settled::Settled;
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.
 mod sampler;
-pub use sampler::Sampler;
+pub use sampler::{Held, Sampler};
 
 // A region laid onto the mask, added or taken away. See
 // `volume/mask_region.rs`.
@@ -51,6 +51,11 @@ mod marks_tests;
 // `volume/scan_tests.rs`.
 #[cfg(test)]
 mod scan_tests;
+
+// A copy of a body shares its dense bricks until one is written. See
+// `volume/shared_tests.rs`.
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 
@@ -131,16 +136,16 @@ thread_local! {
     ///
     /// This exists so that a caller which promises to refuse a copy *before*
     /// allocating it can be held to that promise. The promise is worth a
-    /// counter: the 765 MB dragon is 1.53 GiB of memory traffic, and a guard
-    /// that has been hoisted below the allocation still refuses, still reports
-    /// the right numbers, and still leaves the document untouched -- so every
-    /// assertion a test can make about the DOCUMENT passes either way. Nothing
-    /// but a count of the copies distinguishes the two.
+    /// counter: a copy can come to all the memory of the body it was made of,
+    /// as it is written, and a guard that has been hoisted below the copy still
+    /// refuses, still reports the right numbers, and still leaves the document
+    /// untouched -- so every assertion a test can make about the DOCUMENT
+    /// passes either way. Nothing but a count of the copies distinguishes the
+    /// two.
     ///
     /// **Not `#[cfg(test)]`**, because the caller that has to be pinned lives
     /// in another crate and links this one built without `cfg(test)`. The cost
-    /// is one non-atomic increment per duplicate, against a copy that is
-    /// already measured in gibibytes.
+    /// is one non-atomic increment per duplicate, against a map copied.
     ///
     /// **Thread-local rather than a global**, because the test harness runs
     /// tests in parallel threads: a shared counter would make the assertion
@@ -301,6 +306,11 @@ pub struct EditCost {
 /// time. An edit with more to offer says so through [`VoxelEdit::run`]: see
 /// [`Volume::edit_voxels_by_runs`].
 pub trait VoxelEdit: Sync {
+    /// Whether the edit works from what each voxel held **before the open
+    /// stroke**. One that does is asked through [`VoxelEdit::since`] for
+    /// every voxel, and through nothing else.
+    const SINCE: bool = false;
+
     /// The value a voxel is to hold, given what it holds: its coordinate, its
     /// position in the world, its value, and how much of the edit the mask
     /// lets through, in `0..=1`.
@@ -325,6 +335,32 @@ pub trait VoxelEdit: Sync {
     ) -> (usize, bool) {
         (0, false)
     }
+
+    /// Do the edit to a run of voxels along X as [`VoxelEdit::run`] does,
+    /// and to all of it, given what the brick they are in held before the
+    /// open stroke as well: `before`, read at `local`, which is where the
+    /// first voxel is in the brick, and on along X. With no stroke open it
+    /// is `None`, and what a voxel held before is what it holds. A run may
+    /// be one voxel. Returns whether any of them changed.
+    ///
+    /// Read out of the stroke's undo record, which has every brick an edit
+    /// writes as it was before the first edit that wrote it, so that an edit
+    /// which works from the body as it was needs no copy of its box
+    /// ([`Volume::snapshot_before`]): neither the time a copy takes, nor the
+    /// memory, nor its bound on how big the box may be.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn since(
+        &self,
+        first: IVec3,
+        values: &mut [f32],
+        _before: Option<Held<'_>>,
+        _local: IVec3,
+        voxel_size: f32,
+        free: f32,
+    ) -> bool {
+        self.run(first, values, voxel_size, free).1
+    }
 }
 
 impl<F> VoxelEdit for F
@@ -335,6 +371,16 @@ where
     fn voxel(&self, voxel: IVec3, position: Vec3, value: f32, free: f32) -> f32 {
         self(voxel, position, value, free)
     }
+}
+
+/// What the brick at `coord` held before the open stroke, out of the
+/// stroke's record `recorder`: for a brick the record has, which is every
+/// brick an edit is writing. `None` with no stroke open.
+fn held_before(
+    recorder: Option<&FxHashMap<BrickCoord, Option<Brick>>>,
+    coord: BrickCoord,
+) -> Option<Held<'_>> {
+    recorder?.get(&coord).map(|prior| Held::of(prior.as_ref()))
 }
 
 /// The fewest voxels worth offering to [`VoxelEdit::run`].
@@ -522,6 +568,7 @@ fn write_voxels<F>(
     freedom: Freedom<'_>,
     settled: Option<&[u32; BRICK_DIM * BRICK_DIM]>,
     ball: Option<&Ball>,
+    before: Option<Held<'_>>,
     edit: &F,
 ) -> bool
 where
@@ -568,6 +615,22 @@ where
                     (wy - origin.y) as usize,
                     (wz - origin.z) as usize,
                 );
+                // An edit that works from the field before the stroke is
+                // asked the one way, a voxel at a time where the mask is not
+                // one value. See `VoxelEdit::since`.
+                if F::SINCE {
+                    let (run, free) = match uniform {
+                        Some(free) => {
+                            let open = (!(rest >> across)).trailing_ones() as i32;
+                            (open.min(to - wx + 1), free)
+                        }
+                        None => (1, freedom.at(index)),
+                    };
+                    let values = &mut data[index..index + run as usize];
+                    changed |= edit.since(voxel, values, before, voxel - origin, voxel_size, free);
+                    wx += run;
+                    continue;
+                }
                 // A run of voxels that are all to be visited, under one
                 // freedom, is offered to the edit whole. See `VoxelEdit`.
                 if let Some(free) = uniform {
@@ -1107,7 +1170,8 @@ impl Volume {
 
     /// Copy brick `coord` of this volume's field into `into`: what the
     /// relief is worked out from off the window's thread, while this volume
-    /// goes on changing. A dense brick is 128 KB.
+    /// goes on changing. A dense brick's voxels are shared until one of the
+    /// two is written.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn copy_field_brick(&self, into: &mut Volume, coord: BrickCoord) {
         if let Some(brick) = self.bricks.get(&coord) {
@@ -1419,37 +1483,34 @@ impl Volume {
         self.voxel_size *= factor;
     }
 
-    /// A deep copy of this field, with every brick moved by `offset_bricks`.
+    /// A copy of this field, with every brick moved by `offset_bricks`.
+    ///
+    /// **The copy is its own body from the first write**: nothing written to
+    /// either is seen by the other. Until then the two share the voxels of
+    /// their dense bricks ([`crate::brick::Voxels`]), so that the copy costs
+    /// its map, and a brick is copied when one of them first writes it. In a
+    /// stroke that copy is one the stroke makes anyway, of the brick as it was
+    /// before it (issue 649).
     ///
     /// **Named, and deliberately not `impl Clone`.** A `Volume` is the heaviest
     /// thing this application holds, and `.clone()` is one syllable that would
-    /// hide all of it: the 765 MB dragon is 6,120 dense bricks, so a copy of it
-    /// is 6,120 allocations and 1.53 GiB of memory traffic. Nothing else in the
-    /// engine copies a field at all -- a delete MOVES the volume into the undo
-    /// entry, and resample, rotate and clip each build a new one while dropping
-    /// the old -- so duplicate is the first operation whose whole cost IS the
-    /// copy, and the call site is where that has to be visible. Deriving
-    /// `Clone` would also make it available to every `#[derive]` above every
-    /// type that ever comes to hold a `Volume`, which is how a gigabyte gets
-    /// copied by a struct update nobody read.
+    /// hide what it can come to: a copy of the 765 MB dragon is 6,120 handles
+    /// when it is made and another 765 MB once every brick of it is written.
+    /// The mask and the paint are copied outright. Deriving `Clone` would also
+    /// make it available to every `#[derive]` above every type that ever comes
+    /// to hold a `Volume`, which is how a copy gets made by a struct update
+    /// nobody read.
     ///
     /// # Why this is not `rotated(identity)`
     ///
     /// [`Volume::rotated`] walks 32,768 scalars per dense brick, because a
     /// quarter turn genuinely moves every voxel to a different index inside its
     /// brick. A translation by WHOLE BRICKS moves no voxel within its brick, so
-    /// each one is copied by `Brick::clone` -- a single 128 KB memcpy for a
-    /// dense brick, and nothing at all for a tile. The offset is in bricks
-    /// rather than in voxels for exactly that reason: a sub-brick offset would
-    /// have to rebuild every brick from two neighbours, which is the resample
-    /// this whole lattice exists to avoid, and it would cost the surface a
-    /// little detail on the way through.
-    ///
-    /// Serial where [`Volume::rotated`] is parallel, and that is a choice
-    /// rather than an omission: this is a memcpy of the brick map and so is
-    /// bound by memory bandwidth, not by arithmetic, and there is no per-voxel
-    /// work for the other cores to take. The 1.53 GiB is the cost, and no
-    /// scheduling makes it smaller.
+    /// each one is a `Brick::clone`, which shares a dense brick's voxels. The
+    /// offset is in bricks rather than in voxels for exactly that reason: a
+    /// sub-brick offset would have to rebuild every brick from two neighbours,
+    /// which is the resample this whole lattice exists to avoid, and it would
+    /// cost the surface a little detail on the way through.
     ///
     /// The copy comes back with **every** brick marked dirty, because nothing
     /// else will mark them -- the same rule and the same reason as
@@ -1458,18 +1519,45 @@ impl Volume {
     /// rest of the session. This project has shipped that twice.
     pub fn duplicated(&self, offset_bricks: IVec3) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
-        let mut copy = Volume::new(self.voxel_size);
-        copy.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
+        // Every field by its name and no `..`, so that one added to `Volume`
+        // is asked about here: one forgotten would be missing from the copy,
+        // and from whatever is made of it, without a word.
+        let Volume {
+            voxel_size,
+            bricks,
+            mask,
+            paint,
+            layers,
+            pooling,
+            pooling_reach,
+            // The copy's own: what is to be drawn again, below.
+            dirty: _,
+            remesh_only: _,
+            // A stroke in progress is not carried over, as below.
+            recorder: _,
+            mask_recorder: _,
+            paint_recorder: _,
+            mask_polarity: _,
+            strokes_begun: _,
+            // Derived from the field, and made again when asked for.
+            relief: _,
+            field_generation: _,
+            field_touched: _,
+            scratch: _,
+        } = self;
+        let mut copy = Volume::new(*voxel_size);
+        copy.bricks.reserve(bricks.len());
+        for (coord, brick) in bricks {
             copy.bricks.insert(BrickCoord(coord.0 + offset_bricks), brick.clone());
         }
+        copy.pooling = *pooling;
+        copy.pooling_reach = *pooling_reach;
         // The mask moves with the body it protects. A copy that arrived
         // unmasked would have no undo and nothing on screen to say so: the
         // duplicate looks right, and the protection the user painted is gone.
-        copy.mask = self.mask.translated(offset_bricks);
+        copy.mask = mask.translated(offset_bricks);
         // And the paint, every layer of it, for the same reason.
-        (copy.layers, copy.paint) =
-            self.layers.mapped(&self.paint, |field| field.translated(offset_bricks));
+        (copy.layers, copy.paint) = layers.mapped(paint, |field| field.translated(offset_bricks));
         // A stroke in progress is NOT carried over. `recorder` holds the prior
         // contents of the bricks this volume's own gesture touched, and those
         // name an undo entry that belongs to the body being copied; a copy that
@@ -1481,8 +1569,9 @@ impl Volume {
         copy
     }
 
-    /// A deep copy of this field's SHAPE alone: its bricks, at its voxel
-    /// size, and nothing of the mask, the paint or its layers.
+    /// A copy of this field's SHAPE alone: its bricks, at its voxel size,
+    /// and nothing of the mask, the paint or its layers. The voxels are
+    /// shared until written, as in [`Volume::duplicated`].
     ///
     /// What a body kept as a model is (the application's insert brushes):
     /// asked for by the maintainer on 2026-11-28, "Leave the paint for now.
@@ -2314,6 +2403,21 @@ impl Volume {
         self.edit_voxels_skipping(v_min, v_max, reach, use_mask, settled, None, decide, edit);
     }
 
+    /// [`Volume::edit_voxels_leaving`], for an edit that works from what each
+    /// voxel held before the open stroke: see [`VoxelEdit::since`].
+    pub(crate) fn edit_voxels_since(
+        &mut self,
+        v_min: IVec3,
+        v_max: IVec3,
+        use_mask: bool,
+        decide: impl Fn(&BrickPreview) -> BrickVerdict,
+        leave: impl Fn(BrickCoord, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
+        edit: impl VoxelEdit,
+    ) {
+        let (none, given) = (Settled::NONE, Some(&leave as &Leave<'_>));
+        self.edit_voxels_skipping(v_min, v_max, 0, use_mask, none, given, decide, edit);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn edit_voxels_skipping(
         &mut self,
@@ -2682,9 +2786,10 @@ impl Volume {
             let brick = self.bricks.entry(coord).or_insert(Brick::Uniform(OUTSIDE));
             let was_uniform = matches!(brick, Brick::Uniform(_));
             let data = brick.make_dense();
+            let before = if F::SINCE { held_before(self.recorder.as_ref(), coord) } else { None };
 
             let changed = write_voxels(
-                data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, edit,
+                data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, before, edit,
             );
             let written = began.map(|began| began.elapsed());
             if changed {
@@ -2713,7 +2818,8 @@ impl Volume {
     /// The promotion to dense happens inside the parallel phase rather than
     /// while the bricks are being lifted out. It is a 128 KB allocation and
     /// memset per brick, and a large brush plans enough of them that doing it
-    /// on one thread was a third of the cost of the whole edit.
+    /// on one thread was a third of the cost of the whole edit. The copy of a
+    /// brick another body shares is made there too (issue 649).
     ///
     /// # What makes this safe to run across cores
     ///
@@ -2785,7 +2891,10 @@ impl Volume {
         // and `edit` only reads, so there is nothing to synchronise. The mask
         // is shared and read-only for the whole stroke, so resolving each
         // brick's slab in here rather than while lifting the bricks out costs a
-        // map lookup per brick on a worker instead of on this thread.
+        // map lookup per brick on a worker instead of on this thread. The
+        // stroke's record is as still: every brick that is written went into
+        // it above.
+        let recorder = self.recorder.as_ref();
         taken.par_iter_mut().for_each(|entry| {
             let origin = entry.coord.origin();
             let freedom = Freedom::resolve(mask, entry.coord);
@@ -2795,8 +2904,9 @@ impl Volume {
             let detail = matches!(entry.brick, Brick::Dense(_));
             let settled = skips.lines(entry.coord, detail, &mut lines).then_some(&lines);
             let data = entry.brick.make_dense();
+            let before = if F::SINCE { held_before(recorder, entry.coord) } else { None };
             entry.changed = write_voxels(
-                data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, edit,
+                data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, before, edit,
             );
         });
         let written = began.map(|began| began.elapsed());
@@ -3013,9 +3123,10 @@ impl Volume {
     /// [`crate::StrokeEdit::bytes`] reports what the entry costs once it is
     /// pushed; between [`Volume::begin_stroke`] and [`Volume::end_stroke`] the
     /// recorder holds every captured brick as it found it, at 128 KB each for a
-    /// dense one. A cut along the widest axis of a large scan therefore peaks at
-    /// hundreds of megabytes that the history budget never sees, is never
-    /// charged for, and would not refuse.
+    /// dense one (one shared with another body is counted in full). A cut along
+    /// the widest axis of a large scan therefore peaks at hundreds of megabytes
+    /// that the history budget never sees, is never charged for, and would not
+    /// refuse.
     ///
     /// It exists to be measured. Nothing enforces a limit on it today, and a
     /// limit invented without a measurement is how a legitimate cut on a large
@@ -3042,7 +3153,7 @@ impl Volume {
         if recorder.contains_key(&coord) {
             return false;
         }
-        let prior = self.bricks.get(&coord).cloned();
+        let prior = self.bricks.get(&coord).map(Brick::before_a_write);
         self.recorder.as_mut().expect("checked just above").insert(coord, prior);
         true
     }
@@ -3162,12 +3273,18 @@ impl Volume {
                         {
                             continue;
                         }
-                        (Some(Brick::Dense(was)), Some(Brick::Dense(is))) => {
-                            if bits(was) == bits(is) {
+                        (Some(Brick::Dense(was)), Some(brick @ Brick::Dense(_))) => {
+                            // The very voxels the record holds, or a copy of
+                            // them that nothing has changed.
+                            if matches!(brick, Brick::Dense(is)
+                                if was.shares(is) || bits(was) == bits(is))
+                            {
                                 continue;
                             }
-                            // Into the 128 KB it has, with no new ones.
-                            is.copy_from_slice(was.as_slice());
+                            // Into the 128 KB it has, with no new ones. A
+                            // share of the record's was tried, and the next
+                            // edit then allocates every brick again.
+                            brick.make_dense().copy_from_slice(was.as_slice());
                         }
                         (Some(was), _) => {
                             bricks.insert(coord, was.clone());

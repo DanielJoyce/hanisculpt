@@ -114,16 +114,10 @@ impl Hani {
     fn test_piece(&self, piece: Piece) -> Volume {
         // The document is the one set aside, if the workbench is up.
         let doc = self.bench.as_ref().map_or(&self.doc, |bench| &bench.doc);
-        let mut volume = match piece {
-            Piece::Ball => {
-                let mut ball = Volume::new(doc.voxel_size());
-                ball.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
-                ball
-            }
+        match piece {
+            Piece::Ball => super::starting_ball::ball(doc.voxel_size(), MODEL_RADIUS_MM),
             Piece::Copy => doc.active_volume().duplicated(glam::IVec3::ZERO),
-        };
-        volume.mark_everything_dirty();
-        volume
+        }
     }
 
     /// Put a test piece where the document is, setting the document aside

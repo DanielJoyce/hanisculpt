@@ -1123,11 +1123,11 @@ mod tests {
     /// `Dense` fallback exists for, which is also the weight these budgets were
     /// written against: 131,104 bytes an entry.
     fn incompressible_brick() -> Brick {
-        let mut values = Box::new([0.0f32; crate::BRICK_VOXELS]);
-        for (index, slot) in values.iter_mut().enumerate() {
+        let mut brick = Brick::dense_filled(0.0);
+        for (index, slot) in brick.make_dense().iter_mut().enumerate() {
             *slot = f32::from_bits(0x3f00_0000 | (index as u32 & 0xffff));
         }
-        Brick::Dense(values)
+        brick
     }
 
     fn sculpted() -> (Document, Brush, BrushScratch) {
@@ -1894,7 +1894,7 @@ mod tests {
         assert_eq!(mask_prior_bytes(Some(&MaskBrick::Uniform(200))), 32);
         assert_eq!(mask_prior_bytes(None), 32);
 
-        let field = Brick::Dense(Box::new([0.0; crate::BRICK_VOXELS]));
+        let field = Brick::dense_filled(0.0);
         // What it used to cost, and what the predictor must no longer quote.
         assert_eq!(size_of::<(BrickCoord, Option<Brick>)>() + field.heap_bytes(), 131_104);
         // One value throughout is one run.
@@ -1915,7 +1915,8 @@ mod tests {
     /// back a brick that looks right in a debugger and is not what was there.
     #[test]
     fn an_encoded_brick_restores_bit_for_bit() {
-        let mut values = [crate::OUTSIDE; crate::BRICK_VOXELS];
+        let mut original = Brick::dense_filled(crate::OUTSIDE);
+        let values = original.make_dense();
         // A shell of varying distance in a saturated field, which is the shape
         // every real brick has.
         for (index, slot) in values.iter_mut().enumerate().take(4096).skip(1000) {
@@ -1927,7 +1928,7 @@ mod tests {
         for slot in values.iter_mut().take(30_000).skip(20_000) {
             *slot = crate::INSIDE;
         }
-        let original = Brick::Dense(Box::new(values));
+        let values = *values;
 
         let encoded = StoredBrick::encode(&original);
         assert_eq!(encoded.heap_bytes(), original.encoded_bytes(), "predictor disagrees");

@@ -209,6 +209,7 @@ mod refused_project;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;
+mod starting_ball;
 mod studio;
 mod swatch;
 mod workbench;
@@ -241,11 +242,12 @@ use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
     DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskOp,
     MaskRecipe, MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome,
-    Volume, VolumeStats, lean_normal,
+    VolumeStats, lean_normal,
 };
-// The tests of the body guards fill the pool to the shipped ceiling.
+// The tests of the body guards fill the pool to the shipped ceiling, and
+// many tests make bodies of their own.
 #[cfg(test)]
-use hani_core::MAX_VOLUME_BYTES;
+use hani_core::{MAX_VOLUME_BYTES, Volume};
 use iced::{Subscription, Task};
 
 use crate::camera::OrbitCamera;
@@ -2323,13 +2325,7 @@ impl Hani {
         settings: crate::settings::Settings,
     ) -> Self {
         let shared = SharedFrame::new();
-        let mut volume = Volume::new(VOXEL_SIZE_MM);
-        volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
-        // Everything the sphere touches plus a one brick margin, because bricks
-        // with no voxels of their own still own the quads on their low faces.
-        volume.mark_everything_dirty();
-
-        let doc = Document::from_volume(volume);
+        let doc = Document::from_volume(starting_ball::ball(VOXEL_SIZE_MM, MODEL_RADIUS_MM));
         let mut app = Self {
             model_radius_body: doc.active(),
             offer: None,
@@ -2898,10 +2894,11 @@ impl Hani {
         if !self.moves_wait_for(&message) {
             self.handle_moves();
         }
-        // What a row of stamps still owes is laid, and its stroke ended if
-        // it was let go, before anything but the frame and the pointer: an
-        // undo, a save, a key, another press each see a finished row. After
-        // the moves, which the row has to take in first. See `app/rows.rs`.
+        // What a row of stamps or a sketched line's stroke still owes is
+        // laid, and the stroke ended if it was let go, before anything that
+        // reads or changes the body: an undo, a save, another press each see
+        // a finished stroke. After the moves, which a row has to take in
+        // first. See `app/rows.rs`.
         if self.rows_owed() && !rows::lets_rows_wait(&message) {
             self.finish_owed_rows();
         }
@@ -4365,6 +4362,10 @@ mod sketch_shade_tests;
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]
 mod sketch_stroke_tests;
+// That stroke laid over the frames after it (issue 414). See
+// `app/sketch_stroke_frames_tests.rs`.
+#[cfg(test)]
+mod sketch_stroke_frames_tests;
 // A cable laid along a sketch (issue 571). See `app/sketch_tube_tests.rs`.
 #[cfg(test)]
 mod sketch_tube_tests;

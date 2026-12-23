@@ -622,13 +622,39 @@ fn what_lets_rows_wait() {
             message,
             Message::Frame
                 | Message::SaveAnswered
+                | Message::Wake
+                | Message::UpdateChecked(_)
+                | Message::GraphicsNamed(_)
+                | Message::Scale(
+                    ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_)
+                )
+                | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
+                | Message::KeyPressed { .. }
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
                         | PointerEvent::Released { .. }
                         | PointerEvent::Modifiers { .. }
+                        | PointerEvent::Touch { phase: TouchPhase::Moved | TouchPhase::Up, .. }
                 )
         )
     });
+}
+
+/// Of the keys, those `on_key` does something with itself have what is
+/// owed laid first, since what they do may read the body or change it: an
+/// Enter lays a line, Escape drops one, Tab, Space and Backspace. A letter
+/// does not: the message it stands for is asked after it.
+#[test]
+fn a_key_that_does_something_itself_lets_nothing_wait() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    let waits =
+        |key: Key| rows::lets_rows_wait(&Message::KeyPressed { key, modifiers: Modifiers::CTRL });
+    for name in [Named::Escape, Named::Tab, Named::Enter, Named::Backspace, Named::Space] {
+        assert!(!waits(Key::Named(name)), "{name:?} lets a row wait");
+    }
+    for key in [Key::Character("z".into()), Key::Named(Named::ArrowUp), Key::Unidentified] {
+        assert!(waits(key.clone()), "{key:?} has a row laid");
+    }
 }
 
 #[test]

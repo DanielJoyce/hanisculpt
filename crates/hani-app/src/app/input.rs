@@ -518,6 +518,10 @@ impl Hani {
                 // is, before anything the press does. See
                 // `app/dropped_drag.rs`.
                 self.end_the_drag(Ending::Dropped);
+                // And what a stroke let go still owes is laid. The press of
+                // a finger held is made on the frame, and a tap's as it
+                // lifts, and both of those let it wait. See `app/rows.rs`.
+                self.finish_owed_rows();
 
                 // An open menu swallows the next press: closing it is what the
                 // click was for, and sculpting as well would be a surprise.

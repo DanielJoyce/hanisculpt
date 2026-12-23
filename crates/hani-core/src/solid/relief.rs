@@ -53,26 +53,34 @@
 //!
 //! # How big a stamp may be
 //!
-//! A stamp reads the body as it was before the stroke from a copy of the
-//! whole of its box, and a copy holds only so much
-//! ([`crate::region::MAX_SAMPLES`]). The box is the map's square by its
-//! height, and its height takes in how far the surface under the square is
-//! from the square's plane, which is as much as half the square wherever
-//! the square runs off the edge of the model: it grows as the cube of the
-//! drag that sizes it. So a stamp can be too big, and [`Join::stamp`] says
-//! so ([`TooBig`]) and leaves the body as it was, where it used to take
-//! the application down (issue 277). [`Draped::fits`] is the same question
-//! asked beforehand, for whatever sizes a stamp to hold it at the largest
-//! that does.
+//! The box of a stamp is the map's square by its height, and its height
+//! takes in how far the surface under the square is from the square's
+//! plane, which is as much as half the square wherever the square runs off
+//! the edge of the model: it grows as the cube of the drag that sizes it.
+//! A box of more than [`crate::region::MAX_SAMPLES`] voxels is too big, and
+//! [`Join::stamp`] says so ([`TooBig`]) and leaves the body as it was.
+//! [`Draped::fits`] is the same question asked beforehand, for whatever
+//! sizes a stamp to hold it at the largest that does.
+//!
+//! The bound was what a copy of the body holds: a stamp read the body as it
+//! was before the stroke from a copy of the whole of its box, and one too
+//! big for it took the application down (issue 277). There is no copy now.
+//! What a voxel held before the stroke is read where the stroke's undo
+//! record has it ([`VoxelEdit::since`]), and only near what the stamp
+//! changes (`relief/coarse.rs`, issue 281). The bound is kept as one on what
+//! a move of a drag may cost, and whether it is still wanted is issue 282's.
+
+mod coarse;
 
 use glam::{IVec3, Mat3, Vec2, Vec3};
+use rayon::prelude::*;
 
 use super::Join;
-use crate::brick::{BRICK_DIM, INSIDE, OUTSIDE};
+use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
 use crate::export::ExportMesh;
 use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
-use crate::volume::{BrickPreview, BrickVerdict, Volume};
+use crate::volume::{BrickPreview, BrickVerdict, Held, Volume, VoxelEdit};
 use crate::voxelise::{VoxeliseOptions, voxelise};
 
 /// The most texels along one side of a map. A stamp is a few dozen
@@ -327,7 +335,64 @@ fn along(outline: &[(f32, f32)], share: f32) -> (f32, f32) {
 /// map's `z` along Z.
 struct Level {
     across: usize,
-    body: Volume,
+    /// The field of the shape's body, in voxels of its own, as far as a
+    /// stamp reads it: laid flat, since a stamp reads it between voxels at
+    /// each voxel it asks, and finding the bricks of a body for that was
+    /// most of what the read cost (`docs/PERFORMANCE.md`).
+    field: FieldRegion,
+    /// The same shape a block of cells at a time.
+    coarse: coarse::Coarse,
+}
+
+impl Level {
+    /// The shape of `map` at `across` voxels across, on a plate that goes
+    /// down to `floor`; `low`, `high` and `lean` are the [`Relief`]'s.
+    ///
+    /// Nothing for one it cannot be built at, nor for one whose field is
+    /// more than a region holds, for a map that leans or rises many times
+    /// its own width: a stamp that would read that level is as big or
+    /// bigger, and is refused for it ([`Draped::fits`]).
+    fn of(
+        map: &VectorMap,
+        across: usize,
+        floor: f32,
+        low: f32,
+        high: f32,
+        lean: f32,
+    ) -> Option<Self> {
+        let (lo, hi) = Self::reads(across, low, high, lean);
+        if !FieldRegion::holds(lo, hi) {
+            return None;
+        }
+        let mesh = shape(map, across, floor);
+        let options = VoxeliseOptions {
+            voxel_size: 1.0,
+            centre: false,
+            refit_if_implausible: false,
+            fill_sealed_cavities: false,
+            repair_broken_scan_lines: true,
+            coarsen_to_fit: false,
+            refine_to_resolve: false,
+            already_reserved: 0.0,
+        };
+        let (body, _) = voxelise(&mesh, &options).ok()?;
+        let mut field = FieldRegion::new();
+        body.snapshot(lo, hi, &mut field);
+        let coarse = coarse::Coarse::of(&field, lo, hi);
+        Some(Self { across, field, coarse })
+    }
+
+    /// The voxels a stamp reads of the level `across` voxels across, and two
+    /// more each way: one that a read between voxels takes, and one for
+    /// rounding. A stamp turned inside out reads the level upside down and
+    /// its height over the surface with it, which comes to the same span.
+    fn reads(across: usize, low: f32, high: f32, lean: f32) -> (IVec3, IVec3) {
+        let half = across as f32 * 0.5;
+        let wide = (1.0 + lean.max(0.0)) * half;
+        let least = Vec3::new(-wide, -wide, (low - MARGIN) * half) - Vec3::splat(2.0);
+        let most = Vec3::new(wide, wide, (high + MARGIN) * half) + Vec3::splat(2.0);
+        (least.floor().as_ivec3(), most.ceil().as_ivec3())
+    }
 }
 
 /// A map made a shape. See the module documentation.
@@ -345,6 +410,13 @@ pub struct Relief {
 impl Relief {
     /// The shape of `map`, at each of the sizes a stamp reads.
     pub fn of(map: &VectorMap) -> Result<Self, MapError> {
+        Self::at(map, &LEVELS)
+    }
+
+    /// The shape of `map` at the sizes of `levels` alone: for a test, whose
+    /// stamps are smaller than the finest, which is most of what the three
+    /// cost to build.
+    fn at(map: &VectorMap, levels: &[usize]) -> Result<Self, MapError> {
         // What the map does, read on the finest grid a shape is built on.
         let finest = LEVELS[LEVELS.len() - 1];
         let (mut low, mut high, mut lean) = (0.0_f32, 0.0_f32, 0.0_f32);
@@ -361,23 +433,9 @@ impl Relief {
             return Err(MapError::NoShape);
         }
         let floor = floor_of(low);
-        let levels: Vec<Level> = LEVELS
+        let levels: Vec<Level> = levels
             .iter()
-            .filter_map(|across| {
-                let mesh = shape(map, *across, floor);
-                let options = VoxeliseOptions {
-                    voxel_size: 1.0,
-                    centre: false,
-                    refit_if_implausible: false,
-                    fill_sealed_cavities: false,
-                    repair_broken_scan_lines: true,
-                    coarsen_to_fit: false,
-                    refine_to_resolve: false,
-                    already_reserved: 0.0,
-                };
-                let (body, _) = voxelise(&mesh, &options).ok()?;
-                Some(Level { across: *across, body })
-            })
+            .filter_map(|across| Level::of(map, *across, floor, low, high, lean))
             .collect();
         if levels.is_empty() {
             return Err(MapError::NoShape);
@@ -518,12 +576,13 @@ impl Heights {
         let reach = 1.0 + relief.lean.clamp(0.0, 1.0);
         let voxel = volume.voxel_size();
         let side = HEIGHT_CELLS + 1;
-        let mut values = Vec::with_capacity(side * side);
-        // One sampler for every ray: each ray's reads are a step apart, and
-        // the next ray's foot is beside the last's (`volume/sampler.rs`).
-        let mut sampler = volume.sampler_before();
-        for row in 0..side {
-            for column in 0..side {
+        // A row at a time across the cores, and one sampler for the rays of a
+        // row: each ray's reads are a step apart, and the next ray's foot is
+        // beside the last's (`volume/sampler.rs`).
+        let measured = |row: usize| {
+            let mut sampler = volume.sampler_before();
+            let mut heights = [0.0; HEIGHT_CELLS + 1];
+            for (column, height) in heights.iter_mut().enumerate() {
                 let (u, v) = (grid(column, HEIGHT_CELLS) * reach, grid(row, HEIGHT_CELLS) * reach);
                 let foot = centre + (frame.x_axis * u + frame.y_axis * v) * half;
                 let mut read = |along: f32| sampler.sample(foot + frame.z_axis * along);
@@ -547,10 +606,12 @@ impl Heights {
                     }
                     (along, last) = (next, value);
                 }
-                values.push(found / half);
+                *height = found / half;
             }
-        }
-        Self { reach, values }
+            heights
+        };
+        let rows: Vec<_> = (0..side).into_par_iter().map(measured).collect();
+        Self { reach, values: rows.into_flattened() }
     }
 
     /// The height at a point of the square, and how steep the surface is
@@ -564,9 +625,10 @@ impl Heights {
         );
         let (x0, y0) = ((x as usize).min(HEIGHT_CELLS - 1), (y as usize).min(HEIGHT_CELLS - 1));
         let (tx, ty) = (x - x0 as f32, y - y0 as f32);
-        let value = |x: usize, y: usize| self.values[x + y * side];
-        let (a, b, c, d) =
-            (value(x0, y0), value(x0 + 1, y0), value(x0, y0 + 1), value(x0 + 1, y0 + 1));
+        // The cell's four corners in one slice, and so one check of its
+        // bounds: this is asked of every voxel.
+        let corners = &self.values[x0 + y0 * side..][..side + 2];
+        let (a, b, c, d) = (corners[0], corners[1], corners[side], corners[side + 1]);
         let height = (a + (b - a) * tx) * (1.0 - ty) + (c + (d - c) * tx) * ty;
         let slope = Vec2::new(
             ((b - a) * (1.0 - ty) + (d - c) * ty) / cell,
@@ -576,8 +638,8 @@ impl Heights {
     }
 }
 
-/// A stamp that was not set down: its box is more than a copy of the body
-/// may hold ([`crate::region::MAX_SAMPLES`]). The body is as it was.
+/// A stamp that was not set down: its box is more than a stamp's may be
+/// ([`crate::region::MAX_SAMPLES`]). The body is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooBig;
 
@@ -613,6 +675,10 @@ pub struct Draped<'a> {
 /// where it is nearer than the body's own surface by this much, in
 /// voxels: nearer by less is the same surface said twice.
 const CLEAR: f32 = 0.25;
+
+/// The least change that is one, in voxels: less than this is the rounding
+/// of two fields that say the same.
+const NOTHING: f32 = 1.0e-4;
 
 impl<'a> Draped<'a> {
     /// `relief` set down with its square of half-width `half` in the
@@ -670,32 +736,10 @@ impl<'a> Draped<'a> {
     /// What the level's field says at a point of the square and a
     /// height over the draped surface, in voxels of the level: the
     /// shape's own field, read upside down when the stamp is turned.
-    ///
-    /// Through a sampler made for the one read: a stamp asks this from a
-    /// closure every thread shares, where no sampler can be kept, and one
-    /// made for a read still finds its eight voxels with one lookup where
-    /// they are in one brick, which they are 91 times in a hundred
-    /// (`volume/sampler.rs`).
     fn held(&self, local: Vec3, over: f32) -> f32 {
         let voxels = self.level.across as f32 * 0.5;
         let read = if self.turned { -over } else { over };
-        self.level.body.sampler().sample(Vec3::new(local.x, local.y, read) * voxels)
-    }
-
-    /// How far outside the box the stamp can change anything in a point
-    /// is, in world units: nothing inside it.
-    fn outside(&self, point: Vec3) -> f32 {
-        let local = self.local(point);
-        let (surface, steep) = self.heights.at(local.x, local.y);
-        let over = local.z - surface;
-        let (low, high) = self.span();
-        let wide = self.wide();
-        let outside = Vec3::new(
-            local.x.abs() - wide,
-            local.y.abs() - wide,
-            (low - MARGIN - over).max(over - high - MARGIN),
-        );
-        outside.max(Vec3::ZERO).length() * self.half / steep
+        self.level.field.sample(Vec3::new(local.x, local.y, read) * voxels)
     }
 
     /// What a voxel is to hold with the map's displacement in it, in
@@ -717,6 +761,11 @@ impl<'a> Draped<'a> {
     /// fraction of a voxel, and every stamp left a faint dotted outline
     /// of its square: seen on a screen. Holding the solids back from the
     /// surface hid it and thinned every low part of every map.
+    ///
+    /// Where this comes to the same for all of a block of voxels is told
+    /// without asking it of any of them: `relief/coarse.rs`, which is to be
+    /// brought up to date with every change here. A test holds the two
+    /// together.
     fn displaced(&self, point: Vec3, before: f32, value: f32) -> Option<f32> {
         let local = self.local(point);
         if local.x.abs() > self.wide() || local.y.abs() > self.wide() {
@@ -762,7 +811,7 @@ impl<'a> Draped<'a> {
             };
         }
         let change = turn * (held - plate) * model;
-        if change.abs() < 1.0e-4 {
+        if change.abs() < NOTHING {
             return None;
         }
         // The body's own field where it is a distance, and where it is a
@@ -801,8 +850,8 @@ impl Draped<'_> {
         found
     }
 
-    /// The voxels of `volume` the stamp reads and writes: its box and two
-    /// voxels more each way. Nothing for a stamp whose frame is no frame.
+    /// The voxels of `volume` the stamp may write: its box and two voxels
+    /// more each way. Nothing for a stamp whose frame is no frame.
     fn reach(&self, volume: &Volume) -> Option<(IVec3, IVec3)> {
         let (low, high) = self.bounds();
         if !(low.is_finite() && high.is_finite()) {
@@ -813,23 +862,75 @@ impl Draped<'_> {
     }
 
     /// Whether [`Join::stamp`] would set this down in `volume`: its box is
-    /// no more than a copy of the body may hold. See the module
-    /// documentation.
+    /// no more than a stamp's may be. See the module documentation.
     pub fn fits(&self, volume: &Volume) -> bool {
         self.reach(volume).is_none_or(|(lo, hi)| FieldRegion::holds(lo, hi))
     }
 
-    /// How many samples of `volume` the stamp's copy is: what
-    /// [`Draped::fits`] holds to [`crate::region::MAX_SAMPLES`], and what a
-    /// stamp costs goes by. Nought for a stamp whose frame is no frame.
+    /// How many voxels of `volume` the stamp's box is: what
+    /// [`Draped::fits`] holds to [`crate::region::MAX_SAMPLES`]. Nought for
+    /// a stamp whose frame is no frame.
     ///
     /// For what sets several stamps down in one move, a map in each of a
     /// symmetry's mirrors, and holds them together to what one stamp may
-    /// be: each a copy of its own is seconds a move (the review of pull
-    /// request 280 measured 2.8 seconds with three mirrors on and 5.5 with
-    /// sixteen copies round an axis).
+    /// be.
     pub fn samples(&self, volume: &Volume) -> i64 {
         self.reach(volume).map_or(0, |(lo, hi)| FieldRegion::samples(lo, hi).unwrap_or(i64::MAX))
+    }
+}
+
+/// A stamp as an edit of the body: [`Draped::displaced`] of each voxel, by
+/// what it held before the stroke and what it holds.
+struct Displace<'a> {
+    stamp: &'a Draped<'a>,
+    reached: &'a coarse::Reached,
+}
+
+impl VoxelEdit for Displace<'_> {
+    const SINCE: bool = true;
+
+    fn voxel(&self, _voxel: IVec3, _position: Vec3, value: f32, _free: f32) -> f32 {
+        debug_assert!(false, "a stamp is asked by what a voxel held before the stroke");
+        value
+    }
+
+    fn since(
+        &self,
+        first: IVec3,
+        values: &mut [f32],
+        before: Option<Held<'_>>,
+        local: IVec3,
+        voxel_size: f32,
+        free: f32,
+    ) -> bool {
+        if free <= 0.0 {
+            return false;
+        }
+        let blocks = self.reached.brick(BrickCoord::containing(first));
+        let mut changed = false;
+        let mut put = |value: &mut f32, wanted: f32| {
+            let new = (*value + (wanted - *value) * free).clamp(INSIDE, OUTSIDE);
+            changed |= new != *value;
+            *value = new;
+        };
+        let mut along = 0;
+        while along < values.len() {
+            let (end, open) = blocks.end(local + IVec3::X * along as i32);
+            let next = (along + open).min(values.len());
+            for (step, value) in (along as i32..).zip(&mut values[along..next]) {
+                if let Some(end) = end {
+                    put(value, end);
+                    continue;
+                }
+                let position = (first + IVec3::X * step).as_vec3() * voxel_size;
+                let was = before.map_or(*value, |before| before.at(local + IVec3::X * step));
+                if let Some(wanted) = self.stamp.displaced(position, was, *value) {
+                    put(value, wanted.clamp(INSIDE, OUTSIDE));
+                }
+            }
+            along = next;
+        }
+        changed
     }
 }
 
@@ -839,52 +940,37 @@ impl Join {
     /// solid joined is: [`Join::clear`] takes it away, and one undo.
     /// Under a mask, by as much as the mask lets through.
     ///
-    /// A stamp whose box is more than a copy may hold is not set down, and
-    /// the body is as it was before the call: [`TooBig`], which
+    /// What a voxel held before the stroke is read out of the stroke's undo
+    /// record and not from a copy of the box, so no memory is kept for it
+    /// between moves or after the drag.
+    ///
+    /// A stamp whose box is more than one may be is not set down, and the
+    /// body is as it was before the call: [`TooBig`], which
     /// [`Draped::fits`] says beforehand.
     #[contracts::debug_requires(volume.is_recording(), "a stamp displaces the body as it was before the stroke, which is the open stroke's undo record")]
     #[contracts::debug_ensures(ret.is_ok() || !old(stamp.fits(volume)), "a stamp is refused only for its size")]
     pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
-        let voxel_size = volume.voxel_size();
         let Some((lo, hi)) = stamp.reach(volume) else {
             return Ok(());
         };
         if !FieldRegion::holds(lo, hi) {
             return Err(TooBig);
         }
-        volume.snapshot_before(lo, hi, &mut self.region);
-        let region = &self.region;
+        let reached = coarse::Reached::by(stamp, lo, hi);
         let decide = |preview: &BrickPreview| {
-            if preview.mask == Some(PROTECTED) {
-                return BrickVerdict::Skip;
-            }
-            let middle = (preview.coord.origin().as_vec3()
-                + Vec3::splat(BRICK_DIM as f32 * 0.5 - 0.5))
-                * voxel_size;
-            // Every voxel of the brick is at least this far outside
-            // what the stamp can change.
-            if stamp.outside(middle) / voxel_size > BRICK_DIM as f32 * 0.866_025_4 {
-                BrickVerdict::Skip
-            } else {
-                BrickVerdict::Whole
-            }
+            let left = preview.mask == Some(PROTECTED) || reached.passes_over(preview.coord);
+            if left { BrickVerdict::Skip } else { BrickVerdict::Whole }
         };
-        volume.edit_voxels_where(
+        let leave = |coord: BrickCoord, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
+            reached.leave(coord, lines);
+        };
+        volume.edit_voxels_since(
             lo,
             hi,
-            0,
             true,
-            crate::Settled::NONE,
             decide,
-            |voxel, position, value, free| {
-                if free <= 0.0 {
-                    return value;
-                }
-                match stamp.displaced(position, region.get(voxel), value) {
-                    Some(wanted) => value + (wanted.clamp(INSIDE, OUTSIDE) - value) * free,
-                    None => value,
-                }
-            },
+            leave,
+            Displace { stamp, reached: &reached },
         );
         self.boxes.push((lo, hi));
         Ok(())
@@ -894,6 +980,7 @@ impl Join {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::float_in;
     use glam::IVec3;
 
     const CENTRE: Vec3 = Vec3::splat(64.0);
@@ -999,7 +1086,7 @@ mod tests {
                     let mut changes = Vec::new();
                     let mut last = true;
                     for z in -1..(high * half as f32) as i32 + 3 {
-                        let solid = level.body.sample_voxel(IVec3::new(x, y, z)) < 0.0;
+                        let solid = level.field.get(IVec3::new(x, y, z)) < 0.0;
                         if solid != last {
                             changes.push(z);
                             last = solid;
@@ -1099,7 +1186,10 @@ mod tests {
     }
 
     /// A stamp is part of its stroke: cleared it leaves the ball as it
-    /// was, and one undo takes it.
+    /// was, and one undo takes it. It copies nothing of the body, so there
+    /// is nothing of a copy left to be held when the drag has ended: the
+    /// 256 MB of the largest used to be, until the application was closed
+    /// (issue 281).
     #[test]
     fn a_stamp_is_one_stroke() {
         let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
@@ -1122,6 +1212,7 @@ mod tests {
         let stamp = Draped::on(&relief, &heights, top, frame(), HALF, 1.0, false).expect("a stamp");
         join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
         assert!(!same(&volume, &untouched));
+        assert!(join.region.layout().2.is_empty(), "a stamp copied the body");
         join.clear(&mut volume);
         assert!(same(&volume, &untouched), "a cleared stamp left something");
         drop(volume.end_stroke());
@@ -1131,14 +1222,14 @@ mod tests {
         drop(again.end_stroke());
     }
 
-    /// A stamp whose box is more than a copy of the body holds is not set
-    /// down: it says so, beforehand and when it is tried, and the body is
-    /// as it was. It took the application down, from the copy itself
+    /// A stamp whose box is more than one may be is not set down: it says
+    /// so, beforehand and when it is tried, and the body is as it was. It
+    /// took the application down, from the copy of its box there was then
     /// (issue 277: "a field region of IVec3(417, 392, 448) would hold
     /// 73231872 samples, past the 67108864 limit"). A stamp that fits is
     /// set down by the same join afterwards.
     #[test]
-    fn a_stamp_too_big_to_copy_is_refused_and_the_body_left() {
+    fn a_stamp_too_big_is_refused_and_the_body_left() {
         let top = CENTRE + Vec3::Y * RADIUS;
         for kind in BuiltInMap::ALL {
             let relief = Relief::of(&kind.map()).expect("a shape");
@@ -1165,6 +1256,65 @@ mod tests {
             assert!(top_at(&volume, 0.0, 0.0) > 2.0, "{kind:?}: nothing was set down after");
             drop(volume.end_stroke());
         }
+    }
+
+    proptest::proptest! {
+        /// A level left out for being more than a region holds is not
+        /// missed: however far a map leans, rises and digs, and however its
+        /// square is turned, a stamp two voxels wider than a level or more
+        /// that may be set down has that level's field within what a region
+        /// holds. Arithmetic, and nothing is built. Half of them are not
+        /// turned, and few are much wider than the level: a stamp's box is
+        /// the least then, and so nearest to fitting where its level does
+        /// not.
+        #[test]
+        fn a_stamp_that_fits_has_its_level(
+            across in proptest::sample::select(LEVELS.to_vec()),
+            wider in float_in(2.0..20.0),
+            low in float_in(-12.0..0.0),
+            high in float_in(0.0..12.0),
+            lean in float_in(0.0..12.0),
+            axis in [float_in(-1.0..1.0), float_in(-1.0..1.0), float_in(-1.0..1.0)],
+            angle in proptest::prop_oneof![proptest::strategy::Just(0.0), float_in(0.0..6.3)],
+        ) {
+            let empty = || {
+                let mut field = FieldRegion::new();
+                Volume::new(1.0).snapshot(IVec3::ZERO, IVec3::ONE, &mut field);
+                let coarse = coarse::Coarse::of(&field, IVec3::ZERO, IVec3::ONE);
+                Level { across, field, coarse }
+            };
+            let relief = Relief { levels: vec![empty()], low, high, lean };
+            let heights = Heights::flat();
+            let frame =
+                Mat3::from_axis_angle(Vec3::from_array(axis).normalize_or(Vec3::Z), angle);
+            let half = (across as f32 + wider) * 0.5;
+            let stamp = Draped::on(&relief, &heights, CENTRE, frame, half, 1.0, false)
+                .expect("a stamp");
+            let (lo, hi) = Level::reads(across, low, high, lean);
+            proptest::prop_assert!(
+                !stamp.fits(&Volume::new(1.0)) || FieldRegion::holds(lo, hi),
+                "a stamp of {} samples fits, and its level is {lo} to {hi}",
+                stamp.samples(&Volume::new(1.0)),
+            );
+        }
+    }
+
+    /// A map that leans three half-widths past its square and rises four has
+    /// no finest level, and is a shape and is stamped all the same. Its
+    /// finest would be 74 million samples, more than a region holds, which
+    /// panics when it is asked for one.
+    #[test]
+    fn a_map_whose_finest_level_is_too_big_is_stamped_from_the_others() {
+        let map = VectorMap::from_fn(9, |u, v| {
+            let off = (1.0 - Vec2::new(u, v).length()).max(0.0);
+            Vec3::new(4.0, 0.0, 4.0) * off
+        });
+        let relief = Relief::of(&map).expect("a shape");
+        let (lo, hi) = Level::reads(128, relief.low, relief.high, relief.lean);
+        assert!(!FieldRegion::holds(lo, hi), "the finest level would be held: {lo} to {hi}");
+        let built: Vec<usize> = relief.levels.iter().map(|level| level.across).collect();
+        assert_eq!(built, [32, 64]);
+        assert!(top_at(&stamped(&relief, false), 0.0, 0.0) > 2.0, "nothing was set down");
     }
 
     /// The surface a stamp is draped on is the surface as it was before

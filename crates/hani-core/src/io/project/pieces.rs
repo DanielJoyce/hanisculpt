@@ -6,9 +6,10 @@
 //! document was out, and the application called it from the thread that
 //! draws: its own figure for an autosave of a large scan was 430 ms, which is
 //! twenty six frames gone every two minutes. A document cannot be handed to
-//! another thread to write, because its bricks are owned and not shared. A
-//! copy can ([`Document::snapshot`]), and a save somebody asked for makes one;
-//! an autosave nobody asked for does not stop the drawing even for that.
+//! another thread to write while this one goes on changing it. A copy can
+//! ([`Document::snapshot`]), and a save somebody asked for makes one; an
+//! autosave nobody asked for does not stop the drawing even for that (whether
+//! it should, now that a copy shares the field's bricks, is issue 661).
 //!
 //! So the write is cut up. [`Pieces`] puts out the same bytes [`super::write`]
 //! does, a few megabytes a call, into a buffer. The thread that draws makes a
