@@ -268,9 +268,8 @@ Rest the pointer on a button to see what it does.
   off the model nothing is stamped, and the stroke goes on when it comes
   back, as a drawn one does. A closed line is stroked round and ends
   where it began.
-  - Held when the line is used: **Shift** smooths, as one quick pass of
-    the brush would, which is a little different from a slow one, and in
-    Paint blends the paint;
+  - Held when the line is used: **Shift** smooths, as the brush drawn
+    by hand does, and in Paint blends the paint;
     **Ctrl** or **Alt**, or the pen's eraser, carves instead of adding,
     or with the paint brush takes paint off. A line used as its button
     comes up (a Line with Edit off) smooths if Shift or the pen's Smooth
