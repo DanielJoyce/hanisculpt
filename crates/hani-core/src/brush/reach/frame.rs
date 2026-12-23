@@ -245,9 +245,6 @@ pub(crate) struct Frame {
     /// is going, and how many stamps the largest group had.
     last: Vec<Vec3>,
     last_stamps: u32,
-    /// Whether the frame has had its first stamp of Smooth, which is made
-    /// whole, as a stamp of its own: a frame of one stamp is the stamp.
-    pub(crate) begun: bool,
 }
 
 impl Frame {
@@ -258,9 +255,9 @@ impl Frame {
         }
     }
 
-    /// Whether a stamp of Smooth has been laid since the frame's end.
+    /// Whether a stamp of Smooth waits for the frame's end.
     pub(crate) fn is_open(&self) -> bool {
-        self.begun || !self.groups.is_empty()
+        !self.groups.is_empty()
     }
 
     /// Whether a group holds as many kept stamps as one may: see
@@ -424,7 +421,6 @@ impl ReachScratch {
     /// Make the wider move of the frame's stamps, once: see the module
     /// documentation. Nothing if there were none.
     pub(crate) fn finish_frame(&mut self, volume: &mut Volume, region: &mut FieldRegion) {
-        self.frame.begun = false;
         if self.frame.groups.is_empty() {
             return;
         }

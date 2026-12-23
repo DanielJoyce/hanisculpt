@@ -209,10 +209,9 @@ impl Brush {
         }
         // A frame's kept stamps of Smooth have their wider move made before
         // any other stamp writes the field (Shift let go of in a frame), and
-        // when a group of them is full: the stamp is then the first of a
-        // frame, made whole. See `brush/reach/frame.rs`.
-        let kept = self.kind == BrushKind::Smooth && scratch.reach.frame.on;
-        if !(kept && scratch.reach.frame.begun && !scratch.reach.frame.full()) {
+        // when a group of them is full. See `brush/reach/frame.rs`.
+        let smooths = self.kind == BrushKind::Smooth;
+        if !(smooths && scratch.reach.frame.on && !scratch.reach.frame.full()) {
             scratch.finish_frame(volume);
         }
         // A stamp of Smooth, whose writes the copy outlives.
@@ -247,39 +246,21 @@ impl Brush {
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
         // Smooth reaches further than its six neighbours, the further the
-        // bigger the brush, whatever its strength. Made ready from the field
-        // before the stamp, as the snapshot is. See `brush/reach.rs`.
-        let further = match self.kind {
-            // Or, where the caller ends its frames, the old stamp, kept for
-            // its wider move at the frame's end: every stamp of a frame but
-            // its first, which is made whole. See `brush/reach/frame.rs`.
-            // EXPERIMENT: every stamp of a frame is kept.
-            BrushKind::Smooth if scratch.reach.frame.on => {
-                let pattern = self.pattern.prepare(voxel_size, stamp);
-                scratch.reach.defer(
-                    volume,
-                    stamp.centre,
-                    self.radius,
-                    gain,
-                    displacement,
-                    self.falloff,
-                    pattern,
-                );
-                None
-            }
-            BrushKind::Smooth => {
-                scratch.reach.frame.begun = true;
-                reach::Further::of(
-                    volume,
-                    stamp.centre,
-                    self.radius,
-                    gain,
-                    displacement,
-                    &mut scratch.reach,
-                )
-            }
-            _ => None,
-        };
+        // bigger the brush, whatever its strength: the stamp is kept, with a
+        // copy of the field before it, as the snapshot is, and its wider
+        // move is made when the frame ends. See `brush/reach/frame.rs`.
+        if smooths {
+            let pattern = self.pattern.prepare(voxel_size, stamp);
+            scratch.reach.defer(
+                volume,
+                stamp.centre,
+                self.radius,
+                gain,
+                displacement,
+                self.falloff,
+                pattern,
+            );
+        }
 
         // Only the resampling brushes need the copy. See `reads_the_field`.
         if self.reads_the_field() {
@@ -380,7 +361,7 @@ impl Brush {
                 along: None,
                 plane_point,
                 region,
-                further: further.as_ref(),
+                further: None,
             });
 
         volume.edit_voxels_by_runs(
@@ -441,16 +422,10 @@ impl Brush {
                             region.sample((position - shift) / voxel_size)
                         }
 
-                        BrushKind::Smooth => match &further {
-                            // Reaching further. See `brush/reach.rs`.
-                            Some(further) => {
-                                further.write(region, voxel, value, value, patterned, free)
-                            }
-                            None => {
-                                let average = region.neighbour_average(voxel);
-                                value + (average - value) * weight
-                            }
-                        },
+                        BrushKind::Smooth => {
+                            let average = region.neighbour_average(voxel);
+                            value + (average - value) * weight
+                        }
 
                         BrushKind::Pinch => {
                             // Read the field from slightly closer to the brush axis,
@@ -546,6 +521,11 @@ impl Brush {
         );
         // The kept copy may serve the next stamp. See `brush/reach.rs`.
         scratch.reach.stamped(volume);
+        // Where the caller ends no frames, a stamp of Smooth is a frame of
+        // its own.
+        if smooths && !scratch.reach.frame.on {
+            scratch.finish_frame(volume);
+        }
     }
 }
 
