@@ -1270,18 +1270,14 @@ fn read_bricks(
         let brick = match tag[0] {
             TAG_UNIFORM => Brick::Uniform(read_distance(input)?),
             TAG_DENSE => {
-                let mut values = vec![0.0f32; BRICK_VOXELS];
+                let mut brick = Brick::dense_filled(0.0);
                 let mut bytes = vec![0u8; BRICK_BYTES];
                 input.read_exact(&mut bytes)?;
-                for (slot, chunk) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                for (slot, chunk) in brick.make_dense().iter_mut().zip(bytes.as_chunks::<4>().0) {
                     let value = f32::from_le_bytes(*chunk);
                     *slot = checked_distance(value)?;
                 }
-                let boxed: Box<[f32; BRICK_VOXELS]> = values
-                    .into_boxed_slice()
-                    .try_into()
-                    .expect("the vector was built at exactly BRICK_VOXELS");
-                Brick::Dense(boxed)
+                brick
             }
             other => return Err(ProjectError::UnknownBrickTag(other)),
         };

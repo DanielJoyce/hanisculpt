@@ -485,8 +485,8 @@ pub fn lifted(volume: &Volume, lift: Lift) -> Volume {
             continue;
         }
         let Built { coord, mut brick, .. } = built;
-        if let Brick::Dense(values) = &mut brick {
-            for (index, value) in values.iter_mut().enumerate() {
+        if matches!(brick, Brick::Dense(_)) {
+            for (index, value) in brick.make_dense().iter_mut().enumerate() {
                 if *value < 0.0 && !kept.get(index) {
                     *value = OUTSIDE;
                 }

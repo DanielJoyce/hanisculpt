@@ -4000,9 +4000,9 @@ they use, compiled at level 3 as one crate (issue 647).
 
 The application's 2,023 tests start it 4,888 times (counted in one run), each
 time on the 30 mm ball. The ticket took the ball for most of it, to be made
-once and cloned. It is not most of it, and a clone is no cheaper: a brick's
-voxels are its own (`Brick::Dense` is a box), so a copy of the ball writes the
-same 42 MB. What was done instead is to the start a user runs.
+once and cloned. It is not most of it, and a clone was then no cheaper: a
+brick's voxels were its own, so a copy of the ball wrote the same 42 MB (since
+mended, the next section). What was done instead is to the start a user runs.
 
 The i7-10850H laptop, dev profile (`opt-level = 3` for the engine), the median
 of 25, milliseconds, by a timing test not kept; load 5 to 10 before, 4 to 6
@@ -4048,6 +4048,72 @@ memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
 for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
+
+### A copy of a body shares its bricks (2026-12-23, issue 649)
+
+A dense brick of the field was a box, and every copy of a body a copy of all
+its voxels. The voxels are now shared until one of the holders writes
+(`brick::Voxels`, an `Arc`), and the first write to a brick that another holds
+copies that brick. The ball the application opens with is made once a process
+and copied (`app/starting_ball.rs`).
+
+The i7-10850H laptop, release, 12 threads, the median, milliseconds, by
+`cargo run --release -p hani-core --example copy_costs`, one run a side, one
+after the other; load 6.6 to 8.1:
+
+| A 30 mm ball | 0.25 mm, 40 MB: before | after | 0.0625 mm, 577 MB: before | after |
+|---|---:|---:|---:|---:|
+| Seeded anew | 16.8 | 16.5 | 249.7 | 237.5 |
+| Copied | 15.9 | **0.11** | 238.4 | **4.8** |
+| The copy dropped | 2.2 | 0.006 | 39.4 | 0.09 |
+| Every brick of a copy written, in a stroke | 28.8 | 12.7 | 1159.6 (an earlier run) | 891.1 |
+| 48 stamps round a ring on a copy, in a stroke | 14.4 | 11.5 | 111.4 (an earlier run) | 81.8 |
+
+So a copy that is wholly rewritten is not dearer than it was, and one that is
+sculpted in part has the rest for nothing. What gains is every road that copies
+a body: a duplicate, a model placed from the library, a body lent as an insert,
+a whole body smoothed, a cut into parts, a boolean, the start. What does not:
+undo, which was run length encoded already (1.98 MB for the ring's 72 bricks, before and after), and
+the autosave, which reads the body and copies nothing. A start costs 16 ms less
+of one processor; 4,888 starts a suite come to about 80 s of processor time
+(arithmetic; the suite was not timed).
+
+**What a stamp costs** is the risk, since every write now asks whether the brick
+is shared. It is asked once a brick. The budget bench, three turns a side
+interleaved, load 6.6 to 8.1: every stamp and every clip is within 7% of what
+it was or faster, and where it is slower the turns of the two overlap; the same
+build differs from itself by up to 20% between turns. (The cut's encoding, 0.2
+to 0.5 ms and not touched, reads 0.76 to 1.21 of what it was.)
+`what_a_stroke_costs` on the ball it opens with, four turns a side on all
+threads and two on one: within the turns' own spread.
+
+On the 577 MB body, all threads, the edit is 4 to 9% slower by the median in both of
+two runs, about 0.1 ms in 2.7, with the turns overlapping (Draw 2.60 to 2.69 ms
+before, 2.53 to 3.07 after). It is thought to be the pages of the stroke's
+record: the instrument starts an application and resamples its ball, which left
+40 MB of freed voxels to be used again and now leaves none. With an allocator
+that gives nothing back, three of the four rows lose nothing and the fourth,
+Smooth, still does (2.60 to 2.71). So that is likely and not shown.
+
+Two things were found by the bench and mended:
+
+- **The record of a stroke took a handle, and the write made the copy.** The
+  same one copy, but it moved the body's voxels to new memory on every stroke:
+  a slow drag 0.63 to 0.70 ms a stamp, and a cut through the middle of the ball
+  4.4 to 9.2 ms, most of it page faults. Now the record gets the copy
+  (`Brick::before_a_write`), and the body stays where it is. If another body
+  shares the brick, the record does too, and there is still one copy.
+- **A stamp of paint** took 14 to 21% longer, though no line of it had changed:
+  the compiler had made a call of `Sweep::reach`, which is asked of every voxel. It
+  is marked `#[inline]`, and paint is within 5% again.
+
+**What is charged.** A shared brick is counted in full by each that holds it, in
+the readings, the undo's cap and the ceiling on a document. That is too much
+while it is shared and never too little. The ball that is kept is counted by
+nobody: 40 MB at most a process, while no body shares it any more.
+
+Not done: the mask and the paint, still copied whole; and the autosave, which
+could now write a copy on a thread of its own.
 
 ## One table of sections (issue 436, 2026-12-17)
 
