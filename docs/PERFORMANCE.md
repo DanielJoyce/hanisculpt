@@ -3968,6 +3968,34 @@ and with the speeds of this table, those for two at once a guess: 55 to 59 of
 them begin with nothing beside them, and from asked to done is 4.3 min in the
 mean against 4.9, and for the runs under 2 min 1.7 against 1.9.
 
+### What a gate of one name builds (2026-12-22, issue 642)
+
+`scripts/gate.sh --tests NAME` after an edit of one line, with one name of the
+engine's (`a_larger_ball`, after an edit of the redistance) and one of the
+application's (`navcube`, after an edit of the navigation cube). The same
+laptop, everything built before, `HANI_CARGO_ALONE=1`, one round before (at
+25cd52a1) and the second of two after. Seconds by the gate's own lines:
+
+| | Lints and scripts | Engine | Renderer | Application | In all | Load, before and after |
+|---|---:|---:|---:|---:|---:|---|
+| Engine's name, before | 24 | 87 | 26 | 40 | 177 | 3.32; 3.85 |
+| Engine's name, after | 26 | 46 | not run | not run | 72 | 2.90; 2.65 |
+| Application's name, before | 24 | 77 | 25 | 41 | 167 | 3.85; 4.49 |
+| Application's name, after | 26 | not run | not run | 18 | 44 | 2.65; 2.36 |
+
+The first round after had 23 and 11 s of clippy in place of 8 and 3, the first
+since `Cargo.toml` changed, and the engine's step 53. The same gate took 5 min
+15 s on a machine shared with other builds, which is where the issue is from.
+
+The engine's 84 s to build (`cargo test --timings`) are those of one
+compilation, the unit tests'. Beside it the plain library is compiled for the tests in
+`tests/`, 32 s, and then 13 binaries are linked at a third to half a second
+each, 9 of them examples. With the unit tests alone (`--lib`) it is 60 s, and
+40 s with the lines alone for the engine's debug information (`Cargo.toml` has
+those numbers). The same for the application's own crate gave 14 s in place of
+17 and was not taken. What is left is the engine's 1454 unit tests and all that
+they use, compiled at level 3 as one crate (issue 647).
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
