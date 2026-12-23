@@ -30,7 +30,7 @@ use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
 use crate::tally::{self, Grid, voxels_between};
 
-use super::plan::{PARALLEL_VOXEL_THRESHOLD, Visit};
+use super::plan::Visit;
 
 /// A brick of a grid beside the field: a tile of one value, or a value a
 /// voxel.
@@ -39,6 +39,15 @@ pub(crate) trait SideBrick: Clone + Send + Sync {
     const GRID: Grid;
     /// What a voxel of a brick that is not there holds.
     const ABSENT: Self::Value;
+    /// Voxels to visit from which an edit goes across the cores.
+    ///
+    /// Each grid has its own, measured with its own brushes
+    /// (`what_a_stamp_across_the_cores_costs`; `docs/PERFORMANCE.md`, under
+    /// issue 667), and far below the field's
+    /// ([`super::plan::PARALLEL_VOXEL_THRESHOLD`]): a voxel of these costs a
+    /// lookup of the field or a pigment's blend, where the field's edits
+    /// take a run of voxels at a time.
+    const ACROSS_FROM: i64;
 
     fn tile(value: Self::Value) -> Self;
     fn at(&self, index: usize) -> Self::Value;
@@ -50,6 +59,8 @@ impl SideBrick for MaskBrick {
     type Value = u8;
     const GRID: Grid = Grid::Mask;
     const ABSENT: u8 = crate::mask::UNMASKED;
+    /// A stamp of 8 voxels of radius loses by the cores and one of 12 gains.
+    const ACROSS_FROM: i64 = BRICK_VOXELS as i64 / 4;
 
     fn tile(value: u8) -> Self {
         MaskBrick::Uniform(value)
@@ -73,6 +84,8 @@ impl SideBrick for PaintBrick {
     type Value = Rgba;
     const GRID: Grid = Grid::Paint;
     const ABSENT: Rgba = BARE;
+    /// A stamp of 4 voxels of radius loses by the cores and one of 6 gains.
+    const ACROSS_FROM: i64 = BRICK_VOXELS as i64 / 16;
 
     fn tile(value: Rgba) -> Self {
         PaintBrick::Uniform(value)
@@ -220,7 +233,7 @@ impl<B: SideBrick> Closed<B> {
 /// Write the visited bricks of one grid with `edit`, and say which of the
 /// visits changed anything.
 ///
-/// Across the cores from [`PARALLEL_VOXEL_THRESHOLD`] voxels, and one brick
+/// Across the cores from [`SideBrick::ACROSS_FROM`] voxels, and one brick
 /// after another below it or where there is one brick.
 pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     bricks: &mut FxHashMap<BrickCoord, B>,
@@ -245,7 +258,7 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
         "the box edited is inside its brick"
     );
     let voxels: i64 = visits.iter().map(Visit::voxels).sum();
-    let across = visits.len() > 1 && voxels >= PARALLEL_VOXEL_THRESHOLD;
+    let across = visits.len() > 1 && voxels >= B::ACROSS_FROM;
     if !across || super::shortcuts_off() {
         return visits
             .iter_mut()

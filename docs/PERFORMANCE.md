@@ -929,7 +929,8 @@ bricks one after another on one thread, the airbrush and the decal worked
 out what to lay across cores and then wrote it on one, and the decal's
 preview cast its rays on one.
 
-**Paint written across cores** (`Volume::edit_paint_across_cores`,
+**Paint written across cores** (`Volume::edit_paint_across_cores`, since
+issue 667 `edit_paint_bricks`,
 `paint/field.rs`). The sculpting edit's way: the paint bricks a stamp
 reaches are lifted out of the field, each written on whichever core with
 its own state (a stroke's coverage of it, a spray's amounts), and put back

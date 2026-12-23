@@ -22,15 +22,13 @@ use glam::IVec3;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord};
 use crate::paint::field::bricks_between;
 
-/// Voxels to visit below which an edit stays on one core, whichever grid it
-/// writes.
+/// Voxels to visit below which an edit of the field stays on one core. The
+/// mask and the paint have their own (`ACROSS_FROM` in `side_write.rs`).
 ///
 /// Measured, and it matters in both directions. Sending a small stamp to a
 /// thread pool cost more than it saved and put the fast drag case over its
 /// budget. Two bricks' worth of voxels sits comfortably between the two
-/// regimes. The mask's edits and the paint's break even below it, at about a
-/// third of a brick and at one (`docs/PERFORMANCE.md`, under issue 667), so
-/// neither is ever sent out at a loss.
+/// regimes.
 pub(crate) const PARALLEL_VOXEL_THRESHOLD: i64 = 2 * BRICK_VOXELS as i64;
 
 /// What is known about one brick before an edit decides whether to touch it.

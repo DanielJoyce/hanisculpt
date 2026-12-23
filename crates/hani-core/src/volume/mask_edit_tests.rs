@@ -11,6 +11,8 @@ use super::{Volume, without_settled};
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::mask::stroke::{MaskOp, MaskStroke};
+use crate::paint::catch::Sponge;
+use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
 use crate::testing::tally::{Grid, counted};
 use crate::testing::{assert_marked_where_drawn_differently, float_in, meshes, same_grids};
 use crate::{Brush, BrushDirection, BrushScratch, MirrorAxis, Stamp, Symmetry};
@@ -219,45 +221,67 @@ fn a_mask_brush_opens_no_brick_it_has_nothing_to_give() {
     assert!(opened > 0 && opened < box_of_it, "opened {opened} of {box_of_it}");
 }
 
-/// From how many voxels an edit of the mask or of the paint is worth sending
-/// to the cores: the same box on one and across them, the pool left to go to
-/// sleep before each as it is between two events. To see both sides of
-/// [`super::plan::PARALLEL_VOXEL_THRESHOLD`], set it to 1 for the run.
+/// From how many voxels a stamp of the mask or of the paint is worth sending
+/// to the cores: the real brushes, since what a voxel costs is the brush's,
+/// one stamp after another and with the pool left to go to sleep between
+/// them, as it is between two events. Run it with `ACROSS_FROM` of the two
+/// grids (`volume/side_write.rs`) set to 1 and to `i64::MAX`.
 #[test]
 #[ignore = "a measurement, not a claim: run by hand, in release"]
-fn what_an_edit_across_the_cores_costs() {
-    let time = |edit: &dyn Fn(&mut Volume, usize)| {
-        let mut volume = Volume::new(1.0);
-        volume.seed_sphere(Vec3::ZERO, 26.0);
-        volume.begin_stroke();
-        let mut took: Vec<f64> = (0..41)
+fn what_a_stamp_across_the_cores_costs() {
+    let middle = |pause: u64, stamp: &mut dyn FnMut(usize)| {
+        let mut took: Vec<f64> = (0..61)
             .map(|round| {
-                std::thread::sleep(std::time::Duration::from_millis(3));
+                std::thread::sleep(std::time::Duration::from_millis(pause));
                 let started = web_time::Instant::now();
-                edit(&mut volume, round);
+                stamp(round);
                 started.elapsed().as_secs_f64() * 1e6
             })
             .collect();
         took.sort_by(f64::total_cmp);
         took[took.len() / 2]
     };
-    // A distance and a blend, which is about what a stamp does with a voxel.
-    let amount = |at: Vec3, round: usize| ((at.length() * 6.0) as usize + round) as u8;
-    for side in [4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 64] {
-        let (lo, hi) = (IVec3::splat(-side / 2), IVec3::splat(side / 2 - 1));
-        let mask = |volume: &mut Volume, round: usize| {
-            volume.edit_mask(lo, hi, |_, at, _| amount(at, round));
-        };
-        let paint = |volume: &mut Volume, round: usize| {
-            volume.edit_paint(lo, hi, |_, at, _, _| [amount(at, round), 40, 30, 255]);
-        };
-        eprintln!(
-            "{:>7} voxels of 8 bricks: mask {:7.1} us on one core, {:7.1} across; paint {:7.1}, {:7.1}",
-            side.pow(3),
-            without_settled(|| time(&mask)),
-            time(&mask),
-            without_settled(|| time(&paint)),
-            time(&paint),
-        );
+    let stamp = Stamp::new(Vec3::new(0.0, 0.0, 120.0), Vec3::Z, BrushDirection::Add);
+    let ball = || {
+        let mut volume = Volume::new(1.0);
+        volume.seed_sphere(Vec3::ZERO, 120.0);
+        volume.begin_stroke();
+        volume
+    };
+    for radius in [2.0_f32, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 24.0, 32.0] {
+        let brush = Brush { radius, ..Brush::default() };
+        let mut line = format!("{radius:>4} voxels of radius:");
+        for pause in [0, 3] {
+            for op in [MaskOp::Raise, MaskOp::Blur] {
+                let mut volume = ball();
+                let mut stroke = MaskStroke::new();
+                let mut scratch = BrushScratch::new();
+                // Raised and lowered by turns, so that every stamp has
+                // something to change.
+                let took = middle(pause, &mut |round| {
+                    let op = if op == MaskOp::Raise && round % 2 == 1 { MaskOp::Lower } else { op };
+                    stroke.begin();
+                    let off = Symmetry::OFF;
+                    stroke.stamp(&brush, &mut volume, &stamp, op, off, Vec3::ZERO, &mut scratch);
+                });
+                line += &format!(" {op:?} {took:7.1}");
+            }
+            for (name, catch) in
+                [("paint", Catch::All), ("sponge", Catch::Specks(Sponge::default()))]
+            {
+                let mut volume = ball();
+                let mut stroke = PaintStroke::new();
+                let took = middle(pause, &mut |round| {
+                    let lays = Lays::Colour([round as u8 * 4, 30, 20]);
+                    let pigment = Pigment { lays, opacity: 0.8, mode: Mode::Paint };
+                    let lay = Lay { catch, seed: 1, ..Lay::loaded(pigment) };
+                    stroke.begin();
+                    stroke.stamp(&mut volume, &brush, &stamp, &lay);
+                });
+                line += &format!(" {name} {took:7.1}");
+            }
+            line += if pause == 0 { " | asleep:" } else { " us" };
+        }
+        eprintln!("{line}");
     }
 }
