@@ -110,8 +110,9 @@ impl Hani {
 
     pub(super) fn remesh_dirty(&mut self) {
         // One of several moves handled together: the bricks stay marked, and
-        // the last move's remesh takes them all. See `pointer_in`.
-        if self.batching {
+        // the last move's remesh takes them all. See `pointer_in`. And one
+        // of several groups of a sketched line's: `app/rows.rs`.
+        if self.batching || self.studio.rows.laying {
             return;
         }
         self.doc.take_dirty(&mut self.dirty);
@@ -196,9 +197,9 @@ impl Hani {
     /// Whether a stroke is under way, for what waits for a stroke's end:
     /// the pictures of the bodies, and what is measured of the document.
     ///
-    /// A drag that sculpts or masks, **or a row of stamps let go and still
-    /// being laid** (`app/rows.rs`), whose button is up and whose stroke is
-    /// not over. Asked of the drag alone, the first remesh after the
+    /// A drag that sculpts or masks, **or a row of stamps let go, or a
+    /// stroke along a sketch, still being laid** (`app/rows.rs`), whose
+    /// button is up and whose stroke is not over. Asked of the drag alone, the first remesh after the
     /// release measured the document, and with Dynamic on that resizes the
     /// brush to the model (`rescale_radius`): the stamps still owed were
     /// laid at another size and another step, and a row of eight came out

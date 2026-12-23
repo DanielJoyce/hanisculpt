@@ -2898,10 +2898,11 @@ impl Hani {
         if !self.moves_wait_for(&message) {
             self.handle_moves();
         }
-        // What a row of stamps still owes is laid, and its stroke ended if
-        // it was let go, before anything but the frame and the pointer: an
-        // undo, a save, a key, another press each see a finished row. After
-        // the moves, which the row has to take in first. See `app/rows.rs`.
+        // What a row of stamps or a sketched line's stroke still owes is
+        // laid, and the stroke ended if it was let go, before anything that
+        // reads or changes the body: an undo, a save, another press each see
+        // a finished stroke. After the moves, which a row has to take in
+        // first. See `app/rows.rs`.
         if self.rows_owed() && !rows::lets_rows_wait(&message) {
             self.finish_owed_rows();
         }
@@ -4365,6 +4366,10 @@ mod sketch_shade_tests;
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]
 mod sketch_stroke_tests;
+// That stroke laid over the frames after it (issue 414). See
+// `app/sketch_stroke_frames_tests.rs`.
+#[cfg(test)]
+mod sketch_stroke_frames_tests;
 // A cable laid along a sketch (issue 571). See `app/sketch_tube_tests.rs`.
 #[cfg(test)]
 mod sketch_tube_tests;

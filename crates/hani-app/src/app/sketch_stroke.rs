@@ -11,21 +11,29 @@
 //! (`sketch::STROKE`). Nothing is shaded and no mirror twin is drawn: the
 //! layer draws the line and its knots.
 //!
-//! Applied, the brush is laid along the line as one stroke, through the
-//! very road a pointer takes: [`Hani::sculpt_press`] and
-//! [`Hani::drag_begun`] for the press, a move to each pixel of the line in
-//! steps of at most [`STEP_PX`] through [`Hani::pointer_in`], and the
-//! release. So a sketched stroke is whatever a drawn one along the same
-//! pixels is, bit for bit, with no rule of its own: one undo entry; off
-//! the model nothing is stamped (`surface_under` finds nothing) and the
-//! stroke goes on from its last stamp when the line comes back over it;
-//! mirrored as the brush mirrors; and a closed sketch is stroked round the
-//! loop and ends where it began.
+//! Applied, the brush is laid along the line as one stroke, by the very
+//! code a pointer's stroke is: [`Hani::sculpt_press`] and
+//! [`Hani::drag_begun`] for the press, [`Hani::sculpt_to`] for a move to
+//! each pixel of the line in steps of at most [`STEP_PX`], and
+//! [`Hani::finish_stroke`] for the release. So a sketched stroke is
+//! whatever a drawn one along the same pixels is, bit for bit, with no rule
+//! of its own: one undo entry; off the model nothing is stamped
+//! (`surface_under` finds nothing) and the stroke goes on from its last
+//! stamp when the line comes back over it; mirrored as the brush mirrors;
+//! and a closed sketch is stroked round the loop and ends where it began.
+//!
+//! **It is laid over the frames after Apply**, a frame's worth to a frame,
+//! from the queue a row of stamps waits in (`app/rows.rs`, issue 414), and
+//! the status line says so until it is done. For Smooth, which lays by the
+//! frame as well as by the stamp, the drawn stroke it is the same as is one
+//! with [`super::rows::A_HANDS_MOVES`] moves to a frame, however many the
+//! window's frame had time for. What is done meanwhile finds the stroke
+//! finished, or lets it go on: `Class::lets_rows_wait`.
 //!
 //! While the line is laid the pressure is full, the lazy lead is off and
 //! the pen does not lean: the line has none of the three, and the drawn
-//! stroke it is the same as is a mouse's with the lead off. They are put
-//! back as they were after. The brush's keys are read at Apply, as they
+//! stroke it is the same as is a mouse's with the lead off. They are the
+//! hand's again between the frames. The brush's keys are read at Apply, as they
 //! would be at a press: Shift smooths, and Ctrl, Alt or the eraser
 //! inverts. So Shift does not hold a Line to steps of 15 degrees here, as
 //! it does with the cut: the brush's meaning wins, as the mask's does.
@@ -48,13 +56,14 @@
 
 use glam::Vec2;
 use iced::widget::container;
-use iced::{Element, Length, Vector};
+use iced::{Element, Length};
 
+use super::rows::{HandsFrame, Line};
 use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::takes::Greyable;
-use super::{Hani, Tool};
-use crate::message::{Message, PaintTouch, PointerButton, PointerEvent, SketchMessage, Workspace};
+use super::{Drag, DragKind, Hani, Tool};
+use crate::message::{Message, PaintTouch, PointerButton, SketchMessage, Workspace};
 use crate::sketch::{self, Sketch};
 use hani_core::BrushKind;
 
@@ -154,7 +163,8 @@ impl Hani {
     /// The brush laid along a finished sketch, as one stroke: what a
     /// pointer pressed at its first pixel, moved through
     /// [`stroke_pixels`] and let go does, with full pressure, no lead and
-    /// no lean. See the module's heading.
+    /// no lean. The press is laid here, and the moves from here on: see
+    /// the module's heading.
     ///
     /// What a press finds done is done here too: the press that began the
     /// line finished the stroke before it, and nothing stamps while a line
@@ -176,36 +186,81 @@ impl Hani {
         let Some(&first) = pixels.first() else {
             return;
         };
-        let kept = (self.pressure_enabled, self.tilt_enabled, self.studio.lazy_px, self.cursor);
-        self.pressure_enabled = false;
-        self.tilt_enabled = false;
-        self.studio.lazy_px = 0.0;
-        let size = Vector::new(self.viewport_size.x, self.viewport_size.y);
+        // The drag that drew the line, if this is its release: it is being
+        // ended (`Hani::end_the_drag`), and is put back to be. The line's
+        // own is held only for as long as something of it is laid.
+        let (held, cursor, hover) = (self.drag, self.cursor, self.hover);
+        let hand = self.take_the_hand_off();
 
         // The press, as `on_pointer`'s: what it begins, then the drag
-        // held and its first stamp.
+        // held and its first stamp. What it smooths is `begun`, the
+        // Apply's (`Hani::sketch_event`). See `app/shift_smooths.rs`.
         self.cursor = Some(first);
-        // What it smooths is `begun`, the Apply's (`Hani::sketch_event`).
-        // See `app/shift_smooths.rs`.
         let kind = self.sculpt_press(first, begun);
         self.drag_begun(PointerButton::Left, kind, first);
-        for pixel in &pixels[1..] {
-            self.pointer_in(PointerEvent::Moved { position: Vector::new(pixel.x, pixel.y), size });
-        }
-        self.pointer_in(PointerEvent::Released { button: PointerButton::Left });
-        // Laid now, and not over the frames to come: the stroke is one
-        // action, and what follows it sees it done.
-        self.finish_owed_rows();
-        self.finish_waiting_stamps();
+        // Whether the moves are a row's is asked with the drag held, which
+        // is what knows whether it smooths instead.
+        let row = self.stamping() && !self.smooths_over();
 
-        (self.pressure_enabled, self.tilt_enabled, self.studio.lazy_px) = (kept.0, kept.1, kept.2);
+        self.put_the_hand_back(hand);
+        self.drag = held;
         // The ring back where the pointer is.
-        match kept.3 {
-            Some(at) => {
-                self.on_pointer(PointerEvent::Moved { position: Vector::new(at.x, at.y), size })
-            }
-            None => self.cursor = None,
+        self.cursor = cursor;
+        self.hover = hover;
+
+        // A press may choose another body, or be refused: no stroke.
+        if let DragKind::Sculpt(direction, begun) = kind {
+            self.owe_a_line(Line { moves: &pixels[1..], direction, begun, origin: first, row });
+            // The release: ended now, or when the last of it is laid.
+            self.finish_stroke();
         }
+        if let Some(at) = cursor {
+            self.refresh_hover(at);
+        }
+        self.refresh_overlay();
+    }
+
+    /// Lay one hand's frame of a sketched line: its moves as a frame of a
+    /// drag's are handled (`Hani::handle_moves`), under the drag, the view
+    /// and the settings the line has, which are not the pointer's of now.
+    /// They are put back after.
+    pub(super) fn lay_a_hands_frame(&mut self, group: &HandsFrame) {
+        let kind = DragKind::Sculpt(group.direction, group.begun);
+        let drag = Drag { button: PointerButton::Left, kind, origin: group.origin, pivot: None };
+        let held = self.drag.replace(drag);
+        let camera = std::mem::replace(&mut self.camera, group.camera);
+        let viewport = std::mem::replace(&mut self.viewport_size, group.viewport);
+        let hand = self.take_the_hand_off();
+        let batching = self.batching;
+
+        let last = group.moves().len().saturating_sub(1);
+        for (index, &pixel) in group.moves().iter().enumerate() {
+            self.batching = index < last;
+            // The last of them ends the frame. See `end_the_frame`.
+            self.sculpt_to(pixel, group.direction, false);
+        }
+
+        self.batching = batching;
+        self.put_the_hand_back(hand);
+        self.viewport_size = viewport;
+        self.camera = camera;
+        self.drag = held;
+    }
+
+    /// Full pressure, no lean and no lead, which is what a line has. What
+    /// the hand has is given back, for [`Hani::put_the_hand_back`].
+    fn take_the_hand_off(&mut self) -> Hand {
+        Hand {
+            pressure: std::mem::replace(&mut self.pressure_enabled, false),
+            tilt: std::mem::replace(&mut self.tilt_enabled, false),
+            lead: std::mem::replace(&mut self.studio.lazy_px, 0.0),
+        }
+    }
+
+    fn put_the_hand_back(&mut self, hand: Hand) {
+        self.pressure_enabled = hand.pressure;
+        self.tilt_enabled = hand.tilt;
+        self.studio.lazy_px = hand.lead;
     }
 
     /// The brush's controls on the bar: the Stroke strip, and with a shape
@@ -244,6 +299,14 @@ impl Hani {
         ));
         controls
     }
+}
+
+/// What a drawn stroke has of the hand, and a line has not: whether the
+/// pen's pressure and lean are heeded, and the lead in pixels.
+struct Hand {
+    pressure: bool,
+    tilt: bool,
+    lead: f32,
 }
 
 /// What a shape on the Stroke strip is, for its tip: the cut's, but for

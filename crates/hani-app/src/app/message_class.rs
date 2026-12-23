@@ -32,7 +32,8 @@
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, an answer that comes back among a feature's
 //! messages), and whole where every message inside answers alike. A key
-//! is asked whether it waits for the next key ([`waits_for_the_next_key`]).
+//! is asked whether it waits for the next key ([`waits_for_the_next_key`]),
+//! and whether it does nothing itself ([`does_nothing_itself`]).
 
 use crate::message::{
     ConfirmChoice, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
@@ -82,7 +83,7 @@ const ACTION: Class = Class {
 
 /// An answer that came back by itself, a wake of the clock or a device, or
 /// the pointer over a picture: no one's action, and nothing held is let go
-/// for it.
+/// for it. None reads or changes the body.
 const BY_ITSELF: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
@@ -91,7 +92,7 @@ const BY_ITSELF: Class = Class {
     is_an_action: false,
     done_by_a_person: false,
     is_a_press_or_release: false,
-    lets_rows_wait: false,
+    lets_rows_wait: true,
     lets_stamps_wait: false,
     reads_the_films: false,
     leaves_the_bench: false,
@@ -337,7 +338,7 @@ impl Message {
                 is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: true,
-                lets_rows_wait: false,
+                lets_rows_wait: true,
                 lets_stamps_wait: false,
                 reads_the_films: false,
                 leaves_the_bench: false,
@@ -345,10 +346,7 @@ impl Message {
                 lets_a_stroke_go_on: true,
                 waits_for_a_save: false,
             },
-            Message::Pointer(PointerEvent::Touch {
-                phase: TouchPhase::Down | TouchPhase::Up,
-                ..
-            }) => Class {
+            Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Down, .. }) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -357,6 +355,25 @@ impl Message {
                 done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
+            // Lifted, a finger is the button coming up. One that began
+            // nothing is a click, whose press finishes what is owed itself
+            // (`Hani::on_pointer`).
+            Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Up, .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: true,
+                lets_rows_wait: true,
                 lets_stamps_wait: false,
                 reads_the_films: false,
                 leaves_the_bench: false,
@@ -425,7 +442,26 @@ impl Message {
                 is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
-                lets_rows_wait: false,
+                lets_rows_wait: true,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
+            // A letter does nothing itself: what it asks for is a message of
+            // its own, sent after it, and that one is asked whether a row
+            // waits. A letter that asks for nothing changes nothing.
+            Message::KeyPressed { key, .. } if does_nothing_itself(key) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: true,
                 lets_stamps_wait: false,
                 reads_the_films: false,
                 leaves_the_bench: false,
@@ -943,5 +979,16 @@ pub(super) fn waits_for_the_next_key(key: &iced::keyboard::Key) -> bool {
                     | Named::Hyper
                     | Named::Super
             )
+    )
+}
+
+/// Whether `Hani::on_key` does nothing with `key` but send on the message a
+/// shortcut's letter stands for, which has a class of its own. Of the named
+/// keys, it acts on five.
+pub(super) fn does_nothing_itself(key: &iced::keyboard::Key) -> bool {
+    use iced::keyboard::{Key, key::Named};
+    !matches!(
+        key,
+        Key::Named(Named::Escape | Named::Tab | Named::Enter | Named::Backspace | Named::Space)
     )
 }

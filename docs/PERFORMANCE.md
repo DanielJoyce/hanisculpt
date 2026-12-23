@@ -2779,7 +2779,9 @@ only at the remesh).
   change.
 - A press or a key while stamps are owed lays them all at once (about
   half a second on the ball in the dev profile, the reviewer's figure),
-  and a finger or a Windows pen in Ink mode does so at every move.
+  and a finger or a Windows pen in Ink mode does so at every move. (Since
+  issue 414 a held modifier and a finger's move wait, a press does not: "A stroke
+  laid over the frames after it", below.)
 - Nothing here was seen on a screen, and the frame of a real window (the
   upload, the draw) is not in these figures.
 
@@ -3147,8 +3149,8 @@ The two are the same work, by the same road (the bit-for-bit test holds
 them to it), and differ by this machine's noise at that load. The cost is
 one hitch at Apply for the whole line, where a drawn stroke spreads the
 same work over the frames it is drawn in: within 15 to 20 ms at the
-default brush, about twice that at 12 mm. Laying a long line over several
-frames is not done here; it is a ticket for the lead.
+default brush, about twice that at 12 mm. A long line is laid over several
+frames since issue 414: "A stroke laid over the frames after it", below.
 
 ### A move of a knot with a cable in hand (2026-12-20, issue 571)
 
@@ -4079,6 +4081,50 @@ memory). Not done: the mesh that is left, 24.5 ms of the 40 in surface nets
 for 295,946 vertices; and keeping the ball's meshes between tests, about 38 ms
 a start on one thread (arithmetic), which only tests would do, in the door
 every remesh goes through.
+
+### A stroke laid over the frames after it (2026-12-23, issues 414 and 290)
+
+A stroke along a sketched line was laid whole in the message that applied
+it. It now waits in the queue a row of stamps waits in (`app/rows.rs`), in
+groups of four moves, and a frame lays groups until it has spent 8 ms, one
+at least. And a modifier held, a key that does nothing by itself and a
+finger's move no longer have a row's stamps laid all at once.
+
+Measured with `what_a_sketched_stroke_costs`
+(`app/sketch_stroke_tests.rs`) and `what_a_flick_costs_with_a_key_in_its_tail`
+(`app/rows/tests.rs`), both ignored and run by hand in release, the same
+text on `main` at e175ade4 and on the branch, one straight after the other
+on the i7-10850H with no other build of this repository running; load
+(`uptime`) 10.69 after `main`'s run and 7.89 after the branch's, falling
+from the builds before. The best of three for each figure, in milliseconds.
+*Longest* is the longest one message held the window, *whole* is all of
+them from Apply on.
+
+| Line and brush | Longest, before | after | Whole, before | after | Messages |
+|---|---:|---:|---:|---:|---:|
+| Round the ball, 689 px, the default | 57.6 | 9.6 | 57.6 | 48.2 | 7 |
+| the same, radius 12 mm | 105.2 | 13.6 | 105.2 | 91.1 | 10 |
+| the same, the largest | 213.8 | 24.9 | 213.8 | 188.9 | 14 |
+| the same, Smooth | 133.1 | 10.3 | 133.1 | 106.7 | 13 |
+| A zigzag, 1951 px, the default | 136.4 | 8.9 | 136.4 | 128.3 | 16 |
+| the same, radius 12 mm | 339.2 | 11.3 | 339.2 | 260.2 | 30 |
+| the same, the largest | 601.6 | 21.8 | 601.6 | 545.3 | 38 |
+| the same, Smooth | 386.2 | 10.2 | 386.2 | 312.7 | 36 |
+
+A row's flick at 0.0625 mm, with Shift held and repeating in its tail:
+
+| Stamp | Longest, before | after | Whole, before | after | Messages, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| 62 voxels in radius | 140.6 | 106.4 | 245.4 | 250.1 | 2 | 5 |
+| 16 voxels | 71.6 | 11.8 | 83.6 | 83.5 | 2 | 8 |
+
+- **The whole is no longer than it was** for a line. That it came out
+  shorter in all eight was not looked into, and is not claimed as a gain.
+- **The largest brush is a little over a frame**, 22 to 25 ms: a frame
+  that has begun a group finishes it.
+- **The longest at 62 voxels is one stamp**, which a frame cannot divide.
+  What the largest stamp costs is what is left of issue 290.
+- The upload and the draw of a real window are not in these figures.
 
 ### A cap on what the tests cost (2026-12-23, issue 650)
 
