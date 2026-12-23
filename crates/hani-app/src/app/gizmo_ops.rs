@@ -4,6 +4,7 @@
 //! field at its placement, and putting it away. Moved out of `app.rs`
 //! (issue 189). A folder's gizmo is `group_gizmo.rs`.
 
+use super::dropped_drag::Ending;
 use super::*;
 
 /// How much a scaled bake is assumed to overshoot the square law.
@@ -381,6 +382,11 @@ impl Hani {
     /// Either way the base is given up, which is what makes the erosion bound
     /// -- one pass per arming -- a statement about the whole session.
     pub(super) fn disarm_gizmo(&mut self, commit: bool) {
+        // A handle still held is let go where it is, so that what is kept
+        // is what the model was dragged to. See `app/dropped_drag.rs`.
+        if commit && self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Transforming(_))) {
+            self.end_the_drag(Ending::Dropped);
+        }
         let Some(gizmo) = self.gizmo.take() else {
             return;
         };
@@ -981,6 +987,58 @@ mod gizmo_tests {
         assert!(live.grabbed.is_none(), "the handle is still held after a second button went down");
         assert_eq!(live.placement, pinned, "the abandoned gesture survived in the placement");
         assert!(app.drag.is_none(), "a drag survived the cancel");
+    }
+
+    /// A handle held when a card opens is let go where it was dragged to, and
+    /// one held when the gizmo is put away by another tool's key is too: the
+    /// body is where its release would have left it, in one entry
+    /// (issue 583). The release after it does nothing.
+    #[test]
+    fn a_handle_taken_from_the_hand_is_let_go_where_it_is() {
+        let held = || {
+            let mut app = app();
+            arm(&mut app);
+            let (grip, along) = x_shaft_grip(&app);
+            let size = SIZE;
+            let at = |at: Vec2| Vector::new(at.x, at.y);
+            let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
+            pointer(&mut app, PointerEvent::Moved { position: at(grip), size });
+            let button = PointerButton::Left;
+            pointer(&mut app, PointerEvent::Pressed { button, position: at(grip), size });
+            pointer(&mut app, PointerEvent::Moved { position: at(grip + along * 60.0), size });
+            update(&mut app, Message::Frame);
+            assert!(app.gizmo.expect("armed").grabbed.is_some(), "no handle was taken");
+            app
+        };
+        let release = Message::Pointer(PointerEvent::Released { button: PointerButton::Left });
+        let away = Message::ToolChanged(Tool::Sculpt);
+
+        let mut let_go = held();
+        let before = let_go.history.stats().undo_entries;
+        update(&mut let_go, release.clone());
+        update(&mut let_go, away.clone());
+        assert_eq!(let_go.history.stats().undo_entries, before + 1);
+
+        let mut carded = held();
+        update(&mut carded, Message::PreferencesOpened);
+        assert!(carded.drag.is_none(), "the handle is still held under the card");
+        assert!(carded.gizmo.is_none_or(|gizmo| gizmo.grabbed.is_none()), "a handle still lit");
+        update(&mut carded, release.clone());
+        update(&mut carded, Message::PreferencesClosed);
+
+        let mut put_away = held();
+        update(&mut put_away, away.clone());
+        assert!(put_away.drag.is_none(), "the handle outlived its gizmo");
+        update(&mut put_away, release);
+
+        for (road, mut app) in [("a card", carded), ("another tool", put_away)] {
+            if app.tool != Tool::Sculpt {
+                update(&mut app, away.clone());
+            }
+            assert!(app.gizmo.is_none(), "{road}");
+            assert_eq!(app.history.stats().undo_entries, before + 1, "{road}: not one entry");
+            assert!(field(&app) == field(&let_go), "{road}: not where the release leaves it");
+        }
     }
 
     /// **Moving the camera under a held handle must not move the body.**

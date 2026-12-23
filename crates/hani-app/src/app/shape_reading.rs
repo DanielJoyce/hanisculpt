@@ -288,6 +288,12 @@ mod tests {
 
     /// A drag across the middle of the model and back, released.
     fn stroke(app: &mut Hani) {
+        stroke_held(app);
+        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+    }
+
+    /// The same drag, its button still down.
+    fn stroke_held(app: &mut Hani) {
         update(
             app,
             Message::Pointer(PointerEvent::Pressed {
@@ -300,7 +306,6 @@ mod tests {
             let position = Vector::new(CENTRE.x + step, CENTRE.y + step * 0.3);
             update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
         }
-        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
 
     /// Frames until nothing waits for the shape.
@@ -375,6 +380,24 @@ mod tests {
         update(&mut app, Message::Redo);
         set_relief_in_background(false);
         assert!(paint(&app) == at_once, "the redo brought back other paint");
+    }
+
+    /// A stroke taken from the hand while its stamps wait is whole before
+    /// what took it is done (`app/dropped_drag.rs`): the undo pressed in the
+    /// middle of it takes back all of it, and lays none of it later.
+    #[test]
+    fn an_undo_mid_stroke_with_stamps_waiting_takes_back_the_stroke() {
+        let mut app = app();
+        set_relief_in_background(true);
+        stroke_held(&mut app);
+        update(&mut app, Message::Undo);
+        set_relief_in_background(false);
+        assert!(app.drag.is_none(), "the stroke is still held");
+        assert!(app.painting.waiting.is_empty(), "stamps still wait after the undo");
+        assert_eq!(app.history.stats().undo_entries, 0, "{}", app.status);
+        assert!(paint(&app).iter().all(|rgba| rgba[3] == 0), "the undo left paint");
+        update(&mut app, Message::Redo);
+        assert!(paint(&app).iter().any(|rgba| rgba[3] > 0), "the redo brought back nothing");
     }
 
     /// What a sponge would catch under the ring is shown once the shape

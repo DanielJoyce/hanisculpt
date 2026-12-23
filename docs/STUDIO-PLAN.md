@@ -218,6 +218,11 @@ line of the Stroke strip or the mask's strip used at its release is laid
 with what its drag began as (issue 576). The maintainer, 2026-12-21:
 *"In general shift should be disabled while in a stroke."*
 
+**A drag has one end** (issues 583, 584, 609), whether its button comes up
+or something takes it from the hand: a stroke is kept as its release keeps
+it, and a part not yet set down is given up. `app/dropped_drag.rs` says
+which for every kind of drag, and which doors ask it.
+
 ### The maintainer's words that still rule a tool
 
 Asked for when a finished stage was built, and still how the tool must

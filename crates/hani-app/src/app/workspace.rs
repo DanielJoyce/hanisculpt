@@ -20,6 +20,7 @@ use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
 use super::brush_in_hand::Held;
+use super::dropped_drag::Ending;
 use super::folds::{Block, Panel};
 use super::picture_in_hand::Bench;
 use super::{Hani, Tool};
@@ -216,8 +217,8 @@ impl Hani {
     fn workspace_entered(&mut self, to: Workspace) -> iced::Task<Message> {
         let from = self.desk.now;
         // A stroke is not carried from one workspace's brush to another's,
-        // nor a line of the cut half drawn. See `app/brush_in_hand.rs`.
-        self.end_an_open_stroke();
+        // nor any other drag. See `app/dropped_drag.rs`.
+        self.end_the_drag(Ending::Dropped);
         // Nor a sketch up in Edit, which the mask can carry from Sculpt to
         // Paint with the mask still in hand (issue 388). See
         // `app/sketching.rs`.

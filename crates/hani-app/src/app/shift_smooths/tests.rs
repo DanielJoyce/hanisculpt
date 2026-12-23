@@ -7,7 +7,7 @@
 //! application's messages and pointer events, with a frame between moves
 //! as the window gives them (`row_tests::drag`).
 
-use super::super::row_tests::{CENTRE, digest, drag, line};
+use super::super::row_tests::{CENTRE, digest, drag, held, line};
 use super::super::test_support::{app, same_field, update};
 use super::*;
 use crate::app::adding::Insert;
@@ -387,7 +387,6 @@ enum Abandoned {
 fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
     let by_the_brush = smoothed_by_the_brush();
     let points = line(CENTRE, [CENTRE[0] + 40.0, CENTRE[1]], 4);
-    let (first, rest) = points.split_at(2);
     let kinds = every_kind(&opened())
         .into_iter()
         .filter(|what| matches!(what, InHand::Insert(insert) if *insert != Insert::Nothing));
@@ -397,10 +396,10 @@ fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
         let (nodes, entries, fresh) =
             (app.doc.node_count(), app.history_stats.undo_entries, digest(&app));
         // The drag, ended before its button comes up.
-        lay_until(&mut app, first, rest);
+        held(&mut app, &points, 1);
         match how {
             Abandoned::BySecondButton => {
-                let at = iced::Vector::new(rest[1][0], rest[1][1]);
+                let at = iced::Vector::new(points[4][0], points[4][1]);
                 let size = super::super::test_support::SIZE;
                 for event in [
                     PointerEvent::Pressed { button: PointerButton::Right, position: at, size },
@@ -447,33 +446,6 @@ fn a_drag_ended_by_a_change_of_workspace_sets_nothing_down() {
     a_drag_given_up_sets_nothing_down(Abandoned::ByWorkspace);
 }
 
-/// The press and the moves of a drag through `first` and then `rest`, as
-/// [`lay`] lays one, with its button left down.
-fn lay_until(app: &mut Hani, first: &[[f32; 2]], rest: &[[f32; 2]]) {
-    let moved = |to: [f32; 2]| {
-        Message::Pointer(PointerEvent::Moved {
-            position: iced::Vector::new(to[0], to[1]),
-            size: super::super::test_support::SIZE,
-        })
-    };
-    let (press, between) = first.split_first().expect("a press");
-    update(app, moved(*press));
-    update(app, Message::Frame);
-    update(
-        app,
-        Message::Pointer(PointerEvent::Pressed {
-            button: PointerButton::Left,
-            position: iced::Vector::new(press[0], press[1]),
-            size: super::super::test_support::SIZE,
-        }),
-    );
-    update(app, Message::Frame);
-    for to in between.iter().chain(rest) {
-        update(app, moved(*to));
-        update(app, Message::Frame);
-    }
-}
-
 /// Shift over a part in hand changes the bar, the ring, the prompt and the
 /// preview, and not the Tool tab: that stays the tool in hand's, as Draw's
 /// stays Draw's under Shift. A panel that changed its whole layout for a
@@ -508,11 +480,10 @@ fn under_shift_the_tool_tab_stays_the_tool_in_hands() {
 /// release set the old shape down and dropped its own record for undo.
 fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
     let points = line(CENTRE, [CENTRE[0] + 40.0, CENTRE[1]], 4);
-    let (first, rest) = points.split_at(2);
     let ball = Insert::Shape(Form::Ball);
     let mut app = opened();
     take_up(&mut app, InHand::Insert(ball));
-    lay_until(&mut app, first, rest);
+    held(&mut app, &points, 1);
     ends(&mut app);
     if app.inserts.what != Some(ball) {
         take_up(&mut app, InHand::Insert(ball));
@@ -524,9 +495,7 @@ fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
         (app.doc.node_count(), app.history_stats.undo_entries, digest(&app));
 
     keys(&mut app, true);
-    let points = across();
-    let (first, rest) = points.split_at(3);
-    lay_until(&mut app, first, rest);
+    held(&mut app, &across(), 1);
     assert!(app.inserts.preview.is_empty(), "{road}: the preview left behind was drawn");
     update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     for _ in 0..4 {

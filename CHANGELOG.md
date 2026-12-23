@@ -36,6 +36,24 @@ for the cut, where the mask protects the surface. While the view turns,
 pans or zooms under a closed shape, the shape is drawn without its
 shading, which comes back a moment after the view rests.
 
+### Fixed: a stroke interrupted before you let go could not be undone
+
+A stroke now ends whole when something interrupts it before you let the
+button go: another mouse button or the pen's barrel button, a number key,
+another brush or tool, undo, Preferences or another card opened, or a new
+sculpt. It stays on the model as it was drawn so far, and one undo takes
+it back. That goes for the sculpt brushes, the mask, paint, the stamp, and
+a smoothing with Shift. Until now the work of a stroke interrupted by
+another button stayed on the model with no undo of its own, one
+interrupted by a number key went on with the other brush, and one
+interrupted by Preferences never ended.
+
+A shape or a cable still being dragged out when any of these happens is
+dropped, and its outline goes with it. Until now the outline could stay on
+the screen, or the shape could be set down by the tool you changed to. A
+line of the cut half drawn when a card opens is dropped too, and a second
+button pressed while a ring of Part is drawn does nothing, as with a line.
+
 ### Fixed: Shift pressed or let go partway through a stroke changed it
 
 A stroke now smooths, or does not, as Shift or a pen's Smooth button was

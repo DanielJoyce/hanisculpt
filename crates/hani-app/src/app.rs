@@ -129,6 +129,9 @@ mod ui_scale;
 mod view_lens;
 // How wide the dock is, by its handle: `app/dock_width.rs`.
 mod dock_width;
+// How a drag ends, let go or dropped (issue 583). See
+// `app/dropped_drag.rs`.
+mod dropped_drag;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
 mod insert_turn;
 // An insert brush: a named group of models, one in hand. Issue 218.
@@ -2625,8 +2628,10 @@ impl Hani {
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
     fn undo(&mut self) {
-        // A drag of Radial copies still open is a step first. See
+        // A stroke in hand is the step taken back, and a drag of Radial
+        // copies still open is one too. See `app/dropped_drag.rs` and
         // `app/symmetry_frame.rs`.
+        self.finish_a_stroke_in_hand();
         self.finish_symmetry_drag();
         // See `app/said.rs`.
         self.unsay_at_a_history_step();
@@ -2644,7 +2649,8 @@ impl Hani {
     }
 
     fn redo(&mut self) {
-        // See `app/symmetry_frame.rs`.
+        // As before an undo.
+        self.finish_a_stroke_in_hand();
         self.finish_symmetry_drag();
         // See `app/said.rs`.
         self.unsay_at_a_history_step();
@@ -2888,6 +2894,11 @@ impl Hani {
         if self.rows_owed() && !rows::lets_rows_wait(&message) {
             self.finish_owed_rows();
         }
+        // A stroke in hand is ended before anything a hand does not do in
+        // the middle of one. See `app/dropped_drag.rs`.
+        if !dropped_drag::lets_a_stroke_go_on(&message) {
+            self.finish_a_stroke_in_hand();
+        }
         // **The same pattern as the rename above, and it is here for a
         // stronger reason than tidiness.** While the gizmo is armed the
         // DOCUMENT already holds the baked field and the HISTORY does not yet
@@ -2970,6 +2981,9 @@ impl Hani {
             self.status = why;
             self.tool = Tool::Sculpt;
         }
+        // A card raised by any of the above has the pointer from here on.
+        // See `app/dropped_drag.rs`.
+        self.end_a_drag_under_a_card();
         // Whether another frame is asked for, decided after all of the
         // above, which can write the status line. See `app/redraw.rs`.
         if framed {

@@ -128,7 +128,7 @@
 //!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
-//! the other bench's brush (`Hani::end_an_open_stroke`).
+//! the other bench's brush (`app/dropped_drag.rs`).
 //!
 //! # The rail's Move and Brush
 //!
@@ -296,35 +296,6 @@ impl Hani {
     pub(super) fn part_follows_the_brush(&mut self) {
         if self.desk.now != Workspace::Sculpt && self.bench() == Bench::Shaping {
             self.desk.memory[Workspace::Sculpt as usize].insert = self.inserts.what;
-        }
-    }
-
-    /// A stroke or a drag of the brush open when the workspace is changed
-    /// is ended as letting go ends it, and the drag is let go: the moves
-    /// after it would otherwise go on with the brush the other bench has
-    /// in hand. A part being dragged out is put away with the rest of the
-    /// part, and not laid.
-    pub(super) fn end_an_open_stroke(&mut self) {
-        let Some(drag) = &self.drag else {
-            return;
-        };
-        match drag.kind {
-            super::DragKind::Sculpt(..) | super::DragKind::Masking(_) => {
-                // A drag that adds sets nothing down without its release.
-                self.give_up_the_insert();
-                self.finish_stroke();
-                self.drag = None;
-            }
-            super::DragKind::Sizing => self.drag = None,
-            // A line of the cut or of Part half drawn is dropped, not made:
-            // nothing is cut, and the sketch goes from the screen (issue 270,
-            // piece 3c; `app/sketching.rs`). A ring being dragged is dropped
-            // with the ring (`Hani::drop_the_ring`).
-            super::DragKind::Cutting(..) => {
-                self.drop_the_sketch();
-                self.drag = None;
-            }
-            _ => {}
         }
     }
 }
