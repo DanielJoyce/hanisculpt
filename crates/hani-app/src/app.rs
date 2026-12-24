@@ -1528,6 +1528,9 @@ pub(crate) enum PendingAction {
     OpenRecent(std::path::PathBuf),
     /// Open a sculpt kept in the browser, by its name. See `app/shelf.rs`.
     OpenStored(String),
+    /// Put the sculpt an [`PendingAction::OpenStored`] fetched in the
+    /// document's place, kept under that name. See `app/shelf.rs`.
+    OpenFetched(String, std::sync::Arc<Vec<u8>>),
     /// Load the crash net. Its own variant rather than an `OpenRecent` of the
     /// autosave path, because the document that comes back must NOT be owned by
     /// that path -- see [`Hani::recover_autosave`].
@@ -1562,9 +1565,10 @@ impl PendingAction {
     pub(crate) fn describe(&self) -> &'static str {
         match self {
             PendingAction::NewSculpt => "Starting a new sculpt",
-            PendingAction::Open | PendingAction::OpenRecent(_) | PendingAction::OpenStored(_) => {
-                "Opening another file"
-            }
+            PendingAction::Open
+            | PendingAction::OpenRecent(_)
+            | PendingAction::OpenStored(_)
+            | PendingAction::OpenFetched(..) => "Opening another file",
             PendingAction::RecoverAutosave => "Recovering the autosave",
             PendingAction::Import | PendingAction::ImportRead(_) => {
                 "Importing a mesh in place of every body"
@@ -4268,7 +4272,7 @@ impl Hani {
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
             Message::SaveRequested => {
-                return self.shelf_save(crate::message::AfterSave::Stay);
+                return self.shelf_save();
             }
             #[cfg(target_arch = "wasm32")]
             Message::SaveAsRequested => {
