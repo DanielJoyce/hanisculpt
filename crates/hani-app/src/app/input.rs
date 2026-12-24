@@ -49,10 +49,16 @@ impl Hani {
     }
 
     /// Handle the moves kept since the last frame. See [`Hani::pointer_in`].
+    ///
+    /// A crash net may have begun since they were kept (`Hani::woken` handles
+    /// no moves), and past half the memory ceiling it lets its copy go before
+    /// them. Asked here, whatever has them handled: a frame, the answer of a
+    /// write, a button of the pen.
     pub(super) fn handle_moves(&mut self) {
         if self.moves.is_empty() {
             return;
         }
+        self.give_up_a_crowded_autosave();
         let mut moves = std::mem::take(&mut self.moves);
         self.note_a_stroke();
         let last = moves.len() - 1;

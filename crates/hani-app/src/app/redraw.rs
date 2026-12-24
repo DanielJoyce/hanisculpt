@@ -251,10 +251,10 @@ impl Hani {
             // They say so themselves, when they put in place what they made
             // (`Hani::long_work_frame`).
             Why::SmoothBody | Why::LongWork => false,
-            // The message that is owed the frame has said so already, all but
-            // a move of the pointer kept for it: a net may have begun since
-            // (`Hani::woken` handles no moves).
-            Why::Owed => !self.moves.is_empty(),
+            // The message that is owed the frame has said so already, and the
+            // moves of the pointer kept for it say so as they are handled
+            // (`Hani::handle_moves`).
+            Why::Owed => false,
             Why::FirstFrame
             | Why::Flight
             | Why::Explode

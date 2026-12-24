@@ -247,15 +247,14 @@ impl Hani {
         }
     }
 
-    /// Whether `message` may change the document: any but the frame may, and
-    /// a frame by what is under way
-    /// ([`Hani::a_frame_may_change_the_document`]). The answer of a write
-    /// changes nothing itself, but the moves of the pointer kept for the
-    /// frame are handled before it (`Hani::pointer_in`).
+    /// Whether `message` may change the document: any may but the answer of a
+    /// write and the frame, and a frame by what is under way
+    /// ([`Hani::a_frame_may_change_the_document`]). The moves of the pointer
+    /// kept for the frame say so for themselves (`Hani::handle_moves`).
     pub(super) fn may_change_the_document(&self, message: &Message) -> bool {
         match message {
             Message::Frame => self.a_frame_may_change_the_document(),
-            Message::SaveAnswered => !self.moves.is_empty(),
+            Message::SaveAnswered => false,
             _ => true,
         }
     }
@@ -490,14 +489,22 @@ mod tests {
 
     /// A move of the pointer kept for the frame, and past half the ceiling a
     /// net begun by the clock before that frame comes: whichever message has
-    /// the move handled gives the net up first. (By the contract of
+    /// the move handled gives the net up first, the two of the pen's buttons
+    /// that end before anything else is done among them. (By the contract of
     /// `on_pointer`, which the move would break.)
     #[test]
     fn past_half_the_ceiling_a_move_kept_gives_up_a_net_begun_since() {
         let (mut app, _directory) = app("kept-move");
         let charged = hani_core::project::charged(&app.doc);
         with_ceiling(&mut app, charged * 2 - 1);
-        for next in [Message::Frame, Message::SaveAnswered] {
+        let button = crate::pen::PenButton::Lower;
+        for (preferences, next) in [
+            (false, Message::Frame),
+            (false, Message::SaveAnswered),
+            (false, Message::PenButton(button, false)),
+            (true, Message::PenButton(button, true)),
+        ] {
+            app.preferences = preferences;
             interval_and_pause_gone_by(&mut app);
             let position = centre_of_viewport();
             update(&mut app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
@@ -597,8 +604,9 @@ mod tests {
 
     /// A net that cannot be written is tried again at the next interval and
     /// not on the next frame, and the status line says it once, until one has
-    /// gone through: one written whole that cannot be put in its place, one
-    /// that no file holds, and one whose thread stopped.
+    /// gone through: one that cannot be begun, one written whole that cannot
+    /// be put in its place, one that no file holds, and one whose thread
+    /// stopped.
     #[test]
     fn a_failed_autosave_waits_for_the_next_interval_and_is_said_once() {
         let (mut app, directory) = app("failed");
@@ -613,9 +621,24 @@ mod tests {
             assert!(!app.autosave_left_a_part(), "{how}: the part was left");
         };
 
+        // No part can be made for it. None is ever under way, so the note of
+        // the failure is all that keeps the next frame from trying again.
+        let blocked = crate::files::InTheWay::of(&directory.join("autosave.hani"));
+        interval_and_pause_gone_by(&mut app);
+        let before = app.last_autosave;
+        update(&mut app, Message::Wake);
+        assert!(app.status.starts_with("could not autosave: "), "{}", app.status);
+        assert!(app.last_autosave > before, "it is tried again on every frame after");
+        waits_for_the_interval(&mut app, "in the beginning");
+        drop(blocked);
+        interval_and_pause_gone_by(&mut app);
+        app.write_autosave();
+        assert!(wrote_a_net(&app), "{}", app.status);
+
         // A folder with something in it, where the net goes, put there while
         // it is written.
         let in_the_way = directory.join("autosave.hani");
+        std::fs::remove_file(&in_the_way).unwrap();
         for said in ["could not autosave: ", "quiet"] {
             let held = begun_and_held(&mut app);
             std::fs::create_dir_all(in_the_way.join("in the way")).unwrap();
