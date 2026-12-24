@@ -2381,13 +2381,14 @@ mod tests {
     }
 
     /// A knob on a neck, a ball let into the top of a larger one with its
-    /// middle above the surface, the application's own fixture in voxels:
-    /// no click raises its top, and three take it down.
+    /// middle above the surface: no click raises its top, and three take it
+    /// down. The knob is the application's own fixture in voxels, and the
+    /// ball half as wide as its own, since a click is a pass over all of it.
     #[test]
     fn a_knob_on_a_neck_comes_down_and_never_up() {
         let mut volume = Volume::new(1.0);
         let centre = Vec3::new(64.37, 64.21, 64.43);
-        let radius = 119.0;
+        let radius = 56.0;
         volume.seed_sphere(centre, radius);
         let top = centre + Vec3::Y * (radius + 3.0);
         let (lo, hi) = volume.voxel_bounds(top - Vec3::splat(12.0), top + Vec3::splat(12.0));

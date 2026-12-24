@@ -475,23 +475,38 @@ fn pass_of_the_brush(volume: &mut Volume, centre: Vec3, strength: f32) {
     }
 }
 
-/// Passes of the brush, or presses, to halve the bump.
-fn to_halve(across: f32, strength: f32, press: bool) -> usize {
-    let (mut bumped, centre) = quarter_ball(48.0, Some(across));
-    let (mut plain, _) = quarter_ball(48.0, None);
-    let first = standing(&bumped, &plain, centre);
-    let mut count = 0;
-    while standing(&bumped, &plain, centre) > 0.5 * first && count < 20 {
-        for volume in [&mut bumped, &mut plain] {
-            if press {
-                drop(volume.smooth_all_over(strength));
-            } else {
-                pass_of_the_brush(volume, centre, strength);
+/// Passes of the brush, or presses, to halve a bump of each width, all of
+/// them against one plain ball that is smoothed beside them.
+fn to_halve<const N: usize>(across: [f32; N], strength: f32, press: bool) -> [usize; N] {
+    let smoothed = |volume: &mut Volume, centre| {
+        if press {
+            drop(volume.smooth_all_over(strength));
+        } else {
+            pass_of_the_brush(volume, centre, strength);
+        }
+    };
+    let (mut plain, centre) = quarter_ball(48.0, None);
+    let mut bumps = across.map(|across| {
+        let (bumped, _) = quarter_ball(48.0, Some(across));
+        let first = standing(&bumped, &plain, centre);
+        (bumped, first, None)
+    });
+    for count in 0..=20 {
+        for (bumped, first, halved) in &mut bumps {
+            if halved.is_none() && (standing(bumped, &plain, centre) <= 0.5 * *first || count == 20)
+            {
+                *halved = Some(count);
             }
         }
-        count += 1;
+        if bumps.iter().all(|(_, _, halved)| halved.is_some()) {
+            break;
+        }
+        smoothed(&mut plain, centre);
+        for (bumped, _, _) in bumps.iter_mut().filter(|(_, _, halved)| halved.is_none()) {
+            smoothed(bumped, centre);
+        }
     }
-    count
+    bumps.map(|(_, _, halved)| halved.expect("twenty at the most"))
 }
 
 /// A press of the whole-body Smooth at a strength halves a bump in about as
@@ -501,10 +516,11 @@ fn to_halve(across: f32, strength: f32, press: bool) -> usize {
 /// passes (`examples/smooth_reach.rs presses`).
 #[test]
 fn a_press_does_what_a_pass_of_the_brush_does() {
-    for across in [5.0, 10.0] {
-        for strength in [0.5, 1.0] {
-            let (passes, presses) =
-                (to_halve(across, strength, false), to_halve(across, strength, true));
+    let widths = [5.0, 10.0];
+    for strength in [0.5, 1.0] {
+        let (passes, presses) =
+            (to_halve(widths, strength, false), to_halve(widths, strength, true));
+        for ((across, passes), presses) in widths.into_iter().zip(passes).zip(presses) {
             assert!(
                 passes.abs_diff(presses) <= 1,
                 "a {across}-voxel bump at {strength}: {passes} passes, {presses} presses"

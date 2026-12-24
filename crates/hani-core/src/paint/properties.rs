@@ -507,9 +507,13 @@ fn walked_either_way(
     let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
     let lay = Lay { catch, seed: 3, ..Lay::loaded(pigment) };
     let stamps: Vec<Stamp> = stamps.iter().map(|(x, y, p)| on_top(*x, *y, *p)).collect();
-    let painted = |order: &mut dyn Iterator<Item = &Stamp>| {
-        let mut volume = ball();
-        volume.edit_paint(IVec3::splat(-30), IVec3::splat(30), |_, _, _, _| under);
+    // One ball for every order, its paint put back between them, so that its
+    // relief is worked out once.
+    let mut volume = ball();
+    volume.edit_paint(IVec3::splat(-30), IVec3::splat(30), |_, _, _, _| under);
+    let before = volume.paint().clone();
+    let mut painted = |order: &mut dyn Iterator<Item = &Stamp>| {
+        *volume.paint_mut() = before.clone();
         let mut stroke = PaintStroke::new();
         volume.begin_stroke();
         stroke.begin();
@@ -517,12 +521,12 @@ fn walked_either_way(
             stroke.stamp(&mut volume, &brush, stamp, &lay);
         }
         let _ = volume.end_stroke();
-        volume
+        volume.paint().clone()
     };
     let forwards = painted(&mut stamps.iter());
     let backwards = painted(&mut stamps.iter().rev());
     let twice = painted(&mut stamps.iter().chain(stamps.iter().rev()));
-    prop_assert!(same(forwards.paint(), backwards.paint()), "the direction mattered");
+    prop_assert!(same(&forwards, &backwards), "the direction mattered");
     // Walked back again it lays more where the first way was thin, and
     // never more than a coat: where the first way laid a coat, the
     // second leaves it be. See `paint/stroke.rs`.
@@ -531,12 +535,12 @@ fn walked_either_way(
         Mode::Erase => now <= was,
         Mode::Paint => now >= was,
     };
-    for coord in forwards.paint().bricks().keys() {
+    for coord in forwards.bricks().keys() {
         let origin = coord.origin();
         for index in 0..BRICK_VOXELS {
             let (x, y, z) = crate::paint::layers::voxel_of(index);
             let voxel = origin + IVec3::new(x, y, z);
-            let (once, again) = (forwards.paint().at(voxel), twice.paint().at(voxel));
+            let (once, again) = (forwards.at(voxel), twice.at(voxel));
             if once == coat {
                 prop_assert_eq!(again, coat, "more than a coat at {}", voxel);
             }

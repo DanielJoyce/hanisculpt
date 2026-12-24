@@ -89,10 +89,16 @@ fn ball(masking: usize) -> Volume {
 /// Off; one mirror; six round Y with both mirrors through the axis, where
 /// each place is reached once of two ways (issue 287); five round Y with
 /// all three mirrors, about a centre off the ball's.
-fn symmetries() -> [(&'static str, Symmetry, Vec3); 4] {
+///
+/// With each, the stamps of a stroke under it: fewer where each is set down
+/// in more places, up to forty, since every place is a stamp to the verdict.
+/// The six take eight, since with seven a reach of 0.92 of the right one was
+/// not seen (the review of pull request 689); a layer, the dearest, keeps
+/// five, since it does not see that with eight either.
+fn symmetries(road: Road) -> [(&'static str, Symmetry, Vec3, usize); 4] {
     [
-        ("off", Symmetry::OFF, Vec3::ZERO),
-        ("X", Symmetry::OFF.with_axis(MirrorAxis::X, true), CENTRE),
+        ("off", Symmetry::OFF, Vec3::ZERO, 10),
+        ("X", Symmetry::OFF.with_axis(MirrorAxis::X, true), CENTRE, 10),
         (
             "6 round Y with X and Z",
             Symmetry::OFF
@@ -100,6 +106,7 @@ fn symmetries() -> [(&'static str, Symmetry, Vec3); 4] {
                 .with_axis(MirrorAxis::X, true)
                 .with_axis(MirrorAxis::Z, true),
             CENTRE,
+            if road == Road::Layer { 5 } else { 8 },
         ),
         (
             "5 round Y with X, Y and Z",
@@ -109,18 +116,19 @@ fn symmetries() -> [(&'static str, Symmetry, Vec3); 4] {
                 .with_axis(MirrorAxis::Y, true)
                 .with_axis(MirrorAxis::Z, true),
             CENTRE + Vec3::new(1.5, -2.0, 0.5),
+            4,
         ),
     ]
 }
 
-/// Ten stamps over the ball, each with one coordinate put on a brick border
+/// `stamps` stamps over the ball, each with one coordinate put on a brick border
 /// or within half a voxel of one. The step between them is drawn too, so
 /// that a layer's line starts some way from where each stamp is.
-fn path(noise: &mut Noise, direction: BrushDirection) -> Vec<Stamp> {
+fn path(noise: &mut Noise, direction: BrushDirection, stamps: usize) -> Vec<Stamp> {
     let theta = noise.below(628) as f32 / 100.0;
     let phi = noise.below(300) as f32 / 100.0 - 1.5;
     let step = [0.03, 0.07, 0.15][noise.below(3)];
-    (0..10)
+    (0..stamps)
         .map(|at| {
             let theta = theta + at as f32 * step;
             let phi = phi + at as f32 * step * 0.4;
@@ -141,7 +149,7 @@ fn stroke(
     road: Road,
     ball: &Volume,
     seed: u64,
-    (symmetry, centre): (Symmetry, Vec3),
+    (symmetry, centre, stamps): (Symmetry, Vec3, usize),
     skipping: Skipping,
 ) -> (Volume, usize) {
     let mut volume = ball.duplicated(IVec3::ZERO);
@@ -150,7 +158,7 @@ fn stroke(
     let direction =
         if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
     let radius = 3.0 + noise.below(12) as f32;
-    let stamps = path(&mut noise, direction);
+    let stamps = path(&mut noise, direction, stamps);
     let mut scratch = BrushScratch::new();
     let mut skipped = 0;
     volume.begin_stroke();
@@ -227,12 +235,13 @@ fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
     let mut skipped = 0;
     // Made once: masking a ball is half a million writes.
     let balls: [Volume; 4] = std::array::from_fn(ball);
-    for (way, (name, symmetry, centre)) in symmetries().into_iter().enumerate() {
+    for (way, (name, symmetry, centre, stamps)) in symmetries(road).into_iter().enumerate() {
         for (masking, ball) in balls.iter().enumerate() {
             for case in 0..STROKES {
                 let seed = (case + way as u64 * STROKES) * 7919 + masking as u64 * 31 + 1;
-                let on = stroke(road, ball, seed, (symmetry, centre), Skipping::On);
-                let off = stroke(road, ball, seed, (symmetry, centre), Skipping::Off);
+                let under = (symmetry, centre, stamps);
+                let on = stroke(road, ball, seed, under, Skipping::On);
+                let off = stroke(road, ball, seed, under, Skipping::Off);
                 skipped += on.1;
                 if !same_field(&on.0, &off.0) {
                     differ.push(format!("{road:?}, {name}, mask {masking}, seed {seed}"));

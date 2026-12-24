@@ -4588,6 +4588,44 @@ Not done: more tests were made cheaper and put back, since no rule had been
 taken out to see the cheaper one fail. They are listed on issue 650, with what
 each costs.
 
+**The engine's tests, made cheaper again (2026-12-24).** Later work had filled
+the room: the engine's suite took 511 s on an EPYC 9V74, whose cap was 544, and
+684 s of 693 on an EPYC 7763 with pull request 685's own tests. Two halves,
+tests only, went in with pull requests 685 and 689. What pull request 688 did
+to `redistance` is in the figures after it too. The whole suite, in seconds of
+processor time:
+
+| Where | Before both | After the first half and 688 | After both |
+|---|---:|---:|---:|
+| Intel Core i7-10850H, a load of 5 to 7 | 872.9 | | 391.9 |
+| Intel Xeon 6975P-C, the reference, one job | | 410 | |
+| AMD EPYC 9V74, one job | | | 353 |
+
+Each test alone, added up, in instructions: 4,980 thousand million before and
+3,106 after. About 150 to 200 of that difference is pull request 688
+(arithmetic). Why the time fell by more than the instructions did was not looked
+into. What the dear ones no longer do is in the two pull requests, test by test.
+Most of it was one of three things: a body built again for every case, a relief
+worked out over a whole body to be read at a few points
+(`testing::relief_round`), and a body larger than its rule needs. The review
+of 689 then had three tests ask more and added a fourth: 13 thousand million
+together, and about 2 s on the i7, which are not in the figures above.
+
+The cap went from 495 to 455 s. The 353 s are 321 of the reference by the 9V74's
+factor of 1.10 (arithmetic, and from one job: no job of the finished work ran on
+the reference). A fifth over that is 385. But a job of pull request 685, on
+another 9V74, took 579 s where the factors and the job before it said 432, and
+its `offscreen` was a third over too: the machine and not the tests. At the 34
+in a hundred seen there 321 is 430, and the next job's 356 s with the review's
+tests about 436, so 455 lets such a runner pass with some 4 in a hundred over
+(arithmetic). The price is that a suite has to grow by about two fifths to be
+seen on a common one.
+
+No test is let over the limit of 35 s for one test any more. The two that were,
+the drag mirrored twice and the press, count 164 and 109 to 195 thousand million
+by themselves, and by what the first took on an EPYC 7763 when it counted 339
+(49.6 s) that is 17 s and up to 20 on the reference (arithmetic).
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
