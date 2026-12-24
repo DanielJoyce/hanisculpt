@@ -1972,8 +1972,10 @@ mod tests {
         visited
     }
 
-    /// The ball of the drags below, in millimetres, at a voxel of a quarter.
-    const DRAGGED: f32 = 20.0;
+    /// The ball of the drags below, in millimetres, at a voxel of a quarter:
+    /// as small as leaves the eight bricks round its middle, 55 voxels to
+    /// their far corners, of one value throughout.
+    const DRAGGED: f32 = 15.0;
 
     /// A drag as the application makes one, on the ball where `out` leaves
     /// it: the middle and the facing fixed at the press, the size and the
@@ -1983,18 +1985,18 @@ mod tests {
         let press =
             |size: f32, up: Vec3| Do::Press(on_a_ball(DRAGGED, out, up, size, size * 0.35 * sign));
         vec![
-            press(1.0, Vec3::Y),
-            press(2.0, Vec3::Y),
+            press(0.75, Vec3::Y),
+            press(1.5, Vec3::Y),
             // Past what the first copy covers: put back, copied again.
-            press(5.0, Vec3::new(0.3, 1.0, 0.2)),
-            press(5.2, Vec3::new(1.0, 0.2, -0.4)),
+            press(3.75, Vec3::new(0.3, 1.0, 0.2)),
+            press(3.9, Vec3::new(1.0, 0.2, -0.4)),
             // Wider than a brick, so that it changes bricks the next, back
             // in, comes nowhere near: they are put back all the same.
-            press(9.0, Vec3::Y),
-            press(1.5, Vec3::Z),
+            press(6.75, Vec3::Y),
+            press(1.125, Vec3::Z),
             // The pointer back on the press: refused, the field put back.
             press(0.0, Vec3::Z),
-            press(3.0, Vec3::X),
+            press(2.25, Vec3::X),
             Do::Next,
             // Another, over the edge of the one before: bricks it left
             // dense, as each stamp of a row finds the last.
@@ -2002,11 +2004,11 @@ mod tests {
                 DRAGGED,
                 out + Vec3::new(0.05, 0.12, -0.08),
                 Vec3::Y,
-                3.0,
-                1.2 * sign,
+                2.25,
+                0.9 * sign,
             )),
             Do::Cancel,
-            press(2.5, Vec3::new(0.0, 1.0, 1.0)),
+            press(1.875, Vec3::new(0.0, 1.0, 1.0)),
         ]
     }
 
@@ -2098,8 +2100,8 @@ mod tests {
         drags_both_ways(drags_under(2)).is_a_small_part();
     }
 
-    /// The largest stamps under all three mirrors: up to 9 mm, where the
-    /// property below presses none of more than 2.5 mm. That it visits a
+    /// The largest stamps under all three mirrors: up to 6.75 mm, where the
+    /// property below presses none of more than 2 mm. That it visits a
     /// small part is not asked: eight such stamps cover much of the ball, and
     /// it passes over two bricks in three.
     #[test]
@@ -2153,7 +2155,7 @@ mod tests {
         let rivet = Alpha::built_in(BuiltIn::Rivet);
         let mut visited = Visited::default();
         // Twins whose squares overlap across the plane.
-        let near_the_plane: Vec<Do> = [1.0, 3.0, 4.5, 2.0]
+        let near_the_plane: Vec<Do> = [0.75, 2.25, 3.375, 1.5]
             .iter()
             .map(|size| {
                 let out = Vec3::new(0.06, 0.2, 1.0);
@@ -2429,11 +2431,12 @@ mod tests {
                 symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
             }
             // Four and eight stamps, each asked for at every voxel of every
-            // box, were nearly all of what the test took. So under two
-            // mirrors none is above 3.5 mm here and under three none above
-            // 2.5; up to 9 mm, `a_drag_mirrored_twice_...` has four drags
-            // and `a_drag_mirrored_in_all_three_...` one.
-            let share = [1.0, 1.0, 0.7, 0.5][mirrors.count_ones() as usize];
+            // box, were nearly all of what the test took, and how many such
+            // cases a run drew was what it took by. So under one mirror none
+            // is above 4 mm here, under two none above 3 and under three none
+            // above 2; up to 6.75 mm there are four drags under one mirror
+            // and four under two, and `a_drag_mirrored_in_all_three_...`.
+            let share = [1.0, 0.8, 0.6, 0.4][mirrors.count_ones() as usize];
             let sizes: Vec<f32> = sizes.iter().map(|size| size * share).collect();
             let mut steps: Vec<Do> = (0..presses)
                 .map(|index| {

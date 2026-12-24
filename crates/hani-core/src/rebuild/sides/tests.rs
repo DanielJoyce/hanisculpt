@@ -14,14 +14,17 @@ use crate::paint::field::PaintBrick;
 use crate::rebuild::tests::placement;
 use crate::testing::{Noise, float_in};
 
-/// A gather written out the slow way, `source_of` with it: a lookup a voxel,
-/// and what is stored worked out from all of a brick's voxels.
+/// A gather written out the slow way, `source_of` with it: a voxel at a time,
+/// and what is stored worked out from all of a brick's voxels. The old brick
+/// the last voxel came from is kept, and looked up again only for another:
+/// the lookups were most of what these tests took.
 fn slowly<B: SideBrick>(
     old: &Bricks<B>,
     wanted: impl IntoIterator<Item = BrickCoord>,
     source_of: impl Fn(IVec3) -> IVec3,
 ) -> Bricks<B> {
     let mut new = Bricks::default();
+    let mut last: Option<(BrickCoord, Option<&B>)> = None;
     for coord in wanted {
         let read = |index: usize| {
             let (x, y, z) =
@@ -30,7 +33,11 @@ fn slowly<B: SideBrick>(
             let source = BrickCoord::containing(cell);
             let local = (cell - source.origin()).as_uvec3();
             let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
-            old.get(&source).map_or(B::ABSENT, |brick| brick.at(index))
+            let brick = match last {
+                Some((kept, brick)) if kept == source => brick,
+                _ => last.insert((source, old.get(&source))).1,
+            };
+            brick.map_or(B::ABSENT, |brick| brick.at(index))
         };
         let values: Vec<B::Value> = (0..BRICK_VOXELS).map(read).collect();
         if values.iter().any(|value| *value != values[0]) {
@@ -158,8 +165,30 @@ fn masked(seed: u64) -> Bricks<MaskBrick> {
     torn(seed, |byte| byte)
 }
 
+fn paint_of(byte: u8) -> [u8; 4] {
+    [byte, byte / 3, 255 - byte, byte.wrapping_mul(5)]
+}
+
 fn painted(seed: u64) -> Bricks<PaintBrick> {
-    torn(seed, |byte| [byte, byte / 3, 255 - byte, byte.wrapping_mul(5)])
+    torn(seed, paint_of)
+}
+
+/// Two bricks side by side: an array with a value of its own at every voxel,
+/// and beside it one with something in one box of it, up to the side between
+/// them. They stand where, 9.6 times as fine, what comes of their faces goes
+/// into new bricks at both ends: a gather that reaches a voxel past a face,
+/// or none, leaves some of it out.
+fn two_bricks<B: SideBrick>(of: impl Fn(u8) -> B::Value) -> Bricks<B> {
+    let mut random = Noise::seeded(1);
+    let (mut noise, mut boxed) = (B::tile(B::ABSENT), B::tile(B::ABSENT));
+    noise.open().fill_with(|| of(random.byte()));
+    let voxels = boxed.open();
+    for z in 9..27 {
+        for y in 5..20 {
+            voxels[brick_index(0, y, z)..brick_index(13, y, z)].fill(of(7));
+        }
+    }
+    Bricks::from_iter([(BrickCoord::new(0, 1, 0), noise), (BrickCoord::new(1, 1, 0), boxed)])
 }
 
 /// The new voxel over the old. The least and the most are far past what is
@@ -176,7 +205,13 @@ fn check_resample<B: SideBrick>(old: &Bricks<B>, ratio: f32, what: &str) {
 #[test]
 fn a_resample_takes_the_nearest_voxel() {
     for ratio in RATIOS {
-        for seed in 0..if ratio < 0.5 { 1 } else { 4 } {
+        // So fine that each old brick is nine hundred new ones.
+        if ratio < 0.5 {
+            check_resample(&two_bricks::<MaskBrick>(|byte| byte), ratio, "mask");
+            check_resample(&two_bricks::<PaintBrick>(paint_of), ratio, "paint");
+            continue;
+        }
+        for seed in 0..4 {
             check_resample(&masked(seed), ratio, &format!("mask {seed}"));
             check_resample(&painted(seed), ratio, &format!("paint {seed}"));
         }
