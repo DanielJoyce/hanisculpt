@@ -14,7 +14,10 @@
 //! The body's surface bounds give a centre and, along the chosen axis, a
 //! base and a length `L`. `t` runs from nought at the base to one at the far
 //! end. Everything is measured from that, so a deformer means the same on a
-//! body wherever it stands.
+//! body wherever it stands. The bounds are those of the narrow band, so a
+//! plate of half a voxel is some five voxels long and deforms as any body
+//! does. One whose band is a single layer of voxels has no length to measure
+//! `t` along, and is refused ([`DeformError::TooThin`], issue 682).
 //!
 //! * **Twist** turns each slice about the axis by `amount * t` degrees.
 //! * **Bend** curls the axis into an arc of `amount` degrees over `L`,
@@ -30,6 +33,7 @@
 //! * **A bend is at most half a turn.** Past that the arc's inverse is not
 //!   one to one with the angle `atan2` gives.
 
+use contracts::debug_requires;
 use glam::{IVec3, Quat, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -132,6 +136,15 @@ pub const MAX_BEND_DEGREES: f32 = 180.0;
 /// The smallest a taper may make the far end.
 pub const MIN_TAPER: f32 = 0.05;
 
+/// Why a body was not deformed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeformError {
+    /// It has no surface to take a frame from.
+    NoSurface,
+    /// Its surface is under a voxel long along the axis.
+    TooThin(Axis),
+}
+
 /// A deformation fixed to one body's frame, both ways round.
 #[derive(Debug, Clone, Copy)]
 struct Frame {
@@ -144,10 +157,11 @@ struct Frame {
 }
 
 impl Frame {
+    #[debug_requires((high - low).dot(how.axis.unit()) > 0.0, "a frame has a length to measure along")]
     fn new(how: Deformation, low: Vec3, high: Vec3) -> Self {
         let axis = how.axis.unit();
         let base = low.dot(axis);
-        let length = (high.dot(axis) - base).max(1e-3);
+        let length = high.dot(axis) - base;
         Frame { how, centre: (low + high) * 0.5, axis, toward: how.axis.toward(), base, length }
     }
 
@@ -247,17 +261,32 @@ impl Frame {
 }
 
 impl Volume {
-    /// This body deformed. `None` when it has no surface to take a frame
-    /// from. The result's distances are not redistanced; see the module
-    /// header.
-    pub fn deformed(&self, how: Deformation) -> Option<Volume> {
-        let voxel_size = self.voxel_size();
-        let (low, high) = self.surface_bounds()?;
+    /// This body deformed, or why it was not. The result's distances are
+    /// not redistanced; see the module header.
+    pub fn deformed(&self, how: Deformation) -> Result<Volume, DeformError> {
+        let (low, high) = self.surface_bounds().ok_or(DeformError::NoSurface)?;
+        // Whole voxels, which the difference of two places in millimetres
+        // is not quite.
+        if ((high - low).dot(how.axis.unit()) / self.voxel_size()).round() < 1.0 {
+            return Err(DeformError::TooThin(how.axis));
+        }
         let frame = Frame::new(how, low, high);
+        let coords = self.where_it_goes(&frame).ok_or(DeformError::NoSurface)?;
+        Ok(self.deformed_in(&frame, &coords))
+    }
 
-        // Where the body can go: the forward image of its stored bricks'
-        // box, sampled on a grid and padded.
-        let (stored_low, stored_high) = self.world_bounds()?;
+    /// The bricks this body can come to be in: those meeting the forward
+    /// image of the box of what it holds, sampled on a grid and padded.
+    ///
+    /// Of the box of its voxels and not of its stored bricks, which round out
+    /// to 32 voxels. A taper goes on past the ends of the body, so on a plate
+    /// a few voxels thick the corner of a brick was scaled by many times the
+    /// amount asked, and the list was as much longer each way (issue 682).
+    fn where_it_goes(&self, frame: &Frame) -> Option<Vec<BrickCoord>> {
+        let voxel_size = self.voxel_size();
+        let (low, high) = self.material_bounds()?;
+        // What is read between voxels reaches one past the last of them.
+        let (low, high) = (low - voxel_size, high + voxel_size);
         let mut reach_low = Vec3::splat(f32::INFINITY);
         let mut reach_high = Vec3::splat(f32::NEG_INFINITY);
         const STEPS: usize = 12;
@@ -265,13 +294,13 @@ impl Volume {
             for j in 0..=STEPS {
                 for i in 0..=STEPS {
                     let t = Vec3::new(i as f32, j as f32, k as f32) / STEPS as f32;
-                    let moved = frame.forward(stored_low + (stored_high - stored_low) * t);
+                    let moved = frame.forward(low + (high - low) * t);
                     reach_low = reach_low.min(moved);
                     reach_high = reach_high.max(moved);
                 }
             }
         }
-        let pad = (stored_high - stored_low).max_element() / STEPS as f32 + 4.0 * voxel_size;
+        let pad = (high - low).max_element() / STEPS as f32 + 4.0 * voxel_size;
         let first = BrickCoord::containing(((reach_low - pad) / voxel_size).floor().as_ivec3()).0;
         let last = BrickCoord::containing(((reach_high + pad) / voxel_size).ceil().as_ivec3()).0;
         let mut coords = Vec::new();
@@ -282,7 +311,13 @@ impl Volume {
                 }
             }
         }
+        Some(coords)
+    }
 
+    /// This body deformed by `frame`, worked out in `coords` and nowhere
+    /// else.
+    fn deformed_in(&self, frame: &Frame, coords: &[BrickCoord]) -> Volume {
+        let voxel_size = self.voxel_size();
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
             .filter_map(|&coord| {
@@ -346,7 +381,7 @@ impl Volume {
             |cell: IVec3| nearest_voxel(frame.inverse(cell.as_vec3() * voxel_size) / voxel_size);
         out.carry_layers_from(self, |paint| paint.gathered_through(&wanted, source_of));
         out.mark_everything_dirty();
-        Some(out)
+        out
     }
 }
 
@@ -406,6 +441,107 @@ mod tests {
             let read = counted.visited[Grid::Field as usize];
             let detail = (new.stats().dense_bricks * crate::brick::BRICK_VOXELS) as u64;
             assert!(read > 0 && read < detail, "{kind:?}: {read} read for {detail} stored");
+        }
+    }
+
+    /// A plate `thick` voxels through along Y and 20 mm square, at 0.5 mm.
+    fn flat_plate(thick: f32) -> Volume {
+        let half = Vec3::new(10.0, thick * 0.25, 10.0);
+        let mut volume = Volume::new(0.5);
+        volume.edit_box(Vec3::splat(-14.0), Vec3::splat(14.0), move |p, _| {
+            let outside = p.abs() - half;
+            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            (distance / 0.5).clamp(INSIDE, OUTSIDE)
+        });
+        volume
+    }
+
+    /// A square whose band is `count` layers of voxels from y = 0 up, as no
+    /// distance is and an import or a cut may leave: of one, issue 682's body.
+    fn layers(count: usize) -> Volume {
+        let top = (count as f32 - 0.75) * 0.5;
+        let mut volume = Volume::new(0.5);
+        volume.edit_box(Vec3::splat(-12.0), Vec3::splat(12.0), |p, _| {
+            if (0.0..top).contains(&p.y) && p.abs().max_element() < 10.0 { -0.5 } else { OUTSIDE }
+        });
+        volume
+    }
+
+    /// Two balls 60 mm apart.
+    fn two_parts() -> Volume {
+        let mut volume = Volume::new(0.5);
+        for centre in [Vec3::new(-30.0, 0.0, 0.0), Vec3::new(30.0, 4.0, 1.0)] {
+            volume.edit_box(centre - 6.0, centre + 6.0, move |p, _| {
+                ((p.distance(centre) - 3.0) / 0.5).clamp(INSIDE, OUTSIDE)
+            });
+        }
+        volume
+    }
+
+    fn frame_of(body: &Volume, how: Deformation) -> Frame {
+        let (low, high) = body.surface_bounds().expect("a surface");
+        Frame::new(how, low, high)
+    }
+
+    /// `coords` and `by` more bricks each way of the box they fill.
+    fn grown(coords: &[BrickCoord], by: i32) -> Vec<BrickCoord> {
+        let first = coords.iter().fold(IVec3::MAX, |low, coord| low.min(coord.0)) - by;
+        let last = coords.iter().fold(IVec3::MIN, |high, coord| high.max(coord.0)) + by;
+        (first.z..=last.z)
+            .flat_map(|z| {
+                (first.y..=last.y)
+                    .flat_map(move |y| (first.x..=last.x).map(move |x| BrickCoord::new(x, y, z)))
+            })
+            .collect()
+    }
+
+    /// Issue 682: a body with no length along the axis has no far end to
+    /// twist, bend or taper toward. It is refused at once and not worked out
+    /// over a list thousands of bricks across, and along its other axes it
+    /// deforms.
+    #[test]
+    fn a_body_of_one_layer_is_refused_along_its_thin_axis_alone() {
+        let body = layers(1);
+        for (kind, amount) in
+            [(DeformKind::Twist, 90.0), (DeformKind::Bend, 70.0), (DeformKind::Taper, 0.5)]
+        {
+            let along = |axis| body.deformed(Deformation { kind, axis, amount });
+            assert_eq!(along(Axis::Y).err(), Some(DeformError::TooThin(Axis::Y)), "{kind}");
+            for axis in [Axis::X, Axis::Z] {
+                assert!(along(axis).expect("long enough").surface_bounds().is_some(), "{kind}");
+            }
+        }
+        let how = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: 90.0 };
+        assert_eq!(Volume::new(0.5).deformed(how).err(), Some(DeformError::NoSurface));
+    }
+
+    /// Issue 682: the bricks a deform is worked out in are those the body can
+    /// come to, however thin it is, and not those the corners of its stored
+    /// bricks would be thrown to.
+    #[test]
+    fn a_thin_body_is_worked_out_in_a_short_list() {
+        for thick in [0.5, 1.0, 3.0] {
+            let body = flat_plate(thick);
+            for amount in [MIN_TAPER, 0.5, 4.0] {
+                let how = Deformation { kind: DeformKind::Taper, axis: Axis::Y, amount };
+                let bricks = body.where_it_goes(&frame_of(&body, how)).expect("a body").len();
+                assert!(bricks <= 200, "{thick} voxels, to {amount}: {bricks} bricks");
+                assert!(body.deformed(how).expect("a surface").surface_bounds().is_some());
+            }
+        }
+    }
+
+    /// A stored brick with nothing in it, wherever it is, is no part of what
+    /// a deform works out.
+    #[test]
+    fn an_empty_brick_far_away_does_not_make_the_list_longer() {
+        let body = cube();
+        let mut with_empty = body.duplicated(IVec3::ZERO);
+        with_empty.insert_brick(BrickCoord::new(40, 0, 0), Brick::dense_filled(OUTSIDE));
+        assert_eq!(with_empty.world_bounds().map(|(_, high)| high.x > 300.0), Some(true));
+        for kind in DeformKind::ALL {
+            let frame = frame_of(&body, Deformation { kind, axis: Axis::Y, amount: 0.4 });
+            assert_eq!(with_empty.where_it_goes(&frame), body.where_it_goes(&frame), "{kind}");
         }
     }
 
@@ -530,6 +666,38 @@ mod tests {
             let p = Vec3::new(p.0, p.1, p.2);
             let back = frame.inverse(frame.forward(p));
             prop_assert!(back.distance(p) < 1e-3, "{:?} {} came back as {}", how, p, back);
+        }
+
+        /// The list leaves nothing out: worked out in it and two bricks more
+        /// each way, a deform is the same body to the bit, at every amount
+        /// the application offers.
+        #[test]
+        fn a_deform_is_whole_in_the_list_it_is_worked_out_in(
+            body in 0_usize..8,
+            kind in prop::sample::select(DeformKind::ALL.to_vec()),
+            axis in prop::sample::select(Axis::ALL.to_vec()),
+            of_range in crate::testing::float_in(0.0..1.0),
+        ) {
+            let body = match body {
+                0 => cube(),
+                1 => flat_plate(0.5),
+                2 => crate::surface::fixtures::thin_plate(0.5),
+                3 => two_parts(),
+                more => layers(more - 3),
+            };
+            let amount = match kind {
+                DeformKind::Twist => (of_range * 2.0 - 1.0) * 720.0,
+                DeformKind::Bend => (of_range * 2.0 - 1.0) * MAX_BEND_DEGREES,
+                DeformKind::Taper => MIN_TAPER + of_range * (4.0 - MIN_TAPER),
+            };
+            let how = Deformation { kind, axis, amount };
+            let Ok(deformed) = body.deformed(how) else {
+                return Ok(());
+            };
+            let frame = frame_of(&body, how);
+            let coords = body.where_it_goes(&frame).expect("a body");
+            let wide = body.deformed_in(&frame, &grown(&coords, 2));
+            prop_assert!(crate::testing::same_bricks_and_field(&deformed, &wide), "{:?}", how);
         }
 
         #[test]

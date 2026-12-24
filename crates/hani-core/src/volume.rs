@@ -3392,16 +3392,34 @@ impl Volume {
     /// Costs a scan of every dense brick, so it is a user-action operation and
     /// must not be called per frame.
     pub fn surface_bounds(&self) -> Option<(Vec3, Vec3)> {
+        // A uniform tile is entirely interior or entirely empty, so it holds
+        // no surface and contributes no bound of its own.
+        self.bounds_where(false, |value| value.abs() < NARROW_BAND)
+    }
+
+    /// World space bounds of everything that is not the empty outside: the
+    /// surface's, and any solid there is with no band round it. A scan, as
+    /// [`Volume::surface_bounds`] is.
+    pub(crate) fn material_bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds_where(true, |value| value < OUTSIDE)
+    }
+
+    /// World space bounds of the voxels `holds` is true of, those of the
+    /// bricks of one value among them where `uniform` says so.
+    fn bounds_where(
+        &self,
+        uniform: bool,
+        holds: impl Fn(f32) -> bool + Copy + Sync,
+    ) -> Option<(Vec3, Vec3)> {
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
         let found = coords
             .par_iter()
             .filter_map(|coord| {
-                // A uniform tile is entirely interior or entirely empty, so it
-                // holds no surface and contributes no bound of its own.
-                let Some(Brick::Dense(data)) = self.brick(*coord) else {
-                    return None;
+                let (lo, hi) = match self.brick(*coord)? {
+                    Brick::Dense(data) => bounds_in(data, holds)?,
+                    Brick::Uniform(value) => (uniform && holds(*value))
+                        .then_some((IVec3::ZERO, IVec3::splat(BRICK_DIM as i32 - 1)))?,
                 };
-                let (lo, hi) = band_bounds(data)?;
                 Some((coord.origin() + lo, coord.origin() + hi))
             })
             .reduce_with(|a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -3426,14 +3444,14 @@ impl Volume {
     }
 }
 
-/// The lowest and the highest voxel of a brick inside the narrow band, on
+/// The lowest and the highest voxel of a brick that `holds` is true of, on
 /// each axis, or `None` where there is none.
 ///
 /// A line at a time, with no branch and no index worked out for a voxel, so
 /// that the compiler does several voxels at once. Voxel by voxel it was
 /// 13 ms of the 86 the application's start took on one processor
 /// (issue 631).
-fn band_bounds(data: &[f32; BRICK_VOXELS]) -> Option<(IVec3, IVec3)> {
+fn bounds_in(data: &[f32; BRICK_VOXELS], holds: impl Fn(f32) -> bool) -> Option<(IVec3, IVec3)> {
     let mut lo = IVec3::MAX;
     let mut hi = IVec3::MIN;
     // For each x, whether any line had a voxel of the band there.
@@ -3442,9 +3460,9 @@ fn band_bounds(data: &[f32; BRICK_VOXELS]) -> Option<(IVec3, IVec3)> {
     for (index, line) in lines.iter().enumerate() {
         let mut any = 0;
         for (value, across) in line.iter().zip(&mut across) {
-            let inside = u32::from(value.abs() >= NARROW_BAND) ^ 1;
-            *across |= inside;
-            any |= inside;
+            let held = u32::from(holds(*value));
+            *across |= held;
+            any |= held;
         }
         if any != 0 {
             let (y, z) = ((index % BRICK_DIM) as i32, (index / BRICK_DIM) as i32);
