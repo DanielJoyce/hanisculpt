@@ -227,22 +227,13 @@ fn ringed(voxel: f32, pressure: f32, inverted: bool) -> Volume {
     let brush = Brush { radius: RING, strength: 1.0, ..Brush::default() };
     assert_eq!(brush.falloff, crate::brush::FalloffCurve::Smooth, "the default falloff moved");
     let step = brush.radius * 0.25 / RADIUS;
-    let mut stroke = MaskStroke::new();
-    stroke.begin();
+    let mut stroke = MaskStroke::new(MaskOp::Raise);
     let mut scratch = BrushScratch::new();
     let mut turn = 0.0_f32;
     while turn <= std::f32::consts::TAU + step {
         let out = Vec3::new(turn.cos(), 0.0, turn.sin());
         let stamp = Stamp::new(out * RADIUS, out, BrushDirection::Add).with_pressure(pressure);
-        stroke.stamp(
-            &brush,
-            &mut volume,
-            &stamp,
-            MaskOp::Raise,
-            Symmetry::default(),
-            Vec3::ZERO,
-            &mut scratch,
-        );
+        stroke.stamp(&brush, &mut volume, &stamp, Symmetry::default(), Vec3::ZERO, &mut scratch);
         turn += step;
     }
     volume

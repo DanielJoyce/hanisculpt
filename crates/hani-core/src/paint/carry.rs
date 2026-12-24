@@ -24,8 +24,9 @@
 use glam::{IVec3, Vec3};
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba, bricks_between, local_of};
-use crate::brick::{BrickCoord, NARROW_BAND, brick_index};
+use crate::brick::{BrickCoord, NARROW_BAND};
 use crate::tally::{self, Part};
+use crate::volume::plan::Visit;
 use crate::volume::{Held, Near, Volume, voxels};
 
 /// How far along the normal a new voxel looks for paint, in voxels: the
@@ -40,6 +41,18 @@ struct Carried {
     coord: BrickCoord,
     /// Each voxel's index in the brick, in order, and its paint.
     paint: Vec<(usize, Rgba)>,
+}
+
+impl Carried {
+    /// The box round what was found, to be written with it.
+    fn visit(&self) -> Visit<&[(usize, Rgba)]> {
+        let origin = self.coord.origin();
+        let (lo, hi) = self.paint.iter().fold((IVec3::MAX, IVec3::MIN), |(lo, hi), (index, _)| {
+            let voxel = origin + local_of(*index);
+            (lo.min(voxel), hi.max(voxel))
+        });
+        Visit { coord: self.coord, lo, hi, state: &self.paint }
+    }
 }
 
 impl Volume {
@@ -62,21 +75,13 @@ impl Volume {
             return 0;
         }
         self.edit_each_layer(|volume, layer| {
-            for Carried { coord, paint, .. } in found.iter().filter(|found| found.layer == layer) {
-                let origin = coord.origin();
-                let mut within = (IVec3::MAX, IVec3::MIN);
-                for (index, _) in paint {
-                    let voxel = origin + local_of(*index);
-                    within = (within.0.min(voxel), within.1.max(voxel));
-                }
-                volume.edit_paint(within.0, within.1, |voxel, _, held, _| {
-                    let local = (voxel - origin).as_usizevec3();
-                    let index = brick_index(local.x, local.y, local.z);
-                    paint
-                        .binary_search_by_key(&index, |(index, _)| *index)
-                        .map_or(held, |at| paint[at].1)
-                });
-            }
+            let mut visits: Vec<_> =
+                found.iter().filter(|found| found.layer == layer).map(Carried::visit).collect();
+            volume.edit_paint_bricks(&mut visits, |paint, _, index, _, held, _, _| {
+                paint
+                    .binary_search_by_key(&index, |(index, _)| *index)
+                    .map_or(held, |at| paint[at].1)
+            });
         });
         self.mark_dirty_voxel_range(lo, hi);
         found.iter().map(|found| found.paint.len()).sum()

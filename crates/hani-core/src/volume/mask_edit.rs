@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The doors an edit of the mask goes through: planned by [`super::plan`],
+//! written by [`super::side_write`], recorded for undo and marked for the
+//! remesh here. The paint's are in `paint/field.rs`, and are the same.
+
+use glam::{IVec3, Vec3};
+
+use crate::brick::BrickCoord;
+use crate::tally::{self, Grid, Part};
+
+use super::Volume;
+use super::plan::{BrickPreview, BrickVerdict, Plan, Visit};
+
+impl Volume {
+    /// Apply `edit` to the protection of every voxel in an inclusive voxel box.
+    ///
+    /// `edit` receives each voxel, its world position, and the protection that
+    /// voxel currently resolves to, and returns the protection it should resolve
+    /// to. **Polarity is applied on both sides**, so a caller painting
+    /// protection paints protection whichever way Invert is pointing.
+    ///
+    /// The bricks of the box are written across the cores when there is enough
+    /// of it to be worth sending to them. A brick the edit leaves as it was is
+    /// not made dense, recorded or marked; the ones it changes are recorded for
+    /// undo once a stroke, before the first write, and marked with those whose
+    /// mesh reads them.
+    pub fn edit_mask(&mut self, lo: IVec3, hi: IVec3, edit: impl Fn(IVec3, Vec3, u8) -> u8 + Sync) {
+        self.edit_mask_where(lo, hi, None, |_| BrickVerdict::Whole, edit);
+    }
+
+    /// [`Volume::edit_mask`] for an edit that can say, a brick at a time, what
+    /// it cannot change: the mask twin of [`Volume::edit_voxels_where`].
+    ///
+    /// `reach` is how many voxels round a voxel the edit reads the mask, for
+    /// one that answers [`BrickVerdict::OnlyNearDifferentNeighbours`], and
+    /// `None` for one that does not. In the preview, `uniform` and `mask` are
+    /// the same thing: the RESOLVED protection of a brick that holds one.
+    pub fn edit_mask_where(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        reach: Option<i32>,
+        decide: impl Fn(&BrickPreview<u8>) -> BrickVerdict,
+        edit: impl Fn(IVec3, Vec3, u8) -> u8 + Sync,
+    ) {
+        let mut visits = self.plan_mask(lo, hi, reach, decide);
+        self.edit_mask_bricks(&mut visits, |(), voxel, _, position, protection| {
+            edit(voxel, position, protection)
+        });
+    }
+
+    /// The bricks [`Volume::edit_mask_where`] visits, for an edit that keeps
+    /// something of its own for each and goes on to
+    /// [`Volume::edit_mask_bricks`].
+    pub(crate) fn plan_mask(
+        &self,
+        lo: IVec3,
+        hi: IVec3,
+        reach: Option<i32>,
+        decide: impl Fn(&BrickPreview<u8>) -> BrickVerdict,
+    ) -> Vec<Visit> {
+        let fill = |coord: BrickCoord| self.mask.protection_fill(coord);
+        let every = super::shortcuts_off();
+        let mut plan = Plan::default();
+        plan.make(lo, hi, reach, fill, fill, |preview| {
+            if every { BrickVerdict::Whole } else { decide(preview) }
+        });
+        plan.visits
+    }
+
+    /// Edit the protection of the bricks of `visits`, each at most once, over
+    /// the box it gives inside each: what every other edit of the mask is.
+    ///
+    /// `edit` is handed the state the visit carries, which is that brick's
+    /// alone and so may be written, the voxel, its index in its brick, its
+    /// world position and its resolved protection.
+    pub(crate) fn edit_mask_bricks<T: Send>(
+        &mut self,
+        visits: &mut [Visit<T>],
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
+    ) {
+        let _visiting = tally::during(Part::Visiting(Grid::Mask));
+        let voxel_size = self.voxel_size;
+        let changed = self.mask.edit_bricks(&mut self.mask_recorder, visits, voxel_size, edit);
+        self.mark_changed(visits, &changed);
+    }
+
+    /// Mark what an edit changed for the remesh: the box of each visit that
+    /// changed anything, and no more. A box round all of them takes in every
+    /// brick between, which are then remeshed to the triangles they had.
+    pub(crate) fn mark_changed<T>(&mut self, visits: &[Visit<T>], changed: &[bool]) {
+        for (visit, _) in visits.iter().zip(changed).filter(|(_, changed)| **changed) {
+            self.mark_dirty_voxel_range(visit.lo, visit.hi);
+        }
+    }
+}

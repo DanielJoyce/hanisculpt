@@ -367,7 +367,7 @@ impl Volume {
 
 /// Mask every voxel of `volume` whose world position `keep` accepts. For
 /// tests here and in the application.
-pub fn mask_where(volume: &mut Volume, keep: impl Fn(Vec3) -> bool) {
+pub fn mask_where(volume: &mut Volume, keep: impl Fn(Vec3) -> bool + Sync) {
     let coords: Vec<BrickCoord> = volume.brick_coords().collect();
     for coord in coords {
         let lo = coord.origin();

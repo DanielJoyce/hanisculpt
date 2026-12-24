@@ -76,8 +76,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
-use crate::tally::{self, Grid, voxels_between};
+use crate::tally::{self, Grid};
 use crate::volume::VolumeStats;
+use crate::volume::plan::Visit;
+use crate::volume::side_write::{Recorded, write_bricks};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
@@ -626,55 +628,44 @@ impl MaskField {
         lo: IVec3,
         hi: IVec3,
         voxel_size: f32,
-        edit: &impl Fn(IVec3, Vec3, u8) -> u8,
+        edit: &(impl Fn(IVec3, Vec3, u8) -> u8 + Sync),
     ) -> MaskEdit {
-        let origin = coord.origin();
-        let existed = self.bricks.contains_key(&coord);
-        let prior = self.bricks.get(&coord).cloned();
-        let brick = self.bricks.entry(coord).or_insert(MaskBrick::Uniform(UNMASKED));
-        let was_uniform = matches!(brick, MaskBrick::Uniform(_));
-        let uniform_byte = match brick {
-            MaskBrick::Uniform(byte) => *byte,
-            MaskBrick::Dense(_) => UNMASKED,
-        };
+        // A record of its own for the one brick, which is what it was.
+        let mut recorded = Some(Recorded::default());
+        let mut visit = [Visit { coord, lo, hi, state: () }];
+        self.edit_bricks(&mut recorded, &mut visit, voxel_size, |(), voxel, _, position, held| {
+            edit(voxel, position, held)
+        });
+        match recorded.and_then(|mut recorded| recorded.remove(&coord)) {
+            Some(prior) => MaskEdit::Changed(prior),
+            None => MaskEdit::Unchanged,
+        }
+    }
+
+    /// Rewrite the protection of the visited bricks, each over the box its
+    /// visit gives, and say which changed: how every edit of a box of the mask
+    /// is written. See [`crate::volume`]'s `edit_mask_bricks`.
+    pub(crate) fn edit_bricks<T: Send>(
+        &mut self,
+        recorder: &mut Option<Recorded<MaskBrick>>,
+        visits: &mut [Visit<T>],
+        voxel_size: f32,
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
+    ) -> Vec<bool> {
         let inverted = self.inverted;
-        let resolve = |byte: u8| resolved(byte, inverted);
-
-        let data = brick.open();
-        tally::visited(Grid::Mask, || voxels_between(lo, hi));
-        let mut changed = false;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = IVec3::new(x, y, z);
-                    let local = voxel - origin;
-                    let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
-                    let position = voxel.as_vec3() * voxel_size;
-                    let stored = resolve(edit(voxel, position, resolve(data[index])));
-                    if stored != data[index] {
-                        data[index] = stored;
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        if changed {
+        let changed = write_bricks(&mut self.bricks, recorder, visits, |visit, brick| {
+            let Visit { coord, lo, hi, state } = visit;
+            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
+                let protection = resolved(brick.held(index), inverted);
+                let position = voxel.as_vec3() * voxel_size;
+                let next = edit(state, voxel, index, position, protection);
+                brick.put(index, resolved(next, inverted));
+            });
+        });
+        if changed.contains(&true) {
             self.touch();
-            return MaskEdit::Changed(prior);
         }
-        // Nothing moved, so the promotion above is undone rather than left to
-        // `collapse` at the end of the stroke: between here and there the brick
-        // is 32 KB of a value it already had, and a large brush grazes hundreds
-        // of them per stamp.
-        if was_uniform {
-            if existed {
-                self.bricks.insert(coord, MaskBrick::Uniform(uniform_byte));
-            } else {
-                self.bricks.remove(&coord);
-            }
-        }
-        MaskEdit::Unchanged
+        changed
     }
 
     /// Sum of the resolved protection over one brick, in units of one voxel.

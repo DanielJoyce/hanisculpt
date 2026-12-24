@@ -84,29 +84,25 @@ fn moved(strength: f32) -> Volume {
 /// it at `strength`: the protection across the top of the ball.
 fn mask(strength: f32, blur: bool) -> Vec<u8> {
     let (mut volume, stamp) = ball();
-    let mut stroke = MaskStroke::new();
     let mut scratch = BrushScratch::new();
     let brush =
         |strength| Brush { kind: BrushKind::Draw, radius: 8.0, strength, ..Brush::default() };
-    stroke.begin();
     let (first, then) = if blur { (0.6, Some(strength)) } else { (strength, None) };
     let off = Vec3::new(4.0, 0.0, 0.0);
     let to = Stamp { centre: stamp.centre + off, ..stamp };
-    stroke.stamp(
+    MaskStroke::new(MaskOp::Raise).stamp(
         &brush(first),
         &mut volume,
         &to,
-        MaskOp::Raise,
         Symmetry::OFF,
         Vec3::ZERO,
         &mut scratch,
     );
     if let Some(strength) = then {
-        stroke.stamp(
+        MaskStroke::new(MaskOp::Blur).stamp(
             &brush(strength),
             &mut volume,
             &stamp,
-            MaskOp::Blur,
             Symmetry::OFF,
             Vec3::ZERO,
             &mut scratch,

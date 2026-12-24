@@ -11,7 +11,7 @@ use crate::brick::{
     APRON_DIM, APRON_HALO, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE,
     NARROW_BAND, OUTSIDE, StoredBrick, apron_index, brick_index,
 };
-use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
+use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
@@ -33,6 +33,19 @@ pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 mod settled;
 pub use settled::Settled;
 
+// Which bricks of a box an edit opens, for the field, the mask and the paint
+// alike. See `volume/plan.rs`.
+pub(crate) mod plan;
+pub use plan::{BrickPreview, BrickVerdict, PlanStats};
+use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
+
+// The one way the mask and the paint are written, across the cores or not.
+// See `volume/side_write.rs`.
+pub(crate) mod side_write;
+
+// The doors an edit of the mask goes through. See `volume/mask_edit.rs`.
+mod mask_edit;
+
 // The voxels of a brick that matter to an edit of the paint, as bits. See
 // `volume/near.rs`.
 mod near;
@@ -53,6 +66,11 @@ pub use mask_region::RegionOp;
 // `volume/marks_tests.rs`.
 #[cfg(test)]
 mod marks_tests;
+
+// The mask's door leaves what every voxel visited on one core leaves. See
+// `volume/mask_edit_tests.rs`.
+#[cfg(test)]
+mod mask_edit_tests;
 
 // What reads or writes every voxel gives what a voxel at a time gives. See
 // `volume/scan_tests.rs`.
@@ -166,112 +184,6 @@ thread_local! {
 /// whatever the rest of the thread has done.
 pub fn copies_made_on_this_thread() -> usize {
     COPIES_MADE.with(std::cell::Cell::get)
-}
-
-/// What is known about one brick before an edit decides whether to touch it.
-///
-/// The useful part is [`BrickPreview::uniform`]. Most of a large brush's box is
-/// deep interior or far exterior, saturated at a single value across whole
-/// bricks, and a brush that resamples or averages cannot change a region that
-/// already reads as one value everywhere. Answering that before the brick is
-/// made dense is what keeps a 20 mm brush from allocating and rewriting thirty
-/// megabytes it will not change.
-#[derive(Debug, Clone, Copy)]
-pub struct BrickPreview {
-    pub coord: BrickCoord,
-    /// Inclusive world voxel range of this brick that the edit's box covers.
-    pub lo: IVec3,
-    pub hi: IVec3,
-    /// `Some(v)` when every voxel of this brick holds `v`, which covers both a
-    /// uniform tile and an absent brick -- absent reads as [`OUTSIDE`]. `None`
-    /// when the brick carries detail.
-    ///
-    /// This says nothing about its neighbours. A brush that answers
-    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] is telling the volume it
-    /// leaves `v` alone, and the volume works out how much of the brick is far
-    /// enough from anything else for that to hold.
-    pub uniform: Option<f32>,
-    /// `Some(p)` when every voxel of this brick resolves to the same
-    /// protection `p`, which covers an absent mask brick as well as a collapsed
-    /// tile. `None` when the mask carries detail across it.
-    ///
-    /// **RESOLVED protection, with polarity already applied**, so
-    /// `Some(`[`crate::PROTECTED`]`)` means "no brush may touch any of this" whichever
-    /// way the polarity is pointing. Reading it as the stored byte instead
-    /// would fire the skip on the fully FREE bricks the moment Invert is on,
-    /// which is the loudest possible way to get masking wrong.
-    ///
-    /// Always `Some(`[`UNMASKED`]`)` for an edit that passed `use_mask` as
-    /// false, so a caller that does not mask sees a mask that protects nothing
-    /// rather than a mask it has to reason about.
-    pub mask: Option<u8>,
-}
-
-/// What an edit wants done with one brick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BrickVerdict {
-    /// Nothing in it can change, so do not read it, make it dense, record it
-    /// for undo or write it.
-    ///
-    /// A fully protected brick is the strongest case there is for this, and the
-    /// only one that needs no reasoning about neighbours at all: a mask kills
-    /// the WRITE rather than the read, so there is nothing that could reach in
-    /// and no rim to leave behind. The consequence is worth stating plainly --
-    /// a stroke over a masked region gets cheaper, not dearer.
-    Skip,
-    /// Resolve every voxel of it that the edit's box covers.
-    Whole,
-    /// It holds one value that this edit leaves alone, so only the part of it
-    /// within reach of a neighbour holding something different can change.
-    ///
-    /// Only legal when [`BrickPreview::uniform`] is `Some`. This is where the
-    /// bulk of a large brush's saving comes from, and it is much stronger than
-    /// asking for the whole neighbourhood to be uniform: a brick is 32 voxels
-    /// across and a stamp reads two, so a tile sitting against the surface
-    /// still has 96 percent of itself out of reach.
-    OnlyNearDifferentNeighbours,
-    /// It holds one value everywhere, and the edit has worked out for itself
-    /// which part of it can change. Only that inclusive voxel range is
-    /// resolved, and the rest is left exactly as it was.
-    ///
-    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] is this with the volume
-    /// doing the working out, which it can only do for an edit whose reads come
-    /// from the volume. A warping gesture reads a copy locked before the
-    /// gesture started and displaces by tens of voxels along the drag, so
-    /// neither the grid nor the shape of the reach is the volume's to reason
-    /// about, and it answers for itself. See [`crate::brush::MoveStroke`].
-    OnlyWithin(IVec3, IVec3),
-}
-
-/// What the last edit's planning phase decided, brick by brick and voxel by
-/// voxel.
-///
-/// Bricks alone cannot answer whether the skipping is working. A brick the
-/// classifier narrowed to a two voxel slab still counts as one visited brick,
-/// so a brick ratio reads a 94 percent saving as no saving at all. The voxel
-/// counts are the ones to look at; the verdict tallies say which rule earned
-/// them.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct PlanStats {
-    /// Bricks the edit's box covers, whatever was decided about them.
-    pub bricks_in_box: usize,
-    /// Bricks the edit ruled out entirely, by either verdict.
-    pub bricks_skipped: usize,
-    /// Bricks resolved over the whole of what the box covers.
-    pub bricks_whole: usize,
-    /// Bricks narrowed to the part within reach of a different neighbour,
-    /// by [`BrickVerdict::OnlyNearDifferentNeighbours`] or
-    /// [`BrickVerdict::OnlyWithin`].
-    pub bricks_narrowed: usize,
-    /// Voxels the edit's box covers.
-    pub voxels_in_box: i64,
-    /// Voxels the edit will actually visit.
-    pub voxels_visited: i64,
-    /// Bricks with detail in them whose settled voxels were found and left
-    /// alone, one by one. Those voxels are still in `voxels_visited`: they
-    /// are found on the workers, where nothing is counted. See
-    /// `volume/settled.rs`.
-    pub bricks_settled: usize,
 }
 
 /// Where the time of a volume's edits went, part by part, for a measurement
@@ -435,15 +347,6 @@ impl Skips<'_> {
     }
 }
 
-/// One brick an edit has decided to visit, and where inside it.
-#[derive(Debug, Clone, Copy)]
-struct Visit {
-    coord: BrickCoord,
-    /// Inclusive voxel range of this brick that the edit's box covers.
-    lo: IVec3,
-    hi: IVec3,
-}
-
 /// One brick lifted out of the map for the duration of an edit.
 ///
 /// Taking bricks out is what lets the writing phase hold several mutable bricks
@@ -466,26 +369,16 @@ struct Taken {
 /// that path, so all three buffers live on the volume and are reused.
 #[derive(Default)]
 struct EditScratch {
-    /// One entry per brick of the edit's box plus a ring around it: `Some(v)`
-    /// when every voxel of that brick holds `v`. Laid out with X fastest, from
-    /// the grown box's minimum brick.
-    fills: Vec<Option<f32>>,
-    /// The lowest brick of that grid and how many bricks it is each way.
-    grid_min: IVec3,
-    grid_size: IVec3,
+    /// Which bricks the last edit visited, and what it knew of them.
+    plan: Plan<f32>,
     /// For the edits that leave settled voxels alone: where in `line_store`
-    /// the lines of bits of each brick of that grid are, laid out as `fills`
+    /// the lines of bits of each brick of the plan's grid are, laid out as `fills`
     /// is, and which bricks were asked for. See `volume/settled.rs`.
     lines: Vec<u32>,
     line_store: Vec<Lines>,
     lines_wanted: Vec<BrickCoord>,
-    /// Bricks the classifier kept.
-    visits: Vec<Visit>,
     /// Bricks lifted out of the map by the parallel path.
     taken: Vec<Taken>,
-    /// What the last planning pass decided. Counters only, never read by the
-    /// edit itself.
-    plan: PlanStats,
     /// Where the edits' time went, while it is asked for. See
     /// [`Volume::time_edits`].
     cost: Option<EditCost>,
@@ -674,68 +567,6 @@ where
         }
     }
     changed
-}
-
-/// The part of a uniform brick that an edit could still change, given that the
-/// brick holds `value` everywhere and can read `reach` voxels past its own
-/// faces.
-///
-/// Returns the inclusive voxel range within `reach` of a neighbouring brick
-/// that holds something other than `value`, or `None` when all 26 of them hold
-/// `value` too and the brick is therefore untouchable.
-///
-/// A bounding box of the union rather than the union itself, which is exact
-/// whenever the differing neighbours are all on one side -- the usual case,
-/// because what makes a neighbour differ is the surface passing through it.
-fn reachable_from_elsewhere<F>(
-    brick: IVec3,
-    value: f32,
-    reach: i32,
-    at: &F,
-    fills: &[Option<f32>],
-) -> Option<(IVec3, IVec3)>
-where
-    F: Fn(IVec3) -> usize,
-{
-    let dim = BRICK_DIM as i32;
-    let origin = brick * dim;
-    let last = origin + IVec3::splat(dim - 1);
-
-    let mut lo = IVec3::splat(i32::MAX);
-    let mut hi = IVec3::splat(i32::MIN);
-
-    for dz in -1..=1 {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let offset = IVec3::new(dx, dy, dz);
-                if offset == IVec3::ZERO {
-                    continue;
-                }
-                if fills[at(brick + offset)] == Some(value) {
-                    continue;
-                }
-                // The slab of this brick lying within `reach` of that
-                // neighbour, per axis: the near face, the far face, or all of
-                // it when the neighbour is not offset along that axis at all.
-                let mut near_lo = origin;
-                let mut near_hi = last;
-                for axis in 0..3 {
-                    match offset[axis] {
-                        -1 => near_hi[axis] = origin[axis] + reach - 1,
-                        1 => near_lo[axis] = last[axis] - reach + 1,
-                        _ => {}
-                    }
-                }
-                if near_lo.cmpgt(near_hi).any() {
-                    continue;
-                }
-                lo = lo.min(near_lo);
-                hi = hi.max(near_hi);
-            }
-        }
-    }
-
-    (lo.cmple(hi).all()).then_some((lo, hi))
 }
 
 /// A sparse grid of bricks at a fixed world space voxel size.
@@ -2129,7 +1960,7 @@ impl Volume {
     ///
     /// What lets a stroke lay one layer however often it crosses itself:
     /// every stamp works from what was there before any of them. See
-    /// `brush::compound::layer`, and [`Volume::edit_paint_over`], which is
+    /// `brush::compound::layer`, and [`Volume::edit_paint_bricks`], which is
     /// the same idea for paint.
     pub fn snapshot_before(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
         self.snapshot_of(lo, hi, region, |coord| self.brick_before(coord));
@@ -2422,15 +2253,6 @@ impl Volume {
             if settled::off() { (None, Settled::NONE) } else { (given, settled) };
         let ball =
             settled.within.map(|(centre, radius)| Ball::new(centre, radius, self.voxel_size));
-        /// Voxels actually being written below which the edit stays on one
-        /// core.
-        ///
-        /// Measured, and it matters in both directions. Sending a small stamp to
-        /// a thread pool cost more than it saved and put the fast drag case over
-        /// its budget. Two bricks' worth of voxels sits comfortably between the
-        /// two regimes.
-        const PARALLEL_VOXEL_THRESHOLD: i64 = 2 * BRICK_VOXELS as i64;
-
         // Both lifted off the volume for the duration so the planning phase can
         // hold them while borrowing the brick map, and put back at the end so
         // the next stamp reuses the same allocations. See the note above on why
@@ -2443,13 +2265,9 @@ impl Volume {
         // `Volume::time_edits`.
         let mut cost = scratch.cost.take();
         let began = cost.is_some().then(web_time::Instant::now);
-        self.plan_visits(v_min, v_max, reach, masking, &decide, &mut scratch);
+        self.plan_visits(v_min, v_max, reach, masking, decide, &mut scratch.plan);
 
-        let voxels: i64 = scratch
-            .visits
-            .iter()
-            .map(|visit| (visit.hi - visit.lo + IVec3::ONE).as_i64vec3().element_product())
-            .sum();
+        let voxels = scratch.plan.stats.voxels_visited;
 
         // The voxels of the visited bricks that the edit has said it cannot
         // change, found before anything is written. See `volume/settled.rs`.
@@ -2457,11 +2275,11 @@ impl Volume {
         let settled =
             self.make_lines(&mut scratch, reach, settled, voxels, parallel).then_some(settled);
         let surroundings = settled.map(|claim| Surroundings {
-            fills: &scratch.fills,
+            fills: &scratch.plan.fills,
             lines: &scratch.lines,
             store: &scratch.line_store,
-            grid_min: scratch.grid_min,
-            grid_size: scratch.grid_size,
+            grid_min: scratch.plan.grid_min,
+            grid_size: scratch.plan.grid_size,
             reach,
             claim,
         });
@@ -2475,16 +2293,16 @@ impl Volume {
         if let (Some(cost), Some(began)) = (cost.as_mut(), began) {
             cost.edits += 1;
             cost.plan += began.elapsed();
-            cost.bricks_in_box += scratch.plan.bricks_in_box as u64;
-            cost.bricks_visited += scratch.visits.len() as u64;
-            cost.voxels_in_box += scratch.plan.voxels_in_box;
-            cost.voxels_visited += scratch.plan.voxels_visited;
+            cost.bricks_in_box += scratch.plan.stats.bricks_in_box as u64;
+            cost.bricks_visited += scratch.plan.visits.len() as u64;
+            cost.voxels_in_box += scratch.plan.stats.voxels_in_box;
+            cost.voxels_visited += scratch.plan.stats.voxels_visited;
         }
 
         let ball = ball.as_ref();
         if parallel {
             self.edit_planned_across_cores(
-                &scratch.visits,
+                &scratch.plan.visits,
                 &mut scratch.taken,
                 masking,
                 skips,
@@ -2494,7 +2312,7 @@ impl Volume {
             );
         } else {
             self.edit_planned_on_one_core(
-                &scratch.visits,
+                &scratch.plan.visits,
                 masking,
                 skips,
                 ball,
@@ -2539,17 +2357,8 @@ impl Volume {
         if settled::off() {
             return false;
         }
-        let EditScratch {
-            fills,
-            grid_min,
-            grid_size,
-            lines,
-            line_store,
-            lines_wanted,
-            visits,
-            plan,
-            ..
-        } = scratch;
+        let EditScratch { plan, lines, line_store, lines_wanted, .. } = scratch;
+        let Plan { fills, grid_min, grid_size, visits, stats } = plan;
         let (grid_min, grid_size) = (*grid_min, *grid_size);
         let at = |brick: IVec3| {
             let local = brick - grid_min;
@@ -2565,7 +2374,7 @@ impl Volume {
             if fills[at(visit.coord.0)].is_some() {
                 continue;
             }
-            plan.bricks_settled += 1;
+            stats.bricks_settled += 1;
             for index in 0..27 {
                 let offset = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
                 let brick = visit.coord.0 + offset;
@@ -2598,142 +2407,29 @@ impl Volume {
         true
     }
 
-    /// Work out which bricks of a box the edit will visit, and how much of
-    /// each.
+    /// Which bricks of a box an edit of the field will visit, and how much of
+    /// each: [`Plan::make`] of the field's bricks. An edit that passed no mask
+    /// sees one that protects nothing.
     ///
-    /// Two passes. The first records, for every brick of the box and the ring
-    /// of bricks around it, whether it holds a single value everywhere -- one
-    /// map lookup each, and an absent brick counts as [`OUTSIDE`]. The second
-    /// offers each brick of the box to `decide`, and for the ones it answers
-    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] about, narrows the range
-    /// to whatever sits within `reach` voxels of a neighbour that holds
-    /// something else.
-    ///
-    /// The mask is answered per brick from its own map -- one lookup, no ring,
-    /// because a mask kills the write and so needs no neighbour reasoning.
-    fn plan_visits<D>(
+    /// Always with the ring round the box, whatever the reach:
+    /// `Volume::make_lines` reads it.
+    fn plan_visits(
         &self,
         v_min: IVec3,
         v_max: IVec3,
         reach: i32,
         mask: Option<&MaskField>,
-        decide: &D,
-        scratch: &mut EditScratch,
-    ) where
-        D: Fn(&BrickPreview) -> BrickVerdict,
-    {
-        let dim = BRICK_DIM as i32;
-        let b_min = BrickCoord::containing(v_min).0;
-        let b_max = BrickCoord::containing(v_max).0;
-        // One brick of margin, because a voxel at a brick's face reads into the
-        // brick next door. `reach` never exceeds a brick, which is checked
-        // below rather than assumed.
-        let grid_min = b_min - IVec3::ONE;
-        let grid_size = b_max - b_min + IVec3::splat(3);
-        scratch.grid_min = grid_min;
-        scratch.grid_size = grid_size;
-
-        scratch.fills.clear();
-        scratch.fills.reserve(grid_size.as_i64vec3().element_product().max(0) as usize);
-        for z in 0..grid_size.z {
-            for y in 0..grid_size.y {
-                for x in 0..grid_size.x {
-                    scratch.fills.push(self.brick_fill(BrickCoord(grid_min + IVec3::new(x, y, z))));
-                }
-            }
-        }
-
-        let at = |brick: IVec3| {
-            let local = brick - grid_min;
-            (local.x + local.y * grid_size.x + local.z * grid_size.x * grid_size.y) as usize
-        };
-
-        scratch.visits.clear();
-        scratch.plan = PlanStats::default();
-        for bz in b_min.z..=b_max.z {
-            for by in b_min.y..=b_max.y {
-                for bx in b_min.x..=b_max.x {
-                    let brick = IVec3::new(bx, by, bz);
-                    let coord = BrickCoord(brick);
-                    let origin = coord.origin();
-                    let mut lo = v_min.max(origin);
-                    let mut hi = v_max.min(coord.max_voxel());
-                    if lo.cmpgt(hi).any() {
-                        continue;
-                    }
-                    scratch.plan.bricks_in_box += 1;
-                    scratch.plan.voxels_in_box +=
-                        (hi - lo + IVec3::ONE).as_i64vec3().element_product();
-
-                    let uniform = scratch.fills[at(brick)];
-                    // Resolved protection, not the stored byte: see
-                    // `BrickPreview::mask`. An unmasked edit sees a mask that
-                    // protects nothing.
-                    let protection = match mask {
-                        None => Some(UNMASKED),
-                        Some(mask) => mask.protection_fill(coord),
-                    };
-                    match decide(&BrickPreview { coord, lo, hi, uniform, mask: protection }) {
-                        BrickVerdict::Skip => {
-                            scratch.plan.bricks_skipped += 1;
-                            continue;
-                        }
-                        BrickVerdict::Whole => scratch.plan.bricks_whole += 1,
-                        BrickVerdict::OnlyNearDifferentNeighbours => {
-                            let Some(value) = uniform else {
-                                debug_assert!(
-                                    false,
-                                    "a brick with detail in it has no constant to leave alone"
-                                );
-                                scratch.plan.bricks_whole += 1;
-                                scratch.plan.voxels_visited +=
-                                    (hi - lo + IVec3::ONE).as_i64vec3().element_product();
-                                scratch.visits.push(Visit { coord, lo, hi });
-                                continue;
-                            };
-                            // Reach is clamped to a brick so that only the 26
-                            // immediate neighbours can be within it. A brush
-                            // that reads further than that would have to look
-                            // at more of them, and clamping keeps the answer
-                            // conservative rather than wrong.
-                            let reach = reach.clamp(0, dim);
-                            let Some((near_lo, near_hi)) =
-                                reachable_from_elsewhere(brick, value, reach, &at, &scratch.fills)
-                            else {
-                                // Nothing else is close enough to reach in, so
-                                // the whole brick stays the value it is.
-                                scratch.plan.bricks_skipped += 1;
-                                continue;
-                            };
-                            lo = lo.max(near_lo);
-                            hi = hi.min(near_hi);
-                            if lo.cmpgt(hi).any() {
-                                scratch.plan.bricks_skipped += 1;
-                                continue;
-                            }
-                            scratch.plan.bricks_narrowed += 1;
-                        }
-                        BrickVerdict::OnlyWithin(near_lo, near_hi) => {
-                            debug_assert!(
-                                uniform.is_some(),
-                                "a brick with detail in it has no constant to leave alone"
-                            );
-                            lo = lo.max(near_lo);
-                            hi = hi.min(near_hi);
-                            if lo.cmpgt(hi).any() {
-                                scratch.plan.bricks_skipped += 1;
-                                continue;
-                            }
-                            scratch.plan.bricks_narrowed += 1;
-                        }
-                    }
-
-                    scratch.plan.voxels_visited +=
-                        (hi - lo + IVec3::ONE).as_i64vec3().element_product();
-                    scratch.visits.push(Visit { coord, lo, hi });
-                }
-            }
-        }
+        decide: impl Fn(&BrickPreview) -> BrickVerdict,
+        plan: &mut Plan<f32>,
+    ) {
+        plan.make(
+            v_min,
+            v_max,
+            Some(reach),
+            |coord| self.brick_fill(coord),
+            |coord| mask.map_or(Some(UNMASKED), |mask| mask.protection_fill(coord)),
+            decide,
+        );
     }
 
     /// One brick at a time, resolving and writing each before moving on.
@@ -2931,7 +2627,7 @@ impl Volume {
     /// just agreeing with the unskipped path, which it would also do if it
     /// skipped nothing.
     pub fn last_visited_bricks(&self) -> usize {
-        self.scratch.visits.len()
+        self.scratch.plan.visits.len()
     }
 
     /// What the last edit's planning phase decided.
@@ -2939,7 +2635,7 @@ impl Volume {
     /// The voxel counts are the honest measure of the skipping; see
     /// [`PlanStats`] for why the brick counts alone mislead.
     pub fn last_plan(&self) -> PlanStats {
-        self.scratch.plan
+        self.scratch.plan.stats
     }
 
     /// Keep where the time of this volume's edits goes, or stop keeping it.
@@ -3311,61 +3007,6 @@ impl Volume {
     /// ([`Volume::mark_dirty_voxel_range`] of the whole brick).
     fn mark_brick_and_neighbours_dirty(&mut self, coord: BrickCoord) {
         self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
-    }
-
-    /// Apply `edit` to the protection of every voxel in an inclusive voxel box.
-    ///
-    /// The mask twin of [`Volume::edit_voxels_where`], and deliberately a far
-    /// simpler machine than it. There is no planning phase, no parallel path and
-    /// no skipping: a mask brush writes one byte per voxel with no neighbour
-    /// reads and no promotion of the field, so the work is memory-bound and
-    /// small, and the three mechanisms that earn their keep on the field side
-    /// would each need their own proof here for no measured gain. The one thing
-    /// it does keep is the rollback of an unpromoted brick -- see
-    /// [`crate::mask::MaskField::edit_brick`], where a mask brush painting over
-    /// empty space makes that the common case rather than the rim case.
-    ///
-    /// `edit` receives each voxel, its world position, and the protection that
-    /// voxel currently resolves to, and returns the protection it should resolve
-    /// to. **Polarity is applied on both sides**, so a caller painting
-    /// protection paints protection whichever way Invert is pointing.
-    pub fn edit_mask(&mut self, lo: IVec3, hi: IVec3, edit: impl Fn(IVec3, Vec3, u8) -> u8) {
-        let _visiting = tally::during(Part::Visiting(Grid::Mask));
-        let voxel_size = self.voxel_size;
-        let b_min = BrickCoord::containing(lo).0;
-        let b_max = BrickCoord::containing(hi).0;
-
-        // Lifted off `self` for the duration, the same move
-        // `edit_voxels_where` makes and for the same reason: the recorder and
-        // the dirty set are fields of the same struct as the mask, and the
-        // borrow checker will not hold one mutably while the other is written.
-        let mut mask = std::mem::take(&mut self.mask);
-        for bz in b_min.z..=b_max.z {
-            for by in b_min.y..=b_max.y {
-                for bx in b_min.x..=b_max.x {
-                    let coord = BrickCoord::new(bx, by, bz);
-                    let origin = coord.origin();
-                    let brick_hi = coord.max_voxel();
-                    let from = lo.max(origin);
-                    let to = hi.min(brick_hi);
-                    if from.cmpgt(to).any() {
-                        continue;
-                    }
-                    let MaskEdit::Changed(prior) =
-                        mask.edit_brick(coord, from, to, voxel_size, &edit)
-                    else {
-                        continue;
-                    };
-                    // On first touch only, so a stroke that passes over the
-                    // same brick fifty times still costs one snapshot of it.
-                    if let Some(recorder) = self.mask_recorder.as_mut() {
-                        recorder.entry(coord).or_insert(prior);
-                    }
-                }
-            }
-        }
-        self.mask = mask;
-        self.mark_dirty_voxel_range(lo, hi);
     }
 
     /// Take the greater protection of this body's mask and `other`, through
@@ -3927,16 +3568,9 @@ mod tests {
         edit: impl Fn(IVec3, Vec3, f32, f32) -> f32 + Sync,
     ) -> (Volume, Volume) {
         let mut one_core = build();
-        let mut scratch = EditScratch::default();
-        one_core.plan_visits(
-            lo,
-            hi,
-            0,
-            mask,
-            &|_: &BrickPreview| BrickVerdict::Whole,
-            &mut scratch,
-        );
-        let visits = std::mem::take(&mut scratch.visits);
+        let mut planned = Plan::default();
+        one_core.plan_visits(lo, hi, 0, mask, |_: &BrickPreview| BrickVerdict::Whole, &mut planned);
+        let visits = std::mem::take(&mut planned.visits);
         one_core.edit_planned_on_one_core(&visits, mask, Skips::None, None, &edit, None);
 
         let mut many_cores = build();
@@ -3945,10 +3579,10 @@ mod tests {
             hi,
             0,
             mask,
-            &|_: &BrickPreview| BrickVerdict::Whole,
-            &mut scratch,
+            |_: &BrickPreview| BrickVerdict::Whole,
+            &mut planned,
         );
-        let visits = std::mem::take(&mut scratch.visits);
+        let visits = std::mem::take(&mut planned.visits);
         let mut taken = Vec::new();
         many_cores.edit_planned_across_cores(
             &visits,
@@ -4069,17 +3703,17 @@ mod tests {
                             Brick::dense_filled(OUTSIDE),
                         );
 
-                        let mut scratch = EditScratch::default();
+                        let mut planned = Plan::default();
                         volume.plan_visits(
                             middle.origin(),
                             middle.max_voxel(),
                             reach,
                             None,
-                            &|preview: &BrickPreview| {
+                            |preview: &BrickPreview| {
                                 assert_eq!(preview.uniform, Some(INSIDE), "wrong brick offered");
                                 BrickVerdict::OnlyNearDifferentNeighbours
                             },
-                            &mut scratch,
+                            &mut planned,
                         );
 
                         // Per axis: the near face, the far face, or all of it
@@ -4094,8 +3728,8 @@ mod tests {
                             }
                         }
 
-                        assert_eq!(scratch.visits.len(), 1, "offset {offset:?} reach {reach}");
-                        let visit = scratch.visits[0];
+                        assert_eq!(planned.visits.len(), 1, "offset {offset:?} reach {reach}");
+                        let visit = planned.visits[0];
                         assert_eq!(
                             (visit.lo, visit.hi),
                             (want_lo, want_hi),
@@ -4123,7 +3757,7 @@ mod tests {
         volume.seed_sphere(Vec3::splat(64.0), 46.0);
 
         for reach in [1, 2, 5] {
-            let mut scratch = EditScratch::default();
+            let mut planned = Plan::default();
             let lo = IVec3::splat(-8);
             let hi = IVec3::splat(136);
             let uniforms = std::cell::RefCell::new(Vec::new());
@@ -4132,14 +3766,14 @@ mod tests {
                 hi,
                 reach,
                 None,
-                &|preview: &BrickPreview| match preview.uniform {
+                |preview: &BrickPreview| match preview.uniform {
                     Some(value) => {
                         uniforms.borrow_mut().push((preview.coord, value));
                         BrickVerdict::OnlyNearDifferentNeighbours
                     }
                     None => BrickVerdict::Skip,
                 },
-                &mut scratch,
+                &mut planned,
             );
 
             let uniforms = uniforms.into_inner();
@@ -4149,7 +3783,7 @@ mod tests {
 
             for (coord, value) in uniforms {
                 let visit =
-                    scratch.visits.iter().find(|visit| visit.coord == coord).map(|v| (v.lo, v.hi));
+                    planned.visits.iter().find(|visit| visit.coord == coord).map(|v| (v.lo, v.hi));
 
                 // Where the neighbourhood stops holding `value`, as a box.
                 let from = coord.origin() - IVec3::splat(reach);
@@ -4218,20 +3852,20 @@ mod tests {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(Vec3::splat(64.0), 46.0);
 
-        let mut scratch = EditScratch::default();
+        let mut planned = Plan::default();
         volume.plan_visits(
             IVec3::splat(-8),
             IVec3::splat(136),
             2,
             None,
-            &|preview: &BrickPreview| match preview.uniform {
+            |preview: &BrickPreview| match preview.uniform {
                 Some(_) => BrickVerdict::OnlyNearDifferentNeighbours,
                 None => BrickVerdict::Whole,
             },
-            &mut scratch,
+            &mut planned,
         );
 
-        let plan = scratch.plan;
+        let plan = planned.stats;
         assert_eq!(
             plan.bricks_skipped + plan.bricks_whole + plan.bricks_narrowed,
             plan.bricks_in_box,
@@ -4240,7 +3874,7 @@ mod tests {
         assert!(plan.bricks_narrowed > 0 && plan.bricks_skipped > 0, "nothing to count: {plan:?}");
         assert!(plan.voxels_visited < plan.voxels_in_box, "nothing was left out: {plan:?}");
 
-        let visited: i64 = scratch
+        let visited: i64 = planned
             .visits
             .iter()
             .map(|visit| (visit.hi - visit.lo + IVec3::ONE).as_i64vec3().element_product())

@@ -929,11 +929,11 @@ bricks one after another on one thread, the airbrush and the decal worked
 out what to lay across cores and then wrote it on one, and the decal's
 preview cast its rays on one.
 
-**Paint written across cores** (`Volume::edit_paint_across_cores`,
-`paint/field.rs`). The sculpting edit's way: the paint bricks a stamp
-reaches are lifted out of the field, each written on whichever core with
-its own state (a stroke's coverage of it, a spray's amounts), and put back
-with the undo record. Each brick is written by one hand from what it held,
+**Paint written across cores** (`Volume::edit_paint_across_cores` in
+`paint/field.rs`, since issue 667 `edit_paint_bricks`). The sculpting
+edit's way: the paint bricks a stamp reaches are lifted out of the field,
+each written on whichever core with its own state (a stroke's coverage of
+it, a spray's amounts), and put back with the undo record. Each brick is written by one hand from what it held,
 so what it holds afterwards is what the serial edit leaves, to the bit: a
 property test holds the two to it for any box, in a stroke and out of one,
 undo included, and every stroke test that compares to the bit still holds.
@@ -4575,7 +4575,8 @@ each costs.
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
-costs to mend first. Nothing was made quicker here. The instruments are
+costs to mend first. Nothing was made quicker here; what was since is in the
+section after this one. The instruments are
 `what_the_operations_count` and `what_the_operations_take` (commands under "The
 operations, side by side" above).
 
@@ -4782,6 +4783,140 @@ two, and an earlier run had it at 2,687.
   the merge's bricks one after another: about 0.7 s of bits for this model, if
   its thread is as quick as one of these (arithmetic), where the loop before
   was 3.3 s on one thread here.
+
+### The mask's and the paint's doors plan, and go across the cores (2026-12-23, issue 667)
+
+The first part of step 3 above. An edit of the mask now plans what it visits
+as an edit of the field does: a brick it cannot change is not opened, and the
+rest are written across the cores when there are enough voxels to pay for it.
+The paint's strokes went across the cores already, by a way of their own; a
+Move's paint, and any edit of a box of it, did not. The three grids share one plan
+(`volume/plan.rs`), and the mask and the paint one way across the cores
+(`volume/side_write.rs`). A Move tells each door what it cannot change
+(`LockedFills` in `brush/move_stroke.rs`): what lies outside every falloff, a
+brick wholly protected, and a brick of one value where all the warp can read is
+that value. An edit of the mask marks the bricks that changed and those whose
+mesh reads them, no longer its whole box. What each operation leaves is the same
+to the bit, which property tests hold against the same edit over every voxel.
+
+One thing is not the same, and was changed on purpose: a stroke of the mask has
+one op, taken at its press. A brick that already holds what a stamp lays is
+passed over with nothing noted of it, which is right only for a stroke that goes
+one way. While the keys could turn a stroke in the middle it left steps of up to
+255 as it was, and with that brick passed over it left more of them.
+
+**Before and after**, on the profile's model, in ms of the thread that draws:
+release, the machine to itself (Intel i7-10850H, 12 threads, no renderer), one
+run each. Before is the head of pull request 673, 3e22d03d, and after is
+ab260dd7. Neither has the mesher's kept scratch (671). The load was 9.17 at the
+end of the first and 6.68 at the end of the second.
+
+| Operation | Whole, before | Whole, after | The mask, before | after | The paint, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Draw, 3 mm | 142.5 | 128.0 | 0 | 0 | 19.0 | 6.9 |
+| Draw, largest | 303.1 | 250.0 | 0 | 0 | 55.1 | 10.5 |
+| Smooth, largest | 273.1 | 220.3 | 0 | 0 | 50.2 | 9.7 |
+| Move, largest, over a mask | 6,893.9 | 1,651.2 | 5,070.0 | 341.1 | 509.4 | 50.0 |
+| Move, largest, no mask | 1,272.6 | 887.9 | 0 | 0 | 552.9 | 78.9 |
+| Paint, 3 mm | 57.7 | 57.6 | 0 | 0 | 23.5 | 24.0 |
+| A ball set down, 240 px | 1,179.8 | 1,150.1 | 0 | 0 | 0 | 0 |
+| A map set down, at its largest | 216.4 | 220.5 | 0 | 0 | 0 | 0 |
+| A straight cut | 124.2 | 121.7 | 0 | 0 | 0 | 0 |
+| A drawn cut, a loop | 164.0 | 162.3 | 0 | 0 | 0 | 0 |
+| A revolve | 191.5 | 186.9 | 0 | 0 | 0 | 0 |
+| A merge of two bodies | 3,910.6 | 3,939.3 | 83.1 | 83.0 | 3,587.4 | 3,611.0 |
+| A resample to half the voxel | 2,719.9 | 2,634.2 | 266.2 | 270.4 | 706.8 | 713.2 |
+| An undo of the wide Smooth | 10.3 | 10.4 | 0 | 0 | 0 | 0 |
+| A save | 523.0 | 529.9 | 0 | 0 | 0 | 0 |
+
+The longest message of the masked Move went from 304.7 to 86.3 ms. The rows
+below the first six do not go through these doors, and differ by 4 in a hundred
+at most, either way, which is what two runs differ by. The merge's and the
+resample's paint are loops of their own, which this did not touch.
+
+**Counts**, of the rows that changed; the other nine are the same before and
+after, and so are the voxels changed and the bricks drawn differently in all
+fifteen. MB is a million bytes.
+
+| Operation | Visited, M, before | after | Marked, before | after | Copied, MB, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Draw, 3 mm | 10.97 | 10.97 | 928 | 829 | 116.3 | 86.9 |
+| Draw, largest | 33.90 | 33.90 | 3,536 | 1,664 | 389.4 | 303.2 |
+| Smooth, largest | 32.62 | 32.62 | 3,536 | 1,497 | 389.3 | 298.5 |
+| Move, largest, over a mask | 362.71 | 188.36 | 10,472 | 7,352 | 628.9 | 338.5 |
+| Move, largest, no mask | 193.15 | 174.37 | 10,752 | 7,389 | 285.4 | 111.5 |
+| Paint, 3 mm | 11.19 | 11.19 | 772 | 772 | 51.6 | 5.0 |
+
+Of the masked Move, the mask's voxels went from 197.8 M to 62.2 M. The copies
+fell because a brick of paint or mask is copied for undo when its first voxel
+changes and not when it is opened.
+
+**A small stamp**, in ms a stamp (`what_a_stamp_of_the_mask_costs`,
+`what_a_stamp_of_paint_costs`, the same machine and rules). The mask's are one
+run each. The paint's are the middle of six runs of each tree, taken by turns.
+
+| Stamp | Before | After |
+|---|---:|---:|
+| Mask, 3 mm at 0.25 mm: raise, blur, lower | 0.410, 0.212, 0.350 | 0.150, 0.177, 0.147 |
+| Mask, 10 mm at 0.25 mm | 11.970, 8.002, 12.045 | 1.920, 2.898, 1.784 |
+| Mask, 5 mm at 0.1 mm | 23.274, 14.111, 23.333 | 3.099, 4.970, 3.046 |
+| Paint, 3 mm at 0.25 mm: loaded, sponge, varnish | 0.14, 0.63, 0.11 | 0.14, 0.55, 0.12 |
+
+`what_a_stroke_costs` shows no difference it can be held to. The merged tree
+(9820f92d) and main (c65d7de6) by turns, two runs each, the machine to itself,
+load 8 to 13 at the start of a run, whole strokes in ms on the large model:
+
+| Stroke | Main | This |
+|---|---:|---:|
+| Draw, 3 mm | 402.7, 344.2 | 330.3, 323.1 |
+| Smooth, 3 mm | 350.2, 344.5 | 365.6, 336.6 |
+| Draw, 8 mm | 652.3, 696.6 | 547.5, 649.2 |
+| Smooth, 8 mm | 598.8, 639.1 | 597.0, 624.2 |
+| Draw over a partial mask, 8 mm | 825.3, 846.1 | 827.2, 828.0 |
+
+Two runs of one tree differ by up to 31 in a hundred in a row, and the means of
+the two trees by less than 13, either way, over the twenty rows. One run each
+before the merge had the 8 mm Draw 4 in a hundred slower, and the 3 mm Draw and
+Smooth about a fifth quicker. Neither is more than that spread.
+
+**When the cores pay.** Each grid has a threshold of its own, in voxels visited:
+65,536 for the field, as it was, 8,192 for the mask and 2,048 for the paint
+(`SideBrick::ACROSS_FROM`). Microseconds a stamp with the real brushes, one core
+and then across, stamps back to back (`what_a_stamp_across_the_cores_costs`,
+two rounds, given as a range where they differ):
+
+| Radius, voxels | Mask, raise | Paint, loaded | Paint, sponge |
+|---:|---:|---:|---:|
+| 4 | 28 / 88 | 45 / 43 | 178 / 101 |
+| 6 | 50 to 60 / 57 | 93 to 96 / 54 | 406 / 174 |
+| 8 | 117 / 132 to 158 | 152 to 157 / 72 to 75 | 706 / 266 to 274 |
+| 12 | 338 to 342 / 222 to 227 | 327 to 330 / 133 to 140 | 1,575 / 500 to 694 |
+| 20 | 1,420 / 430 to 435 | 905 / 331 to 349 | |
+
+With 3 ms between stamps the workers are asleep and the first of them costs
+more: a loaded stamp of paint of 4 voxels of radius loses (about 240 to 373), and
+one of 12 gains (1,405 to between 245 and 819).
+
+**Tried and dropped.** One threshold for all three grids, the field's. It was
+right by a made-up edit, a distance and a cast, and wrong by the brushes, which
+cost more a voxel: a 3 mm stamp of paint, which had always gone across the cores,
+went from 0.12 to 0.34 ms and a sponge's from 0.62 to 1.59.
+
+**With the section above.** The two were built side by side, and the tables here
+are of this one alone. Together, the merged tree with the kept scratch of 671 as
+well, two runs with the load between 5.60 and 7.03 at their ends, in ms: Draw at 3 mm
+81.8 and 83.7, the largest 169.4 and 169.1, the wide Smooth 153.4 and 152.3, the
+Move over a mask 1,656.6 and 1,644.6, with none 864.1 and 883.0, Paint 54.8 and
+54.4, the merge 405.2 and 404.2, the resample 3,035.0 and 3,082.6. The paint
+carried is now one edit a layer, with a visit for each brick, and so goes across
+the cores when there is enough of it. The voxels visited and the bytes copied are,
+for each row, the lower of the two tables'. The bricks marked by a Draw and a
+Smooth are 928, 3,536 and 3,536 again and not the 829, 1,664 and 1,497 above: the
+carry marks the whole of its box.
+
+**Not done.** The resample, the end of a stroke's reading of the whole mask and
+paint, and the mask card's fill, which is most of the 592 ms of scanning that the
+masked Move still pays.
 
 ## One table of sections (issue 436, 2026-12-17)
 

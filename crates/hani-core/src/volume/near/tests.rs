@@ -259,6 +259,8 @@ fn carry_a_voxel_at_a_time(volume: &mut Volume, lo: IVec3, hi: IVec3) -> usize {
             }
             found.get(&voxel).copied().unwrap_or(held)
         });
+        // The edit marked the whole of its box then.
+        volume.mark_dirty_voxel_range(lo, hi);
     });
     carried
 }
