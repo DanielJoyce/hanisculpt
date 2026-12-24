@@ -4723,7 +4723,7 @@ upload and the drawing are not here at all: there is no renderer.
 
 ### A resample, beside the window (2026-12-23, issues 460 and 667)
 
-The first of step 4 above. The resample is worked out on a thread of its own
+The first of step 4 above (step 3 of issue 667 now). The resample is worked out on a thread of its own
 from a copy of the document (`app/long_work.rs`), and a frame puts it in place.
 Nothing in it was made quicker. Measured by `what_the_operations_take`, one run
 of each, release, the machine to itself, the same laptop. The tree before is

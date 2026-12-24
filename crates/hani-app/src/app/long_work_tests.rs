@@ -154,7 +154,8 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
 /// the status line says so.
 #[test]
 fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
-    let changes: [(&str, fn(&mut Hani)); 11] = [
+    type Change = fn(&mut Hani);
+    let changes: [(&str, Change); 11] = [
         ("a stroke", |app| stroke(app, -30.0)),
         ("an undo", |app| update(app, Message::Undo)),
         ("the mask alone", |app| update(app, Message::MaskAllApplied)),

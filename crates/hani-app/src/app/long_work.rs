@@ -57,6 +57,7 @@ use hani_core::progress::Progress;
 use hani_core::{NodeId, Volume};
 
 use super::Hani;
+use super::in_browser::BROWSER;
 
 /// What a finished work does to the application, on the window's thread. What
 /// it made is inside it.
@@ -170,7 +171,8 @@ impl Ticket {
 /// The one long work there may be.
 pub(super) struct LongWork {
     running: Option<Running>,
-    /// Whether there are threads to hand it to. The browser has none.
+    /// Whether it is handed to a thread: not in the browser, which has
+    /// none, nor in a test that asks for that.
     pub(super) threads: bool,
     /// The next work is held until the test lets it go. See [`Hold`].
     #[cfg(test)]
@@ -181,7 +183,7 @@ impl Default for LongWork {
     fn default() -> Self {
         Self {
             running: None,
-            threads: cfg!(not(target_arch = "wasm32")),
+            threads: !BROWSER,
             #[cfg(test)]
             held: None,
         }
