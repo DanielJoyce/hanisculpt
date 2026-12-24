@@ -15,16 +15,22 @@
 //! - what has come into the band since the open stroke began, which paint is
 //!   carried onto ([`Volume::new_in_band`]).
 //!
+//! A third is asked of a box and not of a brick, by a field being rebuilt on
+//! another lattice (`crate::rebuild`): whether all a new brick would be read
+//! from is the same end of the band ([`Volume::one_end_in`], and
+//! [`FieldRegion::one_end`] of a copy).
+//!
 //! Here each brick is found once ([`Near`]) and read a row at a time. The
 //! bits are worked out where they are asked for and none are kept: a brush
 //! that asks for neither pays for neither.
 
 use glam::IVec3;
 
-use super::settled::{Bits, DIM, NO_BITS, below_nought, in_band, worn};
+use super::settled::{Bits, DIM, NO_BITS, all_at, below_nought, ends, in_band, worn};
 use super::{Held, Volume};
-use crate::brick::{Brick, BrickCoord};
+use crate::brick::{Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::paint::field::PaintField;
+use crate::region::FieldRegion;
 
 /// Something of a brick and of each of the 26 round it, looked up once.
 pub(crate) struct Near<T> {
@@ -74,6 +80,17 @@ impl Near<Held<'_>> {
             (Held::Dense(values), index) => values[index],
         }
     }
+}
+
+/// `value`, if it is an end of the band.
+fn an_end(value: f32) -> Option<f32> {
+    (value == INSIDE || value == OUTSIDE).then_some(value)
+}
+
+/// The bits of a row of a brick from voxel `from` to voxel `to`.
+#[inline]
+fn along(from: usize, to: usize) -> u32 {
+    u32::MAX << from & u32::MAX >> (DIM - 1 - to)
 }
 
 /// The index in a brick of each voxel whose bit is set, in order.
@@ -177,7 +194,7 @@ impl Volume {
             return None;
         }
         let to = to.as_usizevec3();
-        let along = u32::MAX << from.x & u32::MAX >> (DIM - 1 - to.x);
+        let along = along(from.x, to.x);
         let mut found = NO_BITS;
         let mut any = 0;
         for z in from.z..=to.z {
@@ -191,6 +208,69 @@ impl Volume {
             }
         }
         (any != 0).then_some(found)
+    }
+}
+
+impl Volume {
+    /// The end of the band that every voxel from `lo` to `hi` holds, both
+    /// included, or `None` where they do not all hold the one. A brick that is
+    /// not there holds [`OUTSIDE`]. Anything past an end, or not a number, is
+    /// no end.
+    ///
+    /// It stops at the first row that says no, so a box with surface in it
+    /// costs a part of a look and a box without costs a row's bits for each
+    /// row of the detailed bricks it reaches into.
+    pub(crate) fn one_end_in(&self, lo: IVec3, hi: IVec3) -> Option<f32> {
+        debug_assert!(lo.cmple(hi).all(), "a box from {lo} to {hi} is no box");
+        let held = |coord| Held::of(self.bricks.get(&coord));
+        let first = BrickCoord::containing(lo);
+        let end = an_end(match held(first) {
+            Held::Uniform(value) => value,
+            Held::Dense(values) => {
+                let at = (lo - first.origin()).as_usizevec3();
+                values[at.x + at.y * DIM + at.z * DIM * DIM]
+            }
+        })?;
+        let last = BrickCoord::containing(hi);
+        for z in first.0.z..=last.0.z {
+            for y in first.0.y..=last.0.y {
+                for x in first.0.x..=last.0.x {
+                    let coord = BrickCoord::new(x, y, z);
+                    let values = match held(coord) {
+                        Held::Uniform(value) if value == end => continue,
+                        Held::Uniform(_) => return None,
+                        Held::Dense(values) => values.as_chunks::<DIM>().0,
+                    };
+                    let origin = coord.origin();
+                    let from = (lo.max(origin) - origin).as_usizevec3();
+                    let to = (hi.min(coord.max_voxel()) - origin).as_usizevec3();
+                    let along = along(from.x, to.x);
+                    for z in from.z..=to.z {
+                        for row in &values[z * DIM + from.y..=z * DIM + to.y] {
+                            let (inside, outside) = ends(row);
+                            let at_end = if end == INSIDE { inside } else { outside };
+                            if at_end & along != along {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(end)
+    }
+}
+
+impl FieldRegion {
+    /// [`Volume::one_end_in`] asked of a copy. What lies past the copy reads
+    /// as its edge, as it does to [`FieldRegion::get`].
+    pub(crate) fn one_end(&self, lo: IVec3, hi: IVec3) -> Option<f32> {
+        let (least, most) = self.bounds();
+        let (lo, hi) = (lo.clamp(least, most), hi.clamp(least, most));
+        let end = an_end(self.get(lo))?;
+        let one =
+            (lo.z..=hi.z).all(|z| (lo.y..=hi.y).all(|y| all_at(self.row(lo.x, hi.x, y, z), end)));
+        one.then_some(end)
     }
 }
 

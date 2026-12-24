@@ -23,6 +23,12 @@ before it, see the
 
 ## Unreleased
 
+### Changed: a change of voxel size, a turn and a scale are quicker
+
+Making a model's voxels finer takes under half the time it did on a large
+painted one. Turning a model, other than by a quarter turn, is quicker too, and
+so are scaling, twisting, bending and tapering one. What they make is the same.
+
 ### Changed: merging a painted body, and sculpting on one, are quicker
 
 Merging a large painted body into another held the window for seconds. It now

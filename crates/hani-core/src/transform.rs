@@ -24,10 +24,10 @@
 //!
 //! # [`Volume::warped`] is [`Volume::resampled`] with a map in the middle
 //!
-//! Same skeleton: walk destination bricks, ask the source what it holds over
-//! the region each one came from, answer the empty and solid cases from the
-//! brick structure and sample only the shell. Three differences, each of which
-//! is a place this could go quietly wrong:
+//! Same skeleton, and the same code (`crate::rebuild`): walk destination
+//! bricks, ask the source what it holds over the region each one came from, and
+//! sample only the shell. Three differences, each of which is a place this
+//! could go quietly wrong:
 //!
 //! * The region a destination brick came from is [`Similarity::inverse_bounds`]
 //!   of its world box rather than the box itself. A box derived from the
@@ -54,7 +54,10 @@
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::rebuild::{Gathered, Placed, by_blocks};
+use crate::region::FieldRegion;
+use crate::shell::settled;
 use crate::similarity::Similarity;
 use crate::volume::Volume;
 
@@ -76,6 +79,74 @@ thread_local! {
 /// The value of that counter. Take it before and after and compare.
 pub fn warps_made_on_this_thread() -> usize {
     WARPS_MADE.with(std::cell::Cell::get)
+}
+
+/// A field put through a similarity, on the lattice it was on.
+pub(crate) struct Moved {
+    pub by: Similarity,
+    pub voxel_size: f32,
+}
+
+impl Placed for Moved {
+    #[inline(always)]
+    fn from(&self, voxel: IVec3) -> Vec3 {
+        self.by.inverse_transform_point(voxel.as_vec3() * self.voxel_size)
+    }
+
+    fn bounds(&self, lo: IVec3, hi: IVec3) -> (Vec3, Vec3) {
+        self.by.inverse_bounds(lo.as_vec3() * self.voxel_size, hi.as_vec3() * self.voxel_size)
+    }
+
+    /// The map is affine, so on paper every voxel comes from inside the box
+    /// its corners come from. In floating point one can come from a few last
+    /// bits outside it, which is a voxel the box would not have, where the
+    /// box's side lies on the lattice. So the box is grown by more than the
+    /// arithmetic can lose: 2^-16 of how far from the origin it is done, 256
+    /// roundings of it, where a component of [`Similarity::inverse_transform_point`]
+    /// makes about twenty.
+    fn reads(&self, lo: IVec3, hi: IVec3) -> (IVec3, IVec3) {
+        let (low, high) = self.bounds(lo, hi);
+        let furthest = lo.abs().max(hi.abs()).as_vec3() * self.voxel_size;
+        let size = furthest.length() + self.by.translation.length();
+        let lost = Vec3::splat(size) / self.by.scale * (1.0 / 65_536.0);
+        (
+            ((low - lost) / self.voxel_size).floor().as_ivec3(),
+            ((high + lost) / self.voxel_size).floor().as_ivec3() + IVec3::ONE,
+        )
+    }
+
+    /// `d'(p) = s * d(T_inverse(p))`. For a UNIFORM scale that is exactly the
+    /// field of the transformed solid. For a per-axis one it is `s_min` -- the
+    /// zero set stays exact and every other distance is underestimated, which
+    /// is the sound direction for a sphere trace: it steps short, never
+    /// through. `Volume::redistance` is what puts the magnitudes back
+    /// afterwards.
+    ///
+    /// **The saturation plateau is NOT scaled with the measured distances**,
+    /// and this is a legality repair rather than an accuracy one. A stored
+    /// `+/-NARROW_BAND` does not mean "three voxels away", it means "further
+    /// than the band reaches and we stopped counting". Multiplying it by `s`
+    /// turns the whole far field into what reads as a measured distance: at
+    /// `s = 0.5` every value lands inside `+/-1.5` and not one voxel is
+    /// saturated any more -- measured, 971,210 saturated voxels became zero.
+    /// `in_band` then accepts the plateau, `measurable` stops skipping it, and
+    /// a flat region has no gradient, so `gradient_drift` reports 1.0 for a
+    /// field whose real drift is 0.
+    ///
+    /// Writing the band edge back is a LIE about distance -- the true clearance
+    /// is only `3s` -- and it is only sound because `redistance` runs straight
+    /// afterwards and re-solves the band outward from the interface. It must
+    /// NOT be adopted as a policy in place of redistancing: at `MIN_SCALE` it
+    /// would claim three voxels of clearance where 0.15 exists, and `raycast`
+    /// sphere-marches on exactly these values.
+    #[inline(always)]
+    fn becomes(&self, read: f32) -> f32 {
+        if read.abs() >= OUTSIDE { read } else { read * self.by.min_scale() }
+    }
+
+    fn fill(&self, origin: IVec3, old: &Gathered<'_>, data: &mut [f32; BRICK_VOXELS]) {
+        by_blocks(self, origin, old, data);
+    }
 }
 
 /// The destination box for a source box: the eight corners forward.
@@ -135,7 +206,7 @@ impl Volume {
         let coords: Vec<BrickCoord> = wanted.into_iter().collect();
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
-            .filter_map(|coord| {
+            .map_init(FieldRegion::new, |region, coord| {
                 let source_low = coord.origin() - offset_voxels;
                 let source_high = coord.max_voxel() - offset_voxels;
 
@@ -146,25 +217,25 @@ impl Volume {
                     return (value < OUTSIDE).then_some((*coord, Brick::Uniform(value)));
                 }
 
+                // The same of its voxels, where a source brick has detail in
+                // it and none that this one reads.
+                if let Some(end) = self.one_end_in(source_low, source_high) {
+                    return (end < OUTSIDE).then_some((*coord, Brick::Uniform(end)));
+                }
+
+                // Stored `f32`s copied across a row at a time, which is what
+                // makes this exact.
+                self.snapshot(source_low, source_high, region);
                 let mut brick = Brick::dense_filled(OUTSIDE);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let voxel = source_low + IVec3::new(x as i32, y as i32, z as i32);
-                            // `sample_voxel`, not `sample_world`: one stored
-                            // f32 copied across, which is what makes this
-                            // exact.
-                            data[brick_index(x, y, z)] = self.sample_voxel(voxel);
-                        }
-                    }
+                let rows = brick.make_dense().as_chunks_mut::<BRICK_DIM>().0;
+                for (index, row) in rows.iter_mut().enumerate() {
+                    let y = source_low.y + (index % BRICK_DIM) as i32;
+                    let z = source_low.z + (index / BRICK_DIM) as i32;
+                    row.copy_from_slice(region.row(source_low.x, source_high.x, y, z));
                 }
-                match brick.is_collapsible() {
-                    Some(value) if value >= OUTSIDE => None,
-                    Some(value) => Some((*coord, Brick::Uniform(value))),
-                    None => Some((*coord, brick)),
-                }
+                settled(brick).map(|brick| (*coord, brick))
             })
+            .flatten()
             .collect();
 
         for (coord, brick) in built {
@@ -192,13 +263,6 @@ impl Volume {
     /// exact route must, and [`Similarity::route`] is what tells them whether
     /// they can.
     pub fn warped(&self, by: Similarity) -> Volume {
-        self.warped_inner(by, true)
-    }
-
-    /// The pass, with the source gather switchable so a test can prove that
-    /// reading through a gathered region and reading through the brick map
-    /// give the same field, rather than inferring it from a bench run.
-    fn warped_inner(&self, by: Similarity, gather: bool) -> Volume {
         WARPS_MADE.with(|made| made.set(made.get() + 1));
         let voxel_size = self.voxel_size();
         let mut warped = Volume::new(voxel_size);
@@ -217,138 +281,7 @@ impl Volume {
         // Where the content is GOING. The forward image of the source box, by
         // the same eight-corner argument `inverse_bounds` makes backwards.
         let (moved_min, moved_max) = forward_bounds(by, world_min, world_max);
-        // Room either side for the new surface's narrow band, and the band is
-        // measured on the destination lattice.
-        let margin = Vec3::splat(NARROW_BAND * voxel_size * 2.0);
-        let new_min =
-            BrickCoord::containing(((moved_min - margin) / voxel_size).floor().as_ivec3()).0;
-        let new_max =
-            BrickCoord::containing(((moved_max + margin) / voxel_size).ceil().as_ivec3()).0;
-
-        let mut coords = Vec::new();
-        for bz in new_min.z..=new_max.z {
-            for by_ in new_min.y..=new_max.y {
-                for bx in new_min.x..=new_max.x {
-                    coords.push(BrickCoord::new(bx, by_, bz));
-                }
-            }
-        }
-
-        let dim = BRICK_DIM as i32;
-        let built: Vec<(BrickCoord, Brick)> = coords
-            .par_iter()
-            .map_init(crate::region::FieldRegion::new, |region, coord| {
-                let origin = coord.origin();
-                let brick_min = origin.as_vec3() * voxel_size;
-                let brick_max = (origin + IVec3::splat(dim - 1)).as_vec3() * voxel_size;
-
-                // Answer the cheap cases from the source's brick structure, over
-                // the region this brick actually came from.
-                let (source_min, source_max) = by.inverse_bounds(brick_min, brick_max);
-                match self.coverage(source_min, source_max) {
-                    crate::resample::Coverage::Empty => return None,
-                    crate::resample::Coverage::Solid => {
-                        return Some((*coord, Brick::Uniform(INSIDE)));
-                    }
-                    crate::resample::Coverage::Surface => {}
-                }
-
-                // Gather the source over this brick's own inverse image once,
-                // then read it from a flat array. A trilinear sample is eight
-                // reads, and `sample_world` did each as a hash lookup, so a
-                // dense brick paid 262,144 of them: 68.7 ns a sample was
-                // measured then, against 20.1 ns through a gathered region. It
-                // looks a brick up once now (issue 650). This is
-                // the same treatment `Volume::resampled` has always had; the
-                // two loops are siblings and only this one was missing it.
-                //
-                // The `+1` padding `snapshot` applies is provably enough:
-                // `inverse_transform_point` is affine, so the image of the
-                // destination brick's box lies inside the box `inverse_bounds`
-                // returns, and only a trilinear sample's own neighbours can
-                // reach one voxel past it.
-                //
-                // Past `MAX_GATHERED_SAMPLES` fall back to reading through the
-                // volume, for the reason `resampled` gives: a large scale-up
-                // asks for a source box of billions of samples, and it has
-                // proportionally few bricks to fill.
-                let (source_lo, source_hi) = self.voxel_bounds(source_min, source_max);
-                let gathered_samples =
-                    (source_hi - source_lo + IVec3::splat(3)).as_i64vec3().element_product();
-                let gathered = gather && gathered_samples <= crate::resample::MAX_GATHERED_SAMPLES;
-                if gathered {
-                    self.snapshot(source_lo, source_hi, region);
-                }
-
-                let mut brick = Brick::dense_filled(OUTSIDE);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let voxel = origin + IVec3::new(x as i32, y as i32, z as i32);
-                            let world = voxel.as_vec3() * voxel_size;
-                            // `d'(p) = s * d(T_inverse(p))`. For a UNIFORM
-                            // scale that is exactly the field of the
-                            // transformed solid. For a per-axis one it is
-                            // `s_min` -- the zero set stays exact and every
-                            // other distance is underestimated, which is the
-                            // sound direction for a sphere trace: it steps
-                            // short, never through. `Volume::redistance` is
-                            // what puts the magnitudes back afterwards.
-                            //
-                            // **The saturation plateau is NOT scaled with the
-                            // measured distances**, and this is a legality
-                            // repair rather than an accuracy one. A stored
-                            // `+/-NARROW_BAND` does not mean "three voxels
-                            // away", it means "further than the band reaches
-                            // and we stopped counting". Multiplying it by `s`
-                            // turns the whole far field into what reads as a
-                            // measured distance: at `s = 0.5` every value lands
-                            // inside `+/-1.5` and not one voxel is saturated
-                            // any more -- measured, 971,210 saturated voxels
-                            // became zero. `in_band` then accepts the plateau,
-                            // `measurable` stops skipping it, and a flat region
-                            // has no gradient, so `gradient_drift` reports 1.0
-                            // for a field whose real drift is 0.
-                            //
-                            // Writing the band edge back is a LIE about
-                            // distance -- the true clearance is only `3s` -- and
-                            // it is only sound because `redistance` runs
-                            // straight afterwards and re-solves the band
-                            // outward from the interface. It must NOT be
-                            // adopted as a policy in place of redistancing: at
-                            // `MIN_SCALE` it would claim three voxels of
-                            // clearance where 0.15 exists, and `raycast`
-                            // sphere-marches on exactly these values.
-                            let from = by.inverse_transform_point(world);
-                            let source = if gathered {
-                                region.sample(from / voxel_size)
-                            } else {
-                                self.sample_world(from)
-                            };
-                            let value = if source.abs() >= OUTSIDE {
-                                source
-                            } else {
-                                source * by.min_scale()
-                            };
-                            data[brick_index(x, y, z)] = value.clamp(INSIDE, OUTSIDE);
-                        }
-                    }
-                }
-
-                match brick.is_collapsible() {
-                    Some(value) if value >= OUTSIDE => None,
-                    Some(value) => Some((*coord, Brick::Uniform(value))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .flatten()
-            .collect();
-
-        for (coord, brick) in built {
-            warped.insert_brick(coord, brick);
-        }
-        warped.mark_everything_dirty();
+        self.rebuild_into(&mut warped, (moved_min, moved_max), &Moved { by, voxel_size });
         warped
     }
 
@@ -381,6 +314,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brick::{INSIDE, NARROW_BAND};
     use crate::orientation::{AxisRotation, Facing};
     use crate::paint::field::tone;
     use crate::redistance::GRADIENT_TOLERANCE;
@@ -624,39 +558,6 @@ mod tests {
             // The lattice is untouched, which is the invariant that lets a
             // scaled body sit beside its unscaled siblings.
             assert_eq!(scaled.voxel_size(), volume.voxel_size());
-        }
-    }
-
-    /// **Reading through a gathered region must give the same field as reading
-    /// through the brick map.**
-    ///
-    /// `Volume::warped` used to call `sample_world` per destination voxel, and
-    /// a trilinear sample is eight reads, so a dense brick paid 262,144 hash
-    /// lookups. [`Volume::resampled`] has always gathered the source region
-    /// once and read a flat array instead; the two loops are siblings and only
-    /// this one was missing it.
-    ///
-    /// A speed change that quietly moved a voxel would be the worst kind, so
-    /// this drives both paths over a squash, a shrink and a grow and compares
-    /// the storage bit for bit -- including which bricks exist at all, since a
-    /// difference of one ULP either side of `is_collapsible`'s exact test would
-    /// change a brick's representation rather than its values.
-    #[test]
-    fn a_gathered_warp_is_bit_identical_to_a_sampled_one() {
-        let volume = sphere(0.5);
-        for scale in [Vec3::new(1.0, 0.6, 1.0), Vec3::splat(0.5), Vec3::splat(1.7)] {
-            let by = Similarity::about(Vec3::ZERO, Quat::IDENTITY, scale, Vec3::new(3.0, 0.0, 1.0));
-            let gathered = volume.warped_inner(by, true);
-            let sampled = volume.warped_inner(by, false);
-            assert!(
-                gathered.stats().dense_bricks > 0,
-                "no dense bricks at scale {scale:?}, so nothing was actually sampled"
-            );
-            crate::testing::assert_same_field(
-                &gathered,
-                &sampled,
-                &format!("gathering the source changed the field at scale {scale:?}"),
-            );
         }
     }
 
