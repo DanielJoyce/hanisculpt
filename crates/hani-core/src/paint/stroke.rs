@@ -56,7 +56,7 @@ use rustc_hash::FxHashMap;
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
-use crate::paint::facing::{on_its_side, takes};
+use crate::paint::facing::{self, Side, on_its_side};
 use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 
@@ -341,9 +341,8 @@ struct Sweep {
     /// nothing for a stamp that has not moved.
     per_length: f32,
     axis: Vec3,
-    /// Which way the side of the model it is on faces: the axis, but for a
-    /// pen that leans and what the footprint has on it ([`on_its_side`]).
-    side: Vec3,
+    /// The side of the model it is on ([`on_its_side`]).
+    side: Side,
     radius: f32,
 }
 
@@ -358,11 +357,8 @@ impl Sweep {
     fn between(one: End, other: End, radius: f32) -> Self {
         let key = |end: End| end.at.abs().to_array();
         let (first, second) = if key(other) < key(one) { (other, one) } else { (one, other) };
-        let between = |one: Vec3, other: Vec3| {
-            (one.normalize_or_zero() + other.normalize_or_zero()).normalize_or_zero()
-        };
-        let axis = between(first.facing, second.facing);
-        let side = between(first.side, second.side);
+        let axis = facing::between(first.facing, second.facing);
+        let side = first.side.and(second.side);
         let path = second.at - first.at;
         let along = path - axis * path.dot(axis);
         let length_squared = along.length_squared();
@@ -487,7 +483,7 @@ impl Pressed {
     #[inline]
     pub fn lays(&self, position: Vec3, slope: impl FnOnce() -> Vec3) -> f32 {
         let reach = self.reach(position);
-        if reach <= 0.0 { 0.0 } else { reach * takes(slope(), self.sweep.side) }
+        if reach <= 0.0 { 0.0 } else { reach * self.sweep.side.takes(slope()) }
     }
 }
 
@@ -509,7 +505,7 @@ pub(super) fn dab_bricks(
 struct End {
     at: Vec3,
     facing: Vec3,
-    side: Vec3,
+    side: Side,
     pressure: f32,
 }
 
@@ -528,7 +524,7 @@ impl End {
         Self {
             at: flip.point(self.at),
             facing: flip.direction(self.facing),
-            side: flip.direction(self.side),
+            side: self.side.turned(flip),
             ..self
         }
     }
@@ -736,9 +732,9 @@ impl PaintStroke {
                 // Nothing on a surface turned away from the brush, the path
                 // and the stamp at its end each asked by its own way.
                 let slope = slope.read();
-                swept *= takes(slope, sweep.side);
+                swept *= sweep.side.takes(slope);
                 if let Some(dab) = &dab {
-                    dabbed *= takes(slope, dab.side);
+                    dabbed *= dab.side.takes(slope);
                 }
                 let reach = swept.max(dabbed);
                 if reach <= 0.0 {

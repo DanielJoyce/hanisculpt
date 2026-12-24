@@ -33,7 +33,8 @@ same. Paint still goes round an edge, on to a rim and down into a groove as
 before, whichever way a pen leans; it fades out just past the point where the
 surface turns away from the brush. A wall about one voxel thick has its two
 sides drawn from the same voxels, so it can show some of the paint behind, or
-be only partly covered in front.
+be only partly covered in front, and a thin sheet in sharp folds can still
+take some paint on its back.
 
 ### Fixed: in the browser, work could be lost without being asked about
 

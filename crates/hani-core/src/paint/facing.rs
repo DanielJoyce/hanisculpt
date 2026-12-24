@@ -10,7 +10,7 @@
 //!
 //! Two questions, and two ramps, because side on is where they part:
 //!
-//! - [`takes`]: how much of what a stamp lays goes on a voxel. **All** of it
+//! - [`Side::takes`]: how much of what a stamp lays goes on a voxel. **All** of it
 //!   down to side on, a right angle from the way the stamp is pressed, and
 //!   **none** from [`TURNED_AWAY`] on. The side of a cube beside an edge, the
 //!   rim of a wall and the wall of a groove are side on to a stamp on the
@@ -24,7 +24,7 @@
 use contracts::*;
 use glam::Vec3;
 
-use crate::brush::Stamp;
+use crate::brush::{Flip, Stamp};
 use crate::volume::Volume;
 
 /// The cosine of the angle from which a surface takes nothing: about 96
@@ -47,9 +47,69 @@ const A_SLOPE: f32 = 0.5;
 /// ([`on_its_side`]): 9, of which the 69 inside the brush's circle are asked.
 const LINES: i32 = 9;
 
+/// The side of the model a stamp is on, by the two ways it faces: a surface
+/// is on it that either of them faces ([`Side::takes`]).
+///
+/// Neither does alone. By the point, a dab on the flank of a rivet leaves the
+/// far flank bare, in plain sight. By the footprint, a stroke along the rim
+/// of a wall leaves a face of it bare: both faces are side on to the rim, a
+/// tilt of six degrees takes all of the paint off one, and the lines let down
+/// on a rounded edge tilt the mean by as much. Measured in the review of pull
+/// request 699: at 34 of 378 places across the rims of walls of 3 to 16
+/// voxels the face nearer the stroke had under half its paint, and by the two
+/// ways at none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Side {
+    /// The way of the surface at the point the stamp is pressed on.
+    point: Vec3,
+    /// The way of the surface under the whole footprint ([`on_its_side`]),
+    /// and the point's own until that is asked.
+    footprint: Vec3,
+}
+
+impl Side {
+    pub(crate) fn at(normal: Vec3) -> Self {
+        Self { point: normal, footprint: normal }
+    }
+
+    /// The side as a symmetry's copy sees it.
+    pub(crate) fn turned(self, flip: Flip) -> Self {
+        Self { point: flip.direction(self.point), footprint: flip.direction(self.footprint) }
+    }
+
+    /// The side a sweep between two stamps is on.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            point: between(self.point, other.point),
+            footprint: between(self.footprint, other.footprint),
+        }
+    }
+
+    /// How much of what a stamp on this side lays a voxel takes, 0..=1, by
+    /// the `slope` of the field there: the most that either way gives
+    /// ([`takes`]).
+    #[inline]
+    pub(crate) fn takes(&self, slope: Vec3) -> f32 {
+        let by_footprint = takes(slope, self.footprint);
+        if by_footprint >= 1.0 { by_footprint } else { by_footprint.max(takes(slope, self.point)) }
+    }
+
+    /// Its two ways, each of length one or nought.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn ways(self) -> [Vec3; 2] {
+        [self.point, self.footprint].map(Vec3::normalize_or_zero)
+    }
+}
+
+/// Half way between two ways, of length one, or nought where they are
+/// opposite.
+pub(crate) fn between(one: Vec3, other: Vec3) -> Vec3 {
+    (one.normalize_or_zero() + other.normalize_or_zero()).normalize_or_zero()
+}
+
 /// `stamp`, a brush of `radius` set down on `volume`, with the way its side
-/// of the model faces taken over the whole footprint and not at the one
-/// point under its middle. Asked once a stamp, before its mirrors, by all
+/// of the model faces under the whole footprint worked out, beside the way at
+/// the one point under its middle. Asked once a stamp, before its mirrors, by all
 /// that lays by a brush's reach.
 ///
 /// Dabbed on the flank of a rivet or a wart, the slope at the point is that
@@ -68,7 +128,7 @@ const LINES: i32 = 9;
 /// before there was a rule. By the slope at the point its far flank took
 /// none.
 pub(crate) fn on_its_side(volume: &Volume, stamp: &Stamp, radius: f32) -> Stamp {
-    let up = stamp.surface.normalize_or_zero();
+    let up = stamp.surface.point.normalize_or_zero();
     if up == Vec3::ZERO || radius <= 0.0 {
         return *stamp;
     }
@@ -99,24 +159,24 @@ pub(crate) fn on_its_side(volume: &Volume, stamp: &Stamp, radius: f32) -> Stamp 
             down += gap * voxel;
         }
     }
-    Stamp { surface: sum.normalize_or(up), ..*stamp }
+    Stamp { surface: Side { footprint: sum.normalize_or(up), ..stamp.surface }, ..*stamp }
 }
 
 /// How near the surface, in voxels, a line is taken to have landed.
 const LANDED: f32 = 0.25;
 
 /// How much of what a stamp lays a voxel takes, 0..=1, by the `slope` of the
-/// field there ([`crate::surface::gradient`]) and the way the side
-/// of the model the stamp is on faces, `towards`, of length one, or nought where the brush has no way
-/// of its own (a sweep between two stamps back to back), which paints all it
-/// reaches.
+/// field there ([`crate::surface::gradient`]) and one way the side the stamp
+/// is on faces, `towards`: of length one, or nought where the brush has no
+/// way of its own (a sweep between two stamps back to back), which paints all
+/// it reaches.
 ///
 /// A voxel the slope says nothing of is taken for side on, and painted: it
 /// is the one voxel of a thin wall that both its sides are drawn from.
 #[inline]
 #[debug_requires(towards == Vec3::ZERO || towards.is_normalized(), "a way, or none")]
 #[debug_ensures((0.0..=1.0).contains(&ret), "a share")]
-pub(crate) fn takes(slope: Vec3, towards: Vec3) -> f32 {
+fn takes(slope: Vec3, towards: Vec3) -> f32 {
     let along = slope.dot(towards);
     // Turned toward the stamp or side on, which is nearly all of them: no
     // length is asked for.

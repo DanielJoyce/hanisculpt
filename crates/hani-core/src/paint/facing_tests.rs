@@ -394,13 +394,66 @@ fn a_dab_on_the_flank_of_a_small_bump_covers_it() {
     }
 }
 
+/// Smooth asks which side it is on as a touch that lays paint does: set down
+/// on one flank of a bump painted in two halves, it blends the far one too.
+#[test]
+fn a_dab_of_smooth_on_the_flank_of_a_small_bump_blends_all_of_it() {
+    let bump = |at: Vec3| slab(at + Vec3::Z * 3.0, Vec3::new(9.0, 9.0, 3.0)).min(at.length() - 1.0);
+    let halves = |voxel: IVec3| if voxel.x < 0 { BLUE } else { RED };
+    let normal = Vec3::new(0.85, 0.0, (1.0 - 0.85_f32 * 0.85).sqrt());
+    let mut volume = solid(0.25, false, bump, halves);
+    Touch::Smooth.stroke(&mut volume, 3.0, &[on(normal, normal)], Symmetry::OFF);
+    let far: Vec<Rgba> = drawn(&volume)
+        .into_iter()
+        .filter(|(at, facing, _)| at.x < -0.4 && at.z > 0.3 && at.length() < 1.3 && facing.z > 0.05)
+        .map(|(_, _, rgba)| rgba)
+        .collect();
+    assert!(far.len() > 10, "{} vertices", far.len());
+    assert!(far.iter().all(|rgba| rgba[0] > BLUE[0] + 20), "a flank left as it was: {far:?}");
+}
+
+/// A stroke along the rim of a wall, on its middle or off it by as little as
+/// the hand strays, paints the face it is nearer as it does from the middle.
+#[test]
+fn a_stroke_along_a_rim_paints_the_face_it_is_nearer() {
+    for (thick, radius) in [(5.0_f32, 3.0_f32), (8.0, 3.0), (12.0, 6.0)] {
+        let half = thick * 0.5 * 0.25;
+        let wall = move |at: Vec3| slab(at, Vec3::new(half, 9.0, 6.0));
+        let bare = solid(0.25, false, wall, |_| BARE);
+        // How much the face at `side` has a third of a radius down.
+        let laid = |off: f32, side: f32| {
+            let mut volume = bare.duplicated(IVec3::ZERO);
+            let stamps: Vec<Stamp> =
+                (0..7).map(|step| on(Vec3::new(off, step as f32 - 3.0, 6.0), Vec3::Z)).collect();
+            Touch::Loaded.stroke(&mut volume, radius, &stamps, Symmetry::OFF);
+            let down = 6.0 - radius / 3.0;
+            covered(&volume, |at, normal| {
+                normal.x * side > 0.9 && (at.z - down).abs() < 0.3 && at.y.abs() < 2.0
+            })
+            .0
+        };
+        for side in [-1.0, 1.0] {
+            let middle = laid(0.0, side);
+            assert!(middle > 0.7, "a wall of {thick} voxels: {middle} from the middle");
+            for step in 1..=8 {
+                let off = side * half * step as f32 / 9.0;
+                let near = laid(off, side);
+                assert!(
+                    near > middle - 0.02,
+                    "a wall of {thick} voxels, {off} mm off its middle: {near} of {middle}"
+                );
+            }
+        }
+    }
+}
+
 /// Which way the side a stamp is on faces is never taken from the far side
 /// of a form, however much smaller than the brush it is and wherever on it
 /// the stamp is, a slanted fin on a floor among them.
 #[test]
 fn the_far_side_has_no_say_in_which_side_it_is() {
     let turned = |facing: Vec3, at: Vec3, volume: &Volume| {
-        on_its_side(volume, &on(at, facing), 6.0).surface.dot(facing.normalize())
+        on_its_side(volume, &on(at, facing), 6.0).surface.footprint.dot(facing.normalize())
     };
     let ball = solid(VOXEL, false, |at| at.length() - 2.0, |_| BARE);
     for way in [Vec3::X, Vec3::NEG_Y, Vec3::new(1.0, 2.0, -0.7), Vec3::new(-0.3, 0.1, 0.9)] {

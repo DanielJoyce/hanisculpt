@@ -215,6 +215,53 @@ mod tests {
         assert!(shown(&mut app) > 0, "the lit face showed nothing wanting the light");
     }
 
+    /// Under a pen that leans the preview is what a press there then lays,
+    /// which reaches further the way it leans than an upright one does.
+    #[test]
+    fn a_leaning_pen_is_shown_what_it_would_lay() {
+        use super::super::test_support::{press, release, with_ball};
+        use crate::message::Workspace;
+        let mut app = with_ball(10.0);
+        app.viewport_size = glam::Vec2::new(800.0, 600.0);
+        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        // No specks: what is shown is then what is laid, and not its mean.
+        app.touch.sponge = hani_core::paint::catch::Sponge {
+            foam: hani_core::paint::catch::Foam::Smooth,
+            density: 1.0,
+            ..hani_core::paint::catch::Sponge::PLAIN
+        };
+        app.brush.radius = 4.0;
+        let pen = crate::tablet::PenState {
+            in_proximity: true,
+            pressure: 1.0,
+            eraser: false,
+            tilt: glam::Vec2::new(0.9, 0.0),
+        };
+        app.tablet.simulate(pen);
+        assert!(app.pen_lean().length() > 0.5, "the pen does not lean");
+        let at = super::super::test_support::centre_of_viewport();
+        app.hover = app.surface_under(glam::Vec2::new(at.x, at.y));
+        let shown = app.catch_points();
+        assert!(shown.points.len() > 200, "{} points shown", shown.points.len());
+        press(&mut app, at);
+        release(&mut app);
+        // The paint the mesh is drawn with at the same vertices.
+        let volume = app.doc.active_volume();
+        let bricks: Vec<_> = volume.brick_coords().collect();
+        let mut meshes = vec![hani_core::BrickMesh::default(); bricks.len()];
+        volume.mesh_bricks(&bricks, &mut meshes);
+        let laid: std::collections::HashMap<[u32; 3], f32> = meshes
+            .iter()
+            .flat_map(|mesh| mesh.vertices.iter().zip(&mesh.paint))
+            .map(|(vertex, rgba)| (vertex.position.map(f32::to_bits), f32::from(rgba[3]) / 255.0))
+            .collect();
+        for (point, amount) in shown.points.iter().zip(&shown.amounts) {
+            let laid = laid[&point.to_array().map(f32::to_bits)];
+            assert!((laid - amount).abs() < 0.01, "{amount} shown at {point}, {laid} laid");
+        }
+    }
+
     /// The catch is drawn only where a press would lay a stroke of the
     /// drybrush or the sponge: with the paint brush lit on the rail, in
     /// Paint or taken up in Sculpt, and Shift not held, which in Paint
