@@ -247,7 +247,7 @@ mod tests {
         let first = doc.active();
         let mut other = Volume::new(0.5);
         other.seed_sphere(Vec3::new(30.0, 4.0, -3.0), 9.0);
-        let mask = other.mask_mut();
+        let mask = other.mask_mut_unrecorded();
         // A brick masked whole, which is kept as one value, and half of the
         // next, which is not.
         let origin = BrickCoord::new(1, 0, 0).origin();
@@ -470,7 +470,7 @@ mod tests {
     fn a_snapshot_is_written_as_the_document_was_when_it_was_taken() {
         for sections in [0u8, 1, 2, 4, 8, 16, 31] {
             let (mut doc, state) = document_with(sections);
-            doc.active_volume_mut().mask_mut().set_inverted(true);
+            doc.active_volume_mut().mask_mut_unrecorded().set_inverted(true);
             let bytes = whole(&doc, &state);
 
             let snapshot = doc.snapshot();

@@ -420,8 +420,8 @@ mod tests {
         // Out in empty space, where no field brick exists to carry a mask that
         // merely rode along with one.
         let in_empty_space = IVec3::new(400, 400, 400);
-        volume.mask_mut().write(on_the_body, PROTECTED);
-        volume.mask_mut().write(in_empty_space, 200);
+        volume.mask_mut_unrecorded().write(on_the_body, PROTECTED);
+        volume.mask_mut_unrecorded().write(in_empty_space, 200);
 
         let offset = IVec3::new(5, -3, 9);
         let shifted = volume.shifted(offset);
@@ -455,7 +455,7 @@ mod tests {
         use crate::PROTECTED;
 
         let mut volume = sphere(0.5);
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         assert_eq!(volume.mask().map_bytes(), 0, "Mask All must store no bricks at all");
 
         let shifted = volume.shifted(IVec3::new(7, 1, -2));
@@ -733,7 +733,7 @@ mod tests {
 
         let mut volume = sphere(0.5);
         let cell = IVec3::new(0, 40, 0);
-        volume.mask_mut().write(cell, PROTECTED);
+        volume.mask_mut_unrecorded().write(cell, PROTECTED);
 
         let placement = Similarity::moving(Vec3::new(6.0, 0.0, 0.0));
         let warped = volume.warped(placement);

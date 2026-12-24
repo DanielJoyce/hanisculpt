@@ -82,16 +82,8 @@ impl Volume {
     ) {
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let voxel_size = self.voxel_size;
-        let changed = self.mask.edit_bricks(&mut self.mask_recorder, visits, voxel_size, edit);
-        self.mark_changed(visits, &changed);
-    }
-
-    /// Mark what an edit changed for the remesh: the box of each visit that
-    /// changed anything, and no more. A box round all of them takes in every
-    /// brick between, which are then remeshed to the triangles they had.
-    pub(crate) fn mark_changed<T>(&mut self, visits: &[Visit<T>], changed: &[bool]) {
-        for (visit, _) in visits.iter().zip(changed).filter(|(_, changed)| **changed) {
-            self.mark_dirty_voxel_range(visit.lo, visit.hi);
+        for altered in self.mask.edit_bricks(&mut self.mask_recorder, visits, voxel_size, edit) {
+            self.mark_altered(altered);
         }
     }
 }

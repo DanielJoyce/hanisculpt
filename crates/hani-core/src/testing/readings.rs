@@ -386,7 +386,7 @@ mod tests {
                 volume.edit_mask(low, high, |_, _, _| byte);
             }
             if inverted {
-                volume.mask_mut().set_inverted(true);
+                volume.mask_mut_unrecorded().set_inverted(true);
             }
             let read = |coords: Vec<BrickCoord>| -> Vec<u8> {
                 coords.into_iter().flat_map(cells_of).map(|at| volume.mask().at(at)).collect()

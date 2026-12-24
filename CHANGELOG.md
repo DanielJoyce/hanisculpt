@@ -23,6 +23,17 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a straight cut that removes nothing is not an undo step
+
+A straight cut made twice in the same place left a second step in undo that
+undid nothing. The second cut now says that it found nothing to remove and
+leaves undo as it was, as a drawn cut does.
+
+### Changed: large brushes redraw less
+
+A stroke redraws the parts of a model it changed, not all that the brush
+reaches. A wide Draw or Smooth on a detailed model is a little quicker for it.
+
 ### Fixed: the only paint layer lost its lock and its name
 
 On a body with one layer of paint, locking the layer, undoing and redoing

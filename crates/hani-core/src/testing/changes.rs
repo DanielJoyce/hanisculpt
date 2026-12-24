@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How many voxels of a body an operation changed, found by reading the body
+//! Which voxels of a body an operation changed, found by reading the body
 //! before and after and never by asking the code that wrote it: what the
-//! voxels visited (`crate::tally`) are held against. A voxel changed that no
-//! door counted as visited was written past the doors.
+//! voxels visited (`crate::tally`) are held against, and the bricks marked
+//! for the remesh. A voxel changed that no door counted as visited was
+//! written past the doors.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use glam::IVec3;
 use rayon::prelude::*;
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::mask::{MaskSlab, UNMASKED};
-use crate::paint::field::{BARE, PaintSlab, Rgba};
+use crate::mesh::bricks_reached;
+use crate::paint::field::{BARE, PaintSlab, Rgba, local_of};
 use crate::volume::Volume;
 
 /// One brick of one grid, its values copied out.
@@ -94,32 +97,129 @@ impl Kept {
             *self = Kept::nothing(volume.voxel_size());
         }
         let mut changed = Changed::default();
-        let field = volume.brick_coords().collect();
-        changed.voxels[0] =
-            compare(&mut self.field, field, OUTSIDE.to_bits(), &mut changed.whole, |coord| {
-                match volume.brick(coord) {
-                    None => Read::Whole(OUTSIDE.to_bits()),
-                    Some(Brick::Uniform(value)) => Read::Whole(value.to_bits()),
-                    Some(Brick::Dense(values)) => Read::Each(bytemuck::cast_slice(&values[..])),
-                }
-            });
-        let mask = volume.mask().brick_coords().collect();
-        changed.voxels[1] = compare(&mut self.mask, mask, UNMASKED, &mut changed.whole, |coord| {
-            match volume.mask().slab(coord) {
-                MaskSlab::Free => Read::Whole(UNMASKED),
-                MaskSlab::Uniform(byte) => Read::Whole(byte),
-                MaskSlab::Dense(bytes) => Read::Each(bytes),
-            }
-        });
-        let paint = volume.brick_coords().chain(volume.paint().bricks().keys().copied()).collect();
-        changed.voxels[2] = compare(&mut self.paint, paint, BARE, &mut changed.whole, |coord| {
-            match volume.paint().slab(coord) {
-                PaintSlab::Bare => Read::Whole(BARE),
-                PaintSlab::Uniform(rgba) => Read::Whole(rgba),
-                PaintSlab::Dense(cells) => Read::Each(cells),
-            }
-        });
+        let whole = &mut changed.whole;
+        changed.voxels = [
+            compare(&mut self.field, field_there(volume), OUTSIDE.to_bits(), whole, |coord| {
+                field_of(volume, coord)
+            }),
+            compare(&mut self.mask, mask_there(volume), UNMASKED, whole, |coord| {
+                mask_of(volume, coord)
+            }),
+            compare(&mut self.paint, paint_there(volume), BARE, whole, |coord| {
+                paint_of(volume, coord)
+            }),
+        ];
         changed
+    }
+
+    /// Where `volume` is not what is kept: the box round the voxels changed
+    /// in each brick of each grid.
+    pub fn boxes(&self, volume: &Volume) -> Boxes {
+        let mut boxes = Boxes::default();
+        let field = field_there(volume);
+        boxes.add(0, &self.field, field, OUTSIDE.to_bits(), |coord| field_of(volume, coord));
+        boxes.add(1, &self.mask, mask_there(volume), UNMASKED, |coord| mask_of(volume, coord));
+        boxes.add(2, &self.paint, paint_there(volume), BARE, |coord| paint_of(volume, coord));
+        boxes
+    }
+}
+
+/// The box round the voxels changed in each brick of each grid, by the grid
+/// and the brick ([`Kept::boxes`]).
+#[derive(Default)]
+pub struct Boxes(BTreeMap<(usize, BrickCoord), (IVec3, IVec3)>);
+
+impl Boxes {
+    /// The most bricks that may be marked for the remesh by an edit that
+    /// changed these: those whose mesh reads into one of the boxes.
+    pub fn reached(&self) -> BTreeSet<BrickCoord> {
+        self.0.values().flat_map(|&(lo, hi)| bricks_reached(lo, hi)).collect()
+    }
+
+    /// These and `other`'s, one box round both in a brick that has both:
+    /// what an edit may change that takes one away and lays the other.
+    pub fn with(mut self, other: Boxes) -> Self {
+        for (place, (lo, hi)) in other.0 {
+            let held = self.0.entry(place).or_insert((lo, hi));
+            *held = (held.0.min(lo), held.1.max(hi));
+        }
+        self
+    }
+
+    /// Add grid `grid`: where `read` answers otherwise than `kept` holds.
+    fn add<'a, T: Copy + PartialEq + 'a>(
+        &mut self,
+        grid: usize,
+        kept: &Grid<T>,
+        there: BTreeSet<BrickCoord>,
+        none: T,
+        read: impl Fn(BrickCoord) -> Read<'a, T>,
+    ) {
+        let whole = Held::Whole(none);
+        let coords: BTreeSet<&BrickCoord> = there.iter().chain(kept.keys()).collect();
+        for coord in coords {
+            let (was, is) = (kept.get(coord).unwrap_or(&whole), read(*coord));
+            match (was, &is) {
+                (Held::Whole(was), Read::Whole(is)) if was == is => continue,
+                (Held::Each(was), Read::Each(is)) if was[..] == **is => continue,
+                _ => {}
+            }
+            let differs = |index: &usize| {
+                let was = match was {
+                    Held::Whole(value) => *value,
+                    Held::Each(cells) => cells[*index],
+                };
+                let is = match &is {
+                    Read::Whole(value) => *value,
+                    Read::Each(cells) => cells[*index],
+                };
+                was != is
+            };
+            let (mut lo, mut hi) = (IVec3::splat(BRICK_DIM as i32), IVec3::NEG_ONE);
+            for index in (0..BRICK_VOXELS).filter(differs) {
+                lo = lo.min(local_of(index));
+                hi = hi.max(local_of(index));
+            }
+            if lo.x <= hi.x {
+                self.0.insert((grid, *coord), (coord.origin() + lo, coord.origin() + hi));
+            }
+        }
+    }
+}
+
+fn field_there(volume: &Volume) -> BTreeSet<BrickCoord> {
+    volume.brick_coords().collect()
+}
+
+fn field_of(volume: &Volume, coord: BrickCoord) -> Read<'_, u32> {
+    match volume.brick(coord) {
+        None => Read::Whole(OUTSIDE.to_bits()),
+        Some(Brick::Uniform(value)) => Read::Whole(value.to_bits()),
+        Some(Brick::Dense(values)) => Read::Each(bytemuck::cast_slice(&values[..])),
+    }
+}
+
+fn mask_there(volume: &Volume) -> BTreeSet<BrickCoord> {
+    volume.mask().brick_coords().collect()
+}
+
+fn mask_of(volume: &Volume, coord: BrickCoord) -> Read<'_, u8> {
+    match volume.mask().slab(coord) {
+        MaskSlab::Free => Read::Whole(UNMASKED),
+        MaskSlab::Uniform(byte) => Read::Whole(byte),
+        MaskSlab::Dense(bytes) => Read::Each(bytes),
+    }
+}
+
+fn paint_there(volume: &Volume) -> BTreeSet<BrickCoord> {
+    volume.brick_coords().chain(volume.paint().bricks().keys().copied()).collect()
+}
+
+fn paint_of(volume: &Volume, coord: BrickCoord) -> Read<'_, Rgba> {
+    match volume.paint().slab(coord) {
+        PaintSlab::Bare => Read::Whole(BARE),
+        PaintSlab::Uniform(rgba) => Read::Whole(rgba),
+        PaintSlab::Dense(cells) => Read::Each(cells),
     }
 }
 
@@ -176,8 +276,6 @@ fn compare<'a, T: Copy + PartialEq + Send + Sync + 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brick::BRICK_DIM;
-    use glam::IVec3;
 
     const DIM: i32 = BRICK_DIM as i32;
 
@@ -220,6 +318,22 @@ mod tests {
         assert_eq!(kept.changes(&volume), Changed { voxels: [1, 0, 0], whole: 0 });
         volume.insert_brick(BrickCoord::new(0, 0, 0), Brick::Uniform(1.0));
         assert_eq!(kept.changes(&volume), Changed { voxels: [0, 0, 0], whole: 1 });
+    }
+
+    /// One voxel changed in the middle of a brick is read by that brick's
+    /// mesh, one beside its face by the next as well, and one in the corner
+    /// by the eight that meet there; a brick that goes, by the twenty-seven.
+    #[test]
+    fn a_change_is_reached_from_the_bricks_that_read_it() {
+        for (at, bricks) in [(IVec3::splat(16), 1), (IVec3::new(31, 16, 16), 2), (IVec3::ZERO, 8)] {
+            let mut volume = volume();
+            let kept = Kept::of(&volume);
+            assert!(kept.boxes(&volume).reached().is_empty(), "nothing was done");
+            volume.edit_voxels(at, at, |_, _, _| 0.25);
+            assert_eq!(kept.boxes(&volume).reached().len(), bricks, "{at}");
+            volume.take_brick(BrickCoord::new(0, 0, 0));
+            assert_eq!(kept.boxes(&volume).reached().len(), 27, "gone");
+        }
     }
 
     /// The field's count is the one `voxels_that_differ` gives of the two
