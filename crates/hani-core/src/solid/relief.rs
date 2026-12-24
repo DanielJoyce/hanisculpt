@@ -34,6 +34,10 @@
 //! shape's top is then the surface itself, and the edge of the square
 //! cannot be found afterwards.
 //!
+//! A shape may lean out past the edge of the square. There it is joined to
+//! the body, solid wherever the shape is, and what tells it from the plate,
+//! which goes on under the edge, is `leans_out`.
+//!
 //! # Up and down, and a difference
 //!
 //! A map can dig as well as raise, and where it does nothing the body
@@ -71,6 +75,8 @@
 //! a move of a drag may cost, and whether it is still wanted is issue 282's.
 
 mod coarse;
+#[cfg(test)]
+mod leaning_tests;
 
 use glam::{IVec3, Mat3, Vec2, Vec3};
 use rayon::prelude::*;
@@ -378,7 +384,7 @@ impl Level {
         let (body, _) = voxelise(&mesh, &options).ok()?;
         let mut field = FieldRegion::new();
         body.snapshot(lo, hi, &mut field);
-        let coarse = coarse::Coarse::of(&field, lo, hi);
+        let coarse = coarse::Coarse::of(&field, lo, hi, across as f32 * 0.5);
         Some(Self { across, field, coarse })
     }
 
@@ -671,14 +677,31 @@ pub struct Draped<'a> {
     turned: bool,
 }
 
-/// A leaning part past the edge of the square is joined to the body only
-/// where it is nearer than the body's own surface by this much, in
-/// voxels: nearer by less is the same surface said twice.
-const CLEAR: f32 = 0.25;
-
 /// The least change that is one, in voxels: less than this is the rounding
 /// of two fields that say the same.
 const NOTHING: f32 = 1.0e-4;
+
+/// By how much more than the bare plate, in voxels of the level, a level's
+/// field is solid where a part of the shape leans over the plate: less is
+/// the rounding of two fields that say the same.
+const LEANS: f32 = 1.0e-3;
+
+/// How much more solid a level's field is, where it is `held`, than the
+/// plate alone could be at `at`, a point of the level in its voxels, whose
+/// square is `half` of them from its middle to its edge. More than [`LEANS`]
+/// past the edge of the square, and a part of the shape leans out there.
+///
+/// The depth alone cannot say so: the plate goes [`PLATE_PAST`] past the
+/// edge, and deep in it the field is the same clamp as deep in the shape.
+/// But the plate's own field is never less than the height over its top, nor
+/// than how far past its side a point is, so what is less is the shape. That
+/// is what [`Draped::displaced`] asks of a voxel and `relief/coarse.rs` of a
+/// block. (Issue 670: a voxel deep in the shape was left as it was, for not
+/// being told from one deep in the plate, and a thick lean was hollow.)
+fn leans_out(held: f32, at: Vec3, half: f32) -> f32 {
+    let past = at.x.abs().max(at.y.abs()) - half - PLATE_PAST as f32;
+    at.z.max(past).clamp(INSIDE, OUTSIDE) - held
+}
 
 impl<'a> Draped<'a> {
     /// `relief` set down with its square of half-width `half` in the
@@ -785,11 +808,13 @@ impl<'a> Draped<'a> {
         let turn = if self.turned { -1.0 } else { 1.0 };
 
         // Past the edge of the square the map is nothing: only a part of
-        // the shape that leans out over it, joined to the body where it
-        // is clear of it.
+        // the shape that leans out over it, joined to the body, and solid
+        // where the level's field is a clamp inside it.
         if local.x.abs() > 1.0 || local.y.abs() > 1.0 {
-            let field = held * model;
-            return (!self.turned && known && field < before - CLEAR).then(|| value.min(field));
+            if self.turned || leans_out(held, local.with_z(over) * voxels, voxels) <= LEANS {
+                return None;
+            }
+            return Some(value.min(if known { held * model } else { INSIDE }));
         }
         // The displaced surface's own field, which turned inside out is
         // the other way up and the other way round.
@@ -1280,7 +1305,7 @@ mod tests {
             let empty = || {
                 let mut field = FieldRegion::new();
                 Volume::new(1.0).snapshot(IVec3::ZERO, IVec3::ONE, &mut field);
-                let coarse = coarse::Coarse::of(&field, IVec3::ZERO, IVec3::ONE);
+                let coarse = coarse::Coarse::of(&field, IVec3::ZERO, IVec3::ONE, 1.0);
                 Level { across, field, coarse }
             };
             let relief = Relief { levels: vec![empty()], low, high, lean };
@@ -1343,22 +1368,53 @@ mod tests {
         assert_ne!(bits(&after), bits(&bare), "with the stroke ended the horn is surface");
     }
 
-    /// What it costs to make a map a shape and to set one down, printed.
+    /// What it costs to make a map a shape and to set one down, printed: the
+    /// three that come with the application, and one that leans past its
+    /// square. Each stamp is set down on a ball of 200 voxels and put back,
+    /// twenty times over, and the median is what is said. Run by hand, in
+    /// release: `cargo test --release -p hani-core -- --ignored
+    /// what_a_stamp_costs --nocapture`.
     #[test]
     #[ignore = "a measurement, not a test"]
     fn what_a_stamp_costs() {
-        for kind in BuiltInMap::ALL {
+        let centre = Vec3::splat(256.0);
+        let mut volume = Volume::new(1.0);
+        volume.seed_sphere(centre, 200.0);
+        let top = centre + Vec3::Y * 200.0;
+        let built_in = BuiltInMap::ALL.map(|kind| (format!("{kind:?}"), kind.map()));
+        for (name, map) in
+            built_in.into_iter().chain([("Leaning".into(), leaning_tests::leaning())])
+        {
             let started = web_time::Instant::now();
-            let map = kind.map();
-            let read = started.elapsed();
             let relief = Relief::of(&map).expect("a shape");
-            println!(
-                "{kind:?}: the map in {read:?}, its shape at three sizes in {:?}",
-                started.elapsed() - read
-            );
-            let started = web_time::Instant::now();
-            drop(stamped(&relief, false));
-            println!("{kind:?}: stamped 64 voxels across in {:?}", started.elapsed());
+            println!("{name}: its shape at three sizes in {:?}", started.elapsed());
+            for half in [32.0, 90.0, 120.0] {
+                let heights = Heights::under(&volume, &relief, top, frame(), half);
+                let stamp =
+                    Draped::on(&relief, &heights, top, frame(), half, 1.0, false).expect("a stamp");
+                let Some((lo, hi)) = stamp.reach(&volume).filter(|_| stamp.fits(&volume)) else {
+                    continue;
+                };
+                volume.begin_stroke();
+                let mut join = Join::new();
+                let mut took: Vec<_> = (0..20)
+                    .map(|_| {
+                        let started = web_time::Instant::now();
+                        join.stamp(&mut volume, &stamp).expect("it fits");
+                        let took = started.elapsed();
+                        join.clear(&mut volume);
+                        took
+                    })
+                    .collect();
+                drop(volume.end_stroke());
+                took.sort();
+                println!(
+                    "{name}: {:.0} voxels across in {:?}, {} blocks asked",
+                    half * 2.0,
+                    took[took.len() / 2],
+                    coarse::Reached::by(&stamp, lo, hi).asked()
+                );
+            }
         }
     }
 }

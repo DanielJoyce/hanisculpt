@@ -779,6 +779,38 @@ fn a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds() {
     }
 }
 
+/// A map that leans thickly past its square, lifted, is what the drag showed
+/// there too, solid and in one piece; with the map turned inside out what was
+/// taken stops at the square, as what was shown does. The bump is nearly that
+/// of issue 670, which was hollow past the square and lifted so.
+#[test]
+fn a_map_that_leans_past_its_square_is_lifted_solid() {
+    let bump = Bump { at: (0.7, 0.0), wide: 0.9, high: 0.9, lean: (0.9, 0.0) };
+    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let seat = Seat::on_top(32.0);
+    for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
+        let (before, shown, made) = lift_of(&relief, &[seat], turned, lift);
+        let judged = judge(&before, &shown, &made, &[seat], lift);
+        assert_eq!(judged.pieces, 1, "{lift:?}: {judged:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{lift:?}: {fault}");
+        }
+        // Up from the ball through the thick of the lean, a tenth of the
+        // square past its edge.
+        let foot = seat.centre + seat.frame.x_axis * (1.1 * seat.half);
+        let solid: Vec<bool> = (-40..40)
+            .map(|along| made.sample_world(foot + seat.frame.z_axis * along as f32) < 0.0)
+            .collect();
+        let runs = solid.chunk_by(|a, b| a == b).filter(|run| run[0]);
+        let thick: Vec<usize> = runs.map(<[bool]>::len).collect();
+        if turned {
+            assert!(thick.is_empty(), "{lift:?} past the square: {thick:?}");
+        } else {
+            assert!(thick.len() == 1 && thick[0] > 15, "{lift:?} is hollow: {thick:?}");
+        }
+    }
+}
+
 /// A bump of a map: where its middle is on the square, how far it reaches,
 /// how high it stands (or how deep it digs), and how far it leans.
 #[derive(Debug, Clone, Copy)]
