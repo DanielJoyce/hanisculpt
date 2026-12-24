@@ -20,13 +20,13 @@
 //! in Sculpt is one of Sculpt's: Shift smooths the shape there.
 //!
 //! A stroke is what it began as. Whether it smooths is taken at its press,
-//! carried in its drag (`Begun`, in `DragKind::Sculpt`, `DragKind::Masking`
-//! and the sketch's `DragKind::Cutting`) and held until the button comes
-//! up: Shift going
+//! carried in its drag (`Begun`, in `DragKind::Sculpt` and the sketch's
+//! `DragKind::Cutting`) and held until the button comes up: Shift going
 //! down in the middle of a stroke of Draw does not make it a smoothing, and
 //! let go in the middle of a smoothing does not make it Draw again. The
 //! maintainer, 2026-12-21: "In general shift should be disabled while in a
-//! stroke." Carried in the drag, the choice goes with it, by whatever road
+//! stroke." A stroke of the mask carries its whole op (`DragKind::Masking`),
+//! so whether it raises or lowers waits for the button too. Carried in the drag, the choice goes with it, by whatever road
 //! the drag ends.
 //!
 //! A line drawn on the Stroke strip or the mask's strip that applies at its
@@ -56,6 +56,7 @@
 use super::picture_in_hand::Bench;
 use super::{DragKind, Hani, Tool};
 use crate::message::{Message, PaintTouch, PointerEvent, Workspace};
+use hani_core::MaskOp;
 
 /// Whether a stroke smooths, taken at its press and held to its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,9 +94,9 @@ impl Hani {
     fn begun(&self) -> Option<Begun> {
         match self.drag?.kind {
             DragKind::Cutting(..) if self.sketch.sketcher.editing() => None,
-            DragKind::Sculpt(_, begun) | DragKind::Masking(begun) | DragKind::Cutting(_, begun) => {
-                Some(begun)
-            }
+            DragKind::Sculpt(_, begun) | DragKind::Cutting(_, begun) => Some(begun),
+            DragKind::Masking(MaskOp::Blur) => Some(Begun::Smooths),
+            DragKind::Masking(MaskOp::Raise | MaskOp::Lower) => Some(Begun::AsItIs),
             _ => None,
         }
     }
@@ -137,13 +138,14 @@ impl Hani {
 
     /// Whether the pointer's moves kept for the frame (`Hani::pointer_in`)
     /// go on waiting for it past `message`: a move, and, while a stroke of
-    /// Sculpt is under way, the keys changing or a button of the pen set to
-    /// Smooth or Invert pressed or let go. That stroke reads neither until
-    /// its release, and handling its moves early, in two lots where the
-    /// frame would have made one, lays a different stroke. Any other button
-    /// of the pen may run an action, so the moves are handled first.
+    /// Sculpt or the mask is under way, the keys changing or a button of the
+    /// pen set to Smooth or Invert pressed or let go. That stroke reads
+    /// neither until its release, and handling its moves early, in two lots
+    /// where the frame would have made one, lays a different stroke. Any
+    /// other button of the pen may run an action, so the moves are handled
+    /// first.
     pub(super) fn moves_wait_for(&self, message: &Message) -> bool {
-        let stroking = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..)));
+        let stroking = self.drag.is_some_and(|drag| drag.kind.is_a_stroke());
         match message {
             Message::Pointer(PointerEvent::Moved { .. }) => true,
             Message::Pointer(PointerEvent::Modifiers { .. }) => stroking,

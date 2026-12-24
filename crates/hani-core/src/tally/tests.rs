@@ -20,8 +20,9 @@ use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
 use crate::combine::{BoolOp, BoolState};
 use crate::mask::PROTECTED;
-use crate::paint::field::{PaintRegion, PaintVisit};
+use crate::paint::field::PaintRegion;
 use crate::region::FieldRegion;
+use crate::volume::plan::Visit;
 use crate::volume::{BrickVerdict, Settled, Volume};
 
 const FIELD: u64 = 131_072;
@@ -184,10 +185,10 @@ fn paint_written_across_the_cores_counts_each_bricks_box() {
     volume.edit_voxels(TEN.0 + next, TEN.1 + next, |_, _, _| -1.0);
     let mut visits = [0, 1, 5].map(|x| {
         let (lo, hi) = (TEN.0 + next * x, TEN.1 + next * x);
-        PaintVisit { coord: BrickCoord::new(x, 0, 0), lo, hi, state: () }
+        Visit { coord: BrickCoord::new(x, 0, 0), lo, hi, state: () }
     });
     let ((), tally) = counted(|| {
-        volume.edit_paint_across_cores(&mut visits, |(), _, _, _, _, _, _| [200, 0, 0, 255]);
+        volume.edit_paint_bricks(&mut visits, |(), _, _, _, _, _, _| [200, 0, 0, 255]);
     });
     assert_eq!(tally, Tally { visited: [0, 0, 2_000], ..Tally::default() });
 }
@@ -325,8 +326,8 @@ fn each_moment_is_charged_once_to_the_innermost_part() {
     assert_eq!(clock.taken(at(30)), Spent::default(), "handed over once");
 }
 
-/// Each door that writes the mask or the paint charges its time to that grid
-/// and to no other, and a merge to all three. A door that lost its span would
+/// Each door that writes the field, the mask or the paint charges its time to
+/// that grid and to no other, and a merge to all three. A door that lost its span would
 /// lose its time to the rest, or to the span round it, and still count its
 /// voxels. That there was time is asked, and never how much.
 #[test]
@@ -353,12 +354,14 @@ fn the_doors_charge_their_time_to_the_grid_they_write() {
     assert_eq!(mask, [false, true, false], "the mask's door");
     let paint = grids_charged(&mut || volume.edit_paint(TEN.0, TEN.1, |_, _, _, _| red));
     assert_eq!(paint, [false, false, true], "the paint's door");
-    let mut visits =
-        [PaintVisit { coord: BrickCoord::new(0, 0, 0), lo: TEN.0, hi: TEN.1, state: () }];
-    let across = grids_charged(&mut || {
-        volume.edit_paint_across_cores(&mut visits, |(), _, _, _, _, _, _| red);
+    let mut visits = [Visit { coord: BrickCoord::new(0, 0, 0), lo: TEN.0, hi: TEN.1, state: () }];
+    let bricks = grids_charged(&mut || {
+        volume.edit_paint_bricks(&mut visits, |(), _, _, _, _, _, _| red);
     });
-    assert_eq!(across, [false, false, true], "the paint's door across the cores");
+    assert_eq!(bricks, [false, false, true], "the paint's door for a stroke's own bricks");
+    // The three share a plan, which charges nobody of its own.
+    let field = grids_charged(&mut || volume.edit_voxels(TEN.0, TEN.1, |_, _, _| INSIDE));
+    assert_eq!(field, [true, false, false], "the field's door");
 
     let (mut volume, other) = (body(0), body(3));
     volume.begin_stroke();

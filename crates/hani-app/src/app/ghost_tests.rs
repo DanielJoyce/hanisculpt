@@ -219,7 +219,7 @@ fn on_the_body(volume: &Volume, x: f32, z: f32) -> Vec3 {
 fn app_with(volume: Option<Volume>) -> Hani {
     let mut app = test_support::app();
     if let Some(volume) = volume {
-        update(&mut app, Message::Resample(volume.voxel_size()));
+        crate::app::test_support::resampled_to(&mut app, volume.voxel_size());
         app.doc.replace_active_volume(volume);
     }
     app

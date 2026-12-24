@@ -24,6 +24,7 @@ use super::stroke::{Lays, Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::mask::free;
 use crate::volume::Volume;
+use crate::volume::plan::Visit;
 
 /// The way toward a light `azimuth` degrees round from the front, toward
 /// +x, and `height` degrees up from level.
@@ -195,9 +196,8 @@ impl Volume {
                 continue;
             }
             let wanted = &wanted;
-            self.edit_paint_over(origin, coord.max_voxel(), |voxel, _, held, _, protection| {
-                let local = voxel - origin;
-                let index = (local.x + local.y * 32 + local.z * 1024) as usize;
+            let mut whole = [Visit { coord, lo: origin, hi: coord.max_voxel(), state: () }];
+            self.edit_paint_bricks(&mut whole, |(), _, index, _, held, _, protection| {
                 let Some((lays, amount)) = wanted[index] else {
                     return held;
                 };

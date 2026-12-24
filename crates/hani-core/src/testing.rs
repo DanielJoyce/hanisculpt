@@ -30,7 +30,8 @@ mod scratch;
 pub use changes::{Changed, Kept};
 pub use readings::{
     Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
-    painted_cells, same_bricks_and_field, solid_voxels, stored_mask, voxels_that_differ,
+    painted_cells, same_bricks_and_field, same_grids, solid_voxels, stored_mask,
+    voxels_that_differ,
 };
 pub use scratch::Scratch;
 
@@ -81,9 +82,8 @@ impl Noise {
 /// application paints the mask by ([`MaskStroke`]). A test that wants
 /// stamps to compound calls it again: each call is a stroke of its own.
 pub fn mask_dab(volume: &mut Volume, brush: &Brush, stamp: &Stamp, op: MaskOp) {
-    let mut stroke = MaskStroke::new();
-    stroke.begin();
-    stroke.stamp(brush, volume, stamp, op, Symmetry::OFF, Vec3::ZERO, &mut BrushScratch::new());
+    let mut stroke = MaskStroke::new(op);
+    stroke.stamp(brush, volume, stamp, Symmetry::OFF, Vec3::ZERO, &mut BrushScratch::new());
 }
 
 /// Assert two volumes hold the same field, brick for brick.

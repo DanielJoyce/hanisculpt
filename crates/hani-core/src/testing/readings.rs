@@ -13,7 +13,7 @@
 use glam::IVec3;
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
-use crate::mask::{MaskField, MaskSlab};
+use crate::mask::{MaskBrick, MaskField, MaskSlab};
 use crate::paint::field::{BARE, PaintField, PaintSlab, Rgba};
 use crate::volume::Volume;
 
@@ -143,6 +143,40 @@ pub fn field_digest(volume: &Volume) -> u64 {
 /// without making it, which is a comparison of memory in place of a hash.
 pub fn same_bricks_and_field(a: &Volume, b: &Volume) -> bool {
     in_order(a) == in_order(b) && super::same_field(a, b)
+}
+
+/// Whether two bodies are the same in all three grids, to the bit and to the
+/// brick: the field, the mask as it is stored and which way up, and the paint
+/// of every layer. A brick dense in one and of one value in the other is a
+/// difference, though every voxel of it reads the same: an edit that changes
+/// nothing in a brick leaves it as it was. `Err` says which grid.
+pub fn same_grids(a: &Volume, b: &Volume) -> Result<(), String> {
+    if !same_bricks_and_field(a, b) {
+        return Err("the field differs".into());
+    }
+    let (one, other) = (a.mask(), b.mask());
+    if one.inverted() != other.inverted() {
+        return Err("the mask is the other way up".into());
+    }
+    let only_in_other = other.brick_coords().filter(|&coord| one.brick(coord).is_none());
+    for coord in one.brick_coords().chain(only_in_other) {
+        let same = match (one.brick(coord), other.brick(coord)) {
+            (Some(MaskBrick::Uniform(x)), Some(MaskBrick::Uniform(y))) => x == y,
+            (Some(MaskBrick::Dense(x)), Some(MaskBrick::Dense(y))) => x == y,
+            _ => false,
+        };
+        if !same {
+            return Err(format!("the mask differs in {coord:?}"));
+        }
+    }
+    let (one, other) = (a.layer_fields(), b.layer_fields());
+    if one.len() != other.len() {
+        return Err("one has more layers".into());
+    }
+    match one.iter().zip(&other).position(|(x, y)| x.bricks() != y.bricks()) {
+        Some(layer) => Err(format!("the paint of layer {layer} differs")),
+        None => Ok(()),
+    }
 }
 
 /// How many voxels are inside `volume`: read below nought.

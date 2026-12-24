@@ -945,7 +945,7 @@ mod export_tests {
         let (_, before) = app.doc.active_volume().export_mesh();
         let coarse_voxel = app.doc.voxel_size();
 
-        update(&mut app, Message::Resample(coarse_voxel / 2.0));
+        crate::app::test_support::resampled_to(&mut app, coarse_voxel / 2.0);
 
         assert!((app.doc.voxel_size() - coarse_voxel / 2.0).abs() < 1.0e-6);
         let (_, after) = app.doc.active_volume().export_mesh();
@@ -992,7 +992,7 @@ mod export_tests {
 
         let old_coords: Vec<BrickCoord> = app.doc.active_volume().brick_coords().collect();
         let finer = app.doc.voxel_size() / 2.0;
-        update(&mut app, Message::Resample(finer));
+        crate::app::test_support::resampled_to(&mut app, finer);
 
         assert!(
             !app.history.can_undo(),
@@ -1007,6 +1007,7 @@ mod export_tests {
         let before = app.doc.active_volume().brick_count();
         let same = app.doc.voxel_size();
         update(&mut app, Message::Resample(same));
+        assert!(!app.long_work.is_running(), "a resample to the same size was begun");
         assert_eq!(app.doc.active_volume().brick_count(), before);
         assert!(app.status.is_empty(), "nothing happened, so nothing should be reported");
     }
@@ -1458,6 +1459,7 @@ mod export_tests {
 
         let before = app.doc.voxel_size();
         update(&mut app, Message::Resample(before / 2.0));
+        crate::app::test_support::settle_long_work(&mut app);
 
         assert!(app.doc.voxel_size() > before / 2.0, "the halving should not have been allowed");
         assert!(

@@ -161,7 +161,7 @@ mod tests {
         let mut app = app();
         // The narrowest the panel allows, on a lattice too coarse for it.
         app.key_spec.radius_mm = 0.5;
-        update(&mut app, Message::Resample(0.5));
+        crate::app::test_support::resampled_to(&mut app, 0.5);
         assert_eq!(app.doc.voxel_size(), 0.5);
         update(&mut app, Message::FitTestChosen(Some(path.clone())));
         assert!(app.status.starts_with("no fit test: that key is too narrow"), "{}", app.status);

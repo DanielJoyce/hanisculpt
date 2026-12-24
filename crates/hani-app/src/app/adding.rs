@@ -1567,7 +1567,7 @@ mod tests {
     #[test]
     fn a_shape_dragged_out_past_any_size_is_set_down() {
         let mut app = app();
-        update(&mut app, Message::Resample(super::super::VOXEL_SIZE_MM / 2.0));
+        crate::app::test_support::resampled_to(&mut app, super::super::VOXEL_SIZE_MM / 2.0);
         choose(&mut app, Insert::Shape(Form::Ball));
         press(&mut app, MIDDLE);
         for step in 1..=4 {

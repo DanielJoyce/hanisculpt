@@ -56,6 +56,7 @@ use rayon::prelude::*;
 use crate::brick::{
     BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index,
 };
+use crate::progress::{Shared, Steps};
 use crate::region::{FieldRegion, lerp};
 use crate::shell::{settled, voxel_of};
 use crate::tally::{self, Grid};
@@ -151,12 +152,15 @@ impl Volume {
     /// are the world box of the new lattice the field comes to lie in.
     ///
     /// Cost is proportional to the surface, not to the box, and the work runs
-    /// across every core.
+    /// across every core. `told` is who is told how far it is, and how many
+    /// steps of theirs it is: a share for every brick of the box, so that all
+    /// are told whatever the bricks hold.
     pub(crate) fn rebuild_into(
         &self,
         new: &mut Volume,
         (low, high): (Vec3, Vec3),
         placed: &impl Placed,
+        told: Option<(&Steps, usize)>,
     ) {
         let voxel_size = new.voxel_size();
         // A margin so the new surface's narrow band has room either side.
@@ -173,10 +177,16 @@ impl Volume {
             }
         }
 
+        let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
             .map_init(FieldRegion::new, |region, coord| {
-                self.rebuilt_brick(*coord, placed, region).map(|brick| (*coord, brick))
+                let brick = self.rebuilt_brick(*coord, placed, region);
+                // One passed over is done as well.
+                if let Some(shared) = &shared {
+                    shared.piece_done();
+                }
+                brick.map(|brick| (*coord, brick))
             })
             .flatten()
             .collect();

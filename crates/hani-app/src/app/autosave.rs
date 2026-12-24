@@ -678,7 +678,7 @@ mod tests {
     #[ignore = "a measurement, not a test"]
     fn what_an_autosave_costs() {
         let (mut app, directory) = app("cost");
-        drop(app.update(Message::Resample(super::super::VOXEL_SIZE_MM / 3.0)));
+        crate::app::test_support::resampled_to(&mut app, super::super::VOXEL_SIZE_MM / 3.0);
         let megabytes = bytes_of(&app).len() as f64 / (1024.0 * 1024.0);
 
         // The whole write in one call, as the thread that draws used to make

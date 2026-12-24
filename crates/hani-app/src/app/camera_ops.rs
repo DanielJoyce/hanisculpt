@@ -799,7 +799,7 @@ mod free_camera_tests {
     fn resampling_moves_the_zoom_floor_with_the_lattice() {
         let mut app = app();
         let before = app.camera.min_distance();
-        update(&mut app, Message::Resample(VOXEL_SIZE_MM / 2.0));
+        crate::app::test_support::resampled_to(&mut app, VOXEL_SIZE_MM / 2.0);
         assert!(
             (app.camera.min_distance() - app.doc.voxel_size() * 2.0).abs() < 1.0e-6,
             "the floor is {} on a {} mm lattice",
@@ -832,7 +832,7 @@ mod free_camera_tests {
     #[test]
     fn a_close_in_view_survives_a_reopen_on_a_lattice_finer_than_the_default() {
         let mut app = app();
-        update(&mut app, Message::Resample(0.125));
+        crate::app::test_support::resampled_to(&mut app, 0.125);
         assert!(
             (app.doc.voxel_size() - 0.125).abs() < 1.0e-6,
             "the resample did not take: {}",
@@ -919,7 +919,7 @@ mod free_camera_tests {
 
         for action in [ButtonAction::FrameModel, ButtonAction::ResetView] {
             let mut app = app();
-            update(&mut app, Message::Resample(0.5));
+            crate::app::test_support::resampled_to(&mut app, 0.5);
             assert!(
                 (app.camera.min_distance() - 1.0).abs() < 1.0e-6,
                 "the floor on a 0.5 mm lattice is {}",

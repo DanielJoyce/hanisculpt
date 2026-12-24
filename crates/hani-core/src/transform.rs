@@ -281,7 +281,7 @@ impl Volume {
         // Where the content is GOING. The forward image of the source box, by
         // the same eight-corner argument `inverse_bounds` makes backwards.
         let (moved_min, moved_max) = forward_bounds(by, world_min, world_max);
-        self.rebuild_into(&mut warped, (moved_min, moved_max), &Moved { by, voxel_size });
+        self.rebuild_into(&mut warped, (moved_min, moved_max), &Moved { by, voxel_size }, None);
         warped
     }
 

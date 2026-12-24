@@ -47,6 +47,7 @@ use glam::IVec3;
 
 use super::{Further, ReachScratch, Shape, coming_in, reach_voxels, smoothed, tidy};
 use crate::brick::{BRICK_DIM, Brick, INSIDE, NARROW_BAND, OUTSIDE};
+use crate::progress::{Progress, Steps};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -83,30 +84,12 @@ pub struct SmoothedAllOver {
     pub pieces: usize,
 }
 
-/// How far through a press is, in thousandths, for whoever waits on it: the
-/// application's status line while the press runs on its own thread.
-#[derive(Debug, Default)]
-pub struct PressProgress(std::sync::atomic::AtomicU32);
-
-impl PressProgress {
-    /// Thousandths of the press done.
-    pub fn thousandths(&self) -> u32 {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// `done` of `of` steps done.
-    fn set(&self, done: usize, of: usize) {
-        let thousandths = (done * 1000 / of.max(1)).min(1000) as u32;
-        self.0.store(thousandths, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 impl Volume {
     /// Smooth the whole of this body once at `strength` (`0..=1`), less
     /// what the mask protects: see `brush/reach/press.rs`.
     #[contracts::debug_requires(!self.is_recording(), "a stroke is already open on this body")]
     pub fn smooth_all_over(&mut self, strength: f32) -> SmoothedAllOver {
-        self.smooth_all_over_telling(strength, &PressProgress::default())
+        self.smooth_all_over_telling(strength, &Progress::default())
     }
 
     /// [`Volume::smooth_all_over`], saying how far through it is in
@@ -116,7 +99,7 @@ impl Volume {
     pub fn smooth_all_over_telling(
         &mut self,
         strength: f32,
-        progress: &PressProgress,
+        progress: &Progress,
     ) -> SmoothedAllOver {
         // The one rule for how hard a stamp bites, at a pressure of 1.
         let strength = crate::brush::gain(strength, 1.0);
@@ -179,12 +162,7 @@ impl Volume {
 
         // Each piece counted twice for its writes and once for its voxels
         // near nought: the writes are four times over.
-        let steps = pieces.len() * 3;
-        let counted = std::sync::atomic::AtomicUsize::new(0);
-        let count = |by: usize| {
-            let done = counted.fetch_add(by, std::sync::atomic::Ordering::Relaxed) + by;
-            progress.set(done, steps);
-        };
+        let steps = Steps::new(progress, pieces.len() * 3);
 
         let mut scratch = ReachScratch::default();
         let mut region = FieldRegion::new();
@@ -203,7 +181,7 @@ impl Volume {
         };
         self.begin_stroke();
         for &piece in &pieces {
-            count(2);
+            steps.step(2);
             let (lo, hi) = box_of(piece);
             let shape = (degree > 0.0).then(|| copy_of(self, piece, true, &mut scratch));
             for sweep in 0..PRESS_SWEEPS {
@@ -253,7 +231,7 @@ impl Volume {
             }
         };
         for &piece in &pieces {
-            count(1);
+            steps.step(1);
             let (lo, hi) = box_of(piece);
             self.snapshot(lo, hi, &mut region);
             let region = &region;

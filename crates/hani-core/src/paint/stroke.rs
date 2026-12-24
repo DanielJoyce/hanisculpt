@@ -20,7 +20,7 @@
 //! ```
 //!
 //! worked out from the paint as it was before the stroke, which the open
-//! undo record already holds ([`Volume::edit_paint_over`]). A second
+//! undo record already holds ([`Volume::edit_paint_bricks`]). A second
 //! stroke lays a second coat.
 //!
 //! # Coverage: the most, and what was deposited
@@ -56,7 +56,8 @@ use rustc_hash::FxHashMap;
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
-use crate::paint::field::{PaintVisit, Rgba, bricks_between};
+use crate::paint::field::{Rgba, bricks_between};
+use crate::volume::plan::Visit;
 
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::{Finish, linear, srgb};
@@ -671,13 +672,13 @@ impl PaintStroke {
 
         // Each brick of the stamp with its own coverage, taken out for the
         // stamp and put back after it, the bricks written across every
-        // core (`Volume::edit_paint_across_cores`). A brick's coverage is
+        // core (`Volume::edit_paint_bricks`). A brick's coverage is
         // only made when the stamp has something to lay in it.
-        let mut visits: Vec<PaintVisit<Option<Cover>>> = sweep
+        let mut visits: Vec<Visit<Option<Cover>>> = sweep
             .bricks(volume)
-            .map(|(coord, lo, hi)| PaintVisit { coord, lo, hi, state: coverage.remove(&coord) })
+            .map(|(coord, lo, hi)| Visit { coord, lo, hi, state: coverage.remove(&coord) })
             .collect();
-        volume.edit_paint_across_cores(
+        volume.edit_paint_bricks(
             &mut visits,
             |cover, voxel, index, position, held, before, protection| {
                 let free = free(protection);

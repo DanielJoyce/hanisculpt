@@ -124,6 +124,9 @@ mod place;
 // Part on Transform's rail, with PART and PARTING KEY on the Tool tab
 // (issue 270, piece 3c).
 mod part_tool;
+// Work on the document longer than a frame, beside the window:
+// `app/long_work.rs`.
+mod long_work;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -464,11 +467,10 @@ enum DragKind {
     Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
-    /// **Whether it blurs is taken at the press**, as whether a stroke of
-    /// Sculpt smooths is: Shift is held to the release on both sides, one
-    /// rule for the two (issue 576). Raise or Lower is still read per event
-    /// from the invert modifiers, through [`Hani::mask_op`].
-    Masking(shift_smooths::Begun),
+    /// **What it does is taken at the press**, from Shift, the invert
+    /// modifiers and the pen ([`Hani::mask_op`]), and held to the release, as
+    /// a stroke of Sculpt's direction and smoothing are (issue 576).
+    Masking(MaskOp),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
     ///
@@ -655,9 +657,10 @@ pub struct Hani {
     /// recycled ones so a stroke never allocates.
     mesh_buffers: Vec<BrickMesh>,
     brush_scratch: BrushScratch,
-    /// The mask stroke under way: the most each voxel has been given, so a
-    /// stroke ends in the brush's falloff. See `hani_core::mask_stroke`.
-    mask_stroke: hani_core::mask_stroke::MaskStroke,
+    /// The mask stroke under way, from its press to its end: the most each
+    /// voxel has been given, so a stroke ends in the brush's falloff. See
+    /// `hani_core::mask_stroke`.
+    mask_stroke: Option<hani_core::mask_stroke::MaskStroke>,
     /// Each tool's own radius, falloff and strength, so switching tools
     /// restores what that tool was last set to rather than carrying a number
     /// that means something different (issue 446, `app/tool_own.rs`).
@@ -1143,6 +1146,8 @@ pub struct Hani {
     deform: deform::DeformState,
     /// SIZE AND FACING's face and where it is to look. See `app/facing.rs`.
     facing: facing::FacingChoice,
+    /// The work being done beside the window. See `app/long_work.rs`.
+    long_work: long_work::LongWork,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
     smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
@@ -2374,7 +2379,7 @@ impl Hani {
                 scratch.smooth_by_frames(true);
                 scratch
             },
-            mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
+            mask_stroke: None,
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
                 Brush::default().kind,
             ))),
@@ -2507,6 +2512,7 @@ impl Hani {
             revolve: revolve::RevolveState::default(),
             deform: deform::DeformState::default(),
             facing: facing::FacingChoice::default(),
+            long_work: long_work::LongWork::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
@@ -2905,7 +2911,7 @@ impl Hani {
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
         // `pointer_in`. A key or the pen's Smooth or Invert changing in a
-        // stroke of Sculpt lets them wait (`Hani::moves_wait_for`).
+        // stroke of Sculpt or the mask lets them wait (`Hani::moves_wait_for`).
         if !self.moves_wait_for(&message) {
             self.handle_moves();
         }
@@ -3047,9 +3053,9 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
-                // A whole-body smoothing done on its own thread, put in
-                // place. See `app/smooth_body.rs`.
-                self.smooth_body_frame();
+                // Work on the document done on its own thread, put in
+                // place. See `app/long_work.rs`.
+                self.long_work_frame();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which

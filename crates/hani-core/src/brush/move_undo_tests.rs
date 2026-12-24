@@ -216,21 +216,12 @@ fn undoing_a_move_after_a_mask_stroke_keeps_the_stroke() {
     let start = mask_bytes(&volume);
 
     volume.begin_stroke();
-    let mut painter = MaskStroke::new();
-    painter.begin();
+    let mut painter = MaskStroke::new(MaskOp::Raise);
     let mut scratch = BrushScratch::new();
     let brush = Brush { radius: 8.0, strength: 0.7, ..Brush::default() };
     for step in -3..=3 {
         let stamp = Stamp::new(AT + Vec3::Y * step as f32 * 2.0, Vec3::X, BrushDirection::Add);
-        painter.stamp(
-            &brush,
-            &mut volume,
-            &stamp,
-            MaskOp::Raise,
-            Symmetry::OFF,
-            Vec3::ZERO,
-            &mut scratch,
-        );
+        painter.stamp(&brush, &mut volume, &stamp, Symmetry::OFF, Vec3::ZERO, &mut scratch);
     }
     let stroke = volume.end_stroke().expect("the mask stroke recorded nothing");
     let masked = mask_bytes(&volume);

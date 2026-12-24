@@ -584,7 +584,7 @@ fn what_a_flick_costs_with_a_key_in_its_tail() {
         let mut frames = 0;
         for _ in 0..3 {
             let mut app = app();
-            update(&mut app, Message::Resample(0.0625));
+            crate::app::test_support::resampled_to(&mut app, 0.0625);
             row_brush(&mut app, voxels * 0.0625, 0.25);
             app.studio.rows.budget = Some(A_FRAMES_WORTH);
             update(&mut app, moved(CENTRE));

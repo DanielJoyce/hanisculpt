@@ -23,11 +23,51 @@ before it, see the
 
 ## Unreleased
 
-### Changed: a change of voxel size, a turn and a scale are quicker
+### Changed: finer and coarser are quicker, and no longer hold the window
 
-Making a model's voxels finer takes under half the time it did on a large
-painted one. Turning a model, other than by a quarter turn, is quicker too, and
-so are scaling, twisting, bending and tapering one. What they make is the same.
+The *finer* and *coarser* buttons of RESOLUTION stopped the window until
+every body was made again, which on a large painted model took seconds. *finer*
+now takes under half that time there, and both work beside the window: look
+round, change a brush or save while the status line says how far they are.
+What they make is the same, and it still clears undo. A large model still
+catches for a moment when they start and when they are done.
+
+Change the model before they are done and what they were making is thrown
+away, and the status line says *not resampled*. One such work runs at a time,
+a *Smooth* of a whole body among them; a second is refused. One that
+finishes while a card is open, *Split*'s for one, or while you are on the
+workbench, waits until you are back at the model, and until then another is
+still refused. While one runs or waits it takes more memory than it did, for
+the copy it works on and what it made. In the browser it still holds the page.
+
+*Smooth* of a whole body is now also thrown away if you change its mask or
+its paint, or the working size, before it is done, and leaves in hand a paint
+layer you chose meanwhile.
+
+### Changed: turning, scaling and bending a model are quicker
+
+Turning a model, other than by a quarter turn, is quicker, and so are scaling,
+twisting, bending and tapering one. What they make is the same.
+
+### Changed: a Move over a masked model and a big mask brush are quicker
+
+Dragging a large Move over a model that is part masked took up to a third of
+a second at each step on a finely detailed model. It now takes under a tenth,
+and the whole drag about a quarter of the time. A Move over paint gains too,
+and so does a large mask brush: a stamp of 10 mm takes about a sixth of the
+time to mask or unmask, and a third to blur. What they make is the same,
+but for a mask stroke whose key changed partway through, which is next.
+
+### Fixed: Ctrl pressed or let go partway through a mask stroke turned it
+
+A stroke of the mask now masks or unmasks as Ctrl, Alt, the pen's Invert
+button or its eraser end had it when the button went down, and keeps to it
+until the button comes up, as a stroke of a sculpt brush does and as Shift
+already did. Until now the rest of the stroke went the other way, and could
+leave a hard step, from free to fully masked, where it turned. A mask stroke
+pressed beside the model and dragged onto it is now a stroke of its own too.
+Until now it was held back by what the stroke before it had given, and could
+do nothing at all.
 
 ### Changed: merging a painted body, and sculpting on one, are quicker
 
