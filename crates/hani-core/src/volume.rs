@@ -3563,14 +3563,7 @@ mod tests {
     ) -> (Volume, Volume) {
         let mut one_core = build();
         let mut planned = Plan::default();
-        one_core.plan_visits(
-            lo,
-            hi,
-            0,
-            mask,
-            &|_: &BrickPreview| BrickVerdict::Whole,
-            &mut planned,
-        );
+        one_core.plan_visits(lo, hi, 0, mask, |_: &BrickPreview| BrickVerdict::Whole, &mut planned);
         let visits = std::mem::take(&mut planned.visits);
         one_core.edit_planned_on_one_core(&visits, mask, Skips::None, None, &edit, None);
 
@@ -3580,7 +3573,7 @@ mod tests {
             hi,
             0,
             mask,
-            &|_: &BrickPreview| BrickVerdict::Whole,
+            |_: &BrickPreview| BrickVerdict::Whole,
             &mut planned,
         );
         let visits = std::mem::take(&mut planned.visits);
@@ -3710,7 +3703,7 @@ mod tests {
                             middle.max_voxel(),
                             reach,
                             None,
-                            &|preview: &BrickPreview| {
+                            |preview: &BrickPreview| {
                                 assert_eq!(preview.uniform, Some(INSIDE), "wrong brick offered");
                                 BrickVerdict::OnlyNearDifferentNeighbours
                             },
@@ -3767,7 +3760,7 @@ mod tests {
                 hi,
                 reach,
                 None,
-                &|preview: &BrickPreview| match preview.uniform {
+                |preview: &BrickPreview| match preview.uniform {
                     Some(value) => {
                         uniforms.borrow_mut().push((preview.coord, value));
                         BrickVerdict::OnlyNearDifferentNeighbours
@@ -3859,7 +3852,7 @@ mod tests {
             IVec3::splat(136),
             2,
             None,
-            &|preview: &BrickPreview| match preview.uniform {
+            |preview: &BrickPreview| match preview.uniform {
                 Some(_) => BrickVerdict::OnlyNearDifferentNeighbours,
                 None => BrickVerdict::Whole,
             },

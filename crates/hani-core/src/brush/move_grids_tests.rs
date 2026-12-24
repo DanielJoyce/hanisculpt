@@ -55,13 +55,9 @@ fn body(masking: Masking, inverted: bool) -> Volume {
         [(voxel.x * 9) as u8, (voxel.y * 5) as u8, 90, (voxel.z * 4) as u8]
     });
     volume.add_layer("bricks", Blend::default()).expect("room for a layer");
-    volume.edit_paint(
-        lo,
-        hi,
-        |voxel, _, held, _| {
-            if tile(voxel) % 2 == 0 { [200, 40, 30, 255] } else { held }
-        },
-    );
+    volume.edit_paint(lo, hi, |voxel, _, held, _| {
+        if tile(voxel).is_multiple_of(2) { [200, 40, 30, 255] } else { held }
+    });
     volume.add_layer("a corner", Blend::default()).expect("room for a layer");
     volume.edit_paint(IVec3::splat(64), hi, |_, _, _, _| [10, 220, 30, 128]);
     if inverted {
@@ -147,7 +143,7 @@ fn symmetry() -> impl Strategy<Value = (Symmetry, Vec3)> {
 
 /// Somewhere on the ball.
 fn place() -> impl Strategy<Value = Vec3> {
-    (0.0_f32..6.28, -1.5_f32..1.5).prop_map(on_the_ball)
+    (0.0_f32..std::f32::consts::TAU, -1.5_f32..1.5).prop_map(on_the_ball)
 }
 
 /// Somewhere by the ball's surface and a border between bricks, where what a

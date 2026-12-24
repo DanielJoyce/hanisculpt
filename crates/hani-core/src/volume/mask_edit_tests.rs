@@ -79,7 +79,7 @@ fn both_ways(
 fn by_a_border() -> impl Strategy<Value = (IVec3, IVec3)> {
     let each_way = || prop::array::uniform3(0_i32..4).prop_map(IVec3::from_array);
     let along = prop_oneof![Just((-3, -1)), Just((-1, -1)), Just((0, 2)), Just((-2, 1))];
-    (0.0_f32..6.28, 0..3_usize, along, each_way(), each_way()).prop_map(
+    (0.0_f32..std::f32::consts::TAU, 0..3_usize, along, each_way(), each_way()).prop_map(
         |(angle, axis, along, below, above)| {
             let (one, other) = (26.0 * angle.cos(), 26.0 * angle.sin());
             let at = [
