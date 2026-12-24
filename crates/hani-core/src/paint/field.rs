@@ -69,6 +69,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, brick_index, gather_pad};
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
+use crate::progress::{Shared, Steps};
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
 use crate::volume::plan::{Plan, Visit};
@@ -551,9 +552,13 @@ impl PaintField {
     /// its memory.
     pub(crate) fn add_to_stats(&self, stats: &mut VolumeStats) {
         stats.paint_bricks += self.bricks.len();
-        stats.paint_dense_bricks +=
-            self.bricks.values().filter(|brick| matches!(brick, PaintBrick::Dense(_))).count();
+        stats.paint_dense_bricks += self.dense_bricks();
         self.add_memory_to_stats(stats);
+    }
+
+    /// Bricks that carry an array.
+    pub(crate) fn dense_bricks(&self) -> usize {
+        self.bricks.values().filter(|brick| matches!(brick, PaintBrick::Dense(_))).count()
     }
 
     /// Add this field's memory alone to the stats: paint worked out from
@@ -628,10 +633,18 @@ impl PaintField {
             wanted,
             |coord| Some((coord.origin() - offset_voxels, coord.max_voxel() - offset_voxels)),
             |cell| cell - offset_voxels,
+            None,
         )
     }
 
-    pub(crate) fn resampled(&self, from_voxel: f32, to_voxel: f32) -> PaintField {
+    /// `told` as in [`crate::Volume::rebuild_into`], and nothing is told of a
+    /// field with no paint in it.
+    pub(crate) fn resampled(
+        &self,
+        from_voxel: f32,
+        to_voxel: f32,
+        told: Option<(&Steps, usize)>,
+    ) -> PaintField {
         let ratio = from_voxel / to_voxel;
         let inverse = to_voxel / from_voxel;
         let pad = IVec3::splat(gather_pad(ratio));
@@ -649,6 +662,7 @@ impl PaintField {
             wanted,
             |coord| Some((source(coord.origin()), source(coord.max_voxel()))),
             source,
+            told,
         )
     }
 
@@ -671,6 +685,7 @@ impl PaintField {
                     .round()
                     .as_ivec3()
             },
+            None,
         )
     }
 
@@ -682,7 +697,7 @@ impl PaintField {
         wanted: FxHashSet<BrickCoord>,
         source_of: impl Fn(IVec3) -> IVec3 + Sync,
     ) -> PaintField {
-        self.gathered(wanted, |_| None, source_of)
+        self.gathered(wanted, |_| None, source_of, None)
     }
 
     fn gathered(
@@ -690,15 +705,17 @@ impl PaintField {
         wanted: FxHashSet<BrickCoord>,
         source_box: impl Fn(&BrickCoord) -> Option<(IVec3, IVec3)> + Sync,
         source_of: impl Fn(IVec3) -> IVec3 + Sync,
+        told: Option<(&Steps, usize)>,
     ) -> PaintField {
         let mut out = self.successor();
         if self.bricks.is_empty() {
             return out;
         }
         let coords: Vec<BrickCoord> = wanted.into_iter().collect();
+        let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
         let built: Vec<(BrickCoord, PaintBrick)> = coords
             .par_iter()
-            .filter_map(|coord| {
+            .map(|coord| {
                 if let Some((low, high)) = source_box(coord)
                     && let Some(rgba) = self.uniform_over(low, high)
                 {
@@ -736,6 +753,8 @@ impl PaintField {
                     None => Some((*coord, brick)),
                 }
             })
+            .inspect(|_| shared.iter().for_each(Shared::piece_done))
+            .flatten()
             .collect();
         out.bricks.reserve(built.len());
         for (coord, brick) in built {
@@ -1519,7 +1538,7 @@ mod tests {
             }
             no_empty(field, what);
         };
-        across(&field.resampled(1.0, 0.25), "a finer lattice");
+        across(&field.resampled(1.0, 0.25, None), "a finer lattice");
         let grown =
             Similarity::about(Vec3::ZERO, glam::Quat::IDENTITY, Vec3::splat(4.0), Vec3::ZERO);
         across(&field.warped(grown, 1.0), "a body scaled up");
@@ -1533,7 +1552,7 @@ mod tests {
                 }
             }
         }
-        let coarser = field.resampled(0.5, 1.0);
+        let coarser = field.resampled(0.5, 1.0, None);
         assert_eq!(coarser.at(IVec3::new(16, 2, 2)), RED);
         assert_eq!(coarser.at(IVec3::new(18, 2, 2)), BARE);
         no_empty(&coarser, "a coarser lattice");
@@ -2057,7 +2076,7 @@ mod tests {
     fn a_fine_resample_keeps_the_paint_on_a_bricks_far_face() {
         let mut field = PaintField::default();
         field.write(IVec3::new(63, 0, 0), RED);
-        let fine = field.resampled(1.0, 0.104);
+        let fine = field.resampled(1.0, 0.104, None);
         for x in 601..=610 {
             let cell = IVec3::new(x, 0, 0);
             let source = (cell.as_vec3() * 0.104).round().as_ivec3();

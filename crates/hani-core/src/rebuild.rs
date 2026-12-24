@@ -181,13 +181,10 @@ impl Volume {
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
             .map_init(FieldRegion::new, |region, coord| {
-                let brick = self.rebuilt_brick(*coord, placed, region);
-                // One passed over is done as well.
-                if let Some(shared) = &shared {
-                    shared.piece_done();
-                }
-                brick.map(|brick| (*coord, brick))
+                self.rebuilt_brick(*coord, placed, region).map(|brick| (*coord, brick))
             })
+            // One passed over is done as well.
+            .inspect(|_| shared.iter().for_each(Shared::piece_done))
             .flatten()
             .collect();
         for (coord, brick) in built {

@@ -69,15 +69,18 @@ impl Placed for Resized {
     }
 }
 
-/// What one body's resample is counted as: its field, its mask and its paint,
-/// in the order they are done.
+/// What a full brick of the old field, of its mask and of a layer's paint is
+/// counted as in a resample.
 ///
-/// By their full bricks, a brick of the field at five to a mask's or a paint's
-/// two, which is about how a resample's time went on a body with all three
-/// (64 parts of a hundred, 9 and 26, over 4,610 bricks of field, 1,246 of mask
-/// and 4,610 of paint; `what_the_operations_take`, in `docs/PERFORMANCE.md`).
-/// Only the field is told a brick at a time: the mask and the paint are told
-/// when each is done.
+/// About how long each takes to half the voxel, which is what "finer" asks for
+/// and the only one long enough to be watched: 52, 360 and 600 microseconds, by
+/// timers round the three in `what_the_operations_take` (`docs/PERFORMANCE.md`).
+/// Coarser, the field costs the most of the three, and all of it is soon over.
+const FIELD_BRICK: usize = 1;
+const MASK_BRICK: usize = 7;
+const PAINT_BRICK: usize = 11;
+
+/// What one body's resample is counted as. Each part is told a brick at a time.
 #[derive(Debug, Clone, Copy)]
 struct Weights {
     field: usize,
@@ -90,9 +93,9 @@ impl Weights {
         let stats = volume.stats();
         Self {
             // One more, so that an empty body is still a step.
-            field: stats.dense_bricks * 5 + 1,
-            mask: stats.mask_dense_bricks * 2,
-            paint: stats.paint_dense_bricks * 2,
+            field: stats.dense_bricks * FIELD_BRICK + 1,
+            mask: stats.mask_dense_bricks * MASK_BRICK,
+            paint: stats.paint_dense_bricks * PAINT_BRICK,
         }
     }
 
@@ -131,15 +134,17 @@ impl Volume {
         // with no bricks at all can still have one to carry.
         {
             let _visiting = tally::during(Part::Visiting(Grid::Mask));
-            resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size));
+            let told = Some((steps, weights.mask));
+            resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size, told));
         }
-        steps.step(weights.mask);
         {
             let _visiting = tally::during(Part::Visiting(Grid::Paint));
-            resampled
-                .carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
+            resampled.carry_layers_from(self, |paint| {
+                // Each layer its own part of the body's paint.
+                let told = Some((steps, paint.dense_bricks() * PAINT_BRICK));
+                paint.resampled(self.voxel_size(), voxel_size, told)
+            });
         }
-        steps.step(weights.paint);
         let Some((world_min, world_max)) = self.world_bounds() else {
             steps.step(weights.field);
             return resampled;
@@ -183,6 +188,61 @@ mod tests {
             last = t;
         }
         last
+    }
+
+    /// A ball with a mask over half of it and paint on two layers.
+    fn with_a_mask_and_two_layers() -> Volume {
+        let mut volume = sphere(1.0);
+        let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        for layer in 0..2 {
+            if layer == 1 {
+                volume.add_layer("second", crate::paint::layers::Blend::Normal);
+            }
+            volume.begin_stroke();
+            for coord in &coords {
+                let (lo, hi) = (coord.origin(), coord.max_voxel());
+                volume.edit_paint(lo, hi, |cell, _, _, _| [cell.x as u8, layer, 9, 255]);
+            }
+            volume.end_stroke();
+        }
+        volume.begin_stroke();
+        for coord in &coords {
+            volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
+                (cell.x * 8).clamp(0, 255) as u8
+            });
+        }
+        volume.end_stroke();
+        volume
+    }
+
+    /// Neither less nor more than its share: less would leave the reading short
+    /// at the end, and more would have it done before the work is.
+    #[test]
+    fn each_part_of_a_resample_tells_the_whole_of_its_share() {
+        let body = with_a_mask_and_two_layers();
+        let weights = Weights::of(&body);
+        let stats = body.stats();
+        assert!(weights.mask > 0 && stats.paint_dense_bricks > stats.dense_bricks, "{stats:?}");
+        // Counted against a million, a part that tells too much shows as well.
+        let told = |work: &dyn Fn(&Steps)| {
+            let progress = Progress::default();
+            let steps = Steps::new(&progress, 1_000_000);
+            work(&steps);
+            steps.done()
+        };
+        for to in [0.5, 2.0] {
+            let all = told(&|steps| drop(body.resampled_telling(to, steps)));
+            assert_eq!(all, weights.total(), "to {to}");
+            let mask = told(&|steps| {
+                body.mask().resampled(1.0, to, Some((steps, weights.mask)));
+            });
+            assert_eq!(mask, weights.mask, "the mask, to {to}");
+        }
+        // A mask may be all there is.
+        let mut empty = Volume::new(1.0);
+        empty.mask_mut().write(IVec3::ZERO, 200);
+        let all = told(&|steps| drop(empty.resampled_telling(0.5, steps)));
+        assert_eq!(all, Weights::of(&empty).total(), "a body with no field");
     }
 
     /// The detail button rebuilds the field on a new lattice, and the mask has

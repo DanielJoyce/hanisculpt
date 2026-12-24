@@ -175,14 +175,18 @@ fn a_resample_is_every_voxel_read_one_at_a_time() {
 }
 
 /// The last of [`RATIOS`] is a box too big to copy and the one before it is
-/// not, so both roads are gone down.
+/// not, so both roads are gone down. The two make the same field, so which was
+/// taken is seen only in what was copied.
 #[test]
-fn both_roads_of_a_coarsening_are_tried() {
-    let samples = |ratio: f32| {
-        let side = (31.0 * ratio).ceil() as i32;
-        FieldRegion::samples(IVec3::ZERO, IVec3::splat(side)).unwrap()
-    };
-    assert!(samples(4.0) <= MAX_GATHERED_SAMPLES && samples(9.6) > MAX_GATHERED_SAMPLES);
+fn a_box_too_big_to_copy_is_read_where_it_is() {
+    let body = ball(0.5, 40.0);
+    for (ratio, copies) in [(4.0, true), (9.6, false)] {
+        let side = (31.0 * ratio as f32).ceil() as i32;
+        let samples = FieldRegion::samples(IVec3::ZERO, IVec3::splat(side)).unwrap();
+        assert_eq!(samples <= MAX_GATHERED_SAMPLES, copies, "the fixture, at {ratio}");
+        let (_, counted) = tally::counted(|| body.resampled(0.5 * ratio));
+        assert_eq!(counted.copied_bytes > 0, copies, "at {ratio}: {counted:?}");
+    }
 }
 
 #[test]
