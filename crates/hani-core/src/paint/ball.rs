@@ -1160,8 +1160,10 @@ fn brick_region(coord: BrickCoord, voxel: f32) -> (Vec3, Vec3) {
 mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
+    use crate::testing::relief_round;
     use proptest::prelude::*;
     use proptest::test_runner::TestCaseResult;
+    use std::sync::LazyLock;
 
     /// A slab: solid below a plane through `point`, at any tilt and phase,
     /// built from the plane's own distance so the field is exact.
@@ -1201,6 +1203,46 @@ mod tests {
         volume
     }
 
+    /// What a ball of `radius` reads at one point, worked out there alone.
+    fn rolled_at(volume: &Volume, radius: f32, at: Vec3) -> Rolled {
+        relief_round(volume, radius, &[at], 0.0).rolled(at, radius)
+    }
+
+    /// What lets the tests here read a relief worked out round their points
+    /// ([`relief_round`]) in place of the whole body's: on the floor of a
+    /// trench, on its wall, its lip and the flat beside it, at balls that
+    /// drop in and that rest on the lips, on two lattices.
+    #[test]
+    fn a_relief_worked_out_round_a_point_reads_as_the_whole_does() {
+        let voxel = 0.125;
+        let volume = trench(voxel, 2.0, 1.2);
+        assert_ne!(lattice_for(voxel, 0.4), lattice_for(voxel, 1.5), "one lattice alone");
+        let mut deepest: f32 = 0.0;
+        for radius in [0.4, 1.5] {
+            let whole = Relief::build(&volume, radius);
+            for near in [
+                Vec3::new(0.0, -1.2, 0.0),
+                Vec3::new(-0.8, -1.2, 0.3),
+                Vec3::new(1.0, -0.6, -0.4),
+                Vec3::new(1.05, 0.05, 0.0),
+                Vec3::new(2.9, 0.0, 1.1),
+            ] {
+                let (at, _) = on_surface(&volume, near);
+                let mut round = Relief::new(&volume);
+                round.cover(&volume, radius, at, at);
+                assert!(round.covers(radius, at, at), "not worked out at {at}");
+                let (a, b) = (round.rolled(at, radius), whole.rolled(at, radius));
+                assert_eq!(
+                    (a.shut_mm.to_bits(), a.convex.to_bits()),
+                    (b.shut_mm.to_bits(), b.convex.to_bits()),
+                    "{a:?} round {at} and {b:?} of the whole, at {radius}"
+                );
+                deepest = deepest.max(b.shut_mm);
+            }
+        }
+        assert!(deepest > 0.5, "the deepest of them reads {deepest}");
+    }
+
     #[test]
     fn a_flat_face_is_neither_shut_in_nor_convex() {
         // The no-banding rule, the one that matters most: on a plane, at any
@@ -1220,14 +1262,15 @@ mod tests {
                 let volume = slab(voxel, normal, point, 5.5);
                 let across = normal.any_orthonormal_vector();
                 let along = normal.cross(across);
+                let places: Vec<Vec3> = (-2..=2)
+                    .flat_map(|a| (-2..=2).map(move |b| (a as f32 * 0.71, b as f32 * 0.53)))
+                    .map(|(a, b)| point + across * a + along * b)
+                    .collect();
                 for radius in [0.25, 0.8, 1.6] {
-                    let relief = volume.relief(radius);
-                    for a in -2..=2 {
-                        for b in -2..=2 {
-                            let at = point + across * (a as f32 * 0.71) + along * (b as f32 * 0.53);
-                            let found = relief.rolled(at, radius);
-                            worst = worst.max(found.shut_mm).max(found.convex);
-                        }
+                    let relief = relief_round(&volume, radius, &places, 0.0);
+                    for at in &places {
+                        let found = relief.rolled(*at, radius);
+                        worst = worst.max(found.shut_mm).max(found.convex);
                     }
                 }
             }
@@ -1243,8 +1286,8 @@ mod tests {
         let volume = trench(0.125, 2.0, 1.5);
         let (floor, normal) = on_surface(&volume, Vec3::new(0.0, -1.5, 0.0));
         assert!(normal.y > 0.95, "the floor faces {normal}");
-        let small = volume.relief(0.3).rolled(floor, 0.3);
-        let large = volume.relief(2.0).rolled(floor, 2.0);
+        let small = rolled_at(&volume, 0.3, floor);
+        let large = rolled_at(&volume, 2.0, floor);
         assert!(small.shut_mm < 0.02, "a small ball is held {} mm off the floor", small.shut_mm);
         assert!(
             (large.shut_mm - 1.23).abs() < 0.1,
@@ -1254,7 +1297,7 @@ mod tests {
         // The lip of the trench is convex at the size of a ball rounder
         // than its corner.
         let (lip, _) = on_surface(&volume, Vec3::new(1.05, 0.05, 0.0));
-        let found = volume.relief(1.0).rolled(lip, 1.0);
+        let found = rolled_at(&volume, 1.0, lip);
         assert!(found.convex > 0.5, "the lip is only {} convex", found.convex);
         // A few hundredths of a millimetre: the corner is a cone of distance
         // that the lattice interpolates between nodes a quarter apart.
@@ -1289,9 +1332,9 @@ mod tests {
         let (ridge, groove) = (rod_or_groove(voxel, rod, 1.0), rod_or_groove(voxel, rod, -1.0));
         let top = on_surface(&ridge, Vec3::new(0.0, rod + 0.1, 0.0)).0;
         let bottom = on_surface(&groove, Vec3::new(0.0, -rod - 0.1, 0.0)).0;
-        let whole = ridge.relief(0.8).rolled(top, 0.8);
-        let half = ridge.relief(0.4).rolled(top, 0.4);
-        let in_groove = groove.relief(1.6).rolled(bottom, 1.6);
+        let whole = rolled_at(&ridge, 0.8, top);
+        let half = rolled_at(&ridge, 0.4, top);
+        let in_groove = rolled_at(&groove, 1.6, bottom);
         assert!(whole.convex > 0.8, "the crest at a ball its size reads {}", whole.convex);
         assert!((0.3..0.75).contains(&half.convex), "at a ball half its size {}", half.convex);
         assert_eq!(whole.shut_mm, 0.0);
@@ -1317,10 +1360,9 @@ mod tests {
             (d / voxel).clamp(INSIDE, OUTSIDE)
         });
         volume.take_dirty(&mut Vec::new());
-        let relief = volume.relief(1.0);
         for x in [-0.65_f32, -0.5, 0.65, 0.5] {
             let (at, _) = on_surface(&volume, Vec3::new(x, 0.05, 0.3));
-            let found = relief.rolled(at, 1.0);
+            let found = rolled_at(&volume, 1.0, at);
             assert!(found.convex < 0.1, "the flat at {x} reads {}", found.convex);
         }
     }
@@ -1380,7 +1422,7 @@ mod tests {
         });
         volume.take_dirty(&mut Vec::new());
         let (top, _) = on_surface(&volume, Vec3::new(0.0, 3.1, 0.0));
-        let found = volume.relief(2.0).rolled(top, 2.0);
+        let found = rolled_at(&volume, 2.0, top);
         assert!(found.convex > 0.8, "the rod's crest reads {}", found.convex);
     }
 
@@ -1416,10 +1458,12 @@ mod tests {
             (rod_or_groove(voxel, 0.8, 1.0), Vec3::new(0.0, 0.8, 0.0), Vec3::Z, 1.0),
         ];
         for (volume, start, along, radius) in cases {
-            let relief = volume.relief(radius);
+            let places: Vec<Vec3> = (0..60)
+                .map(|step| on_surface(&volume, start + along * (step as f32 * 0.02)).0)
+                .collect();
+            let relief = relief_round(&volume, radius, &places, 0.0);
             let mut last: Option<Rolled> = None;
-            for step in 0..60 {
-                let (at, _) = on_surface(&volume, start + along * (step as f32 * 0.02));
+            for at in places {
                 let found = relief.rolled(at, radius);
                 if let Some(last) = last {
                     assert!(
@@ -1520,14 +1564,17 @@ mod tests {
         /// own middle, at mirrored points.
         #[test]
         fn mirror_images_agree(across in 0.0f32..0.9, radius in 0.25f32..2.0) {
-            let voxel = 0.125;
-            let volume = trench(voxel, 2.0, 1.2);
-            let relief = volume.relief(radius);
+            static TRENCH: LazyLock<Volume> = LazyLock::new(|| trench(0.125, 2.0, 1.2));
+            // A volume of its own for each case, so that what a case reads is
+            // worked out for it.
+            let volume = TRENCH.shape_only();
+            let voxel = volume.voxel_size();
             let spacing = spacing_of(voxel, lattice_for(voxel, quantised(radius)));
-            let here = on_surface(&volume, Vec3::new(across, -1.2, 0.0));
-            let there = on_surface(&volume, Vec3::new(-across, -1.2, 0.0));
-            let a = relief.rolled(here.0, radius);
-            let b = relief.rolled(there.0, radius);
+            let (here, _) = on_surface(&volume, Vec3::new(across, -1.2, 0.0));
+            let (there, _) = on_surface(&volume, Vec3::new(-across, -1.2, 0.0));
+            let relief = relief_round(&volume, radius, &[here, there], 0.0);
+            let a = relief.rolled(here, radius);
+            let b = relief.rolled(there, radius);
             let apart = 0.24 * spacing;
             prop_assert!((a.shut_mm - b.shut_mm).abs() < apart, "{a:?} and {b:?}");
             prop_assert!((a.convex - b.convex).abs() < apart, "{a:?} and {b:?}");
@@ -1550,7 +1597,7 @@ mod tests {
             // Resting on the lips, the ball rests on the lips the field
             // holds, rounded inside the voxel under them.
             let short = if fits < 1.0 { spacing + voxel } else { spacing };
-            let read = volume.relief(radius).rolled(at, radius).shut_mm;
+            let read = rolled_at(&volume, radius, at).shut_mm;
             let truth = floor_shut(voxel, width, depth, at.x, held);
             prop_assert!(
                 read - truth < spacing && truth - read < short,
