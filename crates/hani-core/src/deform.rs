@@ -333,10 +333,10 @@ impl Volume {
             .collect();
 
         let mut out = Volume::new(voxel_size);
-        let mut wanted = FxHashSet::default();
+        let mut wanted = Vec::new();
         for (coord, brick) in built {
             if matches!(brick, Brick::Dense(_)) {
-                wanted.insert(coord);
+                wanted.push(coord);
             }
             out.insert_brick(coord, brick);
         }
@@ -344,7 +344,7 @@ impl Volume {
         let source_of = |cell: IVec3| {
             (frame.inverse(cell.as_vec3() * voxel_size) / voxel_size).round().as_ivec3()
         };
-        out.carry_layers_from(self, |paint| paint.gathered_through(wanted.clone(), source_of));
+        out.carry_layers_from(self, |paint| paint.gathered_through(&wanted, source_of));
         out.mark_everything_dirty();
         Some(out)
     }

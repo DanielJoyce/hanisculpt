@@ -281,7 +281,7 @@ fn an_end_that_is_not_one_any_more_fills_the_brick() {
     assert_eq!(values[0], INSIDE * (0.5 / (1.0 / 1.9)));
 }
 
-fn placement() -> impl Strategy<Value = Similarity> {
+pub(super) fn placement() -> impl Strategy<Value = Similarity> {
     let degrees = prop_oneof![Just(0.0f32), Just(90.0), Just(180.0), float_in(-180.0..=180.0)];
     let axis = prop_oneof![
         Just(Vec3::X),

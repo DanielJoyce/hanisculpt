@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The mask and the paint made anew, held to the loop each had for itself:
+//! every voxel of every brick reached, looked up one at a time ([`slowly`]).
+
+use glam::{Quat, Vec3};
+use proptest::prelude::*;
+
+use super::*;
+use crate::brick::BRICK_VOXELS;
+use crate::mask::MaskBrick;
+use crate::orientation::Facing;
+use crate::paint::field::PaintBrick;
+use crate::rebuild::tests::placement;
+use crate::testing::{Noise, float_in};
+
+/// A gather written out the slow way, `source_of` with it: a lookup a voxel,
+/// and what is stored worked out from all of a brick's voxels.
+fn slowly<B: SideBrick>(
+    old: &Bricks<B>,
+    wanted: impl IntoIterator<Item = BrickCoord>,
+    source_of: impl Fn(IVec3) -> IVec3,
+) -> Bricks<B> {
+    let mut new = Bricks::default();
+    for coord in wanted {
+        let read = |index: usize| {
+            let (x, y, z) =
+                (index % BRICK_DIM, index / BRICK_DIM % BRICK_DIM, index / (BRICK_DIM * BRICK_DIM));
+            let cell = source_of(voxel_of(coord.origin(), x, y, z));
+            let source = BrickCoord::containing(cell);
+            let local = (cell - source.origin()).as_uvec3();
+            let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
+            old.get(&source).map_or(B::ABSENT, |brick| brick.at(index))
+        };
+        let values: Vec<B::Value> = (0..BRICK_VOXELS).map(read).collect();
+        if values.iter().any(|value| *value != values[0]) {
+            let mut brick = B::tile(B::ABSENT);
+            brick.open().copy_from_slice(&values);
+            new.insert(coord, brick);
+        } else if values[0] != B::ABSENT {
+            new.insert(coord, B::tile(values[0]));
+        }
+    }
+    new
+}
+
+/// Every new brick an old one reaches, `goes` being where a box of old voxels
+/// comes to lie.
+fn reached_slowly<B>(
+    old: &Bricks<B>,
+    goes: impl Fn(IVec3, IVec3) -> (IVec3, IVec3),
+) -> FxHashSet<BrickCoord> {
+    let mut wanted = FxHashSet::default();
+    for coord in old.keys() {
+        let (low, high) = goes(coord.origin(), coord.max_voxel());
+        let (low, high) = (BrickCoord::containing(low).0, BrickCoord::containing(high).0);
+        for z in low.z..=high.z {
+            for y in low.y..=high.y {
+                for x in low.x..=high.x {
+                    wanted.insert(BrickCoord::new(x, y, z));
+                }
+            }
+        }
+    }
+    wanted
+}
+
+fn resampled_slowly<B: SideBrick>(old: &Bricks<B>, from: f32, to: f32) -> Bricks<B> {
+    let (ratio, inverse) = (from / to, to / from);
+    let pad = IVec3::splat(gather_pad(ratio));
+    let wanted = reached_slowly(old, |low, high| {
+        (
+            (low.as_vec3() * ratio).floor().as_ivec3() - pad,
+            (high.as_vec3() * ratio).ceil().as_ivec3() + pad,
+        )
+    });
+    slowly(old, wanted, |voxel| (voxel.as_vec3() * inverse).round().as_ivec3())
+}
+
+fn shifted_slowly<B: SideBrick>(old: &Bricks<B>, by: IVec3) -> Bricks<B> {
+    let wanted = reached_slowly(old, |low, high| (low + by, high + by));
+    slowly(old, wanted, |voxel| voxel - by)
+}
+
+fn warped_slowly<B: SideBrick>(old: &Bricks<B>, by: Similarity, voxel_size: f32) -> Bricks<B> {
+    let pad = IVec3::splat(gather_pad(by.scale.max_element()));
+    let wanted = reached_slowly(old, |low, high| {
+        let (low, high) =
+            forward_bounds(by, low.as_vec3() * voxel_size, high.as_vec3() * voxel_size);
+        ((low / voxel_size).floor().as_ivec3() - pad, (high / voxel_size).ceil().as_ivec3() + pad)
+    });
+    slowly(old, wanted, |voxel| {
+        (by.inverse_transform_point(voxel.as_vec3() * voxel_size) / voxel_size).round().as_ivec3()
+    })
+}
+
+/// The same bricks, stored the same way, with the same values in them.
+fn assert_same<B: SideBrick>(found: &Bricks<B>, wanted: &Bricks<B>, what: &str) {
+    let sorted = |bricks: &Bricks<B>| {
+        let mut coords: Vec<BrickCoord> = bricks.keys().copied().collect();
+        coords.sort();
+        coords
+    };
+    assert_eq!(sorted(found), sorted(wanted), "{what}: which bricks there are");
+    for (coord, wanted) in wanted {
+        match (found[coord].held(), wanted.held()) {
+            (Held::Uniform(a), Held::Uniform(b)) => assert!(a == b, "{what}: tile {coord:?}"),
+            (Held::Dense(a), Held::Dense(b)) => {
+                let wrong = (0..BRICK_VOXELS).find(|&at| a[at] != b[at]);
+                assert_eq!(wrong, None, "{what}: the first voxel of {coord:?} that is wrong");
+            }
+            (found, _) => panic!(
+                "{what}: {coord:?} is stored as one value ({}) and should not be, or the reverse",
+                matches!(found, Held::Uniform(_))
+            ),
+        }
+    }
+}
+
+/// A grid no brush would leave, its values made by `of`: bricks that are not
+/// there, that are tiles (of nothing among them), arrays of one value, arrays
+/// with something in one box of them, and arrays with a value of its own at
+/// every voxel.
+fn torn<B: SideBrick>(seed: u64, of: impl Fn(u8) -> B::Value) -> Bricks<B> {
+    let mut random = Noise::seeded(seed);
+    let mut bricks = Bricks::default();
+    for index in 0..12 {
+        let coord = BrickCoord::new(index % 3 - 1, index / 3 % 2 - 1, index / 6 - 1);
+        let one = [B::ABSENT, of(1), of(200)][random.below(3)];
+        let brick = match random.below(8) {
+            0 | 1 => continue,
+            2 | 3 => B::tile(one),
+            kind => {
+                let mut brick = B::tile(one);
+                let voxels = brick.open();
+                let low: [usize; 3] = std::array::from_fn(|_| random.below(BRICK_DIM));
+                let side = 1 + random.below(BRICK_DIM);
+                for (at, value) in voxels.iter_mut().enumerate() {
+                    let here =
+                        [at % BRICK_DIM, at / BRICK_DIM % BRICK_DIM, at / (BRICK_DIM * BRICK_DIM)];
+                    let inside =
+                        (0..3).all(|axis| (low[axis]..low[axis] + side).contains(&here[axis]));
+                    match kind {
+                        4 | 5 if inside => *value = of(7),
+                        6 => *value = of(random.byte()),
+                        _ => {}
+                    }
+                }
+                brick
+            }
+        };
+        bricks.insert(coord, brick);
+    }
+    bricks
+}
+
+fn masked(seed: u64) -> Bricks<MaskBrick> {
+    torn(seed, |byte| byte)
+}
+
+fn painted(seed: u64) -> Bricks<PaintBrick> {
+    torn(seed, |byte| [byte, byte / 3, 255 - byte, byte.wrapping_mul(5)])
+}
+
+/// The new voxel over the old. The least and the most are far past what is
+/// ever asked, and 1.11 and 0.9 bring new voxels all but halfway between two
+/// old ones.
+const RATIOS: [f32; 9] = [0.104, 0.5, 0.9, 1.0, 1.11, 1.25, 2.0, 4.0, 9.6];
+
+fn check_resample<B: SideBrick>(old: &Bricks<B>, ratio: f32, what: &str) {
+    let what = format!("{what}, ratio {ratio}");
+    let (from, to) = (0.3, 0.3 * ratio);
+    assert_same(&resampled(old, from, to, None), &resampled_slowly(old, from, to), &what);
+}
+
+#[test]
+fn a_resample_takes_the_nearest_voxel() {
+    for ratio in RATIOS {
+        for seed in 0..if ratio < 0.5 { 1 } else { 4 } {
+            check_resample(&masked(seed), ratio, &format!("mask {seed}"));
+            check_resample(&painted(seed), ratio, &format!("paint {seed}"));
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn any_grid_is_resampled_as_it_was_a_voxel_at_a_time(
+        seed in any::<u64>(),
+        ratio in prop_oneof![Just(0.5f32), Just(2.0), float_in(0.4..=4.5)],
+    ) {
+        check_resample(&masked(seed), ratio, "mask");
+        check_resample(&painted(seed), ratio, "paint");
+    }
+
+    #[test]
+    fn any_grid_is_put_anywhere_as_it_was_a_voxel_at_a_time(
+        seed in any::<u64>(), by in placement(),
+    ) {
+        let (mask, paint) = (masked(seed), painted(seed));
+        assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), "mask");
+        assert_same(&warped(&paint, by, 0.5), &warped_slowly(&paint, by, 0.5), "paint");
+    }
+
+    /// One of whole bricks moves them as they are stored, whatever is in them,
+    /// so there it is what each voxel reads as that is held to.
+    #[test]
+    fn any_grid_is_shifted_voxel_by_voxel(
+        seed in any::<u64>(), x in -40i32..=40, y in -40i32..=40, z in -40i32..=40,
+        whole in any::<bool>(),
+    ) {
+        let by = if whole { IVec3::new(x, y, z) / 20 * 32 } else { IVec3::new(x, y, z) };
+        fn check<B: SideBrick>(old: &Bricks<B>, by: IVec3) {
+            let mut found = shifted(old, by);
+            if by % 32 == IVec3::ZERO {
+                found = found
+                    .into_iter()
+                    .filter_map(|(coord, brick)| Some((coord, settled(brick)?)))
+                    .collect();
+            }
+            assert_same(&found, &shifted_slowly(old, by), &format!("by {by}"));
+        }
+        check(&masked(seed), by);
+        check(&painted(seed), by);
+    }
+
+    /// A map that bends, given the bricks it is wanted in.
+    #[test]
+    fn any_grid_goes_through_any_map(seed in any::<u64>(), pull in float_in(0.0..=0.2)) {
+        let wanted: Vec<BrickCoord> =
+            bricks_between(IVec3::new(-2, -1, -1), IVec3::new(1, 0, 0)).collect();
+        let bent = |voxel: IVec3| {
+            let at = voxel.as_vec3();
+            (at + Vec3::new((at.y * pull).sin(), at.x * pull, at.z * pull) * 3.0).round().as_ivec3()
+        };
+        let (mask, paint) = (masked(seed), painted(seed));
+        assert_same(&through(&mask, &wanted, bent), &slowly(&mask, wanted.clone(), bent), "mask");
+        assert_same(&through(&paint, &wanted, bent), &slowly(&paint, wanted.clone(), bent), "paint");
+    }
+
+    /// One value over a box is every voxel of it, and one that is not there
+    /// counts as what it reads as.
+    #[test]
+    fn one_value_over_a_box_is_every_voxel_of_it(
+        seed in any::<u64>(),
+        low in [-40i32..=70, -40i32..=40, -40i32..=40],
+        side in prop_oneof![0i32..=4, 0i32..=40],
+    ) {
+        fn check<B: SideBrick>(old: &Bricks<B>, low: IVec3, high: IVec3) {
+            let Some(one) = one_over(old, low, high) else { return };
+            for z in low.z..=high.z {
+                for y in low.y..=high.y {
+                    for x in low.x..=high.x {
+                        let voxel = IVec3::new(x, y, z);
+                        let source = BrickCoord::containing(voxel);
+                        assert!(look(old, source).at(voxel - source.origin()) == one, "{voxel}");
+                    }
+                }
+            }
+        }
+        let low = IVec3::from(low);
+        check(&masked(seed), low, low + side);
+        check(&painted(seed), low, low + side);
+    }
+}
+
+#[test]
+fn a_quarter_turn_takes_each_voxel_where_the_lattice_goes() {
+    fn check<B: SideBrick>(old: &Bricks<B>, rotation: AxisRotation) {
+        let new = turned(old, rotation);
+        assert_eq!(new.len(), old.len(), "a brick for a brick");
+        for (coord, brick) in old {
+            for index in (0..BRICK_VOXELS).step_by(7) {
+                let local = IVec3::new(
+                    (index % BRICK_DIM) as i32,
+                    (index / BRICK_DIM % BRICK_DIM) as i32,
+                    (index / (BRICK_DIM * BRICK_DIM)) as i32,
+                );
+                let to = rotation.apply_voxel(coord.origin() + local);
+                let source = BrickCoord::containing(to);
+                assert!(look(&new, source).at(to - source.origin()) == brick.at(index), "{to}");
+            }
+            let to = BrickCoord(rotation.apply_voxel(coord.0));
+            let tile = |brick: &B| matches!(brick.held(), Held::Uniform(_));
+            assert_eq!(tile(&new[&to]), tile(brick), "stored as it was");
+        }
+    }
+    let turns = [
+        AxisRotation::taking(Facing::Up, Facing::Front),
+        AxisRotation::taking(Facing::Up, Facing::Left),
+        AxisRotation::taking(Facing::Front, Facing::Right),
+        AxisRotation::taking(Facing::Up, Facing::Down),
+    ];
+    for rotation in turns {
+        for seed in 0..3 {
+            check(&masked(seed), rotation);
+            check(&painted(seed), rotation);
+        }
+    }
+}
+
+/// Put where it already is, each voxel takes itself and no neighbour.
+#[test]
+fn a_grid_put_where_it_is_stays_as_it_is() {
+    let old = painted(3);
+    let still = Similarity::about(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
+    let settled_old = shifted_slowly(&old, IVec3::ZERO);
+    assert_same(&warped(&old, still, 0.3), &settled_old, "left where it was");
+    assert_same(&resampled(&old, 0.3, 0.3, None), &settled_old, "on its own lattice");
+}

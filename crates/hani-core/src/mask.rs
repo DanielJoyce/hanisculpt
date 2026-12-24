@@ -75,7 +75,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
 use crate::orientation::AxisRotation;
-use crate::progress::{Shared, Steps};
+use crate::progress::Steps;
+use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid};
 use crate::volume::VolumeStats;
@@ -931,7 +932,7 @@ impl MaskField {
     /// affordability argument for a global filter is that the slow path runs
     /// over the shell and not the volume. `filtered` drops it; the test named
     /// for the shortcut counts it. A test-only predicate that re-asked
-    /// `uniform_over` would not do: deleting the shortcut from here would leave
+    /// `sides::one_over` would not do: deleting the shortcut from here would leave
     /// it green, which is the failure this exists to make impossible.
     ///
     /// `padded` is scratch, reused across the bricks one worker handles. Every
@@ -952,7 +953,7 @@ impl MaskField {
         // The cheap case, and after a collapse it is most of them. Polarity is
         // uniform over the whole field, so one stored byte everywhere is one
         // protection value everywhere, and all four filters return it unchanged.
-        if let Some(byte) = self.uniform_over(low, high) {
+        if let Some(byte) = sides::one_over(&self.bricks, low, high) {
             return ((byte != UNMASKED).then_some(MaskBrick::Uniform(byte)), true);
         }
 
@@ -1050,365 +1051,50 @@ impl MaskField {
 
     // -------------------------------------------------------------- transforms
 
-    /// A deep copy, with every brick moved by `offset_bricks`.
+    /// A mask made from this one, of `bricks`.
     ///
-    /// The mask half of [`crate::Volume::duplicated`], and whole bricks for the
-    /// same reason: a translation by whole bricks moves no voxel within its
-    /// brick, so each one is a `clone` and a tile stays a tile.
-    pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
-        let mut copy = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, so a resample or a rotation
-            // cannot hand a body a fresh mask wearing a stamp its cache has
-            // already seen. See the field.
-            revision: self.revision + 1,
-        };
-        copy.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
-            copy.bricks.insert(BrickCoord(coord.0 + offset_bricks), brick.clone());
-        }
-        copy
+    /// The revision is carried forward and not reset, so that a resample or a
+    /// rotation cannot hand a body a fresh mask wearing a stamp its cache has
+    /// already seen. See the field.
+    fn successor(&self, bricks: FxHashMap<BrickCoord, MaskBrick>) -> MaskField {
+        MaskField { bricks, inverted: self.inverted, revision: self.revision + 1 }
     }
 
-    /// This mask turned by `rotation`.
-    ///
-    /// Exact, and for the same reason the field's rotation is: a quarter turn
-    /// maps the lattice onto itself, so a brick turns into a brick and a tile
-    /// costs nothing at all.
+    /// A deep copy, with every brick moved by `offset_bricks`: the mask half
+    /// of [`crate::Volume::duplicated`].
+    pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
+        self.successor(sides::translated(&self.bricks, offset_bricks))
+    }
+
+    /// This mask turned by `rotation`, to the bit.
     pub(crate) fn rotated(&self, rotation: AxisRotation) -> MaskField {
-        let map = rotation.axis_map();
-        let last = BRICK_DIM - 1;
-        let mut turned = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, so a resample or a rotation
-            // cannot hand a body a fresh mask wearing a stamp its cache has
-            // already seen. See the field.
-            revision: self.revision + 1,
-        };
-        turned.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
-            let destination = BrickCoord(rotation.apply_voxel(coord.0));
-            let moved = match brick {
-                MaskBrick::Uniform(byte) => MaskBrick::Uniform(*byte),
-                MaskBrick::Dense(data) => {
-                    let mut moved = MaskBrick::dense_filled(UNMASKED);
-                    let out = moved.make_dense();
-                    for z in 0..BRICK_DIM {
-                        for y in 0..BRICK_DIM {
-                            for x in 0..BRICK_DIM {
-                                let from = [x, y, z];
-                                let mut to = [0usize; 3];
-                                for (axis, (into, flipped)) in map.into_iter().enumerate() {
-                                    to[into] = if flipped { last - from[axis] } else { from[axis] };
-                                }
-                                out[brick_index(to[0], to[1], to[2])] = data[brick_index(x, y, z)];
-                            }
-                        }
-                    }
-                    moved
-                }
-            };
-            turned.bricks.insert(destination, moved);
-        }
-        turned
+        self.successor(sides::turned(&self.bricks, rotation))
     }
 
     /// This mask on a different lattice, at the same world positions.
     ///
-    /// Nearest neighbour, where the field is trilinear, and that is deliberate:
-    /// interpolating protection would soften a mask edge every time the detail
-    /// button is pressed, and the value being carried is an authored intent
-    /// rather than a measurement. Coarsening still loses feathering, because
-    /// there are fewer voxels to hold it in.
-    ///
-    /// Cost is proportional to what the MASK covers rather than to the model: a
-    /// destination brick whose whole source footprint holds one byte is answered
-    /// from the brick structure without a voxel loop, which after
-    /// [`MaskField::collapse`] is the ordinary case. `told` as in
-    /// [`crate::Volume::rebuild_into`], and nothing is told of an empty mask.
+    /// Coarsening loses feathering, because there are fewer voxels to hold it
+    /// in; the value of the nearest voxel is taken whole and never blended.
+    /// `told` as in [`crate::Volume::rebuild_into`], and nothing is told of an
+    /// empty mask.
     pub(crate) fn resampled(
         &self,
         from_voxel: f32,
         to_voxel: f32,
         told: Option<(&Steps, usize)>,
     ) -> MaskField {
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, so a resample or a rotation
-            // cannot hand a body a fresh mask wearing a stamp its cache has
-            // already seen. See the field.
-            revision: self.revision + 1,
-        };
-        if self.bricks.is_empty() {
-            return out;
-        }
-
-        // Destination bricks any source mask brick reaches. Built from the mask
-        // alone: a mask over empty space has no field brick to be found through.
-        let ratio = from_voxel / to_voxel;
-        let dim = BRICK_DIM as i32;
-        // Half the ratio and not one voxel; see `crate::brick::gather_pad`,
-        // which names the bytes a pad of one dropped past a 2x refinement.
-        let pad = IVec3::splat(crate::brick::gather_pad(ratio));
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let low = (coord.origin().as_vec3() * ratio).floor().as_ivec3() - pad;
-            let high = (coord.max_voxel().as_vec3() * ratio).ceil().as_ivec3() + pad;
-            let b_low = BrickCoord::containing(low).0;
-            let b_high = BrickCoord::containing(high).0;
-            for bz in b_low.z..=b_high.z {
-                for by in b_low.y..=b_high.y {
-                    for bx in b_low.x..=b_high.x {
-                        wanted.insert(BrickCoord::new(bx, by, bz));
-                    }
-                }
-            }
-        }
-
-        let inverse = to_voxel / from_voxel;
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
-        let built: Vec<(BrickCoord, MaskBrick)> = coords
-            .par_iter()
-            .map(|coord| {
-                let origin = coord.origin();
-                let source_low = source_cell(origin, inverse);
-                let source_high = source_cell(origin + IVec3::splat(dim - 1), inverse);
-
-                // The cheap case, and after a collapse it is most of them.
-                if let Some(byte) = self.uniform_over(source_low, source_high) {
-                    return (byte != UNMASKED).then_some((*coord, MaskBrick::Uniform(byte)));
-                }
-
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                let data = brick.make_dense();
-                // One map lookup per run of destination voxels that share a
-                // source brick, rather than one per voxel: at any refinement
-                // ratio that is at least a 32-fold saving along X.
-                let mut cached: Option<(BrickCoord, MaskSlab<'_>)> = None;
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let cell = source_cell(
-                                origin + IVec3::new(x as i32, y as i32, z as i32),
-                                inverse,
-                            );
-                            let source = BrickCoord::containing(cell);
-                            let slab = match cached {
-                                Some((held, slab)) if held == source => slab,
-                                _ => {
-                                    let slab = self.slab(source);
-                                    cached = Some((source, slab));
-                                    slab
-                                }
-                            };
-                            let local = cell - source.origin();
-                            data[brick_index(x, y, z)] = slab.byte_at(brick_index(
-                                local.x as usize,
-                                local.y as usize,
-                                local.z as usize,
-                            ));
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(UNMASKED) => None,
-                    Some(byte) => Some((*coord, MaskBrick::Uniform(byte))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .inspect(|_| shared.iter().for_each(Shared::piece_done))
-            .flatten()
-            .collect();
-
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.successor(sides::resampled(&self.bricks, from_voxel, to_voxel, told))
     }
 
-    /// This mask moved by whole VOXELS, sub-brick offsets included.
-    ///
-    /// The mask half of [`crate::Volume::shifted`], and value-exact for the
-    /// same reason: every destination cell takes exactly one source cell's
-    /// byte. [`MaskField::translated`] moves whole bricks and cannot express a
-    /// sub-brick offset at all; this one gathers, and delegates to it when the
-    /// offset happens to be brick aligned so that the common case still moves
-    /// `Box` pointers rather than bytes.
-    ///
-    /// Nearest neighbour is not a choice here, it is the absence of one: at
-    /// whole-voxel granularity there is nothing between two cells to
-    /// interpolate.
+    /// This mask moved by whole VOXELS, sub-brick offsets included: the mask
+    /// half of [`crate::Volume::shifted`], and as exact.
     pub(crate) fn shifted(&self, offset_voxels: IVec3) -> MaskField {
-        let dim = BRICK_DIM as i32;
-        if offset_voxels.rem_euclid(IVec3::splat(dim)) == IVec3::ZERO {
-            return self.translated(offset_voxels / dim);
-        }
-
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, for the reason
-            // [`MaskField::translated`] gives.
-            revision: self.revision + 1,
-        };
-        if self.bricks.is_empty() {
-            return out;
-        }
-
-        // Every destination brick any source brick reaches. A source brick
-        // shifted by a sub-brick offset straddles up to eight of them.
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let low = BrickCoord::containing(coord.origin() + offset_voxels).0;
-            let high = BrickCoord::containing(coord.max_voxel() + offset_voxels).0;
-            for bz in low.z..=high.z {
-                for by in low.y..=high.y {
-                    for bx in low.x..=high.x {
-                        wanted.insert(BrickCoord::new(bx, by, bz));
-                    }
-                }
-            }
-        }
-
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let built: Vec<(BrickCoord, MaskBrick)> = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let source_low = coord.origin() - offset_voxels;
-                let source_high = coord.max_voxel() - offset_voxels;
-                if let Some(byte) = self.uniform_over(source_low, source_high) {
-                    return (byte != UNMASKED).then_some((*coord, MaskBrick::Uniform(byte)));
-                }
-
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let cell = source_low + IVec3::new(x as i32, y as i32, z as i32);
-                            data[brick_index(x, y, z)] = self.byte_at(cell);
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(UNMASKED) => None,
-                    Some(byte) => Some((*coord, MaskBrick::Uniform(byte))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .collect();
-
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.successor(sides::shifted(&self.bricks, offset_voxels))
     }
 
     /// This mask rebuilt through a similarity, onto the SAME lattice.
-    ///
-    /// Nearest neighbour, for the reason [`MaskField::resampled`] gives:
-    /// protection is an authored intent rather than a measurement, and
-    /// interpolating it would soften a painted edge on every pass.
-    ///
-    /// The destination footprint is found by pushing each source brick's own
-    /// box FORWARD through the map, rather than by walking the field's bounds.
-    /// Protection over empty space is real -- it is what stops Draw growing
-    /// material there -- so a mask brick with no field brick under it has to be
-    /// carried, and it would be invisible to a walk of the field.
     pub(crate) fn warped(&self, by: Similarity, voxel_size: f32) -> MaskField {
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            revision: self.revision + 1,
-        };
-        if self.bricks.is_empty() {
-            return out;
-        }
-
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let source_low = coord.origin().as_vec3() * voxel_size;
-            let source_high = coord.max_voxel().as_vec3() * voxel_size;
-            // The forward image of a box, by the same eight-corner argument
-            // [`Similarity::inverse_bounds`] makes for the backward one --
-            // which is what `inverse().inverse_bounds(..)` says.
-            let (low, high) = crate::transform::forward_bounds(by, source_low, source_high);
-            let pad = IVec3::splat(crate::brick::gather_pad(by.scale.max_element()));
-            let low = BrickCoord::containing((low / voxel_size).floor().as_ivec3() - pad).0;
-            let high = BrickCoord::containing((high / voxel_size).ceil().as_ivec3() + pad).0;
-            for bz in low.z..=high.z {
-                for byy in low.y..=high.y {
-                    for bx in low.x..=high.x {
-                        wanted.insert(BrickCoord::new(bx, byy, bz));
-                    }
-                }
-            }
-        }
-
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let built: Vec<(BrickCoord, MaskBrick)> = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let origin = coord.origin();
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let world = (origin + IVec3::new(x as i32, y as i32, z as i32))
-                                .as_vec3()
-                                * voxel_size;
-                            let source = by.inverse_transform_point(world) / voxel_size;
-                            data[brick_index(x, y, z)] = self.byte_at(source.round().as_ivec3());
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(UNMASKED) => None,
-                    Some(byte) => Some((*coord, MaskBrick::Uniform(byte))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .collect();
-
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
-    }
-
-    /// The one stored byte covering an inclusive source cell box, or `None` when
-    /// it carries detail.
-    ///
-    /// Absent bricks count as stored 0, which is what they read as.
-    fn uniform_over(&self, low: IVec3, high: IVec3) -> Option<u8> {
-        let b_low = BrickCoord::containing(low).0;
-        let b_high = BrickCoord::containing(high).0;
-        let mut found: Option<u8> = None;
-        for bz in b_low.z..=b_high.z {
-            for by in b_low.y..=b_high.y {
-                for bx in b_low.x..=b_high.x {
-                    let byte = match self.bricks.get(&BrickCoord::new(bx, by, bz)) {
-                        None => UNMASKED,
-                        Some(MaskBrick::Uniform(byte)) => *byte,
-                        Some(MaskBrick::Dense(_)) => return None,
-                    };
-                    match found {
-                        None => found = Some(byte),
-                        Some(held) if held == byte => {}
-                        Some(_) => return None,
-                    }
-                }
-            }
-        }
-        found
+        self.successor(sides::warped(&self.bricks, by, voxel_size))
     }
 
     /// Take the greater protection of the two, everywhere the other one has
@@ -1508,12 +1194,6 @@ impl MaskField {
     pub(crate) fn protection_fill(&self, coord: BrickCoord) -> Option<u8> {
         self.fill(coord).map(|byte| self.resolve(byte))
     }
-}
-
-/// The source cell a destination voxel reads from, nearest neighbour.
-#[inline]
-fn source_cell(destination: IVec3, inverse_ratio: f32) -> IVec3 {
-    (destination.as_vec3() * inverse_ratio).round().as_ivec3()
 }
 
 /// Index into the padded protection block [`MaskField::filter_brick`] builds.
@@ -2166,7 +1846,7 @@ mod tests {
     /// returns bit-for-bit what the slow path returns -- a dense block of one
     /// repeated byte collapses straight back to [`MaskBrick::Uniform`] -- so an
     /// assertion about the VALUE passes with the shortcut deleted. Confirmed:
-    /// with `if false &&` in front of the `uniform_over` test the whole
+    /// with `if false &&` in front of the `one_over` test the whole
     /// workspace stayed green. So this counts the shortcut instead, through the
     /// bool [`MaskField::filter_brick`] returns, which only the shortcut itself
     /// can set.

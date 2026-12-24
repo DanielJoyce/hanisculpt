@@ -62,6 +62,9 @@ use crate::shell::{settled, voxel_of};
 use crate::tally::{self, Grid};
 use crate::volume::Volume;
 
+// The mask and the paint, which are not blended. See `rebuild/sides.rs`.
+pub(crate) mod sides;
+
 /// Samples above which a new brick reads through the volume rather than
 /// gathering the old field first.
 ///

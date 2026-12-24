@@ -289,7 +289,7 @@ impl Volume {
     /// `None` when the region carries detail.
     ///
     /// Absent bricks count as [`OUTSIDE`], which is what they read as. The
-    /// field's sibling of `MaskField::uniform_over`, and what lets a solid
+    /// field's sibling of `rebuild::sides::one_over`, and what lets a solid
     /// interior survive a shift without being allocated.
     fn uniform_over(&self, low: IVec3, high: IVec3) -> Option<f32> {
         let b_low = BrickCoord::containing(low).0;
