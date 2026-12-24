@@ -217,7 +217,7 @@ fn painted_and_stacked() -> Document {
     let mut varied = MaskBrick::dense_filled(200);
     varied.make_dense()[7] = 90;
     for (x, brick) in [(0, varied), (1, MaskBrick::Uniform(120))] {
-        volume.mask_mut().restore_brick(BrickCoord::new(x, 0, 0), Some(brick));
+        volume.mask_mut_unrecorded().restore_brick(BrickCoord::new(x, 0, 0), Some(brick));
     }
     let stats = volume.stats();
     assert_eq!((stats.mask_bricks, stats.mask_dense_bricks), (2, 1));

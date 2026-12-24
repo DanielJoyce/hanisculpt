@@ -141,9 +141,7 @@ impl Hani {
         let stale: Vec<hani_core::BrickCoord> = previous.brick_coords().collect();
         if let Some(landed) = self.doc.volume_mut(body) {
             landed.mark_everything_dirty();
-            for coord in stale {
-                landed.mark_dirty(coord);
-            }
+            landed.mark_where_it_was(stale);
         }
         self.keep_for_undo(body, previous);
         self.unsaved = true;

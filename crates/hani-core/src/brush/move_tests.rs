@@ -506,7 +506,7 @@ fn a_masked_body_gives_a_move_gesture_half_the_drag_cap() {
     let reach = |mask: bool| {
         let mut volume = sphere_with_a_bump();
         if mask {
-            volume.mask_mut().write(IVec3::new(400, 400, 400), PROTECTED);
+            volume.mask_mut_unrecorded().write(IVec3::new(400, 400, 400), PROTECTED);
         }
         let mut stroke = MoveStroke::new();
         stroke.begin(
@@ -578,7 +578,7 @@ fn material_dragged_into_masked_space_does_not_pick_up_its_mask() {
     for x in 28..40 {
         for y in -6..6 {
             for z in -6..6 {
-                volume.mask_mut().write(IVec3::new(x, y, z), PROTECTED / 2);
+                volume.mask_mut_unrecorded().write(IVec3::new(x, y, z), PROTECTED / 2);
             }
         }
     }
@@ -771,11 +771,11 @@ fn a_masked_move_gesture_ends_where_the_drag_ended_however_many_events_it_took()
                 for x in 10..=38 {
                     let across = ((x - 24) as f32 / 28.0 + 0.5).clamp(0.0, 1.0);
                     let protection = (across * u8::MAX as f32).round() as u8;
-                    volume.mask_mut().write(IVec3::new(x, y, z), protection);
+                    volume.mask_mut_unrecorded().write(IVec3::new(x, y, z), protection);
                 }
             }
         }
-        volume.mask_mut().collapse();
+        volume.mask_mut_unrecorded().collapse();
         volume
     };
 

@@ -36,6 +36,23 @@ sides drawn from the same voxels, so it can show some of the paint behind, or
 be only partly covered in front, and a thin sheet in sharp folds can still
 take some paint on its back.
 
+### Fixed: a straight cut that removes nothing is not an undo step
+
+A straight cut made twice in the same place left a second step in undo that
+undid nothing. The second cut now says that it found nothing to remove and
+leaves undo as it was, as a drawn cut does.
+
+### Changed: large brushes redraw less
+
+A stroke redraws the parts of a model it changed, not all that the brush
+reaches. A wide Draw or Smooth on a detailed model is a little quicker for it.
+
+### Fixed: the only paint layer lost its lock and its name
+
+On a body with one layer of paint, locking the layer, undoing and redoing
+left it unlocked. Saving and opening lost its lock too, and any name you had
+given it.
+
 ### Fixed: in the browser, work could be lost without being asked about
 
 - A sculpt opened from *Sculpts in this browser* that arrived while you were
@@ -59,6 +76,12 @@ A *Taper* of a body with almost no thickness along the chosen axis could run
 for many minutes. A body left with a single layer of voxels along the axis is
 now refused by every deform, and the status line says so; along its other axes
 it deforms as any body does. Tapering a thin plate is also several times quicker.
+
+### Fixed: a hard twist could leave pieces out of a wide thin body
+
+A *Twist* of half a turn or more along a short side of a plate, a blade or a
+long bar could leave holes and missing pieces in it. All of the body is there
+now. A twist is also quicker, by a third to a half on a large model.
 
 ### Fixed: the same Fill could give two slightly different paints
 
@@ -160,6 +183,14 @@ closed, is no longer made.
 On a small part, or on thin or uneven ground, a map about as wide as what
 it was set on could be set down with square pieces of it missing. It no
 longer is. Elsewhere what is set down is the same as before.
+
+### Fixed: a displacement map over the edge of a model is whole
+
+Set down where the model ends under it, a map was draped down a cliff that
+is not there: part of its shape stood by itself further down, and the side of
+the model was left marked, or hollow close under it. *Stud*, *Horn*, *Shingle*
+and maps of your own now stand out past the edge in one piece, as if the
+surface went on level.
 
 ### Fixed: a displacement map that leans past its square is solid there
 

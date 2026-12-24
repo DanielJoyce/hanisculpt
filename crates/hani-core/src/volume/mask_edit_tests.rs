@@ -14,7 +14,7 @@ use crate::mask::stroke::{MaskOp, MaskStroke};
 use crate::paint::catch::Sponge;
 use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
 use crate::testing::tally::{Grid, counted};
-use crate::testing::{assert_marked_where_drawn_differently, float_in, meshes, same_grids};
+use crate::testing::{Marks, float_in, same_grids};
 use crate::{Brush, BrushDirection, BrushScratch, MirrorAxis, Stamp, Symmetry};
 
 const SIDE: i32 = BRICK_DIM as i32;
@@ -33,7 +33,7 @@ fn body(inverted: bool) -> Volume {
         x if voxel.y < 0 => (255 - x * 8).max(0) as u8,
         _ => 0,
     });
-    volume.mask_mut().collapse();
+    volume.mask_mut_unrecorded().collapse();
     volume.take_dirty(&mut Vec::new());
     volume
 }
@@ -149,8 +149,9 @@ proptest! {
     }
 
     /// Whatever box of the mask or of the paint is written at the surface, by
-    /// a border, every brick drawn differently after it is marked. The mask
-    /// shows as the overlay, which a mesh carries.
+    /// a border, every brick drawn differently after it is marked, and none
+    /// that reads nothing it changed. The mask shows as the overlay, which a
+    /// mesh carries.
     #[test]
     fn an_edit_of_the_mask_or_the_paint_marks_what_is_drawn_differently(
         (lo, hi) in by_a_border(),
@@ -158,16 +159,13 @@ proptest! {
         paint in any::<bool>(),
     ) {
         let mut volume = body(false);
-        let before = meshes(&volume);
+        let mut marks = Marks::of(&mut volume);
         if paint {
             volume.edit_paint(lo, hi, |_, _, _, _| [value, 40, 200, 255]);
         } else {
             volume.edit_mask(lo, hi, |_, _, _| value);
         }
-        let mut marked = Vec::new();
-        volume.take_dirty(&mut marked);
-        let what = if paint { "a box of paint" } else { "a box of mask" };
-        assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, what);
+        marks.hold(&mut volume, if paint { "a box of paint" } else { "a box of mask" });
     }
 }
 

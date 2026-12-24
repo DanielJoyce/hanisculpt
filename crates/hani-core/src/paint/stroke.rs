@@ -2010,7 +2010,9 @@ mod timing {
                     for x in -reach..=reach {
                         let cell = middle + IVec3::new(x, y, z);
                         let across = (cell.as_vec3() * voxel).dot(Vec3::ONE) * 0.02;
-                        volume.mask_mut().write(cell, ((0.5 + 0.45 * across.sin()) * 255.0) as u8);
+                        volume
+                            .mask_mut_unrecorded()
+                            .write(cell, ((0.5 + 0.45 * across.sin()) * 255.0) as u8);
                     }
                 }
             }

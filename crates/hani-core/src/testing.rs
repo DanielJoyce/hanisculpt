@@ -31,7 +31,7 @@ use crate::volume::Volume;
 mod changes;
 mod readings;
 mod scratch;
-pub use changes::{Changed, Kept};
+pub use changes::{Boxes, Changed, Kept};
 pub use readings::{
     Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
     painted_cells, same_bricks_and_field, same_grids, side_under, solid_voxels, stored_mask,
@@ -287,11 +287,11 @@ pub fn bricks_drawn_differently(
 /// bricks the edit marked for the remesh ([`Volume::take_dirty`]).
 ///
 /// It is the least the marks may be, for everything drawn, the crease
-/// shading with the rest. More may be marked than was drawn differently,
-/// and is: a writer marks by the voxels it visited and as far round them as
-/// a mesh reads ([`crate::mesh::MESH_REACH`]), not by the ones it changed
-/// (issue 356), so two writers that leave the same field need not have
-/// marked the same bricks.
+/// shading with the rest. More may be marked than was drawn differently: a
+/// writer marks by the box round the voxels it changed in each brick, and
+/// as far round it as a mesh reads ([`crate::mesh::MESH_REACH`]), and a
+/// changed voxel away from the surface is drawn by nothing. The most they
+/// may be is [`Boxes::reached`], and [`Marks`] asks for both.
 pub fn assert_marked_where_drawn_differently(
     before: &BTreeMap<BrickCoord, Vec<u8>>,
     after: &BTreeMap<BrickCoord, Vec<u8>>,
@@ -304,6 +304,65 @@ pub fn assert_marked_where_drawn_differently(
         .filter(|coord| !marked.contains(coord))
         .collect();
     assert!(stale.is_empty(), "{what}: drawn differently and not marked for the remesh: {stale:?}");
+}
+
+/// Assert that `marked` has no brick but those of `reached`
+/// ([`Boxes::reached`]): the other end of
+/// [`assert_marked_where_drawn_differently`].
+pub fn assert_marked_no_more_than(
+    reached: &BTreeSet<BrickCoord>,
+    marked: &[BrickCoord],
+    what: &str,
+) {
+    let over: BTreeSet<_> = marked.iter().filter(|coord| !reached.contains(coord)).collect();
+    assert!(
+        over.is_empty(),
+        "{what}: marked for the remesh and nothing its mesh reads was changed: {over:?}"
+    );
+}
+
+/// What a body marks for the remesh, held from both ends after each step of
+/// a test: every brick drawn differently is marked, and none that reads
+/// nothing changed.
+pub struct Marks {
+    drawn: BTreeMap<BrickCoord, Vec<u8>>,
+    /// The body as the edit or the gesture found it.
+    start: Kept,
+    /// What a gesture has changed of `start` by its last step.
+    laid: Boxes,
+}
+
+impl Marks {
+    /// From `volume` as it stands, whose marks are taken.
+    pub fn of(volume: &mut Volume) -> Self {
+        volume.take_dirty(&mut Vec::new());
+        Marks { drawn: meshes(volume), start: Kept::of(volume), laid: Boxes::default() }
+    }
+
+    /// Take what one edit marked and hold it to what the edit did. How many
+    /// bricks it marked and how many are drawn differently.
+    pub fn hold(&mut self, volume: &mut Volume, what: &str) -> (usize, usize) {
+        let held = self.hold_step(volume, what);
+        self.start.changes(volume);
+        self.laid = Boxes::default();
+        held
+    }
+
+    /// [`Marks::hold`] for one step of a gesture that puts back what it
+    /// changed and lays it again from where it began: what the last step
+    /// changed may be marked as well as what this one does.
+    pub fn hold_step(&mut self, volume: &mut Volume, what: &str) -> (usize, usize) {
+        let mut marked = Vec::new();
+        volume.take_dirty(&mut marked);
+        let now = meshes(volume);
+        assert_marked_where_drawn_differently(&self.drawn, &now, &marked, what);
+        let last = std::mem::replace(&mut self.laid, self.start.boxes(volume));
+        let reached = last.with(self.start.boxes(volume)).reached();
+        assert_marked_no_more_than(&reached, &marked, what);
+        let differently = bricks_drawn_differently(&self.drawn, &now).len();
+        self.drawn = now;
+        (marked.len(), differently)
+    }
 }
 
 /// How many even steps [`float_in`] divides a range into: as many as an f32

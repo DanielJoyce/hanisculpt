@@ -33,12 +33,13 @@
 //! * **A bend is at most half a turn.** Past that the arc's inverse is not
 //!   one to one with the angle `atan2` gives.
 
+use std::f32::consts::FRAC_PI_2;
+
 use contracts::debug_requires;
 use glam::{IVec3, Quat, Vec3};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
 
-use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::brick::{Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::rebuild::by_places;
 use crate::region::nearest_voxel;
 use crate::shell::settled;
@@ -258,6 +259,156 @@ impl Frame {
             }
         }
     }
+
+    /// The box of everywhere [`Frame::forward`] takes the points of the box
+    /// from `low` to `high`, but for rounding.
+    ///
+    /// Worked out and not sampled. With its place along the axis fixed a
+    /// point moves in a straight line as its place across does, so the ends
+    /// are at the box's corners across. Along the axis a taper only grows or
+    /// only shrinks, and its ends are the box's; what a twist or a bend turns
+    /// is at an end of the box, or where it has come round to a quarter turn.
+    fn forward_box(&self, low: Vec3, high: Vec3) -> (Vec3, Vec3) {
+        let mut found = Reach::new(|p| self.forward(p));
+        for corner in corners(low, high) {
+            found.take(corner);
+            match self.how.kind {
+                DeformKind::Twist => self.quarters(corner, self.twist_quarter(), low, high),
+                DeformKind::Bend => self.bend_quarters(corner, low, high),
+                DeformKind::Taper => [None; 4],
+            }
+            .into_iter()
+            .flatten()
+            .for_each(|place| found.take(place));
+        }
+        found.done()
+    }
+
+    /// The box of everywhere [`Frame::inverse`] says the points of the box
+    /// from `low` to `high` came from, but for rounding: worked out as
+    /// [`Frame::forward_box`] is.
+    fn inverse_box(&self, low: Vec3, high: Vec3) -> (Vec3, Vec3) {
+        let mut found = Reach::new(|p| self.inverse(p));
+        for corner in corners(low, high) {
+            found.take(corner);
+            if self.how.kind == DeformKind::Twist {
+                (self.quarters(corner, -self.twist_quarter(), low, high).into_iter().flatten())
+                    .for_each(|place| found.take(place));
+            }
+        }
+        let radius = (self.how.kind == DeformKind::Bend).then(|| self.radius()).flatten();
+        if let Some(radius) = radius {
+            // How far a point is from the arc's centre says how far across it
+            // was, and which way it is from there how far along. The farthest
+            // is a corner, and so are the ends of the ways, of a box with
+            // neither the centre in it nor the line past it.
+            let centre = self.bend_join(radius, 0.0, Vec3::ZERO);
+            found.take(centre.clamp(low, high));
+            let ((from, start, _), (to, end, _)) = (self.bend_parts(low), self.bend_parts(high));
+            // Over that line the way jumps from half a turn to half a turn
+            // the other way, and either is where a point beside it came from.
+            let past = if radius > 0.0 { to >= radius } else { from <= radius };
+            if past && start <= 0.0 && end >= 0.0 {
+                let half_turn = std::f32::consts::PI * radius;
+                for along in [-half_turn, half_turn] {
+                    found.hold_along(self.axis, along + self.base);
+                }
+            }
+        }
+        found.done()
+    }
+
+    /// How far along the axis a twist takes to turn by a quarter.
+    fn twist_quarter(&self) -> f32 {
+        self.length * 90.0 / self.how.amount
+    }
+
+    /// The places on the line along the axis through `corner`, in the box
+    /// from `low` to `high`, where a turn by a quarter every `quarter` along
+    /// it has brought the line square to the axes across: four, which are
+    /// all the ways there are, where there are more.
+    fn quarters(&self, corner: Vec3, quarter: f32, low: Vec3, high: Vec3) -> [Option<Vec3>; 4] {
+        let out = corner - self.centre;
+        let up = self.axis.cross(self.toward);
+        let already = out.dot(up).atan2(out.dot(self.toward)) / FRAC_PI_2;
+        self.at_quarters(corner, already, quarter, low, high)
+    }
+
+    /// The same for a bend, which turns every line along the axis from
+    /// straight on.
+    fn bend_quarters(&self, corner: Vec3, low: Vec3, high: Vec3) -> [Option<Vec3>; 4] {
+        self.radius().map_or([None; 4], |radius| {
+            self.at_quarters(corner, 0.0, radius * FRAC_PI_2, low, high)
+        })
+    }
+
+    fn at_quarters(
+        &self,
+        corner: Vec3,
+        already: f32,
+        quarter: f32,
+        low: Vec3,
+        high: Vec3,
+    ) -> [Option<Vec3>; 4] {
+        let (low, high) = (low.dot(self.axis), high.dot(self.axis));
+        let turned = |along: f32| already + (along - self.base) / quarter;
+        let (from, to) = (turned(low).min(turned(high)), turned(low).max(turned(high)));
+        std::array::from_fn(|step| {
+            let whole = from.ceil() + step as f32;
+            (quarter.is_finite() && whole <= to).then(|| {
+                let along = (self.base + (whole - already) * quarter).clamp(low, high);
+                corner + (along - corner.dot(self.axis)) * self.axis
+            })
+        })
+    }
+}
+
+/// The eight corners of a box.
+fn corners(low: Vec3, high: Vec3) -> [Vec3; 8] {
+    std::array::from_fn(|corner| {
+        let bit = |bit: usize| corner >> bit & 1 == 1;
+        Vec3::select(glam::BVec3::new(bit(0), bit(1), bit(2)), high, low)
+    })
+}
+
+/// The box round where a map takes the places it is given.
+struct Reach<F> {
+    map: F,
+    low: Vec3,
+    high: Vec3,
+}
+
+impl<F: Fn(Vec3) -> Vec3> Reach<F> {
+    fn new(map: F) -> Self {
+        Reach { map, low: Vec3::INFINITY, high: Vec3::NEG_INFINITY }
+    }
+
+    fn take(&mut self, place: Vec3) {
+        let at = (self.map)(place);
+        (self.low, self.high) = (self.low.min(at), self.high.max(at));
+    }
+
+    /// Reach `to` along `axis`, one of the world's, and no farther across.
+    fn hold_along(&mut self, axis: Vec3, to: f32) {
+        self.low += (to - self.low.dot(axis)).min(0.0) * axis;
+        self.high += (to - self.high.dot(axis)).max(0.0) * axis;
+    }
+
+    fn done(self) -> (Vec3, Vec3) {
+        (self.low, self.high)
+    }
+}
+
+/// How far out the last bits of a place worked out may put it, in voxels: a
+/// hundredth is some ten times what they come to ten thousand voxels from
+/// the origin (arithmetic).
+const ROUNDING: f32 = 0.01;
+
+/// The voxels round every place in the box from `low` to `high`: those a read
+/// anywhere in it is a blend of.
+fn voxels_round((low, high): (Vec3, Vec3), voxel_size: f32) -> (IVec3, IVec3) {
+    let (low, high) = (low / voxel_size - ROUNDING, high / voxel_size + ROUNDING);
+    (low.floor().as_ivec3(), high.ceil().as_ivec3())
 }
 
 impl Volume {
@@ -275,8 +426,8 @@ impl Volume {
         Ok(self.deformed_in(&frame, &coords))
     }
 
-    /// The bricks this body can come to be in: those meeting the forward
-    /// image of the box of what it holds, sampled on a grid and padded.
+    /// The bricks this body can come to be in: those meeting the box of where
+    /// the box of what it holds goes ([`Frame::forward_box`]).
     ///
     /// Of the box of its voxels and not of its stored bricks, which round out
     /// to 32 voxels. A taper goes on past the ends of the body, so on a plate
@@ -286,23 +437,9 @@ impl Volume {
         let voxel_size = self.voxel_size();
         let (low, high) = self.material_bounds()?;
         // What is read between voxels reaches one past the last of them.
-        let (low, high) = (low - voxel_size, high + voxel_size);
-        let mut reach_low = Vec3::splat(f32::INFINITY);
-        let mut reach_high = Vec3::splat(f32::NEG_INFINITY);
-        const STEPS: usize = 12;
-        for k in 0..=STEPS {
-            for j in 0..=STEPS {
-                for i in 0..=STEPS {
-                    let t = Vec3::new(i as f32, j as f32, k as f32) / STEPS as f32;
-                    let moved = frame.forward(low + (high - low) * t);
-                    reach_low = reach_low.min(moved);
-                    reach_high = reach_high.max(moved);
-                }
-            }
-        }
-        let pad = (high - low).max_element() / STEPS as f32 + 4.0 * voxel_size;
-        let first = BrickCoord::containing(((reach_low - pad) / voxel_size).floor().as_ivec3()).0;
-        let last = BrickCoord::containing(((reach_high + pad) / voxel_size).ceil().as_ivec3()).0;
+        let goes = frame.forward_box(low - voxel_size, high + voxel_size);
+        let (first, last) = voxels_round(goes, voxel_size);
+        let (first, last) = (BrickCoord::containing(first).0, BrickCoord::containing(last).0);
         let mut coords = Vec::new();
         for z in first.z..=last.z {
             for y in first.y..=last.y {
@@ -321,45 +458,15 @@ impl Volume {
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
             .filter_map(|&coord| {
-                let origin = coord.origin();
-                // What the brick's source covers: its inverse image, sampled
-                // at 27 points and padded for the curve between them.
-                let mut source_low = IVec3::MAX;
-                let mut source_high = IVec3::MIN;
-                for k in 0..3 {
-                    for j in 0..3 {
-                        for i in 0..3 {
-                            let local = IVec3::new(i, j, k) * (BRICK_DIM as i32 - 1) / 2;
-                            let at = (origin + local).as_vec3() * voxel_size;
-                            let from = (frame.inverse(at) / voxel_size).round().as_ivec3();
-                            source_low = source_low.min(from);
-                            source_high = source_high.max(from);
-                        }
-                    }
-                }
-                let slack = IVec3::splat(BRICK_DIM as i32 / 2 + 2);
-                let from = BrickCoord::containing(source_low - slack).0;
-                let to = BrickCoord::containing(source_high + slack).0;
-                let mut fills = FxHashSet::default();
-                let mut detail = false;
-                'scan: for z in from.z..=to.z {
-                    for y in from.y..=to.y {
-                        for x in from.x..=to.x {
-                            match self.brick_fill(BrickCoord::new(x, y, z)) {
-                                Some(value) => {
-                                    fills.insert(value.to_bits());
-                                }
-                                None => {
-                                    detail = true;
-                                    break 'scan;
-                                }
-                            }
-                        }
-                    }
-                }
-                if !detail && fills.len() == 1 {
-                    let value = f32::from_bits(*fills.iter().next()?);
-                    return (value <= INSIDE).then_some((coord, Brick::Uniform(INSIDE)));
+                let (origin, end) = (coord.origin(), coord.max_voxel());
+                // What every voxel of it is read from. All one end of the
+                // band, and so is the brick (issue 709: this was judged from
+                // 27 places in the brick and 18 voxels round them, which a
+                // strong twist stepped over).
+                let [low, high] = [origin, end].map(|voxel| voxel.as_vec3() * voxel_size);
+                let (low, high) = voxels_round(frame.inverse_box(low, high), voxel_size);
+                if let Some(value) = self.one_end_in(low, high) {
+                    return (value == INSIDE).then_some((coord, Brick::Uniform(INSIDE)));
                 }
                 let mut brick = Brick::dense_filled(OUTSIDE);
                 let from = |voxel: IVec3| frame.inverse(voxel.as_vec3() * voxel_size);
@@ -493,6 +600,94 @@ mod tests {
                     .flat_map(move |y| (first.x..=last.x).map(move |x| BrickCoord::new(x, y, z)))
             })
             .collect()
+    }
+
+    /// The amount a share `of_range` of the way through what the application
+    /// offers.
+    fn amount_of(kind: DeformKind, of_range: f32) -> f32 {
+        match kind {
+            DeformKind::Twist => (of_range * 2.0 - 1.0) * 720.0,
+            DeformKind::Bend => (of_range * 2.0 - 1.0) * MAX_BEND_DEGREES,
+            DeformKind::Taper => MIN_TAPER + of_range * (4.0 - MIN_TAPER),
+        }
+    }
+
+    /// A box `size` voxels a side, its lowest corner at `corner`.
+    fn block(corner: Vec3, size: Vec3) -> Volume {
+        let half = size * 0.5;
+        let middle = corner + half;
+        let mut volume = Volume::new(1.0);
+        volume.edit_box(corner - 5.0, corner + size + 5.0, move |p, _| {
+            let outside = (p - middle).abs() - half;
+            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            distance.clamp(INSIDE, OUTSIDE)
+        });
+        volume
+    }
+
+    /// How many voxels of `body` deformed are not what reading each one from
+    /// where it came gives, in the bricks it is worked out in and one more
+    /// each way.
+    fn unlike_every_voxel(body: &Volume, how: Deformation) -> usize {
+        let deformed = body.deformed(how).expect("a surface");
+        let frame = frame_of(body, how);
+        let coords = grown(&body.where_it_goes(&frame).expect("a body"), 1);
+        let unlike = |coord: &BrickCoord| {
+            let mut sampler = body.sampler();
+            let voxels = (0..32 * 32 * 32).filter(|index| {
+                let voxel =
+                    coord.origin() + IVec3::new(index % 32, index / 32 % 32, index / (32 * 32));
+                let from = frame.inverse(voxel.as_vec3() * body.voxel_size());
+                let wanted = sampler.sample(from).clamp(INSIDE, OUTSIDE);
+                deformed.sample_voxel(voxel).to_bits() != wanted.to_bits()
+            });
+            voxels.count()
+        };
+        coords.par_iter().map(unlike).sum()
+    }
+
+    /// Issue 709: a wide thin body twisted hard about a short axis sweeps
+    /// round between any few places of a brick, and pieces of it were left
+    /// out where none of them met it. Each is every voxel read.
+    #[test]
+    fn a_long_thin_body_twisted_hard_is_whole() {
+        let blade = block(Vec3::new(-120.0, -40.0, -4.0), Vec3::new(240.0, 80.0, 8.0));
+        let bar = block(Vec3::new(-80.0, -8.0, -8.0), Vec3::new(160.0, 16.0, 16.0));
+        for (body, axis) in [(&blade, Axis::Z), (&blade, Axis::Y), (&bar, Axis::Y)] {
+            for amount in [180.0, -360.0] {
+                let how = Deformation { kind: DeformKind::Twist, axis, amount };
+                let unlike = unlike_every_voxel(body, how);
+                assert_eq!(unlike, 0, "{unlike} voxels are not what was there: {how:?}");
+            }
+        }
+    }
+
+    /// A place in the box of `size` from `low` that a deform takes, or says
+    /// came from, out of the voxels worked out for the box ([`voxels_round`]).
+    fn out_of_its_box(how: Deformation, low: Vec3, size: Vec3) -> Option<String> {
+        let frame = Frame::new(how, Vec3::new(-12.0, -6.0, -4.0), Vec3::new(12.0, 6.0, 4.0));
+        let boxes = [frame.forward_box(low, low + size), frame.inverse_box(low, low + size)]
+            .map(|ends| voxels_round(ends, 1.0));
+        (0..17 * 17 * 17).find_map(|index| {
+            let step = IVec3::new(index % 17, index / 17 % 17, index / 289).as_vec3() / 16.0;
+            let p = low + size * step;
+            boxes.iter().zip([frame.forward(p), frame.inverse(p)]).find_map(
+                |((least, most), at)| {
+                    let (first, last) = (at.floor().as_ivec3(), at.ceil().as_ivec3());
+                    let held = first.cmpge(*least).all() && last.cmple(*most).all();
+                    (!held).then(|| format!("{how:?}: {p} is at {at}, out of {least} to {most}"))
+                },
+            )
+        })
+    }
+
+    /// 20 and 21 across is 29 out, a whole voxel: come round to a quarter it
+    /// is at 29 but for the last bit, and a read there is of the thirtieth.
+    #[test]
+    fn a_box_that_ends_on_a_voxel_holds_the_last_bit() {
+        let how = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: -405.0 };
+        let (low, high) = (Vec3::new(-21.0, -10.0, -20.0), Vec3::new(0.0, -4.0, 0.0));
+        assert_eq!(out_of_its_box(how, low, high - low), None);
     }
 
     /// Issue 682: a body with no length along the axis has no far end to
@@ -707,12 +902,7 @@ mod tests {
                 3 => two_parts(),
                 more => layers(more - 3),
             };
-            let amount = match kind {
-                DeformKind::Twist => (of_range * 2.0 - 1.0) * 720.0,
-                DeformKind::Bend => (of_range * 2.0 - 1.0) * MAX_BEND_DEGREES,
-                DeformKind::Taper => MIN_TAPER + of_range * (4.0 - MIN_TAPER),
-            };
-            let how = Deformation { kind, axis, amount };
+            let how = Deformation { kind, axis, amount: amount_of(kind, of_range) };
             let Ok(deformed) = body.deformed(how) else {
                 return Ok(());
             };
@@ -720,6 +910,30 @@ mod tests {
             let coords = body.where_it_goes(&frame).expect("a body");
             let wide = body.deformed_in(&frame, &grown(&coords, 2));
             prop_assert!(crate::testing::same_bricks_and_field(&deformed, &wide), "{:?}", how);
+        }
+
+        /// The voxels worked out for a box hold those a read at any place in it
+        /// is a blend of, both ways round. Whole places and eighths of a turn
+        /// are asked as often as any others: there an end is on a voxel, and
+        /// the last bits of it say which side.
+        #[test]
+        fn a_box_holds_where_every_point_of_it_goes(
+            kind in prop::sample::select(DeformKind::ALL.to_vec()),
+            axis in prop::sample::select(Axis::ALL.to_vec()),
+            of_range in crate::testing::float_in(0.0..1.0),
+            corner in [crate::testing::float_in(-30.0..30.0), crate::testing::float_in(-30.0..30.0), crate::testing::float_in(-30.0..30.0)],
+            size in [crate::testing::float_in(0.0..30.0), crate::testing::float_in(0.0..30.0), crate::testing::float_in(0.0..30.0)],
+            whole in any::<bool>(),
+        ) {
+            let (mut low, mut size) = (Vec3::from_array(corner), Vec3::from_array(size));
+            let mut amount = amount_of(kind, of_range);
+            if whole {
+                (low, size) = (low.round(), size.round());
+                let step = if kind == DeformKind::Taper { 0.25 } else { 45.0 };
+                amount = (amount / step).round() * step;
+            }
+            let out = out_of_its_box(Deformation { kind, axis, amount }, low, size);
+            prop_assert!(out.is_none(), "{}", out.unwrap_or_default());
         }
 
         #[test]

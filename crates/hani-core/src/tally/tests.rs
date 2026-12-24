@@ -226,8 +226,9 @@ fn a_body_copied_whole_copies_each_brick_when_it_is_written() {
 }
 
 /// A plane at 14 with everything past it cut away, over a body of two bricks:
-/// the first is crossed, and every voxel of it is gone over; the second is
-/// dropped, and no voxel of it is.
+/// the first is crossed, and every voxel of it is gone over in a copy, which
+/// is the body's if the cut moved one; the second is dropped, and no voxel of
+/// it is.
 #[test]
 fn a_cut_goes_over_the_whole_of_a_brick_it_crosses_and_none_of_one_it_drops() {
     let mut volume = one_brick();
@@ -237,11 +238,12 @@ fn a_cut_goes_over_the_whole_of_a_brick_it_crosses_and_none_of_one_it_drops() {
     let plane = ClipPlane::new(Vec3::splat(14.0), Vec3::X).expect("a direction");
     let (counts, tally) = counted(|| volume.clip(plane));
     assert_eq!((counts.crossed, counts.removed), (1, 1));
-    assert_eq!(tally, visited_field(BRICK));
+    assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(BRICK) });
 
-    // Both bricks and every brick round them: four by three by three.
+    // Both bricks and none round them: what was in them is ten voxels off
+    // their faces.
     let ((), tally) = counted(|| volume.take_dirty(&mut Vec::new()));
-    assert_eq!(tally, Tally { marked: 36, ..Tally::default() });
+    assert_eq!(tally, Tally { marked: 2, ..Tally::default() });
 }
 
 /// Two bodies that share one brick, and one of them has a second: the shared

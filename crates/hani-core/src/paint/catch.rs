@@ -655,7 +655,7 @@ impl Volume {
         );
         let last_cell = IVec3::splat(crate::brick::APRON_DIM as i32 - 2);
         for coord in crate::paint::field::bricks_between(first, last) {
-            let low = coord.origin() - IVec3::ONE;
+            let low = coord.apron_origin();
             let (from, to) = ((cells_lo - low).max(IVec3::ZERO), (cells_hi - low).min(last_cell));
             if from.cmpgt(to).any() {
                 continue;

@@ -45,11 +45,10 @@ use crate::body::{Document, Node, NodeId};
 /// Its order is the table's, and so the file's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
-    /// Each body's paint, for the bodies whose paint is one plain layer. See
-    /// `paint/file.rs`.
+    /// Each body's paint, for the bodies whose one layer was never changed.
+    /// See `paint/file.rs`.
     Paint,
-    /// Each body's stack of layers, for the bodies that have more than one
-    /// plain layer. See `paint/layer_file.rs`.
+    /// Each body's stack of layers, for the other bodies. See `paint/layer_file.rs`.
     Layers,
     /// The reference pictures and the floor. See `reference.rs`.
     References,
@@ -228,13 +227,13 @@ fn read_tag(input: &mut impl Read) -> Result<Option<[u8; 8]>> {
     }
 }
 
-/// Each body's paint where it is one plain layer, and nothing for a body
-/// with a stack, whose paint is all in [`Section::Layers`].
+/// Each body's paint where its one layer is the implicit one, and nothing for
+/// a body with a stack, whose paint is all in [`Section::Layers`].
 fn encode_paint(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
     let empty = crate::paint::field::PaintField::default();
     let fields: Vec<&crate::paint::field::PaintField> = doc
         .bodies()
-        .map(|(_, volume)| if volume.layers().is_plain() { volume.paint() } else { &empty })
+        .map(|(_, volume)| if volume.layers().is_implicit() { volume.paint() } else { &empty })
         .collect();
     crate::paint::file::encode(fields.iter().copied())
 }
@@ -252,11 +251,12 @@ fn decode_paint(
     Ok(())
 }
 
-/// Each body's stack, or nothing for a body whose paint is one plain layer.
+/// Each body's stack, or nothing for a body whose one layer is the implicit
+/// one.
 fn encode_layers(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
     let stacks: Vec<_> = doc
         .bodies()
-        .map(|(_, volume)| (!volume.layers().is_plain()).then(|| volume.layer_state()))
+        .map(|(_, volume)| (!volume.layers().is_implicit()).then(|| volume.layer_state()))
         .collect();
     crate::paint::layer_file::encode(&stacks)
 }

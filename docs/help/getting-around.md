@@ -592,6 +592,10 @@ it. It is draped on the surface under it, and where the map does nothing
 the model is left exactly as it was. Ctrl or Alt turns it inside out, so
 that what it raised is dug.
 
+Where the model ends under a map, what the map raises stands out past the
+edge as if the surface went on level there. A step down that is within half
+the map's width is still surface, and the map is draped down it.
+
 - **How big.** A map can be dragged out only so far: how far turns on the
   map, on the surface under it and on the symmetry that is on. Past that it
   stays at its largest as you go on dragging, and the status line says *At

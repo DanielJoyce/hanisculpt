@@ -10,10 +10,10 @@
 //!
 //! Two questions, and two ramps, because side on is where they part:
 //!
-//! - [`Side::takes`]: how much of what a stamp lays goes on a voxel. **All** of it
-//!   down to side on, a right angle from the way the stamp is pressed, and
-//!   **none** from [`TURNED_AWAY`] on. The side of a cube beside an edge, the
-//!   rim of a wall and the wall of a groove are side on to a stamp on the
+//! - [`Side::takes`]: how much of what a stamp lays goes on a voxel. **All**
+//!   of it down to side on, a right angle from the way the stamp is pressed,
+//!   and **none** from [`TURNED_AWAY`] on. The side of a cube beside an edge,
+//!   the rim of a wall and the wall of a groove are side on to a stamp on the
 //!   flat beside them, and are painted by it.
 //! - [`speaks`]: how much a voxel counts where a stamp asks what is under
 //!   it. None of it side on, all of it from about seventy degrees up. Smooth
@@ -107,9 +107,9 @@ pub(crate) fn between(one: Vec3, other: Vec3) -> Vec3 {
     (one.normalize_or_zero() + other.normalize_or_zero()).normalize_or_zero()
 }
 
-/// `stamp`, a brush of `radius` set down on `volume`, with the way its side
-/// of the model faces under the whole footprint worked out, beside the way at
-/// the one point under its middle. Asked once a stamp, before its mirrors, by all
+/// `stamp`, a brush of `radius` set down on `volume`, with the way its side of
+/// the model faces under the whole footprint worked out, beside the way at the
+/// one point under its middle. Asked once a stamp, before its mirrors, by all
 /// that lays by a brush's reach.
 ///
 /// Dabbed on the flank of a rivet or a wart, the slope at the point is that

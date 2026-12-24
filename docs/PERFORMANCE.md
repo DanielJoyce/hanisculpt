@@ -4203,6 +4203,35 @@ finest level of up to 256 MB (arithmetic), which is kept until the library
 is read again; one that leans no further than its own half-width, about
 27 MB, and the Stud's is about 4.
 
+### A map over the end of a model (2026-12-24, issue 707)
+
+Where a model ends inside a map's square the ground is now taken to go on,
+and not to be half a square down. Not a change for speed: what is said here is
+that it costs none. Where the ground ends there is a little less to ask, since
+the shape is no longer draped down a cliff.
+
+Release, a cloud container of 4 processors (Xeon at 2.30 GHz), load 2.6 to
+3.2 with nothing else building, `main` (`3bfb9aa`) and the branch by turns,
+six runs of each. The median of the runs, each the median of 20 stamps
+(`what_a_stamp_costs`, which now has a ball of 60 voxels besides the one of
+200), milliseconds, at 240 voxels across:
+
+| | Ball | Before | After | Blocks asked, before | after |
+|---|---:|---:|---:|---:|---:|
+| Stud | 200 | 20.8 | 20.5 | 13,418 | the same |
+| Horn | 200 | 11.3 | 11.4 | 6,949 | the same |
+| Shingle | 200 | 15.3 | 15.2 | 9,880 | the same |
+| Leaning | 200 | 48.4 | 48.1 | 32,469 | 32,381 |
+| Stud | 60 | 24.8 | 22.7 | 16,790 | 15,162 |
+| Horn | 60 | 13.0 | 13.0 | 8,310 | 8,057 |
+| Shingle | 60 | 18.6 | 16.5 | 12,417 | 10,794 |
+| Leaning | 60 | 45.6 | 45.0 | 31,527 | 29,540 |
+
+A whole move in Sculpt at the map's largest, by `what_a_move_of_a_map_costs`,
+the median of three runs: Stud 44.1 before and 44.6 after, Horn 28.1 and 28.9,
+Shingle 43.0 (37.8 to 45.8) and 45.5 (44.6 to 45.6), which is within what the
+runs differ by.
+
 ### A map that leans past its square (2026-12-24, issue 670)
 
 Such a map was hollow past the square's edge, since a voxel deep in the
@@ -4755,7 +4784,7 @@ cost the same.
    the paint's, 3,706 ms are the merge's union, which is a loop of its own and
    wants a mend of its own, 738 the resample's, and about 1,200 `edit_paint`'s.
    The marks (issue 664) are the last part of this step: at most 865 ms of the
-   whole table.
+   whole table. (Done since: "An edit marks what it changed", below.)
 2. **Step 4 next, long work off the drawing thread.** Seven operations hold it
    for over 100 ms in one message that is not copying: the merge, the resample,
    the revolve, the ball, the loop, the masked Move and the straight cut. The
@@ -5521,6 +5550,92 @@ Not done: the autosave, which could write a copy on a thread of its own, and the
 save of a document past half the memory ceiling, which still holds the window
 (both are issue 661).
 
+### An edit marks what it changed (2026-12-24, issues 508 and 664)
+
+An edit marked for the remesh every block its box reached, changed or not. It
+now marks by the box round the voxels it changed in each block, grown by what a
+mesh reads past them (`volume/altered.rs`), and so do undo, a stamp set down
+again, a cut and a merge. How many blocks the operations of the profile mark, by
+`what_the_operations_count`, which the load does not touch:
+
+| | Marked, before | After | Drawn differently |
+|---|---:|---:|---:|
+| Draw, 3 mm | 928 | 462 | 208 |
+| Draw, largest | 3,536 | 681 | 276 |
+| Smooth, largest | 3,536 | 620 | 279 |
+| Move, largest, over a mask | 7,352 | 3,932 | 974 |
+| Move, largest, no mask | 7,389 | 3,307 | 1,556 |
+| Paint, 3 mm | 772 | 425 | 191 |
+| A ball set down, 240 px | 43,355 | 42,521 | 11,534 |
+| A map set down, at its largest | 2,848 | 1,376 | 811 |
+| A straight cut | 7,498 | 5,485 | 2,029 |
+| A drawn cut, a loop | 3,064 | 2,100 | 1,016 |
+| A revolve | 4,960 | 4,960 | 1,379 |
+| A merge of two bodies | 23,293 | 23,293 | 4,223 |
+| A resample to half the voxel | 23,293 | 23,293 | 5,230 |
+| An undo of the wide Smooth | 315 | 159 | 65 |
+
+The ball, the revolve, the merge and the resample mark whole bodies, for reasons
+of their own, and are as they were. Without those four it is 5.0 marked for one
+drawn differently before and 2.5 after (arithmetic). What is left over is the
+grown box: a mesh reads two voxels past its block, and what is there does not
+always change its triangles.
+
+**The times**, by `what_the_operations_take`, in ms: `main` before the change and
+again after it, with the change between. The load at the beginning of the three
+runs was 6.7, 8.2 and 7.3. The six operations whose meshing moved most:
+
+| | Whole, before | After | Meshing, before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 85.8, 85.5 | 80.2 | 18.4, 18.3 | 14.0 |
+| Draw, largest | 166.3, 166.2 | 150.3 | 31.9, 32.5 | 16.5 |
+| Smooth, largest | 155.3, 153.5 | 137.6 | 32.5, 32.5 | 14.8 |
+| Move, largest, over a mask | 1,649.1, 1,669.0 | 1,670.7 | 87.5, 87.9 | 64.2 |
+| Move, largest, no mask | 712.8, 707.3 | 745.0 | 96.3, 96.8 | 69.8 |
+| A map set down, at its largest | 208.2, 208.0 | 207.6 | 38.1, 37.6 | 30.7 |
+
+The two Moves are no quicker as a whole: meshing is a small part of them, and the
+whole of the second went from 680 to 745 over four runs with the change in. The
+straight cut is even (118.0 and 119.4, then 121.6): it saves 6 ms of meshing and
+spends 10 on finding what it changed of blocks it used to drop unread. The merge
+is 398.6 and 399.4, then 405.8. The map copies for 8.7 ms where it was 3.4, and
+the undo for 6.0 where it was 4.3 and 4.4: they read what they put back. Meshing
+over the whole table is 940 and 956 before and 840 after (arithmetic).
+
+**A stroke**, by `what_a_stroke_costs` in the same three runs, edit and remesh
+over the stroke, in ms:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, the ball it opens with, 3 mm | 22.1 + 28.4, 22.4 + 30.7 | 23.8 + 30.4 |
+| The same, creases on | 21.1 + 59.8, 24.0 + 63.1 | 22.3 + 59.0 |
+| Smooth, the ball it opens with, 3 mm | 48.7 + 28.8, 49.0 + 27.0 | 49.9 + 30.1 |
+| Draw, four times the voxels across, 3 mm | 173.9 + 69.9, 174.3 + 70.0 | 175.4 + 58.1 |
+| Draw, four times the voxels across, 8 mm | 479.5 + 113.9, 449.2 + 107.6 | 418.3 + 77.5 |
+| Smooth, four times the voxels across, 8 mm | 438.3 + 114.7, 422.3 + 101.3 | 450.5 + 83.5 |
+
+On the smallest model the edit is about 1 ms longer over a stroke of 122 frames.
+Fewer blocks are meshed there (492 where it was 604), and what that saves is
+less than these rows differ by between runs of one build. With creases on, the
+review of pull request 698 found the stroke dearer, edit and remesh together:
+77.6 and 75.2 ms on `main`, 80.8 and 81.9 with the change, by turns, load 3.1 to
+7.5. That is about 0.04 ms a frame (arithmetic).
+
+**The first try was slower than what it saved.** It compared every voxel of
+every row that had changed. The merge went from 397 to 496 ms, the straight cut
+from 120 to 140, and the largest Draw from 168 to 185. Three things put that
+right. A block's box is looked for from its faces inward, no further than the
+first change. A brush does not look at a row that the box so far has in it. And a
+block that a merge brings where there was none is marked whole, not read.
+
+The instrument was at fault in one row: the strokes made before its undo left
+meshes the renderer was never given, and each counted as drawn differently by
+the undo. 120 was 65. It now also fails if an operation leaves a block drawn as
+it was that ought to be drawn differently.
+
+Not done: the merge, a split, a new body and the resample still have the
+application mark every body whole.
+
 ### A fill's walk through the band (issue 686, 2026-12-24)
 
 Made for what it paints and not for speed: the walk asked the six voxels
@@ -5699,3 +5814,22 @@ of the tables above. Least / median in ms:
 The sum of every bit is the same in every row. A ball gains nothing: its
 voxels fill the box of its bricks but for part of one, and what the twist
 costs there is the rebuild itself.
+
+### A deform's boxes, worked out and not sampled (issue 709, 2026-12-24)
+
+Which bricks a deform makes, and which of those are all one value, were judged
+from a few places in each box with a fixed number of voxels added round them.
+A hard twist steps over that. Both boxes are worked out from the deform now,
+and they are smaller than the padded ones, so more bricks are known to be of
+one value without a voxel of them being read. `rebuild_costs`, release, 7 runs
+of each row, before and after by turns and three times over, load 2.8 to 3.6 on
+a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
+
+| Row | Before | After |
+|---|---:|---:|
+| The ball of 30 mm, twisted by 90 degrees | 960 / 1,086, 859 / 870, 853 / 977 | 434 / 443, 437 / 464, 431 / 453 |
+| The same, painted and masked | 1,596 / 1,632, 1,506 / 1,515, 1,526 / 1,562 | 1,090 / 1,095, 1,095 / 1,113, 1,087 / 1,120 |
+| A plate 40 mm square and half a voxel thick, tapered to 0.5 | 171 / 181, 160 / 164, 159 / 162 | 75 / 78, 74 / 78, 76 / 81 |
+
+The sum of every bit is the same in every row. Not timed: a bend, and the whole
+of letting go of the gizmo in the application.

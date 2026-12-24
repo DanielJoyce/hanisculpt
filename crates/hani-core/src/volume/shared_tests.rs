@@ -136,7 +136,7 @@ impl Sculpted {
             Act::Push(lo, hi, by) => push(body, lo, hi, by),
             Act::Colour(lo, hi, by) => colour(body, lo, hi, by),
             Act::Voxel(at, by) => {
-                body.mask_mut().write(at, by);
+                body.mask_mut_unrecorded().write(at, by);
                 body.paint_mut().write(at, tone(by));
             }
             Act::Stroke { lo, hi, by, again } => {
@@ -265,7 +265,7 @@ fn what_an_edit_leaves_as_it_was_is_still_shared() {
         ("the paint's edit", |copy, _| copy.edit_paint(ALL.0, ALL.1, |_, _, held, _| held)),
         ("a voxel of the mask", |copy, _| {
             let held = copy.mask().at(ON_IT);
-            copy.mask_mut().write(ON_IT, held);
+            copy.mask_mut_unrecorded().write(ON_IT, held);
         }),
         ("a voxel of the paint", |copy, _| {
             let held = copy.paint().at(ON_IT);
