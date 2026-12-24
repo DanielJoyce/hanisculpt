@@ -50,7 +50,7 @@ const _: () = assert!(DIM == 32, "a line of a brick is held in a u32");
 /// A bit for each voxel of a brick: a `u32` a line, voxel `x` at bit `x`,
 /// lines indexed `y + z * 32`.
 pub(crate) type Bits = [u32; DIM * DIM];
-pub(super) const NO_BITS: Bits = [0; DIM * DIM];
+pub(crate) const NO_BITS: Bits = [0; DIM * DIM];
 
 /// The furthest reach the wearing away is done for: with the brick's own 32
 /// voxels, this many either side still fit one `u64`.
@@ -265,7 +265,7 @@ pub(super) fn all_at(row: &[f32], end: f32) -> bool {
 /// Which voxels of one line are in the band, and so can hold paint:
 /// [`crate::paint::field::PaintField::paintable`], a line at a time.
 #[inline]
-pub(super) fn in_band(line: &[f32; DIM]) -> u32 {
+pub(crate) fn in_band(line: &[f32; DIM]) -> u32 {
     line_of(line, |voxels| four(voxels, Is::Above, INSIDE) & four(voxels, Is::Below, OUTSIDE))
 }
 
@@ -273,6 +273,13 @@ pub(super) fn in_band(line: &[f32; DIM]) -> u32 {
 #[inline]
 pub(super) fn below_nought(line: &[f32; DIM]) -> u32 {
     line_of(line, |voxels| four(voxels, Is::Below, 0.0))
+}
+
+/// Which voxels of one line are outside: above nought, a zero of either sign
+/// being inside.
+#[inline]
+pub(crate) fn above_nought(line: &[f32; DIM]) -> u32 {
+    line_of(line, |voxels| four(voxels, Is::Above, 0.0))
 }
 
 /// A brick with no lines of bits made for it.

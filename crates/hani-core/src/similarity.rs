@@ -192,8 +192,10 @@ impl Similarity {
         self.scale.x.abs().min(self.scale.y.abs()).min(self.scale.z.abs())
     }
 
-    /// Whether all three axes scale alike, so the field stays a true distance
-    /// field and [`crate::Volume::redistance`] has nothing to do.
+    /// Whether all three axes scale alike, so that every distance measured is
+    /// still one afterwards. It does not say that
+    /// [`crate::Volume::redistance`] has nothing to do: a turn leaves the field
+    /// off at the edge of the band, and the pass measures that for itself.
     pub fn is_uniform_scale(self) -> bool {
         let s = self.scale;
         (s.x - s.y).abs() <= SCALE_EPSILON && (s.y - s.z).abs() <= SCALE_EPSILON

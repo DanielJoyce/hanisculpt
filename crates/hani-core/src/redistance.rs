@@ -21,10 +21,11 @@
 //!
 //! Fast sweeping, restricted to the narrow band. The field is already clamped
 //! to `+/-NARROW_BAND` voxels either side of the surface, so there is nothing
-//! to solve in the interior or the exterior -- both are saturated constants and
-//! stay exactly as they are. What is left is a shell three voxels thick, which
-//! is a very small fraction of any real body and the reason this is affordable
-//! at all.
+//! to solve deep in the interior or far in the exterior: both are saturated
+//! constants. What is left is a shell three voxels thick either side of the
+//! surface, which is a small fraction of any real body and the reason this is
+//! affordable at all. The sweeps go only to the voxels of it that can still
+//! move (`redistance/sweep.rs`).
 //!
 //! Inside that shell the Eikonal equation `|grad d| = 1` is solved by Godunov
 //! upwind differencing, sweeping the volume in all eight diagonal directions.
@@ -38,10 +39,10 @@
 //! better-known method and it converges in one pass rather than eight, but it
 //! needs a priority queue over the whole band, which is an allocation
 //! proportional to the surface area and a heap operation per voxel. Sweeping
-//! needs no allocation beyond the brick scratch this crate already keeps, and
-//! it is trivially parallel per brick row. At the sizes here -- a 133 mm body
-//! at 0.079 mm is tens of millions of voxels, of which the band is a few
-//! million -- the constant factor decides it.
+//! needs a bit a voxel and the brick scratch this crate already keeps, and it
+//! goes across the cores a colour of bricks at a time. At the sizes here -- a
+//! 133 mm body at 0.079 mm is tens of millions of voxels, of which the band is
+//! a few million -- the constant factor decides it.
 //!
 //! # What is NOT touched, and why that matters more than what is
 //!
@@ -51,18 +52,30 @@
 //! correction that can move the surface is not a correction. Every write here
 //! goes through [`keep_sign`].
 //!
-//! **A saturated voxel stays saturated.** `+/-NARROW_BAND` means "further than
-//! the band reaches" and solving for it would invent a distance the field
-//! cannot hold anyway.
+//! **A voxel further from the surface than the band stays saturated.** One that
+//! was saturated and is nearer than that, as after a squash, is given its
+//! distance: the band is put back to its full depth.
 //!
-//! **Uniform bricks are skipped entirely**, which is what makes this cheap on a
-//! real model: a brick that is all interior or all exterior has no band in it.
+//! **Uniform bricks are never solved**: a brick that is all interior or all
+//! exterior has no band in it.
 
 use glam::Vec3;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
-use crate::volume::Volume;
+use crate::apron::ApronBuffer;
+use crate::brick::{
+    APRON_DIM, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE,
+    brick_index,
+};
+use crate::tally::{self, Grid};
+use crate::volume::{Bits, Volume, above_nought, line_in_band};
+
+mod sweep;
+use sweep::{FACES, Marks, Solved, Written, solve, take_in};
+
+#[cfg(test)]
+mod plain;
 
 /// How near the gradient has to be to one before a body is left alone.
 ///
@@ -109,49 +122,64 @@ fn sweeps_run_on_this_thread() -> usize {
     SWEEPS_RUN.with(std::cell::Cell::get)
 }
 
-/// What one redistancing did, for the status line and for the tests.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// What one redistancing did.
+///
+/// How far the field was off before and after is not here: it took a walk of
+/// every brick each to say, and nobody but a test and a bench asked. They ask
+/// [`Volume::gradient_drift`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RedistanceReport {
-    /// Bricks that held some band and were solved.
+    /// Bricks that held some detail and were solved.
     pub bricks: usize,
-    /// Voxels written. Zero means the field was already a distance field.
+    /// Voxels moved, once for each round they moved in.
     pub corrected: usize,
-    /// The worst `||grad d| - 1|` found before the pass, and after it.
-    pub worst_before: f32,
-    pub worst_after: f32,
 }
 
 impl Volume {
     /// Measure how far this volume has drifted from being a distance field.
     ///
-    /// The worst deviation of `|grad d|` from one, over every band voxel. Cheap
-    /// enough to gate on: it is one pass with no writes, and it is what lets
-    /// [`Volume::redistance`] decline to touch a body that does not need it.
+    /// The worst deviation of `|grad d|` from one, over every band voxel whose
+    /// neighbours are in the band too. It reads every brick with detail in it:
+    /// [`Volume::redistance`] asks only whether any voxel is past
+    /// [`GRADIENT_TOLERANCE`], and stops at the first that is.
     pub fn gradient_drift(&self) -> f32 {
-        let mut worst: f32 = 0.0;
-        let mut apron = crate::apron::ApronBuffer::new();
-        for coord in self.brick_coords().collect::<Vec<_>>() {
-            if !matches!(self.brick(coord), Some(Brick::Dense(_))) {
-                continue;
-            }
-            self.gather_apron(coord, &mut apron);
-            for index in 0..BRICK_VOXELS {
-                let (x, y, z) = unindex(index);
-                if !measurable(&apron, x, y, z) {
-                    continue;
-                }
-                let length = central_gradient(&apron, x, y, z).length();
-                worst = worst.max((length - 1.0).abs());
-            }
-        }
-        worst
+        self.dense_bricks()
+            .par_iter()
+            .map_init(ApronBuffer::new, |apron, coord| {
+                self.gather_apron(*coord, apron);
+                drifts(apron).fold(0.0, f32::max)
+            })
+            .reduce(|| 0.0, f32::max)
+    }
+
+    /// Whether any voxel has drifted past [`GRADIENT_TOLERANCE`].
+    fn has_drifted(&self) -> bool {
+        self.dense_bricks()
+            .par_iter()
+            .map_init(ApronBuffer::new, |apron, coord| {
+                self.gather_apron(*coord, apron);
+                drifts(apron).any(|drift| drift > GRADIENT_TOLERANCE)
+            })
+            .any(|drifted| drifted)
+    }
+
+    fn dense_bricks(&self) -> Vec<BrickCoord> {
+        self.brick_coords()
+            .filter(|coord| matches!(self.brick(*coord), Some(Brick::Dense(_))))
+            .collect()
     }
 
     /// Solve `|grad d| = 1` across the narrow band, leaving every sign alone.
     ///
     /// Returns `None` when the field is already within [`GRADIENT_TOLERANCE`],
-    /// which is the common case and costs one read-only pass. A body that has
-    /// only ever been sculpted and moved rigidly never needs this.
+    /// which costs one read of it: a body just seeded, or scaled up by about a
+    /// third or more, the same along every axis. **A body that was turned, or
+    /// moved by part of a voxel, and not scaled, is not within it.** Its surface
+    /// and the two voxels either side are as good as they were, but at the edge
+    /// of the band the warp reads between the last distances and the plateau
+    /// past them, and the gradient there is up to 0.98 off one (measured, issue
+    /// 687: a ball of 30 mm at 0.125 mm turned by 1 degree). So the pass runs in
+    /// full after every turn without a scale, and after a scale up by a tenth.
     pub fn redistance(&mut self) -> Option<RedistanceReport> {
         self.redistance_inner(true)
     }
@@ -159,21 +187,15 @@ impl Volume {
     /// The pass, with the early exits switchable so a test can prove they do
     /// not change the answer.
     ///
-    /// `stop_when_settled` false forces every sweep and every outer iteration
-    /// to run. That is the reference the fast path is checked against, and it
-    /// is the only way to state "this optimisation is free" as an assertion
-    /// rather than as a comparison of two bench runs.
+    /// `stop_when_settled` false goes on through every sweep and every outer
+    /// iteration. That is the reference the early exits are checked against.
+    /// What skipping the voxels that cannot move is checked against is
+    /// `plain.rs`, which goes to all of them.
     fn redistance_inner(&mut self, stop_when_settled: bool) -> Option<RedistanceReport> {
-        let worst_before = self.gradient_drift();
-        if worst_before <= GRADIENT_TOLERANCE {
+        if !self.has_drifted() {
             return None;
         }
-
-        let mut report = RedistanceReport { worst_before, ..Default::default() };
-        let coords: Vec<BrickCoord> = self
-            .brick_coords()
-            .filter(|coord| matches!(self.brick(*coord), Some(Brick::Dense(_))))
-            .collect();
+        let coords = self.dense_bricks();
 
         // **Two phases, because a block-wise Eikonal solve needs its halo.**
         //
@@ -182,54 +204,59 @@ impl Volume {
         // repeatedly, reading its neighbours through the apron, so a correction
         // crosses one brick boundary per outer iteration. See the bound above
         // phase two for why the unit is a brick and not a voxel.
-        let mut apron = crate::apron::ApronBuffer::new();
-        let mut solved = vec![0.0f32; BRICK_VOXELS];
-
-        // **Phase one is STAGED, and that is load bearing now the seed matters.**
         //
-        // Writing each brick back inside this walk means a brick reached later
-        // gathers an apron whose neighbours have already been reduced to seeds
-        // and saturation, so it computes its own seed against a wiped face
-        // rather than against the field it came in with. That was survivable
-        // while the seed was a crossing fraction, because phase two washed the
-        // contamination out; it is not survivable now the seed is the whole
-        // initial condition. Collect first, insert afterwards.
-        let mut staged: Vec<(BrickCoord, Brick)> = Vec::with_capacity(coords.len());
-        for coord in &coords {
-            self.gather_apron(*coord, &mut apron);
-            for (index, value) in solved.iter_mut().enumerate() {
-                let (x, y, z) = unindex(index);
-                *value = apron.get(x + 1, y + 1, z + 1);
+        // **Phase one is STAGED, and that is load bearing.** Writing each brick
+        // back inside the walk would have a brick reached later gather an apron
+        // whose neighbours have already been reduced to seeds and saturation,
+        // and compute its own seed against a wiped face rather than against the
+        // field it came in with. The seeds are the whole initial condition. So
+        // all are worked out first, and only they are held: the rest of a
+        // brick is its signs, which it has already.
+        let (seeds, marks): (Vec<Vec<Written>>, Vec<Marks>) = coords
+            .par_iter()
+            .map_init(ApronBuffer::new, |apron, coord| {
+                self.gather_apron(*coord, apron);
+                seed_from_interface(apron)
+            })
+            .unzip();
+        self.rewrite_across_cores(coords.iter().copied().zip(seeds).collect(), |data, seeds| {
+            for value in data.iter_mut() {
+                *value = keep_sign(*value, OUTSIDE);
             }
-            let seeded = seed_from_interface(&solved, &apron);
-            for index in 0..BRICK_VOXELS {
-                let was = solved[index];
-                solved[index] = if in_band(was) && seeded[index].is_finite() {
-                    keep_sign(was, seeded[index])
-                } else if in_band(was) {
-                    keep_sign(was, OUTSIDE)
-                } else {
-                    was
-                };
+            for (index, seed) in seeds {
+                let value = &mut data[usize::from(*index)];
+                *value = keep_sign(*value, *seed);
             }
-            let mut brick = Brick::dense_filled(0.0);
-            brick.make_dense().copy_from_slice(&solved);
-            staged.push((*coord, brick));
+        });
+
+        // The voxels each brick has still to work out (`sweep.rs`): to begin
+        // with, those beside a seed, and those beside a brick of one value
+        // that is in the band, which is a distance to solve from like any
+        // other and is never solved itself.
+        let place: FxHashMap<BrickCoord, usize> =
+            coords.iter().enumerate().map(|(at, coord)| (*coord, at)).collect();
+        let mut pending: Vec<Bits> = marks.iter().map(|marks| marks.own).collect();
+        for (coord, marks) in coords.iter().zip(&marks) {
+            hand_over(&mut pending, &place, *coord, marks);
         }
-        for (coord, brick) in staged {
-            self.insert_brick(coord, brick);
+        for (coord, own) in coords.iter().zip(&mut pending) {
+            for (face, step) in FACES.into_iter().enumerate() {
+                if let Some(Brick::Uniform(value)) = self.brick(BrickCoord(coord.0 + step))
+                    && in_band(*value)
+                {
+                    take_in(own, face ^ 1, &[u32::MAX; BRICK_DIM]);
+                }
+            }
         }
 
-        // **The outer bound is in BRICKS, not voxels**, and the old comment
-        // above said voxels. A sweep carries an apron value across a whole
-        // brick in one pass, not one voxel per pass, so the unit here is the
-        // brick: a band voxel is at most one brick away from a brick that
-        // holds an interface seed, which makes the structural bound two.
-        // `NARROW_BAND + 1` is kept as a ceiling with margin, but the loop
-        // stops as soon as nothing moves and in practice never reaches it.
-        // Leaving the derivation wrong invites the next reader to widen it.
+        // **The outer bound is in BRICKS, not voxels.** A sweep carries an
+        // apron value across a whole brick in one pass, not one voxel per
+        // pass, so the unit here is the brick: a band voxel is at most one
+        // brick away from a brick that holds an interface seed, which makes
+        // the structural bound two. `NARROW_BAND + 1` is kept as a ceiling
+        // with margin, and the loop stops as soon as nothing moves.
         let outer = NARROW_BAND as usize + 1;
-        let mut corrected = 0usize;
+        let mut corrected = 0;
 
         // **Eight colours, so the bricks of one colour are never neighbours.**
         //
@@ -237,116 +264,188 @@ impl Volume {
         // some coordinate, so neither is in the other's 26-neighbourhood. A
         // whole colour can therefore be solved in parallel: each brick reads
         // its apron from bricks of OTHER colours, none of which is being
-        // written during that phase, and the results are inserted before the
-        // next colour begins. Red-black by another name, and the reason it is
-        // eight rather than two is that the halo here is a full 26-neighbour
-        // one rather than a six-neighbour one.
-        //
-        // **A full staging buffer was rejected**, not merely not chosen: a
-        // `Vec<(BrickCoord, Brick)>` over every dense brick duplicates the
-        // field at 128 KB a brick, which would take `rebake_gizmo`'s deliberate
-        // two live copies to three -- about 1.4 GB on the bench's 470 MB row,
-        // on a path whose arm limit is the reclaim allowance, now 1 GB. At most
-        // an eighth is staged
-        // here.
-        let mut by_colour: [Vec<BrickCoord>; 8] = Default::default();
-        for coord in &coords {
+        // written during that phase, and what changed is written before the
+        // next colour begins. So neither the number of threads nor the order
+        // of the bricks can be seen in the result.
+        let mut by_colour: [Vec<usize>; 8] = Default::default();
+        for (at, coord) in coords.iter().enumerate() {
             let v = coord.0;
-            let colour = ((v.x & 1) | ((v.y & 1) << 1) | ((v.z & 1) << 2)) as usize;
-            by_colour[colour].push(*coord);
+            by_colour[((v.x & 1) | ((v.y & 1) << 1) | ((v.z & 1) << 2)) as usize].push(at);
         }
 
         for _ in 0..outer {
-            let mut moved = 0usize;
+            let mut moved = 0;
             for colour in &by_colour {
-                let solved: Vec<(BrickCoord, Brick, usize, usize)> = colour
+                // A brick with nothing to work out is not gathered. It is asked
+                // here, colour by colour, so that one beside a brick that moved
+                // in this same round is in time.
+                let busy: Vec<usize> = colour
+                    .iter()
+                    .copied()
+                    .filter(|at| pending[*at].iter().any(|line| *line != 0))
+                    .collect();
+                let solved: Vec<Solved> = busy
                     .par_iter()
-                    .map_init(
-                        || (crate::apron::ApronBuffer::new(), vec![0.0f32; BRICK_VOXELS]),
-                        |(apron, working), coord| {
-                            self.gather_apron(*coord, apron);
-                            for (index, value) in working.iter_mut().enumerate() {
-                                let (x, y, z) = unindex(index);
-                                *value = apron.get(x + 1, y + 1, z + 1).abs();
-                            }
-                            let mut swept = 0usize;
-                            for sweep in 0..SWEEPS {
-                                swept += 1;
-                                if sweep_once(working, apron, sweep) == 0 && stop_when_settled {
-                                    break;
-                                }
-                            }
-                            let mut brick_moved = 0usize;
-                            let mut brick = Brick::dense_filled(0.0);
-                            let out = brick.make_dense();
-                            for index in 0..BRICK_VOXELS {
-                                let (x, y, z) = unindex(index);
-                                let was = apron.get(x + 1, y + 1, z + 1);
-                                let now = keep_sign(was, working[index]);
-                                if (now - was).abs() > SETTLED {
-                                    brick_moved += 1;
-                                }
-                                out[index] = now;
-                            }
-                            // Hand back a brick the pass has flattened to one
-                            // value. Phase two rewrites every dense brick
-                            // anyway, so this is the site where it costs
-                            // nothing extra, and a squash leaves a real number
-                            // of them fully saturated once the band is back.
-                            let brick = match brick.is_collapsible() {
-                                Some(value) => Brick::Uniform(value),
-                                None => brick,
-                            };
-                            (*coord, brick, brick_moved, swept)
-                        },
-                    )
+                    .map_init(ApronBuffer::new, |apron, at| {
+                        let coord = coords[*at];
+                        self.gather_apron(coord, apron);
+                        let brick = self.brick(coord).expect("a brick of the walk stays");
+                        solve(brick, &pending[*at], apron, stop_when_settled)
+                    })
                     .collect();
 
                 // Summed on the CALLING thread and not inside the closure:
-                // `SWEEPS_RUN` is a thread local, and once the work moved onto
-                // rayon's pool the counter on this thread stayed at zero --
-                // which the non-degeneracy assertion in
-                // `stopping_early_changes_no_voxel_by_more_than_it_promises`
-                // caught immediately, having been written for exactly that
-                // class of mistake.
-                for (coord, brick, brick_moved, swept) in solved {
-                    moved += brick_moved;
-                    SWEEPS_RUN.with(|run| run.set(run.get() + swept));
-                    self.insert_brick(coord, brick);
+                // `SWEEPS_RUN` is a thread local.
+                let mut writes = Vec::with_capacity(busy.len());
+                for (at, solved) in busy.into_iter().zip(solved) {
+                    moved += solved.moved;
+                    SWEEPS_RUN.with(|run| run.set(run.get() + solved.sweeps));
+                    tally::visited(Grid::Field, || solved.visited);
+                    pending[at] = solved.marks.own;
+                    hand_over(&mut pending, &place, coords[at], &solved.marks);
+                    if !solved.written.is_empty() {
+                        writes.push((coords[at], solved.written));
+                    }
                 }
+                self.rewrite_across_cores(writes, |data, written| {
+                    for (index, value) in written {
+                        data[usize::from(*index)] = *value;
+                    }
+                });
             }
             corrected += moved;
             // **Stopping when nothing decreased is sound, and it is not
-            // obvious.** `axis_min` takes the minimum over BOTH neighbours on
-            // each axis, so the per-voxel update does not depend on which
-            // direction the sweep runs -- only the visit order differs. A pass
-            // in which no voxel moved is therefore a fixed point of the
-            // operator, and no other schedule can move it either. Iterating to
-            // a fixed COUNT rather than to a fixed point would not have this
-            // property, which is why the count is a ceiling and this is the
-            // real termination.
+            // obvious.** The update takes the nearer of BOTH neighbours on
+            // each axis, so it does not depend on which direction the sweep
+            // runs -- only the visit order differs. A pass in which no voxel
+            // moved is therefore a fixed point of the operator, and no other
+            // schedule can move it either.
             if moved == 0 && stop_when_settled {
                 break;
             }
         }
-        report.bricks = coords.len();
-        // The voxels this pass actually wrote. It used to be
-        // `coords.len() * BRICK_VOXELS` -- a constant times the brick count,
-        // under a doc comment promising that zero means the field was already
-        // a distance field, which it could never report because the function
-        // returns `None` in exactly that case.
-        report.corrected = corrected;
-
-        report.worst_after = self.gradient_drift();
-        Some(report)
+        Some(RedistanceReport { bricks: coords.len(), corrected })
     }
+
+    /// Write bricks where they lie, each with what is given for it, across the
+    /// cores. One left flat at an end of the band is collapsed to a tile.
+    ///
+    /// They are lifted out of the map for it, as a planned edit's are, so each
+    /// is a piece of memory of its own.
+    fn rewrite_across_cores<T: Send>(
+        &mut self,
+        writes: Vec<(BrickCoord, T)>,
+        write: impl Fn(&mut [f32; BRICK_VOXELS], &T) + Sync,
+    ) {
+        let mut taken: Vec<(BrickCoord, Brick, T)> = writes
+            .into_iter()
+            .map(|(coord, given)| {
+                let brick = self.take_brick(coord).expect("a brick of the walk stays");
+                (coord, brick, given)
+            })
+            .collect();
+        taken.par_iter_mut().for_each(|(_, brick, given)| {
+            write(brick.open(), given);
+            if let Some(value) = brick.is_collapsible() {
+                *brick = Brick::Uniform(value);
+            }
+        });
+        for (coord, brick, _) in taken {
+            self.insert_brick(coord, brick);
+        }
+    }
+}
+
+/// Give the bricks beside `coord` what its marks hold for them. One that is
+/// not in the walk is a tile or not there, and is never solved.
+fn hand_over(
+    pending: &mut [Bits],
+    place: &FxHashMap<BrickCoord, usize>,
+    coord: BrickCoord,
+    marks: &Marks,
+) {
+    for (face, (step, theirs)) in FACES.into_iter().zip(&marks.beyond).enumerate() {
+        if theirs.iter().any(|line| *line != 0)
+            && let Some(at) = place.get(&BrickCoord(coord.0 + step))
+        {
+            take_in(&mut pending[*at], face, theirs);
+        }
+    }
+}
+
+/// Something said of every sample of an apron: a bit a sample, a word a row.
+struct ApronBits([u64; APRON_DIM * APRON_DIM]);
+
+impl ApronBits {
+    /// `line` says it of the brick's 32 samples of a row, and `one` of the
+    /// sample at either end.
+    fn of(
+        apron: &ApronBuffer,
+        line: impl Fn(&[f32; BRICK_DIM]) -> u32,
+        one: impl Fn(f32) -> bool,
+    ) -> ApronBits {
+        let mut bits = [0; APRON_DIM * APRON_DIM];
+        for (bits, row) in bits.iter_mut().zip(apron.samples().as_chunks::<APRON_DIM>().0) {
+            let [first, own @ .., last] = row;
+            *bits = u64::from(one(*first))
+                | u64::from(line(own)) << 1
+                | u64::from(one(*last)) << (APRON_DIM - 1);
+        }
+        ApronBits(bits)
+    }
+
+    /// Of line `(y, z)` of the brick itself.
+    fn own(&self, y: usize, z: usize) -> u32 {
+        (self.0[y + 1 + (z + 1) * APRON_DIM] >> 1) as u32
+    }
+
+    /// Of the six neighbours of each voxel of that line.
+    fn beside(&self, y: usize, z: usize) -> [u32; 6] {
+        let row = y + 1 + (z + 1) * APRON_DIM;
+        [
+            self.0[row] as u32,
+            (self.0[row] >> 2) as u32,
+            (self.0[row - 1] >> 1) as u32,
+            (self.0[row + 1] >> 1) as u32,
+            (self.0[row - APRON_DIM] >> 1) as u32,
+            (self.0[row + APRON_DIM] >> 1) as u32,
+        ]
+    }
+}
+
+/// The voxels of a brick that hold a distance and have a distance on all six
+/// sides, so that a central difference measures the field.
+///
+/// A voxel one step inside the band has a neighbour pinned at `+/-NARROW_BAND`,
+/// so its central difference measures the clamp rather than the field and reads
+/// far from one on a PERFECTLY good ball. Measuring those was the first version
+/// of this and it reported a clean seeded sphere as drifting by 0.497.
+fn measurable(apron: &ApronBuffer) -> Bits {
+    let band = ApronBits::of(apron, line_in_band, in_band);
+    std::array::from_fn(|line| {
+        let (y, z) = (line % BRICK_DIM, line / BRICK_DIM);
+        band.beside(y, z).into_iter().fold(band.own(y, z), |all, one| all & one)
+    })
+}
+
+/// How far the gradient is from one at each voxel it can be measured at.
+fn drifts(apron: &ApronBuffer) -> impl Iterator<Item = f32> {
+    let bits = measurable(apron);
+    (0..BRICK_DIM * BRICK_DIM).flat_map(move |line| {
+        let mut left = bits[line];
+        std::iter::from_fn(move || {
+            let x = (left != 0).then(|| left.trailing_zeros() as usize)?;
+            left &= left - 1;
+            let length = central_gradient(apron, x, line % BRICK_DIM, line / BRICK_DIM).length();
+            Some((length - 1.0).abs())
+        })
+    })
 }
 
 /// Whether a value is inside the band and therefore solvable.
 ///
 /// Strict on both sides. A voxel sitting exactly at `+/-NARROW_BAND` is
-/// saturated -- it means "further than the band reaches" -- and solving for it
-/// would invent a distance the field has no room to hold.
+/// saturated -- it means "further than the band reaches".
 fn in_band(value: f32) -> bool {
     value > INSIDE && value < OUTSIDE
 }
@@ -365,29 +464,6 @@ fn keep_sign(was: f32, magnitude: f32) -> f32 {
     signed.clamp(INSIDE, OUTSIDE)
 }
 
-/// Whether a voxel's central-difference stencil is free of saturation.
-///
-/// A voxel one step inside the band has a neighbour pinned at `+/-NARROW_BAND`,
-/// so its central difference measures the clamp rather than the field and reads
-/// far from one on a PERFECTLY good ball. Measuring those was the first version
-/// of this and it reported a clean seeded sphere as drifting by 0.497.
-fn measurable(apron: &crate::apron::ApronBuffer, x: usize, y: usize, z: usize) -> bool {
-    let (x, y, z) = (x + 1, y + 1, z + 1);
-    if !in_band(apron.get(x, y, z)) {
-        return false;
-    }
-    [
-        apron.get(x + 1, y, z),
-        apron.get(x - 1, y, z),
-        apron.get(x, y + 1, z),
-        apron.get(x, y - 1, z),
-        apron.get(x, y, z + 1),
-        apron.get(x, y, z - 1),
-    ]
-    .iter()
-    .all(|v| in_band(*v))
-}
-
 /// The gradient magnitude at a brick voxel, in voxel units, for seeding.
 ///
 /// Central along an axis where both neighbours carry a measured distance, and
@@ -397,7 +473,7 @@ fn measurable(apron: &crate::apron::ApronBuffer, x: usize, y: usize, z: usize) -
 /// seed voxel's neighbour is a clamp rather than a distance. A central
 /// difference there measures the clamp and reports a gradient far from one,
 /// which would divide the seed down to nothing.
-fn seed_gradient(apron: &crate::apron::ApronBuffer, x: usize, y: usize, z: usize) -> f32 {
+fn seed_gradient(apron: &ApronBuffer, x: usize, y: usize, z: usize) -> f32 {
     let (x, y, z) = (x + 1, y + 1, z + 1);
     let here = apron.get(x, y, z);
     let mut squared = 0.0f32;
@@ -417,10 +493,8 @@ fn seed_gradient(apron: &crate::apron::ApronBuffer, x: usize, y: usize, z: usize
     squared.sqrt()
 }
 
-/// Distances for the voxels that touch the surface, and infinity for the rest.
-///
-/// The seed is a magnitude grid: sign is carried separately and restored on the
-/// way out, so the sweep never has to think about it.
+/// Distances for the voxels of a brick that touch the surface, as magnitudes,
+/// and marks on the voxels beside them, which are the first that can move.
 ///
 /// # The seed must be the distance to the SURFACE, not along an axis
 ///
@@ -447,174 +521,36 @@ fn seed_gradient(apron: &crate::apron::ApronBuffer, x: usize, y: usize, z: usize
 /// distance to the interface in the direction the surface actually faces.
 /// Measured over the same fixtures: 0.0336 at a squash of 0.9, 0.0514 at 0.6,
 /// 0.0712 at 0.5, against a tolerance of 0.1.
-fn seed_from_interface(solved: &[f32], apron: &crate::apron::ApronBuffer) -> Vec<f32> {
-    let mut seed = vec![f32::INFINITY; BRICK_VOXELS];
-    for index in 0..BRICK_VOXELS {
-        let (x, y, z) = unindex(index);
-        let here = solved[index];
-        if !in_band(here) {
-            continue;
-        }
-        let negative = here.total_cmp(&0.0).is_le();
-        let touches_interface =
-            [(1isize, 0, 0), (-1, 0, 0), (0, 1isize, 0), (0, -1, 0), (0, 0, 1isize), (0, 0, -1)]
-                .into_iter()
-                .any(|(dx, dy, dz)| {
-                    let there = apron.get(
-                        (x as isize + dx + 1) as usize,
-                        (y as isize + dy + 1) as usize,
-                        (z as isize + dz + 1) as usize,
-                    );
-                    there.total_cmp(&0.0).is_le() != negative
-                });
-        if !touches_interface {
-            continue;
-        }
-
-        let gradient = seed_gradient(apron, x, y, z);
-        // A vanishing gradient means the neighbourhood carries no direction to
-        // measure against, so there is nothing to seed from and the sweeps must
-        // reach this voxel from somewhere that does.
-        if gradient > f32::EPSILON {
-            seed[index] = (here.abs() / gradient).min(NARROW_BAND);
-        }
-    }
-    seed
-}
-
-/// One Godunov sweep in one of the eight diagonal directions, over magnitudes.
-///
-/// Monotone DECREASING, which is what makes eight sweeps enough: every voxel
-/// starts at infinity except the interface seeds, and information flows outward
-/// from them. The first version updated in place from the existing values and
-/// could only ever lower them, so it could not repair a field whose distances
-/// were too SMALL -- which is precisely the drift this pass exists to remove.
-///
-/// Returns how many voxels it actually lowered, by more than [`SETTLED`]. A
-/// sweep that lowered none is a fixed point of the update, and because
-/// [`axis_min`] takes the minimum over BOTH neighbours on each axis the update
-/// does not depend on the direction being swept -- so no other of the eight
-/// directions could lower one either, and the remaining sweeps are work with a
-/// known-empty result. The module header already said the first two sweeps do
-/// nearly all of it; this is what lets the pass act on that rather than assert
-/// it.
-fn sweep_once(grid: &mut [f32], apron: &crate::apron::ApronBuffer, sweep: usize) -> usize {
-    let back_x = sweep & 1 != 0;
-    let back_y = sweep & 2 != 0;
-    let back_z = sweep & 4 != 0;
-    let mut lowered = 0usize;
-
-    for step_z in 0..BRICK_DIM {
-        let z = if back_z { BRICK_DIM - 1 - step_z } else { step_z };
-        for step_y in 0..BRICK_DIM {
-            let y = if back_y { BRICK_DIM - 1 - step_y } else { step_y };
-            for step_x in 0..BRICK_DIM {
-                let x = if back_x { BRICK_DIM - 1 - step_x } else { step_x };
-                let index = x + y * BRICK_DIM + z * BRICK_DIM * BRICK_DIM;
-                let a = axis_min(grid, apron, x, y, z, 0);
-                let b = axis_min(grid, apron, x, y, z, 1);
-                let c = axis_min(grid, apron, x, y, z, 2);
-                let candidate = godunov(a, b, c);
-                if candidate < grid[index] {
-                    // Counted against a tolerance rather than exactly. The
-                    // update is a square root of a quotient, so a settled voxel
-                    // goes on shedding fractions of an ULP for ever and an
-                    // exact `<` test finds the field still moving after any
-                    // number of sweeps -- which is what an earlier version of
-                    // this did, and it meant the early exit never once fired.
-                    if grid[index] - candidate > SETTLED {
-                        lowered += 1;
-                    }
-                    grid[index] = candidate;
-                }
+fn seed_from_interface(apron: &ApronBuffer) -> (Vec<Written>, Marks) {
+    let mut seeds = Vec::new();
+    let mut marks = Marks::NONE;
+    let band = ApronBits::of(apron, line_in_band, in_band);
+    // An exact zero is inside, whichever sign it has, as `keep_sign` has it.
+    let outside = ApronBits::of(apron, above_nought, |value| value > 0.0);
+    for line in 0..BRICK_DIM * BRICK_DIM {
+        let (y, z) = (line % BRICK_DIM, line / BRICK_DIM);
+        let own = outside.own(y, z);
+        let across = outside.beside(y, z).into_iter().fold(0, |any, one| any | (one ^ own));
+        let mut left = band.own(y, z) & across;
+        while left != 0 {
+            let x = left.trailing_zeros() as usize;
+            left &= left - 1;
+            let gradient = seed_gradient(apron, x, y, z);
+            // A vanishing gradient means the neighbourhood carries no direction
+            // to measure against, so there is nothing to seed from and the
+            // sweeps must reach this voxel from somewhere that does.
+            if gradient > f32::EPSILON {
+                let here = apron.get(x + 1, y + 1, z + 1);
+                seeds.push((brick_index(x, y, z) as u16, (here.abs() / gradient).min(NARROW_BAND)));
+                marks.around((x, y, z), |_| true);
             }
         }
     }
-    lowered
-}
-
-/// The nearer neighbour along one axis, inside this brick.
-///
-/// Outside the brick reads infinity rather than the apron: the apron holds the
-/// OLD drifted values, and seeding the sweep from them would carry the error
-/// back in across every boundary. A brick is 32 voxels and the band is three,
-/// so the interface seeds inside the brick reach every band voxel in it.
-fn axis_min(
-    grid: &[f32],
-    apron: &crate::apron::ApronBuffer,
-    x: usize,
-    y: usize,
-    z: usize,
-    axis: usize,
-) -> f32 {
-    let (dx, dy, dz) = match axis {
-        0 => (1isize, 0, 0),
-        1 => (0, 1isize, 0),
-        _ => (0, 0, 1isize),
-    };
-    let mut best = f32::INFINITY;
-    for sign in [-1isize, 1] {
-        let (nx, ny, nz) = (x as isize + dx * sign, y as isize + dy * sign, z as isize + dz * sign);
-        if (0..BRICK_DIM as isize).contains(&nx)
-            && (0..BRICK_DIM as isize).contains(&ny)
-            && (0..BRICK_DIM as isize).contains(&nz)
-        {
-            let at = nx as usize + ny as usize * BRICK_DIM + nz as usize * BRICK_DIM * BRICK_DIM;
-            best = best.min(grid[at]);
-        } else {
-            // Out of this brick: the apron carries the neighbour's magnitude
-            // from the previous outer iteration. This is the halo exchange that
-            // makes a block-wise solve equal to a global one -- without it each
-            // brick solves in isolation, every brick face becomes a
-            // discontinuity, and the pass makes the field WORSE than it found
-            // it, which is exactly what the first version did.
-            best =
-                best.min(apron.get((nx + 1) as usize, (ny + 1) as usize, (nz + 1) as usize).abs());
-        }
-    }
-    best
-}
-
-/// The Godunov solution of `|grad d| = 1` from three upwind neighbours.
-///
-/// Distances are in VOXELS here, so the grid spacing is one and drops out of
-/// the arithmetic. Solve with one neighbour, then two, then three, taking the
-/// first that stays consistent -- a candidate is only valid while it is at
-/// least as large as every neighbour it was built from.
-fn godunov(a: f32, b: f32, c: f32) -> f32 {
-    let mut sorted = [a, b, c];
-    sorted.sort_by(f32::total_cmp);
-    let [first, second, third] = sorted;
-
-    if !first.is_finite() {
-        return f32::INFINITY;
-    }
-    let one = first + 1.0;
-    if one <= second || !second.is_finite() {
-        return one;
-    }
-    // Two neighbours: (d-a)^2 + (d-b)^2 = 1.
-    let sum = first + second;
-    let discriminant = 2.0 - (first - second) * (first - second);
-    if discriminant < 0.0 {
-        return one;
-    }
-    let two = 0.5 * (sum + discriminant.sqrt());
-    if two <= third || !third.is_finite() {
-        return two;
-    }
-    // Three: (d-a)^2 + (d-b)^2 + (d-c)^2 = 1.
-    let sum3 = first + second + third;
-    let squares = first * first + second * second + third * third;
-    let discriminant3 = sum3 * sum3 - 3.0 * (squares - 1.0);
-    if discriminant3 < 0.0 {
-        return two;
-    }
-    (sum3 + discriminant3.sqrt()) / 3.0
+    (seeds, marks)
 }
 
 /// Central-difference gradient at a brick voxel, in voxel units.
-fn central_gradient(apron: &crate::apron::ApronBuffer, x: usize, y: usize, z: usize) -> Vec3 {
+fn central_gradient(apron: &ApronBuffer, x: usize, y: usize, z: usize) -> Vec3 {
     let (x, y, z) = (x + 1, y + 1, z + 1);
     Vec3::new(
         0.5 * (apron.get(x + 1, y, z) - apron.get(x - 1, y, z)),
@@ -629,7 +565,10 @@ fn unindex(index: usize) -> (usize, usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    use glam::{IVec3, Quat};
+
     use super::*;
+    use crate::Similarity;
 
     /// A field straight out of the voxeliser is already a distance field, so
     /// the pass declines it. That `None` is the whole reason this is
@@ -641,6 +580,44 @@ mod tests {
         let drift = volume.gradient_drift();
         assert!(drift <= GRADIENT_TOLERANCE, "a seeded ball already drifts by {drift}");
         assert_eq!(volume.redistance(), None, "it redistanced a field that did not need it");
+    }
+
+    /// **A turn is not free of the pass, whatever a rigid move sounds like.**
+    ///
+    /// The comment on it said that a body moved rigidly never needs it. The
+    /// surface and what is near it do not: a voxel either side of it the
+    /// gradient is within two hundredths of one. It is where the warp reads
+    /// between the last distances and the plateau past them that it goes, and
+    /// the gate is on the worst voxel. A uniform scale up by half does not trip
+    /// it; one by a tenth does.
+    #[test]
+    fn a_turned_body_needs_the_pass_and_one_scaled_up_by_half_does_not() {
+        let mut ball = Volume::new(0.125);
+        ball.seed_sphere(Vec3::ZERO, 3.0);
+        let placed = |turn, scale| {
+            ball.warped(Similarity::about(Vec3::ZERO, turn, Vec3::splat(scale), Vec3::ZERO))
+        };
+
+        let mut turned = placed(Quat::from_axis_angle(Vec3::Z, 0.5), 1.0);
+        let mut worst_near = 0.0f32;
+        let mut apron = ApronBuffer::new();
+        for coord in turned.dense_bricks() {
+            turned.gather_apron(coord, &mut apron);
+            for index in crate::volume::voxels(&measurable(&apron)) {
+                let (x, y, z) = unindex(index);
+                if apron.get(x + 1, y + 1, z + 1).abs() < 1.0 {
+                    let length = central_gradient(&apron, x, y, z).length();
+                    worst_near = worst_near.max((length - 1.0).abs());
+                }
+            }
+        }
+        assert!(worst_near < 0.02, "near the surface the gradient is {worst_near} off one");
+        assert!(turned.redistance().is_some(), "a turned body did not need the pass");
+
+        let mut scaled = placed(Quat::IDENTITY, 1.5);
+        assert_eq!(scaled.redistance(), None, "a body scaled up by half needed the pass");
+        let mut barely = placed(Quat::IDENTITY, 1.1);
+        assert!(barely.redistance().is_some(), "a body scaled up by a tenth did not need the pass");
     }
 
     /// **The one that matters: a squashed field is put back.**
@@ -657,18 +634,9 @@ mod tests {
         let before = volume.gradient_drift();
         assert!(before > 0.2, "the fixture did not actually squash anything: {before}");
 
-        let report = volume.redistance().expect("a squashed field needs the pass");
-        assert!(
-            report.worst_after < report.worst_before,
-            "redistancing made it worse: {} -> {}",
-            report.worst_before,
-            report.worst_after
-        );
-        assert!(
-            report.worst_after <= before * 0.6,
-            "the gradient is still {} from one after the pass",
-            report.worst_after
-        );
+        volume.redistance().expect("a squashed field needs the pass");
+        let after = volume.gradient_drift();
+        assert!(after <= before * 0.6, "the gradient is still {after} from one after the pass");
     }
 
     /// **A correction that can move the surface is not a correction.**
@@ -699,10 +667,10 @@ mod tests {
     /// what `SETTLED` actually promises -- a bound on how far the answer may
     /// move -- plus the one thing that must not move at all, the sign.
     ///
-    /// The argument it pins: [`axis_min`] takes the minimum over BOTH
-    /// neighbours on each axis, so the per-voxel update does not depend on the
-    /// direction being swept and a sweep that lowered nothing is a fixed point
-    /// no other direction could move either.
+    /// The argument it pins: a voxel is worked out (`sweep::sweep_once`) from
+    /// the lesser of BOTH neighbours on each axis, so the per-voxel update does
+    /// not depend on the direction being swept and a sweep that lowered nothing
+    /// is a fixed point no other direction could move either.
     #[test]
     fn stopping_early_changes_no_voxel_by_more_than_it_promises() {
         let mut quick = squashed_ball(0.25, 8.0, 0.5);
@@ -761,11 +729,10 @@ mod tests {
             "stopping early moved a voxel by {worst}, which is past the {SETTLED} the early \
              exit is allowed to give away"
         );
+        let (quick, thorough) = (quick.gradient_drift(), thorough.gradient_drift());
         assert!(
-            (quick_report.worst_after - thorough_report.worst_after).abs() <= GRADIENT_TOLERANCE,
-            "the two runs disagree about the drift they achieved: {} against {}",
-            quick_report.worst_after,
-            thorough_report.worst_after,
+            (quick - thorough).abs() <= GRADIENT_TOLERANCE,
+            "the two runs disagree about the drift they achieved: {quick} against {thorough}",
         );
     }
 
@@ -778,8 +745,8 @@ mod tests {
     /// field was already a distance field -- a value it could never report,
     /// since the function returns `None` in exactly that case.
     ///
-    /// The early exit is sound because `axis_min` takes the minimum over both
-    /// neighbours on each axis, so the update does not depend on sweep
+    /// The early exit is sound because a voxel is worked out from the lesser of
+    /// both neighbours on each axis, so the update does not depend on sweep
     /// direction and a pass in which nothing moved is a fixed point no other
     /// order could move either. This asserts that directly: the field after the
     /// real pass is bit-identical to the field after one forced to run every
@@ -873,7 +840,7 @@ mod tests {
     ///
     /// This is deliberately an ABSOLUTE bar and not a ratio.
     /// `a_squashed_field_is_restored_to_unit_gradient` accepts
-    /// `worst_after <= worst_before * 0.6`, which at a before of 1.0 admits
+    /// an after of 0.6 times the before, which at a before of 1.0 admits
     /// 0.6 -- six times the tolerance the pass gates on. A ratio measures that
     /// the pass did something; only the absolute number measures that it did
     /// enough.
@@ -884,13 +851,12 @@ mod tests {
         let before = volume.gradient_drift();
         assert!(before > GRADIENT_TOLERANCE, "the fixture does not need the pass: {before}");
 
-        let report = volume.redistance().expect("the fixture needs the pass");
+        volume.redistance().expect("the fixture needs the pass");
+        let after = volume.gradient_drift();
         assert!(
-            report.worst_after <= GRADIENT_TOLERANCE,
+            after <= GRADIENT_TOLERANCE,
             "the pass declines a field drifting by more than {GRADIENT_TOLERANCE} and then \
-             leaves this one at {} -- it does not reach its own bar (from {})",
-            report.worst_after,
-            report.worst_before,
+             leaves this one at {after} -- it does not reach its own bar (from {before})",
         );
     }
 
@@ -909,37 +875,50 @@ mod tests {
     /// into a volume in more than one order. See
     /// [`redistancing_gives_the_same_field_however_the_bricks_are_ordered`].
     fn squashed_ball_bricks(voxel_size: f32, radius: f32, squash: f32) -> Vec<(BrickCoord, Brick)> {
-        let mut bricks_out = Vec::new();
         let reach = (radius / voxel_size).ceil() as i32 + 8;
         let bricks = reach / BRICK_DIM as i32 + 1;
-        for bz in -bricks..=bricks {
-            for by in -bricks..=bricks {
-                for bx in -bricks..=bricks {
-                    let coord = BrickCoord(glam::IVec3::new(bx, by, bz));
+        bricks_of(-bricks..=bricks, |voxel| {
+            let p = voxel.as_vec3() * voxel_size;
+            let stretched = Vec3::new(p.x, p.y, p.z / squash);
+            (stretched.length() - radius) * squash / voxel_size
+        })
+    }
+
+    /// The bricks of a cube of them, `along` each axis, holding what `field`
+    /// says of each voxel, clamped to the band. One that is flat is a tile.
+    fn bricks_of(
+        along: std::ops::RangeInclusive<i32>,
+        field: impl Fn(IVec3) -> f32,
+    ) -> Vec<(BrickCoord, Brick)> {
+        let mut out = Vec::new();
+        for bz in along.clone() {
+            for by in along.clone() {
+                for bx in along.clone() {
+                    let coord = BrickCoord(IVec3::new(bx, by, bz));
                     let mut brick = Brick::dense_filled(0.0);
-                    let data = brick.make_dense();
-                    for (index, slot) in data.iter_mut().enumerate() {
+                    for (index, slot) in brick.make_dense().iter_mut().enumerate() {
                         let (x, y, z) = unindex(index);
-                        let voxel = glam::IVec3::new(
-                            bx * BRICK_DIM as i32 + x as i32,
-                            by * BRICK_DIM as i32 + y as i32,
-                            bz * BRICK_DIM as i32 + z as i32,
-                        );
-                        let p = voxel.as_vec3() * voxel_size;
-                        let stretched = Vec3::new(p.x, p.y, p.z / squash);
-                        let d = (stretched.length() - radius) * squash;
-                        *slot = (d / voxel_size).clamp(INSIDE, OUTSIDE);
+                        let voxel = coord.origin() + IVec3::new(x as i32, y as i32, z as i32);
+                        *slot = field(voxel).clamp(INSIDE, OUTSIDE);
                     }
-                    let first = data[0];
-                    if data.iter().all(|v| *v == first) {
-                        bricks_out.push((coord, Brick::Uniform(first)));
-                    } else {
-                        bricks_out.push((coord, brick));
-                    }
+                    let brick = brick.is_collapsible().map_or(brick, Brick::Uniform);
+                    out.push((coord, brick));
                 }
             }
         }
-        bricks_out
+        out
+    }
+
+    /// A body of [`bricks_of`], a millimetre a voxel.
+    pub(super) fn body_of(
+        along: std::ops::RangeInclusive<i32>,
+        field: impl Fn(IVec3) -> f32,
+    ) -> Volume {
+        let mut volume = Volume::new(1.0);
+        for (coord, brick) in bricks_of(along, field) {
+            volume.insert_brick(coord, brick);
+        }
+        volume
     }
 
     fn squashed_ball(voxel_size: f32, radius: f32, squash: f32) -> Volume {
