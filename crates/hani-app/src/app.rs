@@ -4372,6 +4372,10 @@ mod net_tests;
 // `app/offered_net_tests.rs`.
 #[cfg(test)]
 mod offered_net_tests;
+// LAYERS pressed in the middle of a stroke (issue 684). See
+// `app/layers_in_a_stroke_tests.rs`.
+#[cfg(test)]
+mod layers_in_a_stroke_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;

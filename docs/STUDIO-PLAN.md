@@ -230,7 +230,9 @@ blend."*
 **A drag has one end** (issues 583, 584, 609), whether its button comes up
 or something takes it from the hand: a stroke is kept as its release keeps
 it, and a part not yet set down is given up. `app/dropped_drag.rs` says
-which for every kind of drag, and which doors ask it.
+which for every kind of drag, and which doors ask it. A stroke keeps the
+layer it was pressed on: a change of the layers ends it first
+(issue 684).
 
 ### The maintainer's words that still rule a tool
 
