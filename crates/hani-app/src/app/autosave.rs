@@ -585,7 +585,8 @@ mod tests {
     /// frame every sixtieth of a second, and a dab of Draw made at once after
     /// the beginning, beside one made with no autosave. And, with a dab every
     /// tenth of a second from the beginning on, whether the net was down
-    /// within three seconds, and when. Printed, not asserted; the folder is
+    /// within three seconds, and when. And how long one given up is waited
+    /// for, at moments spread over the write. Printed, not asserted; the folder is
     /// named as there.
     ///
     /// ```text
@@ -628,7 +629,7 @@ mod tests {
             if let Some(voxel) = finer {
                 crate::app::test_support::resampled_to(&mut app, voxel);
             }
-            let mut spent = [const { Vec::new() }; 7];
+            let mut spent = [const { Vec::new() }; 8];
             for _ in 0..11 {
                 app.last_activity = Instant::now();
                 spent[0].push(timed_frame(&mut app));
@@ -659,11 +660,12 @@ mod tests {
             let mut never = 0;
             for _ in 0..5 {
                 interval_and_pause_gone_by(&mut app);
-                let before = app.last_autosave;
+                let net = app.net.written().expect("somewhere to save to").to_path_buf();
+                std::fs::remove_file(&net).expect("the net before it");
                 let began = Instant::now();
                 frame(&mut app);
                 let mut next = began;
-                while app.last_autosave == before && began.elapsed() < Duration::from_secs(3) {
+                while !wrote_a_net(&app) && began.elapsed() < Duration::from_secs(3) {
                     if Instant::now() >= next {
                         dab(&mut app);
                         update(&mut app, Message::Undo);
@@ -672,11 +674,23 @@ mod tests {
                     let one = timed_frame(&mut app);
                     std::thread::sleep(sixtieth.saturating_sub(one));
                 }
-                if app.last_autosave == before {
-                    never += 1;
-                } else {
+                if wrote_a_net(&app) {
                     spent[6].push(began.elapsed());
+                } else {
+                    never += 1;
                 }
+                app.autosave.writer.settle();
+                frame(&mut app);
+            }
+            // Spread over the whole of a write.
+            let whole = spent[3].iter().max().copied().expect("eleven of them");
+            for part in 0..11 {
+                interval_and_pause_gone_by(&mut app);
+                frame(&mut app);
+                std::thread::sleep(whole * part / 11);
+                let began = Instant::now();
+                app.autosave.stop();
+                spent[7].push(began.elapsed());
             }
             println!("{what}, {} bytes:", bytes_of(&app).len());
             let named = [
@@ -687,6 +701,7 @@ mod tests {
                 "a dab with no autosave",
                 "a dab at once after it began",
                 "until it is down, the hand at work",
+                "given up, and waited for",
             ];
             for (name, mut spent) in named.into_iter().zip(spent) {
                 spent.sort();

@@ -59,10 +59,11 @@ impl Hani {
     /// twenty six dropped frames, every two minutes, in the middle of
     /// sculpting. Waiting for a pause put the hitch where it was not seen.
     ///
-    /// There is next to no hitch to hide now: a copy of the document, 1 to
-    /// 5 ms, and the rest is another thread's (`app/autosave.rs`). The pause
-    /// is kept, and with it that a net is of work the hand had finished. What
-    /// is done after it began no longer gives it up.
+    /// There is next to no hitch to hide now: a copy of the document, 2.5 to
+    /// 3.6 ms for a file of 350 MB (measured, `docs/PERFORMANCE.md`), and the
+    /// rest is another thread's (`app/autosave.rs`). The pause is kept, and
+    /// with it that a net is of work the hand had finished. What is done after
+    /// it began no longer gives it up.
     const AUTOSAVE_IDLE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
     /// Where the crash net lives.
