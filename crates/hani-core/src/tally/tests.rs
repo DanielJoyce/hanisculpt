@@ -193,11 +193,10 @@ fn paint_written_across_the_cores_counts_each_bricks_box() {
     assert_eq!(tally, Tally { visited: [0, 0, 2_000], ..Tally::default() });
 }
 
-/// Two bricks of field, one of mask and one of paint. The field's are shared
-/// and copied by the first write to either body, a brick at a time; the mask's
-/// and the paint's are copied there and then.
+/// Two bricks of field, one of mask and one of paint. They are shared, and
+/// copied by the first write to either body, a brick at a time.
 #[test]
-fn a_body_copied_whole_copies_its_mask_and_paint_and_its_field_when_written() {
+fn a_body_copied_whole_copies_each_brick_when_it_is_written() {
     let mut volume = one_brick();
     // Near its surface, where a voxel can hold paint.
     volume.edit_voxels(TEN.0, TEN.1, |_, _, _| -1.0);
@@ -207,8 +206,12 @@ fn a_body_copied_whole_copies_its_mask_and_paint_and_its_field_when_written() {
     volume.edit_mask(TEN.0, TEN.1, |_, _, _| PROTECTED);
     volume.edit_paint(TEN.0, TEN.1, |_, _, _, _| [200, 0, 0, 255]);
     let (mut copy, tally) = counted(|| volume.duplicated(IVec3::ZERO));
-    assert_eq!(tally, Tally { copied_bytes: MASK + PAINT, ..Tally::default() });
+    assert_eq!(tally, Tally::default());
 
+    let ((), tally) = counted(|| copy.edit_mask(TEN.0, TEN.1, |_, _, _| 0));
+    assert_eq!(tally, Tally { copied_bytes: MASK, visited: [0, 1_000, 0], ..Tally::default() });
+    let ((), tally) = counted(|| copy.edit_paint(TEN.0, TEN.1, |_, _, _, _| [0, 200, 0, 255]));
+    assert_eq!(tally, Tally { copied_bytes: PAINT, visited: [0, 0, 1_000], ..Tally::default() });
     let ((), tally) = counted(|| solid(&mut copy, TEN));
     assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(1_000) });
     // The body has that brick to itself now, and still shares the other: its

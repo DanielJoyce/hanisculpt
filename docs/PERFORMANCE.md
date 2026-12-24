@@ -3475,14 +3475,14 @@ which is the part that varies: `what_syncing_costs` in the same run gave
 the worst (and 0.76 ms for a settings file, which is still synced where
 it is written). A copy has shared the field's bricks since issue 649, and
 the press is 66 ms for the large one and 2 for the small: "A copy of a body
-shares its bricks", below, which has this table's columns measured again.
+shares its bricks", below, which has this table's columns measured again. With
+the mask and the paint shared too it is 1.9 ms and 0.2: "The mask and the paint shared between copies".
 
 The file is down 56.89 ms after the press for the small one (61.91 at the
 worst) and 463.52 ms for the large (609.82). A copy could take the
 document's own memory again while it is written, so a document over half the
 memory ceiling is saved as before, in one call on the drawing thread. (With
-the bricks shared it takes the paint, the mask and what is changed meanwhile:
-issue 661.)
+all the bricks shared it takes only what is changed meanwhile: issue 661.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -4298,7 +4298,8 @@ while it is shared and never too little.
 Not done: the mask and the paint, still copied whole, which is what a press of
 Save on a painted sculpt now costs; the autosave, which could write a copy on a
 thread of its own; and the save of a document past half the memory ceiling,
-which still holds the window (all issue 661).
+which still holds the window (all issue 661). The first was done on 2026-12-24:
+"The mask and the paint shared between copies", below.
 
 ### A stroke laid over the frames after it (2026-12-23, issues 414 and 290)
 
@@ -4699,7 +4700,8 @@ cost the same.
    them and is unlikely to bring them under a frame.
 3. **Step 2 last, copies.** They are 438 ms of 19,035. Where they do matter is
    the save's press, which is 176 of its 177 ms, and an undo, 5 of 11 ms. Paint
-   and mask as shared bricks (issue 661) is for those two and for memory.
+   and mask as shared bricks (issue 661) is for those two and for memory. (Done
+   since: "The mask and the paint shared between copies", below.)
 
 **What was not expected.**
 
@@ -4770,11 +4772,13 @@ of `what_the_operations_count` are of every thread and still have it.
   `Document::snapshot` on this model (taken out again; load 4.90) gave 15.3 to
   18.3 ms, and 0.66 to 0.77 for the field alone, whose bricks are shared. At
   half the voxel it gave 169.4 to 190.7 ms, and 4.3 to 4.45 for the field. So
-  over 95 in a hundred of it is the mask and the paint, copied whole: issue 661.
+  over 95 in a hundred of it is the mask and the paint, copied whole. (Shared
+  since, and the copy is 0.8 ms: "The mask and the paint shared between copies",
+  below.)
 
 **Memory.** The old bodies and the new were both held before, a body at a time.
 Now all the old ones are held until all the new are made, and the copied mask
-and paint besides. The ceiling is asked before it starts, as it was, and does
+and paint besides (shared since, so no longer). The ceiling is asked before it starts, as it was, and does
 not count that copy.
 
 **A pool of its own.** The review of pull request 678 found that a thread was
@@ -5340,6 +5344,119 @@ from the body again, would.
 
 - **Not done.** All of it is still on the drawing thread. What is left of a twist
   is the making anew, a second on this body.
+
+### The mask and the paint shared between copies (2026-12-24, issue 661)
+
+A copy of a body shared the field's dense bricks (issue 649) and had the mask's
+and the paint's copied whole. All three are the same `brick::Voxels` now, shared
+until one holder writes. The marks a stroke leaves, a duplicate, a save and the
+work beside the window all copy a body, so all of them have it.
+
+Release, 12 threads of an i7-10850H, the machine to itself. Before is the engine
+of f47ca806 with the instruments of this change, one straight after the other.
+Each cell of the first two tables is the least and the median, in ms.
+
+**A copy of a body**, by the example `copy_costs`, on the ball the application
+opens with, masked and painted all over. 41 runs at 0.25 mm a voxel (load 2.5 to
+9.9), and five at 0.0625 mm, with a second's rest before each (load 2.6 and 2.8 at the
+ends of the two).
+"Written" is every dense brick of it given one new voxel.
+
+| | 0.25 mm, before | After | 0.0625 mm, before | After |
+|---|---:|---:|---:|---:|
+| Duplicated | 20.3 / 20.4 | 0.10 / 0.10 | 429 / 430 | 10.2 / 10.4 |
+| The copy dropped | 2.8 / 2.9 | 0.01 / 0.01 | 60.8 / 61.7 | 1.1 / 2.3 |
+| Mask written, nobody else holding it | 10.8 / 11.1 | 6.0 / 6.9 | 533 / 545 | 376 / 385 |
+| Mask written on a copy | 11.1 / 11.3 | 7.2 / 7.4 | 543 / 546 | 428 / 429 |
+| Paint written, nobody else holding it | 3.6 / 3.8 | 2.9 / 3.1 | 62.4 / 64.2 | 51.0 / 54.2 |
+| Paint written on a copy | 3.8 / 3.9 | 5.0 / 5.1 | 64.4 / 65.0 | 79.8 / 84.2 |
+| An edit of the whole that changes nothing | 5.7 / 5.9 | 4.5 / 5.3 | 164 / 172 | 167 / 168 |
+
+**The cost of a shared brick has moved to its first write.** It is the row of
+the paint written on a copy: 15 to 19 ms more for the whole of it at the fine
+voxel, where the copy itself is 420 less.
+
+**Strokes**, a ring of 48 stamps on the same ball. "On a copy" has the body it
+was copied from still there, as a stroke right after a press of Save does. Load
+7.5 falling to 3.8 before, and to 2.5 after.
+
+| 0.0625 mm | Own body, before | After | On a copy, before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 132 / 147 | 144 / 146 | 131 / 136 | 135 / 136 |
+| Draw, 10 mm | 1,710 / 1,716 | 1,703 / 1,713 | 1,694 / 1,708 | 1,707 / 1,716 |
+| Mask, 3 mm | 157 / 160 | 147 / 152 | 162 / 167 | 151 / 154 |
+| Mask, 10 mm | 3,498 / 3,521 | 3,284 / 3,316 | 3,553 / 3,565 | 3,355 / 3,360 |
+| Paint, 3 mm | 109 / 112 | 111 / 112 | 110 / 117 | 113 / 115 |
+| Paint, 10 mm | 595 / 602 | 601 / 613 | 594 / 606 | 614 / 625 |
+
+| 0.25 mm | Own body, before | After | On a copy, before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 23.9 / 24.5 | 24.5 / 24.6 | 25.5 / 25.6 | 23.6 / 23.7 |
+| Draw, 10 mm | 77.6 / 80.3 | 79.5 / 81.4 | 76.2 / 86.5 | 85.6 / 89.7 |
+| Mask, 3 mm | 15.1 / 15.9 | 14.1 / 15.5 | 12.4 / 13.0 | 11.7 / 12.6 |
+| Mask, 10 mm | 90.7 / 109 | 91.7 / 103 | 109 / 113 | 97.8 / 102 |
+| Paint, 3 mm | 24.1 / 24.8 | 27.6 / 28.7 | 23.4 / 24.0 | 22.5 / 23.2 |
+| Paint, 10 mm | 59.8 / 73.9 | 65.6 / 74.8 | 68.7 / 71.0 | 69.4 / 72.4 |
+
+At the fine voxel the mask is about 5 in a hundred quicker and a 10 mm Paint 1
+to 3 slower. At 0.25 mm the rows go both ways. The largest rise is the 3 mm Paint
+on its own body, 4 ms of 25, and the same stroke on a copy is a little quicker:
+it is taken for noise and was not run again.
+
+**A press of Save**, by `what_a_save_holds`: the median and the worst of 11, one
+run of each, load 4.9 to 5.7.
+
+| | The press, before | After | Until it is down, before | After |
+|---|---:|---:|---:|---:|
+| The starting ball, painted all over | 1.84 (1.94) | 0.19 (0.26) | 31.3 (57.4) | 31.2 (37.4) |
+| That ball at a third of the voxel, 350 MB | 64.2 (79.0) | 1.94 (4.53) | 302 (327) | 227 (265) |
+
+**In the table of the operations** (`what_the_operations_take`, two runs of each,
+load 4.8 to 6.0 before and 3.4 to 6.0 after), in ms:
+
+| | Before | After |
+|---|---:|---:|
+| A save, its longest message | 187.8, 189.0 | 5.6, 5.6 |
+| A resample to half the voxel, copying at the press | 17.6, 17.7 | 0.8, 0.8 |
+
+**A press of Duplicate** on the large model is 352 to 357 ms before and 165 to 172
+after, three of each, load 4.2 to 10, by the review of pull request 683. Of the
+165 to 172, 133 to 139 is making the mesh, which this did not touch.
+
+**A whole resample**, *finer* on the same model, with the gather of the section
+before this one under both sides. Two runs of each by turns, load 1.4 to 7.2 at
+their beginnings, in ms. The shift is one run before between two after, load 3.0
+to 8.6 at their beginnings, by `rebuild_costs`, with the same sum of every bit in
+all three:
+
+| | Before | After |
+|---|---:|---:|
+| The whole, from the press to the frame that lands it | 341.4, 340.7 | 318.1, 319.8 |
+| Of that, copying | 17.9, 17.5 | 0.8, 0.8 |
+| `Volume::resampled` alone, a masked and painted ball, least of 7 | 125.0, 123.6 | 124.4, 127.1 |
+| A shift by 5, 3 and 7 voxels, a masked and painted ball, least of 21 | 40.0 | 41.3, 41.1 |
+
+Between the two changes there was a slowdown. On the loops over the voxels of the
+mask and the paint that the gather replaced, sharing alone made the whole 120 to
+170 ms longer, and `Volume::resampled` of a masked and painted ball 1,624 ms where
+it was 733. What in the loops took it was not found. They are gone, and it is
+gone with them.
+
+**Three faults of the first tries**, each found by these instruments. (1) With the
+opening of a brick inline in the loop over its voxels, an edit that changes
+nothing was slower than before, so the opening is a call of its own. (2) What an
+edit did to a brick was kept beside the loop in something with a destructor, and
+a stroke of paint took 8 in a hundred longer. It is kept with the brick now. (3)
+This laptop's clock has two states, and rows run one after another at the fine
+voxel were read by turns in either, which is why they rest before each run.
+
+**What is charged** is the field's rule: a shared brick in full to each body that
+holds it, so no figure on screen and no ceiling has changed. It is too much while
+it is shared and never too little.
+
+Not done: the autosave, which could write a copy on a thread of its own, and the
+save of a document past half the memory ceiling, which still holds the window
+(both are issue 661).
 
 ## One table of sections (issue 436, 2026-12-17)
 

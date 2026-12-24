@@ -12,8 +12,8 @@
 //! document cannot be handed to another thread while this one goes on
 //! changing it, and encoding all of it to a buffer first would still be the
 //! whole of it copied in one frame. (A save is written from a copy,
-//! `app/saving.rs`, which shares the field's bricks and has the mask and the
-//! paint copied whole. Whether this should be too is issue 661.) So the
+//! `app/saving.rs`, which shares the document's bricks until one is written.
+//! Whether this should be too is issue 661.) So the
 //! encoding is cut up
 //! ([`hani_core::project::Pieces`]): between two frames this thread makes
 //! one piece of a few megabytes, which is a copy and takes about a

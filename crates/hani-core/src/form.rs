@@ -415,8 +415,8 @@ mod tests {
     static RIPPLED_FORM: LazyLock<FormPyramid> =
         LazyLock::new(|| FormPyramid::build(&RIPPLED_BALL, LEVEL + 1));
 
-    /// A copy of the rippled ball, the test's own to change: its bricks, mask
-    /// and paint copied whole, nothing shared with the one kept.
+    /// A copy of the rippled ball, the test's own to change: a brick it writes
+    /// is copied then, and the one kept stays as it is.
     fn rippled_ball() -> Volume {
         let mut copy = RIPPLED_BALL.duplicated(IVec3::ZERO);
         copy.take_dirty(&mut Vec::new());

@@ -30,7 +30,7 @@ every body was made again, which on a large painted model took seconds. *finer*
 now takes about a tenth of that time there, and both work beside the window: look
 round, change a brush or save while the status line says how far they are.
 What they make is the same, and it still clears undo. A large model still
-catches for a moment when they start and when they are done.
+catches for a moment when they are done.
 
 Change the model before they are done and what they were making is thrown
 away, and the status line says *not resampled*. One such work runs at a time,
@@ -38,11 +38,19 @@ a *Smooth* of a whole body among them; a second is refused. One that
 finishes while a card is open, *Split*'s for one, or while you are on the
 workbench, waits until you are back at the model, and until then another is
 still refused. While one runs or waits it takes more memory than it did, for
-the copy it works on and what it made. In the browser it still holds the page.
+what it has made. In the browser it still holds the page.
 
 *Smooth* of a whole body is now also thrown away if you change its mask or
 its paint, or the working size, before it is done, and leaves in hand a paint
 layer you chose meanwhile.
+
+### Changed: duplicating a painted model is quicker
+
+Duplicating a body copied all of its mask and paint, and on a large painted
+model the window stopped for it. Now only the parts you change afterwards are
+copied, when you change them, as was so already of the shape. Making the
+duplicate's mesh takes as long as before, so on such a model the window still
+stops, for about half the time.
 
 ### Changed: turning, scaling and bending a model are quicker
 
@@ -126,11 +134,9 @@ because Shift, Ctrl or Alt is held or a finger moves.
 *Save* and *Save as* held the window still until the file was on the disk,
 however slow the disk. The file is now written in the background, and holds
 the sculpt as it was when you pressed Save, whatever you do to it
-meanwhile. What the window still waits for is a copy of the paint and the
-mask (a fifteenth of a second for a sculpt painted all over whose file is
-350 MB, where the save was a fifth). The status line says *saving* until the
-file is safely down, then *saved*, and the `*` in the title goes only then,
-and stays if you have changed something since. Quitting, *New*, *Open*,
+meanwhile. The status line says *saving* until the file is safely down, then
+*saved*, and the `*` in the title goes only then, and stays if you have
+changed something since. Quitting, *New*, *Open*,
 *Import* and a restart into an update wait for the save, and if it fails
 they do not go ahead: your work is still there, the file you had is as it
 was, and the status line says why. A sculpt that takes more than half the
