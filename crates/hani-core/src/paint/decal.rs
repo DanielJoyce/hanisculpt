@@ -29,6 +29,7 @@ use rustc_hash::FxHashSet;
 use contracts::debug_requires;
 
 use super::decal_slots::{SlotInk, Slots};
+use super::facing::speaks;
 use super::field::{PaintField, Rgba, bricks_between};
 use super::stroke::{Lays, Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
@@ -409,7 +410,7 @@ impl Volume {
                                 sample(IVec3::Z) - sample(-IVec3::Z),
                             )
                             .normalize_or_zero();
-                            let facing = ((-normal.dot(along) - 0.05) / 0.25).clamp(0.0, 1.0);
+                            let facing = speaks(normal, -along);
                             if facing <= 0.0 {
                                 continue;
                             }

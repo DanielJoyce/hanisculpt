@@ -112,8 +112,9 @@ fn sponge_preview(app: &mut Hani, hover: Vec3, radius: f32) -> hani_core::paint:
 
 /// How the preview lies against the mesh: the triangles it shows that are
 /// not triangles of the mesh, to the bit, and the triangles of the mesh
-/// wholly within the ring and two voxels in from it that it does not show.
-/// And how many it shows.
+/// wholly within the ring and two voxels in from it that it does not show,
+/// but for those turned away from the brush, which takes no paint there
+/// (issue 648, `paint/facing.rs` of the core). And how many it shows.
 fn preview_against_mesh(app: &mut Hani, hover: Vec3, radius: f32) -> (usize, usize, usize) {
     let caught = sponge_preview(app, hover, radius);
     let volume = app.doc.active_volume();
@@ -127,10 +128,12 @@ fn preview_against_mesh(app: &mut Hani, hover: Vec3, radius: f32) -> (usize, usi
         .collect();
     let off = shown.iter().filter(|triangle| !drawn_keys.contains(*triangle)).count();
     let inside = radius - voxel * 2.0;
+    let pressed = volume.gradient_world(hover).normalize_or_zero();
     let missing = drawn
         .iter()
         .filter(|corners| corners.iter().all(|corner| corner.distance(hover) < inside))
         .filter(|corners| !shown.contains(&key(**corners)))
+        .filter(|[a, b, c]| (*b - *a).cross(*c - *a).normalize_or_zero().dot(pressed) > -0.1)
         .count();
     (shown.len(), off, missing)
 }
@@ -235,7 +238,7 @@ fn app_with(volume: Option<Volume>) -> Hani {
 /// balls' holes, and on a true distance the gaps between the zigzag rows
 /// the lead saw on a screen). Then the preview: every triangle it shows is
 /// one of the mesh's, to the bit, and every one of the mesh under the ring
-/// is shown.
+/// that is not turned away from the brush is shown.
 #[test]
 fn the_preview_is_the_mesh_under_the_ring() {
     use crate::mesh_truth::fixtures::*;

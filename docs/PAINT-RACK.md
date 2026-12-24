@@ -740,7 +740,8 @@ real one, and then painted over or washed like anything else.
 
 (A ninth touch, **Smooth**, which blends the paint that is there and lays
 none, came with issue 575 on 2026-12-22, `paint/smooth.rs`; the touches
-are three rows of three since.)
+are three rows of three since. Since issue 648 a stamp of any touch lays
+nothing on a surface turned away from it, `paint/facing.rs`.)
 
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a
@@ -959,7 +960,7 @@ mesh under the ring is shown. What a corner shows is what one dab at the
 pointer leaves, set down as a press sets down the first stamp of a stroke,
 asked as the stroke asks it (`PaintStroke::stamp_symmetric`): voxel by voxel
 at each voxel's step down the gradient, the brush's falloff and pressure
-(`stroke::dab_reach`, the stroke's own sweep), the mask, the pattern, what
+(`stroke::Pressed`, the stroke's own sweep), the mask, the pattern, what
 the ball catches and the paint's opacity; at the eight corners of the
 vertex's cell, blended by where the vertex is in the cell as the mesh
 blends paint (`PaintField::rgba_weighted_at_cells`). A sponge's specks fall
