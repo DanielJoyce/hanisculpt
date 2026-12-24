@@ -8,7 +8,8 @@
 //! [`Wider::one`] is the move, a voxel at a time. [`Wider::four`] is the
 //! same steps in the same order done to four, to the same bits, as
 //! `brush/runs.rs` does a stamp's write; `wider_tests.rs` holds it to the
-//! other. A stamp with a surface pattern is weighed a voxel at a time.
+//! other. A stamp with a surface pattern or an image across its tip is weighed
+//! a voxel at a time.
 
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
@@ -180,7 +181,7 @@ impl Wider<'_> {
         let count = (to.x - from.x + 1) as usize;
         let (row, plane) = (size.x as usize, (size.x * size.y) as usize);
         #[cfg(target_arch = "x86_64")]
-        let fours = self.stamps.iter().all(|kept| kept.pattern.is_off());
+        let fours = self.stamps.iter().all(Kept::is_round);
         for z in from.z..=to.z {
             for y in from.y..=to.y {
                 let Some((start, end)) = self.span(IVec3::new(from.x, y, z), to.x) else {
@@ -233,11 +234,11 @@ mod four {
     use std::arch::x86_64::*;
 
     use super::*;
-    use crate::brush::FalloffCurve;
+    use crate::brush::compound::Shape;
     use crate::brush::reach::four::{Feet, choose, hold, shift_of_four, squared_four, voxels_four};
 
     impl Kept {
-        /// [`Kept::weigh`] for four voxels, of a stamp with no pattern.
+        /// [`Kept::weigh`] for four voxels, of a stamp that is round.
         #[inline(always)]
         fn weigh_four(&self, here: [__m128; 3], along: [__m128; 3], inverse: __m128) -> __m128 {
             // SAFETY: SSE2.
@@ -262,16 +263,28 @@ mod four {
                     return zero;
                 }
                 let distance = _mm_mul_ps(_mm_sqrt_ps(squared), _mm_set1_ps(self.inverse_radius));
-                // `FalloffCurve::weight`.
-                let t = hold(_mm_sub_ps(one, distance), zero, one);
-                let curved = match self.falloff {
-                    FalloffCurve::Smooth => _mm_mul_ps(
+                // `Slope::weight`.
+                let slope = &self.slope;
+                let along = _mm_max_ps(
+                    _mm_mul_ps(
+                        _mm_sub_ps(distance, _mm_set1_ps(slope.plateau)),
+                        _mm_set1_ps(slope.steepness),
+                    ),
+                    zero,
+                );
+                let t = hold(_mm_sub_ps(one, along), zero, one);
+                let curved = match slope.shape {
+                    Shape::Smooth => _mm_mul_ps(
                         _mm_mul_ps(t, t),
                         _mm_sub_ps(_mm_set1_ps(3.0), _mm_mul_ps(_mm_set1_ps(2.0), t)),
                     ),
-                    FalloffCurve::Linear => t,
-                    FalloffCurve::Sharp => _mm_mul_ps(_mm_mul_ps(t, t), t),
-                    FalloffCurve::Wide => {
+                    Shape::Linear => t,
+                    Shape::Sharp => _mm_mul_ps(_mm_mul_ps(t, t), t),
+                    Shape::Round => {
+                        let along = _mm_min_ps(along, one);
+                        _mm_sqrt_ps(_mm_sub_ps(one, _mm_mul_ps(along, along)))
+                    }
+                    Shape::Wide => {
                         let left = _mm_sub_ps(one, t);
                         _mm_sub_ps(one, _mm_mul_ps(_mm_mul_ps(left, left), left))
                     }
@@ -288,7 +301,7 @@ mod four {
         /// `row` and `plane` apart: of those whose bit is set in `lanes`,
         /// what each is to hold, the bits of those that hold it already
         /// left out, and whether any asks for a further step. For stamps
-        /// with no pattern.
+        /// that are round.
         #[inline]
         pub(super) fn four(
             &self,

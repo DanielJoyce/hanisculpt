@@ -99,7 +99,7 @@ use rayon::prelude::*;
 
 use super::{ReachScratch, Smoothed, coming_in, copy_for, reach_voxels};
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::brush::FalloffCurve;
+use crate::brush::compound::{Slope, Tip};
 use crate::pattern::Prepared;
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume, VoxelEdit};
@@ -111,17 +111,33 @@ use wider::{Changes, Wider, Worked, push_out_beside};
 /// A stamp of the frame, as much of it as its weight at a voxel needs, in
 /// world units: how much of the wider smoothing it has, the most it may
 /// move the surface, in voxels, and its reach.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Kept {
     centre: Vec3,
     radius_squared: f32,
     inverse_radius: f32,
     gain: f32,
-    falloff: FalloffCurve,
+    slope: Slope,
     pattern: Prepared,
+    tip: Option<Tip>,
     degree: f32,
     most: f32,
     sigma: f32,
+}
+
+/// A stamp that does nothing but smooth, as [`ReachScratch::defer`] takes
+/// it: in world units, `gain` its strength times its pressure times its
+/// amount of smoothing, and `most` the most it may move the surface, in
+/// voxels.
+#[derive(Debug, Clone)]
+pub(in crate::brush) struct Touch {
+    pub(in crate::brush) centre: Vec3,
+    pub(in crate::brush) radius: f32,
+    pub(in crate::brush) gain: f32,
+    pub(in crate::brush) most: f32,
+    pub(in crate::brush) slope: Slope,
+    pub(in crate::brush) pattern: Prepared,
+    pub(in crate::brush) tip: Option<Tip>,
 }
 
 impl Kept {
@@ -134,11 +150,21 @@ impl Kept {
         if squared >= self.radius_squared {
             return 0.0;
         }
-        let mut shaped = self.falloff.weight(squared.sqrt() * self.inverse_radius) * self.gain;
+        let mut shaped = self.slope.weight(squared.sqrt() * self.inverse_radius) * self.gain;
         if !self.pattern.is_off() {
             shaped *= self.pattern.weight(point);
         }
+        if let Some(tip) = &self.tip {
+            shaped *= tip.height(point - self.centre, self.inverse_radius);
+        }
         shaped * self.degree
+    }
+
+    /// Whether the weight only falls away from the middle, whichever way:
+    /// a stamp with neither a pattern nor an image across its tip.
+    #[inline]
+    fn is_round(&self) -> bool {
+        self.pattern.is_off() && self.tip.is_none()
     }
 
     /// The stamp's weight for a voxel at `here` whose foot on the blurred
@@ -150,12 +176,12 @@ impl Kept {
     ///
     /// Never less than its weight at the voxel: a falloff does not rise
     /// away from the middle, so the nearest point has the most of it, and
-    /// under a pattern, which may, the voxel's own is asked too.
+    /// under a pattern or an image, which may, the voxel's own is asked too.
     #[inline]
     fn weigh(&self, here: Vec3, along: Vec3, inverse: f32) -> f32 {
         let share = ((self.centre - here).dot(along) * inverse).clamp(0.0, 1.0);
         let nearest = self.at(here + along * share);
-        if self.pattern.is_off() { nearest } else { nearest.max(self.at(here)) }
+        if self.is_round() { nearest } else { nearest.max(self.at(here)) }
     }
 }
 
@@ -270,23 +296,12 @@ impl Frame {
 }
 
 impl ReachScratch {
-    /// Keep a stamp of the Smooth brush at `centre`, of `radius`, `gain` (its
-    /// strength times its pressure), `falloff` and `pattern`, for its wider
-    /// move at the frame's end. `displacement` is the most it may move the
-    /// surface, in voxels. Nothing where its reach is under
-    /// [`super::LEAST_REACH`], where it is the old stamp whole, or where it
-    /// has no strength and moves nothing.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn defer(
-        &mut self,
-        volume: &Volume,
-        centre: Vec3,
-        radius: f32,
-        gain: f32,
-        displacement: f32,
-        falloff: FalloffCurve,
-        pattern: Prepared,
-    ) {
+    /// Keep a stamp that does nothing but smooth for its wider move at the
+    /// frame's end. Nothing where its reach is under [`super::LEAST_REACH`],
+    /// where it is its blend and no more, or where it has no strength and
+    /// moves nothing.
+    pub(in crate::brush) fn defer(&mut self, volume: &Volume, touch: Touch) {
+        let Touch { centre, radius, gain, most, slope, pattern, tip } = touch;
         // A stamp of the frame, whose blend the copy and the kept stamps
         // outlive, whether it reaches or not.
         self.smoothing = true;
@@ -331,10 +346,11 @@ impl ReachScratch {
             radius_squared: radius * radius,
             inverse_radius: 1.0 / radius,
             gain,
-            falloff,
+            slope,
             pattern,
+            tip,
             degree,
-            most: displacement,
+            most,
             sigma,
         };
         // Into the group whose box it meets, and every group that then meets
@@ -345,7 +361,7 @@ impl ReachScratch {
             sigma: sigma * gain * degree,
             weight: gain * degree,
             here: centre / voxel_size,
-            most: displacement,
+            most,
             extent: radius / voxel_size,
             stamps: vec![kept],
         };

@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 
-use super::super::ReachScratch;
+use super::super::{ReachScratch, Touch};
 use super::*;
-use crate::brush::{BrushDirection, FalloffCurve, Stamp};
+use crate::brush::compound::{Profile, Shape};
+use crate::brush::{BrushDirection, Stamp};
 use crate::pattern::{Pattern, PatternKind};
 use crate::testing::{Noise, float_in};
 
@@ -34,17 +35,19 @@ fn uneven_ball(seed: u64, rough: f32) -> (Volume, Vec3) {
 }
 
 /// A stamp on the ball's top: where from its middle in world units, its
-/// radius in voxels, its gain, the most it may move, and its falloff.
-fn stamp() -> impl Strategy<Value = (Vec3, f32, f32, f32, FalloffCurve)> {
+/// radius in voxels, its gain, the most it may move, and its profile.
+fn stamp() -> impl Strategy<Value = (Vec3, f32, f32, f32, Profile)> {
     (
         (float_in(-0.5..0.5), float_in(-0.5..0.5)),
         float_in(8.0..13.0),
         float_in(0.05..1.0),
         float_in(0.2..2.0),
-        prop::sample::select(FalloffCurve::ALL.to_vec()),
+        prop::sample::select(Shape::ALL.to_vec()),
+        prop_oneof![Just(0.0), float_in(0.0..0.9)],
     )
-        .prop_map(|(aside, radius, gain, most, falloff)| {
-            (Vec3::new(aside.0, 1.0, aside.1) * 5.0, radius, gain, most, falloff)
+        .prop_map(|(aside, radius, gain, most, shape, plateau)| {
+            let aside = Vec3::new(aside.0, 1.0, aside.1) * 5.0;
+            (aside, radius, gain, most, Profile { shape, plateau })
         })
 }
 
@@ -118,11 +121,13 @@ proptest! {
         let kind = if patterned { PatternKind::Scales } else { PatternKind::None };
         let pattern = Pattern { kind, ..Pattern::default() };
         let mut scratch = ReachScratch::default();
-        for &(aside, radius, gain, most, falloff) in &stamps {
+        for &(aside, radius, gain, most, profile) in &stamps {
             let centre = middle + aside;
             let stamp = Stamp::new(centre, Vec3::Y, BrushDirection::Add);
             let pattern = pattern.prepare(size, &stamp);
-            scratch.defer(&volume, centre, radius * size, gain, most, falloff, pattern);
+            let radius = radius * size;
+            let slope = profile.slope();
+            scratch.defer(&volume, Touch { centre, radius, gain, most, slope, pattern, tip: None });
         }
         scratch.find_ways();
         let group = &scratch.frame.groups[0];

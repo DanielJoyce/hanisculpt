@@ -49,6 +49,8 @@
 //! leaves the pinch of a crease a pinch, which is what Crease has always
 //! done.
 
+use std::sync::Arc;
+
 use contracts::{debug_ensures, debug_requires};
 use glam::Vec3;
 
@@ -57,6 +59,7 @@ mod layer;
 pub use layer::{LAYER_DEPTH, LAYER_STAMPS, Layer, MOST_OFFSET_VOXELS};
 
 use super::alpha::Alpha;
+use super::reach::{Further, Touch};
 use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
     BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, MAX_STAMP_VOXELS,
@@ -425,7 +428,7 @@ impl Slope {
     /// With no plateau this is the distance as it came, to the bit: nothing
     /// taken from it and one multiplied into it.
     #[inline(always)]
-    fn weight(&self, distance: f32) -> f32 {
+    pub(super) fn weight(&self, distance: f32) -> f32 {
         let along = ((distance - self.plateau) * self.steepness).max(0.0);
         match self.shape {
             Shape::Smooth => FalloffCurve::Smooth.weight(along),
@@ -580,9 +583,11 @@ impl Compound {
         {
             return;
         }
-        // A frame's kept stamps of Smooth have their wider move made first.
-        scratch.finish_frame(volume);
-        scratch.reach.smoothing = false;
+        // A brush that does nothing but smooth is Smooth, and its stamps are
+        // kept as Smooth's are. Any other has a frame's kept stamps' wider
+        // move made first. See `brush/reach/frame.rs`.
+        let only_smooths = SMOOTHS && actions.only_smooths();
+        scratch.begin_stamp(volume, only_smooths);
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
@@ -635,30 +640,40 @@ impl Compound {
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
         let read_extent = extent + Vec3::splat(reach);
         let (read_lo, read_hi) = volume.voxel_bounds(centre - read_extent, centre + read_extent);
-        // A brush that smooths reaches further as a Smooth stamp does, as
-        // far as its size says, and lays its amount of smoothing of it. See
-        // `brush/reach.rs`.
-        let further = if SMOOTHS {
-            super::reach::Further::of(
+        let pattern = self.pattern.prepare(voxel_size, stamp);
+        let slope = self.profile.slope();
+        let frame = Frame::of(stamp);
+
+        // A brush that smooths reaches further than its six neighbours, as
+        // far as its size says, and lays its amount of smoothing of it: kept
+        // for its frame's end where that is all it does, and in the stamp
+        // where it does more. See `brush/reach.rs`.
+        let copies = &mut scratch.reach;
+        let (further, kept) = if only_smooths {
+            copies.defer(
                 volume,
-                centre,
-                radius,
-                gain * actions.smooth,
-                displacement,
-                &mut scratch.reach,
-            )
+                Touch {
+                    centre,
+                    radius,
+                    gain: gain * actions.smooth,
+                    most: displacement,
+                    slope,
+                    pattern,
+                    tip: tip.map(|image| Tip { frame, image: Arc::new(image.clone()) }),
+                },
+            );
+            (None, Some(copies))
+        } else if SMOOTHS {
+            let amount = gain * actions.smooth;
+            (Further::of(volume, centre, radius, amount, displacement, copies), None)
         } else {
-            None
+            (None, None)
         };
         let further = further.as_ref();
         if reads {
             volume.snapshot(read_lo, read_hi, &mut scratch.region);
         }
         let region = &scratch.region;
-
-        let pattern = self.pattern.prepare(voxel_size, stamp);
-        let slope = self.profile.slope();
-        let frame = Frame::of(stamp);
 
         let read_voxels = (reach / voxel_size).ceil() as i32 + 1;
 
@@ -706,163 +721,175 @@ impl Compound {
             },
         );
 
-        volume.edit_voxels_by_runs(
-            lo,
-            hi,
-            read_voxels,
-            true,
-            settled,
-            decide,
-            super::runs::Edit {
-                run,
-                voxel: move |voxel: glam::IVec3, position: Vec3, value: f32, free: f32| {
-                    let offset = position - centre;
-                    if offset.length_squared() >= radius_squared {
-                        return value;
-                    }
-                    let distance = offset.length() * inverse_radius;
-                    let shaped = slope.weight(distance) * gain;
-                    if shaped <= 0.0 {
-                        return value;
-                    }
-                    // The tip's factors. Each stays in 0..=1, so the product
-                    // does.
-                    let mut patterned = shaped * pattern.weight(position);
-                    if TIPPED && let Some(image) = tip {
-                        patterned *= frame.height(image, offset, inverse_radius);
-                    }
-                    if patterned <= 0.0 || free <= 0.0 {
-                        return value;
-                    }
-                    let weight = patterned * free;
-                    let mut held = value;
+        let edit = super::runs::Edit {
+            run,
+            voxel: move |voxel: glam::IVec3, position: Vec3, value: f32, free: f32| {
+                let offset = position - centre;
+                if offset.length_squared() >= radius_squared {
+                    return value;
+                }
+                let distance = offset.length() * inverse_radius;
+                let shaped = slope.weight(distance) * gain;
+                if shaped <= 0.0 {
+                    return value;
+                }
+                // The tip's factors. Each stays in 0..=1, so the product
+                // does.
+                let mut patterned = shaped * pattern.weight(position);
+                if TIPPED && let Some(image) = tip {
+                    patterned *= frame.height(image, offset, inverse_radius);
+                }
+                if patterned <= 0.0 || free <= 0.0 {
+                    return value;
+                }
+                let weight = patterned * free;
+                let mut held = value;
 
-                    // The reads from somewhere else, as one read. Each amount
-                    // is multiplied in last: by one, that is exact.
-                    if WARPS {
-                        let mut from = position;
-                        let mut read = false;
-                        if actions.push != 0.0 {
-                            let shift = normal
+                // The reads from somewhere else, as one read. Each amount
+                // is multiplied in last: by one, that is exact.
+                if WARPS {
+                    let mut from = position;
+                    let mut read = false;
+                    if actions.push != 0.0 {
+                        let shift = normal
+                            * (weight
+                                * displacement
+                                * voxel_size
+                                * direction.outward_sign()
+                                * actions.push);
+                        from -= shift;
+                        read = true;
+                    }
+                    if actions.pinch != 0.0 {
+                        let to_centre = centre - position;
+                        // Along the surface only, or pinch quietly doubles
+                        // as inflate.
+                        let lateral = to_centre - normal * to_centre.dot(normal);
+                        // On the axis there is nowhere to be drawn toward.
+                        if let Some(to_axis) = lateral.try_normalize() {
+                            let pull = to_axis
                                 * (weight
-                                    * displacement
+                                    * PINCH_PULL_VOXELS
                                     * voxel_size
-                                    * direction.outward_sign()
-                                    * actions.push);
-                            from -= shift;
+                                    * pinch_turn
+                                    * actions.pinch);
+                            from += pull;
                             read = true;
                         }
-                        if actions.pinch != 0.0 {
-                            let to_centre = centre - position;
-                            // Along the surface only, or pinch quietly doubles
-                            // as inflate.
-                            let lateral = to_centre - normal * to_centre.dot(normal);
-                            // On the axis there is nowhere to be drawn toward.
-                            if let Some(to_axis) = lateral.try_normalize() {
-                                let pull = to_axis
-                                    * (weight
-                                        * PINCH_PULL_VOXELS
-                                        * voxel_size
-                                        * pinch_turn
-                                        * actions.pinch);
-                                from += pull;
-                                read = true;
-                            }
-                        }
-                        if actions.gather != 0.0 {
-                            // How far the voxel is from the stroke's line,
-                            // along the surface: from the line where the
-                            // stroke has a way it is going, and from the
-                            // brush's axis where it has not yet.
-                            let from_centre = position - centre;
-                            let mut off = from_centre - normal * from_centre.dot(normal);
-                            if let Some(along) = along {
-                                off -= along * off.dot(along);
-                            }
-                            // Read from further off the line by a share of how
-                            // far off it the voxel is, which is what narrows
-                            // whatever is there and leaves what is ON the line
-                            // where it was: see `GATHER`. Spreading reads from
-                            // nearer the line by the same share, and a share
-                            // of less than all of it cannot cross the line.
-                            let share = (GATHER * weight * pinch_turn * actions.gather)
-                                .clamp(-MOST_GATHER, MOST_GATHER);
-                            let step = off * share;
-                            let most = PINCH_PULL_VOXELS * voxel_size;
-                            from += step.clamp_length_max(most);
-                            read = true;
-                        }
-                        if read {
-                            held = region.sample(from / voxel_size);
-                        }
                     }
+                    if actions.gather != 0.0 {
+                        // How far the voxel is from the stroke's line,
+                        // along the surface: from the line where the
+                        // stroke has a way it is going, and from the
+                        // brush's axis where it has not yet.
+                        let from_centre = position - centre;
+                        let mut off = from_centre - normal * from_centre.dot(normal);
+                        if let Some(along) = along {
+                            off -= along * off.dot(along);
+                        }
+                        // Read from further off the line by a share of how
+                        // far off it the voxel is, which is what narrows
+                        // whatever is there and leaves what is ON the line
+                        // where it was: see `GATHER`. Spreading reads from
+                        // nearer the line by the same share, and a share
+                        // of less than all of it cannot cross the line.
+                        let share = (GATHER * weight * pinch_turn * actions.gather)
+                            .clamp(-MOST_GATHER, MOST_GATHER);
+                        let step = off * share;
+                        let most = PINCH_PULL_VOXELS * voxel_size;
+                        from += step.clamp_length_max(most);
+                        read = true;
+                    }
+                    if read {
+                        held = region.sample(from / voxel_size);
+                    }
+                }
 
-                    // The offset of the level set.
-                    if INFLATES {
-                        held += direction.field_sign() * weight * displacement * actions.inflate;
-                    }
+                // The offset of the level set.
+                if INFLATES {
+                    held += direction.field_sign() * weight * displacement * actions.inflate;
+                }
 
-                    // Toward the plane. The mask is let in after the blend and
-                    // not folded into its weight, as Flatten and Clay have it:
-                    // see `admit`.
-                    if LEVELS {
-                        let plane = (position - plane_point).dot(normal) / voxel_size;
-                        let blended = held + (plane - held) * (patterned * actions.level);
-                        // Only the half of the blend that moves material the
-                        // way this side of the brush moves it.
-                        let adds = match direction {
-                            BrushDirection::Add => true,
-                            BrushDirection::Subtract => false,
-                        };
-                        let kept = match (actions.side, adds) {
-                            (Side::Both, _) => blended,
-                            (Side::Fill, true) | (Side::Cut, false) => blended.min(held),
-                            (Side::Fill, false) | (Side::Cut, true) => blended.max(held),
-                        };
-                        held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
-                    }
+                // Toward the plane. The mask is let in after the blend and
+                // not folded into its weight, as Flatten and Clay have it:
+                // see `admit`.
+                if LEVELS {
+                    let plane = (position - plane_point).dot(normal) / voxel_size;
+                    let blended = held + (plane - held) * (patterned * actions.level);
+                    // Only the half of the blend that moves material the
+                    // way this side of the brush moves it.
+                    let adds = match direction {
+                        BrushDirection::Add => true,
+                        BrushDirection::Subtract => false,
+                    };
+                    let kept = match (actions.side, adds) {
+                        (Side::Both, _) => blended,
+                        (Side::Fill, true) | (Side::Cut, false) => blended.min(held),
+                        (Side::Fill, false) | (Side::Cut, true) => blended.max(held),
+                    };
+                    held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
+                }
 
-                    // Toward the mean of the neighbours, last: of whatever
-                    // the brush's other actions have made of the voxel. Every
-                    // brush in this order, at the maintainer's word on
-                    // 2026-12-13: "Smooth for every brush should be the last
-                    // step. So each brush should follow the same order of
-                    // operations." It came before the blend toward the plane
-                    // until then.
-                    if SMOOTHS {
-                        match &further {
-                            // Reaching further, the mask let in after the
-                            // band's clamp. See `brush/reach.rs`.
-                            Some(further) => {
-                                held = further.write(
-                                    region,
-                                    voxel,
-                                    value,
-                                    held,
-                                    patterned * actions.smooth,
-                                    free,
-                                );
-                            }
-                            None => {
-                                let average = region.neighbour_average(voxel);
-                                held += (average - held) * (weight * actions.smooth);
-                            }
+                // Toward the mean of the neighbours, last: of whatever
+                // the brush's other actions have made of the voxel. Every
+                // brush in this order, at the maintainer's word on
+                // 2026-12-13: "Smooth for every brush should be the last
+                // step. So each brush should follow the same order of
+                // operations." It came before the blend toward the plane
+                // until then.
+                if SMOOTHS {
+                    match &further {
+                        // Reaching further, the mask let in after the
+                        // band's clamp. See `brush/reach.rs`.
+                        Some(further) => {
+                            held = further.write(
+                                region,
+                                voxel,
+                                value,
+                                held,
+                                patterned * actions.smooth,
+                                free,
+                            );
+                        }
+                        None => {
+                            let average = region.neighbour_average(voxel);
+                            held += (average - held) * (weight * actions.smooth);
                         }
                     }
-                    held
-                },
+                }
+                held
             },
-        );
+        };
+        let write = |volume: &mut Volume| {
+            volume.edit_voxels_by_runs(lo, hi, read_voxels, true, settled, decide, edit);
+        };
+        match kept {
+            Some(copies) => copies.beside_the_ways(|| write(volume)),
+            None => write(volume),
+        }
         // The kept copy may serve the next stamp, if the stamp did nothing
         // but smooth toward it. See `brush/reach.rs`. A stamp that also
         // moved the field another way left it behind the field: a brush that
         // smoothed and inflated, served its copy, smoothed toward the form
         // before the inflate, by up to 0.66 voxels against a fresh scratch's
         // (issue 272, `reach/door_tests.rs`).
-        if !actions.only_smooths() {
-            scratch.reach.smoothing = false;
-        }
-        scratch.reach.stamped(volume);
+        scratch.end_stamp(volume, only_smooths);
+    }
+}
+
+/// The image across a stamp's tip, for a stamp kept past its own writing
+/// (`brush/reach/frame.rs`). The image is the stamp's own copy: a megabyte
+/// at most ([`super::alpha::MAX_ALPHA_SIZE`]).
+#[derive(Debug, Clone)]
+pub(super) struct Tip {
+    frame: Frame,
+    image: Arc<Alpha>,
+}
+
+impl Tip {
+    /// The image's height over a point `offset` from the stamp's centre.
+    pub(super) fn height(&self, offset: Vec3, inverse_radius: f32) -> f32 {
+        self.frame.height(&self.image, offset, inverse_radius)
     }
 }
 

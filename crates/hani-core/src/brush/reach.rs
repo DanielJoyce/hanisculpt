@@ -134,6 +134,7 @@ mod way;
 #[cfg(target_arch = "x86_64")]
 use four::{Feet, Places, choose, hold, mix_four, shift_of_four};
 pub(crate) use frame::Frame;
+pub(super) use frame::Touch;
 pub use laid::laid_reach;
 pub(crate) use laid::{LaidScratch, laid_margin};
 pub use press::{PRESS_BRUSH, PRESS_SWEEPS, SmoothedAllOver, press_gain};
@@ -383,10 +384,16 @@ impl ReachScratch {
         }
     }
 
-    /// Whether the kept copy's ways are asked for and still to be worked
-    /// out.
-    pub(crate) fn wants_ways(&self) -> bool {
-        matches!(&self.kept, Some(kept) if matches!(kept.shape.ways, Ways::Wanted { .. }))
+    /// Do `work`, the blend of a stamp that does nothing but smooth, with
+    /// [`ReachScratch::find_ways`] beside it where the ways are asked for:
+    /// the frame's first stamp has made the copy its end will read, and what
+    /// is left of making it goes on a core of its own.
+    pub(in crate::brush) fn beside_the_ways(&mut self, work: impl FnOnce() + Send) {
+        if matches!(&self.kept, Some(kept) if matches!(kept.shape.ways, Ways::Wanted { .. })) {
+            rayon::join(work, || self.find_ways());
+        } else {
+            work();
+        }
     }
 
     /// Work out which way the kept copy's surface lies from each of its
@@ -395,7 +402,7 @@ impl ReachScratch {
     /// Apart from the copy, for the sweeps it takes are one after another on
     /// one core (2.2 ms of a frame of a brush of 100 voxels), need only the
     /// blur, and are read first at the frame's end: a stamp has them made
-    /// beside its own blend, on a core of their own (`Brush::stamp`).
+    /// beside its own blend ([`ReachScratch::beside_the_ways`]).
     pub(crate) fn find_ways(&mut self) {
         let Some(kept) = &mut self.kept else { return };
         let Ways::Wanted { skip, step } = kept.shape.ways else { return };

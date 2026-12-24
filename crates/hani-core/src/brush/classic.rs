@@ -8,6 +8,7 @@ use glam::{IVec3, Vec3};
 
 #[cfg(test)]
 use super::MoveStroke;
+use super::reach::Touch;
 use super::skip::{Alone, Plane, Stamped};
 use super::{
     Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, MAX_STAMP_VOXELS,
@@ -207,15 +208,8 @@ impl Brush {
         if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
-        // A frame's kept stamps of Smooth have their wider move made before
-        // any other stamp writes the field (Shift let go of in a frame), and
-        // when a group of them is full. See `brush/reach/frame.rs`.
         let smooths = self.kind == BrushKind::Smooth;
-        if !(smooths && scratch.reach.frame.on && !scratch.reach.frame.full()) {
-            scratch.finish_frame(volume);
-        }
-        // A stamp of Smooth, whose writes the copy outlives.
-        scratch.reach.smoothing = self.kind == BrushKind::Smooth;
+        scratch.begin_stamp(volume, smooths);
 
         // Move is a gesture and not a stamp, and its path is `MoveStroke`;
         // Paint has no field work, and its stroke is the caller's to lay. The
@@ -253,12 +247,15 @@ impl Brush {
             let pattern = self.pattern.prepare(voxel_size, stamp);
             scratch.reach.defer(
                 volume,
-                stamp.centre,
-                self.radius,
-                gain,
-                displacement,
-                self.falloff,
-                pattern,
+                Touch {
+                    centre: stamp.centre,
+                    radius: self.radius,
+                    gain,
+                    most: displacement,
+                    slope: compound::Profile::of(self.falloff).slope(),
+                    pattern,
+                    tip: None,
+                },
             );
         }
 
@@ -510,23 +507,15 @@ impl Brush {
                 }
             },
         };
-        let write = || {
+        let write = |volume: &mut Volume| {
             volume.edit_voxels_by_runs(lo, hi, read_voxels, true, settled, decide, edit);
         };
-        if smooths && reach.wants_ways() {
-            // The frame's first stamp has made the copy its end will read,
-            // and what is left of making it goes beside the blend.
-            rayon::join(write, || reach.find_ways());
+        if smooths {
+            reach.beside_the_ways(|| write(volume));
         } else {
-            write();
+            write(volume);
         }
-        // The kept copy may serve the next stamp. See `brush/reach.rs`.
-        scratch.reach.stamped(volume);
-        // Where the caller ends no frames, a stamp of Smooth is a frame of
-        // its own.
-        if smooths && !scratch.reach.frame.on {
-            scratch.finish_frame(volume);
-        }
+        scratch.end_stamp(volume, smooths);
     }
 }
 
