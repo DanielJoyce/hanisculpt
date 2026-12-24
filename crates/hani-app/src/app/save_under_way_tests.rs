@@ -14,6 +14,9 @@ use std::time::Duration;
 use super::test_support::*;
 use super::*;
 
+/// The same of a save in a browser's own storage (issue 660).
+mod in_browser;
+
 /// The writing thread, kept busy until this is dropped, so that a save asked
 /// for meanwhile stays under way for as long as a test wants it to.
 struct HeldBack {

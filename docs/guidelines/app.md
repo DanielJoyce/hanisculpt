@@ -16,10 +16,10 @@ The interface, settings and devices have their own guides.
 - **What a tool takes is `Hani::takes`** (`app/takes.rs`; see the guide to panels).
 - **The status line is said after an action, here.** `Hani::say` (`app/said.rs`) is for what is not a message of its own. The words are made here, not in the engine; one thing has one name on every surface (issue 447).
 - **No `self.update(Message::...)` from inside an update.** There are 25, each running every guard again (issue 461). Call the handler.
-- **A save ends with its answer** (`app/saving.rs`), not its press; what lets the document go waits for it (`Class::waits_for_a_save`), and a test does by `settle_saves`. A file chosen goes in by `replace_now` (`app/let_go.rs`).
+- **A save, a browser's too, ends with its answer** (`app/saving.rs`), not its press; what lets the document go waits for it (`Class::waits_for_a_save`), and a test does by `settle_saves`. A file chosen goes in by `replace_now` (`app/let_go.rs`).
 - **Long work goes beside the window by one door,** `begin_long_work` (`app/long_work.rs`): one at a time, on its own pool, dropped if what it is of changes, landed with no body in hand, card or bench up. No thread of a feature's own. Not yet: merge, revolve, drawn cut. Nine global caches have no bound; a new one has (issue 460).
 - **The browser is the same code.** What differs sits behind a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. In the browser every directory of `paths.rs` is `None`, so nothing is kept but saved sculpts (`docs/WEB.md`).
 - **One SHA-256,** `sha256.rs` (`Hash`, `Hashing`, `of_file`), the same in both builds: for the updater's payload check and the library's names (issue 467).
 - **One writer replaces a file:** `files::Replacement`, fronts `replace`, `write_replacing`. Links followed, not by the updater or the crash net; mode kept; read-only refused; old parts swept (issue 477).
-- **Tests drive it by its messages and pointer events** through `app/test_support.rs` (see the guide to tests). No private copies (issue 464).
+- **Tests drive it by its messages and pointer events** through `app/test_support.rs`. No private copies (issue 464).
 - **Then look at it on a screen** (`docs/DRIVING-THE-APP.md`): picking a handle or a widget needs a compositor, and no test sees them.

@@ -4268,7 +4268,7 @@ impl Hani {
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
             Message::SaveRequested => {
-                return self.shelf_save(crate::message::AfterSave::Stay);
+                return self.shelf_save();
             }
             #[cfg(target_arch = "wasm32")]
             Message::SaveAsRequested => {

@@ -111,8 +111,7 @@ impl Hani {
             // was not saved has just been saved or let go. See
             // `web::tell_host`.
             PendingAction::Quit(_) if cfg!(target_arch = "wasm32") => {
-                crate::web::warn_on_leaving(false);
-                crate::web::tell_host("close");
+                self.leave_to_the_host();
                 Task::none()
             }
             PendingAction::Quit(id) => self.close_for_good(id),
@@ -344,7 +343,7 @@ impl Hani {
             },
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
-            ConfirmChoice::Save => self.shelf_save(crate::message::AfterSave::Continue),
+            ConfirmChoice::Save => self.shelf_save_and_go_on(),
             #[cfg(not(target_arch = "wasm32"))]
             ConfirmChoice::Save => match self.save_target() {
                 // It has a file already, so this is a plain write. The

@@ -27,6 +27,11 @@
 //! Saves are written one after another in the order they were pressed. One
 //! that has not begun when the same file is asked for again is left out for
 //! the later one, which has everything it had.
+//!
+//! **A browser's save is one of these saves** (issue 660). What differs is
+//! who writes it ([`What`]): the browser's own storage, handed the bytes of
+//! the file, whose answer is a message of the shelf's
+//! ([`Hani::stored_in_browser`]), since a page has no thread to wait on.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -41,6 +46,7 @@ use super::writer::reads_back_as;
 use super::writer::{Unsaved, nobody_answered, write_checked};
 use super::*;
 use crate::files::{Links, Replacement};
+use crate::message::ShelfMessage;
 
 /// Whether a message lets the document go or puts another in its place, and
 /// so waits until the saves under way are answered.
@@ -48,21 +54,92 @@ pub(super) fn waits_for_a_save(message: &Message) -> bool {
     message.class().waits_for_a_save
 }
 
-/// A save asked for and not begun.
-struct Save {
+/// Where a save goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SaveTo {
+    File(PathBuf),
+    /// A browser's own storage, under this name. See `app/shelf.rs`.
+    Browser(String),
+}
+
+impl SaveTo {
+    /// The path the document has once it is saved here.
+    fn path(&self) -> PathBuf {
+        match self {
+            SaveTo::File(path) => path.clone(),
+            SaveTo::Browser(name) => PathBuf::from(format!("{name}.{PROJECT_EXTENSION}")),
+        }
+    }
+
+    /// What the status line calls it.
+    fn shown(&self) -> String {
+        match self {
+            SaveTo::File(path) => crate::files::shown_path(path),
+            SaveTo::Browser(name) => crate::files::shown(name),
+        }
+    }
+
+    fn saving_words(&self) -> String {
+        format!("saving {}…", self.shown())
+    }
+
+    fn saved_words(&self) -> String {
+        match self {
+            SaveTo::File(_) => format!("saved {}", self.shown()),
+            SaveTo::Browser(_) => format!("saved {} in this browser", self.shown()),
+        }
+    }
+
+    fn failed_words(&self, why: Unsaved) -> String {
+        let shown = self.shown();
+        match (self, why) {
+            (SaveTo::Browser(_), Unsaved::Written(why)) => {
+                format!("could not save {shown} in this browser: {why}")
+            }
+            (_, Unsaved::Replaced(why)) => format!("could not replace {shown}: {why}"),
+            (_, Unsaved::Written(why)) => format!("could not write {shown}: {why}"),
+            // Nothing gives a save up.
+            (_, Unsaved::GivenUp) => format!("could not write {shown}"),
+        }
+    }
+}
+
+/// What a save writes, and who writes it.
+enum What {
+    /// A copy of the document, by the writing thread.
+    File(Box<AtThePress>),
+    /// The bytes of a `.hani` file, by the browser.
+    Browser { name: String, bytes: Vec<u8> },
+}
+
+/// The document as it was at the press, and the file it goes to.
+struct AtThePress {
     path: PathBuf,
     doc: Document,
     state: ProjectState,
     ceiling: u64,
+}
+
+/// A save asked for and not begun.
+struct Save {
+    to: SaveTo,
+    what: What,
     /// Whether the document had a change in it that no save had taken.
     was_unsaved: bool,
 }
 
 /// The save being written.
 struct Running {
-    path: PathBuf,
+    to: SaveTo,
     was_unsaved: bool,
-    answer: Receiver<Result<(), Unsaved>>,
+    answer: Answer,
+}
+
+/// Where the answer to a save comes from.
+enum Answer {
+    Thread(Receiver<Result<(), Unsaved>>),
+    /// A message, which cannot be waited for ([`Hani::stored_in_browser`]).
+    Browser,
 }
 
 /// The saves under way, and what waits for them.
@@ -77,7 +154,7 @@ pub(super) struct Saves {
     held: Vec<Message>,
     /// The saves of this run that failed, and what the status line says of
     /// each. One saved to the same file since is taken out.
-    failed: Vec<(PathBuf, String)>,
+    failed: Vec<(SaveTo, String)>,
 }
 
 impl Saves {
@@ -92,10 +169,16 @@ impl Saves {
             || self.waiting.iter().any(|save| save.was_unsaved)
     }
 
-    /// The file the last save not answered goes to.
-    fn last_path(&self) -> Option<&Path> {
-        let waiting = self.waiting.back().map(|save| save.path.as_path());
-        waiting.or(self.running.as_ref().map(|save| save.path.as_path()))
+    /// Where the last save not answered goes.
+    pub(super) fn last_to(&self) -> Option<&SaveTo> {
+        let waiting = self.waiting.back().map(|save| &save.to);
+        waiting.or(self.running.as_ref().map(|save| &save.to))
+    }
+
+    /// Whether the unsaved-work prompt was answered with a save to `to`,
+    /// which is under way: a second press is the first again.
+    pub(super) fn go_on_after(&self, to: &SaveTo) -> bool {
+        self.go_on && self.last_to() == Some(to)
     }
 
     /// How many saves have not begun, for a test to count.
@@ -126,11 +209,11 @@ fn write_project(
 
 impl Hani {
     /// The file a plain Save goes to: the one the last save under way is
-    /// going to, or the one the document is in. A browser's Save goes to its
-    /// shelf (`app/shelf.rs`) and has no such file.
+    /// going to, or the one the document is in. A browser's Save goes by
+    /// the sculpt's name (`Hani::sculpt_name`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save_target(&self) -> Option<PathBuf> {
-        self.saves.last_path().map(Path::to_path_buf).or_else(|| self.project_path.clone())
+        self.saves.last_to().map(SaveTo::path).or_else(|| self.project_path.clone())
     }
 
     /// Save the document as it is now to `path`, and return at once with it
@@ -145,19 +228,37 @@ impl Hani {
         if !self.has_room_for_a_copy() {
             return self.save_in_place(path);
         }
-        let mut save = Save {
+        let copy = AtThePress {
+            path: path.clone(),
             doc: self.doc.snapshot(),
             state: self.project_state(),
             ceiling: self.ceiling,
-            was_unsaved: self.take_the_changes(),
-            path,
         };
-        if let Some(at) = self.saves.waiting.iter().position(|waiting| waiting.path == save.path)
+        self.queue_a_save(SaveTo::File(path), What::File(Box::new(copy)))
+    }
+
+    /// Have the browser keep `bytes`, which are the document as it is now,
+    /// under `name`. With `go_on`, the unsaved-work prompt asked for it, and
+    /// what it asked about is done when they are kept.
+    pub(super) fn begin_store(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        go_on: bool,
+    ) -> Task<Message> {
+        self.saves.go_on |= go_on;
+        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes })
+    }
+
+    /// Put a save of the document as it is now after those under way.
+    fn queue_a_save(&mut self, to: SaveTo, what: What) -> Task<Message> {
+        let mut save = Save { to, what, was_unsaved: self.take_the_changes() };
+        if let Some(at) = self.saves.waiting.iter().position(|waiting| waiting.to == save.to)
             && let Some(earlier) = self.saves.waiting.remove(at)
         {
             save.was_unsaved |= earlier.was_unsaved;
         }
-        self.status = saving_words(&save.path);
+        self.status = save.to.saving_words();
         self.saves.waiting.push_back(save);
         self.start_the_next_save()
     }
@@ -166,7 +267,7 @@ impl Hani {
     /// done when the document is down, and the prompt stays up until then. A
     /// second press is the first again.
     pub(super) fn save_and_go_on(&mut self, path: PathBuf) -> Task<Message> {
-        if self.saves.go_on && self.saves.last_path() == Some(path.as_path()) {
+        if self.saves.go_on_after(&SaveTo::File(path.clone())) {
             return Task::none();
         }
         self.saves.go_on = true;
@@ -194,11 +295,11 @@ impl Hani {
         if saved.is_ok() {
             self.clear_autosave();
         }
-        self.save_answered(&path, was_unsaved, saved);
+        self.save_answered(&SaveTo::File(path), was_unsaved, saved);
         self.after_the_saves()
     }
 
-    /// Hand the next save waiting to the writing thread, if it has none.
+    /// Hand the next save waiting to whoever writes it, if none is written.
     fn start_the_next_save(&mut self) -> Task<Message> {
         if self.saves.under_way() {
             return Task::none();
@@ -206,17 +307,27 @@ impl Hani {
         let Some(save) = self.saves.waiting.pop_front() else {
             return Task::none();
         };
+        let Save { to, what, was_unsaved } = save;
+        let copy = match what {
+            What::File(copy) => copy,
+            What::Browser { name, bytes } => {
+                self.saves.running = Some(Running { to, was_unsaved, answer: Answer::Browser });
+                let kept = name.clone();
+                return Task::perform(crate::web::store(name, bytes), move |result| {
+                    Message::Shelf(ShelfMessage::Saved { name: kept.clone(), result })
+                });
+            }
+        };
         let (answer_out, answer) = channel();
         let (nudge, nudged) = iced::futures::channel::oneshot::channel::<()>();
-        self.saves.running =
-            Some(Running { path: save.path.clone(), was_unsaved: save.was_unsaved, answer });
+        self.saves.running = Some(Running { to, was_unsaved, answer: Answer::Thread(answer) });
         // The net this session writes, and never one that stands, offered and
         // not dealt with (issue 558).
         let net = self.net.written().map(Path::to_path_buf);
         // Begun here, as an autosave's is, and refused by the same answer.
-        let part = save_part(&save.path);
+        let part = save_part(&copy.path);
         let started = self.autosave.writer.start("save", move || {
-            let saved = write_project(part, &save.doc, &save.state, save.ceiling);
+            let saved = write_project(part, &copy.doc, &copy.state, copy.ceiling);
             // The work is in a file the person chose, so the net has nothing
             // left to protect, and one left would only offer to bring back
             // something older. Here and not with the answer: no autosave
@@ -229,7 +340,7 @@ impl Hani {
             }
             let _ = answer_out.send(saved);
             let _ = nudge.send(());
-            // `save`, the copy, is let go here and not by the drawing thread.
+            // `copy` is let go here and not by the drawing thread.
         });
         // With no thread the answer's other end is gone, which is taken for a
         // save that failed, by the same road.
@@ -241,10 +352,10 @@ impl Hani {
 
     /// A save may have been answered: take the answer if there is one.
     pub(super) fn save_may_be_done(&mut self) -> Task<Message> {
-        let Some(running) = &self.saves.running else {
+        let Some(Running { answer: Answer::Thread(answer), .. }) = &self.saves.running else {
             return Task::none();
         };
-        match running.answer.try_recv() {
+        match answer.try_recv() {
             // Told of one whose answer was taken already, and another runs.
             Err(TryRecvError::Empty) => Task::none(),
             Err(TryRecvError::Disconnected) => self.take_the_answer(Err(nobody_answered())),
@@ -252,19 +363,36 @@ impl Hani {
         }
     }
 
+    /// The browser has kept what it was handed under `name`, or refused it.
+    /// An answer to no store under way is nobody's.
+    pub(super) fn stored_in_browser(
+        &mut self,
+        name: String,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        let to = SaveTo::Browser(name);
+        if self.saves.running.as_ref().is_none_or(|running| running.to != to) {
+            return Task::none();
+        }
+        self.take_the_answer(result.map_err(Unsaved::Written))
+    }
+
     fn take_the_answer(&mut self, saved: Result<(), Unsaved>) -> Task<Message> {
         if let Some(running) = self.saves.running.take() {
-            self.save_answered(&running.path, running.was_unsaved, saved);
+            self.save_answered(&running.to, running.was_unsaved, saved);
         }
         let next = self.start_the_next_save();
         Task::batch([next, self.after_the_saves()])
     }
 
     /// Wait for every save under way, on this thread, and take the answers.
+    /// One a browser is keeping cannot be waited for, and stays under way.
     fn take_every_answer(&mut self) {
-        while let Some(running) = self.saves.running.take() {
-            let saved = running.answer.recv().unwrap_or_else(|_| Err(nobody_answered()));
-            self.save_answered(&running.path, running.was_unsaved, saved);
+        while let Some(Running { to, was_unsaved, answer: Answer::Thread(answer) }) =
+            self.saves.running.take_if(|running| matches!(running.answer, Answer::Thread(_)))
+        {
+            let saved = answer.recv().unwrap_or_else(|_| Err(nobody_answered()));
+            self.save_answered(&to, was_unsaved, saved);
             // Its answer is waited for here, so nobody need be told of it.
             let _ = self.start_the_next_save();
         }
@@ -283,18 +411,11 @@ impl Hani {
     /// What a save came to: the document's file, its marker, and what the
     /// status line says. On a failure the file that was there is untouched,
     /// and the words are "could not", which `panel.rs` colours red.
-    fn save_answered(&mut self, path: &Path, was_unsaved: bool, saved: Result<(), Unsaved>) {
-        let shown = crate::files::shown_path(path);
-        self.saves.failed.retain(|(failed, _)| failed != path);
-        let failure = match saved {
-            Ok(()) => None,
-            Err(Unsaved::Replaced(why)) => Some(format!("could not replace {shown}: {why}")),
-            Err(Unsaved::Written(why)) => Some(format!("could not write {shown}: {why}")),
-            // Nothing gives a save up.
-            Err(Unsaved::GivenUp) => Some(format!("could not write {shown}")),
-        };
+    fn save_answered(&mut self, to: &SaveTo, was_unsaved: bool, saved: Result<(), Unsaved>) {
+        self.saves.failed.retain(|(failed, _)| failed != to);
         let mut said = Vec::new();
-        if let Some(why) = failure {
+        if let Err(why) = saved {
+            let why = to.failed_words(why);
             log::error!("{why}");
             // What it had of the person's work is in the next save, or in no
             // file.
@@ -302,21 +423,24 @@ impl Hani {
                 Some(next) => next.was_unsaved |= was_unsaved,
                 None => *self.document_marker() |= was_unsaved,
             }
-            self.saves.failed.push((path.to_path_buf(), why));
+            self.saves.failed.push((to.clone(), why));
         } else {
             // The workbench has the document, and its file, aside.
             match &mut self.bench {
-                Some(bench) => bench.project_path = Some(path.to_path_buf()),
-                None => self.project_path = Some(path.to_path_buf()),
+                Some(bench) => bench.project_path = Some(to.path()),
+                None => self.project_path = Some(to.path()),
             }
-            self.recent.record(path);
+            // The recent list is of files; the shelf lists what a browser has.
+            if let SaveTo::File(path) = to {
+                self.recent.record(path);
+            }
             self.autosave.next_failure_is_news();
             if self.saves.waiting.is_empty() {
-                said.push(format!("saved {shown}"));
+                said.push(to.saved_words());
             }
         }
         if let Some(next) = self.saves.waiting.front() {
-            said.push(saving_words(&next.path));
+            said.push(next.to.saving_words());
         }
         said.extend(self.saves.failed.iter().map(|(_, why)| why.clone()));
         self.status = said.join("; ");
@@ -385,8 +509,4 @@ impl Hani {
         let _ = self.begin_save(path.to_path_buf());
         let _ = self.settle_saves();
     }
-}
-
-fn saving_words(path: &Path) -> String {
-    format!("saving {}…", crate::files::shown_path(path))
 }

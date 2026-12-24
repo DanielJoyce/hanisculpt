@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: in the browser, work could be lost without being asked about
+
+- A sculpt opened from *Sculpts in this browser* that arrived while you were
+  on the workbench opened in the test piece's place, and was gone when you
+  left it. It now takes you back to the model first, and asks about unsaved
+  work there.
+- A sculpt counted as saved while the browser was still storing it. *New*,
+  *Open* and *Import* now wait until it is stored. If the browser refuses it,
+  they do not go ahead, and the sculpt is still there, marked unsaved.
+- *Save* in the question about unsaved work went on even if the sculpt had
+  changed while it was being stored. It now asks again.
+- Deleting the stored copy of the sculpt you have open now marks it unsaved.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until
