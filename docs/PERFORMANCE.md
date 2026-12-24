@@ -5548,8 +5548,9 @@ The load was 14.1 falling to 6.4 for the first, 14.0 to 5.7 for the second and
 The limits set were 20 ms a frame on twelve threads up to 60 voxels, and at 100
 voxels by frames of one, and one and a half times `main` at 100 by frames of two.
 All are met. The one at 100 voxels by frames of one is met by 1.2 ms, of a mean:
-the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. With
-one core it is three to five times `main`'s still.
+the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. A frame
+of one is still 2.4 to 4.6 times `main`'s, and one of two between a fifth less, at
+128 voxels on twelve threads, and 2.9 times.
 
 **Where the time goes**, one frame of one stamp of 100 voxels on one thread,
 summed by probes since taken out: 16 ms the stamp's own blend, which `main` has

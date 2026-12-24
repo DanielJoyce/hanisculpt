@@ -807,13 +807,7 @@ impl Smoothed<'_> {
         let along = rise(way_x, up_x, down_x) * way_x
             + rise(way_y, up_y, down_y) * way_y
             + rise(way_z, up_z, down_z) * way_z;
-        if along < 0.0 {
-            0.0
-        } else if along > 1.0 {
-            1.0
-        } else {
-            along
-        }
+        along.clamp(0.0, 1.0)
     }
 }
 
