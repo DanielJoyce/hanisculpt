@@ -4765,7 +4765,7 @@ below the first six do not go through these doors, and differ by 4 in a hundred
 at most, either way, which is what two runs differ by. The merge's and the
 resample's paint are loops of their own and are not mended.
 
-**Counts**, of the rows that changed; the other ten are the same before and
+**Counts**, of the rows that changed; the other nine are the same before and
 after, and so are the voxels changed and the bricks drawn differently in all
 fifteen. MB is a million bytes.
 
