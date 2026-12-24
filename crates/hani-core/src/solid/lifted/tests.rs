@@ -798,22 +798,36 @@ fn stroke(
     volume
 }
 
-/// A piece is one piece across the faces of bricks. A flat face raised by
-/// two voxels up to the last voxel of a brick and by 0.8 past it: the low
-/// part stands on the high one's account, and is in the brick beside. And
+/// A piece is one piece across the faces of bricks, whichever of the six it
+/// crosses. A flat face raised by two voxels up to the last voxel of a brick
+/// and by 0.8 past it: the low part stands on the high one's account, and is
+/// in the brick beside. And
 /// the band round a piece goes on past the face its top is under. And where
 /// a stroke adds more than a brick through, the brick within is solid.
 #[test]
 fn a_piece_is_whole_across_the_faces_of_its_bricks() {
     let (ground, step) = (29.2, 31.5);
-    let was = |at: Vec3| at.y - ground;
-    let raised = |at: Vec3| was(at) - if at.x < step { 2.0 } else { 0.8 };
-    let made =
-        lifted(&stroke((IVec3::new(20, 20, 8), IVec3::new(44, 40, 24)), was, raised), Lift::Added);
-    let low = made.sample_voxel(IVec3::new(40, 29, 16));
-    assert!(low < 0.0, "the low part of the piece was dropped: {low}");
-    let over = made.sample_voxel(IVec3::new(24, 32, 16));
-    assert!((over - 0.8).abs() < 1e-4, "over the top, in the brick above, the band is {over}");
+    for (axis, turned) in (0..3).flat_map(|axis| [(axis, false), (axis, true)]) {
+        // The step is along `axis`, the other way about if `turned`, and the
+        // face looks along the axis after it.
+        let across = |at: Vec3| if turned { 2.0 * step - at[axis] } else { at[axis] };
+        let was = |at: Vec3| at[(axis + 1) % 3] - ground;
+        let raised = |at: Vec3| was(at) - if across(at) < step { 2.0 } else { 0.8 };
+        let place = |along: i32, up: i32, beside: i32| {
+            let mut at = IVec3::ZERO;
+            at[axis] = if turned { 63 - along } else { along };
+            at[(axis + 1) % 3] = up;
+            at[(axis + 2) % 3] = beside;
+            at
+        };
+        let (one, other) = (place(20, 20, 8), place(44, 40, 24));
+        let made = lifted(&stroke((one.min(other), one.max(other)), was, raised), Lift::Added);
+        let what = format!("along {axis}, turned {turned}");
+        let low = made.sample_voxel(place(40, 29, 16));
+        assert!(low < 0.0, "{what}: the low part of the piece was dropped: {low}");
+        let over = made.sample_voxel(place(24, 32, 16));
+        assert!((over - 0.8).abs() < 1e-4, "{what}: over the top, in the brick above: {over}");
+    }
 
     let ball = |at: Vec3| at.distance(Vec3::splat(15.5)) - 32.0;
     let made =

@@ -60,6 +60,15 @@ fn in_background<T>(work: impl FnOnce() -> T) -> T {
     out
 }
 
+/// A dark wash over a light ground, all over the fixture.
+fn wash(volume: &mut Volume) {
+    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+    volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+    volume.take_dirty(&mut Vec::new());
+}
+
 /// Pump the relief, as frames do, until nothing waits.
 fn settle(volume: &mut Volume) {
     let mut dirty = Vec::new();
@@ -134,13 +143,6 @@ fn a_stroke_lays_the_same_paint_whether_its_relief_waited_or_not() {
 /// together again, and is then what it is put together at once.
 #[test]
 fn a_film_lies_flat_until_its_relief_arrives_and_then_pools() {
-    let wash = |volume: &mut Volume| {
-        let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
-        volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
-        volume.add_layer("Wash", Blend::Wash).expect("room");
-        volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
-        volume.take_dirty(&mut Vec::new());
-    };
     let tone = |volume: &Volume, at: Vec3| {
         let rgba = volume.display_paint().at((at / VOXEL).round().as_ivec3());
         u32::from(rgba[0]) + u32::from(rgba[1]) + u32::from(rgba[2])
@@ -218,14 +220,20 @@ fn finishing_works_out_everything_asked() {
         volume.edit_voxels(near.0, near.1, |_, _, value| (value - 1.0).max(INSIDE));
         volume.finish_relief();
         assert!(volume.relief_ready(ball, lo, hi), "stale once finished");
-
-        // And a film put together before its relief was is put together.
-        volume.edit_paint(near.0, near.1, |_, _, _, _| [230, 225, 215, 255]);
-        volume.add_layer("Wash", Blend::Wash).expect("room");
-        volume.edit_paint(near.0, near.1, |_, _, _, _| [40, 30, 20, 255]);
-        volume.take_dirty(&mut Vec::new());
-        assert!(volume.films_wait_for_relief(), "the film did not wait");
-        volume.finish_relief();
-        assert!(!volume.films_wait_for_relief(), "the film waits once finished");
     });
+
+    // And a film put together before its relief was is put together again,
+    // and pools as one put together at once does.
+    let mut at_once = rods();
+    wash(&mut at_once);
+    let mut later = rods();
+    in_background(|| {
+        wash(&mut later);
+        assert!(later.films_wait_for_relief(), "the film did not wait");
+        assert!(shown(&at_once) != shown(&later), "the film pooled before it could");
+        later.finish_relief();
+        assert!(!later.films_wait_for_relief(), "the film waits once finished");
+        later.take_dirty(&mut Vec::new());
+    });
+    assert!(shown(&at_once) == shown(&later), "finished and pooled at once differ");
 }

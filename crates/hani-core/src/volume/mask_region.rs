@@ -372,8 +372,20 @@ mod tests {
                     mask.restore_brick(BrickCoord(at), brick);
                 }
                 let read = |volume: &Volume| places.map(|at| volume.mask().at(at));
+                let was = read(&volume);
+                let mut drawn_again = Vec::new();
+                volume.take_dirty(&mut drawn_again);
+                drawn_again.clear();
                 let edit = volume.lay_mask_region(&region, op).expect("changed nothing");
                 assert_eq!(read(&volume), want, "{op:?}, inverted {inverted}");
+                volume.take_dirty(&mut drawn_again);
+                for (index, at) in places.into_iter().enumerate() {
+                    assert!(
+                        was[index] == want[index]
+                            || drawn_again.contains(&BrickCoord::containing(at)),
+                        "{op:?}, inverted {inverted}: {at} changed and is not drawn again"
+                    );
+                }
                 volume.apply_edit(edit);
                 assert_eq!(read(&volume), [120, 120, 0, 11], "{op:?}, inverted {inverted}, undone");
             }
