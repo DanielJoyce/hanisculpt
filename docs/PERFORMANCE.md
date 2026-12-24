@@ -4862,9 +4862,22 @@ run each. The paint's are the middle of six runs of each tree, taken by turns.
 | Mask, 5 mm at 0.1 mm | 23.274, 14.111, 23.333 | 3.099, 4.970, 3.046 |
 | Paint, 3 mm at 0.25 mm: loaded, sponge, varnish | 0.14, 0.63, 0.11 | 0.14, 0.55, 0.12 |
 
-`what_a_stroke_costs`, one run each, is between 4 in a hundred slower and 21
-quicker over its rows. The quicker ones are the 3 mm Draw and Smooth on the large
-model, and are not explained.
+`what_a_stroke_costs` shows no difference it can be held to. The merged tree
+(9820f92d) and main (c65d7de6) by turns, two runs each, the machine to itself,
+load 8 to 13 at the start of a run, whole strokes in ms on the large model:
+
+| Stroke | Main | This |
+|---|---:|---:|
+| Draw, 3 mm | 402.7, 344.2 | 330.3, 323.1 |
+| Smooth, 3 mm | 350.2, 344.5 | 365.6, 336.6 |
+| Draw, 8 mm | 652.3, 696.6 | 547.5, 649.2 |
+| Smooth, 8 mm | 598.8, 639.1 | 597.0, 624.2 |
+| Draw over a partial mask, 8 mm | 825.3, 846.1 | 827.2, 828.0 |
+
+Two runs of one tree differ by up to 31 in a hundred in a row, and the means of
+the two trees by less than 13, either way, over the twenty rows. One run each
+before the merge had the 8 mm Draw 4 in a hundred slower, and the 3 mm Draw and
+Smooth about a fifth quicker. Neither is more than that spread.
 
 **When the cores pay.** Each grid has a threshold of its own, in voxels visited:
 65,536 for the field, as it was, 8,192 for the mask and 2,048 for the paint
