@@ -211,5 +211,21 @@ fn finishing_works_out_everything_asked() {
         volume.finish_relief();
         assert!(volume.relief_ready(ball, lo, hi), "not ready once finished");
         assert!(relief_in_background());
+
+        // What it was worked out from has changed under it, and nothing has
+        // asked for it again: it is the field's as it is now.
+        let near = volume.voxel_bounds(Vec3::new(3.0, -0.5, -0.5), Vec3::new(4.0, 0.5, 0.5));
+        volume.edit_voxels(near.0, near.1, |_, _, value| (value - 1.0).max(INSIDE));
+        volume.finish_relief();
+        assert!(volume.relief_ready(ball, lo, hi), "stale once finished");
+
+        // And a film put together before its relief was is put together.
+        volume.edit_paint(near.0, near.1, |_, _, _, _| [230, 225, 215, 255]);
+        volume.add_layer("Wash", Blend::Wash).expect("room");
+        volume.edit_paint(near.0, near.1, |_, _, _, _| [40, 30, 20, 255]);
+        volume.take_dirty(&mut Vec::new());
+        assert!(volume.films_wait_for_relief(), "the film did not wait");
+        volume.finish_relief();
+        assert!(!volume.films_wait_for_relief(), "the film waits once finished");
     });
 }

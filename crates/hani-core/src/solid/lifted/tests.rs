@@ -588,8 +588,9 @@ fn what_was_added_has_a_root_and_what_was_not_is_nothing() {
         let united = before.sample_world(point).min(made.sample_world(point));
         assert!(united < -0.9, "{along} voxels off the join the union is at {united}");
     }
-    // And no deeper than its root.
-    assert!(made.sample_world(seat.centre - Vec3::Y * (ROOT + 1.0)) > 0.0, "the root goes on down");
+    // And no deeper than its root, which is a voxel and a half.
+    let under = made.sample_world(seat.centre - Vec3::Y * 2.0);
+    assert!(under > 0.0, "two voxels down it is {under}: the root is deeper than it should be");
 
     let (_, _, nothing) = lift_of(&relief, &[seat], false, Lift::Taken);
     assert_eq!(nothing.brick_count(), 0, "a stud took something out of the ball");
@@ -780,6 +781,44 @@ fn planes(rise: f32, lift: Lift) -> Volume {
     volume.begin_stroke();
     volume.edit_voxels(lo, hi, |voxel, _, _| sign * slope * (voxel.y as f32 - top));
     volume
+}
+
+/// A stroke still open that took a body from `was` to `is`, each a
+/// distance in voxels at a voxel, from `lo` to `hi`.
+fn stroke(
+    (lo, hi): (IVec3, IVec3),
+    was: impl Fn(Vec3) -> f32 + Sync,
+    is: impl Fn(Vec3) -> f32 + Sync,
+) -> Volume {
+    let mut volume = Volume::new(1.0);
+    volume.edit_voxels(lo, hi, |_, at, _| was(at).clamp(INSIDE, OUTSIDE));
+    volume.take_dirty(&mut Vec::new());
+    volume.begin_stroke();
+    volume.edit_voxels(lo, hi, |_, at, _| is(at).clamp(INSIDE, OUTSIDE));
+    volume
+}
+
+/// A piece is one piece across the faces of bricks. A flat face raised by
+/// two voxels up to the last voxel of a brick and by 0.8 past it: the low
+/// part stands on the high one's account, and is in the brick beside. And
+/// the band round a piece goes on past the face its top is under. And where
+/// a stroke adds more than a brick through, the brick within is solid.
+#[test]
+fn a_piece_is_whole_across_the_faces_of_its_bricks() {
+    let (ground, step) = (29.2, 31.5);
+    let was = |at: Vec3| at.y - ground;
+    let raised = |at: Vec3| was(at) - if at.x < step { 2.0 } else { 0.8 };
+    let made =
+        lifted(&stroke((IVec3::new(20, 20, 8), IVec3::new(44, 40, 24)), was, raised), Lift::Added);
+    let low = made.sample_voxel(IVec3::new(40, 29, 16));
+    assert!(low < 0.0, "the low part of the piece was dropped: {low}");
+    let over = made.sample_voxel(IVec3::new(24, 32, 16));
+    assert!((over - 0.8).abs() < 1e-4, "over the top, in the brick above, the band is {over}");
+
+    let ball = |at: Vec3| at.distance(Vec3::splat(15.5)) - 32.0;
+    let made =
+        lifted(&stroke((IVec3::splat(-20), IVec3::splat(52)), |_| OUTSIDE, ball), Lift::Added);
+    assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "a ball added is hollow");
 }
 
 /// The reading at the surface is read the way round that adds where the

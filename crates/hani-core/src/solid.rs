@@ -1193,6 +1193,16 @@ mod tests {
         masked.begin_stroke();
         Join::new().add(&mut masked, &knob(8.0), How::ADD);
         assert!(masked.end_stroke().is_none(), "a solid was joined under the mask");
+
+        // Under a mask of part, by the part it lets through, and deep in the
+        // solid as much as by its surface: from empty, 6 of the way to solid
+        // times the 155 in 255 that are free.
+        let mut part = Volume::new(1.0);
+        part.edit_mask(IVec3::splat(28), IVec3::splat(100), |_, _, _| 100);
+        part.begin_stroke();
+        Join::new().add(&mut part, &knob(14.0), How::ADD);
+        let deep = part.sample_world(CENTRE + Vec3::Y * RADIUS);
+        assert!((deep - (3.0 - 6.0 * 155.0 / 255.0)).abs() < 1e-4, "the middle holds {deep}");
     }
 
     /// A soft join eases the corner where the solid meets the body and
