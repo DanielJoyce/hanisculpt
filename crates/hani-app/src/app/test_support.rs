@@ -28,6 +28,40 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
 }
 
+/// How long a test waits for another thread before it says that nothing will
+/// come. No test passes by it: it is long beside anything waited for, and is
+/// there so that a thread that never answers fails a test by name, where it
+/// would hold the run for ever.
+const NOTHING_WILL_COME: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Do `wait`, which waits for another thread, and hand back what it came to;
+/// or fail, naming `what` was waited for, if it does not end.
+#[track_caller]
+pub(super) fn waited_for<T: Send + 'static>(
+    what: &str,
+    wait: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (say, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || say.send(wait()));
+    match said.recv_timeout(NOTHING_WILL_COME) {
+        Ok(came) => came,
+        Err(RecvTimeoutError::Timeout) => panic!("{what}: nothing in {NOTHING_WILL_COME:?}"),
+        Err(RecvTimeoutError::Disconnected) => panic!("{what}: the wait for it panicked"),
+    }
+}
+
+/// Everything `task` answers with, to its end, as the window's runtime would
+/// have it.
+#[track_caller]
+pub(super) fn answers_of(task: Task<Message>) -> Vec<iced_runtime::Action<Message>> {
+    use iced_runtime::futures::futures::StreamExt;
+    let Some(answers) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    waited_for("a task's answers", move || pollster::block_on(answers.collect()))
+}
+
 /// The Detail control pressed for `voxel_size`, and its answer in place.
 pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
     update(app, Message::Resample(voxel_size));
@@ -60,7 +94,7 @@ pub(super) fn interval_and_pause_gone_by(app: &mut Hani) {
 pub(super) fn wait_out_the_interval(app: &mut Hani) {
     interval_and_pause_gone_by(app);
     update(app, Message::Wake);
-    app.autosave.writer.settle();
+    app.autosave.writer.settle_or_fail();
     update(app, Message::SaveAnswered);
 }
 

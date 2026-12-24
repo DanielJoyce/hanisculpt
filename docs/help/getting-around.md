@@ -656,11 +656,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   when your hand has been still for three seconds; you can go on working,
   and what you do after it began goes in the next one. A sculpt that takes
   more than half the memory ceiling (below) is the exception: what you do
-  to it stops the saving aside, which begins again when you next pause. If
-  the saving aside fails, on a full disk say, the status line says so
-  once, and it is tried again every two minutes or so. With nine waiting
-  nothing more is saved aside, and the status line says the autosave is
-  off until you recover or discard one. Quitting
+  to it can stop the saving aside, which then begins again when you next
+  pause. If the saving aside fails, on a full disk say, the status line
+  says so once, and it is tried again every two minutes or so. With nine
+  waiting nothing more is saved aside, and the status line says the autosave
+  is off until you recover or discard one. Quitting
   without saving, when you choose to let the work go, leaves no autosave
   of that session. A restart into an update on which you let unsaved work
   go keeps its last autosave, and the next start offers it.

@@ -16,7 +16,7 @@ use std::fmt::Display;
 use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 
 use hani_core::project::{Outline, ProjectError};
@@ -95,8 +95,18 @@ impl Writer {
     /// Wait until no thread is writing. For the moments a file is about to be
     /// read or removed, so that a write just ending does not land after.
     pub(super) fn settle(&self) {
-        let last = self.last.lock().expect("the writer").take();
-        wait_for(last);
+        wait_for(self.take_the_last());
+    }
+
+    /// [`Self::settle`] for a test, which fails if the thread never ends.
+    #[cfg(test)]
+    pub(super) fn settle_or_fail(&self) {
+        let last = self.take_the_last();
+        super::test_support::waited_for("the thread that writes", move || wait_for(last));
+    }
+
+    fn take_the_last(&self) -> Option<JoinHandle<()>> {
+        self.last.lock().expect("the writer").take()
     }
 }
 
@@ -153,10 +163,15 @@ impl Writing {
         drop(self.0.copy.lock().unwrap_or_else(PoisonError::into_inner).take());
     }
 
-    /// Whether the copy still waits for the thread that writes, for a test.
-    #[cfg(test)]
+    /// Whether the copy still shares the document's bricks: it waits for the
+    /// thread that writes, or that thread reads it. Waits for neither, and
+    /// once it is false it stays so.
     pub(super) fn holds_a_copy(&self) -> bool {
-        self.0.copy.lock().unwrap().is_some()
+        match self.0.copy.try_lock() {
+            Ok(copy) => copy.is_some(),
+            Err(TryLockError::WouldBlock) => true,
+            Err(TryLockError::Poisoned(copy)) => copy.into_inner().is_some(),
+        }
     }
 
     /// Write the document to `part`, read it back against the outline of what
@@ -186,7 +201,7 @@ impl Writing {
         part.finish().map_err(Unsaved::Replaced)
     }
 
-    fn encode(&self, mut out: &mut dyn Write) -> Result<Outline, Unsaved> {
+    pub(super) fn encode(&self, mut out: &mut dyn Write) -> Result<Outline, Unsaved> {
         let mut held = self.0.copy.lock().unwrap_or_else(PoisonError::into_inner);
         // Dropped before the lock, so that who takes the lock finds it gone.
         let Some(Copied { doc, state, ceiling }) = held.take() else {
@@ -257,6 +272,7 @@ pub(super) fn reads_back_as(reader: &mut impl Read, meant: &Outline) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::waited_for;
 
     /// Writes are done in the order they were begun, each when the one before
     /// it is over, one that panicked too, and settling waits for them all.
@@ -278,7 +294,7 @@ mod tests {
         }
         assert!(done.lock().unwrap().is_empty(), "a write began beside the one before it");
         drop(let_go);
-        writer.settle();
+        writer.settle_or_fail();
         assert_eq!(*done.lock().unwrap(), [0, 1, 2, 3, 4]);
     }
 
@@ -372,7 +388,8 @@ mod tests {
         let mut slow = Slow { writing: writing.clone(), come_to, left: Arc::clone(&left) };
         let encoding = writing.clone();
         let thread = std::thread::spawn(move || encoding.encode(&mut slow).map(|_| ()));
-        came.recv().unwrap();
+        waited_for("the first bytes", move || came.recv()).unwrap();
+        assert!(writing.holds_a_copy(), "it is being read, and counts as let go");
         writing.give_up();
         writing.let_go();
         assert!(left.load(Ordering::Acquire), "the copy was still being read");

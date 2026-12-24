@@ -2258,9 +2258,10 @@ finger down, a camera flight, Explode's parts travelling, the airbrush
 held, the SpaceMouse pushed or a press of it not yet taken, the pen read
 from the kernel in range with Preferences up (its readout there), a
 body's picture to ask for or not yet drawn, the shape being read for
-paint on other threads, the crash net being written, a replay or a
-recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
-for every frame, as it did when every refresh was one.
+paint on other threads, a replay or a recording. (The crash net being
+written was one until 2026-12-24, issue 661: its own thread writes it now
+and says when it is down.) **A recording (`HANI_RECORD`) never idles**: it
+keeps a line for every frame, as it did when every refresh was one.
 
 What is kept for later is on a timer of the application's own, since
 iced's `time::every` is not there under the `thread-pool` feature: one
@@ -2391,8 +2392,8 @@ comparisons and a lock a body), which the replay's phases do not see.
    body's picture in the list after a stroke (it comes a moment after);
    a lighting slider moved and let go (kept in `lighting.conf` half a
    second later); the crash net (`autosave.hani` in the state directory
-   written two minutes after a change with the window idle; minimised, it
-   is begun and its pieces wait for the window to be shown).
+   written two minutes after a change with the window idle, minimised or
+   not).
 
 ### A sampler that keeps its brick (2026-11-30, issue 54)
 

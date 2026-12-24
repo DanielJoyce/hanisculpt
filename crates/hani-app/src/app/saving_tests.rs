@@ -952,7 +952,7 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
     // thread. See `app/autosave.rs`.
     app.last_activity = Instant::now() - Duration::from_secs(60);
     let _ = app.maybe_autosave();
-    app.autosave.writer.settle();
+    app.autosave.writer.settle_or_fail();
     assert!(wrote_a_net(&app), "an overdue autosave never happened after a pause");
 }
 

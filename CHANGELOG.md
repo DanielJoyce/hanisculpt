@@ -33,8 +33,8 @@ from the sculpt as it was when it began, beside whatever you do next, and
 beginning it no longer makes a large model miss frames.
 
 A sculpt that takes more than half the memory ceiling is the exception: there
-is no room for a second copy of it, so what you do still stops the saving
-aside, which begins again at your next pause.
+is no room for a second copy of it, so what you do can still stop the saving
+aside, which then begins again at your next pause.
 
 ### Fixed: the same Fill could give two slightly different paints
 

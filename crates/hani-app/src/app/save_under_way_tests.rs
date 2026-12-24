@@ -5,7 +5,6 @@
 //! something, and lets it go. No test here waits on a clock.
 
 use iced_runtime::Action;
-use iced_runtime::futures::futures::StreamExt;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -46,11 +45,10 @@ impl Running {
     }
 
     /// Run every task there is, and those of the messages they answer with.
-    /// The writer must have been let go, or this waits for ever.
+    /// The writer must have been let go, or this fails.
     fn run(&mut self) {
         while let Some(task) = self.tasks.pop_front() {
-            let Some(mut actions) = iced_runtime::task::into_stream(task) else { continue };
-            while let Some(action) = pollster::block_on(actions.next()) {
+            for action in answers_of(task) {
                 match action {
                     Action::Output(message) => self.send(message),
                     Action::Window(iced_runtime::window::Action::Close(_)) => self.closed = true,
@@ -451,7 +449,7 @@ fn a_file_saved_after_all_is_not_said_to_have_failed() {
     block_the_rename(&path);
     drop(held);
     // The first is written, and the second not begun before it is answered.
-    it.app.autosave.writer.settle();
+    it.app.autosave.writer.settle_or_fail();
     std::fs::remove_dir_all(&path).expect("the folder in the file's place");
     it.run();
     let said = &it.app.status;

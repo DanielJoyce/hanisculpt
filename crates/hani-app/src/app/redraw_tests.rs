@@ -16,7 +16,7 @@ use iced::futures::stream::BoxStream;
 use iced::futures::{FutureExt, StreamExt};
 
 use super::super::test_support::{
-    SIZE, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
+    SIZE, answers_of, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
 };
 use super::*;
 use crate::message::{PaintTouch, PointerButton, PointerEvent, TouchPhase};
@@ -445,9 +445,8 @@ fn the_crash_net_is_begun_by_the_timer_and_written_with_no_frames() {
     // The frame the wake is owed, and no other.
     update(&mut app, Message::Frame);
     assert_eq!(app.why_frames(), None, "frames are asked for while it is written");
-    let mut word = iced_runtime::task::into_stream(word).expect("a task that ends with it");
-    let said = pollster::block_on(iced_runtime::futures::futures::StreamExt::next(&mut word));
-    let Some(iced_runtime::Action::Output(said @ Message::SaveAnswered)) = said else {
+    let Some(iced_runtime::Action::Output(said @ Message::SaveAnswered)) = answers_of(word).pop()
+    else {
         panic!("the thread said nothing");
     };
     update(&mut app, said);

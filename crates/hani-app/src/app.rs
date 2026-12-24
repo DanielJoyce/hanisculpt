@@ -1028,7 +1028,9 @@ pub struct Hani {
     /// one smaller than a gibibyte (`test_support::with_ceiling`). See
     /// `app/ceiling.rs`.
     ceiling: u64,
-    /// When the crash net was last written. See [`Hani::maybe_autosave`].
+    /// When the crash net was last written, or could not be: what its
+    /// interval is counted from. One given up leaves it as it was. See
+    /// [`Hani::autosave_due`].
     last_autosave: Instant,
     /// The crash net being written. See `app/autosave.rs`.
     autosave: autosave::Autosave,

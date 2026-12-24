@@ -251,8 +251,10 @@ impl Hani {
             // They say so themselves, when they put in place what they made
             // (`Hani::long_work_frame`).
             Why::SmoothBody | Why::LongWork => false,
-            // The message that is owed the frame has said so already.
-            Why::Owed => false,
+            // The message that is owed the frame has said so already, all but
+            // a move of the pointer kept for it: a net may have begun since
+            // (`Hani::woken` handles no moves).
+            Why::Owed => !self.moves.is_empty(),
             Why::FirstFrame
             | Why::Flight
             | Why::Explode
@@ -267,7 +269,8 @@ impl Hani {
     /// frame looks at each of these itself.
     ///
     /// **Each source must move on once it has woken the window**: the crash
-    /// net begun or put off (`last_autosave`), the lights kept (`changed`
+    /// net begun (none is due while it is written), and then heard of or put
+    /// off (`last_autosave`, `last_activity`), the lights kept (`changed`
     /// cleared), a lit row gone out (only rows still to come count), a
     /// picture settled (then a frame's to ask for). The clock does not ring
     /// twice for one deadline (`app/clock.rs`, `rung`), so a source that
