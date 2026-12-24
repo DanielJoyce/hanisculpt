@@ -1107,6 +1107,14 @@ Readers, asked whether a ghost could mislead them:
   drawn (the reviewer counted it as 1,584 voxels on the seeded face
   against 1,366). A fill now paints no ghost.
 
+  Off the shell a voxel is painted when any of the neighbours nearest the
+  surface, of its twenty-six, is painted, and at no other time
+  (`through_the_band`, issue 686). Until 2026-12-24 a voxel was asked only
+  from across its faces, so on a field with any grain on it what was painted
+  hung on the order of a hash set, a few voxels in some thousands, and a voxel
+  led down to across an edge or a corner alone stayed bare: about one in a
+  hundred, on a ball with a fifth of a voxel of noise.
+
   A fill reaches what is joined to where it was poured by drawn surface,
   or across a gap of a voxel or so where every voxel it stands on is a
   corner of a drawn cell. A sheet thinner than a voxel is drawn with holes

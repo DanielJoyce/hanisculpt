@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: the same Fill could give two slightly different paints
+
+A Fill of a sculpted surface could leave a few spots just under or over the
+surface bare, and not the same ones each time. It now takes the same area
+every time, and no longer misses those spots. They could show as bare flecks
+once the surface was sculpted further.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until
