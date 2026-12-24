@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a9ad6bddbe30ac0848eaf9be4e5788e2093a3c2577120c976f4370f1fbdbb27f # shrinks to drawn = [([-0.8, 0.61509556, 0.4571741], [0.0940578, 0.54861593, 0.98630255])], way = [-0.5868498, 0.22724187, -0.30751443], twist = 0.88573027, half = 33.01971, twin = true, turned = false
