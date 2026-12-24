@@ -64,6 +64,51 @@ fn a_stroke_goes_to_the_active_layer_and_comes_off_it() {
     assert_eq!(at(&volume, ON), vec![[0, 200, 0, 255], BLUE]);
 }
 
+/// **No door changes the stack, or which layer is active, while a stroke is
+/// open** (issue 684): the stroke's record of the active layer would go on
+/// under the other's name, and an undo put one layer's bricks into another.
+/// Each does with the stroke over.
+#[test]
+#[cfg(debug_assertions)]
+fn the_stack_does_not_change_while_a_stroke_is_open() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    type Door = (&'static str, fn(&mut Volume));
+    let doors: [Door; 12] = [
+        ("restore_layers", |volume| drop(volume.restore_layers(two_layers().layer_state()))),
+        ("add_layer", |volume| assert!(volume.add_layer("Over", Blend::Normal).is_some())),
+        ("duplicate_layer", |volume| assert!(volume.duplicate_layer(0).is_some())),
+        ("take_layers", |volume| drop(volume.take_layers(&[1]))),
+        ("arrange_layers", |volume| {
+            let layers = volume.layers();
+            let (metas, active) = (layers.metas(), layers.active_id());
+            volume.arrange_layers(metas, active);
+        }),
+        ("put_layers_back", |volume| {
+            let taken = two_layers().take_layers(&[1]);
+            volume.put_layers_back(taken);
+        }),
+        ("set_active_layer", |volume| volume.set_active_layer(0)),
+        ("set_layer_meta", |volume| {
+            let meta = volume.layers().metas()[0].clone();
+            volume.set_layer_meta(0, LayerMeta { visible: false, ..meta });
+        }),
+        ("delete_layer", |volume| volume.delete_layer(0)),
+        ("reorder_layer", |volume| volume.reorder_layer(0, 1)),
+        ("merge_layer_down", |volume| assert!(volume.merge_layer_down(1).is_ok())),
+        ("flatten_layers", |volume| assert!(volume.flatten_layers().is_ok())),
+    ];
+    for (name, door) in doors {
+        let mut volume = two_layers();
+        volume.begin_stroke();
+        coat(&mut volume, [0, 200, 0, 255]);
+        let refused = catch_unwind(AssertUnwindSafe(|| door(&mut volume))).is_err();
+        assert!(refused, "{name} changed the layers under an open stroke");
+        assert_eq!(at(&volume, ON), vec![RED, [0, 200, 0, 255]], "{name} changed them first");
+        drop(volume.end_stroke());
+        door(&mut volume);
+    }
+}
+
 /// A stroke that reaches every layer, as a Move does, undoes on every
 /// layer, even with another made active between.
 #[test]
