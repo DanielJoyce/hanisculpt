@@ -2019,9 +2019,10 @@ fn bake_placed(
             // from 3.0 voxels down to 0.15 and nothing to put it back.
             //
             // Whether it is needed is `redistance`'s own to say, from the
-            // drift it measures. After a uniform scale up it is not. After a
-            // turn, or a move by part of a voxel, it is: the field is off at
-            // the edge of the band, and the pass runs in full.
+            // drift it measures. After a uniform scale up by about a third or
+            // more it is not. After a smaller one, a turn without a scale, or a
+            // move by part of a voxel, it is: the field is off at the edge of
+            // the band, and the pass runs in full.
             warped.redistance();
             warped
         }

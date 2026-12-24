@@ -172,13 +172,14 @@ impl Volume {
     /// Solve `|grad d| = 1` across the narrow band, leaving every sign alone.
     ///
     /// Returns `None` when the field is already within [`GRADIENT_TOLERANCE`],
-    /// which costs one read of it: a body just seeded, or scaled up by the same
-    /// along every axis. **A body that was turned, or moved by part of a voxel,
-    /// is not within it.** Its surface and the two voxels either side are as
-    /// good as they were, but at the edge of the band the warp reads between
-    /// the last distances and the plateau past them, and the gradient there is
-    /// up to 0.98 off one (measured, issue 687: a ball of 30 mm at 0.125 mm
-    /// turned by 1 degree). So the pass runs in full after every turn.
+    /// which costs one read of it: a body just seeded, or scaled up by about a
+    /// third or more, the same along every axis. **A body that was turned, or
+    /// moved by part of a voxel, and not scaled, is not within it.** Its surface
+    /// and the two voxels either side are as good as they were, but at the edge
+    /// of the band the warp reads between the last distances and the plateau
+    /// past them, and the gradient there is up to 0.98 off one (measured, issue
+    /// 687: a ball of 30 mm at 0.125 mm turned by 1 degree). So the pass runs in
+    /// full after every turn without a scale, and after a scale up by a tenth.
     pub fn redistance(&mut self) -> Option<RedistanceReport> {
         self.redistance_inner(true)
     }
@@ -587,9 +588,10 @@ mod tests {
     /// surface and what is near it do not: a voxel either side of it the
     /// gradient is within two hundredths of one. It is where the warp reads
     /// between the last distances and the plateau past them that it goes, and
-    /// the gate is on the worst voxel. A uniform scale up does not trip it.
+    /// the gate is on the worst voxel. A uniform scale up by half does not trip
+    /// it; one by a tenth does.
     #[test]
-    fn a_turned_body_needs_the_pass_and_one_scaled_up_does_not() {
+    fn a_turned_body_needs_the_pass_and_one_scaled_up_by_half_does_not() {
         let mut ball = Volume::new(0.125);
         ball.seed_sphere(Vec3::ZERO, 3.0);
         let placed = |turn, scale| {
@@ -613,7 +615,9 @@ mod tests {
         assert!(turned.redistance().is_some(), "a turned body did not need the pass");
 
         let mut scaled = placed(Quat::IDENTITY, 1.5);
-        assert_eq!(scaled.redistance(), None, "a body scaled up needed the pass");
+        assert_eq!(scaled.redistance(), None, "a body scaled up by half needed the pass");
+        let mut barely = placed(Quat::IDENTITY, 1.1);
+        assert!(barely.redistance().is_some(), "a body scaled up by a tenth did not need the pass");
     }
 
     /// **The one that matters: a squashed field is put back.**
@@ -663,10 +667,10 @@ mod tests {
     /// what `SETTLED` actually promises -- a bound on how far the answer may
     /// move -- plus the one thing that must not move at all, the sign.
     ///
-    /// The argument it pins: [`axis_min`] takes the minimum over BOTH
-    /// neighbours on each axis, so the per-voxel update does not depend on the
-    /// direction being swept and a sweep that lowered nothing is a fixed point
-    /// no other direction could move either.
+    /// The argument it pins: a voxel is worked out (`sweep::sweep_once`) from
+    /// the lesser of BOTH neighbours on each axis, so the per-voxel update does
+    /// not depend on the direction being swept and a sweep that lowered nothing
+    /// is a fixed point no other direction could move either.
     #[test]
     fn stopping_early_changes_no_voxel_by_more_than_it_promises() {
         let mut quick = squashed_ball(0.25, 8.0, 0.5);
@@ -741,8 +745,8 @@ mod tests {
     /// field was already a distance field -- a value it could never report,
     /// since the function returns `None` in exactly that case.
     ///
-    /// The early exit is sound because `axis_min` takes the minimum over both
-    /// neighbours on each axis, so the update does not depend on sweep
+    /// The early exit is sound because a voxel is worked out from the lesser of
+    /// both neighbours on each axis, so the update does not depend on sweep
     /// direction and a pass in which nothing moved is a fixed point no other
     /// order could move either. This asserts that directly: the field after the
     /// real pass is bit-identical to the field after one forced to run every

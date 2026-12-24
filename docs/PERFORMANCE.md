@@ -5267,8 +5267,10 @@ benches and the tests.
 six neighbours and nothing else, so one whose neighbours have not moved would be
 given what it has. The sums of every bit are the same in all ten rows below, and
 the tests hold the pass to the old one, kept plain in `redistance/plain.rs`, on
-one thread and on four. On a ball of 14,892 voxels in the band, a solve went to
-42,603, counted.
+one thread and on four. The one exception is a sign: a value so small that its
+seed rounds to nought may keep the other sign of nought, and no way to such a
+value from the application was found. On a ball of 14,892 voxels in the band, a
+solve went to 42,603, counted.
 
 **The pass alone**, by the rows "distances after" of `rebuild_costs`: bare ball,
 release, an i7-10850H, the machine to itself, medians in ms, of three runs before
@@ -5289,7 +5291,8 @@ on one thread 10.60 and 1.71 before, and 7.04 at the end after.
 | 3 mm, a twist | 26.8 | 5.5 | 26.6 | 4.2 |
 | 3 mm, an inflate | 30.5 | 7.0 | 26.9 | 4.9 |
 
-A scale by one factor does not drift, so what is timed there is the question.
+A scale up by half does not drift past the tolerance, so what is timed there is
+the question. A smaller one can: see below.
 
 **All three parts of letting go**, on the painted, half masked ball: made anew,
 the distances put back, and the mesh, in ms, medians of five by a throwaway probe,
@@ -5312,9 +5315,13 @@ which is why the first part of an inflate is quicker.
 **Is the pass needed after a turn?** It is not left out. What was measured, by a
 throwaway probe, on a ball whose true distance is known:
 
-- The pass runs in full after every turn that is not by nothing, and after a move
-  by part of a voxel: the drift is 0.98 after one degree, 0.91 after thirty and
-  0.77 after the move, against a tolerance of 0.1.
+- The pass runs in full after every turn without a scale, and after a move by
+  part of a voxel: the drift is 0.98 after one degree, 0.91 after thirty and 0.77
+  after the move, against a tolerance of 0.1.
+- An even scale runs it from 0.3 to 1.1 (a drift of 0.103 to 0.977) and not from
+  1.37 to 5 (0.001 to 0.015), and a turn baked together with a scale by 2 does not
+  run it (0.005). Measured by the reviewer's probe on balls of 3 mm at 0.125 mm
+  and of 5 mm at 0.2 mm.
 - The drift is at the band's edge, where the read blends true distances with the
   flat value past it. After 30 degrees no voxel within 1.75 of the surface is past
   the tolerance, and 1,006 of 364,864 are between 1.75 and 2; from 2.25 to 2.5 it

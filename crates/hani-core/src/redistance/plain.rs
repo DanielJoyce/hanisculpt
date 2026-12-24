@@ -7,6 +7,8 @@
 //! Kept simple, not quick, and none of it shared with what it judges but the
 //! arithmetic of one voxel ([`godunov`], [`seed_gradient`], [`keep_sign`]).
 
+use std::cell::RefCell;
+
 use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
@@ -16,7 +18,7 @@ use super::{GRADIENT_TOLERANCE, SETTLED, SWEEPS, in_band, keep_sign, seed_gradie
 use crate::apron::ApronBuffer;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, OUTSIDE};
 use crate::tally::{Grid, counted};
-use crate::testing::assert_same_bits;
+use crate::testing::{Noise, assert_same_bits};
 use crate::volume::Volume;
 
 /// The six face neighbours of a voxel, in the apron's own coordinates.
@@ -203,6 +205,23 @@ fn a_thin_wall_comes_out_as_it_did() {
     let normal = Vec3::new(0.48, 0.6, 0.64);
     let wall = move |voxel: IVec3| ((voxel.as_vec3().dot(normal) - 0.4).abs() - 0.75) * 0.6;
     agrees(|| body_of(-1..=0, wall), "a wall");
+}
+
+/// One voxel in four holds a value drawn from -1 to 1 and the rest hold the end
+/// of the band. The seed is one whose field comes out another when either end of a
+/// row is left out of what `sweep::take_in` takes over any one of the six faces.
+/// The other bodies here see such an end lost over +X, +Y and +Z, and none of them
+/// sees it over -X, -Y or -Z.
+#[test]
+fn every_end_of_a_row_is_handed_over_every_face() {
+    let body = || {
+        let noise = RefCell::new(Noise::seeded(13));
+        body_of(-1..=0, |_| {
+            let drawn = noise.borrow_mut().next();
+            if drawn % 4 == 0 { (drawn >> 40) as f32 / (1 << 23) as f32 - 1.0 } else { OUTSIDE }
+        })
+    };
+    agrees(body, "noise");
 }
 
 /// A body that is one brick, with nothing stored round it.
