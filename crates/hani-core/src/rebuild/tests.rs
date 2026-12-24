@@ -23,6 +23,7 @@ fn slowly(
     becomes: impl Fn(f32) -> f32,
 ) -> Volume {
     let mut new = Volume::new(voxel_size);
+    let mut read = old.sampler();
     // A brick more on every side than the band needs, so that a brick the
     // rebuild did not think to ask about is found here.
     let brick = BRICK_DIM as f32 * voxel_size;
@@ -48,7 +49,7 @@ fn slowly(
                     let (x, y, z) =
                         (index % BRICK_DIM, index / BRICK_DIM % BRICK_DIM, index / PLANE);
                     let at = read_at(world(voxel_of(coord.origin(), x, y, z)));
-                    *value = becomes(old.sample_world(at)).clamp(INSIDE, OUTSIDE);
+                    *value = becomes(read.sample(at)).clamp(INSIDE, OUTSIDE);
                 }
                 if let Some(brick) = settled(brick) {
                     new.insert_brick(coord, brick);
@@ -106,8 +107,13 @@ fn assert_same(found: &Volume, wanted: &Volume, what: &str) {
 
 /// A ball of `radius` voxels.
 fn ball(voxel_size: f32, radius: f32) -> Volume {
+    ball_at(voxel_size, Vec3::new(3.0, -2.0, 1.0), radius)
+}
+
+/// A ball about a place, its middle and its radius in voxels.
+fn ball_at(voxel_size: f32, middle: Vec3, radius: f32) -> Volume {
     let mut volume = Volume::new(voxel_size);
-    volume.seed_sphere(Vec3::new(3.0, -2.0, 1.0) * voxel_size, radius * voxel_size);
+    volume.seed_sphere(middle * voxel_size, radius * voxel_size);
     volume
 }
 
@@ -155,7 +161,10 @@ const RATIOS: [f32; 8] = [0.104, 0.5, 0.9, 1.0, 1.1, 2.0, 4.0, 9.6];
 
 #[test]
 fn a_resample_is_every_voxel_read_one_at_a_time() {
-    let small = ball(0.5, 9.0);
+    // Across the side between two bricks and in no other: so fine that each
+    // is nine hundred new ones.
+    let small = ball_at(0.5, Vec3::new(31.0, 15.0, 17.0), 9.0);
+    assert_eq!(small.brick_coords().count(), 2, "the fixture");
     let body = ball(0.5, 40.0);
     for ratio in RATIOS {
         let old = if ratio < 0.5 { &small } else { &body };
@@ -345,6 +354,14 @@ proptest! {
         }
         for z in -3..=3 { for y in -3..=3 { for x in -3..=3 {
             let coord = BrickCoord::new(x, y, z);
+            // Nothing stored here and nothing stored where it came from is
+            // the same nothing at every voxel, as `sample_voxel` reads it.
+            let from = BrickCoord::containing(coord.origin() - by).0;
+            let to = BrickCoord::containing(coord.max_voxel() - by).0;
+            let came_from = || crate::paint::field::bricks_between(from, to);
+            if new.brick(coord).is_none() && came_from().all(|from| old.brick(from).is_none()) {
+                continue;
+            }
             for at in 0..BRICK_VOXELS {
                 let (x, y, z) = (at % BRICK_DIM, at / BRICK_DIM % BRICK_DIM, at / PLANE);
                 let voxel = voxel_of(coord.origin(), x, y, z);
