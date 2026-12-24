@@ -180,7 +180,7 @@ fn a_resample_is_every_voxel_read_one_at_a_time() {
 #[test]
 fn a_box_too_big_to_copy_is_read_where_it_is() {
     let body = ball(0.5, 40.0);
-    for (ratio, copies) in [(4.0, true), (9.6, false)] {
+    for (ratio, copies) in [(4.0_f32, true), (9.6, false)] {
         let side = (31.0 * ratio).ceil() as i32;
         let samples = FieldRegion::samples(IVec3::ZERO, IVec3::splat(side)).unwrap();
         assert_eq!(samples <= MAX_GATHERED_SAMPLES, copies, "the fixture, at {ratio}");
