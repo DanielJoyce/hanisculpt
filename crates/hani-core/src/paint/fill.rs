@@ -86,21 +86,26 @@
 //! So the flood runs in the SHELL: the voxels within [`SHELL`] of the
 //! surface, one or two deep, where a line is a row of voxels it has to
 //! cross. Then every other voxel of the band takes the answer of the shell
-//! voxel it leads down to, by stepping to whichever neighbour is nearer the
-//! surface until it is in the shell.
+//! voxel it leads down to, by stepping to whichever neighbour is nearest the
+//! surface until it is in the shell. What a fill paints is so a rule of the
+//! field and not of the order the voxels are walked in, and the same fill of
+//! the same body is the same paint every time (issue 686).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
+use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::apron::ApronBuffer;
 use crate::body::{GrowthGuard, PastCeiling};
-use crate::brick::BrickCoord;
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
 use crate::mask::{free, masked};
 use crate::paint::Finish;
 use crate::paint::field::{PaintField, Rgba};
 use crate::paint::growth::PaintChange;
 use crate::paint::stroke::{Lays, Pigment, laid};
+use crate::shell::voxel_of;
 use crate::volume::Volume;
 
 /// How many voxels into a line that stopped it a fill goes on painting.
@@ -275,14 +280,14 @@ impl Volume {
             return Err(Filled::ON_THE_MASK);
         }
 
-        let mut judge = Judge { volume: self, fill, same, normals: HashMap::new() };
+        let mut judge = Judge { volume: self, fill, same, normals: FxHashMap::default() };
         // A fill that starts ON a line it was asked to stop at runs along
         // the line and stays in it. Otherwise a click in a groove would
         // paint one voxel, and a click in a groove means the groove: that is
         // panel lining, which at the bench is a fine brush and a steady
         // hand.
         let in_the_line = judge.stops(seed);
-        let mut reached: HashSet<IVec3> = HashSet::new();
+        let mut reached: FxHashSet<IVec3> = FxHashSet::default();
         let mut frontier = VecDeque::new();
         // The voxels of a line that stopped the flood, to go on into after.
         let mut shore: Vec<IVec3> = Vec::new();
@@ -334,61 +339,8 @@ impl Volume {
             }
         }
 
-        // Through the band. A voxel off the shell is painted when the
-        // neighbour it leads down to is: the one nearest the surface of all
-        // twenty-six. Twenty-six and not six, because a field cut by a plane
-        // is flat along the diagonal inside a concave corner, and a voxel
-        // there has no face neighbour nearer the surface than itself. That
-        // was measured as 242 voxels of the fixture left bare by a fill
-        // with nothing to stop it. The voxels to ASK are found by face
-        // steps, which is enough: such a voxel is still beside two that are
-        // painted.
-        let mut frontier: VecDeque<IVec3> = reached.iter().copied().collect();
-        while let Some(voxel) = frontier.pop_front() {
-            for step in STEPS {
-                let next = voxel + step;
-                if reached.contains(&next) || !judge.takes(next) {
-                    continue;
-                }
-                let depth = judge.volume.sample_voxel(next).abs();
-                if depth <= SHELL {
-                    // A shell voxel the flood did not reach is one it was
-                    // stopped from reaching. A ghost too: one the flood
-                    // cannot stand on is not led down to either. Led down
-                    // to, ghosts past a stop line were painted from beside
-                    // it: on a wedge of 20 degrees at 0.25 mm a voxel with
-                    // its creases and edges stopping the fill, 772 voxels
-                    // more than main's fill, every one a ghost and none
-                    // drawn (the third review of pull request 248 found it
-                    // as 1,584 voxels on the seeded face against 1,366).
-                    // A fill now paints no ghost, and a ghost is no corner
-                    // of a cell the mesher draws through: what is drawn is
-                    // painted as it was.
-                    continue;
-                }
-                // How near the surface its nearest neighbour is, and then
-                // whether any neighbour that near is painted. "Any", because
-                // along a straight edge three neighbours in a row are
-                // exactly as near, and taking the first of them made a voxel
-                // beside the mask follow a masked one and stay bare.
-                let around_next = |around: i32| {
-                    next + IVec3::new(around % 3 - 1, (around / 3) % 3 - 1, around / 9 - 1)
-                };
-                let nearest = (0..27)
-                    .map(|around| judge.volume.sample_voxel(around_next(around)).abs())
-                    .fold(depth, f32::min);
-                let led_down = nearest < depth
-                    && (0..27).any(|around| {
-                        let neighbour = around_next(around);
-                        judge.volume.sample_voxel(neighbour).abs() <= nearest + 1.0e-4
-                            && reached.contains(&neighbour)
-                    });
-                if led_down {
-                    reached.insert(next);
-                    frontier.push_back(next);
-                }
-            }
-        }
+        let shell: Vec<IVec3> = reached.iter().copied().collect();
+        through_the_band(&judge, &mut reached, shell);
 
         let (mut lo, mut hi) = (seed, seed);
         for voxel in &reached {
@@ -399,10 +351,149 @@ impl Volume {
     }
 }
 
+/// Go on from the `shell` a flood reached through the rest of the band,
+/// adding to `reached` every voxel that is led down to it.
+///
+/// A voxel off the shell is painted when the neighbour it leads down to is:
+/// the one nearest the surface of all twenty-six ([`Leads`]).
+/// Where several are as near, ANY of them painted is enough. Along a
+/// straight edge three in a row are exactly as near, and taking the first of
+/// them made a voxel beside the mask follow a masked one and stay bare.
+///
+/// So what is painted is the least set that holds the shell and every voxel
+/// with a painted neighbour among its nearest, and a least set does not
+/// depend on the order it is found in. That needs a voxel to be asked again
+/// whenever any of its nearest is painted, so each voxel painted asks all
+/// twenty-six round it. Until issue 686 it asked the six across its faces:
+/// a voxel whose face neighbours had all been taken before the diagonal one
+/// it leads down to stayed bare, and which came first was the order of a
+/// hash set, another each run.
+///
+/// Which neighbours each voxel leads down to is worked out a brick at a
+/// time ([`Leads`]). Looked up a voxel at a time, a fill of a ball of 40 mm
+/// took three times as long as the walk that asked six.
+fn through_the_band(judge: &Judge, reached: &mut FxHashSet<IVec3>, shell: Vec<IVec3>) {
+    let mut frontier = shell;
+    let mut leads = Leads::of(judge);
+    while let Some(voxel) = frontier.pop() {
+        for (at, step) in around() {
+            let next = voxel + step;
+            // `voxel` is from `next` the way back, the 26th less `at`.
+            let toward = leads.at(next);
+            if *toward & (1 << (26 - at)) != 0 {
+                // Painted, and asked no more.
+                *toward = 0;
+                reached.insert(next);
+                frontier.push(next);
+            }
+        }
+    }
+}
+
+/// The neighbours each voxel off the shell takes the fill's answer from, a
+/// bit each in the order of [`around`]: those nearest the surface, where any
+/// is nearer than the voxel itself. None for a voxel this fill cannot paint,
+/// and none for one of the shell.
+///
+/// Of twenty-six and not six, because a field cut by a plane is flat along
+/// the diagonal inside a concave corner, and a voxel there has no face
+/// neighbour nearer the surface than itself. That was measured as 242 voxels
+/// of the fixture left bare by a fill with nothing to stop it.
+///
+/// A shell voxel the flood did not reach is one it was stopped from
+/// reaching. A ghost too: one the flood cannot stand on is not led down to
+/// either. Led down to, ghosts past a stop line were painted from beside
+/// it: on a wedge of 20 degrees at 0.25 mm a voxel with its creases and
+/// edges stopping the fill, 772 voxels more than main's fill, every one a
+/// ghost and none drawn (the third review of pull request 248 found it as
+/// 1,584 voxels on the seeded face against 1,366). A fill now paints no
+/// ghost, and a ghost is no corner of a cell the mesher draws through: what
+/// is drawn is painted as it was.
+struct Leads<'a> {
+    judge: &'a Judge<'a>,
+    apron: ApronBuffer,
+    /// The bricks worked out so far, each when it is first asked about.
+    bricks: Vec<Box<[u32]>>,
+    slots: FxHashMap<BrickCoord, usize>,
+    /// The brick asked about last, which is nearly always the next one too.
+    last: Option<(BrickCoord, usize)>,
+}
+
+impl<'a> Leads<'a> {
+    fn of(judge: &'a Judge<'a>) -> Self {
+        let slots = FxHashMap::default();
+        Self { judge, apron: ApronBuffer::new(), bricks: Vec::new(), slots, last: None }
+    }
+
+    fn at(&mut self, voxel: IVec3) -> &mut u32 {
+        let coord = BrickCoord::containing(voxel);
+        let slot = match self.last {
+            Some((last, slot)) if last == coord => slot,
+            _ => {
+                let slot = self.slots.get(&coord).copied().unwrap_or_else(|| self.work_out(coord));
+                self.last = Some((coord, slot));
+                slot
+            }
+        };
+        let local = (voxel - coord.origin()).as_usizevec3();
+        &mut self.bricks[slot][brick_index(local.x, local.y, local.z)]
+    }
+
+    fn work_out(&mut self, coord: BrickCoord) -> usize {
+        let Self { judge, apron, .. } = self;
+        judge.volume.gather_apron(coord, apron);
+        let origin = coord.origin();
+        let mut brick = vec![0; BRICK_VOXELS].into_boxed_slice();
+        for z in 0..BRICK_DIM {
+            for y in 0..BRICK_DIM {
+                for x in 0..BRICK_DIM {
+                    // A brick's voxels begin one in from its apron's corner.
+                    let value = apron.get(x + 1, y + 1, z + 1);
+                    let depth = value.abs();
+                    if depth <= SHELL
+                        || !PaintField::paintable(value)
+                        || !judge.takes(voxel_of(origin, x, y, z))
+                    {
+                        continue;
+                    }
+                    let mut depths = [f32::INFINITY; 27];
+                    for (at, step) in around() {
+                        let beside =
+                            (IVec3::new(x as i32, y as i32, z as i32) + 1 + step).as_usizevec3();
+                        depths[at] = apron.get(beside.x, beside.y, beside.z).abs();
+                    }
+                    let nearest = depths.iter().copied().fold(f32::INFINITY, f32::min);
+                    if nearest < depth {
+                        brick[brick_index(x, y, z)] = (0..27)
+                            .filter(|at| depths[*at] <= nearest + AS_NEAR)
+                            .fold(0, |bits, at| bits | 1 << at);
+                    }
+                }
+            }
+        }
+        self.bricks.push(brick);
+        self.slots.insert(coord, self.bricks.len() - 1);
+        self.bricks.len() - 1
+    }
+}
+
+/// How much further from the surface than the nearest, in voxels, a
+/// neighbour is still as near: the rounding of a stored distance.
+const AS_NEAR: f32 = 1.0e-4;
+
+/// The steps to the twenty-six voxels round one, each with its place among
+/// the twenty-seven of the block they are in, the one itself being the 13th.
+fn around() -> impl Iterator<Item = (usize, IVec3)> {
+    (0..27).filter(|at| *at != 13).map(|at| {
+        let place = at as i32;
+        (at, IVec3::new(place % 3 - 1, place / 3 % 3 - 1, place / 9 - 1))
+    })
+}
+
 /// What a flood reached: the voxels, the box they are in, and whether it
 /// stopped at its limit and not for want of anywhere to go.
 struct Flood {
-    reached: HashSet<IVec3>,
+    reached: FxHashSet<IVec3>,
     lo: IVec3,
     hi: IVec3,
     reached_the_limit: bool,
@@ -445,7 +536,7 @@ struct Judge<'a> {
     same: &'a dyn Fn(&Volume, IVec3) -> bool,
     /// The unit normal of the field at a voxel, or `None` where the voxel
     /// is outside the band or the field is flat there.
-    normals: HashMap<IVec3, Option<Vec3>>,
+    normals: FxHashMap<IVec3, Option<Vec3>>,
 }
 
 impl Judge<'_> {
@@ -533,7 +624,12 @@ impl Judge<'_> {
 const STEPS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 #[cfg(test)]
+mod order_tests;
+
+#[cfg(test)]
 mod tests {
+    use std::collections::{HashMap, HashSet};
+
     use super::*;
     use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
     use crate::clip::ClipPlane;
