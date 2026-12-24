@@ -5,11 +5,12 @@
 //!
 //! A brick's crease shading reads two voxels past its faces
 //! ([`crate::mesh::MESH_REACH`]), one further than the rest of its mesh.
-//! When the marks went one voxel past a writer's box, a box that ended two voxels short of a brick's face changed that brick's creases and
-//! left it unmarked, drawn as it was. A brush never showed it: its box is
-//! padded past where its falloff reaches nothing, so the outermost row of a
-//! box it writes is never changed. A box written tight, as `edit_box` and
-//! the importer write one, does.
+//! When the marks went one voxel past a writer's box, a box that ended two
+//! voxels short of a brick's face changed that brick's creases and left it
+//! unmarked, drawn as it was. A brush never showed it: its box is padded past
+//! where its falloff reaches nothing, so the outermost row of a box it writes
+//! is never changed. A box written tight, as `edit_box` and the importer
+//! write one, does.
 
 use glam::{IVec3, Vec3};
 use proptest::prelude::*;

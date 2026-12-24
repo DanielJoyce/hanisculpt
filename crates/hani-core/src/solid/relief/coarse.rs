@@ -29,7 +29,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::super::{BLOCK, BLOCK_SHIFT, BLOCKS};
-use super::{Draped, HEIGHT_CELLS, Heights, MARGIN, NOTHING};
+use super::{Draped, HEIGHT_CELLS, Heights, LEANS, MARGIN, NOTHING, leans_out};
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
 use crate::region::FieldRegion;
 
@@ -81,6 +81,8 @@ struct Block {
     /// The most the field near the plate is from the plate's own, a point's
     /// height over the plate.
     change: f32,
+    /// The most [`leans_out`] comes to anywhere in it.
+    leans: f32,
 }
 
 /// A level of a map's shape, a block of cells at a time.
@@ -93,16 +95,17 @@ pub(super) struct Coarse {
 }
 
 impl Coarse {
-    /// Of a level's `field`, whose voxels from `lo` to `hi` are all that a
+    /// Of a level's `field`, whose square is `half` voxels from its middle
+    /// to its edge, and whose voxels from `lo` to `hi` are all that a
     /// stamp reads. A block at the edge that goes past them has no cell
     /// there that is read, and takes the edge's voxels again for those.
-    pub(super) fn of(field: &FieldRegion, lo: IVec3, hi: IVec3) -> Self {
+    pub(super) fn of(field: &FieldRegion, lo: IVec3, hi: IVec3, half: f32) -> Self {
         let first = lo.div_euclid(IVec3::splat(CELLS));
         let last = hi.div_euclid(IVec3::splat(CELLS));
         let size = last - first + IVec3::ONE;
         let blocks = (0..size.element_product())
             .into_par_iter()
-            .map(|index| Block::of(field, (first + place(index, size)) * CELLS))
+            .map(|index| Block::of(field, (first + place(index, size)) * CELLS, half))
             .collect();
         Self { low: first, size, blocks }
     }
@@ -133,19 +136,25 @@ impl Coarse {
 
 impl Block {
     /// The block whose lowest cell's low corner is `corner`.
-    fn of(field: &FieldRegion, corner: IVec3) -> Self {
+    fn of(field: &FieldRegion, corner: IVec3, half: f32) -> Self {
         let band = OUTSIDE as i32;
         let none = Between::NONE;
-        let mut block = Self { over: none, near: none, under: none, change: 0.0 };
+        let mut block = Self { over: none, near: none, under: none, change: 0.0, leans: 0.0 };
         for z in 0..=CELLS {
             let height = corner.z + z;
             let mut layer = none;
             let mut change = 0.0_f32;
             for y in 0..=CELLS {
                 for x in 0..=CELLS {
-                    let held = field.get(IVec3::new(corner.x + x, corner.y + y, height));
+                    let voxel = IVec3::new(corner.x + x, corner.y + y, height);
+                    let held = field.get(voxel);
                     layer = layer.and(Between { least: held, most: held });
                     change = change.max((held - height as f32).abs());
+                    // Between voxels it is no more than at the most of
+                    // them: what is taken from is the greatest of heights
+                    // and distances that are each a straight line from
+                    // voxel to voxel, held to the band at whole voxels.
+                    block.leans = block.leans.max(leans_out(held, voxel.as_vec3(), half));
                 }
             }
             // A layer of voxels is the top of the cells under it and the
@@ -263,9 +272,12 @@ impl Draped<'_> {
         let wide = self.wide();
         let square = Vec3::new(wide, wide, f32::INFINITY);
         let (from, to) = (local - ways, local + ways);
-        // Whether every voxel of it is one the stamp displaces: over the
-        // square, and of a height it reads.
-        let mut whole = from.x >= -1.0 && from.y >= -1.0 && to.x <= 1.0 && to.y <= 1.0;
+        // Whether every voxel of it is one the stamp displaces: as far out
+        // as it does, which turned inside out is over the square, and of a
+        // height it reads.
+        let within = |far: f32| from.x >= -far && from.y >= -far && to.x <= far && to.y <= far;
+        let over_square = within(1.0);
+        let mut whole = over_square || (!self.turned && within(wide));
         let (from, to) = (from.max(-square), to.min(square));
         if from.x > to.x || from.y > to.y {
             return Does::Nothing;
@@ -288,13 +300,21 @@ impl Draped<'_> {
         let flat = self.scale() / self.voxel_size;
         let model = Model { least: flat / steep * (1.0 - 1.0e-5), most: flat };
 
+        // Raised, far over the plate and deep in the shape, past the
+        // square's edge as well as over it. (A stamp turned inside out has
+        // this and what is dug, below, each for the other.)
+        let (from, to) = (from.with_z(under) * voxels, to.with_z(over) * voxels);
+        let raised = whole
+            && under * voxels >= OUTSIDE
+            && level.all(from, to, |block, _, _| model.solid(block.over.most));
+        if raised {
+            return if self.turned { Does::Air } else { Does::Solid };
+        }
         // Past the square's edge, where a stamp turned inside out does
         // nothing at all, and one that is not adds only what leans out.
-        let (from, to) = (from.with_z(under) * voxels, to.with_z(over) * voxels);
         if from.x < -voxels || from.y < -voxels || to.x > voxels || to.y > voxels {
             let clear = |block: &Block, _: f32, _: f32| {
-                let all = block.all();
-                model.air(all.least) || all.most <= INSIDE + AT_THE_END
+                block.leans <= LEANS * 0.5 || model.air(block.all().least)
             };
             if !self.turned && !level.all(from, to, clear) {
                 return Does::Ask;
@@ -309,24 +329,16 @@ impl Draped<'_> {
         if level.all(from, to, |block, under, over| model.quiet(block, under, over)) {
             return Does::Nothing;
         }
-        // Raised, far over the plate and deep in the shape; or dug, far
-        // under it and well out of the shape. A stamp turned inside out is
-        // each for the other. (Dug, a cube across the edge is never found:
-        // the plate's side is `PLATE_PAST` cells out, and its band is in
-        // the block there.)
-        let (raised, dug) =
-            if self.turned { (Does::Air, Does::Solid) } else { (Does::Solid, Does::Air) };
+        // Dug, far under the plate and well out of the shape: over the
+        // square alone. (A cube across the edge is never found to be: the
+        // plate's side is `PLATE_PAST` cells out, and its band is in the
+        // block there.)
         if whole
-            && under * voxels >= OUTSIDE
-            && level.all(from, to, |block, _, _| model.solid(block.over.most))
-        {
-            return raised;
-        }
-        if whole
+            && over_square
             && over * voxels < INSIDE
             && level.all(from, to, |block, _, _| model.air(block.under.least))
         {
-            return dug;
+            return if self.turned { Does::Solid } else { Does::Air };
         }
         Does::Ask
     }
@@ -423,6 +435,18 @@ impl Reached {
         Self { low, size, bricks }
     }
 
+    /// How many blocks are to be asked voxel by voxel: for a test and a
+    /// measurement.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> u32 {
+        (self.bricks.iter())
+            .flat_map(|blocks| {
+                (0..BLOCKS).map(|z| blocks.reached[z] & !(blocks.solid[z] | blocks.air[z]))
+            })
+            .map(u64::count_ones)
+            .sum()
+    }
+
     /// Those of the brick at `coord`, which is one of the box's.
     #[inline]
     pub(super) fn brick(&self, coord: BrickCoord) -> &Blocks {
@@ -462,6 +486,7 @@ mod tests {
     use glam::Mat3;
     use proptest::prelude::*;
 
+    use super::super::leaning_tests::{MIDDLE, bumps, flat, held_out};
     use super::super::{BuiltInMap, LEVELS, Relief, VectorMap};
     use super::*;
     use crate::MaskOp;
@@ -485,17 +510,6 @@ mod tests {
         volume
     }
 
-    /// The middle of the top of [`flat`].
-    const MIDDLE: Vec3 = Vec3::new(64.0, 64.0, 31.5);
-
-    /// A slab with a flat top.
-    fn flat() -> Volume {
-        let mut volume = Volume::new(1.0);
-        let (lo, hi) = (IVec3::ZERO, IVec3::new(127, 127, 63));
-        volume.edit_voxels(lo, hi, |_, position, _| (position.z - MIDDLE.z).clamp(INSIDE, OUTSIDE));
-        volume
-    }
-
     /// A stamp set down with every voxel of its box asked, and what it held
     /// before the stroke read from a copy. Before issue 281 it was so but for
     /// bricks left out by an estimate at their middles, some of them wrongly.
@@ -513,19 +527,6 @@ mod tests {
             }
         };
         volume.edit_voxels_where(lo, hi, 0, true, Settled::NONE, |_| BrickVerdict::Whole, ask);
-    }
-
-    /// A few bumps, each moved its own way: up, down, and leaning.
-    fn bumps(drawn: &[([f32; 3], [f32; 3])]) -> VectorMap {
-        VectorMap::from_fn(33, |u, v| {
-            drawn
-                .iter()
-                .map(|([x, y, wide], way)| {
-                    let off = ((u - x).powi(2) + (v - y).powi(2)).sqrt() / wide;
-                    Vec3::from_array(*way) * (1.0 - off).max(0.0)
-                })
-                .sum()
-        })
     }
 
     fn map() -> impl Strategy<Value = VectorMap> {
@@ -616,6 +617,55 @@ mod tests {
         assert_same_bits(&volume, &plain, "turned inside out, leaning over its edge");
     }
 
+    /// A shape that leans out past its square is filled by its blocks as it
+    /// is with every voxel asked, and the thick of it is not asked: past the
+    /// edge as over the square, a block deep in the shape is known to be
+    /// solid (issue 670). The shape is the square's own, as high as half of
+    /// it and pushed as far along.
+    #[test]
+    fn a_shape_that_leans_past_its_square_is_filled_by_its_blocks() {
+        let map = VectorMap::from_fn(33, |_, _| Vec3::new(1.0, 0.0, 1.0));
+        let relief = Relief::at(&map, &LEVELS[..2]).expect("a shape");
+        let (mut volume, mut plain) = (flat(), flat());
+        volume.begin_stroke();
+        plain.begin_stroke();
+        let heights = Heights::flat();
+        let stamp = Draped::on(&relief, &heights, MIDDLE, Mat3::IDENTITY, 32.0, 1.0, false)
+            .expect("a stamp");
+        Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");
+        every_voxel(&mut plain, &stamp);
+        assert_same_bits(&volume, &plain, "leaning over its edge");
+
+        // The blocks the stamp knows to be solid past the edge, and across it.
+        let edge = MIDDLE.x as i32 + 32;
+        let (mut known, mut across) = (0, 0);
+        for index in 0..32 * 32 * 32 {
+            let first = place(index, IVec3::splat(32)) * BLOCK as i32;
+            if stamp.does(first, BLOCK as i32) == Does::Solid {
+                known += i32::from(first.x > edge);
+                across += i32::from(first.x <= edge && first.x + BLOCK as i32 - 1 > edge);
+            }
+        }
+        assert!(known > 50 && across > 20, "{known} blocks past the edge, {across} across it");
+    }
+
+    /// A shape held out past the plate goes under the line of the surface
+    /// there, and so has blocks that are deep in it and near that line: they
+    /// are asked and not passed over.
+    #[test]
+    fn a_shape_held_out_past_the_plate_is_filled_by_its_blocks() {
+        let relief = Relief::at(&held_out(), &LEVELS[..2]).expect("a shape");
+        let (mut volume, mut plain) = (Volume::new(1.0), Volume::new(1.0));
+        volume.begin_stroke();
+        plain.begin_stroke();
+        let heights = Heights::flat();
+        let stamp = Draped::on(&relief, &heights, MIDDLE, Mat3::IDENTITY, 32.0, 1.0, false)
+            .expect("a stamp");
+        Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");
+        every_voxel(&mut plain, &stamp);
+        assert_same_bits(&volume, &plain, "held out past the plate");
+    }
+
     /// The blocks a stamp asks are those near what it does, and not its box:
     /// a stud at 64 voxels across on a flat asks under three blocks for each
     /// one it changes, and passes over nine parts in ten of the box.
@@ -628,12 +678,7 @@ mod tests {
             .expect("a stamp");
         let (lo, hi) = stamp.reach(&volume).expect("a frame");
         let reached = Reached::by(&stamp, lo, hi);
-        let asked: u32 = (reached.bricks.iter())
-            .flat_map(|blocks| {
-                (0..BLOCKS).map(|z| blocks.reached[z] & !(blocks.solid[z] | blocks.air[z]))
-            })
-            .map(u64::count_ones)
-            .sum();
+        let asked = reached.asked();
 
         volume.begin_stroke();
         Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");

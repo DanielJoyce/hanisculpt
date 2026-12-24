@@ -88,11 +88,13 @@ impl Before {
 
     /// The bricks still drawn as they were before an edit that changed them:
     /// every body meshed again whole, and those of its meshes that are not
-    /// the ones last drawn. Nought, or an edit marked too little.
+    /// the ones last drawn. Nought, or an edit marked too little. Marked a
+    /// box at a time and not by `Volume::mark_where_it_was`, which is one of
+    /// the marks this holds.
     fn left_as_it_was(&mut self, app: &mut Hani) -> u64 {
         for (body, coord) in self.drawn.keys() {
             if let Some(volume) = app.doc.volume_mut(*body) {
-                volume.mark_where_it_was([*coord]);
+                volume.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
             }
         }
         meshed_whole(app);

@@ -2,6 +2,7 @@
 
 //! The sparse brick volume: storage, sampling, editing and dirty tracking.
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1078,7 +1079,20 @@ impl Volume {
         self.layers.state(&self.paint)
     }
 
+    /// Whether the stack, and which layer is active, may be changed: not
+    /// while a stroke is open. The stroke's record of the active layer is
+    /// the volume's own and stays when another is made active, so what it
+    /// holds of the one would be put back into the other (issue 684). Every
+    /// door to the stack of a body in a document asks it. The two that do
+    /// not, [`Volume::carry_layers_from`] and
+    /// [`Volume::take_empty_layers_of`], are the crate's own and give a body
+    /// just built its first stack, before any stroke can be on it.
+    fn layers_may_change(&self) -> bool {
+        !self.is_recording()
+    }
+
     /// Put a whole stack back, and hand out the one that was there.
+    #[debug_requires(self.layers_may_change())]
     pub fn restore_layers(
         &mut self,
         state: crate::paint::layers::LayerState,
@@ -1092,6 +1106,7 @@ impl Volume {
 
     /// A new layer above the active one, made active. `None` when the stack
     /// is full.
+    #[debug_requires(self.layers_may_change())]
     pub fn add_layer(
         &mut self,
         name: impl Into<String>,
@@ -1104,6 +1119,7 @@ impl Volume {
 
     /// A copy of the layer at `index` over it, made active. `None` when
     /// the stack is full.
+    #[debug_requires(self.layers_may_change())]
     pub fn duplicate_layer(&mut self, index: usize) -> Option<crate::paint::layers::LayerId> {
         let id = self.layers.duplicate(index, &mut self.paint)?;
         self.layers_changed();
@@ -1112,6 +1128,7 @@ impl Volume {
 
     /// Take the layers with these ids out of the stack: what undoing a coat
     /// does. See [`crate::paint::layers::TakenLayers`].
+    #[debug_requires(self.layers_may_change())]
     pub fn take_layers(
         &mut self,
         ids: &[crate::paint::layers::LayerId],
@@ -1124,6 +1141,7 @@ impl Volume {
 
     /// Give the stack these settings in this order, and hand back what it
     /// had. See [`crate::undo::Change::LayerSettings`].
+    #[debug_requires(self.layers_may_change())]
     pub fn arrange_layers(
         &mut self,
         metas: Vec<crate::paint::layers::LayerMeta>,
@@ -1135,6 +1153,7 @@ impl Volume {
     }
 
     /// Put layers taken out back: what redoing a coat does.
+    #[debug_requires(self.layers_may_change())]
     pub fn put_layers_back(&mut self, taken: crate::paint::layers::TakenLayers) {
         self.layers_changed();
         self.layers.put_back(taken, &mut self.paint);
@@ -1142,17 +1161,20 @@ impl Volume {
     }
 
     /// Make the layer at `index` the one strokes go to.
+    #[debug_requires(self.layers_may_change())]
     pub fn set_active_layer(&mut self, index: usize) {
         self.layers.swap_active(index, &mut self.paint);
     }
 
     /// Change what a layer is: its name, blend, opacity, shown, locked.
+    #[debug_requires(self.layers_may_change())]
     pub fn set_layer_meta(&mut self, index: usize, meta: crate::paint::layers::LayerMeta) {
         self.layers.set_meta(index, meta);
         self.layers_changed();
     }
 
     /// Delete the layer at `index`; the last is emptied instead.
+    #[debug_requires(self.layers_may_change())]
     pub fn delete_layer(&mut self, index: usize) {
         self.layers_changed();
         self.layers.delete(index, &mut self.paint);
@@ -1160,12 +1182,14 @@ impl Volume {
     }
 
     /// Move a layer up or down the stack.
+    #[debug_requires(self.layers_may_change())]
     pub fn reorder_layer(&mut self, from: usize, to: usize) {
         self.layers.reorder(from, to);
         self.layers_changed();
     }
 
     /// Merge the layer at `index` into the one under it.
+    #[debug_requires(self.layers_may_change())]
     pub fn merge_layer_down(
         &mut self,
         index: usize,
@@ -1178,6 +1202,7 @@ impl Volume {
     /// The whole stack into one layer, with its metal and varnishes kept
     /// over it; refused, the stack left as it was, when that would need
     /// more layers than a body holds. See `paint/flatten.rs`.
+    #[debug_requires(self.layers_may_change())]
     pub fn flatten_layers(&mut self) -> Result<(), crate::paint::flatten::TooManyLayers> {
         self.layers_changed();
         let flattened = self.layers.flatten(&mut self.paint);
@@ -3436,16 +3461,34 @@ impl Volume {
     /// Costs a scan of every dense brick, so it is a user-action operation and
     /// must not be called per frame.
     pub fn surface_bounds(&self) -> Option<(Vec3, Vec3)> {
+        // A uniform tile is entirely interior or entirely empty, so it holds
+        // no surface and contributes no bound of its own.
+        self.bounds_where(false, |value| value.abs() < NARROW_BAND)
+    }
+
+    /// World space bounds of everything that is not the empty outside: the
+    /// surface's, and any solid there is with no band round it. A scan, as
+    /// [`Volume::surface_bounds`] is.
+    pub(crate) fn material_bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds_where(true, |value| value < OUTSIDE)
+    }
+
+    /// World space bounds of the voxels `holds` is true of, those of the
+    /// bricks of one value among them where `uniform` says so.
+    fn bounds_where(
+        &self,
+        uniform: bool,
+        holds: impl Fn(f32) -> bool + Copy + Sync,
+    ) -> Option<(Vec3, Vec3)> {
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
         let found = coords
             .par_iter()
             .filter_map(|coord| {
-                // A uniform tile is entirely interior or entirely empty, so it
-                // holds no surface and contributes no bound of its own.
-                let Some(Brick::Dense(data)) = self.brick(*coord) else {
-                    return None;
+                let (lo, hi) = match self.brick(*coord)? {
+                    Brick::Dense(data) => bounds_in(data, holds)?,
+                    Brick::Uniform(value) => (uniform && holds(*value))
+                        .then_some((IVec3::ZERO, IVec3::splat(BRICK_DIM as i32 - 1)))?,
                 };
-                let (lo, hi) = band_bounds(data)?;
                 Some((coord.origin() + lo, coord.origin() + hi))
             })
             .reduce_with(|a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -3470,14 +3513,14 @@ impl Volume {
     }
 }
 
-/// The lowest and the highest voxel of a brick inside the narrow band, on
+/// The lowest and the highest voxel of a brick that `holds` is true of, on
 /// each axis, or `None` where there is none.
 ///
 /// A line at a time, with no branch and no index worked out for a voxel, so
 /// that the compiler does several voxels at once. Voxel by voxel it was
 /// 13 ms of the 86 the application's start took on one processor
 /// (issue 631).
-fn band_bounds(data: &[f32; BRICK_VOXELS]) -> Option<(IVec3, IVec3)> {
+fn bounds_in(data: &[f32; BRICK_VOXELS], holds: impl Fn(f32) -> bool) -> Option<(IVec3, IVec3)> {
     let mut lo = IVec3::MAX;
     let mut hi = IVec3::MIN;
     // For each x, whether any line had a voxel of the band there.
@@ -3486,9 +3529,9 @@ fn band_bounds(data: &[f32; BRICK_VOXELS]) -> Option<(IVec3, IVec3)> {
     for (index, line) in lines.iter().enumerate() {
         let mut any = 0;
         for (value, across) in line.iter().zip(&mut across) {
-            let inside = u32::from(value.abs() >= NARROW_BAND) ^ 1;
-            *across |= inside;
-            any |= inside;
+            let held = u32::from(holds(*value));
+            *across |= held;
+            any |= held;
         }
         if any != 0 {
             let (y, z) = ((index % BRICK_DIM) as i32, (index / BRICK_DIM) as i32);

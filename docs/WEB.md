@@ -155,8 +155,22 @@ is critical too."* Both are there.
   into the module (`web.rs`), so the page needs nothing of its own.
 - **The unsaved-work prompt's Save** keeps the sculpt in the browser, under
   the date and time if it has no name yet, and goes on to what was asked
-  only when the browser says it has the bytes. A refusal (a full disk, a
-  private window) leaves the work unsaved and the prompt up.
+  only when the browser says it has the bytes, and only if nothing has
+  changed since the press. A refusal (a full disk, a private window) leaves
+  the work unsaved and the prompt up.
+- **A sculpt being kept is unsaved until the browser says it has it** (issue
+  660). A save in a browser is one of the application's saves
+  (`app/saving.rs`), kept one after another; New, Open, Import, a sculpt off
+  the shelf and Close wait for it, and do not go ahead if it is refused. A
+  kept sculpt that arrives goes in by the door a chosen file does
+  (`app/let_go.rs`): it leaves the workbench and asks about work done since.
+  Deleting the kept copy of the sculpt on the screen makes that sculpt
+  unsaved, from the second press on and not from the browser's answer, and it
+  stays so if the browser cannot delete it. With a store of it under another
+  name out, that store is what has it: refused, the sculpt is unsaved.
+- **A kept sculpt goes by its name, which is not a path**
+  (`ShelfState::kept`). A slash in it is part of it: "1/2" is "1/2" in the
+  title, in the card, at the next *Save* and at a deletion.
 - **Leaving the page** with work not saved makes the browser ask first.
 
 Seen in headless Chromium on 2026-11-26, the site from
@@ -188,7 +202,8 @@ Then the three buttons are drawn, and pressing one tells the host and
 leaves the page as it is. Close asks about unsaved work first, as on the
 desktop, and tells the host only once it has been saved or let go (the
 leave warning is taken down at the same moment, so the host can close
-the page without the browser asking again). The message is
+the page without the browser asking again). If the page stays open, the
+warning comes back with the next change. The message is
 `{ source: "hanisculpt", action }`, `action` being `close`, `minimise` or
 `maximise`, sent every way a webview listens:
 

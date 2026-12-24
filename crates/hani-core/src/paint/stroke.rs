@@ -1834,10 +1834,12 @@ mod tests {
         let stamps: Vec<Stamp> = (0..3)
             .map(|index| on(Vec3::new(3.1 + 0.7 * index as f32, 2.3, HALF), Vec3::Z))
             .collect();
+        // One cube for them all, its paint taken off again after each, so
+        // that its relief is worked out once.
+        let mut volume = cube();
         for (name, symmetry) in roads_symmetries() {
             let places = symmetry.twins(Vec3::ZERO).len();
-            let laid = |by: &dyn Fn(&mut PaintStroke, &mut Volume, &Stamp)| {
-                let mut volume = cube();
+            let mut laid = |by: &dyn Fn(&mut PaintStroke, &mut Volume, &Stamp)| {
                 let mut stroke = PaintStroke::new();
                 volume.begin_stroke();
                 stroke.begin();
@@ -1845,10 +1847,10 @@ mod tests {
                     by(&mut stroke, &mut volume, stamp);
                 }
                 let _ = volume.end_stroke();
-                volume
+                std::mem::take(volume.paint_mut())
             };
             let old = |of: usize| {
-                laid(&|stroke, volume, stamp| {
+                move |stroke: &mut PaintStroke, volume: &mut Volume, stamp: &Stamp| {
                     let here = End::of(stamp);
                     let from = stroke.last.unwrap_or(here);
                     let twins = old_stamps(symmetry, Vec3::ZERO, stamp);
@@ -1859,20 +1861,17 @@ mod tests {
                         stroke.stamp_flipped(volume, &wide, twin, mirror, &speckled);
                     }
                     stroke.last = Some(here);
-                })
+                }
             };
             let now = laid(&|stroke, volume, stamp| {
                 stroke.stamp_symmetric(volume, &wide, stamp, &speckled, symmetry, Vec3::ZERO)
             });
-            assert!(!now.paint().is_empty(), "{name}: nothing was laid");
-            assert!(
-                now.paint().bricks() == old(places).paint().bricks(),
-                "{name}: not the old loop"
-            );
-            let doubled = old(0);
+            assert!(!now.is_empty(), "{name}: nothing was laid");
+            assert!(now.bricks() == laid(&old(places)).bricks(), "{name}: not the old loop");
+            let doubled = laid(&old(0));
             let repeats = places < old_stamps(symmetry, Vec3::ZERO, &stamps[0]).len();
             assert_eq!(
-                now.paint().bricks() != doubled.paint().bricks(),
+                now.bricks() != doubled.bricks(),
                 repeats,
                 "{name}: whether laying each place twice left other paint"
             );
@@ -1881,12 +1880,14 @@ mod tests {
                 // The same voxels, laid more heavily: 1,400,364 of alpha in
                 // all against 1,356,760, on 11,184 voxels, when this was
                 // written.
-                let alpha = |volume: &Volume| -> (u64, usize) {
-                    let voxels = near(volume, Vec3::ZERO, HALF + 3.0);
+                let mut alpha = |paint: PaintField| -> (u64, usize) {
+                    *volume.paint_mut() = paint;
+                    let voxels = near(&volume, Vec3::ZERO, HALF + 3.0);
                     let laid = voxels.iter().filter(|v| v.2[3] > 0).count();
                     (voxels.iter().map(|v| u64::from(v.2[3])).sum(), laid)
                 };
-                let ((once, here), (twice, there)) = (alpha(&now), alpha(&doubled));
+                let ((once, here), (twice, there)) = (alpha(now), alpha(doubled));
+                *volume.paint_mut() = PaintField::default();
                 assert!(
                     twice > once && here == there,
                     "{name}: {once} on {here}, {twice} on {there}"

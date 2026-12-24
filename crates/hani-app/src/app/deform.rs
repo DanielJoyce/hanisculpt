@@ -12,7 +12,7 @@
 
 use web_time::Instant;
 
-use hani_core::deform::{Axis, DeformKind, Deformation, MAX_BEND_DEGREES, MIN_TAPER};
+use hani_core::deform::{Axis, DeformError, DeformKind, Deformation, MAX_BEND_DEGREES, MIN_TAPER};
 use iced::Element;
 use iced::widget::{column, row};
 
@@ -89,9 +89,18 @@ impl Hani {
             self.status = format!("{name} not deformed: the amount does nothing");
             return;
         }
-        let Some(mut deformed) = self.doc.active_volume().deformed(how) else {
-            self.status = format!("{name} not deformed: it has no surface");
-            return;
+        let mut deformed = match self.doc.active_volume().deformed(how) {
+            Ok(deformed) => deformed,
+            Err(error) => {
+                let why = match error {
+                    DeformError::NoSurface => "it has no surface".to_owned(),
+                    DeformError::TooThin(axis) => {
+                        format!("it is under a voxel long along {axis}")
+                    }
+                };
+                self.status = format!("{name} not deformed: {why}");
+                return;
+            }
         };
         // Stretched and squeezed, the gradient is off one; every brush after
         // reads it.
@@ -192,6 +201,32 @@ mod tests {
         assert!(app.doc.active_volume().sample_world(near_top) > 0.0, "{}", app.status);
         update(&mut app, Message::Undo);
         assert!(app.doc.active_volume().sample_world(near_top) < 0.0, "undo puts it back");
+    }
+
+    /// Issue 682: a body with no length along the axis is refused, in words,
+    /// and is as it was with nothing to undo; along another axis it deforms.
+    #[test]
+    fn a_body_under_a_voxel_long_is_refused_and_says_so() {
+        use hani_core::brick::OUTSIDE;
+
+        let mut app = crate::app::test_support::with_ball(10.0);
+        let body = app.doc.active_volume_mut();
+        body.edit_box(Vec3::splat(-14.0), Vec3::splat(14.0), |p, held| {
+            if p.y == 0.0 { held.max(-0.5) } else { OUTSIDE }
+        });
+        let shape = crate::app::test_support::digest(&app);
+        let before = app.history.stats();
+        for kind in DeformKind::ALL {
+            update(&mut app, Message::Deform(DeformMessage::Kind(kind)));
+            update(&mut app, Message::Deform(DeformMessage::Applied));
+            let status = &app.status;
+            assert!(status.ends_with("not deformed: it is under a voxel long along Y"), "{status}");
+        }
+        assert_eq!(app.history.stats(), before);
+        assert_eq!(crate::app::test_support::digest(&app), shape);
+        update(&mut app, Message::Deform(DeformMessage::Axis(Axis::X)));
+        update(&mut app, Message::Deform(DeformMessage::Applied));
+        assert!(app.status.starts_with("tapered"), "{}", app.status);
     }
 
     #[test]
