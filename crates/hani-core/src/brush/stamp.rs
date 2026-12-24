@@ -1990,8 +1990,10 @@ mod tests {
             // Past what the first copy covers: put back, copied again.
             press(3.75, Vec3::new(0.3, 1.0, 0.2)),
             press(3.9, Vec3::new(1.0, 0.2, -0.4)),
-            // Wider than a brick, so that it changes bricks the next, back
-            // in, comes nowhere near: they are put back all the same.
+            // Wider than a brick, and the next far back in. With no mirror
+            // it changes, on one of the ways out, a brick the next comes
+            // nowhere near, which is put back all the same; under a mirror
+            // that is [`back_in_from_a_wide_press`].
             press(6.75, Vec3::Y),
             press(1.125, Vec3::Z),
             // The pointer back on the press: refused, the field put back.
@@ -2012,6 +2014,48 @@ mod tests {
         ]
     }
 
+    /// The symmetries the drags are under, by how many mirrors.
+    fn mirrored(mirrors: usize) -> (Symmetry, &'static str) {
+        let once = Symmetry::X;
+        let twice = once.with_axis(MirrorAxis::Z, true);
+        [
+            (Symmetry::OFF, "no mirror"),
+            (once, "mirrored in x"),
+            (twice, "mirrored in x and z"),
+            (twice.with_axis(MirrorAxis::Y, true), "mirrored in all three"),
+        ][mirrors]
+    }
+
+    /// Two presses more for a mirrored drag, a wide one and then one far back
+    /// in, placed so that the wide one changes a brick that neither the small
+    /// one nor its twin is over: what is left there is for the press after to
+    /// put back, and only what the last press reached says so. Under a mirror
+    /// none of the drags' own presses is so placed (seen, with that left out
+    /// of [`StampGesture::apply_where`]).
+    ///
+    /// Here the middle is 17 voxels up Y, which neither mirror turns over,
+    /// and the border of the next brick 15 above that. The wide press is
+    /// turned so that the image's one blob is straight up from the middle,
+    /// and lands over the border. The small one is upright, so that its
+    /// square, carried out along a normal that leans up Y, stays clear of it:
+    /// at 1.125 mm and turned as the wide one it did not, and nothing was
+    /// found. Found with the small one from 0.5 to 1.5 mm and the wide one
+    /// from 4.125 to 4.875.
+    fn back_in_from_a_wide_press(mirrors: usize) -> (u64, u64) {
+        let press = |size: f32, up: Vec3| {
+            let out = Vec3::new(-0.45, 0.28, 0.85);
+            Do::Press(on_a_ball(DRAGGED, out, up, size, size * 0.35))
+        };
+        let (symmetry, named) = mirrored(mirrors);
+        both_ways(
+            &|| ball(0.25, DRAGGED),
+            &off_centre(),
+            &[press(4.5, Vec3::new(-1.0, 1.0, 0.0)), press(0.75, Vec3::Y)],
+            symmetry,
+            &format!("a wide press and one far back in, {named}"),
+        )
+    }
+
     /// Each drag of `drags` (which way out of the ball, raised or engraved,
     /// and which mirrors, by their places in the three lists here) leaves,
     /// after every press of it, the field that visiting every brick of its
@@ -2022,15 +2066,7 @@ mod tests {
         for (out, sign, mirrors) in drags {
             let out = [Vec3::Z, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-0.3, 0.9, 0.45), Vec3::X][out];
             let sign = [1.0, -1.0][sign];
-            let (symmetry, named) = [
-                (Symmetry::OFF, "no mirror"),
-                (Symmetry::X, "mirrored in x"),
-                (Symmetry::X.with_axis(MirrorAxis::Z, true), "mirrored in x and z"),
-                (
-                    Symmetry::X.with_axis(MirrorAxis::Y, true).with_axis(MirrorAxis::Z, true),
-                    "mirrored in all three",
-                ),
-            ][mirrors];
+            let (symmetry, named) = mirrored(mirrors);
             let what = format!("a drag at {out}, sign {sign}, {named}");
             let fine = || ball(0.25, DRAGGED);
             visited.count(both_ways(&fine, &blob, &a_drag(out, sign), symmetry, &what));
@@ -2092,12 +2128,16 @@ mod tests {
 
     #[test]
     fn a_mirrored_drag_passes_over_the_bricks_it_cannot_change() {
-        drags_both_ways(drags_under(1)).is_a_small_part();
+        let mut visited = drags_both_ways(drags_under(1));
+        visited.count(back_in_from_a_wide_press(1));
+        visited.is_a_small_part();
     }
 
     #[test]
     fn a_drag_mirrored_twice_passes_over_the_bricks_it_cannot_change() {
-        drags_both_ways(drags_under(2)).is_a_small_part();
+        let mut visited = drags_both_ways(drags_under(2));
+        visited.count(back_in_from_a_wide_press(2));
+        visited.is_a_small_part();
     }
 
     /// The largest stamps under all three mirrors: up to 6.75 mm, where the
