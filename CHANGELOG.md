@@ -44,12 +44,13 @@ what it has made. In the browser it still holds the page.
 its paint, or the working size, before it is done, and leaves in hand a paint
 layer you chose meanwhile.
 
-### Changed: duplicating a painted model is quick
+### Changed: duplicating a painted model is quicker
 
 Duplicating a body copied all of its mask and paint, and on a large painted
 model the window stopped for it. Now only the parts you change afterwards are
-copied, when you change them, as was so already of the shape. Until then a
-duplicate takes hardly any memory.
+copied, when you change them, as was so already of the shape. Making the
+duplicate's mesh takes as long as before, so on such a model the window still
+stops, for about half the time.
 
 ### Changed: turning, scaling and bending a model are quicker
 

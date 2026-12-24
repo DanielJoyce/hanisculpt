@@ -326,8 +326,9 @@ impl BrickOut {
 
     fn done(self) -> [Option<PaintBrick>; 5] {
         self.voxels.map(|voxels| {
+            let voxels = voxels?;
             let mut brick = PaintBrick::dense_filled(BARE);
-            brick.open().copy_from_slice(&voxels?);
+            brick.open().copy_from_slice(&voxels);
             Some(brick)
         })
     }

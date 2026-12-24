@@ -1163,7 +1163,6 @@ impl Volume {
         merged
     }
 
-    /// The whole stack into one layer.
     /// The whole stack into one layer, with its metal and varnishes kept
     /// over it; refused, the stack left as it was, when that would need
     /// more layers than a body holds. See `paint/flatten.rs`.
