@@ -336,6 +336,12 @@ mod tests {
         /// For any painted value, any plane and any of the three, every
         /// voxel is what [`RegionOp::lay`] makes of it, under either
         /// polarity.
+        ///
+        /// The ball's middle is on the face between two bricks, one painted
+        /// and one not, so that the blur is read across it. The eight bricks
+        /// round a corner are
+        /// `every_voxel_is_what_the_op_makes_of_it_with_the_region_and_the_blur`'s:
+        /// here a case costs what its bricks do.
         #[test]
         fn every_voxel_is_laid_for_any_plane_and_paint(
             paint in 0u8..=255,
@@ -347,11 +353,13 @@ mod tests {
             let normal = Vec3::new(normal.0, normal.1, normal.2);
             prop_assume!(normal.length() > 0.1);
             let mut volume = Volume::new(VOXEL);
-            volume.seed_sphere(Vec3::ZERO, 6.0);
-            let (low, high) = (cell(Vec3::splat(-7.0)), cell(Vec3::new(0.0, 7.0, 7.0)));
+            let middle = Vec3::new(0.0, 8.0, 8.0);
+            volume.seed_sphere(middle, 6.0);
+            let (low, high) = (Vec3::splat(-7.0), Vec3::new(0.0, 7.0, 7.0));
+            let (low, high) = (cell(middle + low), cell(middle + high));
             volume.edit_mask(low, high, |_, _, _| paint);
             volume.mask_mut().set_inverted(inverted);
-            let plane = ClipPlane::new(normal.normalize() * offset, normal).unwrap();
+            let plane = ClipPlane::new(middle + normal.normalize() * offset, normal).unwrap();
             let region = volume.cutter_mask(&[plane], 2.0 * VOXEL);
             let op = OPS[which];
             // Add and Erase read nothing of the blur, and it is most of
