@@ -119,9 +119,8 @@ fn a_stamp_of_the_mask_among_smooth_ends_the_frame_first() {
     ends_the_frame_first("a stamp of the mask", &|volume, point, normal, _, scratch| {
         let brush = Brush { radius: 12.0, strength: 1.0, ..Brush::default() };
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
-        let mut stroke = MaskStroke::new();
-        stroke.begin();
-        stroke.stamp(&brush, volume, &stamp, MaskOp::Raise, Symmetry::OFF, Vec3::ZERO, scratch);
+        let mut stroke = MaskStroke::new(MaskOp::Raise);
+        stroke.stamp(&brush, volume, &stamp, Symmetry::OFF, Vec3::ZERO, scratch);
     });
 }
 

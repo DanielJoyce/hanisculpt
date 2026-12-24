@@ -26,6 +26,13 @@
 //! share again of what is left, as a second coat of paint does
 //! (`paint/stroke.rs` lays its coats the same way).
 //!
+//! **A stroke goes one way.** It is made with its [`MaskOp`] and a stamp is
+//! not given one: what it has given a voxel is a share of the way to one
+//! target, and says nothing of the way to another. So a brick that already
+//! holds the target throughout can be passed over with nothing noted of it.
+//! While a stamp was given its op, a stroke could turn in the middle, and
+//! left a step of up to 255 where it did.
+//!
 //! Blur has no target and is left to [`Brush::blur_mask_symmetric`], which
 //! is here too, as is the [`MaskOp`] a stroke is given.
 
@@ -80,31 +87,26 @@ impl Held {
     }
 }
 
-/// One stroke of the mask brush. See the module documentation.
-#[derive(Default)]
+/// One stroke of the mask brush, of one op from its first stamp to its last.
+/// Another stroke is another of these. See the module documentation.
 pub struct MaskStroke {
+    op: MaskOp,
     held: HashMap<BrickCoord, Held>,
 }
 
 impl MaskStroke {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Start a new stroke: what the last one reached is forgotten.
-    pub fn begin(&mut self) {
-        self.held.clear();
+    /// A stroke that is to do `op`, and has reached nothing yet.
+    pub fn new(op: MaskOp) -> Self {
+        Self { op, held: HashMap::new() }
     }
 
     /// Mask under one stamp of the stroke, and under its mirrors when
     /// symmetry is on, as [`Brush::blur_mask_symmetric`] does.
-    #[allow(clippy::too_many_arguments)]
     pub fn stamp(
         &mut self,
         brush: &Brush,
         volume: &mut Volume,
         stamp: &Stamp,
-        op: MaskOp,
         symmetry: Symmetry,
         centre: Vec3,
         scratch: &mut BrushScratch,
@@ -113,16 +115,17 @@ impl MaskStroke {
         // were laid under: their wider move is made before the mask changes.
         // See `brush/door.rs`.
         scratch.finish_frame(volume);
-        if op == MaskOp::Blur {
+        if self.op == MaskOp::Blur {
             brush.blur_mask_symmetric(volume, stamp, symmetry, centre, scratch);
             return;
         }
         for (_, twin) in symmetry.twins(centre).stamps(stamp) {
-            self.one(brush, volume, &twin, op);
+            self.one(brush, volume, &twin);
         }
     }
 
-    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp, op: MaskOp) {
+    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp) {
+        let op = self.op;
         if brush.radius <= 0.0 || brush.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
@@ -138,7 +141,8 @@ impl MaskStroke {
         // Each brick with what the stroke has done to it, taken out for the
         // stamp and put back after it, as a stroke of paint does with its
         // coverage. A brick out of the ball is not reached, and one that is
-        // already everywhere what this lays has nothing to be given.
+        // already everywhere what this lays has nothing to be given, now or
+        // by a later stamp, which lays the same.
         let whole = if op == MaskOp::Raise { PROTECTED } else { UNMASKED };
         let target = f32::from(whole);
         let mut visits: Vec<Visit<Option<Held>>> = volume
@@ -360,13 +364,12 @@ mod tests {
 
     /// A stroke down the y axis, a stamp every `spacing` millimetres.
     fn stroke(volume: &mut Volume, brush: &Brush, op: MaskOp, spacing: f32) {
-        let mut stroke = MaskStroke::new();
-        stroke.begin();
+        let mut stroke = MaskStroke::new(op);
         let mut scratch = BrushScratch::new();
         let mut y = -30.0;
         while y <= 30.0 {
             let stamp = Stamp::new(Vec3::new(0.0, y, 0.0), Vec3::Z, BrushDirection::Add);
-            stroke.stamp(brush, volume, &stamp, op, Symmetry::default(), Vec3::ZERO, &mut scratch);
+            stroke.stamp(brush, volume, &stamp, Symmetry::default(), Vec3::ZERO, &mut scratch);
             y += spacing;
         }
     }
@@ -444,10 +447,9 @@ mod timing {
             let mut time_of = |op: MaskOp| {
                 let mut took: Vec<f64> = (0..11)
                     .map(|_| {
-                        let mut stroke = MaskStroke::new();
+                        let mut stroke = MaskStroke::new(op);
                         let mut scratch = BrushScratch::new();
                         volume.begin_stroke();
-                        stroke.begin();
                         let started = web_time::Instant::now();
                         for step in 0..20 {
                             let at = Vec3::new(step as f32 * radius * 0.25, 0.0, 30.0);
@@ -457,7 +459,6 @@ mod timing {
                                 &brush,
                                 &mut volume,
                                 &stamp,
-                                op,
                                 off,
                                 Vec3::ZERO,
                                 &mut scratch,

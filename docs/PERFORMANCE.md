@@ -4799,6 +4799,12 @@ that value. An edit of the mask marks the bricks that changed and those whose
 mesh reads them, no longer its whole box. What each operation leaves is the same
 to the bit, which property tests hold against the same edit over every voxel.
 
+One thing is not the same, and was changed on purpose: a stroke of the mask has
+one op, taken at its press. A brick that already holds what a stamp lays is
+passed over with nothing noted of it, which is right only for a stroke that goes
+one way. While the keys could turn a stroke in the middle it left steps of up to
+255 as it was, and with that brick passed over it left more of them.
+
 **Before and after**, on the profile's model, in ms of the thread that draws:
 release, the machine to itself (Intel i7-10850H, 12 threads, no renderer), one
 run each. Before is the head of pull request 673, 3e22d03d, and after is

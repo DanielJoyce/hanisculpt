@@ -29,7 +29,19 @@ Dragging a large Move over a model that is part masked took up to a third of
 a second at each step on a finely detailed model. It now takes under a tenth,
 and the whole drag about a quarter of the time. A Move over paint gains too,
 and so does a large mask brush: a stamp of 10 mm takes about a sixth of the
-time to mask or unmask, and a third to blur. What they make is the same.
+time to mask or unmask, and a third to blur. What they make is the same,
+but for a mask stroke whose key changed partway through, which is next.
+
+### Fixed: Ctrl pressed or let go partway through a mask stroke turned it
+
+A stroke of the mask now masks or unmasks as Ctrl, Alt, the pen's Invert
+button or its eraser end had it when the button went down, and keeps to it
+until the button comes up, as a stroke of a sculpt brush does and as Shift
+already did. Until now the rest of the stroke went the other way, and could
+leave a hard step, from free to fully masked, where it turned. A mask stroke
+pressed beside the model and dragged onto it is now a stroke of its own too.
+Until now it was held back by what the stroke before it had given, and could
+do nothing at all.
 
 ### Changed: merging a painted body, and sculpting on one, are quicker
 

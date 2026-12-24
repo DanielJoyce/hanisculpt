@@ -20,7 +20,7 @@
 //! ```
 //!
 //! worked out from the paint as it was before the stroke, which the open
-//! undo record already holds ([`Volume::edit_paint_where`]). A second
+//! undo record already holds ([`Volume::edit_paint_bricks`]). A second
 //! stroke lays a second coat.
 //!
 //! # Coverage: the most, and what was deposited

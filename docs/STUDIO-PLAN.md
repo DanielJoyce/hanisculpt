@@ -218,7 +218,9 @@ Sculpt too (issue 570, `app/shift_smooths.rs`). Whether a stroke smooths
 is taken at its press and held to its release, for every tool, and a
 line of the Stroke strip or the mask's strip used at its release is laid
 with what its drag began as (issue 576). The maintainer, 2026-12-21:
-*"In general shift should be disabled while in a stroke."* In Paint,
+*"In general shift should be disabled while in a stroke."* Whether a
+stroke of the mask masks or unmasks is held in the same way (pull request
+677). In Paint,
 Shift blends paint and never touches the shape (issue 575,
 `paint/smooth.rs`). The maintainer, 2026-12-21: *"Smooth in paint should
 be blend instead. I mean you can still call it smooth but it should

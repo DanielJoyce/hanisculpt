@@ -237,6 +237,41 @@ fn a_masked_move_opens_only_what_it_can_change() {
     }
 }
 
+/// A drag of more than a brick, out and back to short and to nothing, with
+/// the surface five voxels under a border between bricks. It fills bricks
+/// that do not touch the one the surface was in; only the whole of the
+/// drag's reach finds those, and only what they hold by then says that they
+/// are to be written again when the drag is short. In the shorter drags of
+/// the tests above, a brick that is changed touches one that is mixed.
+///
+/// With no mask, which would halve the cap: the mask is asked about by the
+/// same verdict.
+#[test]
+fn a_move_dragged_further_than_a_brick_comes_all_the_way_back() {
+    let middle = Vec3::new(99.0, 112.0, 112.0);
+    let mut start = Volume::new(1.0);
+    start.seed_sphere(middle, 24.0);
+    let (lo, hi) = (IVec3::new(60, 80, 80), IVec3::new(127, 143, 143));
+    start.edit_paint(lo, hi, |_, _, _, _| [200, 40, 30, 255]);
+    let at = middle + Vec3::X * 24.0;
+    // The cap is half the radius. The surface is carried from 123 to 166, by
+    // the falloff there; half of that reach, from 160, stops short of 128.
+    let brush = Brush { kind: BrushKind::Move, radius: 120.0, strength: 1.0, ..Brush::default() };
+    let off = (Symmetry::OFF, Vec3::ZERO);
+    let drags = [Vec3::X * 200.0, Vec3::X * 3.0, Vec3::ZERO];
+
+    let ([out, ..], _) = moved(&start, (&brush, at), off, &drags[..1], Skipping::On);
+    let past = IVec3::new(162, 112, 112);
+    assert!(start.sample_voxel(past) > 0.0, "the ball is there already");
+    assert!(out.sample_voxel(past) < 0.0, "the surface did not come so far");
+    // The paint is kept by the surface alone.
+    let coated =
+        |volume: &Volume| (160..170).any(|x| volume.paint().at(IVec3::new(x, 112, 112)) != [0; 4]);
+    assert!(!coated(&start) && coated(&out), "nor the paint");
+
+    both_ways(&start, (&brush, at), off, &drags).expect("the same");
+}
+
 /// A brick of a mask or a layer that holds one value, with nothing else in
 /// reach of the drag, is not opened: a Move far from the mask and the paint
 /// visits neither.

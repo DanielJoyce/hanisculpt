@@ -117,11 +117,14 @@ proptest! {
         prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
     }
 
-    /// Any stroke of the mask brush, raising, lowering or blurring, mirrored
-    /// or not, over protected, soft and free, stamps crossing each other.
+    /// Any three strokes of the mask brush, each raising, lowering or
+    /// blurring to its end, mirrored or not, over protected, soft and free,
+    /// stamps and strokes crossing each other.
     #[test]
     fn a_stroke_of_the_mask_is_the_stroke_of_every_voxel(
-        op in prop_oneof![Just(MaskOp::Raise), Just(MaskOp::Lower), Just(MaskOp::Blur)],
+        ops in prop::array::uniform3(
+            prop_oneof![Just(MaskOp::Raise), Just(MaskOp::Lower), Just(MaskOp::Blur)],
+        ),
         at in prop::array::uniform3(-26.0_f32..26.0),
         step in prop::array::uniform3(-6.0_f32..6.0),
         radius in 2.0_f32..24.0,
@@ -132,13 +135,14 @@ proptest! {
         let brush = Brush { radius, strength, ..Brush::default() };
         let symmetry = Symmetry::OFF.with_axis(MirrorAxis::X, mirrored);
         let agreed = both_ways(&body(inverted), true, |volume| {
-            let mut stroke = MaskStroke::new();
-            stroke.begin();
             let mut scratch = BrushScratch::new();
-            for at_step in [0.0, 1.0, 2.0, 0.5] {
-                let centre = Vec3::from_array(at) + Vec3::from_array(step) * at_step;
-                let stamp = Stamp::new(centre, Vec3::X, BrushDirection::Add);
-                stroke.stamp(&brush, volume, &stamp, op, symmetry, Vec3::ZERO, &mut scratch);
+            for (op, along) in ops.into_iter().zip([0.0, 1.5, 0.5]) {
+                let mut stroke = MaskStroke::new(op);
+                for at_step in [0.0, 1.0, 2.0, 0.5] {
+                    let centre = Vec3::from_array(at) + Vec3::from_array(step) * (along + at_step);
+                    let stamp = Stamp::new(centre, Vec3::X, BrushDirection::Add);
+                    stroke.stamp(&brush, volume, &stamp, symmetry, Vec3::ZERO, &mut scratch);
+                }
             }
         });
         prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
@@ -207,11 +211,10 @@ fn a_mask_brush_opens_no_brick_it_has_nothing_to_give() {
     let brush = Brush { radius: 20.0, strength: 1.0, ..Brush::default() };
     let visited = |mut volume: Volume, op, at: Vec3| {
         let ((), tally) = counted(|| {
-            let mut stroke = MaskStroke::new();
-            stroke.begin();
+            let mut stroke = MaskStroke::new(op);
             let stamp = Stamp::new(at, Vec3::X, BrushDirection::Add);
             let mut scratch = BrushScratch::new();
-            stroke.stamp(&brush, &mut volume, &stamp, op, Symmetry::OFF, Vec3::ZERO, &mut scratch);
+            stroke.stamp(&brush, &mut volume, &stamp, Symmetry::OFF, Vec3::ZERO, &mut scratch);
         });
         tally.visited_in(Grid::Mask)
     };
@@ -261,15 +264,14 @@ fn what_a_stamp_across_the_cores_costs() {
         for pause in [0, 3] {
             for op in [MaskOp::Raise, MaskOp::Blur] {
                 let mut volume = ball();
-                let mut stroke = MaskStroke::new();
                 let mut scratch = BrushScratch::new();
                 // Raised and lowered by turns, so that every stamp has
                 // something to change.
                 let took = middle(pause, &mut |round| {
                     let op = if op == MaskOp::Raise && round % 2 == 1 { MaskOp::Lower } else { op };
-                    stroke.begin();
+                    let mut stroke = MaskStroke::new(op);
                     let off = Symmetry::OFF;
-                    stroke.stamp(&brush, &mut volume, &stamp, op, off, Vec3::ZERO, &mut scratch);
+                    stroke.stamp(&brush, &mut volume, &stamp, off, Vec3::ZERO, &mut scratch);
                 });
                 line += &format!(" {op:?} {took:7.1}");
             }

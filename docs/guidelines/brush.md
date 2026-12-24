@@ -10,7 +10,7 @@ paths:
 ---
 # The sculpt brush engine
 
-**There are five writers of the field today, and the work is toward one** (issue 439): `Brush::stamp` (the classic six), `Compound::apply` (a mix of actions, build-up on), `Compound::lay` in `brush/compound/layer.rs` (build-up off), `MoveStroke`, and `StampGesture` in `brush/stamp.rs` (a picture pressed in). The mask has `MaskStroke`. The application picks between the first three in `stamp_field` (`app/studio.rs`). Each has its own copy of the arithmetic and honours a different subset of features; the table of which honours what is appendix A of issue 422.
+**There are five writers of the field today, and the work is toward one** (issue 439): `Brush::stamp` (the classic six), `Compound::apply` (a mix of actions, build-up on), `Compound::lay` in `brush/compound/layer.rs` (build-up off), `MoveStroke`, and `StampGesture` in `brush/stamp.rs` (a picture pressed in). The mask has `MaskStroke`, made with its one op. The application picks between the first three in `stamp_field` (`app/studio.rs`). Each has its own copy of the arithmetic and honours a different subset of features: the table is appendix A of issue 422.
 
 - **Where it lives.** `brush.rs` and `brush/`: the brushes (the classic six in `brush/classic.rs`, Move in `brush/move_stroke.rs`), the path of a stroke (`brush/stroke.rs`), the surface pattern (`brush/pattern.rs`), a body's symmetry (`brush/symmetry_frames.rs`). `mask.rs` and `mask/`: the mask, its stroke and Blur (`mask/stroke.rs`), masks made from the geometry (`mask/generate.rs`). What belongs to a brush goes in there, not in the crate's root.
 - **A new brush is a mix of actions in `Compound`, not a sixth writer.** A new kind of action is a term of `Compound::run`.

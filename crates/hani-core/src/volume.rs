@@ -1960,7 +1960,7 @@ impl Volume {
     ///
     /// What lets a stroke lay one layer however often it crosses itself:
     /// every stamp works from what was there before any of them. See
-    /// `brush::compound::layer`, and [`Volume::edit_paint_where`], which is
+    /// `brush::compound::layer`, and [`Volume::edit_paint_bricks`], which is
     /// the same idea for paint.
     pub fn snapshot_before(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
         self.snapshot_of(lo, hi, region, |coord| self.brick_before(coord));
