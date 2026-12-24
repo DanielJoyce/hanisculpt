@@ -2,7 +2,9 @@
 
 //! What it costs to rebuild a body's field on another lattice: a resample
 //! finer, a little finer and coarser, a quarter turn and a free one, a scale,
-//! a shift by part of a brick, and a twist (issue 667).
+//! a shift by part of a brick, and a twist (issue 667). And what it costs to
+//! put the distances back after one of them ([`Volume::redistance`], issue
+//! 687): the rows that begin "distances after".
 //!
 //! ```text
 //! cargo run --release -p hani-core --example rebuild_costs
@@ -30,8 +32,10 @@ use web_time::Instant;
 
 use hani_core::brick::BrickCoord;
 use hani_core::deform::{Axis, DeformKind, Deformation};
+use hani_core::form::level_for;
 use hani_core::orientation::{AxisRotation, Facing};
 use hani_core::paint::field::PaintRegion;
+use hani_core::pyramid::FormPyramid;
 use hani_core::region::FieldRegion;
 use hani_core::{Similarity, Volume};
 
@@ -85,20 +89,27 @@ fn processor() -> f64 {
 }
 
 fn row(what: &str, make: impl Fn() -> Volume) {
+    row_of(what, || (), |()| make());
+}
+
+/// A row that times `make` alone, of what `ready` hands it: `ready` is run
+/// again for each run and is not in the time.
+fn row_of<T>(what: &str, ready: impl Fn() -> T, make: impl Fn(T) -> Volume) {
     let mut words = std::env::args().skip(1);
     let runs = words.next().and_then(|word| word.parse().ok()).unwrap_or(7).max(1);
     let picked: Vec<String> = words.collect();
     if !picked.is_empty() && !picked.iter().any(|word| what.contains(word.as_str())) {
         return;
     }
-    let made = make();
+    let made = make(ready());
     let (stats, sum) = (made.stats(), sum_of(&made));
     drop(made);
     let mut times = Vec::new();
     let mut busy = 0.0;
     for _ in 0..runs {
+        let from = ready();
         let (began, was) = (Instant::now(), processor());
-        let made = std::hint::black_box(make());
+        let made = std::hint::black_box(make(from));
         times.push(began.elapsed().as_secs_f64() * 1000.0);
         busy += processor() - was;
         drop(made);
@@ -156,6 +167,33 @@ fn main() {
     row("painted: twist by 90 degrees", || painted_ball.deformed(twist).expect("a surface"));
 
     rows("small: ", &painted(3.0));
+
+    distances("distances after ", &bare);
+    distances("small: distances after ", &ball(3.0));
+}
+
+/// What the application does after each of these, and nothing of making them.
+fn distances(which: &str, ball: &Volume) {
+    let row = |what: &str, ready: &dyn Fn() -> Volume| {
+        row_of(&format!("{which}{what}"), ready, |mut body: Volume| {
+            body.redistance();
+            body
+        });
+    };
+    let twist = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: 90.0 };
+    let level = level_for(ball.voxel_size(), 2.0);
+    let form = FormPyramid::build(ball, level + 2);
+    row("a turn by 30 degrees", &|| ball.warped(placed(30.0, Vec3::ONE)));
+    row("a scale by 1.5", &|| ball.warped(placed(0.0, Vec3::splat(1.5))));
+    row("an uneven scale", &|| ball.warped(placed(0.0, Vec3::new(1.0, 0.6, 1.0))));
+    row("a twist by 90 degrees", &|| ball.deformed(twist).expect("a surface"));
+    row("an inflate by 0.5 mm", &|| ball.bulked(&form, level, 0.5).expect("a bulk"));
+}
+
+fn placed(turn: f32, scale: Vec3) -> Similarity {
+    let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
+    let turn = Quat::from_axis_angle(axis, turn.to_radians());
+    Similarity::about(Vec3::ZERO, turn, scale, Vec3::ZERO)
 }
 
 fn rows(which: &str, ball: &Volume) {
@@ -163,14 +201,9 @@ fn rows(which: &str, ball: &Volume) {
     row("resample to half the voxel", &|| ball.resampled(0.0625));
     row("resample to nine tenths", &|| ball.resampled(0.1125));
     row("resample to twice the voxel", &|| ball.resampled(0.25));
-    let placed = |turn: f32, scale: f32| {
-        let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
-        let turn = Quat::from_axis_angle(axis, turn.to_radians());
-        Similarity::about(Vec3::ZERO, turn, Vec3::splat(scale), Vec3::ZERO)
-    };
     let quarter = AxisRotation::taking(Facing::Up, Facing::Front);
     row("turn by a quarter", &|| ball.rotated(quarter));
-    row("turn by 30 degrees", &|| ball.warped(placed(30.0, 1.0)));
-    row("scale by 1.5", &|| ball.warped(placed(0.0, 1.5)));
+    row("turn by 30 degrees", &|| ball.warped(placed(30.0, Vec3::ONE)));
+    row("scale by 1.5", &|| ball.warped(placed(0.0, Vec3::splat(1.5))));
     row("shift by part of a brick", &|| ball.shifted(IVec3::new(5, 3, 7)));
 }

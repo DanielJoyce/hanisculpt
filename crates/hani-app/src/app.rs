@@ -2018,10 +2018,11 @@ fn bake_placed(
             // the centre handle with a field whose plateau had been carried
             // from 3.0 voxels down to 0.15 and nothing to put it back.
             //
-            // Costing nothing when it is not needed is `redistance`'s own
-            // job: it gates on measured drift and returns `None` after one
-            // read-only sweep, which is the cost the rotation-only case
-            // already accepts a few lines above.
+            // Whether it is needed is `redistance`'s own to say, from the
+            // drift it measures. After a uniform scale up by about a third or
+            // more it is not. After a smaller one, a turn without a scale, or a
+            // move by part of a voxel, it is: the field is off at the edge of
+            // the band, and the pass runs in full.
             warped.redistance();
             warped
         }

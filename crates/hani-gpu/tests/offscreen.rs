@@ -5422,9 +5422,10 @@ fn a_long_smooth_stroke_to_look_at() {
                 let mut again = volume.shape_only();
                 let before = again.gradient_drift();
                 let report = again.redistance();
+                let after = again.gradient_drift();
                 eprintln!(
                     "{strength} after six passes: the band's worst |grad| off one {before:.3}; \
-                     redistanced: {report:?}"
+                     redistanced, {after:.3}: {report:?}"
                 );
                 draw(&format!("{strength}-pass-6-redistanced"), again);
             }
