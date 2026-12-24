@@ -301,18 +301,20 @@ fn by_halves<B: SideBrick>(old: &Bricks<B>, coord: BrickCoord, moved: &Moved) ->
 }
 
 /// Whether the box a brick comes from says anything of its voxels, and is
-/// worth asking about: not under a scale that is nought or no number, which a
-/// mask and a paint are put through before the field turns it away, and not
-/// one so large that asking what is in it costs more than reading the brick.
+/// worth asking about: not under a scale that is nought or no number, or below
+/// nought, where what [`Moved`] grows its box by is taken off it. A mask and a
+/// paint are put through such a scale before the field turns it away. Not one
+/// that lies where an `i32` ends. And not one so large that asking what is in
+/// it costs more than reading the brick.
 fn says_where(moved: &Moved, lo: IVec3, hi: IVec3) -> bool {
-    let (low, high) = moved.bounds(lo, hi);
-    let (low, high) = (low / moved.voxel_size, high / moved.voxel_size);
-    let scale = moved.by.scale;
-    scale.is_finite()
-        && scale.cmpgt(Vec3::ZERO).all()
-        && low.is_finite()
-        && high.is_finite()
-        && FieldRegion::samples(low.floor().as_ivec3(), high.ceil().as_ivec3())
+    // As it is asked about, grown: a corner that is no number, or an endless
+    // one, is not below this either.
+    const FURTHEST: Vec3 = Vec3::splat((1 << 30) as f32);
+    let (low, high) = moved.grown(lo, hi);
+    moved.by.scale.cmpgt(Vec3::ZERO).all()
+        && low.abs().cmplt(FURTHEST).all()
+        && high.abs().cmplt(FURTHEST).all()
+        && FieldRegion::samples(low.floor().as_ivec3(), high.floor().as_ivec3())
             .is_some_and(|samples| samples <= MAX_GATHERED_SAMPLES)
 }
 

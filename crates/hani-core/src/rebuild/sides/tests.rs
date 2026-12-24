@@ -320,10 +320,14 @@ fn a_nonsense_scale_is_come_through() {
     let (mask, paint) = (masked(5), painted(5));
     for scale in [0.0, -0.0, -1.0, 1.0e-30, f32::NAN] {
         for scale in [Vec3::splat(scale), Vec3::new(1.0, scale, 2.0)] {
-            let by = Similarity { rotation: Quat::IDENTITY, scale, translation: Vec3::ZERO };
-            let what = format!("scale {scale}");
-            assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), &what);
-            assert_same(&warped(&paint, by, 0.5), &warped_slowly(&paint, by, 0.5), &what);
+            // Far off, what a box is grown by against rounding is voxels, and
+            // under a scale below nought it is taken off.
+            for translation in [Vec3::ZERO, Vec3::splat(50_000.0)] {
+                let by = Similarity { rotation: Quat::IDENTITY, scale, translation };
+                let what = format!("scale {scale}, moved by {translation}");
+                assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), &what);
+                assert_same(&warped(&paint, by, 0.5), &warped_slowly(&paint, by, 0.5), &what);
+            }
         }
     }
 }
