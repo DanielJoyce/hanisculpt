@@ -8,8 +8,7 @@
 //! no paint, and the status line says so. Every change to the stack is one
 //! undo entry holding the whole stack before it; a drag of a layer's
 //! opacity, or its name typed, is one entry however many messages it is,
-//! by [`hani_core::History::revision`]. While a stroke is held none of it
-//! changes ([`Hani::layers_changed`]).
+//! by [`hani_core::History::revision`].
 
 use hani_core::paint::growth::PaintChange;
 use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
@@ -21,9 +20,6 @@ use super::Hani;
 use crate::icon;
 use crate::message::{LayersMessage, Message, PanelSection};
 use crate::theme;
-
-/// What the status line says of a press in LAYERS while a stroke is held.
-pub(super) const IN_A_STROKE: &str = "the layers do not change during a stroke";
 
 /// A gesture on one layer that is one undo entry however many messages it
 /// takes.
@@ -86,16 +82,7 @@ impl Hani {
         }
     }
 
-    /// A message of LAYERS. **None of them does anything while a stroke is
-    /// held**: a stroke keeps the layer it was pressed on, and its record
-    /// for undo is of the stack as it was at the press (issue 684). One let
-    /// go and still being laid is laid whole before this is reached
-    /// (`Class::lets_rows_wait`, `Class::lets_stamps_wait`).
     pub(super) fn layers_changed(&mut self, message: LayersMessage) {
-        if self.stroke_under_way() {
-            self.status = IN_A_STROKE.to_string();
-            return;
-        }
         let body = self.doc.active();
         let before = match message {
             LayersMessage::Added | LayersMessage::Duplicated(_) => {

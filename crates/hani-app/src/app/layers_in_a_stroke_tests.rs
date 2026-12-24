@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A stroke keeps the layer it was pressed on (issue 684): while one is
-//! held, LAYERS changes nothing and says so, and the stroke goes on to its
-//! release as one undo entry. Driven by the application's messages and
-//! pointer events, on a small ball with three layers.
+//! A stroke keeps the layer it was pressed on (issue 684): whatever is
+//! pressed in LAYERS while one is held ends it first, as one undo entry,
+//! and then does what it says. Driven by the application's messages and
+//! pointer events, and by a click in the window as drawn, on a small ball
+//! with three layers.
 //!
-//! Before it, a message of LAYERS ended the stroke under the pen and then
-//! changed the layers; and the handler itself, reached past that guard,
-//! moved the paint out from under the stroke's record, so that an undo put
-//! the bricks of one layer into another.
+//! Were the layers changed under a stroke still open, its record of the one
+//! layer would be put back into the other by undo. The engine's doors to
+//! the stack refuse that by a contract (`Volume::layers_may_change`), which
+//! is live in these tests.
 
-use super::layers::IN_A_STROKE;
+use super::pressing::press_in_passes;
 use super::row_tests::{CENTRE, drag, held, line, moved, released};
 use super::test_support::{update, with_ball};
 use super::*;
@@ -19,17 +20,27 @@ use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
 use hani_core::testing::painted_cells;
 
 /// The stack whole: what each layer is and the paint it holds, and which
-/// one is in hand.
+/// one is in hand. And the mask, which a stroke may be of.
 #[derive(Debug, Clone, PartialEq)]
 struct Stack {
     metas: Vec<LayerMeta>,
     active: LayerId,
     paint: Vec<Vec<(glam::IVec3, [u8; 4])>>,
+    mask: Vec<(glam::IVec3, u8)>,
 }
 
 fn stack(app: &Hani) -> Stack {
     let volume = app.doc.active_volume();
+    let (low, high) = volume.world_bounds().expect("a ball");
+    let (lo, hi) = volume.voxel_bounds(low, high);
+    let mask = (lo.z..=hi.z)
+        .flat_map(|z| (lo.y..=hi.y).map(move |y| (y, z)))
+        .flat_map(|(y, z)| (lo.x..=hi.x).map(move |x| glam::IVec3::new(x, y, z)))
+        .map(|voxel| (voxel, volume.mask().at(voxel)))
+        .filter(|(_, protection)| *protection > 0)
+        .collect();
     Stack {
+        mask,
         metas: volume.layers().metas(),
         active: volume.layers().active_id(),
         paint: volume.layer_fields().iter().map(|field| painted_cells(volume, field)).collect(),
@@ -138,129 +149,124 @@ fn with_metal_under() -> Hani {
     app
 }
 
-/// **Whatever is pressed in LAYERS in the middle of a stroke changes
-/// nothing**, the stroke is the one with nothing pressed, and one undo puts
-/// every layer back as it was before the press. The stroke over, the same
-/// message does what it says.
-#[test]
-fn a_stroke_keeps_its_layer_whatever_is_pressed_in_the_panel() {
-    let mut whole = with_metal_under();
-    let before = stack(&whole);
-    held(&mut whole, &across()[..4], 1);
-    go_on(&mut whole);
-    let whole = stack(&whole);
-    assert_ne!(whole, before, "the stroke laid nothing");
+/// A stroke's name, and what is set before its press.
+type Stroke = (&'static str, fn(&mut Hani));
 
-    for message in every_message() {
-        let case = format!("{message:?}");
-        let mut app = with_metal_under();
-        let entries = app.history.stats().undo_entries;
-        held(&mut app, &across()[..4], 1);
-        let (panel, laid) = (shown(&app), stack(&app));
-        assert_ne!(laid, before, "{case}: nothing was laid before it");
-        update(&mut app, Message::Layers(message.clone()));
-        assert!(app.drag.is_some(), "{case}: the stroke was ended under the pen");
-        assert_eq!(shown(&app), panel, "{case}: the layers changed in a stroke");
-        assert_eq!(app.status, IN_A_STROKE, "{case}");
-        go_on(&mut app);
-        assert!(stack(&app) == whole, "{case}: not the stroke with nothing pressed");
-        assert_eq!(app.history.stats().undo_entries, entries + 1, "{case}: not one entry");
-        update(&mut app, Message::Undo);
-        assert!(stack(&app) == before, "{case}: the undo put back other paint");
-        update(&mut app, Message::Layers(message));
-        assert_ne!(shown(&app), panel, "{case}: LAYERS is dead after the stroke");
-    }
+/// The strokes LAYERS may be pressed in the middle of, each by what is set
+/// before its press: paint, Shift's smoothing of the paint, and the mask.
+fn strokes() -> [Stroke; 3] {
+    [
+        ("paint", |_| {}),
+        ("a smoothing of the paint", |app| {
+            drag(app, &line([430.0, 260.0], [430.0, 350.0], 5), 1);
+            shift(app, true);
+        }),
+        ("the mask", |app| update(app, Message::ToolChanged(Tool::Mask))),
+    ]
 }
 
-/// The handler reached past the guards of `update`, as a road not yet made
-/// might reach it: refused there too.
+/// **Whatever is pressed in LAYERS in the middle of a stroke ends it, as its
+/// release would, and then does what it says**: the stroke is one entry and
+/// the change what it is after a release, the pen still down lays nothing
+/// more, and the undos walk back through the stroke to the press, whole.
 #[test]
-fn a_layer_chosen_past_the_guards_is_refused_in_a_stroke() {
-    let mut app = three_layers();
-    let before = stack(&app);
-    held(&mut app, &across()[..4], 1);
-    app.layers_changed(LayersMessage::Chosen(0));
-    go_on(&mut app);
-    update(&mut app, Message::Undo);
-    let after = stack(&app);
-    assert!(after.paint == before.paint, "the undo put back other paint");
-    assert_eq!(after.active, before.active, "the layer in hand changed under the stroke");
-}
+fn whatever_is_pressed_in_the_panel_ends_the_stroke_first() {
+    for (stroke, set) in strokes() {
+        for message in every_message() {
+            let case = format!("{stroke}, {message:?}");
+            let begun = || {
+                let mut app = with_metal_under();
+                set(&mut app);
+                let (before, entries) = (stack(&app), app.history.stats().undo_entries);
+                held(&mut app, &across()[..4], 1);
+                assert!(app.drag.is_some(), "{case}: no stroke is held");
+                (app, before, entries)
+            };
+            // The same with the pen lifted first.
+            let (mut lifted, before, entries) = begun();
+            update(&mut lifted, released());
+            let laid = stack(&lifted);
+            assert_ne!(laid, before, "{case}: the stroke laid nothing");
+            assert_eq!(lifted.history.stats().undo_entries, entries + 1, "{case}");
+            update(&mut lifted, Message::Layers(message.clone()));
 
-/// Shift's smoothing of the paint is a stroke of the layer in hand as well.
-#[test]
-fn shift_s_smoothing_of_the_paint_keeps_its_layer() {
-    let run = |chosen: bool| {
-        let mut app = three_layers();
-        drag(&mut app, &line([430.0, 260.0], [430.0, 350.0], 5), 1);
-        let before = stack(&app);
-        shift(&mut app, true);
-        held(&mut app, &across()[..4], 1);
-        assert!(app.blends_by_shift(), "not a smoothing of the paint");
-        if chosen {
-            update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
+            let (mut app, ..) = begun();
+            let panel = shown(&app);
+            update(&mut app, Message::Layers(message.clone()));
+            assert!(app.drag.is_none(), "{case}: the stroke went on");
+            assert_ne!(shown(&app), panel, "{case}: the press was lost");
+            go_on(&mut app);
+            assert!(stack(&app) == stack(&lifted), "{case}: not what it is after a release");
+            let after = app.history.stats().undo_entries;
+            assert_eq!(after, lifted.history.stats().undo_entries, "{case}: the entries");
+
+            // A layer chosen is no entry, and stays chosen.
+            if matches!(message, LayersMessage::Chosen(_)) {
+                assert_eq!(after, entries + 1, "{case}");
+                update(&mut app, Message::Undo);
+                let back = stack(&app);
+                assert!(back.paint == before.paint, "{case}: the undo put back other paint");
+                assert!(back.mask == before.mask, "{case}: the undo put back another mask");
+                continue;
+            }
+            assert_eq!(after, entries + 2, "{case}: not one entry each");
+            update(&mut app, Message::Undo);
+            assert!(stack(&app) == laid, "{case}: the undo of the change");
+            update(&mut app, Message::Undo);
+            assert!(stack(&app) == before, "{case}: the undo of the stroke");
         }
-        go_on(&mut app);
-        let after = stack(&app);
-        assert_ne!(after, before, "nothing was smoothed");
-        update(&mut app, Message::Undo);
-        assert!(stack(&app).paint == before.paint, "the undo put back other paint");
-        after
-    };
-    assert!(run(true) == run(false), "the smoothing was not the one with nothing pressed");
-}
-
-/// **LAYERS lives again however the stroke ends**: by a second button, a
-/// card, another tool; and after a release that was never heard, by the
-/// release of a click on the panel, which the viewport hears wherever it is
-/// (`viewport::route_pointer`).
-#[test]
-fn the_panel_lives_again_after_a_stroke_with_no_release() {
-    let second = Message::Pointer(PointerEvent::Pressed {
-        button: PointerButton::Right,
-        position: iced::Vector::new(CENTRE[0], CENTRE[1]),
-        size: super::row_tests::SIZE,
-    });
-    let ends = [
-        ("a second button", second),
-        ("a card", Message::PreferencesOpened),
-        ("another tool", Message::ToolChanged(Tool::Mask)),
-        ("undo", Message::Undo),
-        ("the click's release", released()),
-    ];
-    for (case, end) in ends {
-        let mut app = three_layers();
-        held(&mut app, &across()[..4], 1);
-        update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
-        assert_eq!(app.doc.active_volume().layers().active(), 1, "{case}: chosen in a stroke");
-        update(&mut app, end);
-        update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
-        assert_eq!(app.doc.active_volume().layers().active(), 0, "{case}: LAYERS is dead");
     }
 }
 
-/// A layer's opacity being dragged as a stroke begins, and on past its end:
-/// what is dragged before and after the stroke is taken, what is dragged in
-/// it is not, and each is an entry of its own, taken back in turn.
+/// A mouse's click on a layer's row in the window as drawn, a pen's stroke
+/// held: the row sends at the press, before the click's own release is
+/// heard by the viewport. One click ends the stroke and chooses the layer.
 #[test]
-fn an_opacity_dragged_across_a_stroke_waits_for_no_release() {
+fn a_click_on_a_row_ends_the_stroke_and_chooses_the_layer() {
+    let mut app = three_layers();
+    update(&mut app, Message::DockTabChosen(crate::message::DockTab::Model));
+    let (before, entries) = (stack(&app), app.history.stats().undo_entries);
+    held(&mut app, &across()[..4], 1);
+    let size = iced::Size::new(1400.0, 900.0);
+    let said = press_in_passes(&mut app, |app| app.view(), update, size, "Layer 3");
+    let chosen = |message: &Message| matches!(message, Message::Layers(LayersMessage::Chosen(2)));
+    let let_go =
+        |message: &Message| matches!(message, Message::Pointer(PointerEvent::Released { .. }));
+    let (row, release) = (said.iter().position(chosen), said.iter().position(let_go));
+    assert!(row.is_some() && row < release, "not the order of a click on a row: {said:?}");
+    assert!(app.drag.is_none(), "the stroke went on");
+    assert_eq!(app.doc.active_volume().layers().active(), 2, "the click was lost");
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry");
+    assert!(stack(&app).paint != before.paint, "the stroke laid nothing");
+    update(&mut app, Message::Undo);
+    assert!(stack(&app).paint == before.paint, "the undo put back other paint");
+}
+
+/// A layer's opacity being dragged as a stroke begins, and on past it: the
+/// next step of the slider ends the stroke and is taken, and what was
+/// dragged before the stroke, the stroke, and what was dragged after it are
+/// an entry each, taken back in turn.
+#[test]
+fn an_opacity_dragged_across_a_stroke_ends_it() {
     let to = |app: &mut Hani, opacity: f32| {
         let set = Box::new(Message::Layers(LayersMessage::Opacity(1, opacity)));
         update(app, Message::FieldSet("layer.opacity", set, crate::ui::Release::Nothing));
-        app.doc.active_volume().layers().metas()[1].opacity
+        assert_eq!(app.doc.active_volume().layers().metas()[1].opacity, opacity);
     };
     let mut app = three_layers();
     let entries = app.history.stats().undo_entries;
     let first = stack(&app);
-    assert_eq!(to(&mut app, 0.9), 0.9);
+    to(&mut app, 0.9);
     let second = stack(&app);
     held(&mut app, &across()[..4], 1);
-    assert_eq!(to(&mut app, 0.8), 0.9, "the opacity changed under the stroke");
-    go_on(&mut app);
-    let third = stack(&app);
-    assert_eq!(to(&mut app, 0.7), 0.7, "the slider is dead after the stroke");
+    to(&mut app, 0.8);
+    assert!(app.drag.is_none(), "the stroke went on");
+    to(&mut app, 0.7);
     assert_eq!(app.history.stats().undo_entries, entries + 3);
-    for before in [third, second, first] {
+    update(&mut app, Message::Undo);
+    let third = stack(&app);
+    assert!(third.metas == second.metas && third.paint != second.paint, "not the stroke alone");
+    for before in [second, first] {
         update(&mut app, Message::Undo);
         assert!(stack(&app) == before, "an undo put back something else");
     }

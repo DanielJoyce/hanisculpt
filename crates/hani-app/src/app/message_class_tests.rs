@@ -764,8 +764,6 @@ fn what_a_stroke_goes_on_past() {
                 // These two end the stroke themselves.
                 | Message::Undo
                 | Message::Redo
-                // Refused until the stroke is over.
-                | Message::Layers(_)
                 | Message::MenuClosed
                 | Message::SizingStarted(_)
                 | Message::SizingEnded

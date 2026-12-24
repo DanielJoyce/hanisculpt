@@ -303,8 +303,7 @@ fn the_ring_is_on_the_surface_as_the_line_left_it() {
 }
 
 /// **A line of paint still being laid is laid whole before LAYERS changes
-/// anything** (issue 684): its button is up, so the panel is not refused,
-/// and the layer chosen is chosen after the last of it. One undo puts back
+/// anything** (issue 684): the layer chosen is chosen after the last of it. One undo puts back
 /// the paint of the layer it was drawn on.
 #[test]
 fn a_layer_chosen_as_a_line_is_laid_finds_it_whole() {
@@ -331,7 +330,7 @@ fn a_layer_chosen_as_a_line_is_laid_finds_it_whole() {
     assert!(app.rows_owed(), "the whole line was laid as it was applied");
     update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
     assert!(!app.rows_owed(), "something is still owed");
-    assert_eq!(app.doc.active_volume().layers().active(), 0, "refused: {}", app.status);
+    assert_eq!(app.doc.active_volume().layers().active(), 0, "the layer was not chosen");
     assert!(layered(&app) == layered(&reference), "not the line laid whole");
     update(&mut app, Message::Undo);
     assert!(layered(&app) == before, "the undo put back other paint");

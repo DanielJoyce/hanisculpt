@@ -346,9 +346,7 @@ Rest the pointer on a button to see what it does.
   or tool taken up, or a card such as Preferences opened while you are
   still drawing ends the stroke where it is: what you drew stays, and one
   undo takes it back. Undo pressed in the middle of a stroke takes back
-  that stroke. A stroke keeps the layer it was pressed on: nothing in
-  LAYERS changes while it is held, and a click there that ends the stroke
-  acts after it. A shape or a cable still being dragged out is dropped
+  that stroke. A shape or a cable still being dragged out is dropped
   instead, and undo pressed then drops it and takes back nothing else. A
   drag of the gizmo's handle is given up if another button is pressed.
 - **A part in hand does not change the brush under it.** Put the part

@@ -231,8 +231,8 @@ blend."*
 or something takes it from the hand: a stroke is kept as its release keeps
 it, and a part not yet set down is given up. `app/dropped_drag.rs` says
 which for every kind of drag, and which doors ask it. A stroke keeps the
-layer it was pressed on: LAYERS changes nothing while it is held, and
-its messages do not end it (issue 684).
+layer it was pressed on: a change of the layers ends it first
+(issue 684).
 
 ### The maintainer's words that still rule a tool
 

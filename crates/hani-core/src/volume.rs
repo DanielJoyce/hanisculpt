@@ -1071,7 +1071,10 @@ impl Volume {
     /// while a stroke is open. The stroke's record of the active layer is
     /// the volume's own and stays when another is made active, so what it
     /// holds of the one would be put back into the other (issue 684). Every
-    /// door to the stack asks it.
+    /// door to the stack of a body in a document asks it. The two that do
+    /// not, [`Volume::carry_layers_from`] and
+    /// [`Volume::take_empty_layers_of`], are the crate's own and give a body
+    /// just built its first stack, before any stroke can be on it.
     fn layers_may_change(&self) -> bool {
         !self.is_recording()
     }

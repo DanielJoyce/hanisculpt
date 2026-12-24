@@ -416,8 +416,7 @@ impl Message {
             // button of the pen that is set to one, which end the stroke
             // themselves (`Hani::settled_for_a_history_step`); and the
             // pointer coming up over the turn picture, which the stroke's
-            // own release follows. And LAYERS, which changes nothing while
-            // a stroke is held (`Hani::layers_changed`).
+            // own release follows.
             Message::SizingStarted(..)
             | Message::BrushRadiusScaled(..)
             | Message::BrushRadiusChanged(..)
@@ -428,7 +427,6 @@ impl Message {
             | Message::PenButton(..)
             | Message::Undo
             | Message::Redo
-            | Message::Layers(..)
             | Message::Turn(..) => IN_A_STROKE,
             // A modifier or a lock pressed alone is held round a gesture
             // (Shift for a slider's fine step, Ctrl before the wheel, AltGr
@@ -926,6 +924,7 @@ impl Message {
             | Message::KeySettingChanged(..)
             | Message::Overhang(..)
             | Message::Painting(..)
+            | Message::Layers(..)
             | Message::Rack(..)
             | Message::Designer(..)
             | Message::Cores(..)
