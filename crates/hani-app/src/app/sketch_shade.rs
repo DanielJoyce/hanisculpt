@@ -28,7 +28,7 @@
 //!   the shading to the next. Not on a thread with a copy of the bodies, as
 //!   the smoothing is: a copy of the starting ball was 9 to 11 ms on the
 //!   frame's thread and of the review's finer one about 90 when this was
-//!   chosen (its paint and its mask are still copied whole, issue 661), and
+//!   chosen (a copy has shared its bricks since, issues 649 and 661), and
 //!   the key above already drops what was looked at for a view or a document
 //!   that has gone. In a test it is whole at once.
 //! * **Not while the view moves** (`Hani::view_moving`): what was seen is

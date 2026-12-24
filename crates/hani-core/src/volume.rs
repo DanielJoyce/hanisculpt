@@ -1340,10 +1340,9 @@ impl Volume {
     /// thing this application holds, and `.clone()` is one syllable that would
     /// hide what it can come to: a copy of the 765 MB dragon is 6,120 handles
     /// when it is made and another 765 MB once every brick of it is written.
-    /// The mask and the paint are copied outright. Deriving `Clone` would also
-    /// make it available to every `#[derive]` above every type that ever comes
-    /// to hold a `Volume`, which is how a copy gets made by a struct update
-    /// nobody read.
+    /// Deriving `Clone` would also make it available to every `#[derive]` above
+    /// every type that ever comes to hold a `Volume`, which is how a copy gets
+    /// made by a struct update nobody read.
     ///
     /// # Why this is not `rotated(identity)`
     ///

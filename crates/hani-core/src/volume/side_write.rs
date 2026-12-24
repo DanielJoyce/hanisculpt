@@ -11,15 +11,16 @@
 //! on which core wrote it, since each brick is written by one hand from what
 //! it held and from what the edit only reads.
 //!
-//! A brick is opened and copied when a voxel of it first changes and not
-//! before. So one that an edit visits and leaves as it was is never made
-//! dense and there is nothing to put back.
+//! A brick is opened when a voxel of it first changes, once, and not before.
+//! That is when the stroke's record takes it as it was and when voxels that
+//! another copy of the body holds are copied ([`crate::brick::Voxels`]). So
+//! one that an edit visits and leaves as it was is neither made dense nor
+//! copied, and stays shared.
 //!
-//! The field has a write of its own (`Volume::edit_planned_across_cores`).
-//! Its dense bricks are shared between copies of a body until one is
-//! written, so what its undo record keeps is a pointer taken before the
-//! write; and its edits take runs of voxels and leave out settled ones. The
-//! plan is the part all three share.
+//! The field has a write of its own (`Volume::edit_planned_across_cores`):
+//! its edits take runs of voxels and leave out settled ones. The plan, and
+//! the voxels of a dense brick with what is kept of them for the record, are
+//! the parts all three share.
 
 use glam::IVec3;
 use rayon::prelude::*;
@@ -53,6 +54,8 @@ pub(crate) trait SideBrick: Clone + Send + Sync {
     fn at(&self, index: usize) -> Self::Value;
     /// The brick's voxels to write some of, made dense if it was a tile.
     fn open(&mut self) -> &mut [Self::Value; BRICK_VOXELS];
+    /// The brick as it is, for the record of the stroke about to write it.
+    fn before_a_write(&self) -> Self;
 }
 
 impl SideBrick for MaskBrick {
@@ -68,15 +71,15 @@ impl SideBrick for MaskBrick {
 
     #[inline]
     fn at(&self, index: usize) -> u8 {
-        match self {
-            MaskBrick::Uniform(value) => *value,
-            MaskBrick::Dense(data) => data[index],
-        }
+        self.byte_at(index)
     }
 
-    #[inline]
     fn open(&mut self) -> &mut [u8; BRICK_VOXELS] {
         MaskBrick::open(self)
+    }
+
+    fn before_a_write(&self) -> Self {
+        MaskBrick::before_a_write(self)
     }
 }
 
@@ -96,9 +99,12 @@ impl SideBrick for PaintBrick {
         self.rgba_at(index)
     }
 
-    #[inline]
     fn open(&mut self) -> &mut [Rgba; BRICK_VOXELS] {
         PaintBrick::open(self)
+    }
+
+    fn before_a_write(&self) -> Self {
+        PaintBrick::before_a_write(self)
     }
 }
 
@@ -106,36 +112,46 @@ impl SideBrick for PaintBrick {
 /// was before, `None` for one that was not there.
 pub(crate) type Recorded<B> = FxHashMap<BrickCoord, Option<B>>;
 
+/// Lift the brick at `coord` out of `bricks`.
+///
+/// A tile is left in its place and not a gap: thousands of removals a
+/// stroke leave enough deletion markers in the table to cost 20 percent
+/// of it, measured on the field's.
+fn lift<B: SideBrick>(bricks: &mut FxHashMap<BrickCoord, B>, coord: BrickCoord) -> Option<B> {
+    bricks.get_mut(&coord).map(|held| std::mem::replace(held, B::tile(B::ABSENT)))
+}
+
 /// One brick while an edit writes it.
 pub(crate) struct Opened<'a, B: SideBrick> {
-    /// The brick, lifted out of its map. `None` while there is none.
-    brick: Option<B>,
+    voxels: Held<'a, B>,
     /// What the open stroke recorded of it, if it has.
     recorded: Option<&'a Option<B>>,
     /// Whether a stroke is open and has yet to record this brick, and so
     /// wants it as it was before the first voxel changes.
     unrecorded: bool,
-    changed: bool,
-    prior: Option<B>,
+    /// The brick as it was, for a stroke that has yet to record it and is
+    /// changing it: `None` inside for one that was not there.
+    prior: Option<Option<B>>,
+}
+
+/// Where an edit reads and writes the voxels of its brick.
+enum Held<'a, B: SideBrick> {
+    /// Nothing has changed: the brick, `None` inside while there is none.
+    /// `None` outside only while it is being opened.
+    AsItWas(Option<&'a mut Option<B>>),
+    /// Something has: the brick's voxels, which nobody else holds. Kept for
+    /// the rest of the edit, so that whether another copy of the body shares
+    /// them is asked once a brick and not once a voxel.
+    ToWrite(&'a mut [B::Value; BRICK_VOXELS]),
 }
 
 impl<'a, B: SideBrick> Opened<'a, B> {
-    /// Lift the brick at `coord` out of `bricks`.
-    ///
-    /// A tile is left in its place and not a gap: thousands of removals a
-    /// stroke leave enough deletion markers in the table to cost 20 percent
-    /// of it, measured on the field's.
-    fn lift(
-        bricks: &mut FxHashMap<BrickCoord, B>,
-        recorder: Option<&'a Recorded<B>>,
-        coord: BrickCoord,
-    ) -> Self {
+    fn new(brick: &'a mut Option<B>, recorder: Option<&'a Recorded<B>>, coord: BrickCoord) -> Self {
         let recorded = recorder.and_then(|recorder| recorder.get(&coord));
         Self {
-            brick: bricks.get_mut(&coord).map(|held| std::mem::replace(held, B::tile(B::ABSENT))),
+            voxels: Held::AsItWas(Some(brick)),
             recorded,
             unrecorded: recorder.is_some() && recorded.is_none(),
-            changed: false,
             prior: None,
         }
     }
@@ -143,7 +159,11 @@ impl<'a, B: SideBrick> Opened<'a, B> {
     /// What the voxel at `index` holds.
     #[inline]
     pub(crate) fn held(&self, index: usize) -> B::Value {
-        self.brick.as_ref().map_or(B::ABSENT, |brick| brick.at(index))
+        match &self.voxels {
+            Held::ToWrite(voxels) => voxels[index],
+            Held::AsItWas(Some(Some(brick))) => brick.at(index),
+            Held::AsItWas(_) => B::ABSENT,
+        }
     }
 
     /// What it held before the open stroke, which is what it holds where
@@ -163,13 +183,17 @@ impl<'a, B: SideBrick> Opened<'a, B> {
         if self.held(index) == value {
             return;
         }
-        if !self.changed {
-            self.changed = true;
+        if let Held::AsItWas(brick) = &mut self.voxels {
+            let brick = brick.take().expect("opened once");
             if self.unrecorded {
-                self.prior = self.brick.clone();
+                self.prior = Some(brick.as_ref().map(B::before_a_write));
             }
+            let brick = brick.get_or_insert_with(|| B::tile(B::ABSENT));
+            self.voxels = Held::ToWrite(brick.open());
         }
-        self.brick.get_or_insert_with(|| B::tile(B::ABSENT)).open()[index] = value;
+        if let Held::ToWrite(voxels) = &mut self.voxels {
+            voxels[index] = value;
+        }
     }
 
     /// Every voxel of the inclusive box `lo..=hi` of the brick at `coord`,
@@ -196,31 +220,30 @@ impl<'a, B: SideBrick> Opened<'a, B> {
         }
     }
 
-    /// Let go of the stroke's record, to write to it.
-    fn close(self) -> Closed<B> {
-        let Self { brick, changed, unrecorded, prior, .. } = self;
-        Closed { brick, changed, prior: (changed && unrecorded).then_some(prior) }
+    /// What the edit did, with the brick and the stroke's record let go of.
+    fn close(self) -> Written<B> {
+        Written { changed: matches!(self.voxels, Held::ToWrite(_)), prior: self.prior }
     }
 }
 
-/// One brick written, on its way back.
-struct Closed<B> {
-    brick: Option<B>,
+/// What an edit did to one brick.
+struct Written<B> {
     changed: bool,
-    /// The brick as it was, for a stroke that has yet to record it.
+    /// See [`Opened::prior`].
     prior: Option<Option<B>>,
 }
 
-impl<B: SideBrick> Closed<B> {
+impl<B: SideBrick> Written<B> {
     /// Put the brick back, and what it was into the stroke's record.
     /// Whether it changed.
     fn put_back(
         self,
+        brick: Option<B>,
         bricks: &mut FxHashMap<BrickCoord, B>,
         recorder: Option<&mut Recorded<B>>,
         coord: BrickCoord,
     ) -> bool {
-        if let Some(brick) = self.brick {
+        if let Some(brick) = brick {
             bricks.insert(coord, brick);
         }
         if let (Some(prior), Some(recorder)) = (self.prior, recorder) {
@@ -259,29 +282,36 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     );
     let voxels: i64 = visits.iter().map(Visit::voxels).sum();
     let across = visits.len() > 1 && voxels >= B::ACROSS_FROM;
+    let write = |visit: &mut Visit<T>, brick: &mut Option<B>, recorder: Option<&Recorded<B>>| {
+        let mut opened = Opened::new(brick, recorder, visit.coord);
+        edit(visit, &mut opened);
+        opened.close()
+    };
     if !across || super::shortcuts_off() {
         return visits
             .iter_mut()
             .map(|visit| {
-                let mut opened = Opened::lift(bricks, recorder.as_ref(), visit.coord);
-                edit(visit, &mut opened);
-                opened.close().put_back(bricks, recorder.as_mut(), visit.coord)
+                let mut brick = lift(bricks, visit.coord);
+                let written = write(visit, &mut brick, recorder.as_ref());
+                written.put_back(brick, bricks, recorder.as_mut(), visit.coord)
             })
             .collect();
     }
 
     // Lifted out on this thread, a pointer move each; written wherever; and
     // put back on this thread.
-    let mut opened: Vec<Opened<'_, B>> =
-        visits.iter().map(|visit| Opened::lift(bricks, recorder.as_ref(), visit.coord)).collect();
-    visits
+    let mut lifted: Vec<Option<B>> = visits.iter().map(|visit| lift(bricks, visit.coord)).collect();
+    let recorded = recorder.as_ref();
+    let written: Vec<Written<B>> = visits
         .par_iter_mut()
-        .zip(opened.par_iter_mut())
-        .for_each(|(visit, opened)| edit(visit, opened));
-    let closed: Vec<Closed<B>> = opened.into_iter().map(Opened::close).collect();
+        .zip(lifted.par_iter_mut())
+        .map(|(visit, brick)| write(visit, brick, recorded))
+        .collect();
     visits
         .iter()
-        .zip(closed)
-        .map(|(visit, closed)| closed.put_back(bricks, recorder.as_mut(), visit.coord))
+        .zip(lifted.into_iter().zip(written))
+        .map(|(visit, (brick, written))| {
+            written.put_back(brick, bricks, recorder.as_mut(), visit.coord)
+        })
         .collect()
 }

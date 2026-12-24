@@ -66,7 +66,7 @@ use contracts::{debug_ensures, debug_requires};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, brick_index, gather_pad};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_index, gather_pad};
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
@@ -97,29 +97,18 @@ pub(crate) const fn tone(n: u8) -> Rgba {
     [n.wrapping_mul(37), 255 - n, n.wrapping_mul(11), 255]
 }
 
-/// The paint of one brick: one colour for all of it, or one a voxel.
-#[derive(Debug, PartialEq, Eq)]
+/// The paint of one brick: one colour for all of it, or one a voxel, in the
+/// same [`Voxels`] as the field's, which a clone shares until either is
+/// written.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaintBrick {
     Uniform(Rgba),
-    Dense(Box<[Rgba; BRICK_VOXELS]>),
-}
-
-/// Written out for the one line that counts it: see [`crate::tally`].
-impl Clone for PaintBrick {
-    fn clone(&self) -> Self {
-        tally::copied(|| self.heap_bytes());
-        match self {
-            PaintBrick::Uniform(rgba) => PaintBrick::Uniform(*rgba),
-            PaintBrick::Dense(data) => PaintBrick::Dense(data.clone()),
-        }
-    }
+    Dense(Voxels<Rgba>),
 }
 
 impl PaintBrick {
     pub(crate) fn dense_filled(rgba: Rgba) -> Self {
-        let data: Box<[Rgba]> = vec![rgba; BRICK_VOXELS].into_boxed_slice();
-        let data: Box<[Rgba; BRICK_VOXELS]> = data.try_into().expect("length is BRICK_VOXELS");
-        PaintBrick::Dense(data)
+        PaintBrick::Dense(Voxels::filled(rgba))
     }
 
     /// This brick's voxels, to be written from end to end, and counted as a
@@ -135,11 +124,22 @@ impl PaintBrick {
             *self = PaintBrick::dense_filled(rgba);
         }
         match self {
-            PaintBrick::Dense(data) => data,
+            PaintBrick::Dense(data) => data.to_write(),
             PaintBrick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }
 
+    /// This brick as it is now, for the record of a brick about to be
+    /// written: [`Voxels::before_a_write`].
+    pub(crate) fn before_a_write(&self) -> PaintBrick {
+        match self {
+            PaintBrick::Uniform(rgba) => PaintBrick::Uniform(*rgba),
+            PaintBrick::Dense(data) => PaintBrick::Dense(data.before_a_write()),
+        }
+    }
+
+    /// Heap bytes this brick holds, in full whoever else holds them: see
+    /// [`crate::Brick::heap_bytes`].
     #[inline]
     pub(crate) fn heap_bytes(&self) -> usize {
         match self {
@@ -196,17 +196,17 @@ pub struct PaintField {
 /// where that changes nothing.
 fn merged_brick(held: Option<&PaintBrick>, theirs: &PaintBrick, at: &Bits) -> Option<PaintBrick> {
     tally::visited(Grid::Paint, || at.iter().map(|bits| bits.count_ones() as usize).sum());
-    let mut merged: Option<PaintBrick> = None;
-    for index in voxels(at) {
-        let rgba = theirs.rgba_at(index);
-        if rgba == BARE || rgba == held.map_or(BARE, |held| held.rgba_at(index)) {
-            continue;
-        }
-        let brick =
-            merged.get_or_insert_with(|| held.cloned().unwrap_or(PaintBrick::Uniform(BARE)));
-        brick.open()[index] = rgba;
-    }
-    merged
+    let mut changes = voxels(at)
+        .map(|index| (index, theirs.rgba_at(index)))
+        .filter(|&(index, rgba)| {
+            rgba != BARE && rgba != held.map_or(BARE, |held| held.rgba_at(index))
+        })
+        .peekable();
+    changes.peek()?;
+    let mut merged = held.cloned().unwrap_or(PaintBrick::Uniform(BARE));
+    let data = merged.open();
+    changes.for_each(|(index, rgba)| data[index] = rgba);
+    Some(merged)
 }
 
 impl PaintField {
@@ -305,7 +305,9 @@ impl PaintField {
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
         match self.bricks.get_mut(&coord) {
-            Some(PaintBrick::Uniform(held)) if *held == rgba => {}
+            // What the voxel holds already is no write: a tile stays one, and
+            // voxels another body shares are not copied.
+            Some(brick) if brick.rgba_at(index) == rgba => {}
             Some(brick) => brick.open()[index] = rgba,
             None if rgba == BARE => {}
             None => {
@@ -970,13 +972,18 @@ impl Volume {
             {
                 continue;
             }
+            tally::visited(Grid::Paint, || BRICK_VOXELS);
             let origin = coord.origin();
+            let bared = |index: &usize| {
+                theirs.rgba_at(*index) != BARE && !self.has_material_at(origin + local_of(*index))
+            };
+            // The source's own voxels, copied only where one of them is off
+            // this body.
             let mut mine = theirs.clone();
-            let data = mine.make_dense();
-            for (index, rgba) in data.iter_mut().enumerate() {
-                if *rgba != BARE && !self.has_material_at(origin + local_of(index)) {
-                    *rgba = BARE;
-                }
+            let mut off = (0..BRICK_VOXELS).filter(bared).peekable();
+            if off.peek().is_some() {
+                let data = mine.open();
+                off.for_each(|index| data[index] = BARE);
             }
             paint.insert(coord, mine);
         }
