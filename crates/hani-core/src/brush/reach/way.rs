@@ -63,43 +63,15 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
     let (lo, hi) = (IVec3::splat(keep), dims - IVec3::splat(keep));
     let index = |cell: IVec3| cell.x as usize + cell.y as usize * row + cell.z as usize * plane;
 
-    // The cells beside the blurred surface: how far along each axis the
-    // blur comes to nothing between a cell and its neighbour, read as a
-    // line between the two, and the distance to a plane that far along
-    // each axis.
     let mut any = false;
-    for z in lo.z..hi.z {
-        for y in lo.y..hi.y {
-            for x in lo.x..hi.x {
-                let cell = IVec3::new(x, y, z);
-                let at = index(cell);
-                let here = blurred[at];
-                let mut inverse_squares = 0.0_f32;
-                for axis in 0..3 {
-                    let mut nearest = f32::INFINITY;
-                    if cell[axis] > lo[axis] {
-                        nearest = nearest.min(crossing(here, blurred[at - by[axis]]));
-                    }
-                    if cell[axis] + 1 < hi[axis] {
-                        nearest = nearest.min(crossing(here, blurred[at + by[axis]]));
-                    }
-                    if nearest.is_finite() {
-                        // A cell on the surface is nothing from it.
-                        let nearest = nearest.max(1.0e-3);
-                        inverse_squares += 1.0 / (nearest * nearest);
-                    }
-                }
-                if inverse_squares > 0.0 {
-                    distance[at] = 1.0 / inverse_squares.sqrt();
-                    for by in by {
-                        stale[at - by] = true;
-                        stale[at + by] = true;
-                    }
-                    any = true;
-                }
-            }
+    beside_the_surface(blurred, dims, keep, |at, near| {
+        distance[at] = near;
+        for by in by {
+            stale[at - by] = true;
+            stale[at + by] = true;
         }
-    }
+        any = true;
+    });
     if !any {
         return false;
     }
@@ -146,6 +118,43 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
         }
     }
     true
+}
+
+/// Tell `seed` of each kept cell beside the blurred surface and how far the
+/// surface is from it, in cells: how far along each axis the blur comes to
+/// nothing between the cell and its neighbour, read as a line between the
+/// two, and the distance to a plane that far along each axis.
+fn beside_the_surface(blurred: &[f32], dims: IVec3, keep: i32, mut seed: impl FnMut(usize, f32)) {
+    let row = dims.x as usize;
+    let by = [1, row, (dims.x * dims.y) as usize];
+    let (lo, hi) = (IVec3::splat(keep), dims - IVec3::splat(keep));
+    for z in lo.z..hi.z {
+        for y in lo.y..hi.y {
+            for x in lo.x..hi.x {
+                let cell = IVec3::new(x, y, z);
+                let at = x as usize + y as usize * by[1] + z as usize * by[2];
+                let here = blurred[at];
+                let mut inverse_squares = 0.0_f32;
+                for axis in 0..3 {
+                    let mut nearest = f32::INFINITY;
+                    if cell[axis] > lo[axis] {
+                        nearest = nearest.min(crossing(here, blurred[at - by[axis]]));
+                    }
+                    if cell[axis] + 1 < hi[axis] {
+                        nearest = nearest.min(crossing(here, blurred[at + by[axis]]));
+                    }
+                    if nearest.is_finite() {
+                        // A cell on the surface is nothing from it.
+                        let nearest = nearest.max(1.0e-3);
+                        inverse_squares += 1.0 / (nearest * nearest);
+                    }
+                }
+                if inverse_squares > 0.0 {
+                    seed(at, 1.0 / inverse_squares.sqrt());
+                }
+            }
+        }
+    }
 }
 
 /// Solve the cell `at` again from its neighbours, `by` apart along each
@@ -195,7 +204,75 @@ pub(super) fn way(distance: &[f32], at: usize, row: usize, plane: usize) -> Vec3
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::testing::Noise;
+
+    /// The sweeps with nothing left out: every kept cell solved, each of the
+    /// eight ways across the grid, from the distances of the cells beside
+    /// the surface.
+    fn every_cell(seeds: &[f32], blurred: &[f32], dims: IVec3) -> Vec<f32> {
+        let mut distance = seeds.to_vec();
+        let by = [1, dims.x as usize, (dims.x * dims.y) as usize];
+        for way in 0..WAYS {
+            let along = |axis: usize| {
+                let forward = way >> axis & 1 == 0;
+                let last = dims[axis] - 1;
+                (1..last).map(move |step| if forward { step } else { last - step })
+            };
+            for z in along(2) {
+                for y in along(1) {
+                    for x in along(0) {
+                        let at = x as usize + y as usize * by[1] + z as usize * by[2];
+                        let near = by.map(|by| distance[at - by].min(distance[at + by]));
+                        distance[at] = distance[at].min(godunov(near[0], near[1], near[2]));
+                    }
+                }
+            }
+        }
+        distance.iter().zip(blurred).map(|(&d, &b)| if b < 0.0 { -d } else { d }).collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Solving again only the cells a neighbour of which has come nearer
+        /// finds what solving every cell finds, to the bit.
+        #[test]
+        fn the_sweeps_leave_out_only_what_would_not_change(
+            seed in any::<u64>(), x in 4..12_i32, y in 4..12_i32, z in 4..12_i32,
+            // How seldom a cell is inside: few surfaces, and long ways.
+            seldom in 2..200_usize,
+        ) {
+            let dims = IVec3::new(x, y, z);
+            let mut noise = Noise::seeded(seed);
+            let blurred: Vec<f32> = (0..x * y * z)
+                .map(|_| {
+                    let deep = 0.05 + f32::from(noise.byte()) / 90.0;
+                    if noise.below(seldom) == 0 { -deep } else { deep }
+                })
+                .collect();
+            let mut distance = Vec::new();
+            if !distances(&blurred, dims, 1, &mut distance) {
+                return Ok(());
+            }
+            let mut seeds = vec![f32::INFINITY; blurred.len()];
+            beside_the_surface(&blurred, dims, 1, |at, near| seeds[at] = near);
+            let plain = every_cell(&seeds, &blurred, dims);
+            for z in 1..z - 1 {
+                for y in 1..y - 1 {
+                    for x in 1..x - 1 {
+                        let at = (x + dims.x * (y + dims.y * z)) as usize;
+                        prop_assert_eq!(
+                            distance[at].to_bits(), plain[at].to_bits(),
+                            "{} for {} at {} {} {}", distance[at], plain[at], x, y, z
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// A grid holding a ramp along Y with a post on it: a blur that has
     /// nothing of the ground at the post's top.

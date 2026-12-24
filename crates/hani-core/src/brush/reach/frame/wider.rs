@@ -7,8 +7,8 @@
 //!
 //! [`Wider::one`] is the move, a voxel at a time. [`Wider::four`] is the
 //! same steps in the same order done to four, to the same bits, as
-//! `brush/runs.rs` does a stamp's write; it is held to the other by a test
-//! here. A stamp with a surface pattern is weighed a voxel at a time.
+//! `brush/runs.rs` does a stamp's write; `wider_tests.rs` holds it to the
+//! other. A stamp with a surface pattern is weighed a voxel at a time.
 
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
@@ -150,36 +150,42 @@ impl Wider<'_> {
         worked
     }
 
+    /// From where to where along X, of the row from `from` to `to`, a stamp
+    /// may move a voxel: as far as [`super::TALL`] past its ball.
+    #[inline]
+    fn span(&self, from: IVec3, to: i32) -> Option<(i32, i32)> {
+        let size = self.voxel_size;
+        let (py, pz) = (from.y as f32 * size, from.z as f32 * size);
+        let (mut start, mut end) = (i32::MAX, i32::MIN);
+        for kept in self.stamps {
+            let (dy, dz) = (py - kept.centre.y, pz - kept.centre.z);
+            let wide = kept.radius_squared.sqrt() + self.tall * size;
+            let left = wide * wide - dy * dy - dz * dz;
+            if left <= 0.0 {
+                continue;
+            }
+            // A voxel past either end by a little is weighed and comes to
+            // nought, as one past the radius does.
+            let half = left.sqrt() / size;
+            let middle = kept.centre.x / size;
+            start = start.min(((middle - half).floor() as i32).max(from.x));
+            end = end.max(((middle + half).ceil() as i32).min(to));
+        }
+        (start <= end).then_some((start, end))
+    }
+
     /// [`Wider::brick`]'s voxels, a row at a time, before any is pushed out.
     fn rows(&self, region: &FieldRegion, from: IVec3, to: IVec3, worked: &mut Worked) {
         let (low, size, field) = region.layout();
         let count = (to.x - from.x + 1) as usize;
-        let size_v = self.voxel_size;
         let (row, plane) = (size.x as usize, (size.x * size.y) as usize);
         #[cfg(target_arch = "x86_64")]
         let fours = self.stamps.iter().all(|kept| kept.pattern.is_off());
         for z in from.z..=to.z {
             for y in from.y..=to.y {
-                // From where to where along the row a stamp reaches.
-                let (py, pz) = (y as f32 * size_v, z as f32 * size_v);
-                let (mut start, mut end) = (i32::MAX, i32::MIN);
-                for kept in self.stamps {
-                    let (dy, dz) = (py - kept.centre.y, pz - kept.centre.z);
-                    let wide = kept.radius_squared.sqrt() + self.tall * size_v;
-                    let left = wide * wide - dy * dy - dz * dz;
-                    if left <= 0.0 {
-                        continue;
-                    }
-                    // A voxel past either end by a little is weighed and
-                    // comes to nought, as one past the radius does.
-                    let half = left.sqrt() / size_v;
-                    let middle = kept.centre.x / size_v;
-                    start = start.min(((middle - half).floor() as i32).max(from.x));
-                    end = end.max(((middle + half).ceil() as i32).min(to.x));
-                }
-                if start > end {
+                let Some((start, end)) = self.span(IVec3::new(from.x, y, z), to.x) else {
                     continue;
-                }
+                };
                 let first = IVec3::new(from.x, y, z);
                 let local = first - low;
                 let begin = local.x as usize + local.y as usize * row + local.z as usize * plane;
@@ -582,3 +588,7 @@ fn unsettled(field: &[f32], begin: usize, (row, plane): (usize, usize), count: u
     }
     moving
 }
+
+#[cfg(test)]
+#[path = "wider_tests.rs"]
+mod tests;

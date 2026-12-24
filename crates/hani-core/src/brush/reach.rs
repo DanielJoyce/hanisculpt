@@ -219,7 +219,9 @@ const AHEAD: f32 = 4.0;
 pub(crate) struct ReachScratch {
     /// The mean of the field over each cell.
     means: Vec<f32>,
-    /// The blur.
+    /// The blur of the copy last made. The kept copy's ways are worked out
+    /// from it after the copy is made ([`ReachScratch::find_ways`]), and
+    /// always before the next is blurred.
     blurred: Vec<f32>,
     /// What a pass along one axis of the blur is made in; after the blur,
     /// how far each cell is from the blurred surface ([`way::distances`]).
@@ -243,10 +245,8 @@ pub(crate) struct ReachScratch {
     /// The next copy, made a part a stamp while `kept` serves, ahead of
     /// where the stroke is going: see [`Further::of`].
     next: Option<Next>,
-    /// What the next copy is made into, and then swapped with `packed` and
-    /// `ways`.
+    /// What the next copy is made into, and then swapped with `packed`.
     next_packed: Vec<Cell>,
-    next_ways: Vec<Way>,
     /// The stamps of a frame whose wider move waits for its end, when the
     /// caller asks for that: see [`frame`].
     pub(crate) frame: Frame,
@@ -300,6 +300,13 @@ struct Shape {
 enum Ways {
     /// It was not asked: only the wider move at a frame's end reads them.
     NotAsked,
+    /// Asked, and still to be worked out from the blur, whose grid is `skip`
+    /// cells more than the copy's each way and its cells `step` voxels wide:
+    /// see [`ReachScratch::find_ways`].
+    Wanted {
+        skip: i32,
+        step: i32,
+    },
     /// Asked, and the blur has no surface among the cells.
     NoSurface,
     Known,
@@ -317,6 +324,7 @@ impl Shape {
 
     /// The copy in `cells`, with its `ways` where it knows them.
     fn over<'a>(self, cells: &'a [Cell], ways: &'a [Way]) -> Smoothed<'a> {
+        debug_assert!(!matches!(self.ways, Ways::Wanted { .. }), "a copy read before its ways");
         let count = (self.dims.x * self.dims.y * self.dims.z) as usize;
         Smoothed {
             origin: self.origin,
@@ -373,6 +381,27 @@ impl ReachScratch {
             self.last = None;
             self.frame.begins_a_stroke();
         }
+    }
+
+    /// Whether the kept copy's ways are asked for and still to be worked
+    /// out.
+    pub(crate) fn wants_ways(&self) -> bool {
+        matches!(&self.kept, Some(kept) if matches!(kept.shape.ways, Ways::Wanted { .. }))
+    }
+
+    /// Work out which way the kept copy's surface lies from each of its
+    /// cells, if that is still to be done.
+    ///
+    /// Apart from the copy, for the sweeps it takes are one after another on
+    /// one core (2.2 ms of a frame of a brush of 100 voxels), need only the
+    /// blur, and are read first at the frame's end: a stamp has them made
+    /// beside its own blend, on a core of their own (`Brush::stamp`).
+    pub(crate) fn find_ways(&mut self) {
+        let Some(kept) = &mut self.kept else { return };
+        let Ways::Wanted { skip, step } = kept.shape.ways else { return };
+        let inner = kept.shape.dims;
+        kept.shape.ways =
+            ways_of(&self.blurred, inner, (skip, step), &mut self.spare, &mut self.ways);
     }
 
     /// Whether nothing but Smooth's stamps has written `volume` since the
@@ -1063,7 +1092,6 @@ fn copy_for(
         // The next copy is whole and serves this stamp: it is the kept
         // one now.
         std::mem::swap(&mut scratch.packed, &mut scratch.next_packed);
-        std::mem::swap(&mut scratch.ways, &mut scratch.next_ways);
         scratch.kept = Some(Kept {
             body,
             sigma: sigma.to_bits(),
@@ -1182,13 +1210,16 @@ fn make_next(
         next.gathered = to;
     }
     if used >= KEPT_FOR {
+        // The blur the kept copy's ways would be worked out from goes.
+        scratch.find_ways();
+        let Some(next) = &mut scratch.next else { return };
         let shape = finish(
             &next.plan,
             &scratch.means,
             &mut scratch.blurred,
             &mut scratch.spare,
             &mut scratch.next_packed,
-            next.ways.then_some(&mut scratch.next_ways),
+            next.ways,
         );
         next.shape = Some(shape);
     }
@@ -1296,8 +1327,8 @@ pub(crate) fn smoothed_over<'s>(
     shape.over(&scratch.packed, &[])
 }
 
-/// Make the copy of `plan` whole, into `scratch.packed` and, where `ways`
-/// asks for them, `scratch.ways`: how to read it comes back.
+/// Make the copy of `plan` whole, into `scratch.packed`: how to read it comes
+/// back, with its ways wanted where `ways` asks for them.
 fn made(
     volume: &Volume,
     plan: &Plan,
@@ -1315,20 +1346,20 @@ fn made(
         &mut scratch.blurred,
         &mut scratch.spare,
         &mut scratch.packed,
-        ways.then_some(&mut scratch.ways),
+        ways,
     )
 }
 
 /// Blur the cells' means of `plan` into `blurred`, and pack the blur and its
-/// gradient into `packed`, and where `ways` is given which way the blurred
-/// surface lies from each cell into that: how to read them comes back.
+/// gradient into `packed`: how to read them comes back, with the ways wanted
+/// where `ways` asks for them.
 fn finish(
     plan: &Plan,
     means: &[f32],
     blurred: &mut Vec<f32>,
     spare: &mut Vec<f32>,
     packed: &mut Vec<Cell>,
-    ways: Option<&mut Vec<Way>>,
+    ways: bool,
 ) -> Shape {
     let Plan { step, every, ref kernel, reach, dims, base, count } = *plan;
     let parallel = count >= PARALLEL_CELLS;
@@ -1369,37 +1400,6 @@ fn finish(
         cells.chunks_mut(inner_plane).enumerate().for_each(pack);
     }
 
-    // Which way the blurred surface lies from each cell: not the blur's own
-    // gradient, which says so only as far as the blur reaches (`way`). Made
-    // where a pass of the blur was, which is done with.
-    let ways = match ways {
-        None => Ways::NotAsked,
-        Some(_) if !way::distances(blurred, dims, reach, spare) => Ways::NoSurface,
-        Some(ways) => {
-            let far = &spare[..count];
-            ways.resize(inner_count, [0.0; 4]);
-            let pack = |(z, slab): (usize, &mut [Way])| {
-                let z = z + skip;
-                for y in 0..inner.y as usize {
-                    for x in 0..inner.x as usize {
-                        let index = (x + skip) + (y + skip) * row + z * plane;
-                        let out = way::way(far, index, row, plane);
-                        let off =
-                            if far[index].is_finite() { far[index] * step as f32 } else { 0.0 };
-                        slab[x + y * inner.x as usize] = [out.x, out.y, out.z, off];
-                    }
-                }
-            };
-            let ways = &mut ways[..inner_count];
-            if parallel {
-                ways.par_chunks_mut(inner_plane).enumerate().for_each(pack);
-            } else {
-                ways.chunks_mut(inner_plane).enumerate().for_each(pack);
-            }
-            Ways::Known
-        }
-    };
-
     let (step_f, every_f) = (step as f32, every as f32);
     let inner_base = base + IVec3::splat(skip as i32 * step);
     Shape {
@@ -1409,8 +1409,52 @@ fn finish(
             + Vec3::new((step_f - 1.0) * 0.5, (step_f - every_f) * 0.5, (step_f - every_f) * 0.5),
         inverse_step: 1.0 / step_f,
         dims: inner,
-        ways,
+        ways: if ways { Ways::Wanted { skip: skip as i32, step } } else { Ways::NotAsked },
     }
+}
+
+/// Which way the surface of `blurred` lies from each cell of a copy of
+/// `inner` cells, `skip` in from each face of the blur's grid and `step`
+/// voxels wide, into `ways`: not the blur's own gradient, which says so only
+/// as far as the blur reaches (`way`). The distances are made in `spare`.
+fn ways_of(
+    blurred: &[f32],
+    inner: IVec3,
+    (skip, step): (i32, i32),
+    spare: &mut Vec<f32>,
+    ways: &mut Vec<Way>,
+) -> Ways {
+    let dims = inner + IVec3::splat(2 * skip);
+    let count = (dims.x * dims.y * dims.z) as usize;
+    // The kernel's half width in from the faces is what the blur made: a
+    // copy is two cells in from that.
+    if !way::distances(&blurred[..count], dims, skip - 2, spare) {
+        return Ways::NoSurface;
+    }
+    let far = &spare[..count];
+    let skip = skip as usize;
+    let (row, plane) = (dims.x as usize, (dims.x * dims.y) as usize);
+    let inner_plane = (inner.x * inner.y) as usize;
+    let inner_count = inner_plane * inner.z as usize;
+    ways.resize(inner_count, [0.0; 4]);
+    let pack = |(z, slab): (usize, &mut [Way])| {
+        let z = z + skip;
+        for y in 0..inner.y as usize {
+            for x in 0..inner.x as usize {
+                let index = (x + skip) + (y + skip) * row + z * plane;
+                let out = way::way(far, index, row, plane);
+                let off = if far[index].is_finite() { far[index] * step as f32 } else { 0.0 };
+                slab[x + y * inner.x as usize] = [out.x, out.y, out.z, off];
+            }
+        }
+    };
+    let ways = &mut ways[..inner_count];
+    if count >= PARALLEL_CELLS {
+        ways.par_chunks_mut(inner_plane).enumerate().for_each(pack);
+    } else {
+        ways.chunks_mut(inner_plane).enumerate().for_each(pack);
+    }
+    Ways::Known
 }
 
 /// A Gaussian `width` cells wide, to [`KERNEL_WIDTHS`] widths each side,

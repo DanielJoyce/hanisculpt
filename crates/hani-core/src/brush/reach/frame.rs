@@ -480,6 +480,9 @@ impl ReachScratch {
             true,
         );
 
+        // Worked out already beside a stamp's blend, but where the copy was
+        // made just now: a group far from the frame's first.
+        self.find_ways();
         let shape = self.kept.as_ref().expect("a kept copy").shape;
         let smoothed: Smoothed = shape.over(&self.packed, &self.ways);
         let stamps = &group.stamps[..];

@@ -8,7 +8,7 @@
 //! at a time (`brush/runs.rs` has the same rule, and the tests of both hold
 //! the two forms to each other). A stamp's write
 //! ([`super::Further::write_four`]) and the wider move at a frame's end
-//! (`frame/wide.rs`) are both made of them.
+//! (`frame/wider.rs`) are both made of them.
 //!
 //! Safe to call: SSE2 is part of x86-64, so the `unsafe` in each asks
 //! nothing of the caller.
