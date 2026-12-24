@@ -170,13 +170,18 @@ pub(super) fn shaded_and_cut_of(
 pub(super) const JUDGE_MARGIN_PX: f32 = 8.0;
 
 /// How near a closed cut's wall, in voxels, a point is not judged. The
-/// wall is written into a field of voxels, so a point within a voxel of it
-/// may go or stay. Most such points are inside [`JUDGE_MARGIN_PX`] of the
-/// region's edge already; not where the surface seen grazes the wall, as
-/// the edge of a spur off the middle of a perspective view can: there two
-/// points 8.4 and 8.9 px from the edge were 0.017 and 0.027 mm from the
-/// wall, and one of them, outside, went.
-const NEAR_THE_WALL_VOXELS: f32 = 1.0;
+/// wall is written into a field of voxels, so a point near it may go or
+/// stay. Most such points are inside [`JUDGE_MARGIN_PX`] of the region's
+/// edge already; not where the surface seen grazes the wall, as the edge of
+/// a spur off the middle of a perspective view can: there two points 8.4
+/// and 8.9 px from the edge were 0.017 and 0.027 mm from the wall, and one
+/// of them, outside, went.
+///
+/// Two voxels, where it was one: a loop drawn at random on CI had one point
+/// in 3,258 at 1.054 voxels, not shaded, and gone (issue 657). The
+/// maintainer of such bounds: "I ain't gonna be mad if you set the delta to
+/// 2 voxels or something".
+const NEAR_THE_WALL_VOXELS: f32 = 2.0;
 
 /// How far a twin point's mirror image may be seen from the cutter's
 /// surface. The surface is found by stepping the volume's samples along

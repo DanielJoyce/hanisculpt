@@ -9,6 +9,9 @@ use crate::apron::ApronBuffer;
 use crate::brick::{APRON_HALO, BRICK_DIM, BrickCoord};
 use crate::signals::CAVITY_STENCIL_REACH;
 
+mod kept;
+pub(crate) use kept::KeptScratch;
+
 // Surface nets over one apron, visiting only the cells the surface is in.
 // It was the `fast-surface-nets` crate, which is now what this is tested
 // against. See `mesh/nets.rs`.

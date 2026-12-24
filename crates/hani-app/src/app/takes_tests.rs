@@ -23,7 +23,7 @@ use iced::Point;
 use super::super::adding::Insert;
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
-    Scratch, app, app_of_its_own, app_over, drag_holding, key_down, update,
+    Scratch, app, app_of_its_own_over, app_over, drag_holding, key_down, update,
 };
 use super::super::tool_own::Owner;
 use super::super::{Hani, Tool};
@@ -583,10 +583,12 @@ fn the_drags_and_keys_do_what_the_description_says() {
             ("the puck's mirror button", Box::new(puck_mirror), mirror.clone()),
             ("the pen's mirror button", Box::new(pen_mirror), mirror),
         ];
+        // One window for the row's gestures, each held to what was there
+        // before it.
+        let mut app = set_up(row);
         for (what, act, said) in gestures {
-            let mut app = set_up(row);
             // As if just saved, so that a gesture that leaves work unsaved
-            // is seen where the set-up has already (Wash and Contrast paint).
+            // is seen where the set-up or a gesture before it has already.
             app.unsaved = false;
             let did = changed_by(&mut app, act);
             if did != said {
@@ -1529,9 +1531,7 @@ const KEPT_BALL_MM: f32 = 6.0;
 
 /// A window of its own, over a small ball.
 fn small_window() -> Hani {
-    let mut app = app_of_its_own();
-    app.reset_sculpt_to(KEPT_BALL_MM);
-    app
+    app_of_its_own_over(KEPT_BALL_MM)
 }
 
 /// Where a parameter is kept, found by keeping it: set off its default, the

@@ -60,7 +60,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, MeshScratch};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
@@ -1587,7 +1587,7 @@ impl Document {
         let _meshing = tally::during(Part::Meshing);
 
         if work.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = MeshScratch::new();
+            let mut scratch = KeptScratch::take();
             for ((body, coord), mesh) in work.iter().zip(out.iter_mut()) {
                 self.mesh_one(*body, *coord, &mut scratch, mesh);
             }
@@ -1595,7 +1595,7 @@ impl Document {
         }
 
         out.par_iter_mut().zip(work.par_iter()).for_each_init(
-            MeshScratch::new,
+            KeptScratch::take,
             |scratch, (mesh, (body, coord))| {
                 self.mesh_one(*body, *coord, scratch, mesh);
             },

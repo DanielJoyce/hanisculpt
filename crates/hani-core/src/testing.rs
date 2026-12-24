@@ -29,8 +29,9 @@ mod readings;
 mod scratch;
 pub use changes::{Changed, Kept};
 pub use readings::{
-    Bytes, assert_same_bytes, digest_of, field_digest, mask_bytes, painted_cells,
-    same_bricks_and_field, same_grids, solid_voxels, stored_mask, voxels_that_differ,
+    Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
+    painted_cells, same_bricks_and_field, same_grids, solid_voxels, stored_mask,
+    voxels_that_differ,
 };
 pub use scratch::Scratch;
 

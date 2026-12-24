@@ -67,6 +67,16 @@ pub fn assert_same_bytes(a: &[u8], b: &[u8], what: &str) {
     );
 }
 
+/// Assert the file at `path` holds `bytes` and no others, by
+/// [`assert_same_bytes`].
+#[track_caller]
+pub fn assert_file_holds(path: &std::path::Path, bytes: &[u8], what: &str) {
+    match std::fs::read(path) {
+        Ok(found) => assert_same_bytes(&found, bytes, what),
+        Err(why) => panic!("{what}: {} was not read: {why}", path.display()),
+    }
+}
+
 /// FNV-1a, 64 bits.
 struct Fnv(u64);
 
@@ -276,6 +286,7 @@ pub fn painted_cells(volume: &Volume, paint: &PaintField) -> Vec<(IVec3, Rgba)> 
 mod tests {
     use super::*;
     use crate::mask::UNMASKED;
+    use crate::testing::Scratch;
     use crate::testing::tests::{Kept, kept, pair, volume};
     use proptest::prelude::*;
 
@@ -474,6 +485,21 @@ mod tests {
         // One the start of the other: the first difference is its end.
         let short = said(&long, &long[..5]);
         assert!(short.contains("against 5, 1048571 differ, the first at 5:"), "{short}");
+        // And of a file, that is not what it should be or is not there.
+        let folder = Scratch::new("bytes");
+        let path = folder.join("held");
+        std::fs::write(&path, &long).expect("a file");
+        assert_file_holds(&path, &long, "the same");
+        let of_file = || {
+            let (path, other) = (path.clone(), other.clone());
+            let failed =
+                std::panic::catch_unwind(move || assert_file_holds(&path, &other, "a file"));
+            *failed.expect_err("a file that differs passed").downcast::<String>().unwrap()
+        };
+        let there = of_file();
+        std::fs::remove_file(&path).expect("the file");
+        assert!(there.contains("the first at 70000:") && there.len() < 300, "{there}");
+        assert!(of_file().contains("was not read"));
         let shown = format!("{:?}", Bytes(long));
         assert!(shown.starts_with("1048576 bytes of digest ") && shown.len() < 60, "{shown}");
     }

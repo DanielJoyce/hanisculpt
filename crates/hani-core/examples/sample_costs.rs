@@ -14,8 +14,9 @@
 //! radius, 0.25 mm a voxel), in a pool of four threads. Each row is the
 //! least and the median of fifteen runs. Written against the public
 //! interface; the rows not marked "in turn" were timed on the tree before
-//! the sampler from this file without those rows, and the rows marked "in
-//! turn" time the old reading and the new in one process.
+//! the sampler from this file without those rows. The rows marked "in turn"
+//! time a sampler made for each read, which is what the volume's own reads
+//! are since issue 650, and one kept over all of them, in one process.
 //!
 //! Each row also prints a sum of what it found, every bit of it: the same
 //! sum before and after a change is the same answer.
@@ -268,7 +269,7 @@ fn run() {
                             .map(|hit| (hit.position, direction))
                     })
                     .collect();
-                // As the application did it, and as it does it now, in turn.
+                // A sampler a read, and one kept, as the application does it.
                 let aim = |read: &mut dyn FnMut(Vec3) -> f32| {
                     let mut sum = 0xcbf2_9ce4_8422_2325_u64;
                     for (from, ray) in &landed {
@@ -336,8 +337,8 @@ fn run() {
 
     // ------------------------------------------------- one read, in turn
     // Points along the pick's rays near the surface, read each in turn by
-    // the volume, by a sampler made for the read, and by one sampler kept
-    // over all of them in the order the march would ask them.
+    // the volume, which makes a sampler for the read, and by one sampler
+    // kept over all of them in the order the march would ask them.
     for (what, volume) in [("figure", &fine), ("ball", &ball)] {
         let mut points = Vec::new();
         for (origin, direction, reach) in rays(volume) {
@@ -350,15 +351,10 @@ fn run() {
             }
         }
         let count = points.len() as f64;
-        let reads: [(&str, &dyn Fn() -> u64); 3] = [
+        let reads: [(&str, &dyn Fn() -> u64); 2] = [
             ("by the volume", &|| {
                 let mut sum = 0xcbf2_9ce4_8422_2325_u64;
                 points.iter().for_each(|at| fold(&mut sum, volume.sample_world(*at)));
-                sum
-            }),
-            ("by a sampler a read", &|| {
-                let mut sum = 0xcbf2_9ce4_8422_2325_u64;
-                points.iter().for_each(|at| fold(&mut sum, volume.sampler().sample(*at)));
                 sum
             }),
             ("by one sampler kept", &|| {

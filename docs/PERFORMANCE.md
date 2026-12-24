@@ -929,9 +929,8 @@ bricks one after another on one thread, the airbrush and the decal worked
 out what to lay across cores and then wrote it on one, and the decal's
 preview cast its rays on one.
 
-**Paint written across cores** (`Volume::edit_paint_across_cores`, since
-issue 667 `edit_paint_bricks`,
-`paint/field.rs`). The sculpting edit's way: the paint bricks a stamp
+**Paint written across cores** (`Volume::edit_paint_across_cores` in
+`paint/field.rs`, since issue 667 `edit_paint_bricks`). The sculpting edit's way: the paint bricks a stamp
 reaches are lifted out of the field, each written on whichever core with
 its own state (a stroke's coverage of it, a spray's amounts), and put back
 with the undo record. Each brick is written by one hand from what it held,
@@ -2535,7 +2534,8 @@ read, above). The ticket's further step, the lent body or the map's shape
 copied into a dense block for the drag so that a read needs no map at all.
 Every other caller of `sample_world` (the brushes' own reads, paint, the
 cut and the tools) reads as it did: `sample_world` itself is unchanged and
-is what the sampler is held to. Not seen on a screen: the rings, the pick
+is what the sampler is held to. (Since issue 650 it makes a sampler for its
+one read, and the tests hold both to eight reads of a voxel.) Not seen on a screen: the rings, the pick
 and the stamps are the same to the bit by their sums, so there is nothing
 new to look at, only less time between a pointer move and its ring.
 
@@ -4497,9 +4497,80 @@ a job, the user and system time of the test binary, by `wait4`, in seconds.
 - **A test's own time** is by the clock, from the test runner, among three
   others. The few that take over half the limit are run again, each alone,
   straight after their suite, and their processor time is what is held. That
-  costs a CI run a minute or two: 58 to 138 s by the clock in the runs above.
+  cost 40 to 138 s by the clock, over the nine of the seventeen jobs above
+  that ran it.
 - **Tried and dropped:** a small program timed first, to say how fast a runner
   is. It took 2.5 to 3.5 s on one model, and did not go as the tests go.
+
+**The slowest tests, made cheaper.** The same measurement after the cuts, with
+the tests `main` had gained by 05bf5235 (2,093 of the application passed where
+2,062 had). In seconds of processor time:
+
+| Processor of the runner | Jobs | Application | Engine | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| Intel Xeon 6975P-C, the reference | 4 | 978 to 1,016 | 411 to 416 | 97 to 102 | 18 to 19 |
+| Intel Xeon Platinum 8573C | 3 | 1,117 to 1,365 | 491 to 564 | 114 to 130 | 21 to 25 |
+
+So on the reference about 11 in a hundred less for the application, and 27 for
+the engine. The caps of the two went down with them, to a fifth over the new
+middle. On the 8573C the factor for the two is now 1.30, which leaves its
+dearest job 12 in a hundred under each cap (arithmetic).
+
+Processor time wanders too much on the desk to say what one test cost, so each
+was counted in instructions, in user space, by the processor's own counter
+(`perf_event_open`), each test in a process of its own (Intel Core i7-10850H; the counts do not go by the load, and
+of a test that draws nothing at random they repeat to the digit). In thousands
+of millions:
+
+| Test | Before | After | What it no longer does |
+|---|---:|---:|---|
+| `passing_over_bricks_changes_nothing_of_a_press` | 489, 536 | 174 to 282, seven runs | draw 32 drags (24 now), as large under two and three mirrors as under none |
+| `the_verdict_leaves_..._under_a_layer` | 327 | 134 | draw six strokes for each road, symmetry and mask (three now, each drawn once where the symmetries shared theirs), and make a ball for each |
+| `the_detail_gain_flattens_...` | 281 | 186 | a third window for the undo, which is asked of the first two |
+| `a_row_is_the_row_it_was` | 230 | 162 | one of its runs a second time |
+| `a_modifier_pressed_mid_drag_...` | 201 | 61 | the drag no key breaks, again for each key |
+| `an_ordinary_touch_after_a_wash_...` | 193 | 77 | start on a 30 mm ball (24 now) |
+| `the_drags_and_keys_do_what_...` | 191 | 69 | open a window for each gesture (one a tool now) |
+| `no_touch_of_the_paint_brush_...` | 102 | 38 | start on a 30 mm ball (10 now) |
+
+A test's `with_ball` also no longer makes the 30 mm ball and throws it away.
+That was about 53 ms of processor time a test when these were counted. The
+tests have since come to keep one starting ball and copy it (issue 649), so it
+would be less now.
+
+Part of the engine's saving is the engine, to the same bits as before:
+
+- The brick of a voxel is found by a shift, and the mask's filter does less for
+  each value.
+- The flood that gives each node of the far field its nearest point of the
+  surface (`paint/far_field.rs`) goes a row of eight nodes at a time, with its
+  block looked up once or twice a row and not once a node, and passes over a
+  block that nothing has reached.
+- A thread that meshes keeps its scratch from one brick to the next
+  (`mesh/kept.rs`).
+- `sample_world` and `gradient_world` read through a `Sampler` made for the
+  call. Measured with `sample_costs` (release, i7-10850H, the least of fifteen,
+  a load of 5 to 7), against a first go here that looked the brick up once by
+  hand: a read 55 to 59 ns before and 32 after, a gradient 373 to 385 ns and
+  191 to 193. The sums of what was read are the same.
+
+One test cost its time in the compiler. `the_fixture_is_a_ball_with_a_ripple_on_it`
+(`form.rs`) read a box of 128 x 128 x 128 voxels one `sample_voxel` at a time.
+Over a volume with no bricks that loop does nothing, so LLVM took its passes
+for free and unrolled them, and each left its markers behind: 222,799 of the
+223,000 lines of the function as the compiler printed it, all walked again on
+each later pass. Whether it does so turned on something else in the crate: it
+did at one commit of this work and not at the one before, with that file the
+same in both, and a CI build of the tests took 39 minutes in place of 7. The
+test now reads the ball's bricks. The compiler alone on the engine's tests, as
+CI builds them (`CARGO_INCREMENTAL=0`, dev, i7-10850H): stopped unfinished after
+982 s of processor time and 811 s on the clock before, 610 s and 209 s after. An
+incremental build did not show it. So a test that reads a whole body goes by its
+bricks (`testing/readings.rs`), and not over a box of fixed size.
+
+Not done: more tests were made cheaper and put back, since no rule had been
+taken out to see the cheaper one fail. They are listed on issue 650, with what
+each costs.
 
 ### Where the common operations' time goes (2026-12-23, issue 667)
 

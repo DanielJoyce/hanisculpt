@@ -2481,14 +2481,13 @@ mod tests {
     /// unit-or-two a generator emits.
     #[test]
     fn a_model_a_couple_of_millimetres_across_is_refitted_not_believed() {
-        let mesh = cube(Vec3::splat(-0.95), Vec3::splat(0.95));
-        let (_, report) = build(&mesh);
+        // What it is scaled by, and no more: the test above builds one.
+        let longest = refit_scale(1.9, true) * 1.9;
         assert!(
-            report.rescaled_by > 1.0,
-            "a 1.9 mm model was believed; a generative export arrives this size and \
+            (longest - REFIT_LONGEST_MM).abs() < 0.01,
+            "a 1.9 mm model was made {longest} mm; a generative export arrives this size and \
              cannot be sculpted at it"
         );
-        assert!((report.longest_mm - REFIT_LONGEST_MM).abs() < 0.01);
     }
 
     /// The bug this exists to stop: an import inheriting whatever the document

@@ -3424,10 +3424,12 @@ mod tests {
         use crate::brush::Symmetry;
         use crate::combine::{BoolOp, BoolState};
         use crate::reference::References;
-        // Two bodies, each a small ball in one brick: every byte of the
-        // sections is a file to read, bodies and all (issue 195).
+        // Two bodies, each a small ball: every byte of the sections is a
+        // file to read, bodies and all (issue 195). The first is across the
+        // plane between two bricks, one of them at a negative coordinate, so
+        // that every list of bricks has two in it (issue 629).
         let mut first = Volume::new(0.5);
-        first.seed_sphere(Vec3::splat(8.0), 4.0);
+        first.seed_sphere(Vec3::new(0.0, 8.0, 8.0), 4.0);
         let mut doc = Document::from_volume(first);
         let body = doc.active();
         // A second body, whose paint stays one plain
@@ -3447,11 +3449,12 @@ mod tests {
 
         doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 2 });
         doc.put_symmetry(body, Symmetry::X);
-        // A patch of paint on the surface where the ball meets +x, and a
-        // second layer over it, so that the paint and its layers have
-        // sections too: small ones, so that a test can cut every byte.
+        // A patch of paint on the surface where the ball meets -y, half of
+        // it in each brick, and a second layer over it, so that the paint and
+        // its layers have sections too: small ones, so that a test can cut
+        // every byte.
         let volume = doc.volume_mut(body).expect("the body");
-        let (low, high) = (IVec3::new(20, 13, 13), IVec3::new(28, 19, 19));
+        let (low, high) = (IVec3::new(-3, 4, 13), IVec3::new(3, 12, 19));
         volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
         volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
         volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);

@@ -130,8 +130,8 @@ impl Volume {
                                 continue;
                             }
                             // The normal by central differences of the stored
-                            // field: six lookups, where the trilinear gradient
-                            // is forty-eight.
+                            // field: six voxels, where the trilinear gradient
+                            // blends forty-eight.
                             let sample = |step: IVec3| self.sample_voxel(voxel + step);
                             let normal = Vec3::new(
                                 sample(IVec3::X) - sample(-IVec3::X),
