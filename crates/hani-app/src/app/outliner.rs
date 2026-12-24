@@ -3457,9 +3457,8 @@ mod body_panel_tests {
     /// **A copy the pool cannot hold is refused before one brick is copied**,
     /// and the refusal names no size, because a copy has none to offer.
     ///
-    /// A copy has its mask and its paint copied whole, and may come to the
-    /// body's size again (`Volume::duplicated`), so a refusal that arrives
-    /// after it is made is not a refusal.
+    /// A copy may come to the body's size again (`Volume::duplicated`), so a
+    /// refusal that arrives after it is made is not a refusal.
     ///
     /// **The copy counter is what asserts that half, and it is not decoration.**
     /// The document's body count and brick total do NOT distinguish the two

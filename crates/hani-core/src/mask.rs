@@ -73,7 +73,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
 use crate::progress::Steps;
 use crate::rebuild::sides;
@@ -233,34 +233,20 @@ impl MaskFilter {
 
 /// The protection values of one brick.
 ///
-/// Mirrors [`crate::Brick`] one for one, including the allocate-on-the-heap
-/// discipline: 32 KB is small enough to build on the stack and large enough
-/// that doing it in a rayon worker is not worth the argument.
-#[derive(Debug)]
+/// Mirrors [`crate::Brick`] one for one, and its dense bricks are the same
+/// [`Voxels`]: a clone shares them until either is written.
+#[derive(Debug, Clone)]
 pub enum MaskBrick {
     /// Every voxel holds this byte. Costs no allocation.
     Uniform(u8),
     /// Per voxel stored bytes, indexed by [`brick_index`].
-    Dense(Box<[u8; BRICK_VOXELS]>),
-}
-
-/// Written out for the one line that counts it: see [`crate::tally`].
-impl Clone for MaskBrick {
-    fn clone(&self) -> Self {
-        tally::copied(|| self.heap_bytes());
-        match self {
-            MaskBrick::Uniform(value) => MaskBrick::Uniform(*value),
-            MaskBrick::Dense(data) => MaskBrick::Dense(data.clone()),
-        }
-    }
+    Dense(Voxels<u8>),
 }
 
 impl MaskBrick {
     /// A dense brick with every voxel set to `value`.
     pub(crate) fn dense_filled(value: u8) -> Self {
-        let data: Box<[u8]> = vec![value; BRICK_VOXELS].into_boxed_slice();
-        let data: Box<[u8; BRICK_VOXELS]> = data.try_into().expect("length is BRICK_VOXELS");
-        MaskBrick::Dense(data)
+        MaskBrick::Dense(Voxels::filled(value))
     }
 
     /// This brick's voxels, to be written from end to end, and counted as a
@@ -276,12 +262,31 @@ impl MaskBrick {
             *self = MaskBrick::dense_filled(value);
         }
         match self {
-            MaskBrick::Dense(data) => data,
+            MaskBrick::Dense(data) => data.writable(),
             MaskBrick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }
 
-    /// Heap bytes this brick holds, excluding the enum itself.
+    /// This brick as it is now, for the record of a brick about to be
+    /// written: [`Voxels::before_a_write`].
+    pub(crate) fn before_a_write(&self) -> MaskBrick {
+        match self {
+            MaskBrick::Uniform(value) => MaskBrick::Uniform(*value),
+            MaskBrick::Dense(data) => MaskBrick::Dense(data.before_a_write()),
+        }
+    }
+
+    /// The byte of one voxel of the brick.
+    #[inline]
+    pub(crate) fn byte_at(&self, index: usize) -> u8 {
+        match self {
+            MaskBrick::Uniform(value) => *value,
+            MaskBrick::Dense(data) => data[index],
+        }
+    }
+
+    /// Heap bytes this brick holds, excluding the enum itself, in full
+    /// whoever else holds them: see [`crate::Brick::heap_bytes`].
     #[inline]
     pub(crate) fn heap_bytes(&self) -> usize {
         match self {
@@ -563,10 +568,11 @@ impl MaskField {
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
         match self.bricks.get_mut(&coord) {
-            // Writing what the tile already holds must not promote it: a stroke
-            // that grazes a fully protected brick would otherwise turn 0 heap
-            // bytes into 32 KB for no change at all.
-            Some(MaskBrick::Uniform(held)) if *held == stored => {}
+            // Writing what the voxel already holds must not promote a tile, nor
+            // copy voxels another body shares: a stroke that grazes a fully
+            // protected brick would otherwise turn 0 heap bytes into 32 KB for
+            // no change at all.
+            Some(brick) if brick.byte_at(index) == stored => {}
             Some(brick) => brick.open()[index] = stored,
             // An absent brick already stores 0 everywhere, so writing 0 into one
             // is the difference between a mask that costs nothing and one that
@@ -1060,8 +1066,9 @@ impl MaskField {
         MaskField { bricks, inverted: self.inverted, revision: self.revision + 1 }
     }
 
-    /// A deep copy, with every brick moved by `offset_bricks`: the mask half
-    /// of [`crate::Volume::duplicated`].
+    /// A copy, with every brick moved by `offset_bricks`: the mask half of
+    /// [`crate::Volume::duplicated`]. Its dense bricks are shared with this
+    /// mask until either is written.
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
         self.successor(sides::translated(&self.bricks, offset_bricks))
     }
@@ -1145,28 +1152,28 @@ impl MaskField {
                 continue;
             }
 
+            tally::visited(Grid::Mask, || BRICK_VOXELS);
+            let polarity = self.inverted;
+            let greater = |index: usize, held: u8| {
+                let theirs = other.resolve(incoming.byte_at(index));
+                resolved(theirs.max(resolved(held, polarity)), polarity)
+            };
+            // Looked for before the brick is opened: one the union leaves as
+            // it was is not copied, and is not in the undo entry.
+            let slab = self.slab(coord);
+            let Some(first) = (0..BRICK_VOXELS).find(|&index| {
+                let held = slab.byte_at(index);
+                greater(index, held) != held
+            }) else {
+                continue;
+            };
             // An absent target brick stores 0 everywhere, which is what a
             // uniform tile of 0 is, so there is no separate arm for it.
-            let prior = self.bricks.remove(&coord);
-            let mut brick = prior.clone().unwrap_or(MaskBrick::Uniform(UNMASKED));
-            let data = brick.make_dense();
-            let mut changed = false;
-            for (index, held) in data.iter_mut().enumerate() {
-                let winner = other.resolve(incoming.byte_at(index)).max(self.resolve(*held));
-                let stored = self.resolve(winner);
-                changed |= stored != *held;
-                *held = stored;
+            overwritten(coord, self.bricks.get(&coord).map(MaskBrick::before_a_write));
+            let brick = self.bricks.entry(coord).or_insert(MaskBrick::Uniform(UNMASKED));
+            for (index, held) in brick.open().iter_mut().enumerate().skip(first) {
+                *held = greater(index, *held);
             }
-            // A brick the union left as it was goes back as it was, so the
-            // undo entry holds only what changed.
-            if !changed {
-                if let Some(prior) = prior {
-                    self.bricks.insert(coord, prior);
-                }
-                continue;
-            }
-            overwritten(coord, prior);
-            self.bricks.insert(coord, brick);
         }
     }
 

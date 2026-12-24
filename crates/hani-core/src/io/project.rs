@@ -255,13 +255,6 @@ const TAG_UNIFORM: u8 = 0;
 /// Tag for a brick stored as a full array.
 const TAG_DENSE: u8 = 1;
 
-/// Bytes a dense mask brick occupies in the file, at one byte per voxel.
-///
-/// Exactly a quarter of [`BRICK_BYTES`], which is the +25.000% the masking
-/// design budgets for and the number every file-size figure about masking is
-/// arithmetic over.
-const MASK_BRICK_BYTES: usize = BRICK_VOXELS;
-
 /// Tag for a mask brick stored as a single byte.
 const TAG_MASK_UNIFORM: u8 = 0;
 /// Tag for a mask brick stored as a full byte array.
@@ -1354,13 +1347,10 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -
         let brick = match tag[0] {
             TAG_MASK_UNIFORM => MaskBrick::Uniform(read_exact::<1>(input)?[0]),
             TAG_MASK_DENSE => {
-                let mut values = vec![0u8; MASK_BRICK_BYTES];
-                input.read_exact(&mut values)?;
-                let boxed: Box<[u8; BRICK_VOXELS]> = values
-                    .into_boxed_slice()
-                    .try_into()
-                    .expect("the vector was built at exactly BRICK_VOXELS");
-                MaskBrick::Dense(boxed)
+                // One byte a voxel, so they are read into the brick itself.
+                let mut brick = MaskBrick::dense_filled(0);
+                input.read_exact(brick.make_dense())?;
+                brick
             }
             other => return Err(ProjectError::UnknownMaskTag(other)),
         };

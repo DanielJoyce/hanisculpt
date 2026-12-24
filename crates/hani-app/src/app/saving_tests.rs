@@ -1047,7 +1047,12 @@ fn what_a_save_holds() {
         release(app);
         began.elapsed()
     };
-    for what in ["painted ball", "a third of the voxel"] {
+    for (what, finer) in
+        [("painted ball", None), ("a third of the voxel", Some(VOXEL_SIZE_MM / 3.0))]
+    {
+        if let Some(voxel) = finer {
+            resampled_to(&mut app, voxel);
+        }
         let path = folder.join("kept.hani");
         let mut spent = [const { Vec::new() }; 6];
         for _ in 0..11 {
@@ -1096,7 +1101,6 @@ fn what_a_save_holds() {
             let ms = |at: usize| spent[at].as_secs_f64() * 1000.0;
             println!("  {name}: median {:.2} ms, worst {:.2} ms", ms(5), ms(10));
         }
-        resampled_to(&mut app, VOXEL_SIZE_MM / 3.0);
     }
 }
 
