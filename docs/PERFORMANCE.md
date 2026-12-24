@@ -5496,6 +5496,33 @@ Not done: the autosave, which could write a copy on a thread of its own, and the
 save of a document past half the memory ceiling, which still holds the window
 (both are issue 661).
 
+### A fill's walk through the band (issue 686, 2026-12-24)
+
+Made for what it paints and not for speed: the walk asked the six voxels
+across a voxel's faces and now asks all twenty-six round it, so that what a
+fill takes does not hang on the order of a hash set. Three ways of doing it,
+on a ball of 40 mm radius at 0.5 mm, bare, filled whole with nothing to stop
+it (482,662 voxels), and the same ball with up to a fifth of a voxel of noise
+on its distance. The whole of `Volume::fill_colour`, release, the least and
+the median of 7, two runs of each by turns, load 2.1 to 3.2 on a cloud
+container of four processors (Xeon, 2.1 GHz), which is not the machine of the
+tables above. In ms:
+
+| | The ball | With noise on it |
+|---|---:|---:|
+| Before, asking six | 452 / 469, 427 / 447 | 659 / 694, 634 / 651 |
+| Asking twenty-six, each voxel's nearest kept in a hash map | 1,329 / 1,404, 1,352 / 1,422 | 2,054 / 2,129, 1,977 / 2,123 |
+| As built: each voxel's nearest worked out a brick at a time, from its apron | 276 / 342, 264 / 271 | 594 / 605, 597 / 609 |
+
+The middle row and the last also have the standard library's hash sets of the
+fill replaced by the engine's own. On the ball with noise, `main` took
+616,184, 616,193 and 616,210 voxels in three of its runs, and this takes
+622,273 in all of them. That ball is rougher than a sculpt: the fill takes 29
+in a hundred more voxels of it than of the bare one (arithmetic). On balls
+worked with 240 dabs of a brush the review of pull request 692 counted 1 voxel
+more than `main` in 1,200 to 8,600. What it costs in memory while it runs is
+128 KB a brick the fill comes to (arithmetic).
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
