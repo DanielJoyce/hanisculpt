@@ -241,7 +241,8 @@ proptest! {
     }
 
     /// One value over a box is every voxel of it, and one that is not there
-    /// counts as what it reads as.
+    /// counts as what it reads as. A small box is answered to the voxel: that
+    /// it holds one value is never missed.
     #[test]
     fn one_value_over_a_box_is_every_voxel_of_it(
         seed in any::<u64>(),
@@ -249,20 +250,81 @@ proptest! {
         side in prop_oneof![0i32..=4, 0i32..=40],
     ) {
         fn check<B: SideBrick>(old: &Bricks<B>, low: IVec3, high: IVec3) {
-            let Some(one) = one_over(old, low, high) else { return };
-            for z in low.z..=high.z {
-                for y in low.y..=high.y {
-                    for x in low.x..=high.x {
-                        let voxel = IVec3::new(x, y, z);
-                        let source = BrickCoord::containing(voxel);
-                        assert!(look(old, source).at(voxel - source.origin()) == one, "{voxel}");
-                    }
-                }
+            let read = |voxel: IVec3| {
+                let source = BrickCoord::containing(voxel);
+                look(old, source).at(voxel - source.origin())
+            };
+            let first = read(low);
+            let one = (low.z..=high.z).all(|z| {
+                (low.y..=high.y)
+                    .all(|y| (low.x..=high.x).all(|x| read(IVec3::new(x, y, z)) == first))
+            });
+            match one_over(old, low, high) {
+                Some(found) => assert!(one && found == first, "{low} to {high} is not one value"),
+                None => assert!(!one || high.x - low.x > 29, "{low} to {high} is one value"),
             }
         }
         let low = IVec3::from(low);
         check(&masked(seed), low, low + side);
         check(&painted(seed), low, low + side);
+    }
+}
+
+/// A brick with one small box of something in it, away from its sides.
+fn dabbed() -> Bricks<PaintBrick> {
+    let mut brick = PaintBrick::tile(PaintBrick::ABSENT);
+    let voxels = brick.open();
+    for z in 12..18 {
+        for y in 12..18 {
+            voxels[brick_index(12, y, z)..brick_index(18, y, z)].fill([9, 8, 7, 255]);
+        }
+    }
+    Bricks::from_iter([(BrickCoord::new(1, 0, -1), brick)])
+}
+
+/// Finer, a new brick is opened only if more than one value ends up in it:
+/// what comes from a part of an old brick with nothing in it is nothing by
+/// the asking alone.
+#[test]
+fn a_finer_brick_with_nothing_in_it_is_not_worked_out() {
+    let old = dabbed();
+    for ratio in [0.5, 0.25] {
+        let (new, counted) = tally::counted(|| resampled(&old, 0.5, 0.5 * ratio, None));
+        assert!(!new.is_empty(), "the dab is there");
+        assert_eq!(
+            counted.visited_in(tally::Grid::Paint),
+            (new.len() * BRICK_VOXELS) as u64,
+            "ratio {ratio}"
+        );
+    }
+}
+
+/// Turned, only the small boxes round the edge of what is there are read a
+/// voxel at a time: here it is inside of 12 voxels a side however it lies, and
+/// so inside of five boxes of four a side.
+#[test]
+fn a_turned_brick_is_read_only_where_there_is_something() {
+    let old = dabbed();
+    let turn = Quat::from_axis_angle(Vec3::ONE.normalize(), 0.5);
+    let by = Similarity::about(Vec3::ZERO, turn, Vec3::ONE, Vec3::new(0.3, 4.1, -2.2));
+    let (new, counted) = tally::counted(|| warped(&old, by, 0.5));
+    assert!(!new.is_empty(), "the dab is there");
+    let visited = counted.visited_in(tally::Grid::Paint);
+    assert!(visited > 0 && visited <= 20 * 20 * 20, "{visited} voxels read for a dab of 216");
+}
+
+/// The mask and the paint are carried before the field turns such a scale
+/// away, so they must come through it, and as they did.
+#[test]
+fn a_nonsense_scale_is_come_through() {
+    let (mask, paint) = (masked(5), painted(5));
+    for scale in [0.0, -0.0, -1.0, 1.0e-30, f32::NAN] {
+        for scale in [Vec3::splat(scale), Vec3::new(1.0, scale, 2.0)] {
+            let by = Similarity { rotation: Quat::IDENTITY, scale, translation: Vec3::ZERO };
+            let what = format!("scale {scale}");
+            assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), &what);
+            assert_same(&warped(&paint, by, 0.5), &warped_slowly(&paint, by, 0.5), &what);
+        }
     }
 }
 

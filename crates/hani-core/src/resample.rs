@@ -73,12 +73,13 @@ impl Placed for Resized {
 /// counted as in a resample.
 ///
 /// About how long each takes to half the voxel, which is what "finer" asks for
-/// and the only one long enough to be watched: 52, 360 and 600 microseconds, by
+/// and the only one long enough to be watched: 54, 37 and 33 microseconds, by
 /// timers round the three in `what_the_operations_take` (`docs/PERFORMANCE.md`).
-/// Coarser, the field costs the most of the three, and all of it is soon over.
-const FIELD_BRICK: usize = 1;
-const MASK_BRICK: usize = 7;
-const PAINT_BRICK: usize = 11;
+/// Coarser, the field costs the most of the three too, and all of it is soon
+/// over.
+const FIELD_BRICK: usize = 3;
+const MASK_BRICK: usize = 2;
+const PAINT_BRICK: usize = 2;
 
 /// What one body's resample is counted as. Each part is told a brick at a time.
 #[derive(Debug, Clone, Copy)]
