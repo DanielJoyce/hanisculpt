@@ -5168,7 +5168,13 @@ A deform has (1) and no more.
 
 **Every row of `rebuild_costs`** on that body and on one of 3 mm: release, 12
 threads of an i7-10850H and then one, the machine to itself, medians in ms of the
-whole operation, the field with it. The load was 7.86, 8.08 and 1.40 at the
+engine's whole operation, the field with it. For the turns, the scale and the
+twist that is `Volume`'s part alone: letting go of the gizmo also puts the
+distances back (`redistance.rs`) and meshes. On a painted, half masked ball of
+30 mm (release, 12 threads, the machine to itself, load 5.8 to 8.0, middle of
+three) a turn of 30 degrees was 828, 1,876 and 34 ms in those three parts and is
+208, 1,862 and 34; a scale by 1.5 was 2,068, 402 and 78 and is 414, 426 and 78.
+So after a turn it is the distances that are left. The load was 7.86, 8.08 and 1.40 at the
 start, between and at the end of the runs before, and 6.14, 6.78 and 1.55 of
 those after. The bricks and the sum of every bit are the same in every row. The
 quarter turn was put in the example after the first runs: its before is of the
