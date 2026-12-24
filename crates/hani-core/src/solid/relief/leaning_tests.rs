@@ -222,7 +222,8 @@ fn a_shape_is_solid_past_its_square_however_it_leans() {
         ("all of it, to a cliff", VectorMap::from_fn(33, |_, _| Vec3::new(0.4, 0.0, 0.5)), true),
         ("not at all, to a cliff", VectorMap::from_fn(33, |_, _| Vec3::Z * 0.5), false),
     ];
-    let bodies: [(&str, fn() -> Volume); 4] = [
+    type Body = (&'static str, fn() -> Volume);
+    let bodies: [Body; 4] = [
         ("a flat", flat),
         ("thin", || slab(29, 127)),
         ("ending", || slab(0, 84)),
