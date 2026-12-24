@@ -1444,6 +1444,7 @@ mod timing {
     /// The reworked sponge, stage 4 of `docs/PAINT-RACK.md`.
     mod reworked {
         use super::*;
+        use crate::testing::relief_round;
         use proptest::prelude::*;
 
         fn foam() -> impl Strategy<Value = Foam> {
@@ -1519,7 +1520,10 @@ mod timing {
                 let floor = IVec3::new(0, (-1.5 / voxel) as i32, 0);
                 let amount = |radius: f32| {
                     let ball = ball_for(voxel, radius);
-                    let rolled = volume.rolled_at(&volume.relief(ball), floor, ball);
+                    // As far round the voxel as it steps onto the surface.
+                    let step = (crate::brick::NARROW_BAND + 1.0) * voxel;
+                    let relief = relief_round(&volume, ball, &[floor.as_vec3() * voxel], step);
+                    let rolled = volume.rolled_at(&relief, floor, ball);
                     sponge.amount(raised(rolled), shut(rolled), 1.0, 0.0)
                 };
                 let (one, other) = (amount(small), amount(small * larger));

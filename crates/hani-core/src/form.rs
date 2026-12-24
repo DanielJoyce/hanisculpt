@@ -358,12 +358,15 @@ mod tests {
     use crate::testing::voxels_that_differ;
     use std::sync::LazyLock;
 
+    /// The ball's middle is a corner of eight bricks and the ball, its ripple
+    /// and its band end inside them: 28.8 and three voxels of 32. What a
+    /// bulk and a redistance cost goes by the bricks.
     const CENTRE: Vec3 = Vec3::splat(64.0);
-    const RADIUS: f32 = 40.0;
+    const RADIUS: f32 = 28.0;
     /// How far the ripple stands either side of the ball's own surface, in
     /// voxels, and how many of them go round from pole to pole and back.
     const RIPPLE: f32 = 0.8;
-    const CYCLES: f32 = 31.0;
+    const CYCLES: f32 = 22.0;
     /// The scale the tests bulk at: a form voxel of eight, over a ripple
     /// eight voxels from crest to crest.
     const LEVEL: usize = 2;
@@ -389,22 +392,23 @@ mod tests {
     /// A ball with ripples running round it like the grooves of a screw
     /// thread, redistanced so that it is a distance field and not just a
     /// surface.
-    ///
-    /// Built once for the module (issue 197: it was built fourteen times)
-    /// and reached only through [`rippled_ball`], which hands each test a
-    /// copy of its own.
-    static RIPPLED_BALL: LazyLock<Volume> = LazyLock::new(|| {
+    fn a_rippled_ball(radius: f32, cycles: f32) -> Volume {
         let mut volume = Volume::new(1.0);
-        let reach = Vec3::splat(RADIUS + 8.0);
+        let reach = Vec3::splat(radius + 8.0);
         volume.edit_box(CENTRE - reach, CENTRE + reach, |position, _| {
             let offset = position - CENTRE;
-            let surface = RADIUS + RIPPLE * (CYCLES * latitude(offset)).cos();
+            let surface = radius + RIPPLE * (cycles * latitude(offset)).cos();
             (offset.length() - surface).clamp(INSIDE, OUTSIDE)
         });
         volume.redistance();
         volume.take_dirty(&mut Vec::new());
         volume
-    });
+    }
+
+    /// The ball of [`RADIUS`], built once for the module (issue 197: it was
+    /// built fourteen times) and reached only through [`rippled_ball`],
+    /// which hands each test a copy of its own.
+    static RIPPLED_BALL: LazyLock<Volume> = LazyLock::new(|| a_rippled_ball(RADIUS, CYCLES));
 
     /// The fixture's form to [`LEVEL`], built once as the ball is.
     ///
@@ -450,10 +454,15 @@ mod tests {
     /// The mean radius and the ripple's amplitude, read off the surface
     /// along a fan of directions across the ripples, on the +x side.
     fn mean_and_ripple(volume: &Volume) -> (f32, f32) {
+        mean_and_ripple_of(volume, CYCLES)
+    }
+
+    /// [`mean_and_ripple`] of a ball with `cycles` ripples round it.
+    fn mean_and_ripple_of(volume: &Volume, cycles: f32) -> (f32, f32) {
         let radii: Vec<f32> = (0..400)
             .map(|step| {
                 // Over six whole cycles about the equator.
-                let lat = (step as f32 / 400.0 - 0.5) * (6.0 * std::f32::consts::TAU / CYCLES);
+                let lat = (step as f32 / 400.0 - 0.5) * (6.0 * std::f32::consts::TAU / cycles);
                 radius_along(volume, Vec3::new(lat.cos(), 0.0, lat.sin()))
             })
             .collect();
@@ -488,11 +497,11 @@ mod tests {
     /// make first.
     ///
     /// A bulk moves the surface by what was asked and the ripple goes with
-    /// it, by about the same however far: measured at 96% of what it was
+    /// it, by about the same however far: measured at 97% of what it was
     /// after 3 voxels and 98% after 9, the few percent being the one
     /// trilinear read. Offsetting the field, which is what Inflate does,
-    /// moves the surface as far and fills the grooves as it goes: 80% left
-    /// after 3 voxels, 61% after 6, 49% after 9.
+    /// moves the surface as far and fills the grooves as it goes: 74% left
+    /// after 3 voxels and 58% after 6.
     ///
     /// Bulked out by the least and the most, and in: three bulks where there
     /// were five, the far field read on each of them where it was read on a
@@ -696,7 +705,7 @@ mod tests {
 
         // An unpainted body stays one, with nothing allocated for it.
         let plain = rippled_ball();
-        let bulked = plain.bulked(&FormPyramid::build(&plain, LEVEL + 1), LEVEL, 5.0).unwrap();
+        let bulked = plain.bulked(pyramid, LEVEL, 5.0).unwrap();
         assert!(bulked.paint().is_empty(), "bulking an unpainted body gave it paint");
     }
 
@@ -755,11 +764,17 @@ mod tests {
     /// is halved, at two it stands twice as far, at one nothing happens,
     /// and through all of it the ball under the ripple stays the size it
     /// was.
+    ///
+    /// On a ball of 40 and not the module's: what the correction leaves goes
+    /// by how tightly the ball curves, and at 28 a gain of nothing moves it
+    /// by 0.21 of a voxel (measured), which is past what is allowed here.
     #[test]
     fn the_detail_gain_scales_the_ripple_and_keeps_the_ball_its_size() {
-        let ball = rippled_ball();
-        let (mean, before) = mean_and_ripple(&ball);
-        let pyramid = rippled_form();
+        const RADIUS: f32 = 40.0;
+        const CYCLES: f32 = 31.0;
+        let ball = a_rippled_ball(RADIUS, CYCLES);
+        let (mean, before) = mean_and_ripple_of(&ball, CYCLES);
+        let pyramid = &FormPyramid::build(&ball, LEVEL + 1);
         assert_same_values(
             &ball.with_detail_gain(pyramid, LEVEL, 1.0).unwrap(),
             &ball,
@@ -769,7 +784,7 @@ mod tests {
         let with = |gain: f32| {
             let mut out = ball.with_detail_gain(pyramid, LEVEL, gain).expect("a gain");
             out.redistance();
-            mean_and_ripple(&out)
+            mean_and_ripple_of(&out, CYCLES)
         };
         for (gain, tolerance) in [(0.0, 0.3), (0.5, 0.15), (2.0, 0.35)] {
             let (moved_mean, ripple) = with(gain);

@@ -14,6 +14,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, RangeBounds};
+#[cfg(test)]
+use std::sync::Arc;
 
 use glam::{IVec3, Vec3};
 use proptest::strategy::Strategy;
@@ -22,6 +24,8 @@ use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::brush::{Brush, BrushScratch, MaskOp, Stamp, Symmetry};
 use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
+#[cfg(test)]
+use crate::paint::{ball::Relief, far_field::Region};
 use crate::volume::Volume;
 
 mod changes;
@@ -158,9 +162,31 @@ pub fn same_field(a: &Volume, b: &Volume) -> bool {
     a.brick_coords().chain(only_in_b).all(|coord| same_brick(a.brick(coord), b.brick(coord)))
 }
 
+/// The relief for a ball of `radius_mm`, worked out within `by_mm` of each of
+/// `points` and no further: for a test that reads it nowhere else. It reads
+/// there what the whole body's relief reads, to the bit (a test of
+/// `paint/ball.rs` holds it to that), for a part of the cost. Where a relief
+/// is not worked out it reads flat, which many a test would be content with,
+/// so it is asked whether it is.
+#[cfg(test)]
+pub(crate) fn relief_round(
+    volume: &Volume,
+    radius_mm: f32,
+    points: &[Vec3],
+    by_mm: f32,
+) -> Arc<Relief> {
+    let round = |at: &Vec3| Region { lo: *at - Vec3::splat(by_mm), hi: *at + Vec3::splat(by_mm) };
+    let regions: Vec<Region> = points.iter().map(round).collect();
+    let relief = volume.relief_over(radius_mm, &regions);
+    for region in &regions {
+        assert!(relief.covers(radius_mm, region.lo, region.hi), "not worked out: {region:?}");
+    }
+    relief
+}
+
 /// Whether two stored bricks, or the absence of one, read the same in every
 /// voxel, to the bit.
-fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
+pub(crate) fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
     let tile = |brick: Option<&Brick>| match brick {
         None => Some(OUTSIDE.to_bits()),
         Some(Brick::Uniform(value)) => Some(value.to_bits()),

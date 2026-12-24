@@ -35,6 +35,11 @@ surface turns away from the brush. A wall about one voxel thick has its two
 sides drawn from the same voxels, so it can show some of the paint behind, or
 be only partly covered in front.
 
+### Fixed: the same Fill could give two slightly different paints
+
+A Fill of a sculpted surface could take a few spots just under or over the
+surface one time and not the next. It now takes the same area every time.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until

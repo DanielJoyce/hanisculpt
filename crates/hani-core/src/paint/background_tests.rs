@@ -19,11 +19,16 @@ use crate::volume::Volume;
 
 const VOXEL: f32 = 0.1;
 
+/// The box the fixture lies in: along Z the strokes and the places read, and
+/// the brush's ball past them.
+const LOW: Vec3 = Vec3::new(-5.0, -2.0, -2.4);
+const HIGH: Vec3 = Vec3::new(5.0, 2.5, 2.4);
+
 /// A slab with rods on it, one thinner than the other, and a groove: crests
 /// a drybrush catches, a fold a film pools in.
 fn rods() -> Volume {
     let mut volume = Volume::new(VOXEL);
-    volume.edit_box(Vec3::new(-5.0, -2.0, -4.0), Vec3::new(5.0, 2.5, 4.0), |p, _| {
+    volume.edit_box(LOW, HIGH, |p, _| {
         let thin = Vec3::new(p.x + 2.0, p.y, 0.0).length() - 0.6;
         let thick = Vec3::new(p.x - 1.5, p.y, 0.0).length() - 1.1;
         let groove = (p.x.abs() - 0.15).max(-0.5 - p.y);
@@ -35,7 +40,7 @@ fn rods() -> Volume {
 
 /// Every voxel's paint, as shown, over the fixture.
 fn shown(volume: &Volume) -> Vec<Rgba> {
-    let (lo, hi) = volume.voxel_bounds(Vec3::new(-5.0, -2.0, -4.0), Vec3::new(5.0, 2.5, 4.0));
+    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
     let mut out = Vec::new();
     for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
@@ -101,6 +106,8 @@ fn stroke(volume: &mut Volume, catch: Catch) {
 /// others it was worked out with, nor when.
 #[test]
 fn a_stroke_lays_the_same_paint_whether_its_relief_waited_or_not() {
+    // As it is before any stroke: what a stroke is told from.
+    let bare = shown(&rods());
     for catch in [
         Catch::Raised(Drybrush { streak: 0.0, ..Drybrush::default() }),
         Catch::Specks(Sponge::default()),
@@ -114,17 +121,12 @@ fn a_stroke_lays_the_same_paint_whether_its_relief_waited_or_not() {
         let mut waited = rods();
         in_background(|| stroke(&mut waited, catch));
         let (ready, asked, waited) = (shown(&ready), shown(&asked), shown(&waited));
-        let laid = ready.iter().zip(rods_coat()).filter(|(a, b)| **a != *b).count();
+        let laid = ready.iter().zip(&bare).filter(|(a, b)| a != b).count();
         assert!(laid > 200, "{catch:?} laid only {laid} voxels");
         let differ = |a: &[Rgba], b: &[Rgba]| a.iter().zip(b).filter(|(a, b)| a != b).count();
         assert_eq!(differ(&ready, &asked), 0, "{catch:?}: built whole and built as asked differ");
         assert_eq!(differ(&ready, &waited), 0, "{catch:?}: built whole and waited for differ");
     }
-}
-
-/// The fixture as it is before any stroke: what a stroke is told from.
-fn rods_coat() -> Vec<Rgba> {
-    shown(&rods())
 }
 
 /// A wash put together before its relief is worked out lies flat: no voxel
@@ -133,7 +135,7 @@ fn rods_coat() -> Vec<Rgba> {
 #[test]
 fn a_film_lies_flat_until_its_relief_arrives_and_then_pools() {
     let wash = |volume: &mut Volume| {
-        let (lo, hi) = volume.voxel_bounds(Vec3::new(-5.0, -2.0, -4.0), Vec3::new(5.0, 2.5, 4.0));
+        let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
         volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
         volume.add_layer("Wash", Blend::Wash).expect("room");
         volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
@@ -143,7 +145,7 @@ fn a_film_lies_flat_until_its_relief_arrives_and_then_pools() {
         let rgba = volume.display_paint().at((at / VOXEL).round().as_ivec3());
         u32::from(rgba[0]) + u32::from(rgba[1]) + u32::from(rgba[2])
     };
-    let (floor, flat) = (Vec3::new(0.0, -0.45, 0.0), Vec3::new(-3.6, -0.05, 2.0));
+    let (floor, flat) = (Vec3::new(0.0, -0.45, 0.0), Vec3::new(-3.6, -0.05, 1.2));
     let mut at_once = rods();
     wash(&mut at_once);
     let mut later = rods();
