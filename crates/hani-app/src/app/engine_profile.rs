@@ -85,6 +85,30 @@ impl Before {
         });
         (meshed, differently)
     }
+
+    /// The bricks still drawn as they were before an edit that changed them:
+    /// every body meshed again whole, and those of its meshes that are not
+    /// the ones last drawn. Nought, or an edit marked too little.
+    fn left_as_it_was(&mut self, app: &mut Hani) -> u64 {
+        for (body, coord) in self.drawn.keys() {
+            if let Some(volume) = app.doc.volume_mut(*body) {
+                volume.mark_where_it_was([*coord]);
+            }
+        }
+        meshed_whole(app);
+        self.drawn_differently(app).1
+    }
+}
+
+/// Every brick of every body meshed again.
+fn meshed_whole(app: &mut Hani) {
+    let ids: Vec<NodeId> = app.doc.nodes().iter().map(|node| node.id).collect();
+    for id in ids {
+        if let Some(volume) = app.doc.volume_mut(id) {
+            volume.mark_everything_dirty();
+        }
+    }
+    app.remesh_dirty();
 }
 
 /// What an operation came to: its counts when it was played to be counted,
@@ -428,6 +452,9 @@ fn operations() -> Vec<Operation> {
                 take_up(app, BrushKind::Smooth, None);
                 let mut unread = Meter { before: None, spending: Spending::default() };
                 unread.drags(app, &across_the_edge());
+                // What was read of the stroke is not there to be compared
+                // with: without this every mesh of the undo is a new one.
+                meshed_whole(app);
             },
             |app, meter| meter.say(app, Message::Undo),
         ),
@@ -466,6 +493,9 @@ impl Operation {
         let mut meter = meter(&app);
         meter.spending.model = app.doc.totals();
         (self.does)(&mut app, &mut meter);
+        if let Some(before) = &mut meter.before {
+            assert_eq!(before.left_as_it_was(&mut app), 0, "{}: drawn as it was", self.name);
+        }
         meter.spending
     }
 }

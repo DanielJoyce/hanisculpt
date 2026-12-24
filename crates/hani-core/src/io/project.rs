@@ -1887,7 +1887,7 @@ mod tests {
         // A tile per brick on one body, and an inverted polarity on another, so
         // that both halves of `mask_flags` and the uniform record are in front
         // of the mutants.
-        let mask = doc.volume_mut(second).expect("a body has a volume").mask_mut();
+        let mask = doc.volume_mut(second).expect("a body has a volume").mask_mut_unrecorded();
         for step in 0..4 {
             let origin = BrickCoord::new(8 + step, 0, 0).origin();
             for x in 0..BRICK_DIM as i32 {
@@ -1899,7 +1899,10 @@ mod tests {
             }
         }
         mask.collapse();
-        doc.volume_mut(third).expect("a body has a volume").mask_mut().set_inverted(true);
+        doc.volume_mut(third)
+            .expect("a body has a volume")
+            .mask_mut_unrecorded()
+            .set_inverted(true);
 
         let (inner, _) = doc.group(first, "Inner").expect("the inner group");
         doc.move_to_folder(second, Some(inner)).expect("the second body in");
@@ -2964,7 +2967,7 @@ mod tests {
     /// material there, and it is why `mask_count` cannot be bounded by the
     /// body's own brick count.
     fn masked(mut volume: Volume) -> Volume {
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for x in 0..48 {
             for y in 0..48 {
                 for z in 0..48 {
@@ -3033,7 +3036,7 @@ mod tests {
     #[test]
     fn a_mask_survives_a_round_trip_byte_for_byte_and_keeps_its_polarity() {
         let mut volume = masked(sculpted());
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         let doc = Document::from_volume(volume);
 
         let (loaded, _) = round_trip(&doc, &ProjectState::default());
@@ -3144,7 +3147,7 @@ mod tests {
     #[test]
     fn an_inverted_mask_with_no_bricks_at_all_keeps_its_polarity() {
         let mut volume = sculpted();
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         assert_eq!(volume.mask().brick_coords().count(), 0);
         let doc = Document::from_volume(volume);
 
@@ -3161,7 +3164,7 @@ mod tests {
     #[test]
     fn a_mask_over_empty_space_survives_a_save_and_outnumbers_the_bricks() {
         let mut volume = Volume::new(0.5);
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for brick in 0..40 {
             let origin = BrickCoord::new(brick, 0, 0).origin();
             mask.write(origin, 128);
@@ -3659,7 +3662,7 @@ mod tests {
     /// document of tens of thousands of bricks.
     fn paint_a_mask_over(volume: &mut Volume) {
         let anchor = volume.brick_coords().min().unwrap_or(BrickCoord::new(0, 0, 0)).origin();
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for x in 0..128 {
             for y in 0..128 {
                 for z in 0..128 {

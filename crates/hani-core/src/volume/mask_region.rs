@@ -31,7 +31,7 @@
 
 use glam::IVec3;
 
-use super::Volume;
+use super::{Altered, Volume};
 use crate::brick::{BrickCoord, brick_index};
 use crate::mask::{MaskBrick, MaskEdit, MaskField, MaskFilter, PROTECTED, UNMASKED};
 use crate::undo::StrokeEdit;
@@ -73,9 +73,8 @@ impl Volume {
     /// that is the same all round.
     ///
     /// `region` is a mask of normal polarity, as
-    /// [`crate::Volume::cutters_mask`] makes one. The bricks changed, and
-    /// their neighbours, are marked dirty, since the mask is drawn from a
-    /// vertex attribute; no other brick is.
+    /// [`crate::Volume::cutters_mask`] makes one. What it changes is marked
+    /// for the remesh, since the mask is drawn from a vertex attribute.
     #[contracts::debug_requires(!self.is_recording(), "a region is a gesture of its own")]
     #[contracts::debug_requires(!region.inverted(), "a region is read as protection")]
     #[contracts::debug_ensures(!self.is_recording())]
@@ -96,7 +95,7 @@ impl Volume {
             RegionOp::Soften => blurred.protection_fill(coord),
             RegionOp::Add | RegionOp::Erase => Some(protection),
         };
-        let mut changed: Vec<BrickCoord> = Vec::new();
+        let mut changed: Vec<Altered> = Vec::new();
         for coord in region.brick_coords() {
             let slab = region.slab(coord);
             let tiles = match (slab.fill(), mask.protection_fill(coord)) {
@@ -140,14 +139,14 @@ impl Volume {
                     }
                 }
             };
+            changed.push(Altered::of_side(coord, prior.as_ref(), mask.brick(coord)));
             if let Some(recorder) = self.mask_recorder.as_mut() {
                 recorder.entry(coord).or_insert(prior);
             }
-            changed.push(coord);
         }
         self.mask = mask;
-        for coord in changed {
-            self.mark_brick_and_neighbours_dirty(coord);
+        for altered in changed {
+            self.mark_altered(altered);
         }
         self.end_stroke()
     }
@@ -203,7 +202,7 @@ mod tests {
     fn paint_a_band(volume: &mut Volume) {
         let (low, high) = (cell(Vec3::new(-4.0, -12.0, -12.0)), cell(Vec3::new(4.0, 12.0, 12.0)));
         volume.edit_mask(low, high, |_, _, _| 128);
-        volume.mask_mut().collapse();
+        volume.mask_mut_unrecorded().collapse();
     }
 
     const OPS: [RegionOp; 3] = [RegionOp::Add, RegionOp::Erase, RegionOp::Soften];
@@ -255,7 +254,7 @@ mod tests {
         let (mut volume, region) = fixture();
         assert!(volume.lay_mask_region(&region, RegionOp::Soften).is_none(), "free");
         let (mut volume, region) = fixture();
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         assert!(volume.lay_mask_region(&region, RegionOp::Soften).is_none(), "Mask All");
         assert!(volume.mask().protects_everything());
     }
@@ -271,7 +270,7 @@ mod tests {
         assert!(row.iter().any(|&p| p > UNMASKED && p < PROTECTED), "the add is a step: {row:?}");
 
         let (mut volume, region) = fixture();
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         volume.lay_mask_region(&region, RegionOp::Erase);
         let row: Vec<u8> = (0..=12).map(|x| volume.mask().at(IVec3::new(x, 0, 0))).collect();
         assert!(row.windows(2).all(|pair| pair[0] >= pair[1]), "the erase is not a ramp: {row:?}");
@@ -281,7 +280,7 @@ mod tests {
     #[test]
     fn under_mask_all_an_erase_frees_the_region_and_nothing_else() {
         let (mut volume, region) = fixture();
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         volume.lay_mask_region(&region, RegionOp::Erase).expect("the erase changed nothing");
         assert_eq!(volume.mask().at(cell(Vec3::new(8.0, 0.0, 0.0))), UNMASKED, "in the region");
         assert_eq!(volume.mask().at(cell(Vec3::new(-8.0, 0.0, 0.0))), PROTECTED, "outside it");
@@ -295,7 +294,7 @@ mod tests {
         assert!(volume.mask().is_free(), "an erase of nothing left something behind");
 
         let (mut volume, region) = fixture();
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         let revision = volume.mask().revision();
         assert!(volume.lay_mask_region(&region, RegionOp::Add).is_none());
         assert!(volume.mask().protects_everything(), "an add onto Mask All undid it");
@@ -350,7 +349,7 @@ mod tests {
             volume.seed_sphere(Vec3::ZERO, 6.0);
             let (low, high) = (cell(Vec3::splat(-7.0)), cell(Vec3::new(0.0, 7.0, 7.0)));
             volume.edit_mask(low, high, |_, _, _| paint);
-            volume.mask_mut().set_inverted(inverted);
+            volume.mask_mut_unrecorded().set_inverted(inverted);
             let plane = ClipPlane::new(normal.normalize() * offset, normal).unwrap();
             let region = volume.cutter_mask(&[plane], 2.0 * VOXEL);
             let op = OPS[which];

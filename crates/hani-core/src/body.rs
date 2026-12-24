@@ -1688,9 +1688,7 @@ impl Document {
     pub fn take_resampled(&mut self, resampled: Resampled) {
         let Resampled { voxel_size, bodies } = resampled;
         for (data, (_, mut volume)) in self.bodies_data_mut().zip(bodies) {
-            for coord in data.volume.brick_coords() {
-                volume.mark_dirty(coord);
-            }
+            volume.mark_where_it_was(data.volume.brick_coords());
             volume.set_active_layer(data.volume.layers().active());
             data.volume = volume;
             data.recompute_bounds();

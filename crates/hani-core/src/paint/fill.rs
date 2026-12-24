@@ -1493,7 +1493,7 @@ mod tests {
         volume.begin_stroke();
         assert_eq!(volume.fill_colour(ON_THE_TOP, red, 0, plain()), Filled::NOTHING);
         assert!(volume.end_stroke().is_none());
-        volume.mask_mut().write((ON_THE_TOP / VOXEL).round().as_ivec3(), PROTECTED);
+        volume.mask_mut_unrecorded().write((ON_THE_TOP / VOXEL).round().as_ivec3(), PROTECTED);
         let blue = paint([20, 40, 210], 1.0);
         assert_eq!(volume.fill_colour(ON_THE_TOP, blue, 0, plain()), Filled::ON_THE_MASK);
     }

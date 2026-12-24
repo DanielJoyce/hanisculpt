@@ -577,9 +577,7 @@ impl Change {
                     .volume_mut(body)
                     .expect("the field just swapped in is still in the document");
                 landed.mark_everything_dirty();
-                for coord in previous.brick_coords() {
-                    landed.mark_dirty(coord);
-                }
+                landed.mark_where_it_was(previous.brick_coords());
                 Change::WholeVolume { body, volume: Box::new(previous) }
             }
             Change::Outline { before, after } => {
@@ -2158,7 +2156,7 @@ mod tests {
                 crate::MaskOp::Raise,
             );
         }
-        volume.mask_mut().collapse();
+        volume.mask_mut_unrecorded().collapse();
         let bytes = volume.mask().bytes();
         assert!(bytes > 0, "the fixture painted no mask");
         (doc, bytes)

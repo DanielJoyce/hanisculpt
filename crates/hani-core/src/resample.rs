@@ -241,7 +241,7 @@ mod tests {
         }
         // A mask may be all there is.
         let mut empty = Volume::new(1.0);
-        empty.mask_mut().write(IVec3::ZERO, 200);
+        empty.mask_mut_unrecorded().write(IVec3::ZERO, 200);
         let all = told(&|steps| drop(empty.resampled_telling(0.5, steps)));
         assert_eq!(all, Weights::of(&empty).total(), "a body with no field");
     }
@@ -259,7 +259,7 @@ mod tests {
         let mut coarse = sphere(1.0);
         let world = Vec3::new(RADIUS, 0.0, 0.0);
         let cell = (world / coarse.voxel_size()).round().as_ivec3();
-        coarse.mask_mut().write(cell, PROTECTED);
+        coarse.mask_mut_unrecorded().write(cell, PROTECTED);
 
         let fine = coarse.resampled(0.5);
 
@@ -306,7 +306,7 @@ mod tests {
         use glam::IVec3;
 
         let mut coarse = Volume::new(1.0);
-        coarse.mask_mut().write(IVec3::new(63, 0, 0), 200);
+        coarse.mask_mut_unrecorded().write(IVec3::new(63, 0, 0), 200);
         coarse.paint_mut().write(IVec3::new(63, 0, 0), tone(3));
         let fine = coarse.resampled(0.104);
         // 608 * 0.104 = 63.2, which rounds to source cell 63.
@@ -323,7 +323,7 @@ mod tests {
         use crate::PROTECTED;
 
         let mut empty = Volume::new(1.0);
-        empty.mask_mut().write(IVec3::new(4, 4, 4), PROTECTED);
+        empty.mask_mut_unrecorded().write(IVec3::new(4, 4, 4), PROTECTED);
         assert_eq!(empty.brick_count(), 0, "the fixture must hold no geometry");
 
         let fine = empty.resampled(0.5);
@@ -343,7 +343,7 @@ mod tests {
         use crate::PROTECTED;
 
         let mut coarse = sphere(1.0);
-        coarse.mask_mut().set_inverted(true);
+        coarse.mask_mut_unrecorded().set_inverted(true);
         assert_eq!(coarse.mask().map_bytes(), 0, "Mask All must store no bricks at all");
 
         let fine = coarse.resampled(0.5);

@@ -283,9 +283,7 @@ impl Hani {
         // The bricks the outgoing field occupied, marked in the INCOMING one:
         // without this the renderer keeps drawing triangles nothing will ever
         // overwrite. The same rule `Document::resample` follows.
-        for coord in stale {
-            baked.mark_dirty(coord);
-        }
+        baked.mark_where_it_was(stale);
         self.doc.replace_volume(body, baked);
         self.gizmo_base = Some(base);
         self.gizmo_baked = Some(gizmo.placement);
@@ -449,9 +447,7 @@ impl Hani {
         let stale: Vec<hani_core::BrickCoord> = baked.brick_coords().collect();
         drop(baked);
         let mut restored = base;
-        for coord in stale {
-            restored.mark_dirty(coord);
-        }
+        restored.mark_where_it_was(stale);
         restored.mark_everything_dirty();
         self.doc.replace_volume(body, *restored);
         self.shared.release_body(body);

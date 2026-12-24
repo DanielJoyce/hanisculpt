@@ -142,6 +142,7 @@ use crate::body::{Document, NodeId};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::brush::{Flip, Symmetry};
 use crate::mask::{MaskField, UNMASKED};
+use crate::shell::settled;
 use crate::sweep::Cutter;
 use crate::tally::{self, Grid, Part};
 use crate::undo::{Change, Entry};
@@ -280,10 +281,10 @@ pub struct ClipCounts {
     /// Bricks the cut had to promote dense and resolve one voxel at a time.
     ///
     /// **The cost number.** Everything expensive about a cut is proportional to
-    /// this: the dense promotion, the 128 KB undo record, the per voxel loop,
-    /// and -- through [`crate::Volume::mark_dirty_voxel_range`] -- most of the
-    /// remesh that follows. A cut whose `crossed` grows without its `changed`
-    /// growing is doing work it throws away.
+    /// this: the 128 KB copy it is written in, which becomes the body's and
+    /// leaves what it was to undo, and the per voxel loop. A cut whose
+    /// `crossed` grows without its `changed` growing is doing work it throws
+    /// away.
     pub crossed: usize,
     /// Bricks dropped whole, without ever being made dense.
     ///
@@ -695,7 +696,6 @@ impl Volume {
 
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
         let mut counts = ClipCounts::default();
-        let mut touched: Vec<BrickCoord> = Vec::new();
         // Reused across every brick: see `classify_active`.
         let mut active: Vec<ClipPlane> = Vec::with_capacity(planes.len());
         // 128 KB, and only ever allocated by a cut that really has more than
@@ -729,10 +729,10 @@ impl Volume {
                 Cut::Removes => {
                     // One call, because the brick being dropped IS the prior
                     // undo needs. See `Volume::remove_brick_recording`.
-                    self.remove_brick_recording(coord);
-                    counts.changed += 1;
-                    counts.removed += 1;
-                    touched.push(coord);
+                    if self.remove_brick_recording(coord) {
+                        counts.changed += 1;
+                        counts.removed += 1;
+                    }
                 }
                 // `max(field, cutter)` is `field` everywhere in here. Touching
                 // it would cost a dense promotion and an undo entry for no
@@ -778,15 +778,11 @@ impl Volume {
                         }
                         continue;
                     }
-                    // Recorded before the brick is taken, because the recorder
-                    // reads the prior contents out of the map. That is the one
-                    // copy undo needs. Taking the brick rather than cloning it
-                    // keeps the map from holding it as well, and the write from
-                    // making a second.
-                    self.record_for_undo(coord);
-                    let Some(mut brick) = self.take_brick(coord) else {
-                        continue;
-                    };
+                    // Written away from the volume, in the one copy of it
+                    // that is made: what it was stays in the map until it is
+                    // known whether a voxel moved, and is then what undo
+                    // keeps.
+                    let mut brick = present.clone();
                     // Counted here rather than at the verdict, because the two
                     // arms above reach this match with a `Crosses` verdict and
                     // cost nothing dense: an absent brick has nothing to
@@ -816,32 +812,15 @@ impl Volume {
                         }
                     }
                     // A brick the cutter merely grazed can come out entirely
-                    // empty, and one it barely entered can come out unchanged.
-                    // Collapsing releases the 128 KB either way.
-                    // Already recorded and already taken out of the map, so
-                    // these only decide what goes back in.
-                    match brick.is_collapsible() {
-                        Some(value) if value >= OUTSIDE => {}
-                        Some(value) => self.insert_brick(coord, Brick::Uniform(value)),
-                        None => self.insert_brick(coord, brick),
+                    // empty, and one it barely entered, or that was cut here
+                    // before, can come out unchanged. That one stays as it
+                    // was: a cut that moves nothing makes no undo entry
+                    // (issue 664).
+                    if self.put_brick_recording(coord, settled(brick)) {
+                        counts.changed += 1;
                     }
-                    counts.changed += 1;
-                    touched.push(coord);
                 }
             }
-        }
-
-        // Every brick that changed, plus its neighbours: a brick's apron reads
-        // one voxel into each of the 26 around it, so remeshing only what was
-        // written would leave a seam along the cut face.
-        //
-        // The dedup that keeps this from costing 27 remeshes per changed brick
-        // is the `FxHashSet` inside `mark_dirty_voxel_range`, not anything
-        // here: `touched` is a plain `Vec` and deliberately so, since a brick
-        // reaches it at most once. Measured at 3.03 dirty bricks per brick
-        // changed rather than 27 -- see the module doc.
-        for coord in touched {
-            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
         }
         counts
     }
@@ -1374,6 +1353,38 @@ mod across_the_document {
         assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
         assert!(sample(&doc, Vec3::new(15.0, 0.0, 0.0)) < 0.0, "undo left the drawn side cut");
         assert!(sample(&doc, Vec3::new(-15.0, 0.0, 0.0)) < 0.0, "undo left the mirror side cut");
+    }
+
+    /// A cut made twice is one undo entry: the second works through the
+    /// bricks its plane crosses, moves no voxel of them, and has nothing to
+    /// record, to mark or to report (issue 664). The first marks what it
+    /// draws differently and no more.
+    #[test]
+    fn a_cut_made_twice_makes_one_entry() {
+        let mut volume = Volume::new(VOXEL);
+        volume.seed_sphere(Vec3::ZERO, 20.0);
+        let mut doc = Document::from_volume(volume);
+        let id = doc.active();
+        let mut marks = crate::testing::Marks::of(doc.volume_mut(id).unwrap());
+        let visible = shown(&doc);
+        let slope = ClipPlane::new(Vec3::new(9.0, 1.0, 0.0), Vec3::new(1.0, 0.4, 0.2)).unwrap();
+        let wedge = vec![
+            ClipPlane::new(Vec3::new(-9.0, 0.0, 0.0), Vec3::NEG_X).unwrap(),
+            ClipPlane::new(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.3, 1.0, 0.0)).unwrap(),
+        ];
+        for (planes, what) in [(vec![slope], "a plane"), (wedge, "a wedge of two")] {
+            let cutters = [Cutter::Planes(planes)];
+            let first = doc.clip_cutters(&cutters, &visible);
+            assert!(first.entry.is_some(), "{what} cut nothing");
+            let (marked, _) = marks.hold(doc.volume_mut(id).unwrap(), what);
+            assert!(marked > 0, "{what} marked nothing");
+
+            let again = doc.clip_cutters(&cutters, &visible);
+            assert!(again.entry.is_none(), "{what}: an undo entry of nothing");
+            assert_eq!(again.bricks, 0, "{what}: bricks changed by a cut already made");
+            let volume = doc.volume_mut(id).unwrap();
+            assert_eq!(volume.dirty_count(), 0, "{what}: bricks to remesh");
+        }
     }
 
     /// A brick both cutters cross is counted once, and the count is the number
@@ -2040,7 +2051,7 @@ mod as_a_convex_region {
         masked.seed_sphere(Vec3::ZERO, 60.0);
         masked.mark_everything_dirty();
         // Mask All: an empty map read inverted protects every voxel there is.
-        masked.mask_mut().set_inverted(true);
+        masked.mask_mut_unrecorded().set_inverted(true);
         let counts = masked.clip_convex(&cutter);
 
         assert_eq!(counts.changed, 0, "a fully masked body was cut");
@@ -2173,7 +2184,7 @@ mod through_a_mask {
     /// reading of the mask cuts straight through -- so it is the state worth
     /// testing the cut against rather than a hand-painted region.
     fn mask_everything(volume: &mut Volume) {
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
     }
 
     /// Protection feathered along X: free below -2 mm, fully protected above
@@ -2192,11 +2203,11 @@ mod through_a_mask {
                 for x in lo.x..=hi.x {
                     let ramp = ((x as f32 * voxel_size + 2.0) / 4.0).clamp(0.0, 1.0);
                     let protection = (ramp * PROTECTED as f32).round() as u8;
-                    volume.mask_mut().write(IVec3::new(x, y, z), protection);
+                    volume.mask_mut_unrecorded().write(IVec3::new(x, y, z), protection);
                 }
             }
         }
-        volume.mask_mut().collapse();
+        volume.mask_mut_unrecorded().collapse();
     }
 
     /// The headline. A cut straight through a fully masked body leaves the

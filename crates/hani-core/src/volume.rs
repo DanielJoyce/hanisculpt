@@ -39,6 +39,12 @@ pub(crate) mod plan;
 pub use plan::{BrickPreview, BrickVerdict, PlanStats};
 use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
 
+// What a write changed of a brick, which is what is marked for the remesh.
+// See `volume/altered.rs`.
+mod altered;
+pub(crate) use altered::Altered;
+use altered::row_at;
+
 // The one way the mask and the paint are written, across the cores or not.
 // See `volume/side_write.rs`.
 pub(crate) mod side_write;
@@ -360,7 +366,7 @@ struct Taken {
     existed: bool,
     was_uniform: bool,
     recorded_now: bool,
-    changed: bool,
+    altered: Altered,
 }
 
 /// Working space for [`Volume::edit_voxels_where`], kept between calls.
@@ -470,14 +476,14 @@ fn write_voxels<F>(
     ball: Option<&Ball>,
     before: Option<Held<'_>>,
     edit: &F,
-) -> bool
+) -> Altered
 where
     F: VoxelEdit,
 {
     // Hoisted, so an unmasked body -- and a body whose mask collapsed this
     // brick to a tile -- pays nothing per voxel at all.
     let uniform = freedom.uniform();
-    let mut changed = false;
+    let mut altered = Altered::NONE;
     let mut visited = tally::Visited::of(Grid::Field);
     for wz in lo.z..=hi.z {
         for wy in lo.y..=hi.y {
@@ -503,6 +509,14 @@ where
                 let mine = (from..=to).filter(|x| (rest >> (x - origin.x)) & 1 == 0);
                 mine.count()
             });
+            // Kept as it was, a cache line or two, so that what changed of it
+            // is found where it is known to have changed. Not where the box
+            // so far has this part of the line in it: most lines of a ball,
+            // past its middle.
+            let row = brick_index(0, (wy - origin.y) as usize, (wz - origin.z) as usize);
+            let known = altered.holds(IVec3::new(from, wy, wz), IVec3::new(to, wy, wz));
+            let was = (!known).then(|| *row_at(data, row));
+            let mut changed = false;
             let mut wx = from;
             while wx <= to {
                 let across = wx - origin.x;
@@ -564,9 +578,12 @@ where
                 }
                 wx += 1;
             }
+            if changed && let Some(was) = &was {
+                altered.row(IVec3::new(origin.x, wy, wz), was, row_at(data, row));
+            }
         }
     }
-    changed
+    altered
 }
 
 /// A sparse grid of bricks at a fixed world space voxel size.
@@ -736,7 +753,7 @@ impl Volume {
     /// feature on.
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub fn mask_mut(&mut self) -> &mut MaskField {
+    pub fn mask_mut_unrecorded(&mut self) -> &mut MaskField {
         &mut self.mask
     }
 
@@ -766,11 +783,6 @@ impl Volume {
             paint: &mut self.paint,
             recorder: &mut self.paint_recorder,
         }
-    }
-
-    /// [`Volume::mark_brick_and_neighbours_dirty`], for the same file.
-    pub(crate) fn paint_changed_in(&mut self, coord: BrickCoord) {
-        self.mark_brick_and_neighbours_dirty(coord);
     }
 
     // ------------------------------------------------------------- layers
@@ -1854,9 +1866,15 @@ impl Volume {
         self.dirty.extend(bricks_reached(min_voxel, max_voxel));
     }
 
-    #[inline]
-    pub fn mark_dirty(&mut self, coord: BrickCoord) {
-        self.dirty.insert(coord);
+    /// Mark the bricks that the field this one takes the place of had, and
+    /// every brick whose mesh read them: each is meshed again, to nothing
+    /// where this field has nothing, and the renderer lets go of what it
+    /// drew there. The brick past the last of a field owns the quads on its
+    /// low faces, so those with voxels are not all of them.
+    pub fn mark_where_it_was(&mut self, was: impl IntoIterator<Item = BrickCoord>) {
+        for coord in was {
+            self.mark_brick_and_neighbours_dirty(coord);
+        }
     }
 
     /// Mark every brick that can carry geometry: those with data, plus their
@@ -2468,13 +2486,12 @@ impl Volume {
             let data = brick.open();
             let before = if F::SINCE { held_before(self.recorder.as_ref(), coord) } else { None };
 
-            let changed = write_voxels(
+            let altered = write_voxels(
                 data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, before, edit,
             );
             let written = began.map(|began| began.elapsed());
-            if changed {
-                self.mark_dirty_voxel_range(visit.lo, visit.hi);
-                self.field_written_in(coord, visit.lo, visit.hi);
+            if !altered.is_none() {
+                self.field_altered(coord, altered);
             } else {
                 self.undo_promotion(coord, existed, was_uniform, recorded_now);
             }
@@ -2484,7 +2501,7 @@ impl Volume {
                 cost.record += recorded;
                 cost.write += written - recorded;
                 cost.settle += began.elapsed() - written;
-                cost.bricks_unchanged += u64::from(!changed);
+                cost.bricks_unchanged += u64::from(altered.is_none());
             }
         }
     }
@@ -2561,7 +2578,7 @@ impl Volume {
                 existed,
                 was_uniform,
                 recorded_now,
-                changed: false,
+                altered: Altered::NONE,
             });
         }
 
@@ -2585,7 +2602,7 @@ impl Volume {
             let settled = skips.lines(entry.coord, detail, &mut lines).then_some(&lines);
             let data = entry.brick.open();
             let before = if F::SINCE { held_before(recorder, entry.coord) } else { None };
-            entry.changed = write_voxels(
+            entry.altered = write_voxels(
                 data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, before, edit,
             );
         });
@@ -2594,9 +2611,8 @@ impl Volume {
         let mut unchanged = 0;
         for entry in taken.drain(..) {
             self.bricks.insert(entry.coord, entry.brick);
-            if entry.changed {
-                self.mark_dirty_voxel_range(entry.lo, entry.hi);
-                self.field_written_in(entry.coord, entry.lo, entry.hi);
+            if !entry.altered.is_none() {
+                self.field_altered(entry.coord, entry.altered);
             } else {
                 unchanged += 1;
                 self.undo_promotion(
@@ -2848,9 +2864,9 @@ impl Volume {
     /// Swap a set of bricks back into the volume and return what was there, so
     /// the caller can undo the undo.
     ///
-    /// Every restored brick and its neighbours are marked dirty, because a
-    /// brick's apron reads one voxel into each of them. **The mask half marks
-    /// them too**, and that is not symmetry for its own sake: the mask is baked
+    /// What each restored brick changes is marked for the remesh, as any
+    /// write's is ([`Altered`]): a brick put back as it stands marks nothing.
+    /// **The mask half is marked too**, and that is not symmetry for its own sake: the mask is baked
     /// into a vertex attribute at mesh time, so a mask brick put back by an undo
     /// is only on screen once the bricks it covers have been remeshed. Undoing a
     /// mask stroke and seeing the old tint stay is the same class of bug as
@@ -2870,8 +2886,9 @@ impl Volume {
             };
             let previous = field.brick(coord).cloned();
             field.restore_brick(coord, brick);
+            let altered = Altered::of_side(coord, previous.as_ref(), field.brick(coord));
             paint_inverse.push((layer, coord, previous));
-            self.mark_brick_and_neighbours_dirty(coord);
+            self.mark_altered(altered);
         }
         let (bricks, masks, polarity) = edit.into_parts();
         let mut inverse = Vec::with_capacity(bricks.len());
@@ -2885,16 +2902,17 @@ impl Volume {
                 None => self.bricks.remove(&coord),
             };
             inverse.push((coord, previous.as_ref().map(StoredBrick::encode)));
-            self.mark_brick_and_neighbours_dirty(coord);
-            self.field_written(coord);
+            let altered = Altered::of_field(coord, previous.as_ref(), self.brick(coord));
+            self.field_altered(coord, altered);
         }
 
         let mut mask_inverse = Vec::with_capacity(masks.len());
         for (coord, brick) in masks {
             let previous = self.mask.brick(coord).cloned();
             self.mask.restore_brick(coord, brick);
+            let altered = Altered::of_side(coord, previous.as_ref(), self.mask.brick(coord));
             mask_inverse.push((coord, previous));
-            self.mark_brick_and_neighbours_dirty(coord);
+            self.mark_altered(altered);
         }
 
         let polarity = polarity.map(|was| {
@@ -2952,22 +2970,12 @@ impl Volume {
                     };
                     // To the bit, so that a nought of the other sign is put
                     // back too.
-                    fn bits(values: &[f32; BRICK_VOXELS]) -> &[u8] {
-                        bytemuck::cast_slice(values.as_slice())
-                    }
+                    let altered = Altered::of_field(coord, bricks.get(&coord), prior.as_ref());
                     match (prior, bricks.get_mut(&coord)) {
-                        (None, None) => continue,
-                        (Some(Brick::Uniform(was)), Some(Brick::Uniform(is)))
-                            if was.to_bits() == is.to_bits() =>
-                        {
-                            continue;
-                        }
                         (Some(Brick::Dense(was)), Some(brick @ Brick::Dense(_))) => {
                             // The very voxels the record holds, or a copy of
                             // them that nothing has changed.
-                            if matches!(brick, Brick::Dense(is)
-                                if was.shares(is) || bits(was) == bits(is))
-                            {
+                            if altered.is_none() {
                                 continue;
                             }
                             // Into the 128 KB it has, with no new ones. A
@@ -2979,15 +2987,18 @@ impl Volume {
                         (Some(was), _) => {
                             bricks.insert(coord, was.clone());
                         }
-                        (None, Some(_)) => {
+                        (None, _) => {
                             bricks.remove(&coord);
                         }
                     }
+                    let Some((lo, hi)) = altered.span() else {
+                        continue;
+                    };
                     *field_generation = field_generation.wrapping_add(1);
                     if relief.is_held() {
-                        note_touched(field_touched, coord, coord.origin(), coord.max_voxel());
+                        note_touched(field_touched, coord, lo, hi);
                     }
-                    dirty.extend(bricks_reached(coord.origin(), coord.max_voxel()));
+                    dirty.extend(bricks_reached(lo, hi));
                 }
             }
         }
@@ -3023,15 +3034,13 @@ impl Volume {
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let mut mask = std::mem::take(&mut self.mask);
         let mut changed = Vec::new();
-        mask.union_max_from(other, also, |coord, prior| {
+        mask.union_max_from(other, also, |coord, prior| changed.push((coord, prior)));
+        self.mask = mask;
+        for (coord, prior) in changed {
+            self.mark_altered(Altered::of_side(coord, prior.as_ref(), self.mask.brick(coord)));
             if let Some(recorder) = self.mask_recorder.as_mut() {
                 recorder.entry(coord).or_insert(prior);
             }
-            changed.push(coord);
-        });
-        self.mask = mask;
-        for coord in changed {
-            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
         }
     }
 
@@ -3363,23 +3372,58 @@ impl Volume {
     /// exactly the shape a future caller reaches for, and it would pay the same
     /// cost again, so it is gone rather than kept for symmetry. A caller with
     /// no recorder open loses nothing by using this one.
-    pub(crate) fn remove_brick_recording(&mut self, coord: BrickCoord) {
-        self.put_brick_recording(coord, None);
+    ///
+    /// Whether a voxel changed: see [`Volume::put_brick_recording`].
+    pub(crate) fn remove_brick_recording(&mut self, coord: BrickCoord) -> bool {
+        self.put_brick_recording(coord, None)
     }
 
     /// Put `brick` where a brick was, or nothing, handing what was there
     /// straight to the recorder: [`Volume::remove_brick_recording`] for a
     /// brick that was rewritten in a copy of its own, away from the volume.
-    pub(crate) fn put_brick_recording(&mut self, coord: BrickCoord, brick: Option<Brick>) {
-        self.field_written(coord);
+    ///
+    /// What it changes is marked for the remesh here, and by no caller
+    /// ([`Altered`]). Whether it changed a voxel: where it does not, nothing
+    /// is recorded or marked, and what was there stays, but that one value
+    /// held a voxel at a time gives way to a tile.
+    pub(crate) fn put_brick_recording(&mut self, coord: BrickCoord, brick: Option<Brick>) -> bool {
+        let altered = Altered::of_field(coord, self.brick(coord), brick.as_ref());
+        self.put_altered_recording(coord, brick, altered)
+    }
+
+    /// [`Volume::put_brick_recording`] where what `brick` changes is known
+    /// already: worked out off the thread that has the volume, or all of it.
+    pub(crate) fn put_altered_recording(
+        &mut self,
+        coord: BrickCoord,
+        brick: Option<Brick>,
+        altered: Altered,
+    ) -> bool {
+        debug_assert!(
+            Altered::of_field(coord, self.brick(coord), brick.as_ref())
+                .span()
+                .is_none_or(|(lo, hi)| altered.holds(lo, hi)),
+            "a voxel is changed that would not be marked"
+        );
+        if altered.is_none() {
+            match (self.brick(coord), brick) {
+                (Some(Brick::Dense(_)), Some(tile @ Brick::Uniform(_))) => {
+                    self.insert_brick(coord, tile);
+                }
+                (Some(_), None) => drop(self.take_brick(coord)),
+                _ => {}
+            }
+            return false;
+        }
+        self.field_altered(coord, altered);
         let prior = match brick {
             Some(brick) => self.bricks.insert(coord, brick),
             None => self.bricks.remove(&coord),
         };
-        let Some(recorder) = self.recorder.as_mut() else {
-            return;
-        };
-        recorder.entry(coord).or_insert(prior);
+        if let Some(recorder) = self.recorder.as_mut() {
+            recorder.entry(coord).or_insert(prior);
+        }
+        true
     }
 
     /// World space bounds of the SURFACE, or `None` when there is none.
@@ -3474,7 +3518,7 @@ mod tests {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 12.0);
         let cell = IVec3::new(0, 0, 24);
-        volume.mask_mut().write(cell, PROTECTED);
+        volume.mask_mut_unrecorded().write(cell, PROTECTED);
         volume.paint_mut().write(cell, [1, 2, 3, 255]);
         let shape = volume.shape_only();
         assert_eq!(shape.voxel_size(), volume.voxel_size());
@@ -4005,7 +4049,7 @@ mod tests {
         volume.mesh_brick(coord, &mut scratch, &mut before);
         assert!(before.mask.contains(&PROTECTED), "the fixture masked nothing");
 
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         let mut after = BrickMesh::default();
         volume.mesh_brick(coord, &mut scratch, &mut after);
         assert_eq!(before.mask, after.mask, "the polarity was baked into the attribute");
@@ -4285,12 +4329,12 @@ mod tests {
                         // collapse to a tile and the dense case is the one
                         // being measured.
                         let value = if (x, y, z) == (0, 0, 0) { 128 } else { crate::PROTECTED };
-                        volume.mask_mut().write(origin + IVec3::new(x, y, z), value);
+                        volume.mask_mut_unrecorded().write(origin + IVec3::new(x, y, z), value);
                     }
                 }
             }
         }
-        volume.mask_mut().collapse();
+        volume.mask_mut_unrecorded().collapse();
 
         let after = volume.stats();
         assert_eq!(after.mask_bricks, coords.len());
@@ -4318,7 +4362,7 @@ mod tests {
         let mut source = Volume::new(0.5);
         source.seed_sphere(Vec3::ZERO, 20.0);
         let cell = IVec3::new(3, 4, 5);
-        source.mask_mut().write(cell, crate::PROTECTED);
+        source.mask_mut_unrecorded().write(cell, crate::PROTECTED);
 
         let offset = IVec3::new(2, 0, 0);
         let copy = source.duplicated(offset);

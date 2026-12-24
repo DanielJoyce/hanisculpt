@@ -4692,7 +4692,7 @@ cost the same.
    the paint's, 3,706 ms are the merge's union, which is a loop of its own and
    wants a mend of its own, 738 the resample's, and about 1,200 `edit_paint`'s.
    The marks (issue 664) are the last part of this step: at most 865 ms of the
-   whole table.
+   whole table. (Done since: "An edit marks what it changed", below.)
 2. **Step 4 next, long work off the drawing thread.** Seven operations hold it
    for over 100 ms in one message that is not copying: the merge, the resample,
    the revolve, the ball, the loop, the masked Move and the straight cut. The
@@ -5457,6 +5457,88 @@ it is shared and never too little.
 Not done: the autosave, which could write a copy on a thread of its own, and the
 save of a document past half the memory ceiling, which still holds the window
 (both are issue 661).
+
+### An edit marks what it changed (2026-12-24, issues 508 and 664)
+
+An edit marked for the remesh every block its box reached, changed or not. It
+now marks by the box round the voxels it changed in each block, grown by what a
+mesh reads past them (`volume/altered.rs`), and so do undo, a stamp set down
+again, a cut and a merge. How many blocks the operations of the profile mark, by
+`what_the_operations_count`, which the load does not touch:
+
+| | Marked, before | After | Drawn differently |
+|---|---:|---:|---:|
+| Draw, 3 mm | 928 | 462 | 208 |
+| Draw, largest | 3,536 | 681 | 276 |
+| Smooth, largest | 3,536 | 620 | 279 |
+| Move, largest, over a mask | 7,352 | 3,932 | 974 |
+| Move, largest, no mask | 7,389 | 3,307 | 1,556 |
+| Paint, 3 mm | 772 | 425 | 191 |
+| A ball set down, 240 px | 43,355 | 42,521 | 11,534 |
+| A map set down, at its largest | 2,848 | 1,376 | 811 |
+| A straight cut | 7,498 | 5,485 | 2,029 |
+| A drawn cut, a loop | 3,064 | 2,100 | 1,016 |
+| A revolve | 4,960 | 4,960 | 1,379 |
+| A merge of two bodies | 23,293 | 23,293 | 4,223 |
+| A resample to half the voxel | 23,293 | 23,293 | 5,230 |
+| An undo of the wide Smooth | 315 | 159 | 65 |
+
+The ball, the revolve, the merge and the resample mark whole bodies, for reasons
+of their own, and are as they were. Without those four it is 5.0 marked for one
+drawn differently before and 2.5 after (arithmetic). What is left over is the
+grown box: a mesh reads two voxels past its block, and what is there does not
+always change its triangles.
+
+**The times**, by `what_the_operations_take`, in ms: `main` before the change and
+again after it, with the change between. The load at the beginning of the three
+runs was 6.7, 8.2 and 7.3. The six operations whose meshing moved most:
+
+| | Whole, before | After | Meshing, before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 85.8, 85.5 | 80.2 | 18.4, 18.3 | 14.0 |
+| Draw, largest | 166.3, 166.2 | 150.3 | 31.9, 32.5 | 16.5 |
+| Smooth, largest | 155.3, 153.5 | 137.6 | 32.5, 32.5 | 14.8 |
+| Move, largest, over a mask | 1,649.1, 1,669.0 | 1,670.7 | 87.5, 87.9 | 64.2 |
+| Move, largest, no mask | 712.8, 707.3 | 745.0 | 96.3, 96.8 | 69.8 |
+| A map set down, at its largest | 208.2, 208.0 | 207.6 | 38.1, 37.6 | 30.7 |
+
+The two Moves are no quicker as a whole: meshing is a small part of them, and the
+whole of the second went from 680 to 745 over four runs with the change in. The
+straight cut is even (118.0 and 119.4, then 121.6): it saves 6 ms of meshing and
+spends 10 on finding what it changed of blocks it used to drop unread. The merge
+is 398.6 and 399.4, then 405.8. The map copies for 8.7 ms where it was 3.4, and
+the undo for 6.0 where it was 4.3 and 4.4: they read what they put back. Meshing over the whole table is 940 and 956
+before and 840 after (arithmetic).
+
+**A stroke**, by `what_a_stroke_costs` in the same three runs, edit and remesh
+over the stroke, in ms:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, the ball it opens with, 3 mm | 22.1 + 28.4, 22.4 + 30.7 | 23.8 + 30.4 |
+| Smooth, the same | 48.7 + 28.8, 49.0 + 27.0 | 49.9 + 30.1 |
+| Draw, four times the voxels across, 3 mm | 173.9 + 69.9, 174.3 + 70.0 | 175.4 + 58.1 |
+| Draw, four times the voxels across, 8 mm | 479.5 + 113.9, 449.2 + 107.6 | 418.3 + 77.5 |
+| Smooth, four times the voxels across, 8 mm | 438.3 + 114.7, 422.3 + 101.3 | 450.5 + 83.5 |
+
+On the smallest model the edit is about 1 ms longer over a stroke of 122 frames.
+Fewer blocks are meshed there (492 where it was 604), and what that saves is
+less than these two rows differ by between runs of one build.
+
+**The first try was slower than what it saved.** It compared every voxel of
+every row that had changed. The merge went from 397 to 496 ms, the straight cut
+from 120 to 140, and the largest Draw from 168 to 185. Three things put that
+right. A block's box is looked for from its faces inward, no further than the
+first change. A brush does not look at a row that the box so far has in it. And a
+block that a merge brings where there was none is marked whole, not read.
+
+The instrument was at fault in one row: the strokes made before its undo left
+meshes the renderer was never given, and each counted as drawn differently by
+the undo. 120 was 65. It now also fails if an operation leaves a block drawn as
+it was that ought to be drawn differently.
+
+Not done: the merge, a split, a new body and the resample still have the
+application mark every body whole.
 
 ## One table of sections (issue 436, 2026-12-17)
 
