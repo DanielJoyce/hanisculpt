@@ -4203,6 +4203,35 @@ finest level of up to 256 MB (arithmetic), which is kept until the library
 is read again; one that leans no further than its own half-width, about
 27 MB, and the Stud's is about 4.
 
+### A map over the end of a model (2026-12-24, issue 707)
+
+Where a model ends inside a map's square the ground is now taken to go on,
+and not to be half a square down. Not a change for speed: what is said here is
+that it costs none. Where the ground ends there is a little less to ask, since
+the shape is no longer draped down a cliff.
+
+Release, a cloud container of 4 processors (Xeon at 2.30 GHz), load 2.6 to
+3.2 with nothing else building, `main` (`3bfb9aa`) and the branch by turns,
+six runs of each. The median of the runs, each the median of 20 stamps
+(`what_a_stamp_costs`, which now has a ball of 60 voxels besides the one of
+200), milliseconds, at 240 voxels across:
+
+| | Ball | Before | After | Blocks asked, before | after |
+|---|---:|---:|---:|---:|---:|
+| Stud | 200 | 20.8 | 20.5 | 13,418 | the same |
+| Horn | 200 | 11.3 | 11.4 | 6,949 | the same |
+| Shingle | 200 | 15.3 | 15.2 | 9,880 | the same |
+| Leaning | 200 | 48.4 | 48.1 | 32,469 | 32,381 |
+| Stud | 60 | 24.8 | 22.7 | 16,790 | 15,162 |
+| Horn | 60 | 13.0 | 13.0 | 8,310 | 8,057 |
+| Shingle | 60 | 18.6 | 16.5 | 12,417 | 10,794 |
+| Leaning | 60 | 45.6 | 45.0 | 31,527 | 29,540 |
+
+A whole move in Sculpt at the map's largest, by `what_a_move_of_a_map_costs`,
+the median of three runs: Stud 44.1 before and 44.6 after, Horn 28.1 and 28.9,
+Shingle 43.0 (37.8 to 45.8) and 45.5 (44.6 to 45.6), which is within what the
+runs differ by.
+
 ### A map that leans past its square (2026-12-24, issue 670)
 
 Such a map was hollow past the square's edge, since a voxel deep in the
