@@ -5061,8 +5061,9 @@ of each).
 Rows are the most of a resample's gain, and the question asked of the brick
 halves what they leave. With rows, asking of smaller boxes too was not tried.
 
-**The whole resample**, by the two instruments of the operations: the counts
-once each, the times twice each, one straight after the other. The load
+**The whole resample**, by the two instruments of the operations, while it
+still held the window (c65d7de6 and f93164f7): the counts once each, the times
+twice each, one straight after the other. The load
 was 7.57 and 5.53 before the runs after the change, and 8.84 and 8.83 before the
 runs before it.
 
@@ -5083,8 +5084,38 @@ written are the same, and the other fourteen operations have every count the
 same. The scanning and the meshing were not touched; that they came out lower,
 and the paint too, is the state of the machine and not this work.
 
-- **Not done.** The mask and the paint of a resample are 1,000 of the 1,261 ms
-  left. They are rebuilt by loops of their own. A quarter turn (`rotate.rs`)
+**Beside the window**, with the two sections before this one in it, which is
+what a user has. Before is 5a36a2c5's `hani-core/src` in the tree of after,
+8235f568: two runs of each by `what_the_operations_take`, release, the machine
+to itself, the same laptop. The load was 6.29 before the first run and 9.36 after
+the second without the change, and 5.77 and 6.42 with it.
+
+| A resample to half the voxel, ms | Before | After |
+|---|---:|---:|
+| The whole, from the press to the frame that lands it | 3,177.6, 3,331.7 | 1,109.6, 1,110.5 |
+| The longest message, which is that frame | 272.6, 264.1 | 206.3, 207.4 |
+| of it, meshing | 177.8, 170.1 | 132.1, 132.6 |
+| of it, scanning | 67.2, 66.7 | 50.7, 50.8 |
+| The copy at the press | 17.2, 17.4 | 17.1, 17.3 |
+
+Nothing of the frame was changed, and why its meshing and scanning are a
+quarter less again is not known. Of the other rows only a Move with no mask is
+out of what two runs differ by, 968.9 and 865.2 before and 710.9 and 705.3
+after. What it calls was only moved, a blend and a row's bits given names of
+their own, and that is not explained either.
+
+**What the status line counts by.** By throwaway timers round the three parts
+in three runs of the same resample (load 3.51 to 8.67 at their ends), 1,154 full
+bricks of field took 59 to 65 ms, 366 of mask 129 to 138 and 1,154 of paint 686
+to 700: about 52, 360 and 600 microseconds a brick, so a brick is counted as 1, 7
+and 11 (`resample.rs`). They are of that body: a throwaway probe of the core
+alone, on a 60 mm ball whose paint changes every eight voxels, had 60, 301 and
+314 (medians of five, load 6.60 after). The same ball at 0.0625 mm took 147 ms to
+twice the voxel, the field 93 of them, so the weights are those of *finer*. All
+three are told a brick at a time.
+
+- **Not done.** The mask and the paint of a resample are about 830 of the 1,110
+  ms left. They are rebuilt by loops of their own. A quarter turn (`rotate.rs`)
   moves whole bricks and blends nothing, so there was nothing to skip.
 - **Coarser, a solid brick is stored in detail.** To 1.11 times the voxel, 914
   of 1,882 bricks kept are 32,768 copies of one value, -2.7, for the end of the
