@@ -230,6 +230,14 @@ impl Volume {
     }
 }
 
+/// The places that reach a brick, and room for what each of them gives one
+/// voxel: kept with the brick, since there may be [`Symmetry::MAX_TWINS`].
+#[derive(Debug, Default)]
+struct Reached {
+    places: Vec<usize>,
+    shares: Vec<(f32, usize)>,
+}
+
 /// One place the brush is set down: how it reaches, and the mean there.
 struct Place<R, P> {
     asks: Asks,
@@ -275,7 +283,7 @@ impl Brush {
 
         // Every mean before any of them is written.
         let mut places = Vec::new();
-        let mut visits: Vec<Visit<Vec<usize>>> = Vec::new();
+        let mut visits: Vec<Visit<Reached>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
         for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
             let asks = Asks::of(&stamp, &twin, flip, voxel_size);
@@ -284,12 +292,12 @@ impl Brush {
             };
             for (coord, lo, hi) in dab_bricks(volume, self, &twin, &asks) {
                 let at = *visit_of.entry(coord).or_insert_with(|| {
-                    visits.push(Visit { coord, lo, hi, state: Vec::new() });
+                    visits.push(Visit { coord, lo, hi, state: Reached::default() });
                     visits.len() - 1
                 });
                 let visit = &mut visits[at];
                 (visit.lo, visit.hi) = (visit.lo.min(lo), visit.hi.max(hi));
-                visit.state.push(places.len());
+                visit.state.places.push(places.len());
             }
             places.push(Place {
                 asks,
@@ -322,7 +330,7 @@ impl Brush {
                     let own = film.unwrap_or_else(|| Film::of(held, varnish));
                     film = Some(own.toward(&places[place].mean, share));
                 };
-                if let [place] = reached[..] {
+                if let [place] = reached.places[..] {
                     if let Some(share) = share_of(place) {
                         blend(share, place);
                     }
@@ -331,15 +339,11 @@ impl Brush {
                     // of the copies: beside a mirror's plane two places reach a
                     // voxel, and its image by the same two shares the other way
                     // about.
-                    let mut shares = [(0.0, 0); Symmetry::MAX_TWINS];
-                    let mut count = 0;
-                    for place in reached.iter().copied() {
-                        if let Some(share) = share_of(place) {
-                            shares[count] = (share, place);
-                            count += 1;
-                        }
-                    }
-                    let shares = &mut shares[..count];
+                    let Reached { places, shares } = reached;
+                    shares.clear();
+                    shares.extend(
+                        places.iter().filter_map(|place| Some((share_of(*place)?, *place))),
+                    );
                     shares.sort_by(|one, other| other.0.total_cmp(&one.0));
                     shares.iter().for_each(|(share, place)| blend(*share, *place));
                 }
