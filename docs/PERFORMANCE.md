@@ -5107,20 +5107,131 @@ their own, and that is not explained either.
 **What the status line counts by.** By throwaway timers round the three parts
 in three runs of the same resample (load 3.51 to 8.67 at their ends), 1,154 full
 bricks of field took 59 to 65 ms, 366 of mask 129 to 138 and 1,154 of paint 686
-to 700: about 52, 360 and 600 microseconds a brick, so a brick is counted as 1, 7
-and 11 (`resample.rs`). They are of that body: a throwaway probe of the core
+to 700: about 52, 360 and 600 microseconds a brick, so a brick was counted as 1, 7
+and 11 (`resample.rs`) until the section after this one. They are of that body: a throwaway probe of the core
 alone, on a 60 mm ball whose paint changes every eight voxels, had 60, 301 and
 314 (medians of five, load 6.60 after). The same ball at 0.0625 mm took 147 ms to
 twice the voxel, the field 93 of them, so the weights are those of *finer*. All
 three are told a brick at a time.
 
-- **Not done.** The mask and the paint of a resample are about 830 of the 1,110
-  ms left. They are rebuilt by loops of their own. A quarter turn (`rotate.rs`)
-  moves whole bricks and blends nothing, so there was nothing to skip.
+- **Not done here.** The mask and the paint of a resample are about 830 of the
+  1,110 ms left, in loops of their own: the next section. A quarter turn
+  (`rotate.rs`) moves whole bricks and blends nothing, so there was nothing to
+  skip.
 - **Coarser, a solid brick is stored in detail.** To 1.11 times the voxel, 914
   of 1,882 bricks kept are 32,768 copies of one value, -2.7, for the end of the
   old band rescaled is not the end of the new. That is what it was and is left
   as it was.
+
+### A mask and a paint made anew, only where they differ (2026-12-24, issue 667)
+
+What the section before left: a mask and a paint take the nearest old voxel for
+each new one and blend nothing, and a resample, a shift, a turn, a scale, a
+quarter turn and a deform each did it a voxel at a time, once for the mask and
+once for the paint. There is one gather for both now, and for all six,
+`hani-core/src/rebuild/sides.rs`.
+
+**Where the time went**, by a throwaway probe of the parts on one thread, to half
+the voxel, on the painted and half masked ball of `rebuild_costs` (30 mm in
+radius, 0.125 mm a voxel):
+
+| | Mask | Paint |
+|---|---:|---:|
+| New bricks asked of | 13,155 | 13,518 |
+| Answered by the old bricks | 9,137 | 2,593 |
+| Worked out | 4,018 | 10,925 |
+| of them, came to nothing | 832 | 5,775 |
+| of them, came to one value | 769 | 0 |
+| Of the voxels of the rest, nothing | 28% | 79% |
+| Finding the bricks to ask of, ms | 1.5 | 2.3 |
+| Working out where the voxels come from, and reading them, ms | 638 | 1,767 |
+| Looking for one value at the end, ms | 16.5 | 54.1 |
+| Storing, ms | 3.1 | 32.0 |
+
+So it was the loops' own arithmetic, a library call of `round` three times a
+voxel, and of the causes the operations share, visiting voxels that do not
+change.
+
+**What was done.** (1) `region::nearest` rounds as `round` does with no call, the
+same for every `f32` there is. (2) A new brick read from a box of one value is
+answered before it is opened: the bits of 676 say this of a field's bricks, and a
+mask and a paint keep none, so a box no larger than a brick is looked through.
+(3) A resample and a shift take each axis to itself, so where a row comes from is
+worked out once a brick, and what comes from one old brick is copied after one
+look for it. (4) A turn and a scale ask again of halves of the brick, by the
+walk the field has. (5) A quarter turn's mask and paint run across the cores.
+A deform has (1) and no more.
+
+**Every row of `rebuild_costs`** on that body and on one of 3 mm: release, 12
+threads of an i7-10850H and then one, the machine to itself, medians in ms of the
+whole operation, the field with it. The load was 7.86, 8.08 and 1.40 at the
+start, between and at the end of the runs before, and 6.14, 6.78 and 1.55 of
+those after. The bricks and the sum of every bit are the same in every row. The
+quarter turn was put in the example after the first runs: its before is of the
+commit that made the two loops one, the load 4.63 at the start.
+
+| Row | Before | After | Before, one thread | After, one thread |
+|---|---:|---:|---:|---:|
+| To half the voxel | 544.7 | 119.0 | 2,740.5 | 540.3 |
+| To nine tenths | 184.3 | 47.7 | 824.6 | 206.0 |
+| To twice | 45.5 | 31.2 | 159.6 | 99.6 |
+| A quarter turn | 185.5 | 41.4 | 231.8 | 232.6 |
+| Turned 30 degrees | 881.8 | 185.2 | 4,887.4 | 1,367.5 |
+| Scaled by 1.5 | 2,119.3 | 369.3 | 12,402.7 | 2,478.2 |
+| Shifted | 79.0 | 38.4 | 415.1 | 134.1 |
+| Twisted 90 degrees | 1,006.8 | 778.7 | 5,697.6 | 5,654.8 |
+| 3 mm, to half the voxel | 6.0 | 1.4 | 25.8 | 5.1 |
+| 3 mm, to nine tenths | 5.5 | 0.5 | 19.3 | 1.5 |
+| 3 mm, to twice | 1.8 | 0.9 | 4.5 | 2.7 |
+| 3 mm, a quarter turn | 2.0 | 0.7 | 1.9 | 2.1 |
+| 3 mm, turned 30 degrees | 17.8 | 3.7 | 100.0 | 16.7 |
+| 3 mm, scaled by 1.5 | 20.4 | 6.5 | 114.5 | 34.5 |
+| 3 mm, shifted | 1.6 | 0.4 | 5.2 | 1.3 |
+
+**A real painted sculpt**, by the same probe, in the tests' release build, so not
+to be set beside the table above: 0.25 mm a voxel, 335 full bricks of field, six
+layers with 1,363 full bricks of paint between them, and no mask. Medians of five
+in ms, 12 threads; the load was 6.82 at the start before and 7.04 after.
+
+| Row | Whole, before | Its paint | Whole, after | Its paint |
+|---|---:|---:|---:|---:|
+| To half the voxel | 870.0 | 1,047.4 | 135.8 | 59.4 |
+| To nine tenths | 332.9 | 301.4 | 59.3 | 23.3 |
+| To twice | 65.2 | 27.8 | 41.6 | 4.5 |
+| Turned 30 degrees | 576.2 | 523.7 | 146.5 | 91.5 |
+| Scaled by 1.5 | 1,271.4 | 1,177.3 | 266.1 | 186.4 |
+| Shifted | 93.6 | 61.2 | 55.9 | 21.4 |
+
+The whole and its paint are timed apart, which is how the first row has a part
+larger than its whole: that row is noisy. On one thread it is 4,968.5 before and
+407.7 after, its paint 4,862.6 and 215.7. Its paint came out as the ball's did:
+of the 2,501 bricks of its largest layer that were worked out 1,006 were nothing,
+and 72 in 100 of the voxels of the rest.
+
+**In the application**, *finer* on the large painted, masked body, two runs each,
+the load 5.45, 2.94 and 2.34 at the start, between and at the end of those after:
+
+| A resample to half the voxel | Before | After |
+|---|---:|---:|
+| The whole, from the press to the frame that lands it, ms | 1,109.6, 1,110.5 | 349.2, 344.2 |
+| The longest message, which is that frame, ms | 206.3, 207.4 | 218.4, 209.4 |
+| Voxels visited, M | 675.68 | 431.78 |
+| of them, the mask's | 141.26 | 86.61 |
+| of them, the paint's | 357.99 | 168.76 |
+
+The frame was not touched. The counts are taken with a line out of the
+instrument that threw away what a worker counted while the meshes were looked at;
+with it in, the mask read nought.
+
+**What the status line counts by.** By throwaway timers in the same two runs, 1,154
+full bricks of field took 61 and 65 ms, 366 of mask 13.4 and 13.4, and 1,154 of
+paint 37.9 and 38.2: about 54, 37 and 33 microseconds a brick, so a brick is
+counted as 3, 2 and 2.
+
+- **Not done.** A deform's mask and paint are still read a voxel at a time, and
+  where each voxel comes from is worked out again for every layer: a twist is no
+  quicker on one thread.
+- **Paint that no surface is near** is carried as it was.
 
 ## One table of sections (issue 436, 2026-12-17)
 
