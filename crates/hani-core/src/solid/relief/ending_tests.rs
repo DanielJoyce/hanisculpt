@@ -50,6 +50,10 @@ fn pieces(volume: &Volume) -> Vec<usize> {
 /// that line, and what there is is one piece with the slab. The ticket's
 /// bump stood on a second ground half a square down, and so did a dome that
 /// does not lean.
+///
+/// About 6 s of processor time, 2 s of the clock on 4 processors: each way a
+/// map can be raised over an end is one of the maps, and each of 48 stamps
+/// is read voxel by voxel.
 #[test]
 fn a_map_over_the_end_of_a_slab_is_what_it_is_on_one_that_goes_on() {
     let maps = [
