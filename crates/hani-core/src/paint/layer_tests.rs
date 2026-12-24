@@ -217,6 +217,89 @@ fn a_stack_is_saved_with_the_document() {
     assert!(has(&plain, Section::Paint), "the flattened paint was not written");
 }
 
+/// The layer of a body that was never given one, with each of its fields in
+/// turn made something else, and the field's name.
+///
+/// Every field is taken apart by name, with no `..`, so that a field added to
+/// [`LayerMeta`] does not build until it is one of these.
+fn each_field_changed() -> Vec<(&'static str, LayerMeta)> {
+    let first = ball().layers().metas().remove(0);
+    let LayerMeta { id, name, blend, opacity, visible, locked, metal, chrome } = first.clone();
+    assert_ne!(blend, Blend::Wash);
+    vec![
+        ("id", LayerMeta { id: id + 1, ..first.clone() }),
+        ("name", LayerMeta { name: format!("{name} of mine"), ..first.clone() }),
+        ("blend", LayerMeta { blend: Blend::Wash, ..first.clone() }),
+        ("opacity", LayerMeta { opacity: opacity / 2.0, ..first.clone() }),
+        ("visible", LayerMeta { visible: !visible, ..first.clone() }),
+        ("locked", LayerMeta { locked: !locked, ..first.clone() }),
+        ("metal", LayerMeta { metal: !metal, ..first.clone() }),
+        // Chrome is a kind of metal, and means nothing without it.
+        ("chrome", LayerMeta { metal: true, chrome: !chrome, ..first }),
+    ]
+}
+
+/// Whatever is changed of a body's only layer comes back by every road that
+/// puts a stack together: a setting undone and redone, a whole stack put
+/// back, the layers over it taken off, and a file (issue 708).
+#[test]
+fn a_bodys_only_layer_keeps_each_of_its_fields() {
+    use crate::project::{ProjectState, read, write};
+    let mut lost = Vec::new();
+    for (field, meta) in each_field_changed() {
+        let painted = || {
+            let mut volume = ball();
+            coat(&mut volume, RED);
+            volume
+        };
+        let mut keeps = |road: &str, volume: &Volume| {
+            if volume.layers().metas() != [meta.clone()] {
+                lost.push(format!("{field}, {road}"));
+            }
+            assert_eq!(at(volume, ON), vec![RED], "{field}, {road}: the paint");
+        };
+
+        let mut whole = painted();
+        let mut state = whole.layer_state();
+        state.metas = vec![meta.clone()];
+        let before = whole.restore_layers(state);
+        keeps("put back whole", &whole);
+
+        let mut doc = Document::from_volume(whole);
+        let body = doc.active();
+        let mut history = History::new(1 << 30);
+        history.push(Entry::new(vec![Change::Layers { body, state: Box::new(before) }]));
+        history.undo(&mut doc, &[true]);
+        history.redo(&mut doc, &[true]);
+        keeps("a stack redone", doc.volume(body).expect("a body"));
+
+        // A setting is a change of the same layer, so its id is the one it had.
+        if field != "id" {
+            let mut doc = Document::from_volume(painted());
+            let body = doc.active();
+            let volume = doc.volume_mut(body).expect("a body");
+            let (metas, active) = (volume.layers().metas(), volume.layers().active_id());
+            volume.set_layer_meta(0, meta.clone());
+            let mut history = History::new(1 << 30);
+            history.push(Entry::new(vec![Change::LayerSettings { body, metas, active }]));
+            history.undo(&mut doc, &[true]);
+            history.redo(&mut doc, &[true]);
+            keeps("a setting redone", doc.volume(body).expect("a body"));
+        }
+
+        let mut bytes = Vec::new();
+        write(&mut bytes, &doc, &ProjectState::default()).expect("writing to memory");
+        let (back, _) = read(&mut &bytes[..]).expect("a file just written");
+        keeps("saved and opened", back.volume(back.active()).expect("the body"));
+
+        let under = doc.volume_mut(body).expect("a body");
+        let over = under.add_layer("Over", Blend::Normal).expect("room");
+        let _ = under.take_layers(&[over]);
+        keeps("a layer over it taken off", under);
+    }
+    assert!(lost.is_empty(), "lost: {lost:#?}");
+}
+
 /// One change to a stack.
 #[derive(Debug, Clone)]
 enum Step {
