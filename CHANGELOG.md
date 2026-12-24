@@ -36,6 +36,11 @@ before it, see the
   changed while it was being stored. It now asks again.
 - Deleting the stored copy of the sculpt you have open now marks it unsaved.
 
+### Fixed: the same Fill could give two slightly different paints
+
+A Fill of a sculpted surface could take a few spots just under or over the
+surface one time and not the next. It now takes the same area every time.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until
@@ -131,6 +136,14 @@ closed, is no longer made.
 On a small part, or on thin or uneven ground, a map about as wide as what
 it was set on could be set down with square pieces of it missing. It no
 longer is. Elsewhere what is set down is the same as before.
+
+### Fixed: a displacement map that leans past its square is solid there
+
+A map of your own whose shape leans out past the edge of its square, and is
+more than a few voxels thick there, was set down with a hollow in it. It is
+solid through now, and where the model ends short of the map no thin sheet
+is left beside it. *Stud*, *Horn* and *Shingle* do not lean that far, and
+are as they were.
 
 ### Changed: a stroke along a sketched line is laid as you watch
 

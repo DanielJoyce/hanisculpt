@@ -60,7 +60,10 @@ were already running. The lead's own cache is not this setting's.
    report: what holds the merge, what is a ticket, what it could not break.
 4. What holds the merge goes back to the same fixer as a second commit,
    gated by `scripts/gate.sh --tests NAME...`, and the same reviewer re-checks it.
-   A third failed round goes to a Fable agent.
+   A third failed round goes to a `fixer-hard` agent, which is a fixer at
+   xhigh effort (effort is set by an agent's definition and not on the
+   call), and to a Fable agent if that is stuck too. A ticket whose design
+   is the work may start with a `fixer-hard`.
 5. `/land`: CI green on the pull request's head, a merge commit, the session's branch and `pages`
    brought forward, the on-screen checks added to issue 299, the agents
    shut down, the worktrees removed.
