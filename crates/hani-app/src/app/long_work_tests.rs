@@ -504,6 +504,25 @@ fn a_new_sculpt_while_it_runs_is_left_alone() {
     assert!(!app.unsaved, "a work thrown away marked the new document");
 }
 
+/// Open while it runs, of a file with the same bodies under the same rows:
+/// it is another document all the same, and nothing is laid over it.
+#[test]
+fn a_file_opened_while_it_runs_is_left_alone() {
+    let folder = Scratch::new("long-work-open");
+    let path = folder.join("sculpt.hani");
+    let mut app = two_bodies();
+    app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+    app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+    app.save_project(&path);
+    let hold = resampling(&mut app);
+    app.open_project(&path);
+    let opened = in_a_file(&app);
+    let_it_land(&mut app, hold);
+    assert_eq!(app.status, THROWN_AWAY);
+    assert_same_bytes(&in_a_file(&app), &opened, "the document opened");
+    assert!(!app.unsaved, "a work thrown away marked the document opened");
+}
+
 /// Closing the window waits for no long work, and asks about none: with
 /// nothing unsaved it closes at the press.
 #[test]
