@@ -218,7 +218,11 @@ fn every_end_of_a_row_is_handed_over_every_face() {
         let noise = RefCell::new(Noise::seeded(13));
         body_of(-1..=0, |_| {
             let drawn = noise.borrow_mut().next();
-            if drawn % 4 == 0 { (drawn >> 40) as f32 / (1 << 23) as f32 - 1.0 } else { OUTSIDE }
+            if drawn.is_multiple_of(4) {
+                (drawn >> 40) as f32 / (1 << 23) as f32 - 1.0
+            } else {
+                OUTSIDE
+            }
         })
     };
     agrees(body, "noise");
