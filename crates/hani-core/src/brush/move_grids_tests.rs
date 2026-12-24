@@ -4,7 +4,8 @@
 //! it does not change, and writes the rest across the cores. Held here to the
 //! same Move with every brick of its box visited, a voxel at a time on one
 //! core: the field, the mask as it is stored, the paint of every layer, and
-//! what undo and redo make of them, all to the bit (issue 667).
+//! what undo and redo make of them, all to the bit (issue 667). What it marks is
+//! held to what is drawn differently.
 //!
 //! The drag goes out and comes back. That is where a skip is easily wrong: a
 //! brick the lock knows as one value, that a longer drag has since written,
@@ -18,8 +19,8 @@ use super::*;
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::paint::layers::Blend;
-use crate::testing::same_grids;
 use crate::testing::tally::{Grid, Tally, counted};
+use crate::testing::{assert_marked_where_drawn_differently, meshes, same_grids};
 use crate::volume::without_settled;
 
 const CENTRE: Vec3 = Vec3::splat(48.0);
@@ -186,6 +187,35 @@ proptest! {
         let drags = [out * 0.5, out, out * back];
         let agreed = both_ways(&start, (&brush, at), symmetry, &drags);
         prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
+    }
+
+    /// After each event of such a drag, every brick drawn differently is
+    /// marked, whichever of the three grids it is drawn differently for.
+    #[test]
+    fn each_drag_of_a_move_marks_what_is_drawn_differently(
+        masking in masking(),
+        at in grip(),
+        symmetry in symmetry(),
+        radius in 8.0_f32..30.0,
+        out in prop::array::uniform3(-20.0_f32..20.0),
+        back in prop_oneof![Just(0.0_f32), 0.0_f32..0.6],
+    ) {
+        let mut volume = body(masking, false);
+        let brush = Brush { kind: BrushKind::Move, radius, strength: 0.9, ..Brush::default() };
+        let out = Vec3::from_array(out);
+        let mut before = meshes(&volume);
+        volume.begin_stroke();
+        let mut stroke = MoveStroke::new();
+        let mut scratch = BrushScratch::new();
+        stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry.0, symmetry.1);
+        for drag in [out, out * back] {
+            stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
+            let mut marked = Vec::new();
+            volume.take_dirty(&mut marked);
+            let after = meshes(&volume);
+            assert_marked_where_drawn_differently(&before, &after, &marked, "a drag of a Move");
+            before = after;
+        }
     }
 }
 

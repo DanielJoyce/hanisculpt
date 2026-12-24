@@ -144,19 +144,26 @@ proptest! {
         prop_assert!(agreed.is_ok(), "{}", agreed.unwrap_err());
     }
 
-    /// Whatever box is written at the surface, by a border, every brick drawn differently after it is
-    /// marked. The mask shows as the overlay, which a mesh carries.
+    /// Whatever box of the mask or of the paint is written at the surface, by
+    /// a border, every brick drawn differently after it is marked. The mask
+    /// shows as the overlay, which a mesh carries.
     #[test]
-    fn an_edit_of_the_mask_marks_what_is_drawn_differently(
+    fn an_edit_of_the_mask_or_the_paint_marks_what_is_drawn_differently(
         (lo, hi) in by_a_border(),
         value in any::<u8>(),
+        paint in any::<bool>(),
     ) {
         let mut volume = body(false);
         let before = meshes(&volume);
-        volume.edit_mask(lo, hi, |_, _, _| value);
+        if paint {
+            volume.edit_paint(lo, hi, |_, _, _, _| [value, 40, 200, 255]);
+        } else {
+            volume.edit_mask(lo, hi, |_, _, _| value);
+        }
         let mut marked = Vec::new();
         volume.take_dirty(&mut marked);
-        assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, "a mask box");
+        let what = if paint { "a box of paint" } else { "a box of mask" };
+        assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, what);
     }
 }
 
