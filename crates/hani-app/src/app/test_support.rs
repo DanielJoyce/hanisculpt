@@ -45,18 +45,29 @@ pub(super) fn app() -> Hani {
 /// application on its thread, as [`app`]'s folders are
 /// (`Places::of_this_test`).
 pub(super) fn app_of_its_own() -> Hani {
+    app_of_its_own_over(MODEL_RADIUS_MM)
+}
+
+/// [`app_of_its_own`], over a starting ball `radius_mm` from its middle to
+/// its surface ([`with_ball`]).
+pub(super) fn app_of_its_own_over(radius_mm: f32) -> Hani {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = crate::paths::test_root().join(format!("own-{next}"));
     let _ = std::fs::remove_dir_all(&root);
-    app_over(crate::paths::Places::under(&root))
+    window(crate::paths::Places::under(&root), radius_mm)
 }
 
 /// An application built over `places`, as the application started again
 /// over the same folders would be.
 pub(super) fn app_over(places: crate::paths::Places) -> Hani {
+    window(places, MODEL_RADIUS_MM)
+}
+
+fn window(places: crate::paths::Places, radius_mm: f32) -> Hani {
     let settings = crate::settings::Settings::load(&places);
-    Hani::with_devices(crate::tablet::Tablet::inert(), SpaceMouse::inert(), places, settings)
+    let (tablet, puck) = (crate::tablet::Tablet::inert(), SpaceMouse::inert());
+    Hani::with_devices(tablet, puck, places, settings, radius_mm)
 }
 
 /// An application whose document is a ball `radius_mm` across from its
@@ -68,15 +79,9 @@ pub(super) fn app_over(places: crate::paths::Places) -> Hani {
 /// redistance, bake and remesh over it a tenth of the work. Not for a test
 /// that aims at pixels where the 30 mm ball is.
 ///
-/// The document is swapped by `reset_sculpt_to` (`app/document_io.rs`),
-/// the path File > New takes, so the camera, the history and the meshes are
-/// this ball's. The application is built on the 30 mm ball first: 17 ms on
-/// twelve threads and 53 ms on one in the dev profile, measured (issue 631,
-/// `docs/PERFORMANCE.md`).
+/// The application starts on this ball, so the 30 mm one is not asked for.
 pub(super) fn with_ball(radius_mm: f32) -> Hani {
-    let mut app = app();
-    app.reset_sculpt_to(radius_mm);
-    app
+    Hani::with_tablet_over(crate::tablet::Tablet::inert(), radius_mm)
 }
 
 /// Give `app` a memory ceiling of `bytes` in place of the one set in

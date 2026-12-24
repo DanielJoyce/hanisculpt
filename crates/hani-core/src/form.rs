@@ -354,6 +354,8 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brick::Brick;
+    use crate::testing::voxels_that_differ;
     use std::sync::LazyLock;
 
     const CENTRE: Vec3 = Vec3::splat(64.0);
@@ -366,23 +368,13 @@ mod tests {
     /// eight voxels from crest to crest.
     const LEVEL: usize = 2;
 
-    /// Every voxel of the fixture's box holds the same value in both, to
-    /// the bit. Values and not bricks: a copy may keep a brick that is all
-    /// one value as that value, which is the same field stored differently.
+    /// Every voxel of either holds the same value in both, to the bit.
+    /// Values and not bricks: a copy may keep a brick that is all one value
+    /// as that value, which is the same field stored differently.
     #[track_caller]
     fn assert_same_values(one: &Volume, other: &Volume, what: &str) {
-        for z in 0..128 {
-            for y in 0..128 {
-                for x in 0..128 {
-                    let voxel = IVec3::new(x, y, z);
-                    assert_eq!(
-                        one.sample_voxel(voxel).to_bits(),
-                        other.sample_voxel(voxel).to_bits(),
-                        "{what}: {voxel} differs"
-                    );
-                }
-            }
-        }
+        let (differ, most) = voxels_that_differ(one, other);
+        assert_eq!(differ, 0, "{what}: that many voxels differ, by up to {most}");
     }
 
     fn latitude(direction: Vec3) -> f32 {
@@ -475,13 +467,17 @@ mod tests {
     #[test]
     fn the_fixture_is_a_ball_with_a_ripple_on_it() {
         let ball = rippled_ball();
-        for z in 0..128 {
-            for y in 0..128 {
-                for x in 0..128 {
-                    let value = ball.sample_voxel(IVec3::new(x, y, z));
-                    assert!(value.is_finite(), "the fixture holds {value} at {x} {y} {z}");
-                }
-            }
+        // Of its bricks, and not a voxel at a time over the box: over an
+        // empty volume that loop does nothing, so the compiler took all
+        // 128 x 128 x 128 of it for free, unrolled it, and was at it for
+        // more than twelve minutes (issue 650).
+        for coord in ball.brick_coords() {
+            let finite = match ball.brick(coord) {
+                Some(Brick::Dense(values)) => values.iter().all(|value| value.is_finite()),
+                Some(Brick::Uniform(value)) => value.is_finite(),
+                None => unreachable!("a brick the ball stores"),
+            };
+            assert!(finite, "the fixture holds what is not a number in the brick at {coord:?}");
         }
         let (mean, ripple) = mean_and_ripple(&ball);
         assert!((mean - RADIUS).abs() < 0.1, "the ball's mean radius is {mean}");

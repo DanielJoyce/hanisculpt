@@ -19,7 +19,7 @@ binary, which waiting behind other work does not add to.
 
 **The caps are for GitHub's runners alone.** Processor time is a matter of the
 processor too: the same commit's engine tests took 544 to 588 s on one of
-GitHub's models and 781 s on another. So a cap is written for `REFERENCE`, and
+GitHub's models and 781 and 810 s on another. So a cap is written for `REFERENCE`, and
 `MACHINES` has what each other model takes of it. Nothing holds the caps on a
 desktop, whose processor is another again and is shared with other work.
 
@@ -59,8 +59,8 @@ from typing import NamedTuple
 # tests cost"). Every binary named here must have run. One that is not named is
 # held to OTHERS.
 CAPS = {
-    "hanisculpt": 1360,
-    "hani_core": 680,
+    "hanisculpt": 1200,
+    "hani_core": 495,
     "offscreen": 122,
     "hostile_meshes": 24,
 }
@@ -71,8 +71,8 @@ OTHERS = 5
 A_TEST = 35
 LET_OVER = {
     "brush::stamp::tests::passing_over_bricks_changes_nothing_of_a_press": (
-        160,
-        "its drags are drawn at random, 32 of them; 44 to 118 s were measured (issue 650)",
+        70,
+        "its 24 drags are drawn at random; the dearest of seven runs took 1.6 times the cheapest (issue 650)",
     ),
     "brush::stamp::tests::a_drag_mirrored_twice_passes_over_the_bricks_it_cannot_change": (
         45,
@@ -89,7 +89,7 @@ MACHINES = {
     REFERENCE: {ANY: 1.0},
     "AMD EPYC 9V74 80-Core Processor": {"hanisculpt": 1.02, "hani_core": 1.10, ANY: 1.27},
     "AMD EPYC 7763 64-Core Processor": {"hanisculpt": 1.22, "hani_core": 1.40, ANY: 1.44},
-    "INTEL(R) XEON(R) PLATINUM 8573C": {"hanisculpt": 1.25, "hani_core": 1.21, ANY: 1.24},
+    "INTEL(R) XEON(R) PLATINUM 8573C": {"hanisculpt": 1.30, "hani_core": 1.30, ANY: 1.24},
     "Intel(R) Xeon(R) 6973P-C": {"hanisculpt": 1.22, "hani_core": 1.19, ANY: 1.25},
     "AMD EPYC 9V45 96-Core Processor": {"hanisculpt": 0.80, "hani_core": 0.82, ANY: 1.05},
     "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": {"hanisculpt": 1.45, "hani_core": 1.58, ANY: 1.38},

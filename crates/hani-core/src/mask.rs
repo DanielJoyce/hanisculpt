@@ -1010,12 +1010,12 @@ impl MaskField {
         let data = brick.make_dense();
         for z in 0..BRICK_DIM {
             for y in 0..BRICK_DIM {
+                let across = Across::of(padded, y + 1, z + 1);
                 for x in 0..BRICK_DIM {
                     let held = padded[padded_index(x + 1, y + 1, z + 1)];
-                    let target = kernel(padded, filter, x + 1, y + 1, z + 1);
+                    let target = across.kernel(filter, held, x + 1);
                     let blended = held as f32 + (target - held as f32) * amount;
-                    let protection = blended.round().clamp(0.0, PROTECTED as f32) as u8;
-                    data[brick_index(x, y, z)] = self.resolve(protection);
+                    data[brick_index(x, y, z)] = self.resolve(nearest_byte(blended));
                 }
             }
         }
@@ -1526,40 +1526,63 @@ fn padded_index(x: usize, y: usize, z: usize) -> usize {
     x + y * PADDED_DIM + z * PADDED_DIM * PADDED_DIM
 }
 
-/// What one filter makes of the 27 protection values around a voxel.
-///
-/// Coordinates are into the padded block, so the caller passes the CENTRE and
-/// every neighbour is in range by construction -- there is no bounds test in
-/// here and there must not be one, because this runs 27 times per voxel over
-/// 32,768 voxels a brick.
+/// `value.round()` held to 0 to 255, halves going up, without the call into
+/// the maths library that `round` is on a processor taken at its plainest.
 #[inline]
-fn kernel(padded: &[u8], filter: MaskFilter, x: usize, y: usize, z: usize) -> f32 {
-    let mut sum = 0u32;
-    let mut lowest = PROTECTED;
-    let mut highest = UNMASKED;
-    for dz in 0..3 {
-        for dy in 0..3 {
-            for dx in 0..3 {
-                let value = padded[padded_index(x + dx - 1, y + dy - 1, z + dz - 1)];
-                sum += value as u32;
-                lowest = lowest.min(value);
-                highest = highest.max(value);
+fn nearest_byte(value: f32) -> u8 {
+    let whole = value as u8;
+    whole.saturating_add((value - whole as f32 >= 0.5) as u8)
+}
+
+/// One row of a padded block along x, each place holding what the nine
+/// protection values across y and z come to there. Three places side by side
+/// are then the 27 round a voxel, and a row is gathered once and not 27 times.
+struct Across {
+    sum: [u16; PADDED_DIM],
+    lowest: [u8; PADDED_DIM],
+    highest: [u8; PADDED_DIM],
+}
+
+impl Across {
+    /// The row through `y` and `z` of the padded block, which are the CENTRE:
+    /// every neighbour is in range by construction.
+    #[inline]
+    fn of(padded: &[u8], y: usize, z: usize) -> Self {
+        let mut across = Across {
+            sum: [0; PADDED_DIM],
+            lowest: [PROTECTED; PADDED_DIM],
+            highest: [UNMASKED; PADDED_DIM],
+        };
+        for (dy, dz) in (0..9).map(|at| (at % 3, at / 3)) {
+            let from = padded_index(0, y + dy - 1, z + dz - 1);
+            for (x, value) in padded[from..from + PADDED_DIM].iter().enumerate() {
+                across.sum[x] += *value as u16;
+                across.lowest[x] = across.lowest[x].min(*value);
+                across.highest[x] = across.highest[x].max(*value);
             }
         }
+        across
     }
-    let mean = sum as f32 / 27.0;
-    match filter {
-        MaskFilter::Blur => mean,
-        // The value pushed as far the other side of its neighbourhood mean as
-        // it currently sits this side of it: the unsharp mask, clamped by the
-        // caller. On a settled region it is the identity, which is what makes
-        // repeated gestures converge rather than ring.
-        MaskFilter::Sharpen => {
-            let held = padded[padded_index(x, y, z)] as f32;
-            (held + (held - mean)).clamp(UNMASKED as f32, PROTECTED as f32)
+
+    /// What one filter makes of the 27 protection values around the voxel at
+    /// `x` of the row, which holds `held` itself.
+    #[inline]
+    fn kernel(&self, filter: MaskFilter, held: u8, x: usize) -> f32 {
+        let near = x - 1..x + 2;
+        let mean = || self.sum[near.clone()].iter().sum::<u16>() as f32 / 27.0;
+        match filter {
+            MaskFilter::Blur => mean(),
+            // The value pushed as far the other side of its neighbourhood mean
+            // as it currently sits this side of it: the unsharp mask, clamped
+            // by the caller. On a settled region it is the identity, which is
+            // what makes repeated gestures converge rather than ring.
+            MaskFilter::Sharpen => {
+                let held = held as f32;
+                (held + (held - mean())).clamp(UNMASKED as f32, PROTECTED as f32)
+            }
+            MaskFilter::Grow => self.highest[near].iter().fold(UNMASKED, |a, b| a.max(*b)) as f32,
+            MaskFilter::Shrink => self.lowest[near].iter().fold(PROTECTED, |a, b| a.min(*b)) as f32,
         }
-        MaskFilter::Grow => highest as f32,
-        MaskFilter::Shrink => lowest as f32,
     }
 }
 
@@ -1906,7 +1929,7 @@ mod tests {
         mask.set_inverted(true);
         mask.set_inverted(false);
 
-        assert_eq!(fingerprint(&mask), before, "two flips did not come back to the same bytes");
+        assert!(fingerprint(&mask) == before, "two flips did not come back to the same bytes");
         assert!(!mask.inverted());
         assert!(mask.revision() > revision, "a flip has to move the card's cache key");
     }
@@ -1942,6 +1965,54 @@ mod tests {
         assert_eq!(all.at(cell(3, 4, 5)), PROTECTED);
     }
 
+    /// Each filter against the 27 values read one at a time, over a mask with
+    /// no pattern to it, at part of its strength and at all of it.
+    #[test]
+    fn every_filter_is_what_the_27_values_round_a_voxel_say() {
+        // Two bricks of values with no pattern to them, so that the seam
+        // between them is read across.
+        let mut mask = MaskField::default();
+        for coord in [BrickCoord::new(-1, 0, 0), BrickCoord::new(0, 0, 0)] {
+            mask.edit_brick(coord, coord.origin(), coord.max_voxel(), 1.0, &|cell, _, _| {
+                let mixed = (cell.x + cell.y * 37 + cell.z * 1361).wrapping_mul(0x2545_F491);
+                (mixed >> 13) as u8
+            });
+        }
+        for filter in [MaskFilter::Blur, MaskFilter::Sharpen, MaskFilter::Grow, MaskFilter::Shrink]
+        {
+            for amount in [0.35, 1.0] {
+                let filtered = mask.filtered(filter, amount);
+                for index in (0..64 * 32 * 32).step_by(97) {
+                    let cell = cell(index % 64 - 32, index / 64 % 32, index / 2048);
+                    let round: Vec<u8> = (0..27)
+                        .map(|n| mask.at(cell + IVec3::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1)))
+                        .collect();
+                    let held = mask.at(cell) as f32;
+                    let mean = round.iter().map(|value| *value as u32).sum::<u32>() as f32 / 27.0;
+                    let target = match filter {
+                        MaskFilter::Blur => mean,
+                        MaskFilter::Sharpen => (held + (held - mean)).clamp(0.0, 255.0),
+                        MaskFilter::Grow => *round.iter().max().unwrap() as f32,
+                        MaskFilter::Shrink => *round.iter().min().unwrap() as f32,
+                    };
+                    let want = (held + (target - held) * amount).round().clamp(0.0, 255.0) as u8;
+                    assert_eq!(filtered.at(cell), want, "{filter:?} at {amount}, {cell}");
+                }
+            }
+        }
+    }
+
+    /// The byte nearest a value is what rounding and holding it gives, at
+    /// every half and either side of each.
+    #[test]
+    fn the_nearest_byte_is_the_value_rounded() {
+        let ends = [0.499_999_97, -0.4, -3.0, 300.0, f32::NAN];
+        let halves = (-2..520).map(|half| half as f32 * 0.5);
+        for value in halves.flat_map(|at| [at.next_down(), at, at.next_up()]).chain(ends) {
+            assert_eq!(nearest_byte(value), value.round().clamp(0.0, 255.0) as u8, "{value}");
+        }
+    }
+
     /// A filter at zero is the mask that went in, value for value.
     ///
     /// It still produces a new field -- the caller needs one to put on the body
@@ -1967,7 +2038,7 @@ mod tests {
 
         let once = snapshot.filtered(MaskFilter::Blur, 1.0);
         let again = snapshot.filtered(MaskFilter::Blur, 1.0);
-        assert_eq!(fingerprint(&once), fingerprint(&again));
+        assert!(fingerprint(&once) == fingerprint(&again), "one snapshot, two blurs");
 
         // And it is genuinely a blur, not a copy: the rim of the block has to
         // come down off 255 and the space outside it has to come up off 0.

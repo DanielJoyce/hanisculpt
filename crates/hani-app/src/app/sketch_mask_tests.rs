@@ -551,7 +551,7 @@ fn shift_softens_the_edge_inside_the_region_and_nothing_outside() {
         app.shift = true;
         drawn_and_released(&mut app, &soften);
         let softened = the_edge(&app);
-        assert_ne!(softened, edge, "closed {closed}: the edge was not softened ({})", app.status);
+        assert!(softened != edge, "closed {closed}: the edge was not softened ({})", app.status);
         assert!(app.status.starts_with("softened"), "{}", app.status);
         assert_eq!(app.history.stats().undo_entries, entries + 1);
         assert_eq!(digest(&app), field, "softening changed the body");

@@ -132,7 +132,7 @@ fn a_blend_is_one_entry_on_the_active_layer() {
         assert_eq!(after[0], before[0], "{touch:?}: the layer under changed");
         assert_ne!(after[1], before[1], "{touch:?}: nothing was blended");
         update(&mut app, Message::Undo);
-        assert_eq!(paint_of_each_layer(&mut app), before, "{touch:?}: an undo left something");
+        assert!(paint_of_each_layer(&mut app) == before, "{touch:?}: an undo left something");
         laid.push(after);
     }
     assert!(laid[0] == laid[1], "Shift is not the Smooth touch");
@@ -149,7 +149,7 @@ fn shift_blends_the_same_under_every_touch() {
         update(&mut app, Message::PaintTouchChosen(touch));
         shift_drag(&mut app, &down());
         assert_eq!(digest(&app), shape, "{touch:?}: the shape changed");
-        assert_ne!(painted(&app), before, "{touch:?}: nothing was blended");
+        assert!(painted(&app) != before, "{touch:?}: nothing was blended");
         painted(&app)
     };
     let loaded = blended(PaintTouch::Loaded);
@@ -233,7 +233,7 @@ fn a_blend_is_refused_on_a_layer_that_takes_none() {
         shift_drag(&mut app, &down());
         assert!(app.status.ends_with(why), "{why}: {}", app.status);
         assert_eq!(app.history_stats.undo_entries, entries, "{why}: an entry");
-        assert_eq!(paint_of_each_layer(&mut app), before, "{why}: blended all the same");
+        assert!(paint_of_each_layer(&mut app) == before, "{why}: blended all the same");
     }
 
     let mut app = in_paint();
@@ -255,7 +255,7 @@ fn a_sketch_applied_with_shift_held_blends() {
     assert!(app.stroke_sketches(), "no line on the strip");
     let (before, shape, entries) = (painted(&app), digest(&app), app.history_stats.undo_entries);
     shift_drag(&mut app, &down());
-    assert_ne!(painted(&app), before, "nothing was blended");
+    assert!(painted(&app) != before, "nothing was blended");
     assert_eq!(digest(&app), shape, "the shape changed");
     assert_eq!(app.history_stats.undo_entries, entries + 1, "not one entry");
 }

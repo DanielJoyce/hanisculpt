@@ -158,7 +158,7 @@ fn a_film_lies_flat_until_its_relief_arrives_and_then_pools() {
         settle(&mut later);
     });
     assert!(tone(&at_once, floor) + 30 < tone(&at_once, flat), "the groove does not pool");
-    assert_eq!(shown(&at_once), shown(&later), "pooled late and pooled at once differ");
+    assert!(shown(&at_once) == shown(&later), "pooled late and pooled at once differ");
 }
 
 /// The end of a sculpt stroke over a wash works none of the relief out:

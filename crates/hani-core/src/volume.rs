@@ -12,7 +12,7 @@ use crate::brick::{
     NARROW_BAND, OUTSIDE, StoredBrick, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, MeshScratch, bricks_reached, mesh_apron};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
@@ -1618,23 +1618,11 @@ impl Volume {
         }
     }
 
-    /// Trilinearly interpolated distance at a world space point.
+    /// Trilinearly interpolated distance at a world space point. For a run of
+    /// reads near each other keep one [`Volume::sampler`], which this makes
+    /// for its one read.
     pub fn sample_world(&self, point: Vec3) -> f32 {
-        let grid = point / self.voxel_size;
-        let base = grid.floor();
-        let frac = grid - base;
-        let b = base.as_ivec3();
-
-        let c = |dx: i32, dy: i32, dz: i32| self.sample_voxel(b + IVec3::new(dx, dy, dz));
-
-        let x00 = lerp(c(0, 0, 0), c(1, 0, 0), frac.x);
-        let x10 = lerp(c(0, 1, 0), c(1, 1, 0), frac.x);
-        let x01 = lerp(c(0, 0, 1), c(1, 0, 1), frac.x);
-        let x11 = lerp(c(0, 1, 1), c(1, 1, 1), frac.x);
-
-        let y0 = lerp(x00, x10, frac.y);
-        let y1 = lerp(x01, x11, frac.y);
-        lerp(y0, y1, frac.z)
+        self.sampler().sample(point)
     }
 
     /// Surface normal at a world space point, from central differences.
@@ -1642,13 +1630,7 @@ impl Volume {
     /// Returns `Vec3::Y` where the field is flat, so callers never receive a
     /// zero vector.
     pub fn gradient_world(&self, point: Vec3) -> Vec3 {
-        let h = self.voxel_size;
-        let gradient = Vec3::new(
-            self.sample_world(point + Vec3::X * h) - self.sample_world(point - Vec3::X * h),
-            self.sample_world(point + Vec3::Y * h) - self.sample_world(point - Vec3::Y * h),
-            self.sample_world(point + Vec3::Z * h) - self.sample_world(point - Vec3::Z * h),
-        );
-        gradient.try_normalize().unwrap_or(Vec3::Y)
+        self.sampler().gradient(point)
     }
 
     // ------------------------------------------------------------------- apron
@@ -2017,7 +1999,7 @@ impl Volume {
         assert_eq!(coords.len(), out.len(), "one output mesh per brick");
 
         if coords.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = MeshScratch::new();
+            let mut scratch = KeptScratch::take();
             for (coord, mesh) in coords.iter().zip(out.iter_mut()) {
                 self.mesh_brick(*coord, &mut scratch, mesh);
             }
@@ -2025,7 +2007,7 @@ impl Volume {
         }
 
         out.par_iter_mut().zip(coords.par_iter()).for_each_init(
-            MeshScratch::new,
+            KeptScratch::take,
             |scratch, (mesh, coord)| {
                 self.mesh_brick(*coord, scratch, mesh);
             },
@@ -2185,28 +2167,13 @@ impl Volume {
     /// [`Volume::sample_world`] of the field as it was before the open
     /// stroke.
     pub fn sample_world_before(&self, point: Vec3) -> f32 {
-        let grid = point / self.voxel_size;
-        let base = grid.floor();
-        let frac = grid - base;
-        let b = base.as_ivec3();
-        let c = |dx: i32, dy: i32, dz: i32| self.sample_voxel_before(b + IVec3::new(dx, dy, dz));
-        let x00 = lerp(c(0, 0, 0), c(1, 0, 0), frac.x);
-        let x10 = lerp(c(0, 1, 0), c(1, 1, 0), frac.x);
-        let x01 = lerp(c(0, 0, 1), c(1, 0, 1), frac.x);
-        let x11 = lerp(c(0, 1, 1), c(1, 1, 1), frac.x);
-        lerp(lerp(x00, x10, frac.y), lerp(x01, x11, frac.y), frac.z)
+        self.sampler_before().sample(point)
     }
 
     /// [`Volume::gradient_world`] of the field as it was before the open
     /// stroke: the way the surface faced there.
     pub fn gradient_world_before(&self, point: Vec3) -> Vec3 {
-        let h = self.voxel_size;
-        let across = |axis: Vec3| {
-            self.sample_world_before(point + axis * h) - self.sample_world_before(point - axis * h)
-        };
-        Vec3::new(across(Vec3::X), across(Vec3::Y), across(Vec3::Z))
-            .try_normalize()
-            .unwrap_or(Vec3::Y)
+        self.sampler_before().gradient(point)
     }
 
     /// The copy [`Volume::snapshot`] and [`Volume::snapshot_before`] share,

@@ -1672,11 +1672,24 @@ mod mask_verb_tests {
     /// between its two steps is one entry, and lays the mask the same drag
     /// lays with nothing between: `between` did not end it (issue 496).
     fn the_drag_holds_across(between: &[Message], what: &str) {
+        the_drag_lays(&unbroken(), between, what);
+    }
+
+    /// What the drag lays with nothing between its two steps.
+    fn unbroken() -> Vec<(hani_core::BrickCoord, hani_core::testing::Bytes)> {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
         update(&mut twin, Message::FieldReleased("mask.amount"));
+        stored_mask(&twin)
+    }
 
+    /// [`the_drag_holds_across`], against the [`unbroken`] drag's mask.
+    fn the_drag_lays(
+        unbroken: &[(hani_core::BrickCoord, hani_core::testing::Bytes)],
+        between: &[Message],
+        what: &str,
+    ) {
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
         update(&mut app, amount_step(0.3));
@@ -1686,7 +1699,7 @@ mod mask_verb_tests {
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::FieldReleased("mask.amount"));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
-        assert_eq!(stored_mask(&app), stored_mask(&twin), "{what} made the filter compound");
+        assert!(stored_mask(&app) == unbroken, "{what} made the filter compound");
     }
 
     /// A modifier or lock key pressed mid-drag (Shift for the slider's fine
@@ -1696,11 +1709,12 @@ mod mask_verb_tests {
     #[test]
     fn a_modifier_pressed_mid_drag_does_not_split_it() {
         use iced::keyboard::{Key, Modifiers, key::Named};
+        let unbroken = unbroken();
         for (key, what) in
             [(Key::Unidentified, "a dead key"), (Key::Named(Named::Compose), "Compose")]
         {
             let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
-            the_drag_holds_across(&[key], what);
+            the_drag_lays(&unbroken, &[key], what);
         }
         for name in [
             Named::Alt,
@@ -1719,7 +1733,7 @@ mod mask_verb_tests {
             Named::Super,
         ] {
             let key = Message::KeyPressed { key: Key::Named(name), modifiers: Modifiers::empty() };
-            the_drag_holds_across(&[key], &format!("{name:?}"));
+            the_drag_lays(&unbroken, &[key], &format!("{name:?}"));
         }
     }
 
