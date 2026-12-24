@@ -5479,8 +5479,11 @@ tables above. In ms:
 The middle row and the last also have the standard library's hash sets of the
 fill replaced by the engine's own. On the ball with noise, `main` took
 616,184, 616,193 and 616,210 voxels in three of its runs, and this takes
-622,273 in all of them. What it costs in memory while it runs is 128 KB a
-brick the fill comes to (arithmetic).
+622,273 in all of them. That ball is rougher than a sculpt: the fill takes 29
+in a hundred more voxels of it than of the bare one (arithmetic). On balls
+worked with 240 dabs of a brush the review of pull request 692 counted 1 voxel
+more than `main` in 1,200 to 8,600. What it costs in memory while it runs is
+128 KB a brick the fill comes to (arithmetic).
 
 ## One table of sections (issue 436, 2026-12-17)
 

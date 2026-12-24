@@ -142,7 +142,9 @@ proptest! {
 /// the same fill of the same body, on the second of two layers and round a
 /// mask, is the same paint each time, and so it is poured again after an
 /// undo, and by a redo. On bodies of two grains, the ones the old walk gave
-/// the most paints on.
+/// the most paints on. It does not hold the walk to its rule: the engine's
+/// hash sets have one order, and with them a walk that asks across faces
+/// alone passes here. The property test above is what finds that one.
 #[test]
 fn the_same_fill_of_the_same_body_is_the_same_paint() {
     for (seed, rough) in [(11, 0.05), (11, 1.0), (12, 1.0)] {
