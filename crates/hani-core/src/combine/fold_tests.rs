@@ -158,10 +158,7 @@ fn a_refresh_is_a_rebuild() {
     // A row put somewhere else: its bricks where it was are changed too,
     // as the gizmo's release marks them.
     let replace = |doc: &mut Document, id: NodeId, mut volume: Volume| {
-        let was: Vec<BrickCoord> = doc.volume(id).expect("a row").brick_coords().collect();
-        for coord in was {
-            volume.mark_dirty(coord);
-        }
+        volume.mark_where_it_was(doc.volume(id).expect("a row").brick_coords());
         doc.replace_volume(id, volume);
     };
     doc.volume_mut(ids[0]).expect("A").edit_box(

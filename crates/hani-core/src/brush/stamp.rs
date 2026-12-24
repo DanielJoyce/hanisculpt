@@ -1094,8 +1094,8 @@ mod tests {
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
     use crate::testing::{
-        assert_marked_where_drawn_differently, assert_same_field, meshes, painted_cells,
-        stored_mask,
+        Kept, assert_marked_no_more_than, assert_marked_where_drawn_differently, assert_same_field,
+        meshes, painted_cells, stored_mask,
     };
     use proptest::prelude::*;
     use std::collections::BTreeSet;
@@ -1825,20 +1825,6 @@ mod tests {
         Cancel,
     }
 
-    /// The bricks a gesture may mark for the remesh as it stands: those of
-    /// each copy's box and as far round it as a brick's mesh reads
-    /// (`MESH_REACH`). Asked of the volume's own rule, so that it is written
-    /// once.
-    fn within_reach(gesture: &StampGesture, into: &mut BTreeSet<BrickCoord>) {
-        let mut rule = Volume::new(1.0);
-        for twin in &gesture.twins[..gesture.count] {
-            rule.mark_dirty_voxel_range(twin.lo, twin.hi);
-        }
-        let mut marked = Vec::new();
-        rule.take_dirty(&mut marked);
-        into.extend(marked);
-    }
-
     /// The same things done twice from the same start, once passing over
     /// the bricks a press cannot change and once visiting every brick of
     /// its box, and compared after each: the same field to the bit and
@@ -1847,16 +1833,15 @@ mod tests {
     ///
     /// Of the bricks marked for the remesh, after each and for each of the
     /// two: every brick whose mesh is not what it was is marked, and no
-    /// brick is marked that is beyond a mesh's reach of the gesture's boxes,
-    /// as they were before the step and as they are after it.
+    /// brick is marked whose mesh reads nothing the gesture had changed
+    /// before the step nor has changed after it. That is the most there is
+    /// to say of a gesture that puts the surface back and lays it again:
+    /// both are marked, and what comes to the same is drawn as it was.
     /// That the two mark the same bricks is not a rule, though this
-    /// asserted it until issue 356: a writer marks by the part of its box
-    /// in each brick it changed, not by the voxels it changed, and the two
-    /// do not always write the same box. With no mirror the press that passes
-    /// over keeps a copy of what the stamp can reach alone, so a press
-    /// that leans out of that copy puts the surface back and copies again,
-    /// in a new box round the press as it is now, where the one that
-    /// visits still has its first box and writes it once.
+    /// asserted it until issue 356: with no mirror the press that passes
+    /// over keeps a copy of what the stamp can reach alone, so a press that
+    /// leans out of that copy puts the surface back and copies again, where
+    /// the one that visits still has its first box and writes it once.
     fn both_ways(
         make: &dyn Fn() -> Volume,
         alpha: &Alpha,
@@ -1876,10 +1861,9 @@ mod tests {
         passing.take_dirty(&mut made);
         visiting.take_dirty(&mut made);
         let mut drawn = meshes(&passing);
+        let mut start = Kept::of(&passing);
         for (index, step) in steps.iter().enumerate() {
-            let mut reach = [BTreeSet::new(), BTreeSet::new()];
-            within_reach(&one, &mut reach[0]);
-            within_reach(&other, &mut reach[1]);
+            let before = start.boxes(&passing);
             match step {
                 Do::Press(placement) => {
                     let centre = Vec3::ZERO;
@@ -1909,6 +1893,7 @@ mod tests {
                         gesture.end();
                         gesture.begin();
                     }
+                    start = Kept::of(&passing);
                 }
                 Do::Cancel => {
                     one.put_back(&mut passing, Skipping::On);
@@ -1924,8 +1909,7 @@ mod tests {
                 &visiting,
                 &format!("{what}, after step {index}"),
             );
-            within_reach(&one, &mut reach[0]);
-            within_reach(&other, &mut reach[1]);
+            let reached = before.with(start.boxes(&passing)).reached();
             // The two are one body, field, mask and paint, so they are drawn
             // the same, and one is meshed for both (issue 195).
             assert!(
@@ -1936,22 +1920,12 @@ mod tests {
             );
             let now = meshes(&passing);
             let ways = [(&mut passing, "passing over"), (&mut visiting, "visiting")];
-            for ((volume, way), reach) in ways.into_iter().zip(&reach) {
+            for (volume, way) in ways {
                 let mut marked = Vec::new();
                 volume.take_dirty(&mut marked);
-                assert_marked_where_drawn_differently(
-                    &drawn,
-                    &now,
-                    &marked,
-                    &format!("{what}, step {index}, {way}"),
-                );
-                marked.retain(|coord| !reach.contains(coord));
-                marked.sort();
-                assert!(
-                    marked.is_empty(),
-                    "{what}, step {index}, {way}: marked for the remesh outside the gesture's \
-                     boxes: {marked:?}"
-                );
+                let what = format!("{what}, step {index}, {way}");
+                assert_marked_where_drawn_differently(&drawn, &now, &marked, &what);
+                assert_marked_no_more_than(&reached, &marked, &what);
             }
             drawn = now;
         }

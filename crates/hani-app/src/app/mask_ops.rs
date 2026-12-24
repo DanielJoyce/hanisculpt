@@ -1158,11 +1158,11 @@ mod mask_tool_tests {
         let mut app = app();
         assert!(!app.shared.mask_view().inverted);
 
-        app.doc.active_volume_mut().mask_mut().set_inverted(true);
+        app.doc.active_volume_mut().mask_mut_unrecorded().set_inverted(true);
         update(&mut app, Message::Frame);
         assert!(app.shared.mask_view().inverted, "the flip never reached the renderer");
 
-        app.doc.active_volume_mut().mask_mut().set_inverted(false);
+        app.doc.active_volume_mut().mask_mut_unrecorded().set_inverted(false);
         update(&mut app, Message::Frame);
         assert!(!app.shared.mask_view().inverted);
     }

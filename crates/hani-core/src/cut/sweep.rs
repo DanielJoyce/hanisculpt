@@ -116,7 +116,7 @@ use crate::mask::{MaskField, UNMASKED};
 use crate::outline::{EdgeTree, Nearest, Node, contains, edges, segment_distance_squared};
 use crate::shell::settled;
 use crate::tally::{self, Grid, Part};
-use crate::volume::{Freedom, Volume};
+use crate::volume::{Altered, Freedom, Volume};
 
 /// Voxels in a brick.
 const VOXELS: usize = BRICK_DIM * BRICK_DIM * BRICK_DIM;
@@ -899,7 +899,6 @@ impl Volume {
             .collect();
 
         let mut counts = ClipCounts::default();
-        let mut touched: Vec<BrickCoord> = Vec::new();
         let mut crossing: Vec<BrickCoord> = Vec::new();
         for (coord, mut verdict) in coords.into_iter().zip(verdicts) {
             counts.classified += 1;
@@ -912,10 +911,10 @@ impl Volume {
             }
             match verdict {
                 Cut::Removes => {
-                    self.remove_brick_recording(coord);
-                    counts.changed += 1;
-                    counts.removed += 1;
-                    touched.push(coord);
+                    if self.remove_brick_recording(coord) {
+                        counts.changed += 1;
+                        counts.removed += 1;
+                    }
                 }
                 Cut::Keeps => {}
                 Cut::Crosses => {
@@ -942,19 +941,15 @@ impl Volume {
                 match crossed {
                     Crossed::Left => counts.crossed += 1,
                     Crossed::Spared => counts.spared_by_mask += 1,
-                    Crossed::Cut(brick) => {
-                        self.put_brick_recording(coord, brick);
+                    Crossed::Cut(brick, altered) => {
+                        self.put_altered_recording(coord, brick, altered);
                         counts.crossed += 1;
                         counts.changed += 1;
-                        touched.push(coord);
                     }
                 }
             }
         }
 
-        for coord in touched {
-            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
-        }
         counts
     }
 
@@ -994,7 +989,11 @@ impl Volume {
         match (moved, protected) {
             (false, _) => Crossed::Left,
             (true, true) => Crossed::Spared,
-            (true, false) => Crossed::Cut(settled(brick)),
+            (true, false) => {
+                let brick = settled(brick);
+                let altered = Altered::of_field(coord, Some(present), brick.as_ref());
+                Crossed::Cut(brick, altered)
+            }
         }
     }
 }
@@ -1006,8 +1005,9 @@ enum Crossed {
     Left,
     /// One would have, and the mask covers it all.
     Spared,
-    /// What it is now, `None` when nothing is left of it.
-    Cut(Option<Brick>),
+    /// What it is now, `None` when nothing is left of it, and what of it
+    /// that changes.
+    Cut(Option<Brick>, Altered),
 }
 
 #[cfg(test)]
