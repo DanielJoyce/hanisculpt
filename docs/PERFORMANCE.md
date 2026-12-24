@@ -5174,7 +5174,7 @@ distances back (`redistance.rs`) and meshes. On a painted, half masked ball of
 30 mm (release, 12 threads, the machine to itself, load 5.8 to 8.0, middle of
 three) a turn of 30 degrees was 828, 1,876 and 34 ms in those three parts and is
 208, 1,862 and 34; a scale by 1.5 was 2,068, 402 and 78 and is 414, 426 and 78.
-So after a turn it is the distances that are left. The load was 7.86, 8.08 and 1.40 at the
+So after a turn it is the distances that are left (the next section). The load was 7.86, 8.08 and 1.40 at the
 start, between and at the end of the runs before, and 6.14, 6.78 and 1.55 of
 those after. The bricks and the sum of every bit are the same in every row. The
 quarter turn was put in the example after the first runs: its before is of the
@@ -5242,6 +5242,108 @@ counted as 3, 2 and 2.
   where each voxel comes from is worked out again for every layer: a twist is no
   quicker on one thread.
 - **Paint that no surface is near** is carried as it was.
+
+### The distances put back, across the cores and only where they move (2026-12-24, issue 687)
+
+What the section before left: letting go of a turned model held the window for
+about two seconds, and 1.8 of them were `Volume::redistance`
+(`hani-core/src/redistance.rs`), which a turn, an uneven scale, the deforms and
+the form tools all end in.
+
+**Where the time went.** On a bare 30 mm ball at 0.125 mm a voxel, turned by 30
+degrees, one thread, of 5,673 ms: 157 asked whether the pass was needed, 244
+seeded the voxels beside the surface, 5,134 swept, and 139 asked for the figure
+afterwards. With 12 threads only the sweeps got quicker, to about 1,010 ms: the
+other three ran on one core. And the sweeps went to every voxel of every brick
+taken, eight times a solve, though a voxel can move only when one of its six
+neighbours has. Of the causes the operations share that is visiting voxels that
+do not change, and work left on one core.
+
+**What was done.** (1) The question before runs across the cores and stops at its
+first yes. (2) The seeds are made across the cores. (3) A brick keeps a bit for
+each voxel that has a neighbour lowered since it was last worked out, and a sweep
+goes only to those, in the order it always had. (4) A brick is solved again only
+if a neighbour handed it a value that marks something. (5) The figure after is
+worked out only where it is read: `Volume::gradient_drift`, asked for by the
+benches and the tests.
+
+**The field is the same to the bit.** A voxel's new value is worked out from its
+six neighbours and nothing else, so one whose neighbours have not moved would be
+given what it has. The sums of every bit are the same in all ten rows below, and
+the tests hold the pass to the old one, kept plain in `redistance/plain.rs`, on
+one thread and on four. The one exception is a sign: a value so small that its
+seed rounds to nought may keep the other sign of nought, and no way to such a
+value from the application was found. On a ball of 14,892 voxels in the band, a
+solve went to 42,603, counted.
+
+**The pass alone**, by the rows "distances after" of `rebuild_costs`: bare ball,
+release, an i7-10850H, the machine to itself, medians in ms, of three runs before
+and seven after on 12 threads and of one on one thread. The load was 4.90 at the
+start and 11.26 at the end of those before, and 13.48 at the end of those after;
+on one thread 10.60 and 1.71 before, and 7.04 at the end after.
+
+| After | Before | After | Before, one thread | After, one thread |
+|---|---:|---:|---:|---:|
+| A turn of 30 degrees | 1,645.2 | 134.4 | 5,673.3 | 587.1 |
+| A scale by 1.5 | 373.8 | 30.8 | 376.3 | 170.5 |
+| An uneven scale | 1,295.7 | 98.0 | 4,050.1 | 433.7 |
+| A twist of 90 degrees | 1,944.9 | 134.5 | 6,206.1 | 583.4 |
+| An inflate by 0.5 mm | 1,967.2 | 143.8 | 6,094.8 | 607.9 |
+| 3 mm, a turn | 27.2 | 5.6 | 25.5 | 5.0 |
+| 3 mm, a scale | 3.6 | 0.5 | 3.6 | 1.9 |
+| 3 mm, an uneven scale | 25.8 | 4.5 | 24.5 | 4.1 |
+| 3 mm, a twist | 26.8 | 5.5 | 26.6 | 4.2 |
+| 3 mm, an inflate | 30.5 | 7.0 | 26.9 | 4.9 |
+
+A scale up by half does not drift past the tolerance, so what is timed there is
+the question. A smaller one can: see below.
+
+**All three parts of letting go**, on the painted, half masked ball: made anew,
+the distances put back, and the mesh, in ms, medians of five by a throwaway probe,
+the machine to itself. The load at the end was 5.54 before and 8.09 after on 12
+threads, and 1.05 and 1.72 on one.
+
+| | Before | After | Before, one thread | After, one thread |
+|---|---:|---:|---:|---:|
+| A turn | 192 / 1,801 / 34 | 191 / 112 / 34 | 1,365 / 6,209 / 225 | 1,399 / 592 / 230 |
+| A scale by 1.5 | 409 / 414 / 76 | 490 / 33 / 102 | 2,849 / 388 / 536 | 2,907 / 170 / 524 |
+| An uneven scale | 121 / 1,273 / 26 | 144 / 104 / 31 | 807 / 4,198 / 165 | 827 / 432 / 170 |
+| A twist | 1,013 / 1,792 / 33 | 1,009 / 131 / 39 | 5,639 / 5,702 / 220 | 5,612 / 580 / 227 |
+| An inflate, its pyramid too | 2,849 / 1,909 / 35 | 1,758 / 143 / 44 | 10,977 / 5,874 / 232 | 8,050 / 604 / 234 |
+| 3 mm, a turn | 3.6 / 30.2 / 0.6 | 4.5 / 5.7 / 0.7 | 17.6 / 29.7 / 2.0 | 18.0 / 4.9 / 1.9 |
+
+The first and third parts of the turn, the scales and the twist were not touched:
+where they differ is the machine. The pyramid of a form tool runs the pass itself,
+which is why the first part of an inflate is quicker.
+
+**Is the pass needed after a turn?** It is not left out. What was measured, by a
+throwaway probe, on a ball whose true distance is known:
+
+- The pass runs in full after every turn without a scale, and after a move by
+  part of a voxel: the drift is 0.98 after one degree, 0.91 after thirty and 0.77
+  after the move, against a tolerance of 0.1.
+- An even scale runs it from 0.3 to 1.1 (a drift of 0.103 to 0.977) and not from
+  1.37 to 5 (0.001 to 0.015), and a turn baked together with a scale by 2 does not
+  run it (0.005). Measured by the reviewer's probe on balls of 3 mm at 0.125 mm
+  and of 5 mm at 0.2 mm.
+- The drift is at the band's edge, where the read blends true distances with the
+  flat value past it. After 30 degrees no voxel within 1.75 of the surface is past
+  the tolerance, and 1,006 of 364,864 are between 1.75 and 2; from 2.25 to 2.5 it
+  is 345,217 of 392,645. The normal is off by 0.05 of a degree at most within one
+  voxel of the surface, and by up to 20 at the edge.
+- One turn leaves the surface where it would be either way: the worst voxel beside
+  it is off by 0.0019 of a voxel without the pass and 0.0022 with it.
+- Turned again and again without it the fault creeps in. After twelve turns of the
+  3 mm ball nearly every voxel from 1.25 to 2.75 is past the tolerance and some
+  from 0.75, with normals off by up to 4.9 degrees there and 41 at the edge; with
+  the pass the worst is 1.04. The surface itself is off by 0.098 of a voxel at worst
+  without and 0.099 with.
+
+So the mesh of one turn would not show it, and what reads further out, or is made
+from the body again, would.
+
+- **Not done.** All of it is still on the drawing thread. What is left of a twist
+  is the making anew, a second on this body.
 
 ### The mask and the paint shared between copies (2026-12-24, issue 661)
 

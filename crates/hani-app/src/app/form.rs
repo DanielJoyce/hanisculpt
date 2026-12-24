@@ -12,9 +12,10 @@
 //! # They run where they are called, and they are not instant
 //!
 //! A bulk is a pyramid of the body, one pass over its band and a
-//! redistance: measured at 1.8 s in all for the starting ball at a quarter
-//! millimetre, in release. That is on the update thread, like an export,
-//! and like an export it should move to a task. It is owed.
+//! redistance: measured at 0.43 s in all for a painted, half masked ball of
+//! 30 mm at a quarter millimetre, in release on 12 threads (issue 687). That
+//! is on the update thread, like an export, and like an export it should move
+//! to a task. It is owed.
 
 use web_time::Instant;
 
@@ -108,8 +109,8 @@ impl Hani {
             }
         };
         // A warp leaves the gradient off one, and every brush after it reads
-        // the gradient. Gated on measured drift, so it costs one pass when
-        // there is nothing to fix.
+        // the gradient. Gated on measured drift, so it costs one read of the
+        // body when there is nothing to fix.
         reshaped.redistance();
 
         if !self.swap_in(body, reshaped) {
