@@ -2356,7 +2356,7 @@ mod tests {
     #[test]
     fn a_seeded_sphere_survives_being_exported_and_voxelised_back() {
         let mut original = Volume::new(VOXEL);
-        original.seed_sphere(Vec3::ZERO, 40.0);
+        original.seed_sphere(Vec3::ZERO, 30.0);
         original.mark_everything_dirty();
         let (mesh, report) = original.export_mesh();
         assert!(report.is_printable(), "the fixture is not printable: {}", report.summary());
@@ -2376,7 +2376,7 @@ mod tests {
         )
         .expect("a sphere should voxelise");
 
-        // A radius of 40 mm is not arbitrary. A brick is 32 voxels, so 16 mm
+        // A radius of 30 mm is not arbitrary. A brick is 32 voxels, so 16 mm
         // here, and a brick counts as interior only when its furthest CORNER
         // clears the surface by the band -- so the sphere has to be wider than a
         // brick's space diagonal, about 27.7 mm, before any brick is purely
@@ -2410,7 +2410,7 @@ mod tests {
             let angle = index as f32 * 0.61;
             let direction =
                 Vec3::new(angle.cos(), (angle * 1.7).sin(), (angle * 0.9).cos()).normalize();
-            for radius in [20.0f32, 38.0, 40.0, 42.0, 55.0] {
+            for radius in [15.0f32, 28.0, 30.0, 32.0, 45.0] {
                 let probe = direction * radius;
                 let difference = (original.sample_world(probe) - rebuilt.sample_world(probe)).abs();
                 worst = worst.max(difference);
@@ -2461,7 +2461,9 @@ mod tests {
     /// unit error rather than a design choice.
     #[test]
     fn an_implausibly_tiny_model_is_refitted() {
-        let mesh = cube(Vec3::splat(-0.01), Vec3::splat(0.01));
+        // A bar and not a cube: refitted it is as long, with a tenth of the
+        // surface to build (issue 650).
+        let mesh = cube(Vec3::new(-0.01, -0.001, -0.001), Vec3::new(0.01, 0.001, 0.001));
         let (_, report) = build(&mesh);
         assert!(report.rescaled_by > 1.0, "a 0.02 mm model was left unusably small");
         assert!((report.longest_mm - REFIT_LONGEST_MM).abs() < 0.01);
@@ -2598,7 +2600,7 @@ mod preflight_calibration {
     /// conservative side without being absurd.
     #[test]
     fn the_preflight_estimate_brackets_what_actually_gets_built() {
-        for (radius, voxel) in [(20.0f32, 0.5f32), (40.0, 0.5), (20.0, 0.25)] {
+        for (radius, voxel) in [(20.0f32, 0.5f32), (40.0, 0.5), (10.0, 0.25)] {
             let mut seeded = Volume::new(voxel);
             seeded.seed_sphere(Vec3::ZERO, radius);
             seeded.mark_everything_dirty();

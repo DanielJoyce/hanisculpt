@@ -399,14 +399,15 @@ mod tests {
     use crate::clip::ClipPlane;
     use crate::pattern::{Pattern, PatternKind};
 
-    /// A slab: solid on the negative side of a plane through `point`.
+    /// A slab: solid on the negative side of a plane through `point`, in the
+    /// box from `low` to `high` on every axis.
     ///
     /// Built with [`Volume::edit_box`] from the plane's own distance, so the
     /// field is an exact distance field at any tilt and any phase against the
     /// lattice, which is the whole point of the fixture.
-    fn slab(normal: Vec3, point: Vec3) -> Volume {
+    fn slab(normal: Vec3, point: Vec3, (low, high): (f32, f32)) -> Volume {
         let mut volume = Volume::new(1.0);
-        volume.edit_box(Vec3::splat(-40.0), Vec3::splat(104.0), |position, _| {
+        volume.edit_box(Vec3::splat(low), Vec3::splat(high), |position, _| {
             ((position - point).dot(normal)).clamp(INSIDE, OUTSIDE)
         });
         volume.take_dirty(&mut Vec::new());
@@ -451,12 +452,17 @@ mod tests {
     /// voxel. Asserts that every slab carries three levels and that every
     /// read is a number: `f32::max` passes over a NaN, so the worst alone
     /// would not show one.
+    ///
+    /// The slab goes 56 voxels each way of the face's middle. The box's own
+    /// walls are surface too, and not a distance field, and no read may feel
+    /// them: at 56 every read here is to the bit what it is at 72, at 48
+    /// some differ in their last bits (measured, over the six slabs).
     fn worst_relief_on_flat_faces(slabs: &[(usize, usize)]) -> f32 {
         let mut worst: f32 = 0.0;
         for &(tilt, step) in slabs {
             let normal = tilts()[tilt];
             let point = Vec3::splat(32.0) + normal * (step as f32 * 0.37);
-            let volume = slab(normal, point);
+            let volume = slab(normal, point, (32.0 - 56.0, 32.0 + 56.0));
             let pyramid = FormPyramid::build(&volume, 3);
             assert_eq!(pyramid.level_count(), 3, "a slab this size carries three levels");
 
@@ -558,7 +564,7 @@ mod tests {
         // one more and it has all but closed over. Measured at the floor:
         // 0.0, -0.6, -3.6 and -9.6 mm at the four levels, against a slot
         // 12 mm deep.
-        let mut volume = slab(Vec3::Y, Vec3::splat(40.0));
+        let mut volume = slab(Vec3::Y, Vec3::splat(40.0), (-40.0, 104.0));
         // A plane's normal points at what goes, and what goes is where every
         // plane agrees: between x = 38 and x = 42, above y = 28.
         let slot = [

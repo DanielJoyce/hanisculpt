@@ -56,11 +56,14 @@ from typing import NamedTuple
 
 # The one place for the numbers. Seconds of processor time on REFERENCE, a
 # fifth over what was measured there (docs/PERFORMANCE.md, "A cap on what the
-# tests cost"). Every binary named here must have run. One that is not named is
-# held to OTHERS.
+# tests cost"). The engine's was not measured there: 321 s is worked out
+# from one job on an EPYC 9V74 by that model's factor. A runner has been 34 in
+# a hundred slower than its factor, which makes 430 of it, and the cap is that
+# with some room over. Every binary named here must have run. One that is not
+# named is held to OTHERS.
 CAPS = {
     "hanisculpt": 1200,
-    "hani_core": 495,
+    "hani_core": 455,
     "offscreen": 122,
     "hostile_meshes": 24,
 }
@@ -69,16 +72,7 @@ OTHERS = 5
 # One test, alone, in the same seconds, and those let over it: the test, its own
 # limit, and why. A test that is renamed or gone takes its line here with it.
 A_TEST = 35
-LET_OVER = {
-    "brush::stamp::tests::passing_over_bricks_changes_nothing_of_a_press": (
-        70,
-        "its 24 drags are drawn at random; the dearest of seven runs took 1.6 times the cheapest (issue 650)",
-    ),
-    "brush::stamp::tests::a_drag_mirrored_twice_passes_over_the_bricks_it_cannot_change": (
-        45,
-        "four drags across a 20 mm ball, twice each (issue 650)",
-    ),
-}
+LET_OVER = {}
 
 REFERENCE = "Intel(R) Xeon(R) 6975P-C"
 # What a model takes for each second of the reference, by binary; ANY for those

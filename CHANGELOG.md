@@ -30,6 +30,11 @@ for many minutes. A body under a voxel long along the axis is now refused by
 every deform, and the status line says so; along its other axes it deforms as
 any body does. Tapering a thin plate is also several times quicker.
 
+### Fixed: the same Fill could give two slightly different paints
+
+A Fill of a sculpted surface could take a few spots just under or over the
+surface one time and not the next. It now takes the same area every time.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until

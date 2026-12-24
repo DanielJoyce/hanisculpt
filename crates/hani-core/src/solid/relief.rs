@@ -1232,7 +1232,9 @@ mod tests {
     fn a_stamp_too_big_is_refused_and_the_body_left() {
         let top = CENTRE + Vec3::Y * RADIUS;
         for kind in BuiltInMap::ALL {
-            let relief = Relief::of(&kind.map()).expect("a shape");
+            // Its finest level is not what makes a stamp too big, and is most
+            // of what a relief costs to make.
+            let relief = Relief::at(&kind.map(), &LEVELS[..2]).expect("a shape");
             let untouched = ball();
             let mut volume = ball();
             let mut join = Join::new();
