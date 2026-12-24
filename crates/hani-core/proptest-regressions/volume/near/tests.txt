@@ -4,4 +4,6 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
+cc cf34a462dc8451ff93571f602b0358bda4c1039f471a02fde8021ab93772fbc4 # shrinks to made = Made { seed: 0, centre: Vec3(0.0, 0.0, 5.0097456), radius: 3.0, layers: 0, strays: 0, masked: false }, (x, y, z) = (0.0, 0.0, 0.0), radius = 2.0, step = 0.0, lo = [-2, -2, -2], size = [0, 24, 38], whole = true
+cc 822ad2f95b08041074ee186175a87e180153dbcf2722a504250fb5086d96e38d # shrinks to made = Made { seed: 0, centre: Vec3(0.0, 0.0, 0.0), radius: 3.0, layers: 0, strays: 0, masked: false }, x = 0.0, (y, z) = (0.0, 0.0), radius = 8.740931, lo = [-1, 0, 0], size = [1, 41, 34], whole = false
 cc 32cf1be1224040f69079ee7331dd9df8ae52a7b11b70b80eebf11a8bf1ab1b30 # shrinks to made = Made { seed: 0, centre: Vec3(0.0, 0.0, 0.0), radius: 3.0, layers: 0, strays: 0, masked: false }, (x, y, z) = (0.0, 10.828285, -6.16784), radius = 2.6739645, step = 0.0, lo = [-2, -2, -2], size = [1, 10, 45], whole = false

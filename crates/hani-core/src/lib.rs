@@ -58,6 +58,8 @@ pub mod progress;
 pub mod pyramid;
 pub mod raycast;
 mod reach;
+// A field rebuilt on another lattice, and only where it has surface in it.
+mod rebuild;
 pub mod redistance;
 // Reference pictures and the floor, kept in the project file.
 pub mod reference;

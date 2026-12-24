@@ -15,47 +15,72 @@
 //! would move the surface.
 //!
 //! Sampling every voxel of every brick in the new bounding box would take
-//! minutes on a large model. Instead each new brick first asks what the old
-//! volume holds over its extent: regions that are entirely empty or entirely
-//! solid are answered from the brick structure alone, without sampling anything,
-//! and only the shell is resampled.
+//! minutes on a large model. Only what has surface in it is worked out, which
+//! is `crate::rebuild`'s, for this and for [`Volume::warped`]. What is here is
+//! where a voxel comes from and what its value becomes.
 
 use glam::{IVec3, Vec3};
-use rayon::prelude::*;
 
-use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
-use crate::progress::{Progress, Shared, Steps};
-use crate::region::FieldRegion;
+use crate::brick::BRICK_VOXELS;
+use crate::progress::{Progress, Steps};
+use crate::rebuild::{Along, Gathered, Placed, by_rows};
+use crate::region::floor_parts;
 use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
 
-/// Samples above which a new brick reads through the volume rather than
-/// gathering the old field first.
-///
-/// Four million is 16 MB of `f32` per worker, which is a sensible ceiling for
-/// something every core holds at once.
-pub(crate) const MAX_GATHERED_SAMPLES: i64 = 4 << 20;
-
-/// What the old volume holds over some region.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Coverage {
-    /// Nothing but empty space, so the new brick can stay absent.
-    Empty,
-    /// Nothing but the inside of a solid, so the new brick is a tile.
-    Solid,
-    /// Contains a surface, or a mixture, so it has to be resampled.
-    Surface,
+/// A field on a lattice of another size, each voxel where it was.
+pub(crate) struct Resized {
+    pub from: f32,
+    pub to: f32,
 }
 
-/// What one body's resample is counted as: its field, its mask and its paint,
-/// in the order they are done.
+impl Placed for Resized {
+    #[inline(always)]
+    fn from(&self, voxel: IVec3) -> Vec3 {
+        voxel.as_vec3() * self.to
+    }
+
+    fn bounds(&self, lo: IVec3, hi: IVec3) -> (Vec3, Vec3) {
+        (self.from(lo), self.from(hi))
+    }
+
+    /// Exactly: where a voxel is read rises with the voxel, rounding and all,
+    /// so the first and the last are read furthest out.
+    fn reads(&self, lo: IVec3, hi: IVec3) -> (IVec3, IVec3) {
+        let voxel = |new| (self.from(new) / self.from).floor().as_ivec3();
+        (voxel(lo), voxel(hi) + IVec3::ONE)
+    }
+
+    /// Values are in voxels, so shrinking the voxel size stretches them.
+    #[inline(always)]
+    fn becomes(&self, read: f32) -> f32 {
+        read * (self.from / self.to)
+    }
+
+    fn fill(&self, origin: IVec3, old: &Gathered<'_>, data: &mut [f32; BRICK_VOXELS]) {
+        let along: [Along; 3] = std::array::from_fn(|axis| {
+            std::array::from_fn(|step| {
+                let at = self.from(origin + IVec3::splat(step as i32)) / old.voxel_size;
+                let (whole, floored) = floor_parts(at[axis]);
+                (whole, at[axis] - floored)
+            })
+        });
+        by_rows(self, &along, old.region, data);
+    }
+}
+
+/// What a full brick of the old field, of its mask and of a layer's paint is
+/// counted as in a resample.
 ///
-/// By their full bricks, a brick of the field at five to a mask's or a paint's
-/// two, which is about how a resample's time went on a body with all three
-/// (64 parts of a hundred, 9 and 26, over 4,610 bricks of field, 1,246 of mask
-/// and 4,610 of paint; `what_the_operations_take`, in `docs/PERFORMANCE.md`).
-/// Only the field is told a brick at a time: the mask and the paint are told
-/// when each is done.
+/// About how long each takes to half the voxel, which is what "finer" asks for
+/// and the only one long enough to be watched: 52, 360 and 600 microseconds, by
+/// timers round the three in `what_the_operations_take` (`docs/PERFORMANCE.md`).
+/// Coarser, the field costs the most of the three, and all of it is soon over.
+const FIELD_BRICK: usize = 1;
+const MASK_BRICK: usize = 7;
+const PAINT_BRICK: usize = 11;
+
+/// What one body's resample is counted as. Each part is told a brick at a time.
 #[derive(Debug, Clone, Copy)]
 struct Weights {
     field: usize,
@@ -68,9 +93,9 @@ impl Weights {
         let stats = volume.stats();
         Self {
             // One more, so that an empty body is still a step.
-            field: stats.dense_bricks * 5 + 1,
-            mask: stats.mask_dense_bricks * 2,
-            paint: stats.paint_dense_bricks * 2,
+            field: stats.dense_bricks * FIELD_BRICK + 1,
+            mask: stats.mask_dense_bricks * MASK_BRICK,
+            paint: stats.paint_dense_bricks * PAINT_BRICK,
         }
     }
 
@@ -83,38 +108,6 @@ impl Volume {
     /// How many steps [`Volume::resampled_telling`] tells for this body.
     pub(crate) fn resample_steps(&self) -> usize {
         Weights::of(self).total()
-    }
-
-    /// What this volume holds over an inclusive world space box, answered from
-    /// the brick structure without sampling.
-    pub(crate) fn coverage(&self, minimum: Vec3, maximum: Vec3) -> Coverage {
-        let (v_min, v_max) = self.voxel_bounds(minimum, maximum);
-        let b_min = BrickCoord::containing(v_min).0;
-        let b_max = BrickCoord::containing(v_max).0;
-
-        let mut any_empty = false;
-        let mut any_solid = false;
-        for bz in b_min.z..=b_max.z {
-            for by in b_min.y..=b_max.y {
-                for bx in b_min.x..=b_max.x {
-                    match self.brick(BrickCoord::new(bx, by, bz)) {
-                        None => any_empty = true,
-                        Some(Brick::Uniform(value)) if *value <= INSIDE => any_solid = true,
-                        // A tile of anything other than fully inside, or a brick
-                        // with real values, means there could be a surface here.
-                        Some(_) => return Coverage::Surface,
-                    }
-                    if any_empty && any_solid {
-                        return Coverage::Surface;
-                    }
-                }
-            }
-        }
-
-        match (any_empty, any_solid) {
-            (_, true) => Coverage::Solid,
-            _ => Coverage::Empty,
-        }
     }
 
     /// Rebuild this volume at a different voxel size.
@@ -141,109 +134,29 @@ impl Volume {
         // with no bricks at all can still have one to carry.
         {
             let _visiting = tally::during(Part::Visiting(Grid::Mask));
-            resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size));
+            let told = Some((steps, weights.mask));
+            resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size, told));
         }
-        steps.step(weights.mask);
         {
             let _visiting = tally::during(Part::Visiting(Grid::Paint));
-            resampled
-                .carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
+            resampled.carry_layers_from(self, |paint| {
+                // Each layer its own part of the body's paint.
+                let told = Some((steps, paint.dense_bricks() * PAINT_BRICK));
+                paint.resampled(self.voxel_size(), voxel_size, told)
+            });
         }
-        steps.step(weights.paint);
         let Some((world_min, world_max)) = self.world_bounds() else {
             steps.step(weights.field);
             return resampled;
         };
 
-        // Values are in voxels, so shrinking the voxel size stretches them.
-        let rescale = self.voxel_size() / voxel_size;
-        // A margin so the new surface's narrow band has room either side.
-        let margin = Vec3::splat(NARROW_BAND * voxel_size * 2.0);
-        let new_min =
-            BrickCoord::containing(((world_min - margin) / voxel_size).floor().as_ivec3()).0;
-        let new_max =
-            BrickCoord::containing(((world_max + margin) / voxel_size).ceil().as_ivec3()).0;
-
-        let mut coords = Vec::new();
-        for bz in new_min.z..=new_max.z {
-            for by in new_min.y..=new_max.y {
-                for bx in new_min.x..=new_max.x {
-                    coords.push(BrickCoord::new(bx, by, bz));
-                }
-            }
-        }
-
-        let dim = BRICK_DIM as i32;
-        let shared = Shared::new(steps, weights.field, coords.len());
-        let built: Vec<(BrickCoord, Brick)> = coords
-            .par_iter()
-            .map_init(FieldRegion::new, |region, coord| {
-                // Told as it is begun, so that a brick with nothing in it,
-                // which leaves early below, is counted too.
-                shared.piece_done();
-                let origin = coord.origin();
-                let brick_min = origin.as_vec3() * voxel_size;
-                let brick_max = (origin + IVec3::splat(dim - 1)).as_vec3() * voxel_size;
-
-                // Answer the cheap cases from structure alone.
-                match self.coverage(brick_min, brick_max) {
-                    Coverage::Empty => return None,
-                    Coverage::Solid => return Some((*coord, Brick::Uniform(INSIDE))),
-                    Coverage::Surface => {}
-                }
-
-                // Gather the old field over this brick's extent once, then read
-                // it from a flat array rather than through the brick map. A
-                // trilinear sample is eight reads, and doing those as hash
-                // lookups is what would make this take minutes.
-                //
-                // The region covering one new brick grows with the ratio of the
-                // two voxel sizes, though. Refining keeps it small, which is the
-                // case that matters, but coarsening by a large factor would ask
-                // for a box of billions of samples. Past a limit, read through
-                // the volume instead: slower per sample, but a coarsening step
-                // has far fewer bricks to fill.
-                let (old_lo, old_hi) = self.voxel_bounds(brick_min, brick_max);
-                let gathered_samples =
-                    (old_hi - old_lo + IVec3::splat(3)).as_i64vec3().element_product();
-                let gathered = gathered_samples <= MAX_GATHERED_SAMPLES;
-                if gathered {
-                    self.snapshot(old_lo, old_hi, region);
-                }
-
-                let mut brick = Brick::dense_filled(OUTSIDE);
-                let data = brick.make_dense();
-                let scale = self.voxel_size();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let voxel = origin + IVec3::new(x as i32, y as i32, z as i32);
-                            let world = voxel.as_vec3() * voxel_size;
-                            let value = if gathered {
-                                region.sample(world / scale)
-                            } else {
-                                self.sample_world(world)
-                            } * rescale;
-                            data[brick_index(x, y, z)] = value.clamp(INSIDE, OUTSIDE);
-                        }
-                    }
-                }
-
-                // A brick that resampled to nothing but empty or solid does not
-                // need its allocation.
-                match brick.is_collapsible() {
-                    Some(value) if value >= OUTSIDE => None,
-                    Some(value) => Some((*coord, Brick::Uniform(value))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .flatten()
-            .collect();
-
-        for (coord, brick) in built {
-            resampled.insert_brick(coord, brick);
-        }
-        resampled.mark_everything_dirty();
+        let placed = Resized { from: self.voxel_size(), to: voxel_size };
+        self.rebuild_into(
+            &mut resampled,
+            (world_min, world_max),
+            &placed,
+            Some((steps, weights.field)),
+        );
         resampled
     }
 }
@@ -251,6 +164,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brick::{Brick, BrickCoord, INSIDE};
     use crate::paint::field::tone;
     use crate::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
 
@@ -274,6 +188,61 @@ mod tests {
             last = t;
         }
         last
+    }
+
+    /// A ball with a mask over half of it and paint on two layers.
+    fn with_a_mask_and_two_layers() -> Volume {
+        let mut volume = sphere(1.0);
+        let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        for layer in 0..2 {
+            if layer == 1 {
+                volume.add_layer("second", crate::paint::layers::Blend::Normal);
+            }
+            volume.begin_stroke();
+            for coord in &coords {
+                let (lo, hi) = (coord.origin(), coord.max_voxel());
+                volume.edit_paint(lo, hi, |cell, _, _, _| [cell.x as u8, layer, 9, 255]);
+            }
+            volume.end_stroke();
+        }
+        volume.begin_stroke();
+        for coord in &coords {
+            volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
+                (cell.x * 8).clamp(0, 255) as u8
+            });
+        }
+        volume.end_stroke();
+        volume
+    }
+
+    /// Neither less nor more than its share: less would leave the reading short
+    /// at the end, and more would have it done before the work is.
+    #[test]
+    fn each_part_of_a_resample_tells_the_whole_of_its_share() {
+        let body = with_a_mask_and_two_layers();
+        let weights = Weights::of(&body);
+        let stats = body.stats();
+        assert!(weights.mask > 0 && stats.paint_dense_bricks > stats.dense_bricks, "{stats:?}");
+        // Counted against a million, a part that tells too much shows as well.
+        let told = |work: &dyn Fn(&Steps)| {
+            let progress = Progress::default();
+            let steps = Steps::new(&progress, 1_000_000);
+            work(&steps);
+            steps.done()
+        };
+        for to in [0.5, 2.0] {
+            let all = told(&|steps| drop(body.resampled_telling(to, steps)));
+            assert_eq!(all, weights.total(), "to {to}");
+            let mask = told(&|steps| {
+                body.mask().resampled(1.0, to, Some((steps, weights.mask)));
+            });
+            assert_eq!(mask, weights.mask, "the mask, to {to}");
+        }
+        // A mask may be all there is.
+        let mut empty = Volume::new(1.0);
+        empty.mask_mut().write(IVec3::ZERO, 200);
+        let all = told(&|steps| drop(empty.resampled_telling(0.5, steps)));
+        assert_eq!(all, Weights::of(&empty).total(), "a body with no field");
     }
 
     /// The detail button rebuilds the field on a new lattice, and the mask has

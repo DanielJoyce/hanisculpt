@@ -247,11 +247,19 @@ fn line_of(line: &[f32; DIM], read: impl Fn(&[f32; 4]) -> u32) -> u32 {
 
 /// Which voxels of one line hold each end of the band.
 #[inline]
-fn ends(line: &[f32; DIM]) -> (u32, u32) {
+pub(super) fn ends(line: &[f32; DIM]) -> (u32, u32) {
     (
         line_of(line, |voxels| four(voxels, Is::Equal, INSIDE)),
         line_of(line, |voxels| four(voxels, Is::Equal, OUTSIDE)),
     )
+}
+
+/// Whether every value of a row, however long, is `end`.
+#[inline]
+pub(super) fn all_at(row: &[f32], end: f32) -> bool {
+    let (fours, rest) = row.as_chunks::<4>();
+    fours.iter().all(|voxels| four(voxels, Is::Equal, end) == 0b1111)
+        && rest.iter().all(|voxel| *voxel == end)
 }
 
 /// Which voxels of one line are in the band, and so can hold paint:

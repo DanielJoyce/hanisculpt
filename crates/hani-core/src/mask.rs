@@ -75,6 +75,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
+use crate::progress::{Shared, Steps};
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid};
 use crate::volume::VolumeStats;
@@ -1132,8 +1133,14 @@ impl MaskField {
     /// Cost is proportional to what the MASK covers rather than to the model: a
     /// destination brick whose whole source footprint holds one byte is answered
     /// from the brick structure without a voxel loop, which after
-    /// [`MaskField::collapse`] is the ordinary case.
-    pub(crate) fn resampled(&self, from_voxel: f32, to_voxel: f32) -> MaskField {
+    /// [`MaskField::collapse`] is the ordinary case. `told` as in
+    /// [`crate::Volume::rebuild_into`], and nothing is told of an empty mask.
+    pub(crate) fn resampled(
+        &self,
+        from_voxel: f32,
+        to_voxel: f32,
+        told: Option<(&Steps, usize)>,
+    ) -> MaskField {
         let mut out = MaskField {
             bricks: FxHashMap::default(),
             inverted: self.inverted,
@@ -1170,9 +1177,10 @@ impl MaskField {
 
         let inverse = to_voxel / from_voxel;
         let coords: Vec<BrickCoord> = wanted.into_iter().collect();
+        let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
         let built: Vec<(BrickCoord, MaskBrick)> = coords
             .par_iter()
-            .filter_map(|coord| {
+            .map(|coord| {
                 let origin = coord.origin();
                 let source_low = source_cell(origin, inverse);
                 let source_high = source_cell(origin + IVec3::splat(dim - 1), inverse);
@@ -1219,6 +1227,8 @@ impl MaskField {
                     None => Some((*coord, brick)),
                 }
             })
+            .inspect(|_| shared.iter().for_each(Shared::piece_done))
+            .flatten()
             .collect();
 
         out.bricks.reserve(built.len());

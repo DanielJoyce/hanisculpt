@@ -23,13 +23,14 @@ before it, see the
 
 ## Unreleased
 
-### Changed: finer and coarser no longer hold the window
+### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until
-every body was made again, which on a large painted model took seconds. They
-now work beside it: look round, change a brush or save while the status line
-counts up. What they make is the same, and it still clears undo. A large
-model still catches for a moment when they start and when they are done.
+every body was made again, which on a large painted model took seconds. *finer*
+now takes under half that time there, and both work beside the window: look
+round, change a brush or save while the status line says how far they are.
+What they make is the same, and it still clears undo. A large model still
+catches for a moment when they start and when they are done.
 
 Change the model before they are done and what they were making is thrown
 away, and the status line says *not resampled*. One such work runs at a time,
@@ -42,6 +43,11 @@ the copy it works on and what it made. In the browser it still holds the page.
 *Smooth* of a whole body is now also thrown away if you change its mask or
 its paint, or the working size, before it is done, and leaves in hand a paint
 layer you chose meanwhile.
+
+### Changed: turning, scaling and bending a model are quicker
+
+Turning a model, other than by a quarter turn, is quicker, and so are scaling,
+twisting, bending and tapering one. What they make is the same.
 
 ### Changed: a Move over a masked model and a big mask brush are quicker
 
