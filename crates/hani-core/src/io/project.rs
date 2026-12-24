@@ -758,7 +758,7 @@ fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()
 /// Summed from the census rather than from a second walk of the maps, and
 /// charged at exactly the rates [`Charge`] applies on the way back in and in
 /// the order the reader meets them: every body's bricks and mask, then the
-/// paint of each body whose paint is one plain layer ([`Section::Paint`]),
+/// paint of each body whose one layer was never changed ([`Section::Paint`]),
 /// then each stack's layers and the most they can be put together into
 /// ([`Section::Layers`]). A writer that counted this any other way would let
 /// a document out that the reader then refuses.
@@ -799,10 +799,10 @@ fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
             .and_then(|()| charge.bricks(BrickOf::Paint, false, uniform as u64))
             .map_err(|over| over.at(Charged::Section(section)))
     };
-    for (_, stats) in censuses.iter().filter(|(volume, _)| volume.layers().is_plain()) {
+    for (_, stats) in censuses.iter().filter(|(volume, _)| volume.layers().is_implicit()) {
         paint(&mut charge, stats, Section::Paint)?;
     }
-    for (volume, stats) in censuses.iter().filter(|(volume, _)| !volume.layers().is_plain()) {
+    for (volume, stats) in censuses.iter().filter(|(volume, _)| !volume.layers().is_implicit()) {
         paint(&mut charge, stats, Section::Layers)?;
         charge
             .bricks(BrickOf::Paint, true, volume.most_composed())

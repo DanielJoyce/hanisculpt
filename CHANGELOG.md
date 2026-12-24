@@ -34,6 +34,12 @@ leaves undo as it was, as a drawn cut does.
 A stroke redraws the parts of a model it changed, not all that the brush
 reaches. A wide Draw or Smooth on a detailed model is a little quicker for it.
 
+### Fixed: the only paint layer lost its lock and its name
+
+On a body with one layer of paint, locking the layer, undoing and redoing
+left it unlocked. Saving and opening lost its lock too, and any name you had
+given it.
+
 ### Fixed: in the browser, work could be lost without being asked about
 
 - A sculpt opened from *Sculpts in this browser* that arrived while you were
