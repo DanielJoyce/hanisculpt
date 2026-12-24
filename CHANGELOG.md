@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Changed: a stroke keeps the layer it was pressed on
+
+Nothing in LAYERS changes while a stroke is held, a layer's opacity dragged
+with the mouse as the pen draws for one, and the status line says so. Until now
+that ended the stroke and then changed the layers. A click on a button there
+that ends the stroke itself, as the mouse's does, still acts after it.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until

@@ -155,7 +155,9 @@ layer's id. A change to the stack (add, duplicate, delete, move, merge,
 flatten, a name, blend, opacity, eye or lock) is one entry holding the
 whole stack before it. A drag of the opacity, or a name typed, is one
 entry however many messages it is, by a revision count the history
-keeps.
+keeps. While a stroke is open none of this changes, nor which layer is
+active (issue 684): LAYERS is refused until the release, and
+`Volume`'s doors to the stack hold it by a contract.
 
 **The file.** A section of its own, `HANILAYR`, after the paint's
 (`paint/layer_file.rs`), written only where a body has more than one

@@ -2,6 +2,7 @@
 
 //! The sparse brick volume: storage, sampling, editing and dirty tracking.
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1066,7 +1067,17 @@ impl Volume {
         self.layers.state(&self.paint)
     }
 
+    /// Whether the stack, and which layer is active, may be changed: not
+    /// while a stroke is open. The stroke's record of the active layer is
+    /// the volume's own and stays when another is made active, so what it
+    /// holds of the one would be put back into the other (issue 684). Every
+    /// door to the stack asks it.
+    fn layers_may_change(&self) -> bool {
+        !self.is_recording()
+    }
+
     /// Put a whole stack back, and hand out the one that was there.
+    #[debug_requires(self.layers_may_change())]
     pub fn restore_layers(
         &mut self,
         state: crate::paint::layers::LayerState,
@@ -1080,6 +1091,7 @@ impl Volume {
 
     /// A new layer above the active one, made active. `None` when the stack
     /// is full.
+    #[debug_requires(self.layers_may_change())]
     pub fn add_layer(
         &mut self,
         name: impl Into<String>,
@@ -1092,6 +1104,7 @@ impl Volume {
 
     /// A copy of the layer at `index` over it, made active. `None` when
     /// the stack is full.
+    #[debug_requires(self.layers_may_change())]
     pub fn duplicate_layer(&mut self, index: usize) -> Option<crate::paint::layers::LayerId> {
         let id = self.layers.duplicate(index, &mut self.paint)?;
         self.layers_changed();
@@ -1100,6 +1113,7 @@ impl Volume {
 
     /// Take the layers with these ids out of the stack: what undoing a coat
     /// does. See [`crate::paint::layers::TakenLayers`].
+    #[debug_requires(self.layers_may_change())]
     pub fn take_layers(
         &mut self,
         ids: &[crate::paint::layers::LayerId],
@@ -1112,6 +1126,7 @@ impl Volume {
 
     /// Give the stack these settings in this order, and hand back what it
     /// had. See [`crate::undo::Change::LayerSettings`].
+    #[debug_requires(self.layers_may_change())]
     pub fn arrange_layers(
         &mut self,
         metas: Vec<crate::paint::layers::LayerMeta>,
@@ -1123,6 +1138,7 @@ impl Volume {
     }
 
     /// Put layers taken out back: what redoing a coat does.
+    #[debug_requires(self.layers_may_change())]
     pub fn put_layers_back(&mut self, taken: crate::paint::layers::TakenLayers) {
         self.layers_changed();
         self.layers.put_back(taken, &mut self.paint);
@@ -1130,17 +1146,20 @@ impl Volume {
     }
 
     /// Make the layer at `index` the one strokes go to.
+    #[debug_requires(self.layers_may_change())]
     pub fn set_active_layer(&mut self, index: usize) {
         self.layers.swap_active(index, &mut self.paint);
     }
 
     /// Change what a layer is: its name, blend, opacity, shown, locked.
+    #[debug_requires(self.layers_may_change())]
     pub fn set_layer_meta(&mut self, index: usize, meta: crate::paint::layers::LayerMeta) {
         self.layers.set_meta(index, meta);
         self.layers_changed();
     }
 
     /// Delete the layer at `index`; the last is emptied instead.
+    #[debug_requires(self.layers_may_change())]
     pub fn delete_layer(&mut self, index: usize) {
         self.layers_changed();
         self.layers.delete(index, &mut self.paint);
@@ -1148,12 +1167,14 @@ impl Volume {
     }
 
     /// Move a layer up or down the stack.
+    #[debug_requires(self.layers_may_change())]
     pub fn reorder_layer(&mut self, from: usize, to: usize) {
         self.layers.reorder(from, to);
         self.layers_changed();
     }
 
     /// Merge the layer at `index` into the one under it.
+    #[debug_requires(self.layers_may_change())]
     pub fn merge_layer_down(
         &mut self,
         index: usize,
@@ -1166,6 +1187,7 @@ impl Volume {
     /// The whole stack into one layer, with its metal and varnishes kept
     /// over it; refused, the stack left as it was, when that would need
     /// more layers than a body holds. See `paint/flatten.rs`.
+    #[debug_requires(self.layers_may_change())]
     pub fn flatten_layers(&mut self) -> Result<(), crate::paint::flatten::TooManyLayers> {
         self.layers_changed();
         let flattened = self.layers.flatten(&mut self.paint);

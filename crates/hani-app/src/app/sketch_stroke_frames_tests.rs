@@ -301,3 +301,38 @@ fn the_ring_is_on_the_surface_as_the_line_left_it() {
     assert!(early.distance(under) > 1.0e-3, "the line laid nothing under the pointer");
     assert!(hover.distance(under) < 1.0e-3, "the ring is at {hover}, the pointer over {under}");
 }
+
+/// **A line of paint still being laid is laid whole before LAYERS changes
+/// anything** (issue 684): its button is up, so the panel is not refused,
+/// and the layer chosen is chosen after the last of it. One undo puts back
+/// the paint of the layer it was drawn on.
+#[test]
+fn a_layer_chosen_as_a_line_is_laid_finds_it_whole() {
+    use crate::message::LayersMessage;
+    let layered = |app: &Hani| {
+        let volume = app.doc.active_volume();
+        let fields = volume.layer_fields();
+        let cells = fields.iter().map(|field| hani_core::testing::painted_cells(volume, field));
+        cells.collect::<Vec<_>>()
+    };
+    let over_two = || {
+        let mut app = set_up(Setup::Paint, Some(Shape::Line));
+        update(&mut app, Message::Layers(LayersMessage::Added));
+        app
+    };
+    let mut reference = over_two();
+    let before = layered(&reference);
+    line_applied(&mut reference);
+    assert!(!reference.rows_owed());
+
+    let mut app = over_two();
+    app.studio.rows.budget = Some(Duration::ZERO);
+    line_applied(&mut app);
+    assert!(app.rows_owed(), "the whole line was laid as it was applied");
+    update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
+    assert!(!app.rows_owed(), "something is still owed");
+    assert_eq!(app.doc.active_volume().layers().active(), 0, "refused: {}", app.status);
+    assert!(layered(&app) == layered(&reference), "not the line laid whole");
+    update(&mut app, Message::Undo);
+    assert!(layered(&app) == before, "the undo put back other paint");
+}
