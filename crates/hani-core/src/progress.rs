@@ -33,6 +33,12 @@ impl<'a> Steps<'a> {
         Self { progress, done: AtomicUsize::new(0), of }
     }
 
+    /// How many steps were told, which may be more than there were.
+    #[cfg(test)]
+    pub(crate) fn done(&self) -> usize {
+        self.done.load(Ordering::Relaxed)
+    }
+
     /// `by` more steps are done.
     pub fn step(&self, by: usize) {
         if by == 0 {
@@ -106,7 +112,7 @@ mod tests {
             for _ in 0..pieces {
                 shared.piece_done();
             }
-            prop_assert_eq!(steps.done.load(Ordering::Relaxed), of);
+            prop_assert_eq!(steps.done(), of);
         }
     }
 }

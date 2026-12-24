@@ -114,6 +114,17 @@ The third is of strokes made while a resample, or a Smooth of the whole body,
 runs beside the window: how long all their messages take, and the longest. Run
 it, alone, after a change to `app/long_work.rs` or to what such a work does.
 
+### A field made anew
+
+```bash
+cargo run --release -p hani-core --example rebuild_costs
+RAYON_NUM_THREADS=1 cargo run --release -p hani-core --example rebuild_costs -- 2 half turn
+```
+
+The field alone of a resample, a turn, a scale, a shift and a twist, with a sum
+of every bit of what each made: the same sum before and after a change is the
+same field.
+
 ### The core's own
 
 `cargo bench -p hani-core --bench budget` times stamps and the remesh on one
@@ -4984,6 +4995,132 @@ carry marks the whole of its box.
 **Not done.** The resample, the end of a stroke's reading of the whole mask and
 paint, and the mask card's fill, which is most of the 592 ms of scanning that the
 masked Move still pays.
+
+### A field made anew, only where it has surface in it (2026-12-23, issue 667)
+
+A resample, a turn and a scale make each new brick from a box of the old field.
+One whose box touched any detailed brick was worked out whole, 32,768 blends of
+eight voxels, though most of them had no surface in them. All go through
+`hani-core/src/rebuild.rs` now, and a shift by part of a brick and a deform ask
+the same question.
+
+**Counted first**, on the ball the application opens with (30 mm in radius, 0.125
+mm a voxel, 1,154 dense bricks). "All one end" is that every old voxel the new
+brick is read from holds the same end of the band.
+
+| Made anew | Bricks worked out | Came to one value | Read from all one end | Kept in detail | Of the kept, voxels at an end |
+|---|---:|---:|---:|---:|---:|
+| To half the voxel | 13,518 | 8,908 | 8,134 | 4,610 | 88.5% |
+| To nine tenths | 2,602 | 1,127 | 1,109 | 1,475 | 88.6% |
+| To 1.11 times | 1,882 | 0 | 914 | 1,882 | 0% |
+| To twice | 320 | 0 | 12 | 320 | 0% |
+| Turned 30 degrees about Y | 2,121 | 954 | 674 | 1,167 | 86.7% |
+| Turned 30 degrees about (1, 2, 3) | 2,670 | 1,489 | 1,007 | 1,181 | 86.0% |
+| Scaled by 1.5 | 6,317 | 3,699 | 3,480 | 2,618 | 88.6% |
+
+**What was done**, in three parts. (1) A brick read from all one end is answered
+from the old field's rows of bits, before anything is copied. (2) In a brick
+that is not, the same is asked of boxes of 16, 8 and 4 voxels a side, and one
+that is all one end is filled. (3) Where the map takes each axis to itself, as a
+change of voxel size does, the blend is made a row and a plane at a time and
+each is used for every new voxel between the same ones. A resample has (1) and
+(3), a turn and a scale (1) and (2), a deform (2) with boxes of 8, and a shift
+(1), its voxels copied a row at a time.
+
+**The field alone**, by the example `rebuild_costs`: release, 12 threads of an
+i7-10850H, the machine to itself, least and median of seven runs (five for the
+twist) in ms, and the processor's ms a run over all threads. Before is c65d7de6.
+The load was 10.5 before the first and 7.7 before the second, left by runs that
+had ended. The bricks kept and the sum of every bit are the same in every row.
+
+| Row | Before | Processor | After | Processor |
+|---|---:|---:|---:|---:|
+| To half the voxel | 1,450.2 / 1,459.6 | 17,136 | 64.3 / 65.7 | 694 |
+| To nine tenths | 278.2 / 291.3 | 3,383 | 27.1 / 27.7 | 301 |
+| To twice | 41.9 / 43.3 | 474 | 25.2 / 26.3 | 289 |
+| Turned 30 degrees about (1, 2, 3) | 449.2 / 522.4 | 5,693 | 88.0 / 96.1 | 984 |
+| Scaled by 1.5 | 1,038.2 / 1,182.1 | 13,533 | 149.5 / 155.1 | 1,780 |
+| Shifted by (5, 3, 7) voxels | 62.7 / 68.0 | 777 | 19.9 / 20.3 | 221 |
+| Twisted 90 degrees | 1,231.2 / 1,298.8 | 15,226 | 598.4 / 612.5 | 7,114 |
+
+On one thread, as in a browser (two runs each; not run in a browser): to half
+the voxel 9,705 ms before and 307 after, and the turn 2,820 and 582 (the least
+of each).
+
+**Which part gave what**, five runs of each, the least in ms:
+
+| Parts | To half | To nine tenths | To twice | Turned | Scaled by 1.5 |
+|---|---:|---:|---:|---:|---:|
+| None | 1,472.5 | 297.8 | 43.9 | 541.9 | 1,114.6 |
+| 1 | 591.7 | 172.3 | 54.3 | 300.3 | 454.2 |
+| 1 and 2, down to boxes of 4 | 215.2 | 55.3 | 30.6 | 89.8 | 153.0 |
+| 1 and 2, down to boxes of 8 | 249.6 | 65.2 | 29.9 | 100.1 | 177.5 |
+| 3 | 123.5 | 40.1 | 26.1 | | |
+| 1 and 3 | 62.0 | 27.7 | 26.0 | | |
+
+Rows are the most of a resample's gain, and the question asked of the brick
+halves what they leave. With rows, asking of smaller boxes too was not tried.
+
+**The whole resample**, by the two instruments of the operations, while it
+still held the window (c65d7de6 and f93164f7): the counts once each, the times
+twice each, one straight after the other. The load
+was 7.57 and 5.53 before the runs after the change, and 8.84 and 8.83 before the
+runs before it.
+
+| A resample to half the voxel | Before | After |
+|---|---:|---:|
+| Whole, ms | 3,309.7, 3,210.7 | 1,272.1, 1,260.6 |
+| The field | 1,869.0, 1,895.8 | 60.2, 60.7 |
+| The mask | 281.8, 267.5 | 273.8, 272.4 |
+| The paint | 890.3, 778.3 | 727.3, 716.4 |
+| Scanning | 66.8, 66.3 | 51.5, 51.2 |
+| Meshing | 173.0, 173.3 | 134.9, 135.6 |
+| Voxels visited, M | 942.21 | 675.68 |
+| of them, the field's | 442.96 | 176.42 |
+| Copied, MB | 370.9 | 147.7 |
+
+The voxels changed, the bricks marked and drawn differently and the bytes
+written are the same, and the other fourteen operations have every count the
+same. The scanning and the meshing were not touched; that they came out lower,
+and the paint too, is the state of the machine and not this work.
+
+**Beside the window**, with the two sections before this one in it, which is
+what a user has. Before is 5a36a2c5's `hani-core/src` in the tree of after,
+8235f568: two runs of each by `what_the_operations_take`, release, the machine
+to itself, the same laptop. The load was 6.29 before the first run and 9.36 after
+the second without the change, and 5.77 and 6.42 with it.
+
+| A resample to half the voxel, ms | Before | After |
+|---|---:|---:|
+| The whole, from the press to the frame that lands it | 3,177.6, 3,331.7 | 1,109.6, 1,110.5 |
+| The longest message, which is that frame | 272.6, 264.1 | 206.3, 207.4 |
+| of it, meshing | 177.8, 170.1 | 132.1, 132.6 |
+| of it, scanning | 67.2, 66.7 | 50.7, 50.8 |
+| The copy at the press | 17.2, 17.4 | 17.1, 17.3 |
+
+Nothing of the frame was changed, and why its meshing and scanning are a
+quarter less again is not known. Of the other rows only a Move with no mask is
+out of what two runs differ by, 968.9 and 865.2 before and 710.9 and 705.3
+after. What it calls was only moved, a blend and a row's bits given names of
+their own, and that is not explained either.
+
+**What the status line counts by.** By throwaway timers round the three parts
+in three runs of the same resample (load 3.51 to 8.67 at their ends), 1,154 full
+bricks of field took 59 to 65 ms, 366 of mask 129 to 138 and 1,154 of paint 686
+to 700: about 52, 360 and 600 microseconds a brick, so a brick is counted as 1, 7
+and 11 (`resample.rs`). They are of that body: a throwaway probe of the core
+alone, on a 60 mm ball whose paint changes every eight voxels, had 60, 301 and
+314 (medians of five, load 6.60 after). The same ball at 0.0625 mm took 147 ms to
+twice the voxel, the field 93 of them, so the weights are those of *finer*. All
+three are told a brick at a time.
+
+- **Not done.** The mask and the paint of a resample are about 830 of the 1,110
+  ms left. They are rebuilt by loops of their own. A quarter turn (`rotate.rs`)
+  moves whole bricks and blends nothing, so there was nothing to skip.
+- **Coarser, a solid brick is stored in detail.** To 1.11 times the voxel, 914
+  of 1,882 bricks kept are 32,768 copies of one value, -2.7, for the end of the
+  old band rescaled is not the end of the new. That is what it was and is left
+  as it was.
 
 ## One table of sections (issue 436, 2026-12-17)
 

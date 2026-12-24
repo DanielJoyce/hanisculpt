@@ -273,8 +273,6 @@ impl FieldRegion {
         let (z, base_z) = floor_parts(voxel.z);
         let frac = voxel - Vec3::new(base_x, base_y, base_z);
         let [c000, c100, c010, c110, c001, c101, c011, c111] = self.cell(IVec3::new(x, y, z));
-        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-
         let x00 = lerp(c000, c100, frac.x);
         let x10 = lerp(c010, c110, frac.x);
         let x01 = lerp(c001, c101, frac.x);
@@ -282,6 +280,14 @@ impl FieldRegion {
 
         lerp(lerp(x00, x10, frac.y), lerp(x01, x11, frac.y), frac.z)
     }
+}
+
+/// The blend [`FieldRegion::sample`] makes of two values. One home for it, so
+/// that whatever makes the same blend a row at a time (`crate::rebuild`) comes
+/// to the same bits.
+#[inline(always)]
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 /// `value.floor()`, as the integer it casts to and as the float itself.
