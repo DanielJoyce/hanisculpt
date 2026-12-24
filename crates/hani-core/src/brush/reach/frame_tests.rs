@@ -234,6 +234,40 @@ fn a_draw_stamp_in_a_frame_ends_the_frame_first() {
     assert_eq!(count, 0, "{count} voxels differ, by up to {most}");
 }
 
+/// A frame of more stamps than a group holds is ended when the group is
+/// full: seven stamps in one frame are what they are with the frame ended
+/// after every third, to the bit.
+#[test]
+fn a_long_frame_is_ended_whenever_its_group_is_full() {
+    let (start, centre) = ball(60.0, Some(10.0));
+    let brush = smooth(15.0, 0.8);
+    let run = |every: usize| {
+        let mut volume = start.shape_only();
+        let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(true);
+        for step in 1..=7 {
+            let towards = Vec3::new(0.0, 1.0, step as f32 * 0.04 - 0.16).normalize();
+            let point = centre + towards * out_along(&start, centre, towards);
+            brush.apply(
+                &mut volume,
+                &Stamp::new(point, towards, BrushDirection::Add),
+                &mut scratch,
+            );
+            if step % every == 0 {
+                scratch.finish_frame(&mut volume);
+            }
+        }
+        scratch.finish_frame(&mut volume);
+        volume
+    };
+    let (lo, hi) = round_top(centre, 50.0);
+    let in_one = run(7);
+    let (count, most) = differ(&in_one, &run(frame::MOST_KEPT), lo, hi);
+    assert_eq!(count, 0, "{count} voxels differ, by up to {most}");
+    let (count, _) = differ(&in_one, &run(2), lo, hi);
+    assert!(count > 0, "a frame ended anywhere is the same, and this tests nothing");
+}
+
 /// A stroke of Smooth, a stroke of Draw, an undo of it, and a stroke of
 /// Smooth: the last with the first's scratch is what a fresh scratch makes,
 /// to the bit. The undo puts the field back as it was, but it is a write
@@ -376,7 +410,7 @@ fn frames_table() {
 /// takes something. Served by the last click's copy, a click found the
 /// surface where that copy put it and moved nothing, four clicks in five
 /// (0.292, 0.001, 0, 0, 0, 0.280 voxels: the review of pull request 273).
-/// Now 0.292, 0.217, 0.177, 0.151, 0.145 and 0.136 (measured): less each
+/// Now 0.293, 0.206, 0.166, 0.143, 0.133 and 0.125 (measured, 2026-12-24): less each
 /// time, as the place flattens.
 #[test]
 fn every_click_on_one_place_smooths() {

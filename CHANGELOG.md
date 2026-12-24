@@ -23,6 +23,25 @@ before it, see the
 
 ## Unreleased
 
+### Changed: Smooth brings a lump down whole
+
+A lump taller than the brush could be cut thin by *Smooth*: its sides went, its
+top stayed, and a needle or a blade was left standing, or a piece of it hung
+loose in the air. Now what stands on the ground under the brush comes down to
+that ground, its top with its sides, and a tall lump faster than a low one, so
+rough ground goes even. The brush reaches half its radius past its edge to do
+it, but only for what stands on ground inside it.
+
+A low, broad bump comes down a little slower than it did in the first pass and
+is level with it by the third. A wall about two thirds as thick as the brush's
+radius wears faster under a strong brush than it did. Where a mask is
+partly on, *Smooth* moves somewhat more than the mask's share.
+
+It holds for the *Smooth* brush, for Shift and a pen's button, for a line laid
+along a sketch, and for a brush of your own that only smooths. *Smooth* of the
+whole body, and a brush that smooths and does something else as well, are as they
+were. It takes more work than before, which a very wide brush may show.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until

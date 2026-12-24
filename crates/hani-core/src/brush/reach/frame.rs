@@ -13,75 +13,81 @@
 //! frame the 3 mm brush on a voxel of 0.0625 mm cost 76 ms a frame where Draw
 //! cost 11.5 (`what_a_stroke_costs`, round three, `docs/PERFORMANCE.md`).
 //!
-//! So where the caller says where its frames end
-//! ([`crate::BrushScratch::smooth_by_frames`]), the first stamp of Smooth in a
-//! frame is made whole, as a stamp of its own, and every later one is the old
-//! Smooth stamp, to the bit and at its cost, and is kept: its middle, radius,
-//! strength, pressure, falloff and pattern. At the frame's end
-//! ([`crate::BrushScratch::finish_frame`]) the wider move of the kept stamps
-//! is made once, over their boxes, against one copy, a brick to a core. A
-//! frame of one stamp is the stamp to the bit; when every stamp was kept, a
-//! frame of one stamp paid for a group, a copy and a pass over its bricks,
-//! and the opening ball's edit was 5 to 12 times main's.
+//! So every stamp of a brush that only smooths makes the first of the two
+//! in its edit, the old Smooth stamp to the bit and at its cost, and is kept:
+//! its middle, radius, gain, slope, pattern and tip. The wider move of the
+//! kept stamps is made once, over their boxes, against one copy, a brick to a
+//! core: at the frame's end, where the caller says where its frames end
+//! ([`crate::BrushScratch::smooth_by_frames`],
+//! [`crate::BrushScratch::finish_frame`]), and otherwise at the stamp's own.
+//!
+//! The first stamp of a frame was made whole in its edit until issue 274,
+//! which a frame of one paid less for. It cannot be with the move below,
+//! which goes past the stamp's ball and takes further steps
+//! (`docs/PERFORMANCE.md`).
 //!
 //! Kept and not added up voxel by voxel as the stamps went: the stamp's own
-//! write untouched is main's, and a sum kept beside each voxel of the band
-//! was a second stream of memory as large as the field's, half as dear again
-//! a stamp (`examples/stroke_work.rs`, round four). A stamp's weight at a
-//! voxel is a falloff of its distance from the middle, which is as cheap to
+//! write is then what it always was, and a sum kept beside each voxel of the
+//! band was a second stream of memory as large as the field's, half as dear
+//! again a stamp (`examples/stroke_work.rs`, round four). A stamp's weight at
+//! a voxel is a falloff of its distance from the middle, which is as cheap to
 //! work out again at the end.
 //!
-//! On one core the frame's end costs more than the kept stamps' own wider
-//! writes did: it reads every voxel of every brick its stamps reach, where a
-//! stamp's write visits only the band through the volume's settled lines.
-//! What it gains is that it goes across the cores (`docs/PERFORMANCE.md`).
+//! # The move (issue 274)
 //!
-//! # Why it is near enough the same move
+//! For each voxel near the surface, in the field the frame's blends left:
 //!
-//! Not the same law to the letter. A stamp made whole (`Further::write`)
-//! is one blend toward one target, the copy's surface read below the voxel
-//! as the mean of its neighbours leaves it. A kept stamp is the six
-//! neighbours' blend by itself, and the frame's end then moves the field
-//! those blends left toward the copy's surface, read below each voxel as
-//! it then is: the blend first and the move after, where the stamp makes
-//! both at once. Both settle (a plane under 60 stamps by frames moves
-//! 0.007 to 0.013 voxels at strengths up to 1), and they leave a rough
-//! surface differently rough: on a noisy plane four stamps of a brush of
-//! 16 at 0.5 left roughness of 0.030 stamp by stamp and 0.0068 as one
-//! frame (the review of pull request 273).
+//! - Its foot is the nearest point of its own surface to it, and its base the
+//!   nearest point to that foot of the blurred surface, which the copy says
+//!   the way to and the distance of however far it is (`reach/way.rs`).
+//! - A stamp's weight is asked where the line from the voxel to its base
+//!   comes nearest the stamp's middle, not at the voxel. So a lump whose
+//!   ground is under the brush comes down whole, its top with its sides, and
+//!   its voxels past the ball move too, as far past as [`TALL`] of the
+//!   radius.
+//! - `n` stamps that weigh `fᵢ` there have `1 - (1 - Σ fᵢ / n)ⁿ` of the way
+//!   to make: what `n` stamps one after another would, where their weights
+//!   are alike, as the weights of stamps a quarter of a radius apart are.
+//! - The first step is that share of the way the blur's value says, held to
+//!   `Σ fᵢ mᵢ`, `mᵢ` the most a stamp may move the surface. Then up to
+//!   [`FURTHER`] steps of at most a voxel each, the way read afresh for each,
+//!   until [`SHARE`] of the share of the whole way to the base is made. So a
+//!   tall lump comes down faster than a low one, and they go together.
+//! - Each step is times the field's gradient along the way, and the mask is
+//!   let in as it is written ([`super::super::admit`]). A voxel the mask holds
+//!   by half is so let in once a step, and moves by more than half of what a
+//!   free one does.
 //!
-//! A stamp moves the surface at a voxel `f d` toward the copy's, where `f`
-//! is its weight there and `d` how far the copy's surface is from it. A
-//! copy serves several stamps, and after each `d` is `1 - f` of what it
-//! was, so after `n` the surface has moved `1 - Π(1 - fᵢ)` of the first
-//! `d`. The move made is `1 - (1 - Σ fᵢ / n)ⁿ` of `d`: the same for one
-//! stamp, and for several
-//! where their weights are alike, as the weights of stamps a quarter of a
-//! radius apart are. Held, as each stamp's is, to `Σ fᵢ mᵢ`, `mᵢ` what a
-//! stamp may move the surface, and then times the field's gradient along the
-//! way to the copy's surface, as a stamp's is ([`Smoothed::shift`], which
-//! gives the frame the same `d` and the same facing as it gives a stamp). The
-//! mask is
-//! let in after, as the blends that may overshoot let it in
-//! (`super::super::admit`).
+//! What it replaced asked a stamp's weight at the voxel, and moved it once: a
+//! lump taller than the brush lost its sides and kept its top, and became a
+//! needle, a blade, or a piece hanging loose.
 //!
-//! What differs: the copy is made at a group's first kept stamp, from the
-//! field before its blend, as a stamp's own is made; and the group has one
-//! reach, where the brush's size changed along it: the mean of its stamps',
-//! each by how much it moves (its strength, pressure and degree). Made at
-//! the frame's end instead, the copy
-//! was of the field the frame's blends had shrunk, and a crease showed across
-//! a knob in the offscreen picture.
+//! # By frames and stamp by stamp
+//!
+//! Not the same to the letter. A frame of `n` stamps has `n` voxels and
+//! [`FURTHER`] more to go, where `n` frames of one have that `n` times over,
+//! so what a first pass leaves of a steep lump hangs on how the stamps fall
+//! into frames: 1.74 to 3.21 voxels of a horn 12 high, over frames of one to
+//! thirty, and 0.20 to 0.36 after the third pass (a brush of 20 at 0.8,
+//! measured with a probe for issue 274). Over ground that is not steep the two
+//! are within a fifth of the move (`frame_tests.rs`, `frames_table`).
+//!
+//! The copy is made at a group's first kept stamp, from the field before its
+//! blend; and the group has one reach, where the brush's size changed along
+//! it: the mean of its stamps', each by how much it moves (its strength,
+//! pressure and degree). Made at the frame's end instead, the copy was of the
+//! field the frame's blends had shrunk, and a crease showed across a knob in
+//! the offscreen picture.
 //!
 //! # A few at a time, and before anything else
 //!
 //! A group holds [`MOST_KEPT`] stamps at most; the stamp after them ends the
-//! frame and is the first of the next, made whole. Any stamp of another
-//! brush ends the frame before it writes, and the application ends one on
-//! every way out of a frame and of a stroke. A voxel the frame's end leaves
-//! near nought with no crossing beside it is taken to its side's half voxel
-//! (`reach/tidy.rs`). The copy and the kept stamps outlive only Smooth's own
-//! writes: see [`super::ReachScratch::stamped`].
+//! frame and is the first of the next. Any stamp of another brush ends the
+//! frame before it writes, and the application ends one on every way out of a
+//! frame and of a stroke. A voxel the frame's end leaves near nought with no
+//! crossing beside it is taken to its side's half voxel (`reach/tidy.rs`).
+//! The copy and the kept stamps outlive only Smooth's own writes: see
+//! [`super::ReachScratch::stamped`].
 //!
 //! # Stamps far apart
 //!
@@ -91,8 +97,10 @@
 //!
 //! # What is not kept
 //!
-//! A brush of the studio's own (`super::super::compound`), with a tip or a
-//! mix of actions, makes its wider move a stamp at a time as it did.
+//! A brush of actions that smooths and does more (`super::super::compound`)
+//! makes its wider move inside its own write, by the rule before issue 274
+//! ([`super::Further`]), and so does a press of Smooth all over
+//! (`reach/press.rs`).
 
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
@@ -224,17 +232,12 @@ struct Group {
 }
 
 /// The most kept stamps a group holds before its wider move is made: the
-/// stamp after them is the first of a frame, made whole, so a frame is four
-/// stamps at most. With no bound, a plate two voxels thick under 99 stamps
-/// in one frame broke its band (217 neighbours more than 1.5 apart), and how
-/// far a stroke by frames came from the same stroke stamp by stamp went up
-/// and down with the frame: at Smooth's default (15 voxels at 0.4 over a
-/// 10-voxel bump) 0.025, 0.117, 0.323 and 0.150 voxels of the 2.04 it moved,
-/// by frames of 2, 4, 8 and 30 (the review of pull request 250). Measured
-/// with `frame_tests.rs`'s `frames_table`, a bound of 1, 2, 3, 4, 6 and none:
-/// 3 is the steadiest under a tenth of the move (5.7 hundredths at most, at
-/// 0.4 and 0.8, 15 and 40 voxels), where 2 came to 0.19 by frames of 4 and 4
-/// to 0.078 by frames of 8.
+/// stamp after them ends the frame. With no bound, a plate two voxels thick
+/// under 99 stamps in one frame broke its band (217 neighbours more than 1.5
+/// apart, the review of pull request 250). Three was chosen by the move that
+/// was before issue 274, as the steadiest of 1, 2, 3, 4, 6 and no bound
+/// (`frame_tests.rs`, `frames_table`). The others were not measured again
+/// with this one.
 pub(crate) const MOST_KEPT: usize = 3;
 
 /// What a debug build says of kept stamps that meet a field written since,
@@ -578,7 +581,8 @@ impl ReachScratch {
             }
             push_out_beside(read, beside, &mut changes);
 
-            // Then written. The mask is let in here.
+            // Then written. The mask is let in here,
+            // at each step.
             let decide = |preview: &BrickPreview| {
                 if preview.mask == Some(crate::mask::PROTECTED)
                     || !changes.contains_key(&preview.coord.0)

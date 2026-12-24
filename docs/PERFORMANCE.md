@@ -5496,6 +5496,64 @@ Not done: the autosave, which could write a copy on a thread of its own, and the
 save of a document past half the memory ceiling, which still holds the window
 (both are issue 661).
 
+### Smooth that brings a lump down whole (2026-12-24, issue 274)
+
+The Smooth of issue 274 brings what stands on ground under the brush down to
+that ground, its top with its sides, where the one before could cut a needle.
+Its shape was right in the second attempt and its cost was not: a frame of one
+stamp of 100 voxels was 46.5 ms on twelve threads, where `main` took 7.2. The
+maintainer: *"The new smooth sounds great, yes try and make it faster before
+merge."*
+
+**What it costs**, by the example `stroke_work`: a ball four times the brush's
+radius, strength 0.5, the mean of a frame in ms, release, an i7-10850H. Each cell
+is `main` (833df0ee) / the law as it first stood, merged with that `main` / now.
+The load was 14.1 falling to 6.4 for the first, 14.0 to 5.7 for the second and
+8.5 to 5.3 for the third, each with nothing else building.
+
+| Radius, voxels | One thread, one stamp a frame | One thread, two | 12 threads, one | 12 threads, two |
+|---|---:|---:|---:|---:|
+| 12 | 0.61 / 4.13 / 2.79 | 1.66 / 7.14 / 4.81 | 0.59 / 3.76 / 2.70 | 3.48 / 6.56 / 5.96 |
+| 30 | 2.80 / 14.1 / 8.89 | 7.97 / 22.1 / 14.8 | 1.22 / 7.73 / 4.60 | 4.10 / 11.2 / 8.92 |
+| 48 | 7.56 / 34.2 / 20.1 | 22.2 / 49.5 / 33.5 | 1.83 / 11.8 / 6.86 | 7.80 / 20.0 / 12.5 |
+| 60 | 10.1 / 52.4 / 28.4 | 34.3 / 72.4 / 45.6 | 2.62 / 15.9 / 7.62 | 12.0 / 25.2 / 14.5 |
+| 100 | 28.2 / 157 / 89.3 | 99.2 / 232 / 138 | 7.22 / 46.5 / 18.8 | 34.3 / 70.0 / 33.0 |
+| 128 | 46.8 / 268 / 147 | 167 / 385 / 225 | 12.3 / 77.1 / 29.3 | 60.9 / 112 / 49.4 |
+
+The limits set were 20 ms a frame on twelve threads up to 60 voxels, and at 100
+voxels by frames of one, and one and a half times `main` at 100 by frames of two.
+All are met. The one at 100 voxels by frames of one is met by 1.2 ms, of a mean:
+the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. With
+one core it is three to five times `main`'s still.
+
+**Where the time goes**, one frame of one stamp of 100 voxels on one thread,
+summed by probes since taken out: 16 ms the stamp's own blend, which `main` has
+too, 5 the copy of its box, 60 the wider move's arithmetic (47 its first step and
+12 the further ones), 5 the write. So of the causes the operations share it is
+none: it is this operation's own arithmetic, and it was mended there.
+
+**What was done.** (1) A voxel's move is worked out four at a time
+(`brush/reach/frame/wider.rs`). (2) A row of voxels is asked first, by bits, which
+of it stands near enough the surface to move, and a brick further from every
+stamp than the move reaches is not read. (3) The pushes of the values past the
+band's end are made by the core that moved the brick, and only those that cross
+into another brick after it. (4) The sweeps that carry the distance out from the
+blurred surface solve a cell again only where a neighbour of it has changed, as
+the pass of issue 687 does. (5) They are made on another core while the stamp's
+blend is written.
+
+**The surface is the same to the bit** as before the work: the hashes of the
+fields after 60 strokes are equal. `wider_tests.rs` holds the four at a time, brick by
+brick, to every voxel one at a time and then every push, and a test in `way.rs`
+holds the sweeps to sweeps that solve every cell. A brush that smooths and does
+more, and Smooth of the whole body, give `main`'s fields to the bit.
+
+- **Not done.** A first stamp made whole inside the edit, which is what keeps
+  `main`'s frames of one so far under these: the move goes past the ball and takes
+  further steps, so every stamp waits for its frame's end. No limit was set at 128
+  voxels, and there a frame of one is 29 ms. Not timed in the application, nor in
+  the browser, which has one thread.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

@@ -17,10 +17,17 @@
 //! # What reaches further
 //!
 //! Each stamp of Smooth still blends toward the mean of the six neighbours,
-//! and in the same write it also moves the surface toward a blurred copy of
-//! itself, blurred over a distance set by the brush's size and by nothing
-//! else: [`REACH`] of the radius. A brush whose reach is under
-//! [`LEAST_REACH`] voxels is the brush it always was, to the bit.
+//! and it also moves the surface toward a blurred copy of itself, blurred
+//! over a distance set by the brush's size and by nothing else: [`REACH`] of
+//! the radius. A brush whose reach is under [`LEAST_REACH`] voxels is the
+//! brush it always was, to the bit.
+//!
+//! Two roads make the wider move. A brush that only smooths, which is what
+//! Smooth is to a user, keeps its stamps and moves at the frame's end, by
+//! the rule of `reach/frame.rs`: what stands on ground under the brush comes
+//! down whole (issue 274). A brush of actions that smooths and does more,
+//! and a press of Smooth all over, move in the write of the blend, by
+//! [`Further`]. What follows holds for both but where it says which.
 //!
 //! The wider move is added to the blend, and does not take its place. In
 //! place of it the wider move took the bulk of a knob down and left its fine
@@ -63,8 +70,12 @@
 //!   the second blur.
 //! - **Thin things thin.** A flat wall was told from a ridge by reading
 //!   behind the surface and across it, and kept. A blur does not know one
-//!   from the other and neither does the brush now: a wall thinner than the
-//!   reach wears away under it as a ridge does.
+//!   from the other and neither does the brush now: a wall of half the
+//!   radius or less wears away under it as a ridge does. Measured with a
+//!   probe for issue 274, at 0.4 and 0.8: a wall of a quarter of the radius
+//!   is through in two passes at most, one of two thirds is 6.6 and 3.6
+//!   voxels thick of its 8 after eight, and one as thick as the radius keeps
+//!   its thickness.
 //!
 //! # What it costs, and what keeps that down
 //!
@@ -77,10 +88,10 @@
 //! nothing else writes the field; the next copy is made a part a stamp over
 //! those, where the stroke will be when it is wanted ([`make_next`]), so
 //! that no stamp of a stroke going on as it went makes a whole one; and its
-//! blur makes only the cells that are read. Where the caller ends its frames
-//! (the application does), a stamp of the Smooth brush is the old stamp and
-//! the wider move of all a frame's stamps is made once at its end, against
-//! one copy (`reach/frame.rs`). `docs/PERFORMANCE.md` has the measurements.
+//! blur makes only the cells that are read. A stamp of the Smooth brush is
+//! the old stamp, and the wider move of all a frame's stamps is made once at
+//! its end, against one copy (`reach/frame.rs`). `docs/PERFORMANCE.md` has the
+//! measurements.
 //!
 //! # How the field moves toward it
 //!
@@ -98,11 +109,12 @@
 //! where the surface has a sharp edge or a corner under the stroke: see
 //! what is not done in the Smooth row of `docs/STUDIO-PLAN.md`.
 //!
-//! The move is at most what a stamp may move the surface
-//! ([`super::MAX_STAMP_VOXELS`], less for a small brush), weighted by the
-//! same weight the blend has: falloff, strength, pressure, pattern, tip and
-//! mask. Each voxel's own move is held to that, and no more is asked of the
-//! stamp as a whole.
+//! The move in a stamp's own write is at most what a stamp may move the
+//! surface ([`super::MAX_STAMP_VOXELS`], less for a small brush), weighted by
+//! the same weight the blend has: falloff, strength, pressure, pattern, tip
+//! and mask. Each voxel's own move is held to that, and no more is asked of
+//! the stamp as a whole. At a frame's end the first step is held so, and
+//! further ones follow where the ground is far: see `reach/frame.rs`.
 //!
 //! # What reads what
 //!
@@ -112,7 +124,8 @@
 //! one of its six neighbours holds something else: the claim the six
 //! neighbour blend makes of the same voxels
 //! ([`super::Brush::leaves_constant_alone`]), so the same voxels and bricks
-//! are skipped, and for the same reason.
+//! are skipped, and for the same reason. A frame's end has a wider box than
+//! its stamps' and picks its own bricks by that claim.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 

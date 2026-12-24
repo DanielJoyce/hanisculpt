@@ -4,7 +4,9 @@
 //! stands on a foot under the brush comes down whole, so voxels outside the
 //! ball move, and every one of them is marked for the remesh and is in the
 //! stroke's one undo entry, with a mask over a part of the body and paint
-//! on it.
+//! on it. And that the move is weighed by the whole of a brush of actions
+//! that only smooths: the picture across its tip, its profile
+//! and its pattern.
 
 use super::frame_tests::{ball, out_along, smooth};
 use super::*;
@@ -12,7 +14,7 @@ use crate::brush::alpha::Alpha;
 use crate::brush::compound::{Actions, Compound, Profile};
 use crate::brush::{BrushDirection, BrushScratch, MirrorAxis, Stamp, Symmetry};
 use crate::mask::{PROTECTED, UNMASKED};
-use crate::pattern::Pattern;
+use crate::pattern::{Pattern, PatternKind};
 use crate::testing::{
     assert_marked_where_drawn_differently, assert_same_bits, mask_bytes, meshes, painted_cells,
 };
@@ -49,10 +51,10 @@ fn post(high: f32) -> Volume {
     volume
 }
 
-/// Three frames of two stamps beside the post, mirrored and not: after each frame every brick drawn differently was
-/// marked, voxels past every ball moved, none that the mask holds did, and
-/// the stroke's one record puts the field, the mask and the paint back to
-/// the bit.
+/// Three frames of two stamps beside the post, mirrored and not: after each
+/// frame every brick drawn differently was marked, voxels past every ball
+/// moved, none that the mask holds did, and the stroke's one record puts the
+/// field, the mask and the paint back to the bit.
 #[test]
 fn what_moves_past_the_ball_is_marked_and_undone() {
     let brush = smooth(9.0, 0.8);
@@ -118,11 +120,12 @@ fn what_moves_past_the_ball_is_marked_and_undone() {
     }
 }
 
-/// A brush of actions that only smooths has the wider move by its own tip
-/// and its own profile: off an image across its tip it moves nothing, and
-/// where a plateau weighs more than the falloff it moves more.
+/// A brush of actions that only smooths has the wider move by its own tip,
+/// its own profile and its own pattern: off an image across its tip and
+/// where a pattern lets nothing through it moves nothing, and where a
+/// plateau weighs more than the falloff it moves more.
 #[test]
-fn a_brush_that_only_smooths_moves_by_its_tip_and_its_profile() {
+fn a_brush_that_only_smooths_moves_by_its_tip_its_profile_and_its_pattern() {
     // A bar across the middle of the image: rows of full height from a
     // quarter to three quarters of the way down.
     let size = 32;
@@ -132,29 +135,54 @@ fn a_brush_that_only_smooths_moves_by_its_tip_and_its_profile() {
     let bar = Alpha::from_heights(size, size, &heights).expect("a bar");
     let (start, centre) = ball(40.0, None);
     let at = centre + Vec3::Y * 40.0;
-    let moved = |plateau: f32, tip: Option<&Alpha>, offset: Vec3| {
+    let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
+    let smoothed = |plateau: f32, tip: Option<&Alpha>, pattern: Pattern| {
         let brush = Compound {
             actions: Actions { smooth: 1.0, ..Actions::default() },
             radius: 16.0,
             strength: 0.8,
             profile: Profile { plateau, ..Profile::default() },
-            pattern: Pattern::default(),
+            pattern,
         };
         let mut volume = start.duplicated(IVec3::ZERO);
         let mut scratch = BrushScratch::new();
         scratch.smooth_by_frames(true);
-        let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
         brush.apply(&mut volume, &stamp, tip, &mut scratch);
         scratch.finish_frame(&mut volume);
+        volume
+    };
+    let fell = |volume: &Volume, offset: Vec3| {
         let towards = (at + offset - centre).normalize();
-        out_along(&start, centre, towards) - out_along(&volume, centre, towards)
+        out_along(&start, centre, towards) - out_along(volume, centre, towards)
     };
     let (along, aside) = (Vec3::X * 11.0, Vec3::Z * 11.0);
-    let round = moved(0.0, None, along);
-    let wide = moved(0.9, None, along);
+    let wide = smoothed(0.9, None, Pattern::default());
+    let round = fell(&smoothed(0.0, None, Pattern::default()), along);
+    let plain = fell(&wide, along);
     assert!(round > 0.01, "nothing to tell the profiles by: {round}");
-    assert!(wide > 2.0 * round, "a plateau moved {wide} where the falloff moved {round}");
-    let (off, on) = (moved(0.9, Some(&bar), along), moved(0.9, Some(&bar), aside));
+    assert!(plain > 2.0 * round, "a plateau moved {plain} where the falloff moved {round}");
+    let barred = smoothed(0.9, Some(&bar), Pattern::default());
+    let (off, on) = (fell(&barred, along), fell(&barred, aside));
     assert!(off.abs() < 1.0e-4, "off the image the surface moved {off}");
-    assert!(on > 0.5 * wide, "along the image it moved {on}, and {wide} with none");
+    assert!(on > 0.5 * plain, "along the image it moved {on}, and {plain} with none");
+
+    // Scales as large as they come, with bare ground between them.
+    let scales = Pattern { kind: PatternKind::Scales, scale_mm: 12.0, depth: 1.0 };
+    let patterned = smoothed(0.9, None, scales);
+    let weight = scales.prepare(1.0, &stamp);
+    let (mut bare, mut bare_plain, mut held) = (0.0, 0.0, 0);
+    for x in -8..=8 {
+        for z in -8..=8 {
+            let offset = Vec3::new(x as f32, 0.0, z as f32);
+            let towards = (at + offset - centre).normalize();
+            let on = centre + towards * out_along(&start, centre, towards);
+            let round = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, Vec3::ZERO];
+            if round.iter().all(|&side| weight.weight(on + side) == 0.0) {
+                bare += fell(&patterned, offset);
+                bare_plain += fell(&wide, offset);
+                held += 1;
+            }
+        }
+    }
+    assert!(held > 3 && bare < 0.1 * bare_plain, "{bare} of {bare_plain} over {held} places");
 }

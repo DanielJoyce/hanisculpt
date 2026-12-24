@@ -50,11 +50,13 @@ pub(super) struct Wider<'a> {
 }
 
 impl Wider<'_> {
-    /// What a voxel holding `value` holds after the move, its weights
-    /// summing to `sum` and each times what its stamp may move the surface
-    /// to `held`, over `count` stamps, and the copy's
-    /// surface `shift` from it: see the module documentation. And whether a
-    /// further step would move it by [`LEAST`] or more.
+    /// What a voxel holding `value` holds after this step of the move (see
+    /// the head of `frame.rs`): `sum` its stamps' weights added up, `held`
+    /// the same of each times the most its stamp may move the surface, and
+    /// `count` how many they are; `shift` how far the blurred surface is by
+    /// the blur's own value, `facing` the field's gradient that way, and
+    /// `far` how far it is by the distance carried out from it. And whether
+    /// a further step would move it by [`LEAST`] or more.
     #[inline]
     fn moved(
         &self,
