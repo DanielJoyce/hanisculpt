@@ -154,7 +154,6 @@ impl Wider<'_> {
     fn rows(&self, region: &FieldRegion, from: IVec3, to: IVec3, worked: &mut Worked) {
         let (low, size, field) = region.layout();
         let count = (to.x - from.x + 1) as usize;
-        let mut moving = [false; BRICK_DIM];
         let size_v = self.voxel_size;
         let (row, plane) = (size.x as usize, (size.x * size.y) as usize);
         #[cfg(target_arch = "x86_64")]
@@ -184,41 +183,33 @@ impl Wider<'_> {
                 let first = IVec3::new(from.x, y, z);
                 let local = first - low;
                 let begin = local.x as usize + local.y as usize * row + local.z as usize * plane;
+                let (start, end) = ((start - from.x) as usize, (end - from.x) as usize);
+                let within = (u32::MAX >> (31 - end)) & (u32::MAX << start);
                 // A voxel at an end of the band with its six neighbours
                 // does not move, and is not weighed: most of a brick's.
-                if !unsettled(field, begin, (row, plane), &mut moving[..count]) {
-                    continue;
-                }
-                let (start, end) = ((start - from.x) as usize, (end - from.x) as usize);
-                moving[..start].fill(false);
-                moving[end + 1..].fill(false);
+                let mut moving = unsettled(field, begin, (row, plane), count) & within;
                 let index = place(first);
-                #[allow(unused_mut)]
-                let mut at = start;
                 #[cfg(target_arch = "x86_64")]
-                if fours {
-                    at = start & !3;
-                    while at <= end && at + 4 <= count {
-                        let lanes = (0..4)
-                            .fold(0, |lanes, lane| lanes | i32::from(moving[at + lane]) << lane);
-                        if lanes != 0 {
-                            let four = first + IVec3::X * at as i32;
-                            let (new, changed, asks) =
-                                self.four(field, begin + at, (row, plane), four, lanes);
-                            worked.more |= asks;
-                            for (lane, &new) in new.iter().enumerate() {
-                                if changed >> lane & 1 != 0 {
-                                    worked.changes.push(((index + at + lane) as u16, new));
-                                }
-                            }
+                while fours && moving != 0 {
+                    let at = moving.trailing_zeros() as usize & !3;
+                    if at + 4 > count {
+                        break;
+                    }
+                    let lanes = (moving >> at & 15) as i32;
+                    moving &= !(15 << at);
+                    let four = first + IVec3::X * at as i32;
+                    let (new, changed, asks) =
+                        self.four(field, begin + at, (row, plane), four, lanes);
+                    worked.more |= asks;
+                    for (lane, &new) in new.iter().enumerate() {
+                        if changed >> lane & 1 != 0 {
+                            worked.changes.push(((index + at + lane) as u16, new));
                         }
-                        at += 4;
                     }
                 }
-                for at in at..=end {
-                    if !moving[at] {
-                        continue;
-                    }
+                while moving != 0 {
+                    let at = moving.trailing_zeros() as usize;
+                    moving &= moving - 1;
                     let value = field[begin + at];
                     let (new, asks) = self.one(region, first + IVec3::X * at as i32, value);
                     worked.more |= asks;
@@ -324,7 +315,7 @@ mod four {
                     return none;
                 };
                 let places = self.smoothed.place_four(&feet);
-                let way = self.smoothed.ways_four(&places, feet.active);
+                let way = self.smoothed.ways_four(&places);
                 let far = way[3];
                 let size = _mm_set1_ps(self.voxel_size);
                 let step = _mm_set1_ps(self.step as f32);
@@ -362,7 +353,7 @@ mod four {
                 if active == 0 {
                     return none;
                 }
-                let shift = shift_of_four(self.smoothed.cells_four(&places, active));
+                let shift = shift_of_four(self.smoothed.cells_four(&places));
                 let facing = self.smoothed.faced_four(shift, way, six, value);
 
                 // `Wider::moved`.
@@ -547,37 +538,47 @@ fn put(changes: &mut Vec<(u16, f32)>, index: u16, value: f32) {
     }
 }
 
-/// Which voxels of a row of `field` from `begin` can move, into `moving`,
-/// one for each: those not at an end of the band with all six neighbours,
-/// which are `row` and `plane` apart. And whether any can.
-///
-/// Seven slices of one length and no branch, so that the compiler makes the
-/// comparisons several voxels at a time: a voxel at a time this was the
-/// greatest part of a brick's work.
-fn unsettled(
-    field: &[f32],
-    begin: usize,
-    (row, plane): (usize, usize),
-    moving: &mut [bool],
-) -> bool {
-    let count = moving.len();
+/// Which `count` voxels of a row of `field` from `begin` can move, a bit
+/// each: those not at an end of the band with all six neighbours, which are
+/// `row` and `plane` apart.
+fn unsettled(field: &[f32], begin: usize, (row, plane): (usize, usize), count: usize) -> u32 {
     let side = |from: usize| &field[from..from + count];
     let own = side(begin);
-    let (west, east) = (side(begin - 1), side(begin + 1));
-    let (south, north) = (side(begin - row), side(begin + row));
-    let (below, above) = (side(begin - plane), side(begin + plane));
-    let mut any = false;
-    for (at, moves) in moving.iter_mut().enumerate() {
-        let value = own[at];
-        let settled = ((value == INSIDE) | (value == OUTSIDE))
-            & (west[at] == value)
-            & (east[at] == value)
-            & (south[at] == value)
-            & (north[at] == value)
-            & (below[at] == value)
-            & (above[at] == value);
-        *moves = !settled;
-        any |= !settled;
+    let six = [
+        side(begin - 1),
+        side(begin + 1),
+        side(begin - row),
+        side(begin + row),
+        side(begin - plane),
+        side(begin + plane),
+    ];
+    let mut moving = 0;
+    #[allow(unused_mut)]
+    let mut at = 0;
+    #[cfg(target_arch = "x86_64")]
+    while at + 4 <= count {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2, and loads of four of `count` from `at`, which are
+        // no more than it has.
+        let settled = unsafe {
+            let value = _mm_loadu_ps(own.as_ptr().add(at));
+            let ends = _mm_or_ps(
+                _mm_cmpeq_ps(value, _mm_set1_ps(INSIDE)),
+                _mm_cmpeq_ps(value, _mm_set1_ps(OUTSIDE)),
+            );
+            _mm_movemask_ps(six.iter().fold(ends, |settled, side| {
+                let beside = _mm_loadu_ps(side.as_ptr().add(at));
+                _mm_and_ps(settled, _mm_cmpeq_ps(beside, value))
+            }))
+        };
+        moving |= (!settled as u32 & 15) << at;
+        at += 4;
     }
-    any
+    for at in at..count {
+        let value = own[at];
+        let settled =
+            (value == INSIDE || value == OUTSIDE) && six.iter().all(|side| side[at] == value);
+        moving |= u32::from(!settled) << at;
+    }
+    moving
 }

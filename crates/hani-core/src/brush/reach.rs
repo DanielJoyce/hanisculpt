@@ -517,125 +517,146 @@ impl Smoothed<'_> {
     ) -> Option<FourShifts> {
         let feet = Feet::below(six, first, value, settled, lanes)?;
         let places = self.place_four(&feet);
-        Some((shift_of_four(self.cells_four(&places, feet.active)), feet.reaching))
+        Some((shift_of_four(self.cells_four(&places)), feet.reaching))
     }
 
-    /// [`Smoothed::place`] of four feet, along each axis.
+    /// [`Smoothed::placed`] of four feet.
     ///
     /// Safe, as every `_four` here is: SSE2 is part of x86-64, and every
-    /// load is of an array or of a slice that was bounds checked, so the
-    /// `unsafe` is inside and asks nothing of the caller.
+    /// load is of a slice that was bounds checked, so the `unsafe` is inside
+    /// and asks nothing of the caller.
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     fn place_four(&self, feet: &Feet) -> Places {
         use std::arch::x86_64::*;
         let origin = self.origin.to_array();
-        let mut places = Places { base: [[0.0; 4]; 3], share: [[0.0; 4]; 3] };
-        // SAFETY: SSE2, and stores into arrays of four.
+        // SAFETY: SSE2, and a store into an array of four.
         unsafe {
-            let zero = _mm_setzero_ps();
-            for axis in 0..3 {
+            let (zero, one) = (_mm_setzero_ps(), _mm_set1_ps(1.0));
+            let inverse_step = _mm_set1_ps(self.inverse_step);
+            let along = |axis: usize| {
                 let last = _mm_set1_ps((self.dims[axis] - 1) as f32);
-                let grid = _mm_mul_ps(
-                    _mm_sub_ps(feet.foot[axis], _mm_set1_ps(origin[axis])),
-                    _mm_set1_ps(self.inverse_step),
-                );
-                let grid = hold(grid, zero, last);
+                let from = _mm_sub_ps(feet.foot[axis], _mm_set1_ps(origin[axis]));
+                let grid = hold(_mm_mul_ps(from, inverse_step), zero, last);
                 let cell = _mm_cvtepi32_ps(_mm_cvttps_epi32(grid));
-                let before = _mm_sub_ps(last, _mm_set1_ps(1.0));
+                let before = _mm_sub_ps(last, one);
                 let cell = choose(_mm_cmpgt_ps(cell, before), before, cell);
                 let cell = choose(_mm_cmplt_ps(cell, zero), zero, cell);
-                _mm_storeu_ps(places.base[axis].as_mut_ptr(), cell);
-                _mm_storeu_ps(places.share[axis].as_mut_ptr(), _mm_sub_ps(grid, cell));
+                (cell, _mm_sub_ps(grid, cell))
+            };
+            let ((x, share_x), (y, share_y), (z, share_z)) = (along(0), along(1), along(2));
+            // `Smoothed::index`, in floats: whole numbers, and exact to
+            // sixteen million cells, where a copy has some tens of thousands
+            // whatever the brush.
+            debug_assert!(self.cells.len() < 1 << 24, "a copy too great to be placed in floats");
+            let row = _mm_set1_ps(self.dims.x as f32);
+            let plane = _mm_set1_ps((self.dims.x * self.dims.y) as f32);
+            let index = _mm_cvttps_epi32(_mm_add_ps(
+                _mm_add_ps(x, _mm_mul_ps(y, row)),
+                _mm_mul_ps(z, plane),
+            ));
+            let mut places =
+                Places { index: [0; 4], share: [share_x, share_y, share_z], same: false };
+            _mm_storeu_si128(places.index.as_mut_ptr().cast(), index);
+            // A lane that is not asked for reads where one that is does.
+            let first = places.index[feet.active.trailing_zeros() as usize];
+            let alike = _mm_castsi128_ps(_mm_cmpeq_epi32(index, _mm_set1_epi32(first)));
+            places.same = _mm_movemask_ps(alike) & feet.active == feet.active;
+            for lane in 0..4 {
+                if feet.active >> lane & 1 == 0 {
+                    places.index[lane] = first;
+                }
             }
+            places
         }
-        places
     }
 
-    /// [`Smoothed::between`] of the cells at four places, those whose bit is
-    /// set in `active`: the blur and its gradient's length, four of each.
-    /// Where the four read between the same eight cells, as voxels side by
-    /// side mostly do, the cells once and each number four lanes at a time:
-    /// each lane's sums are the same sums in the same order.
+    /// The eight of `cells`, or of the ways beside them, read between from
+    /// the first of them at `index`: a slice that holds them all.
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
-    fn cells_four(&self, places: &Places, active: i32) -> [std::arch::x86_64::__m128; 2] {
+    fn eight<'c, const N: usize>(&self, cells: &'c [[f32; N]], index: i32) -> &'c [[f32; N]] {
+        let index = index as usize;
+        &cells[index..index + (self.dims.x * self.dims.y + self.dims.x) as usize + 2]
+    }
+
+    /// [`Smoothed::between`] of the cells at four places: the blur and its
+    /// gradient's length, four of each. Where the four read between the same
+    /// eight cells, as voxels side by side mostly do, the cells once and
+    /// each number four lanes at a time; else a lane at a time, its two
+    /// numbers in two places at once. The same sums in the same order
+    /// either way.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    fn cells_four(&self, places: &Places) -> [std::arch::x86_64::__m128; 2] {
         use std::arch::x86_64::*;
-        let Places { base, share } = places;
-        let first_active = active.trailing_zeros() as usize;
-        let same = (0..4).all(|lane| {
-            active >> lane & 1 == 0
-                || (0..3).all(|axis| base[axis][lane] == base[axis][first_active])
-        });
-        // SAFETY: SSE2, and loads of arrays of four.
+        let row = self.dims.x as usize;
+        let plane = (self.dims.x * self.dims.y) as usize;
+        // SAFETY: SSE2, and loads of two numbers of a cell at most a plane,
+        // a row and one past the first of `eight`, which holds that many.
         unsafe {
-            if same {
-                let index = self.index(places.base_of(first_active));
-                let row = self.dims.x as usize;
-                let plane = (self.dims.x * self.dims.y) as usize;
-                let along = [
-                    _mm_loadu_ps(share[0].as_ptr()),
-                    _mm_loadu_ps(share[1].as_ptr()),
-                    _mm_loadu_ps(share[2].as_ptr()),
-                ];
+            if places.same {
+                let eight = self.eight(self.cells, places.index[0]);
+                let along = places.share;
                 let number = |n: usize| {
-                    let c = |offset: usize| _mm_set1_ps(self.cells[index + offset][n]);
+                    let c = |offset: usize| _mm_set1_ps(eight.get_unchecked(offset)[n]);
                     let x00 = mix_four(c(0), c(1), along[0]);
                     let x10 = mix_four(c(row), c(row + 1), along[0]);
                     let x01 = mix_four(c(plane), c(plane + 1), along[0]);
                     let x11 = mix_four(c(plane + row), c(plane + row + 1), along[0]);
                     mix_four(mix_four(x00, x10, along[1]), mix_four(x01, x11, along[1]), along[2])
                 };
-                [number(0), number(1)]
-            } else {
-                // A voxel at a time, and then its two numbers dealt out a
-                // number to a lane.
-                let mut read = [[0.0_f32; 4]; 2];
-                for lane in 0..4 {
-                    if active >> lane & 1 != 0 {
-                        let index = self.index(places.base_of(lane));
-                        let cell = self.between(self.cells, index, places.share_of(lane));
-                        read[0][lane] = cell[0];
-                        read[1][lane] = cell[1];
-                    }
-                }
-                [_mm_loadu_ps(read[0].as_ptr()), _mm_loadu_ps(read[1].as_ptr())]
+                return [number(0), number(1)];
             }
+            let read = |lane: usize| {
+                let eight = self.eight(self.cells, places.index[lane]);
+                let along = places.shares_of(lane);
+                let two = |low: usize, high: usize| {
+                    let cell = |at: usize| {
+                        _mm_castsi128_ps(_mm_loadl_epi64(eight.as_ptr().add(at).cast()))
+                    };
+                    _mm_movelh_ps(cell(low), cell(high))
+                };
+                // Of the near plane, the rows at 0 and 1; of the far one.
+                let near = mix_four(two(0, row), two(1, row + 1), along[0]);
+                let far =
+                    mix_four(two(plane, plane + row), two(plane + 1, plane + row + 1), along[0]);
+                let planes = mix_four(_mm_movelh_ps(near, far), _mm_movehl_ps(far, near), along[1]);
+                mix_four(planes, _mm_movehl_ps(planes, planes), along[2])
+            };
+            // Two numbers a lane, dealt out a number to a lane.
+            let low = _mm_unpacklo_ps(read(0), read(2));
+            let high = _mm_unpacklo_ps(read(1), read(3));
+            [_mm_unpacklo_ps(low, high), _mm_unpackhi_ps(low, high)]
         }
     }
 
-    /// [`Smoothed::between`] of the ways at four places, those whose bit is
-    /// set in `active`: the way along X, Y and Z and how far, four of each.
-    /// A lane at a time, its four numbers at once, and then turned about.
+    /// [`Smoothed::between`] of the ways at four places: the way along X, Y
+    /// and Z and how far, four of each. A lane at a time, its four numbers
+    /// at once, and then turned about.
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
-    fn ways_four(&self, places: &Places, active: i32) -> [std::arch::x86_64::__m128; 4] {
+    fn ways_four(&self, places: &Places) -> [std::arch::x86_64::__m128; 4] {
         use std::arch::x86_64::*;
-        // SAFETY: SSE2, and loads of a way's four numbers.
+        let row = self.dims.x as usize;
+        let plane = (self.dims.x * self.dims.y) as usize;
+        // SAFETY: SSE2, and loads of a way at most a plane, a row and one
+        // past the first of `eight`, which holds that many.
         unsafe {
-            let mut read = [_mm_setzero_ps(); 4];
-            if !self.ways.is_empty() {
-                let row = self.dims.x as usize;
-                let plane = (self.dims.x * self.dims.y) as usize;
-                for (lane, read) in read.iter_mut().enumerate() {
-                    if active >> lane & 1 == 0 {
-                        continue;
-                    }
-                    let index = self.index(places.base_of(lane));
-                    let along = places.share_of(lane).map(|share| _mm_set1_ps(share));
-                    let c = |offset: usize| _mm_loadu_ps(self.ways[index + offset].as_ptr());
-                    let x00 = mix_four(c(0), c(1), along[0]);
-                    let x10 = mix_four(c(row), c(row + 1), along[0]);
-                    let x01 = mix_four(c(plane), c(plane + 1), along[0]);
-                    let x11 = mix_four(c(plane + row), c(plane + row + 1), along[0]);
-                    *read = mix_four(
-                        mix_four(x00, x10, along[1]),
-                        mix_four(x01, x11, along[1]),
-                        along[2],
-                    );
-                }
+            if self.ways.is_empty() {
+                return [_mm_setzero_ps(); 4];
             }
-            let [mut x, mut y, mut z, mut far] = read;
+            let read = |lane: usize| {
+                let eight = self.eight(self.ways, places.index[lane]);
+                let along = places.shares_of(lane);
+                let c = |offset: usize| _mm_loadu_ps(eight.as_ptr().add(offset).cast());
+                let x00 = mix_four(c(0), c(1), along[0]);
+                let x10 = mix_four(c(row), c(row + 1), along[0]);
+                let x01 = mix_four(c(plane), c(plane + 1), along[0]);
+                let x11 = mix_four(c(plane + row), c(plane + row + 1), along[0]);
+                mix_four(mix_four(x00, x10, along[1]), mix_four(x01, x11, along[1]), along[2])
+            };
+            let (mut x, mut y, mut z, mut far) = (read(0), read(1), read(2), read(3));
             _MM_TRANSPOSE4_PS(&mut x, &mut y, &mut z, &mut far);
             [x, y, z, far]
         }

@@ -115,21 +115,27 @@ pub(super) fn voxels_four(first: IVec3) -> [__m128; 3] {
     }
 }
 
-/// Where four points fall among a copy's cells, along each axis: the cell
-/// before each and the share of the way on to the next.
+/// Where four points fall among a copy's cells: the first of the eight
+/// cells each is read between, the share of the way on to the next along
+/// each axis, and whether the eight are the same for all four.
 pub(super) struct Places {
-    pub(super) base: [[f32; 4]; 3],
-    pub(super) share: [[f32; 4]; 3],
+    pub(super) index: [i32; 4],
+    pub(super) share: [__m128; 3],
+    pub(super) same: bool,
 }
 
 impl Places {
+    /// One lane's shares, each in all four.
     #[inline(always)]
-    pub(super) fn base_of(&self, lane: usize) -> [f32; 3] {
-        [self.base[0][lane], self.base[1][lane], self.base[2][lane]]
-    }
-
-    #[inline(always)]
-    pub(super) fn share_of(&self, lane: usize) -> [f32; 3] {
-        [self.share[0][lane], self.share[1][lane], self.share[2][lane]]
+    pub(super) fn shares_of(&self, lane: usize) -> [__m128; 3] {
+        // SAFETY: SSE2.
+        self.share.map(|share| unsafe {
+            match lane {
+                0 => _mm_shuffle_ps::<0x00>(share, share),
+                1 => _mm_shuffle_ps::<0x55>(share, share),
+                2 => _mm_shuffle_ps::<0xaa>(share, share),
+                _ => _mm_shuffle_ps::<0xff>(share, share),
+            }
+        })
     }
 }
