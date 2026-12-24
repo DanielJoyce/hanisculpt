@@ -31,6 +31,12 @@ and the whole drag about a quarter of the time. A Move over paint gains too,
 and so does a large mask brush: a stamp of 10 mm takes about a sixth of the
 time to mask or unmask, and a third to blur. What they make is the same.
 
+### Changed: merging a painted body, and sculpting on one, are quicker
+
+Merging a large painted body into another held the window for seconds. It now
+takes about a ninth of that. A Draw or a Smooth over paint costs about two
+thirds of what it did. What they leave is the same.
+
 ### Changed: a drawn cut and a large Revolve are quicker
 
 A cut along a curved or freehand line, or round a loop, and a Revolve of a

@@ -46,6 +46,12 @@ pub(crate) mod side_write;
 // The doors an edit of the mask goes through. See `volume/mask_edit.rs`.
 mod mask_edit;
 
+// The voxels of a brick that matter to an edit of the paint, as bits. See
+// `volume/near.rs`.
+mod near;
+pub(crate) use near::{Near, voxels};
+pub(crate) use settled::Bits;
+
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.
 mod sampler;

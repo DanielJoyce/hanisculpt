@@ -4721,6 +4721,69 @@ is compared for what changed. What of a time is allocation or page faults was
 not separated (scratch made anew for each piece of work would show there). The
 upload and the drawing are not here at all: there is no renderer.
 
+### A merge's paint and the paint carried, by bits (2026-12-23, issue 667)
+
+The first two users of a brick read as rows of bits outside the brushes: the
+questions are in `hani-core/src/volume/near.rs`, over the rows of
+`volume/settled.rs`. **A merge's paint** asked, for each voxel whose paint in
+the other body differs from what is there, whether that body has material
+there: up to 28 lookups of the field, on one core. Now the other body says it a
+brick at a time (in the band, and not solid throughout with all that is round
+it), and the bricks are shared out among the cores. **Paint carried onto new
+surface** asked of every voxel of the box whether it is in the band and was not
+when the stroke began, by a lookup of each, and looked along the normal by
+lookups too. Now a brick that the stroke has not changed, or that has no paint
+in it or beside it, is passed over whole; the new voxels are a line's bits now
+less its bits then; the 27 bricks a search can reach are looked up once; and
+what is found is written into the box round it in each brick, where all of the
+stamp's box was walked. The field, the paint, the undo record and the bricks
+marked are to the bit what they were (`volume/near/tests.rs`).
+
+Before is 3e22d03d and after is 8b6033d1, by the two instruments of the section
+above, on the same machine and with it to themselves: one run before, and two
+after. The load was 7.56 before the first, and 4.83 and 10.75 before the
+others, from runs that had then ended. Times are in ms, of the thread that
+draws, and after is given as the two runs.
+
+| Operation | Whole, before | Whole, after | The paint, before | after | Scanning, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Draw, 3 mm | 142.9 | 89.8, 88.6 | 19.2 | 4.9, 5.2 | 61.5 | 20.8, 21.2 |
+| Draw, largest | 304.7 | 189.4, 179.1 | 52.9 | 10.1, 10.0 | 111.8 | 30.8, 31.2 |
+| Smooth, largest | 273.3 | 163.3, 159.9 | 50.3 | 7.3, 7.3 | 91.0 | 22.9, 22.9 |
+| A merge of two bodies | 3,664.5 | 404.1, 403.1 | 3,345.7 | 76.0, 75.4 | 37.2 | 37.1, 36.8 |
+
+| Operation | Voxels visited, M, before | after | Copied, MB, before | after |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 10.97 | 4.03 | 116.3 | 86.9 |
+| Draw, largest | 33.90 | 14.05 | 389.4 | 303.2 |
+| Smooth, largest | 32.62 | 13.17 | 389.3 | 298.5 |
+| A merge of two bodies | 197.72 | 59.65 | 45.0 | 45.0 |
+
+The voxels changed, the bricks marked, those drawn differently and the bytes
+written are the same in every row, and the other eleven rows have every count
+the same. Their times are within 5 in a hundred of the run before, but for the
+resample: 3,086 ms before, and 3,319 and 2,884 after. It calls neither of the
+two, and an earlier run had it at 2,687.
+
+- **What the bits cost, and why none are kept.** By plain timers put in for one
+  run: 3.1 ms of the 88 of a Draw at 3 mm, 4.9 of the 180 of the largest and
+  4.7 of the 164 of the wide Smooth. That is all that keeping them beside each
+  brick could save, less what every write would pay to keep them true. In the
+  merge they are 700 ms of the workers' clocks added up, which is the most of
+  its 75 ms.
+- **What is left of a Draw at 3 mm:** the field 26 ms, meshing 21, the end of
+  the stroke folding the whole body's paint and mask about 10, the carry's
+  search 10 (the bits in it), copying 8, the carry's writing 5 and the rest 7.
+- **The carry stays on one core.** Its search is 10 ms over the whole stroke,
+  so there is little in it to share out.
+- **Not done.** The carry still marks the whole of its box, as it did, though
+  it writes far less. A merge's mask is 83 ms of the 403, on one core, and its
+  meshing is 154. A split (`PaintField::adopt_rgba`) still asks for material a
+  voxel at a time. Nothing here was run in a browser, where the one thread does
+  the merge's bricks one after another: about 0.7 s of bits for this model, if
+  its thread is as quick as one of these (arithmetic), where the loop before
+  was 3.3 s on one thread here.
+
 ### The mask's and the paint's doors plan, and go across the cores (2026-12-23, issue 667)
 
 The first part of step 3 above. An edit of the mask now plans what it visits
@@ -4763,7 +4826,7 @@ end of the first and 6.68 at the end of the second.
 The longest message of the masked Move went from 304.7 to 86.3 ms. The rows
 below the first six do not go through these doors, and differ by 4 in a hundred
 at most, either way, which is what two runs differ by. The merge's and the
-resample's paint are loops of their own and are not mended.
+resample's paint are loops of their own, which this did not touch.
 
 **Counts**, of the rows that changed; the other nine are the same before and
 after, and so are the voxels changed and the bricks drawn differently in all
@@ -4820,9 +4883,21 @@ right by a made-up edit, a distance and a cast, and wrong by the brushes, which
 cost more a voxel: a 3 mm stamp of paint, which had always gone across the cores,
 went from 0.12 to 0.34 ms and a sponge's from 0.62 to 1.59.
 
-**Not done.** The merge's paint, the resample, the end of a stroke's reading of
-the whole mask and paint, and the mask card's fill, which is most of the 592 ms
-of scanning that the masked Move still pays.
+**With the section above.** The two were built side by side, and the tables here
+are of this one alone. Together, the merged tree with the kept scratch of 671 as
+well, two runs with the load between 5.60 and 7.03 at their ends, in ms: Draw at 3 mm
+81.8 and 83.7, the largest 169.4 and 169.1, the wide Smooth 153.4 and 152.3, the
+Move over a mask 1,656.6 and 1,644.6, with none 864.1 and 883.0, Paint 54.8 and
+54.4, the merge 405.2 and 404.2, the resample 3,035.0 and 3,082.6. The paint
+carried is now one edit a layer, with a visit for each brick, and so goes across
+the cores when there is enough of it. The voxels visited and the bytes copied are,
+for each row, the lower of the two tables'. The bricks marked by a Draw and a
+Smooth are 928, 3,536 and 3,536 again and not the 829, 1,664 and 1,497 above: the
+carry marks the whole of its box.
+
+**Not done.** The resample, the end of a stroke's reading of the whole mask and
+paint, and the mask card's fill, which is most of the 592 ms of scanning that the
+masked Move still pays.
 
 ## One table of sections (issue 436, 2026-12-17)
 
