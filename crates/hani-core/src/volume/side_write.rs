@@ -188,13 +188,13 @@ impl<B: SideBrick> Lifted<B> {
 /// can keep them in registers. With the record in here, a stamp of paint of
 /// 10 mm at 0.0625 mm took 8% more.
 pub(crate) struct Opened<'a, B: SideBrick> {
-    voxels: Held<'a, B>,
+    voxels: Writing<'a, B>,
     /// What the open stroke recorded of the brick, if it has.
     recorded: Option<&'a Option<B>>,
 }
 
 /// Where an edit reads and writes the voxels of its brick.
-enum Held<'a, B: SideBrick> {
+enum Writing<'a, B: SideBrick> {
     /// Nothing has changed: the brick.
     AsItWas(&'a mut Lifted<B>),
     /// Something has: the brick's voxels, which nobody else holds. Kept for
@@ -208,8 +208,8 @@ impl<B: SideBrick> Opened<'_, B> {
     #[inline]
     pub(crate) fn held(&self, index: usize) -> B::Value {
         match &self.voxels {
-            Held::ToWrite(voxels) => voxels[index],
-            Held::AsItWas(lifted) => lifted.brick.at(index),
+            Writing::ToWrite(voxels) => voxels[index],
+            Writing::AsItWas(lifted) => lifted.brick.at(index),
         }
     }
 
@@ -230,13 +230,13 @@ impl<B: SideBrick> Opened<'_, B> {
         if self.held(index) == value {
             return;
         }
-        if let Held::AsItWas(_) = self.voxels
-            && let Held::AsItWas(lifted) =
-                std::mem::replace(&mut self.voxels, Held::ToWrite(&mut []))
+        if let Writing::AsItWas(_) = self.voxels
+            && let Writing::AsItWas(lifted) =
+                std::mem::replace(&mut self.voxels, Writing::ToWrite(&mut []))
         {
-            self.voxels = Held::ToWrite(lifted.open());
+            self.voxels = Writing::ToWrite(lifted.open());
         }
-        if let Held::ToWrite(voxels) = &mut self.voxels {
+        if let Writing::ToWrite(voxels) = &mut self.voxels {
             voxels[index] = value;
         }
     }
@@ -297,7 +297,7 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     let across = visits.len() > 1 && voxels >= B::ACROSS_FROM;
     let write = |visit: &mut Visit<T>, lifted: &mut Lifted<B>, recorder: Option<&Recorded<B>>| {
         let recorded = recorder.and_then(|recorder| recorder.get(&visit.coord));
-        edit(visit, &mut Opened { voxels: Held::AsItWas(lifted), recorded });
+        edit(visit, &mut Opened { voxels: Writing::AsItWas(lifted), recorded });
     };
     if !across || super::shortcuts_off() {
         return visits

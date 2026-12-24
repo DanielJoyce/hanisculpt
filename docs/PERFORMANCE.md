@@ -5202,10 +5202,34 @@ load 4.8 to 6.0 before and 3.4 to 6.0 after), in ms:
 | The frame that lands it, its longest message | 208.6, 206.6 | 243.4, 207.4 |
 | The whole resample, from the press to that frame | 1,105, 1,101 | 1,273, 1,226 |
 
-**The whole resample is slower**, by 120 to 170 ms, in the part that is worked
-out beside the window. Both runs have it and why was not found. One thing to look
-at first: a dense brick of mask or paint that begins as nought was memory the
-system hands over clear, and `Voxels::filled` writes every voxel of it.
+**The whole resample is slower by itself, and is not with pull request 685**,
+which makes the mask and the paint of a resample by one gather in place of a loop
+over their voxels. It is 120 to 170 ms, in the part worked out beside the window,
+and it is in those two loops. `Volume::resampled` alone, on the 30 mm ball from
+0.125 mm a voxel to 0.0625, least and median of 7, load 6 to 7.5:
+
+| | Before | After |
+|---|---:|---:|
+| Neither masked nor painted | 73.5 / 75.3 | 71.6 / 75.5 |
+| Masked all over | 396 / 398 | 779 / 793 |
+| Painted all over | 388 / 395 | 778 / 780 |
+| Both | 733 / 746 | 1,624 / 1,818 |
+
+What in the loops takes it was not found. It is not the filling of a new brick:
+with `Voxels::filled` made from memory the system hands over clear, the last
+three rows were 782, 792 and 1,719 at the least, and that was taken out again.
+The loops were left there, since 685 removes them. This change with 685 merged,
+against 685 alone, two runs of each by turns, load 1.4 to 7.2 at their beginnings,
+in ms:
+
+| | 685 alone | With this |
+|---|---:|---:|
+| The whole resample, from the press to the frame that lands it | 341.4, 340.7 | 318.1, 319.8 |
+| Of that, copying | 17.9, 17.5 | 0.8, 0.8 |
+| `Volume::resampled` alone, masked and painted, least | 125.0, 123.6 | 124.4, 127.1 |
+
+Nothing of the slowdown is left there, and the whole is quicker by about the copy
+it no longer makes.
 
 **Three faults of the first tries**, each found by these instruments. (1) With the
 opening of a brick inline in the loop over its voxels, an edit that changes
@@ -5219,9 +5243,10 @@ voxel were read by turns in either, which is why they rest before each run.
 holds it, so no figure on screen and no ceiling has changed. It is too much while
 it is shared and never too little.
 
-Not done: the resample's 120 to 170 ms; the autosave, which could write a copy on
-a thread of its own; and the save of a document past half the memory ceiling,
-which still holds the window (the last two are issue 661).
+Not done: what in the old loops of a resample took the 120 to 170 ms; the
+autosave, which could write a copy on a thread of its own; and the save of a
+document past half the memory ceiling, which still holds the window (the last two
+are issue 661).
 
 ## One table of sections (issue 436, 2026-12-17)
 
