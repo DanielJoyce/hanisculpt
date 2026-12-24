@@ -17,7 +17,8 @@
 //! On three balls at 0.125 mm a voxel: one 30 mm in radius with no mask and no
 //! paint, so that what is timed is the field; the same one painted all over
 //! and half masked, the rows that begin "painted"; and one of 3 mm painted and
-//! masked the same way, "small". Each row is the least and the median of the
+//! masked the same way, "small". And a taper of a plate half a voxel thick
+//! (issue 682). Each row is the least and the median of the
 //! runs, and beside them the processor time a run took over every thread
 //! (Linux only, from the kernel's count of hundredths of a second). It uses
 //! the public interface alone, so the same file times the tree before a
@@ -30,7 +31,7 @@
 use glam::{IVec3, Quat, Vec3};
 use web_time::Instant;
 
-use hani_core::brick::BrickCoord;
+use hani_core::brick::{BrickCoord, INSIDE, OUTSIDE};
 use hani_core::deform::{Axis, DeformKind, Deformation};
 use hani_core::form::level_for;
 use hani_core::orientation::{AxisRotation, Facing};
@@ -155,12 +156,29 @@ fn painted(radius: f32) -> Volume {
     ball
 }
 
+/// A plate `thick` voxels through along Y and 40 mm square.
+fn plate(thick: f32) -> Volume {
+    let half = Vec3::new(20.0, thick * 0.0625, 20.0);
+    let mut plate = Volume::new(0.125);
+    plate.edit_box(Vec3::new(-21.0, -1.0, -21.0), Vec3::new(21.0, 1.0, 21.0), move |p, _| {
+        let outside = p.abs() - half;
+        let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+        (distance / 0.125).clamp(INSIDE, OUTSIDE)
+    });
+    plate
+}
+
 fn main() {
     let bare = ball(30.0);
     println!("the ball: {} dense bricks", bare.stats().dense_bricks);
     rows("", &bare);
     let twist = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: 90.0 };
     row("twist by 90 degrees", || bare.deformed(twist).expect("a surface"));
+
+    // Shorter than a brick along the axis of the taper (issue 682).
+    let plate = plate(0.5);
+    let taper = Deformation { kind: DeformKind::Taper, axis: Axis::Y, amount: 0.5 };
+    row("a plate of half a voxel, tapered", || plate.deformed(taper).expect("a surface"));
 
     let painted_ball = painted(30.0);
     rows("painted: ", &painted_ball);
