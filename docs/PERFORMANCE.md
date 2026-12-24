@@ -4607,7 +4607,9 @@ Each test alone, added up, in instructions: 4,980 thousand million before and
 into. What the dear ones no longer do is in the two pull requests, test by test.
 Most of it was one of three things: a body built again for every case, a relief
 worked out over a whole body to be read at a few points
-(`testing::relief_round`), and a body larger than its rule needs.
+(`testing::relief_round`), and a body larger than its rule needs. The review
+of 689 then had four tests ask more and added a fifth: 36 thousand million
+together, and 4 to 5 s on the i7, which are not in the figures above.
 
 The cap went from 495 to 440 s. The 353 s are 321 of the reference by the 9V74's
 factor of 1.10 (arithmetic, and from one job: no job of the finished work ran on

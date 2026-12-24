@@ -56,9 +56,11 @@ from typing import NamedTuple
 
 # The one place for the numbers. Seconds of processor time on REFERENCE, a
 # fifth over what was measured there (docs/PERFORMANCE.md, "A cap on what the
-# tests cost"). The engine has 37 in a hundred over, since a runner has been a
-# third slower than its model's factor. Every binary named here must have run.
-# One that is not named is held to OTHERS.
+# tests cost"). The engine's was not measured there: 321 s is worked out
+# from one job on an EPYC 9V74 by that model's factor, and the cap is 37 in a
+# hundred over it, since a runner has been a third slower than its factor.
+# Every binary named here must have run. One that is not named is held to
+# OTHERS.
 CAPS = {
     "hanisculpt": 1200,
     "hani_core": 440,

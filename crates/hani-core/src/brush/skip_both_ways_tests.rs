@@ -92,6 +92,8 @@ fn ball(masking: usize) -> Volume {
 ///
 /// With each, the stamps of a stroke under it: fewer where each is set down
 /// in more places, up to forty, since every place is a stamp to the verdict.
+/// The six take eight, since with seven a reach of 0.92 of the right one was
+/// not seen (the review of pull request 689).
 fn symmetries() -> [(&'static str, Symmetry, Vec3, usize); 4] {
     [
         ("off", Symmetry::OFF, Vec3::ZERO, 10),
@@ -103,7 +105,7 @@ fn symmetries() -> [(&'static str, Symmetry, Vec3, usize); 4] {
                 .with_axis(MirrorAxis::X, true)
                 .with_axis(MirrorAxis::Z, true),
             CENTRE,
-            5,
+            8,
         ),
         (
             "5 round Y with X, Y and Z",

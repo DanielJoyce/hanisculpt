@@ -208,19 +208,23 @@ mod tests {
 
     const OPS: [RegionOp; 3] = [RegionOp::Add, RegionOp::Erase, RegionOp::Soften];
 
+    /// Under either polarity, for the ball's middle is the corner of eight
+    /// bricks: with the mask inverted, no other test reads across a Y or a Z
+    /// face of one.
     #[test]
     fn every_voxel_is_what_the_op_makes_of_it_with_the_region_and_the_blur() {
-        for op in OPS {
+        for (op, inverted) in OPS.into_iter().flat_map(|op| [(op, false), (op, true)]) {
             let (mut volume, region) = fixture();
             paint_a_band(&mut volume);
+            volume.mask_mut().set_inverted(inverted);
             let blurred = volume.mask().filtered(crate::MaskFilter::Blur, 1.0);
             let before = every_voxel(volume.mask(), &region);
             let edit = volume.lay_mask_region(&region, op);
-            assert!(edit.is_some(), "{op:?} changed nothing");
+            assert!(edit.is_some(), "{op:?} changed nothing, inverted: {inverted}");
             for (at, was) in before {
                 let laid = region.at(at);
                 let want = op.lay(was, laid, blurred.at(at));
-                assert_eq!(volume.mask().at(at), want, "{op:?} at {at}");
+                assert_eq!(volume.mask().at(at), want, "{op:?} at {at}, inverted: {inverted}");
             }
         }
     }

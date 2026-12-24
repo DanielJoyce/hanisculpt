@@ -222,6 +222,33 @@ fn a_resample_takes_the_nearest_voxel() {
     }
 }
 
+/// What the pinned seeds of the two tests below that found something draw
+/// (`proptest-regressions/`), for the mask and for the paint: a seed replays
+/// one of them, by its draw.
+#[test]
+fn what_the_pinned_seeds_draw_is_right_for_the_mask_and_for_the_paint() {
+    check_resample(&masked(18173542549396583300), 0.5, "mask");
+    check_resample(&painted(18173542549396583300), 0.5, "paint");
+    for (seed, turn, scale, translation) in [
+        (
+            12165264861892308116,
+            Quat::from_xyzw(1.0, 0.0, 0.0, -4.371139e-8),
+            Vec3::new(2.0, 1.3978761, 0.5),
+            Vec3::new(-269.5, 287.5, -369.0),
+        ),
+        (
+            2975015515456734205,
+            Quat::from_xyzw(0.70710677, 0.70710677, 0.0, -4.371139e-8),
+            Vec3::new(2.0910616, 2.0, 1.0),
+            Vec3::new(24.5, -194.36713, -379.82956),
+        ),
+    ] {
+        let by = Similarity { rotation: turn, scale, translation };
+        check_warp(&masked(seed), by, "mask");
+        check_warp(&painted(seed), by, "paint");
+    }
+}
+
 // A case is a mask or a paint, not both: it is one code that makes the two
 // anew, and what differs between them is what they say of a brick (`SideBrick`).
 proptest! {
