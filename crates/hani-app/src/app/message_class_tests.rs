@@ -31,10 +31,10 @@
 
 use super::*;
 use crate::message::{
-    AddMessage, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice, CoresMessage,
-    DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage, ExportDetail,
-    ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage, ImportPayload,
-    KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
+    AddMessage, AfterFetch, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice,
+    CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage,
+    ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage,
+    ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
     MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
     PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
     ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
@@ -190,16 +190,22 @@ walk! {
     Message::Shelf(ShelfMessage::Saved { .. }) => Message::Shelf(ShelfMessage::Saved {
         name: String::new(),
         result: Ok(()),
-        then: crate::message::AfterSave::Stay,
     }),
     Message::Shelf(ShelfMessage::Open(_)) => Message::Shelf(ShelfMessage::Open(String::new())),
     Message::Shelf(ShelfMessage::Download(_)) =>
         Message::Shelf(ShelfMessage::Download(String::new())),
-    Message::Shelf(ShelfMessage::Fetched { .. }) => Message::Shelf(ShelfMessage::Fetched {
-        name: String::new(),
-        result: Ok(None),
-        then: crate::message::AfterFetch::Open,
-    }),
+    Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open, .. }) =>
+        Message::Shelf(ShelfMessage::Fetched {
+            name: String::new(),
+            result: Ok(None),
+            then: AfterFetch::Open,
+        }),
+    Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Download, .. }) =>
+        Message::Shelf(ShelfMessage::Fetched {
+            name: String::new(),
+            result: Ok(None),
+            then: AfterFetch::Download,
+        }),
     Message::Shelf(ShelfMessage::Delete(_)) => Message::Shelf(ShelfMessage::Delete(String::new())),
     Message::Shelf(ShelfMessage::Deleted { .. }) =>
         Message::Shelf(ShelfMessage::Deleted { name: String::new(), result: Ok(()) }),
@@ -421,6 +427,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
                 | Message::SaveAnswered
+                | Message::Shelf(ShelfMessage::Saved { .. })
         )
     });
 }
@@ -472,6 +479,7 @@ fn what_keeps_the_rename_open() {
                 | Message::SizingEnded
                 | Message::MaskPeekEnded
                 | Message::SaveAnswered
+                | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Frame
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
@@ -622,6 +630,7 @@ fn what_lets_rows_wait() {
             message,
             Message::Frame
                 | Message::SaveAnswered
+                | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Wake
                 | Message::UpdateChecked(_)
                 | Message::GraphicsNamed(_)
@@ -665,6 +674,7 @@ fn what_lets_stamps_wait() {
             Message::Frame
                 | Message::PenSample(_)
                 | Message::SaveAnswered
+                | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Released { .. })
         )
     });
@@ -711,6 +721,7 @@ fn what_leaves_the_bench() {
                         | ShelfMessage::SaveHere
                         | ShelfMessage::ToComputer
                         | ShelfMessage::Open(_)
+                        | ShelfMessage::Fetched { then: AfterFetch::Open, .. }
                 )
         )
     });
@@ -745,6 +756,9 @@ fn what_waits_for_a_save() {
                 | Message::ConfirmAnswered(ConfirmChoice::Discard)
                 | Message::UpdateInstallRequested(_)
                 | Message::UpdateInstalled(_, Ok(_))
+                | Message::Shelf(
+                    ShelfMessage::Open(_) | ShelfMessage::Fetched { then: AfterFetch::Open, .. }
+                )
         )
     });
 }
@@ -795,7 +809,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::Shelf(
                     ShelfMessage::Listed(_)
                         | ShelfMessage::Saved { .. }
-                        | ShelfMessage::Fetched { .. }
+                        | ShelfMessage::Fetched { then: AfterFetch::Download, .. }
                         | ShelfMessage::Deleted { .. }
                 )
                 | Message::KeyPressed { .. }

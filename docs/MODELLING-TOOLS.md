@@ -123,6 +123,12 @@ at the base to one at the far end.
 - **Taper** scales each slice across the axis by `1 + (amount - 1) * t`:
   *Amount* is the far end's size, and the base keeps its own.
 
+A body under a voxel long along the axis has no far end to deform toward,
+and is refused along that axis, with the reason on the status line. The
+length is that of the surface's band, so a plate half a voxel thick is some
+five voxels long and deforms; one left a single layer of voxels does not
+(issue 682).
+
 Paint and paint layers go with the surface, voxel by voxel. The field is
 redistanced after, because a warp that stretches leaves the gradient off
 one. Each kind keeps its own amount.
@@ -131,6 +137,12 @@ A property test holds every deformer's inverse to its forward map within
 a thousandth of a millimetre over a 10 mm box, for bends up to 85 degrees.
 A bend tighter than the body is thick folds it through its own centre of
 curvature, which no inverse undoes.
+
+The bricks a deform is worked out in come from the box of the body's voxels.
+A property test works each deform out again two bricks further each way, on
+flat and tilted plates, a body in two parts and bands of one layer to four,
+and it must be the same body to the bit. Another holds a thin plate's list
+to 200 bricks.
 
 ## Revolve
 
