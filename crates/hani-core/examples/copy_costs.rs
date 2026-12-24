@@ -15,11 +15,13 @@
 //! the copies, on a body no other shares and on a copy whose source lives,
 //! which is what a body is while a save of it is being written.
 //!
-//! The rings at the fine voxel rest the processor before each run. A laptop runs above its
-//! steady clock for some seconds of full load and then falls back, by a
+//! At the fine voxel the processor rests before each run. A laptop runs above
+//! its steady clock for some seconds of full load and then falls back, by a
 //! third on the machine this was written on, and what the untimed setting up
 //! of a run took decides which of the two it is timed at: a copy that costs
-//! 4 ms in place of 420 made the ring after it look a quarter slower.
+//! 4 ms in place of 420 made the ring after it look a quarter slower. At
+//! 0.25 mm there is no rest: a run of 20 ms after one is timed while the
+//! clock is on its way up.
 //!
 //! Written against the public interface alone, so that it can be laid over
 //! an older tree and run there.
@@ -39,17 +41,25 @@ const RADIUS: f32 = 30.0;
 /// How many stamps a ring round the ball is.
 const RING: usize = 48;
 
+/// How often a row is run, and how long the processor rests before each.
+#[derive(Clone, Copy)]
+struct Runs {
+    of: usize,
+    rest: Duration,
+}
+
 /// One row: the least and the median of `runs` of `work`, each on what
 /// `make` gives it, whose making and dropping are not timed.
 fn row<T, R>(
     label: &str,
-    runs: usize,
+    runs: Runs,
     mut make: impl FnMut() -> T,
     mut work: impl FnMut(&mut T) -> R,
 ) {
-    let mut times: Vec<f64> = (0..runs)
+    let mut times: Vec<f64> = (0..runs.of)
         .map(|_| {
             let mut on = make();
+            std::thread::sleep(runs.rest);
             let began = Instant::now();
             let found = black_box(work(&mut on));
             let taken = began.elapsed().as_secs_f64() * 1000.0;
@@ -180,7 +190,7 @@ fn heading(volume: &Volume, what: &str) {
     );
 }
 
-fn copies(voxel: f32, runs: usize) {
+fn copies(voxel: f32, runs: Runs) {
     let source = ball(voxel);
     heading(&source, "");
     row("seeded anew", runs, || (), |()| ball(voxel));
@@ -268,14 +278,10 @@ fn in_a_stroke(source: &Volume) -> Volume {
 }
 
 /// Rings of stamps: milliseconds a RING, of forty-eight.
-fn strokes(voxel: f32, runs: usize, rest: Duration) {
+fn strokes(voxel: f32, runs: Runs) {
     let source = dressed(voxel, true, true);
     heading(&source, ", masked and painted all over, a ring of 48 stamps");
     let mut scratch = BrushScratch::new();
-    let rested = |volume| {
-        std::thread::sleep(rest);
-        volume
-    };
     for (name, laid) in [("Draw", Laid::Draw), ("Mask", Laid::Mask), ("Paint", Laid::Paint)] {
         for radius in [3.0, 10.0] {
             // Every brick written once, so that no other body holds any.
@@ -284,7 +290,7 @@ fn strokes(voxel: f32, runs: usize, rest: Duration) {
                 move_all(&mut own);
                 mask_all(&mut own);
                 paint_all(&mut own);
-                rested(own)
+                own
             };
             row(&format!("{name}, {radius} mm, no other body"), runs, own, |volume| {
                 ring(volume, &mut scratch, laid, radius);
@@ -292,7 +298,7 @@ fn strokes(voxel: f32, runs: usize, rest: Duration) {
             row(
                 &format!("{name}, {radius} mm, a copy, source living"),
                 runs,
-                || rested(source.duplicated(IVec3::ZERO)),
+                || source.duplicated(IVec3::ZERO),
                 |volume| ring(volume, &mut scratch, laid, radius),
             );
         }
@@ -302,11 +308,7 @@ fn strokes(voxel: f32, runs: usize, rest: Duration) {
 fn main() {
     println!("{} threads", rayon::current_num_threads());
     let laying = std::env::args().any(|argument| argument == "strokes");
-    if laying {
-        strokes(0.25, 41, Duration::ZERO);
-        strokes(0.0625, 5, Duration::from_secs(3));
-    } else {
-        copies(0.25, 41);
-        copies(0.0625, 9);
-    }
+    let timed = if laying { strokes } else { copies };
+    timed(0.25, Runs { of: 41, rest: Duration::ZERO });
+    timed(0.0625, Runs { of: 5, rest: Duration::from_secs(if laying { 3 } else { 1 }) });
 }
