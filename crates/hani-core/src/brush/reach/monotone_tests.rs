@@ -230,7 +230,7 @@ fn the_reviews_ridge_and_horn_come_down_further_for_more_strength() {
 /// before round six passes this too.
 #[test]
 fn a_lighter_touch_never_smooths_more() {
-    let radius = 40.0;
+    let radius = 28.0;
     for form in [Form::Ridge(6.0), Form::Horn(4.0)] {
         let start = ground_with(form, radius);
         let (mut was_standing, mut was_changed) = (f32::MAX, 0.0_f32);
