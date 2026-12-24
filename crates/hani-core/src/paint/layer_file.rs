@@ -3,10 +3,11 @@
 //! The layers of paint in a project file: one optional section,
 //! [`crate::project::Section::Layers`]. See [`super::layers`].
 //!
-//! A body whose paint is one plain layer has its paint in the paint section
-//! ([`super::file`]) and nothing here; a body with a stack has its whole
-//! stack here, every layer's paint with it, and nothing in the paint
-//! section. A document whose every body is one plain layer writes no
+//! A body whose one layer was never changed (its name, its lock and the rest:
+//! `Layers::is_implicit`) has its paint in the paint section
+//! ([`super::file`]) and nothing here; any other has its whole stack here,
+//! of one layer or more, every layer's paint with it, and nothing in the
+//! paint section. A document of the first kind of body alone writes no
 //! section, and gains no bytes.
 //!
 //! # The bytes
@@ -14,7 +15,7 @@
 //! ```text
 //! u32   bodies            every body of the document, in its own order
 //! for each body:
-//!   u8  0: one plain layer, nothing follows; 1: a stack follows
+//!   u8  0: the one layer, unchanged, nothing follows; 1: a stack follows
 //!   u32 active            the active layer, bottom being 0
 //!   u32 layers
 //!   for each layer, bottom to top:

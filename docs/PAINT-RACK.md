@@ -128,8 +128,9 @@ flatten. Pressing a layer makes it active.
 volume's own paint field, so every tool, touch, stroke record and undo
 that wrote the paint before writes the active layer now, unchanged. The
 other layers sit beside it. A body with one plain layer (Normal, full
-opacity, shown) is exactly what a body was before: no composite, no
-extra bytes in the file, nothing extra in a frame. Sixteen layers a body.
+opacity, shown) is exactly what a body was before: no composite, nothing
+extra in a frame, and, until it is renamed or locked, no extra bytes in
+the file. Sixteen layers a body.
 
 **The composite.** Put together in `Volume::drain_dirty`, brick by brick,
 in the bricks anything marked dirty, before they are meshed; the mesher
@@ -158,9 +159,10 @@ entry however many messages it is, by a revision count the history
 keeps.
 
 **The file.** A section of its own, `HANILAYR`, after the paint's
-(`paint/layer_file.rs`), written only where a body has more than one
-plain layer. A body whose paint is one plain layer is in the paint
-section, `HANIPAIN`, and opens as one layer, "Paint".
+(`paint/layer_file.rs`), written only where a body's layers say something
+its paint alone does not: a second layer, or anything changed of the only
+one, its name and its lock too (issue 708). Any other body's paint is in
+the paint section, `HANIPAIN`, and opens as one layer, "Paint".
 
 **What reads which.** The renderer, the exports (PLY colours, the
 texture bake, the 3MF filament choice) and Pick from model read what is

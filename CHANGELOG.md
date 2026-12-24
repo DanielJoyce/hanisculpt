@@ -23,6 +23,12 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: the only paint layer lost its lock and its name
+
+On a body with one layer of paint, locking the layer, undoing and redoing
+left it unlocked. Saving and opening lost its lock too, and any name you had
+given it.
+
 ### Fixed: the same Fill could give two slightly different paints
 
 A Fill of a sculpted surface could take a few spots just under or over the
