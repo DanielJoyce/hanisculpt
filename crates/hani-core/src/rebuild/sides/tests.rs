@@ -321,8 +321,10 @@ fn a_nonsense_scale_is_come_through() {
     for scale in [0.0, -0.0, -1.0, 1.0e-30, f32::NAN] {
         for scale in [Vec3::splat(scale), Vec3::new(1.0, scale, 2.0)] {
             // Far off, what a box is grown by against rounding is voxels, and
-            // under a scale below nought it is taken off.
-            for translation in [Vec3::ZERO, Vec3::splat(50_000.0)] {
+            // under a scale below nought it is taken off. And beside the last
+            // voxel of a brick, the next brick comes from past where an `i32`
+            // ends, all of it.
+            for translation in [0.0, 15.5, 50_000.0].map(Vec3::splat) {
                 let by = Similarity { rotation: Quat::IDENTITY, scale, translation };
                 let what = format!("scale {scale}, moved by {translation}");
                 assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), &what);
