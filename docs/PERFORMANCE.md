@@ -4590,6 +4590,44 @@ Not done: more tests were made cheaper and put back, since no rule had been
 taken out to see the cheaper one fail. They are listed on issue 650, with what
 each costs.
 
+**The engine's tests, made cheaper again (2026-12-24).** Later work had filled
+the room: the engine's suite took 511 s on an EPYC 9V74, whose cap was 544, and
+684 s of 693 on an EPYC 7763 with pull request 685's own tests. Two halves,
+tests only, went in with pull requests 685 and 689. What pull request 688 did
+to `redistance` is in the figures after it too. The whole suite, in seconds of
+processor time:
+
+| Where | Before both | After the first half and 688 | After both |
+|---|---:|---:|---:|
+| Intel Core i7-10850H, a load of 5 to 7 | 872.9 | | 391.9 |
+| Intel Xeon 6975P-C, the reference, one job | | 410 | |
+| AMD EPYC 9V74, one job | | | 353 |
+
+Each test alone, added up, in instructions: 4,980 thousand million before and
+3,106 after. About 150 to 200 of that difference is pull request 688
+(arithmetic). Why the time fell by more than the instructions did was not looked
+into. What the dear ones no longer do is in the two pull requests, test by test.
+Most of it was one of three things: a body built again for every case, a relief
+worked out over a whole body to be read at a few points
+(`testing::relief_round`), and a body larger than its rule needs. The review
+of 689 then had three tests ask more and added a fourth: 13 thousand million
+together, and about 2 s on the i7, which are not in the figures above.
+
+The cap went from 495 to 455 s. The 353 s are 321 of the reference by the 9V74's
+factor of 1.10 (arithmetic, and from one job: no job of the finished work ran on
+the reference). A fifth over that is 385. But a job of pull request 685, on
+another 9V74, took 579 s where the factors and the job before it said 432, and
+its `offscreen` was a third over too: the machine and not the tests. At the 34
+in a hundred seen there 321 is 430, and the next job's 356 s with the review's
+tests about 436, so 455 lets such a runner pass with some 4 in a hundred over
+(arithmetic). The price is that a suite has to grow by about two fifths to be
+seen on a common one.
+
+No test is let over the limit of 35 s for one test any more. The two that were,
+the drag mirrored twice and the press, count 164 and 109 to 195 thousand million
+by themselves, and by what the first took on an EPYC 7763 when it counted 339
+(49.6 s) that is 17 s and up to 20 on the reference (arithmetic).
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
@@ -5527,6 +5565,33 @@ document would have to wait for the save, or the ceiling to allow for what is
 changed meanwhile. And a stroke taken back while a copy made in its middle
 shares its bricks still copies each once more than it need (item 3 of issue
 661).
+
+### A fill's walk through the band (issue 686, 2026-12-24)
+
+Made for what it paints and not for speed: the walk asked the six voxels
+across a voxel's faces and now asks all twenty-six round it, so that what a
+fill takes does not hang on the order of a hash set. Three ways of doing it,
+on a ball of 40 mm radius at 0.5 mm, bare, filled whole with nothing to stop
+it (482,662 voxels), and the same ball with up to a fifth of a voxel of noise
+on its distance. The whole of `Volume::fill_colour`, release, the least and
+the median of 7, two runs of each by turns, load 2.1 to 3.2 on a cloud
+container of four processors (Xeon, 2.1 GHz), which is not the machine of the
+tables above. In ms:
+
+| | The ball | With noise on it |
+|---|---:|---:|
+| Before, asking six | 452 / 469, 427 / 447 | 659 / 694, 634 / 651 |
+| Asking twenty-six, each voxel's nearest kept in a hash map | 1,329 / 1,404, 1,352 / 1,422 | 2,054 / 2,129, 1,977 / 2,123 |
+| As built: each voxel's nearest worked out a brick at a time, from its apron | 276 / 342, 264 / 271 | 594 / 605, 597 / 609 |
+
+The middle row and the last also have the standard library's hash sets of the
+fill replaced by the engine's own. On the ball with noise, `main` took
+616,184, 616,193 and 616,210 voxels in three of its runs, and this takes
+622,273 in all of them. That ball is rougher than a sculpt: the fill takes 29
+in a hundred more voxels of it than of the bare one (arithmetic). On balls
+worked with 240 dabs of a brush the review of pull request 692 counted 1 voxel
+more than `main` in 1,200 to 8,600. What it costs in memory while it runs is
+128 KB a brick the fill comes to (arithmetic).
 
 ## One table of sections (issue 436, 2026-12-17)
 

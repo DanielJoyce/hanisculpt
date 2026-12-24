@@ -73,8 +73,14 @@ pub(crate) struct Seed {
 ///
 /// Every stored voxel within one voxel of the zero set gives one, so a
 /// surface is covered at about the lattice's own spacing.
+///
+/// In the order of the bricks' places and not of the map's, which is the
+/// order they were made in: a voxel as near to two seeds keeps the one
+/// [`Reach::spread`] gave it first, so the order of the seeds is in a plate
+/// and a shell (issue 686).
 pub(crate) fn surface_seeds(volume: &Volume) -> Vec<Seed> {
-    let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    coords.sort_unstable();
     coords
         .par_iter()
         .flat_map_iter(|coord| {
@@ -241,6 +247,26 @@ pub(crate) fn limit_for(depth: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The seeds of a body are in one order however its bricks came to be
+    /// made (issue 686): the order decides which of two as near a voxel
+    /// keeps, and so is in a plate.
+    #[test]
+    fn the_seeds_do_not_follow_the_order_the_bricks_were_made_in() {
+        let mut forwards = Volume::new(0.25);
+        forwards.seed_sphere(Vec3::ZERO, 10.0);
+        let mut coords: Vec<BrickCoord> = forwards.brick_coords().collect();
+        coords.sort_unstable_by(|a, b| b.cmp(a));
+        let mut backwards = Volume::new(0.25);
+        for coord in coords {
+            backwards.insert_brick(coord, forwards.brick(coord).expect("stored").clone());
+        }
+        assert!(
+            forwards.brick_coords().ne(backwards.brick_coords()),
+            "both walk their bricks in one order: this test does not ask what it names"
+        );
+        assert!(surface_seeds(&forwards) == surface_seeds(&backwards));
+    }
 
     #[test]
     fn a_ball_reads_its_own_radius_deep_inside() {

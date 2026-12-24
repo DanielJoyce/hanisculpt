@@ -26,7 +26,7 @@ open names its ticket, here and under "What the open stages still need".
 | S3 Brush engine, surfaced | **Mostly done**, 2026-11-23, issue 512 | The gesture warps (twist, an elastic grab); a Layer brush capped at a height above the stroke's start |
 | S4 Form tools | **Begun**, 2026-11-23: bulk the body and the detail gain; issue 513 | The bulk brush and form smooth. The posed transform is not planned |
 | S5 Unwrap and bake | **Done**, 2026-11-23, and the occlusion and normal maps 2026-11-26 |  |
-| P Painting engine | **Done**, 2026-11-23 (P1 to P4). The recipes it was to retire (P5) went with *Mix paints*, 2026-11-25, and the slot channel, 2026-12-15 (issue 190) |  |
+| P Painting engine | **Done**, 2026-11-23 (P1 to P4). The recipes it was to retire (P5) went with *Mix paints*, 2026-11-25, and the slot channel, 2026-12-15 (issue 190). A fill is the same paint every time, 2026-12-24 (issue 686) |  |
 | B A brush is its settings | **Done**, 2026-11-23. B5, brushes that stamp a shape, came as the brushes that add and vector displacement (C), 2026-11-24 |  |
 | M Reading sizes | **Done**, 2026-11-23 |  |
 | C Brushes to hand | **Done**, 2026-11-24 |  |

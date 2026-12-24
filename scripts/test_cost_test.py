@@ -135,9 +135,9 @@ class TheStep(unittest.TestCase):
     """`hold` as CI starts it, on a file of what every binary cost."""
 
     def step(self, **changed):
-        """Each binary with a cap, its tests those let over; the first of them
-        with `changed`."""
-        names = [*test_cost.LET_OVER]
+        """Each binary with a cap, its tests one and those let over; the first
+        of them with `changed`."""
+        names = ["one", *test_cost.LET_OVER]
         with tempfile.NamedTemporaryFile("w", encoding="utf-8") as kept:
             for name in test_cost.CAPS:
                 suite = test_cost.Suite(

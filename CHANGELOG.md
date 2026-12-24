@@ -36,6 +36,11 @@ A sculpt that takes more than half the memory ceiling is the exception: there
 is no room for a second copy of it, so what you do still stops the saving
 aside, which begins again at your next pause.
 
+### Fixed: the same Fill could give two slightly different paints
+
+A Fill of a sculpted surface could take a few spots just under or over the
+surface one time and not the next. It now takes the same area every time.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until
