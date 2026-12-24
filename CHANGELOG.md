@@ -53,6 +53,12 @@ for many minutes. A body left with a single layer of voxels along the axis is
 now refused by every deform, and the status line says so; along its other axes
 it deforms as any body does. Tapering a thin plate is also several times quicker.
 
+### Fixed: a hard twist could leave pieces out of a wide thin body
+
+A *Twist* of half a turn or more along a short side of a plate, a blade or a
+long bar could leave holes and missing pieces in it. All of the body is there
+now. A twist is also quicker, by a third to a half on a large model.
+
 ### Fixed: the same Fill could give two slightly different paints
 
 A Fill of a sculpted surface could take a few spots just under or over the

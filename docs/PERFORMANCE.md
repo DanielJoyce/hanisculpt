@@ -5699,3 +5699,22 @@ of the tables above. Least / median in ms:
 The sum of every bit is the same in every row. A ball gains nothing: its
 voxels fill the box of its bricks but for part of one, and what the twist
 costs there is the rebuild itself.
+
+### A deform's boxes, worked out and not sampled (issue 709, 2026-12-24)
+
+Which bricks a deform makes, and which of those are all one value, were judged
+from a few places in each box with a fixed number of voxels added round them.
+A hard twist steps over that. Both boxes are worked out from the deform now,
+and they are smaller than the padded ones, so more bricks are known to be of
+one value without a voxel of them being read. `rebuild_costs`, release, 7 runs
+of each row, before and after by turns and three times over, load 2.8 to 3.6 on
+a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
+
+| Row | Before | After |
+|---|---:|---:|
+| The ball of 30 mm, twisted by 90 degrees | 960 / 1,086, 859 / 870, 853 / 977 | 434 / 443, 437 / 464, 431 / 453 |
+| The same, painted and masked | 1,596 / 1,632, 1,506 / 1,515, 1,526 / 1,562 | 1,090 / 1,095, 1,095 / 1,113, 1,087 / 1,120 |
+| A plate 40 mm square and half a voxel thick, tapered to 0.5 | 171 / 181, 160 / 164, 159 / 162 | 75 / 78, 74 / 78, 76 / 81 |
+
+The sum of every bit is the same in every row. Not timed: a bend, and the whole
+of letting go of the gizmo in the application.
