@@ -67,6 +67,9 @@ fn made() -> impl Strategy<Value = Made> {
 
 const LOW: IVec3 = IVec3::splat(-24);
 const HIGH: IVec3 = IVec3::splat(24);
+/// The high corner of what a stroke edits: into the brick of one value that
+/// [`body`] has beside the ball.
+const STROKE_HIGH: IVec3 = IVec3::new(44, 24, 24);
 
 /// Write voxels that no brush leaves into the dense bricks of `volume`.
 fn stray(volume: &mut Volume, random: &mut Noise, strays: usize) {
@@ -296,7 +299,7 @@ fn check_carry(
     let mut carried = 0;
     for (at, radius) in pushes {
         for volume in [&mut ours, &mut slow] {
-            volume.edit_voxels(LOW, HIGH, |_, position, held| {
+            volume.edit_voxels(LOW, STROKE_HIGH, |_, position, held| {
                 held.min(position.distance(at) - radius)
             });
             stray(volume, &mut Noise::seeded(made.seed ^ 5), made.strays);
@@ -330,18 +333,21 @@ proptest! {
     #[test]
     fn the_bits_are_the_questions_asked_a_voxel_at_a_time(
         made in made(),
-        (x, y, z) in (-12.0_f32..12.0, -12.0_f32..12.0, -12.0_f32..12.0),
+        // At the ball, or at the brick of one value beside it.
+        x in prop_oneof![-12.0_f32..12.0, 28.0_f32..40.0],
+        (y, z) in (-12.0_f32..12.0, -12.0_f32..12.0),
         radius in 2.0_f32..9.0,
         lo in prop::array::uniform3(-40_i32..10),
         size in prop::array::uniform3(0_i32..50),
+        whole in any::<bool>(),
     ) {
         let mut volume = body(&made);
         volume.begin_stroke();
         let at = Vec3::new(x, y, z);
-        volume.edit_voxels(LOW, HIGH, |_, position, held| held.min(position.distance(at) - radius));
+        volume.edit_voxels(LOW, STROKE_HIGH, |_, position, held| held.min(position.distance(at) - radius));
         stray(&mut volume, &mut Noise::seeded(made.seed ^ 9), made.strays);
         let lo = IVec3::from_array(lo);
-        let hi = lo + IVec3::from_array(size);
+        let (lo, hi) = if whole { (LOW, STROKE_HIGH) } else { (lo, lo + IVec3::from_array(size)) };
         for coord in crate::paint::field::bricks_between(IVec3::splat(-2), IVec3::splat(1)) {
             let material = volume.material_in(coord);
             let new = volume.new_in_band(coord, lo, hi);
@@ -381,7 +387,7 @@ proptest! {
     #[test]
     fn paint_is_carried_where_a_voxel_at_a_time_would(
         made in made(),
-        (x, y, z) in (-12.0_f32..12.0, -12.0_f32..12.0, -12.0_f32..12.0),
+        (x, y, z) in (-12.0_f32..40.0, -12.0_f32..12.0, -12.0_f32..12.0),
         radius in 2.0_f32..9.0,
         step in -4.0_f32..4.0,
         lo in prop::array::uniform3(-30_i32..0),
@@ -390,7 +396,7 @@ proptest! {
     ) {
         let at = Vec3::new(x, y, z);
         let lo = IVec3::from_array(lo);
-        let (lo, hi) = if whole { (LOW, HIGH) } else { (lo, lo + IVec3::from_array(size)) };
+        let (lo, hi) = if whole { (LOW, STROKE_HIGH) } else { (lo, lo + IVec3::from_array(size)) };
         check_carry(&made, [(at, radius), (at + step, radius)], lo, hi)?;
     }
 }
@@ -408,6 +414,55 @@ fn paint_with_no_brick_under_it_is_not_merged() {
     assert_eq!(into.paint().revision(), revision);
     assert!(into.dirty.is_empty());
     assert!(into.paint().bricks() == before.paint().bricks());
+}
+
+/// A brick just outside the surface throughout, with one brick beside it and
+/// that one solid: the voxels at the face, edge or corner the two share are
+/// all that has material, at each of the 26 places. Beside a brick that is
+/// on the surface throughout, and not in it, none has.
+#[test]
+fn a_solid_brick_beside_gives_material_where_they_touch() {
+    let coord = BrickCoord::new(0, 0, 0);
+    for place in (0..27).filter(|place| *place != 13) {
+        let step = IVec3::new(place % 3, place / 3 % 3, place / 9) - IVec3::ONE;
+        let beside = |value: f32| {
+            let mut volume = Volume::new(1.0);
+            volume.bricks.insert(coord, Brick::Uniform(1.0));
+            volume.bricks.insert(BrickCoord(step), Brick::Uniform(value));
+            volume.material_in(coord)
+        };
+        assert!(beside(0.0).is_none(), "{step}");
+        let found = beside(-1.0).expect("they touch");
+        let touches = |voxel: IVec3| {
+            let last = BRICK_DIM as i32 - 1;
+            (0..3).all(|axis| match step[axis] {
+                0 => true,
+                1 => voxel[axis] == last,
+                _ => voxel[axis] == 0,
+            })
+        };
+        let expected: Vec<usize> =
+            (0..BRICK_VOXELS).filter(|index| touches(local_of(*index))).collect();
+        assert_eq!(
+            expected.len(),
+            [1, 32, 1024][step.to_array().iter().filter(|s| **s == 0).count()]
+        );
+        assert!(voxels(&found).eq(expected), "{step}");
+    }
+}
+
+/// A brick that was in the band throughout before the stroke has nothing new
+/// in it, though the stroke has given it detail.
+#[test]
+fn a_brick_that_was_in_the_band_throughout_has_nothing_new() {
+    let coord = BrickCoord::new(1, 0, 0);
+    let mut volume = Volume::new(1.0);
+    volume.bricks.insert(coord, Brick::Uniform(1.0));
+    volume.begin_stroke();
+    volume.edit_voxels(IVec3::new(34, 2, 2), IVec3::new(36, 4, 4), |_, _, held| held - 0.5);
+    assert!(volume.changed_by_stroke(coord));
+    assert!(matches!(volume.brick(coord), Some(Brick::Dense(_))));
+    assert!(volume.new_in_band(coord, coord.origin(), coord.max_voxel()).is_none());
 }
 
 /// A stroke on one side of a painted body asks nothing of the other: a brick

@@ -70,9 +70,6 @@ impl Volume {
                     within = (within.0.min(voxel), within.1.max(voxel));
                 }
                 volume.edit_paint(within.0, within.1, |voxel, _, held, _| {
-                    if held[3] != 0 {
-                        return held;
-                    }
                     let local = (voxel - origin).as_usizevec3();
                     let index = brick_index(local.x, local.y, local.z);
                     paint
