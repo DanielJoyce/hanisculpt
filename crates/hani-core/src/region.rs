@@ -137,6 +137,11 @@ impl FieldRegion {
         (self.lo, self.size, &self.values)
     }
 
+    /// [`FieldRegion::layout`], to be written.
+    pub(crate) fn layout_mut(&mut self) -> (IVec3, IVec3, &mut [f32]) {
+        (self.lo, self.size, &mut self.values)
+    }
+
     pub(crate) fn bounds(&self) -> (IVec3, IVec3) {
         (self.lo, self.hi)
     }

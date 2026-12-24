@@ -250,9 +250,8 @@ fn sweep_once(
 /// first that stays consistent -- a candidate is only valid while it is at
 /// least as large as every neighbour it was built from.
 pub(crate) fn godunov(a: f32, b: f32, c: f32) -> f32 {
-    let mut sorted = [a, b, c];
-    sorted.sort_by(f32::total_cmp);
-    let [first, second, third] = sorted;
+    let (low, high) = (a.min(b), a.max(b));
+    let (first, second, third) = (low.min(c), low.max(high.min(c)), high.max(c));
 
     if !first.is_finite() {
         return f32::INFINITY;

@@ -54,6 +54,9 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
     let count = (dims.x * dims.y * dims.z) as usize;
     distance.clear();
     distance.resize(count, f32::INFINITY);
+    // The cells a neighbour of which has come nearer since they were solved.
+    let mut stale = vec![false; count];
+    debug_assert!(keep > 0, "a kept cell has a neighbour each way");
     let row = dims.x as usize;
     let plane = (dims.x * dims.y) as usize;
     let by = [1, row, plane];
@@ -88,6 +91,10 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
                 }
                 if inverse_squares > 0.0 {
                     distance[at] = 1.0 / inverse_squares.sqrt();
+                    for by in by {
+                        stale[at - by] = true;
+                        stale[at + by] = true;
+                    }
                     any = true;
                 }
             }
@@ -97,7 +104,11 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
         return false;
     }
 
-    // Out from there, each of the eight ways across the grid.
+    // Out from there, each of the eight ways across the grid. A cell is
+    // solved again only where a neighbour has come nearer since it was last:
+    // solved from the same neighbours it comes to the same distance. That
+    // was most of the sweeps' work, and leaves what they find as it was.
+    let wide = (hi.x - lo.x) as usize;
     for way in 0..WAYS {
         let ordered = |axis: usize, step: i32| {
             if way >> axis & 1 == 0 { lo[axis] + step } else { hi[axis] - 1 - step }
@@ -105,26 +116,19 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
         for k in 0..hi.z - lo.z {
             let z = ordered(2, k);
             for j in 0..hi.y - lo.y {
-                let y = ordered(1, j);
-                for i in 0..hi.x - lo.x {
-                    let cell = IVec3::new(ordered(0, i), y, z);
-                    let at = index(cell);
-                    let beside = |axis: usize| {
-                        let below = if cell[axis] > lo[axis] {
-                            distance[at - by[axis]]
-                        } else {
-                            f32::INFINITY
-                        };
-                        let above = if cell[axis] + 1 < hi[axis] {
-                            distance[at + by[axis]]
-                        } else {
-                            f32::INFINITY
-                        };
-                        below.min(above)
-                    };
-                    let reached = godunov(beside(0), beside(1), beside(2));
-                    if reached < distance[at] {
-                        distance[at] = reached;
+                let begin = index(IVec3::new(lo.x, ordered(1, j), z));
+                if way & 1 == 0 {
+                    let mut at = begin;
+                    while let Some(on) = stale[at..begin + wide].iter().position(|&stale| stale) {
+                        at += on;
+                        solve(distance, &mut stale, at, by);
+                        at += 1;
+                    }
+                } else {
+                    let mut end = begin + wide;
+                    while let Some(on) = stale[begin..end].iter().rposition(|&stale| stale) {
+                        end = begin + on;
+                        solve(distance, &mut stale, end, by);
                     }
                 }
             }
@@ -142,6 +146,28 @@ pub(super) fn distances(blurred: &[f32], dims: IVec3, keep: i32, distance: &mut 
         }
     }
     true
+}
+
+/// Solve the cell `at` again from its neighbours, `by` apart along each
+/// axis, and have those it may bring nearer solved again. A cell out of
+/// those kept is as far as can be and is never solved.
+#[inline]
+fn solve(distance: &mut [f32], stale: &mut [bool], at: usize, by: [usize; 3]) {
+    stale[at] = false;
+    let beside = |by: usize| distance[at - by].min(distance[at + by]);
+    let reached = godunov(beside(by[0]), beside(by[1]), beside(by[2]));
+    if reached < distance[at] {
+        distance[at] = reached;
+        for by in by {
+            for at in [at - by, at + by] {
+                // A neighbour nearer than this cell is not reached by way of
+                // it. The little is for what a sum is rounded by.
+                if distance[at] > reached - 1.0e-2 {
+                    stale[at] = true;
+                }
+            }
+        }
+    }
 }
 
 /// How far from a cell holding `here` the blur comes to nothing on the way

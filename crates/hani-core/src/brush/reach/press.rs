@@ -191,7 +191,7 @@ impl Volume {
                     self.snapshot(lo, hi, &mut region);
                 }
                 let further = shape.map(|shape| Further {
-                    smoothed: shape.over(&scratch.packed),
+                    smoothed: shape.over(&scratch.packed, &[]),
                     degree,
                     most,
                 });
