@@ -36,6 +36,7 @@ use rustc_hash::FxHashSet;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::rebuild::by_places;
+use crate::region::nearest_voxel;
 use crate::shell::settled;
 use crate::volume::Volume;
 
@@ -333,18 +334,17 @@ impl Volume {
             .collect();
 
         let mut out = Volume::new(voxel_size);
-        let mut wanted = FxHashSet::default();
+        let mut wanted = Vec::new();
         for (coord, brick) in built {
             if matches!(brick, Brick::Dense(_)) {
-                wanted.insert(coord);
+                wanted.push(coord);
             }
             out.insert_brick(coord, brick);
         }
         // The paint goes where the surface went, nearest voxel.
-        let source_of = |cell: IVec3| {
-            (frame.inverse(cell.as_vec3() * voxel_size) / voxel_size).round().as_ivec3()
-        };
-        out.carry_layers_from(self, |paint| paint.gathered_through(wanted.clone(), source_of));
+        let source_of =
+            |cell: IVec3| nearest_voxel(frame.inverse(cell.as_vec3() * voxel_size) / voxel_size);
+        out.carry_layers_from(self, |paint| paint.gathered_through(&wanted, source_of));
         out.mark_everything_dirty();
         Some(out)
     }

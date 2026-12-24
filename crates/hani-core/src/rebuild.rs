@@ -62,6 +62,9 @@ use crate::shell::{settled, voxel_of};
 use crate::tally::{self, Grid};
 use crate::volume::Volume;
 
+// The mask and the paint, which are not blended. See `rebuild/sides.rs`.
+pub(crate) mod sides;
+
 /// Samples above which a new brick reads through the volume rather than
 /// gathering the old field first.
 ///
@@ -262,24 +265,43 @@ fn held(placed: &(impl Placed + ?Sized), read: f32) -> f32 {
     placed.becomes(read).clamp(INSIDE, OUTSIDE)
 }
 
-/// [`Placed::fill`] for a map that may turn: the brick halved along each axis
-/// into boxes, and those again, down to [`LEAST_BLOCK`] a side. A box read
-/// from one end of the band alone is filled, and what is left at the last is
-/// read voxel by voxel.
+/// [`Placed::fill`] for a map that may turn: [`blocks`] of what was gathered
+/// of the old field, a box read from one end of the band alone filled.
 pub(crate) fn by_blocks(
     placed: &impl Placed,
     origin: IVec3,
     old: &Gathered<'_>,
     data: &mut [f32; BRICK_VOXELS],
 ) {
-    halved(placed, origin, old, data, [0; 3], BRICK_DIM);
+    let one = |lo: IVec3, hi: IVec3| {
+        let (from, to) = placed.reads(lo, hi);
+        old.region.one_end(from, to).map(|end| held(placed, end))
+    };
+    let mut read =
+        |voxel: IVec3| held(placed, old.region.sample(placed.from(voxel) / old.voxel_size));
+    blocks(Grid::Field, origin, data, &one, &mut read);
 }
 
-fn halved(
-    placed: &impl Placed,
+/// A new brick at `origin` halved along each axis into boxes, and those again,
+/// down to [`LEAST_BLOCK`] a side. A box of new voxels that are all `one`
+/// value is filled with it, and what is left at the last is `read` voxel by
+/// voxel. For the field and for the grids beside it ([`sides`]).
+pub(crate) fn blocks<T: Copy>(
+    grid: Grid,
     origin: IVec3,
-    old: &Gathered<'_>,
-    data: &mut [f32; BRICK_VOXELS],
+    data: &mut [T; BRICK_VOXELS],
+    one: &impl Fn(IVec3, IVec3) -> Option<T>,
+    read: &mut impl FnMut(IVec3) -> T,
+) {
+    halved(grid, origin, data, one, read, [0; 3], BRICK_DIM);
+}
+
+fn halved<T: Copy>(
+    grid: Grid,
+    origin: IVec3,
+    data: &mut [T; BRICK_VOXELS],
+    one: &impl Fn(IVec3, IVec3) -> Option<T>,
+    read: &mut impl FnMut(IVec3) -> T,
     corner: [usize; 3],
     side: usize,
 ) {
@@ -287,9 +309,7 @@ fn halved(
     for eighth in 0..8 {
         let [x, y, z] = std::array::from_fn(|axis| corner[axis] + (eighth >> axis & 1) * half);
         let lo = voxel_of(origin, x, y, z);
-        let (from, to) = placed.reads(lo, lo + IVec3::splat(half as i32 - 1));
-        if let Some(end) = old.region.one_end(from, to) {
-            let value = held(placed, end);
+        if let Some(value) = one(lo, lo + IVec3::splat(half as i32 - 1)) {
             for z in z..z + half {
                 for y in y..y + half {
                     let row = brick_index(x, y, z);
@@ -297,14 +317,13 @@ fn halved(
                 }
             }
         } else if half > LEAST_BLOCK {
-            halved(placed, origin, old, data, [x, y, z], half);
+            halved(grid, origin, data, one, read, [x, y, z], half);
         } else {
-            tally::visited(Grid::Field, || half * half * half);
+            tally::visited(grid, || half * half * half);
             for z in z..z + half {
                 for y in y..y + half {
                     for x in x..x + half {
-                        let at = placed.from(voxel_of(origin, x, y, z)) / old.voxel_size;
-                        data[brick_index(x, y, z)] = held(placed, old.region.sample(at));
+                        data[brick_index(x, y, z)] = read(voxel_of(origin, x, y, z));
                     }
                 }
             }

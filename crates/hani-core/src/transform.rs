@@ -87,6 +87,25 @@ pub(crate) struct Moved {
     pub voxel_size: f32,
 }
 
+impl Moved {
+    /// The box, in old voxels, that every voxel from `lo` to `hi` comes from.
+    ///
+    /// The map is affine, so on paper every voxel comes from inside the box
+    /// its corners come from. In floating point one can come from a few last
+    /// bits outside it, which is a voxel the box would not have, where the
+    /// box's side lies on the lattice. So the box is grown by more than the
+    /// arithmetic can lose: 2^-16 of how far from the origin it is done, 256
+    /// roundings of it, where a component of [`Similarity::inverse_transform_point`]
+    /// makes about twenty.
+    pub fn grown(&self, lo: IVec3, hi: IVec3) -> (Vec3, Vec3) {
+        let (low, high) = self.bounds(lo, hi);
+        let furthest = lo.abs().max(hi.abs()).as_vec3() * self.voxel_size;
+        let size = furthest.length() + self.by.translation.length();
+        let lost = Vec3::splat(size) / self.by.scale * (1.0 / 65_536.0);
+        ((low - lost) / self.voxel_size, (high + lost) / self.voxel_size)
+    }
+}
+
 impl Placed for Moved {
     #[inline(always)]
     fn from(&self, voxel: IVec3) -> Vec3 {
@@ -97,22 +116,9 @@ impl Placed for Moved {
         self.by.inverse_bounds(lo.as_vec3() * self.voxel_size, hi.as_vec3() * self.voxel_size)
     }
 
-    /// The map is affine, so on paper every voxel comes from inside the box
-    /// its corners come from. In floating point one can come from a few last
-    /// bits outside it, which is a voxel the box would not have, where the
-    /// box's side lies on the lattice. So the box is grown by more than the
-    /// arithmetic can lose: 2^-16 of how far from the origin it is done, 256
-    /// roundings of it, where a component of [`Similarity::inverse_transform_point`]
-    /// makes about twenty.
     fn reads(&self, lo: IVec3, hi: IVec3) -> (IVec3, IVec3) {
-        let (low, high) = self.bounds(lo, hi);
-        let furthest = lo.abs().max(hi.abs()).as_vec3() * self.voxel_size;
-        let size = furthest.length() + self.by.translation.length();
-        let lost = Vec3::splat(size) / self.by.scale * (1.0 / 65_536.0);
-        (
-            ((low - lost) / self.voxel_size).floor().as_ivec3(),
-            ((high + lost) / self.voxel_size).floor().as_ivec3() + IVec3::ONE,
-        )
+        let (low, high) = self.grown(lo, hi);
+        (low.floor().as_ivec3(), high.floor().as_ivec3() + IVec3::ONE)
     }
 
     /// `d'(p) = s * d(T_inverse(p))`. For a UNIFORM scale that is exactly the
@@ -289,7 +295,7 @@ impl Volume {
     /// `None` when the region carries detail.
     ///
     /// Absent bricks count as [`OUTSIDE`], which is what they read as. The
-    /// field's sibling of `MaskField::uniform_over`, and what lets a solid
+    /// field's sibling of `rebuild::sides::one_over`, and what lets a solid
     /// interior survive a shift without being allocated.
     fn uniform_over(&self, low: IVec3, high: IVec3) -> Option<f32> {
         let b_low = BrickCoord::containing(low).0;

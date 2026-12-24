@@ -64,12 +64,13 @@
 
 use contracts::{debug_ensures, debug_requires};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_index, gather_pad};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_index};
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
-use crate::progress::{Shared, Steps};
+use crate::progress::Steps;
+use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
 use crate::volume::plan::{Plan, Visit};
@@ -575,68 +576,21 @@ impl PaintField {
             * (std::mem::size_of::<BrickCoord>() + std::mem::size_of::<PaintBrick>())
     }
 
-    pub(crate) fn translated(&self, offset_bricks: IVec3) -> PaintField {
-        let mut copy = PaintField { bricks: FxHashMap::default(), revision: self.revision + 1 };
-        copy.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
-            copy.bricks.insert(BrickCoord(coord.0 + offset_bricks), brick.clone());
-        }
-        copy
+    /// A field made from this one, of `bricks`.
+    fn successor(&self, bricks: FxHashMap<BrickCoord, PaintBrick>) -> PaintField {
+        PaintField { bricks, revision: self.revision + 1 }
     }
 
-    fn successor(&self) -> PaintField {
-        PaintField { bricks: FxHashMap::default(), revision: self.revision + 1 }
+    pub(crate) fn translated(&self, offset_bricks: IVec3) -> PaintField {
+        self.successor(sides::translated(&self.bricks, offset_bricks))
     }
 
     pub(crate) fn rotated(&self, rotation: AxisRotation) -> PaintField {
-        let map = rotation.axis_map();
-        let last = BRICK_DIM - 1;
-        let mut turned = self.successor();
-        turned.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
-            let destination = BrickCoord(rotation.apply_voxel(coord.0));
-            let moved = match brick {
-                PaintBrick::Uniform(rgba) => PaintBrick::Uniform(*rgba),
-                PaintBrick::Dense(data) => {
-                    let mut moved = PaintBrick::dense_filled(BARE);
-                    let out = moved.make_dense();
-                    for z in 0..BRICK_DIM {
-                        for y in 0..BRICK_DIM {
-                            for x in 0..BRICK_DIM {
-                                let from = [x, y, z];
-                                let mut to = [0usize; 3];
-                                for (axis, (into, flipped)) in map.into_iter().enumerate() {
-                                    to[into] = if flipped { last - from[axis] } else { from[axis] };
-                                }
-                                out[brick_index(to[0], to[1], to[2])] = data[brick_index(x, y, z)];
-                            }
-                        }
-                    }
-                    moved
-                }
-            };
-            turned.bricks.insert(destination, moved);
-        }
-        turned
+        self.successor(sides::turned(&self.bricks, rotation))
     }
 
     pub(crate) fn shifted(&self, offset_voxels: IVec3) -> PaintField {
-        let dim = BRICK_DIM as i32;
-        if offset_voxels.rem_euclid(IVec3::splat(dim)) == IVec3::ZERO {
-            return self.translated(offset_voxels / dim);
-        }
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let low = BrickCoord::containing(coord.origin() + offset_voxels).0;
-            let high = BrickCoord::containing(coord.max_voxel() + offset_voxels).0;
-            wanted.extend(bricks_between(low, high));
-        }
-        self.gathered(
-            wanted,
-            |coord| Some((coord.origin() - offset_voxels, coord.max_voxel() - offset_voxels)),
-            |cell| cell - offset_voxels,
-            None,
-        )
+        self.successor(sides::shifted(&self.bricks, offset_voxels))
     }
 
     /// `told` as in [`crate::Volume::rebuild_into`], and nothing is told of a
@@ -647,139 +601,20 @@ impl PaintField {
         to_voxel: f32,
         told: Option<(&Steps, usize)>,
     ) -> PaintField {
-        let ratio = from_voxel / to_voxel;
-        let inverse = to_voxel / from_voxel;
-        let pad = IVec3::splat(gather_pad(ratio));
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let low = (coord.origin().as_vec3() * ratio).floor().as_ivec3() - pad;
-            let high = (coord.max_voxel().as_vec3() * ratio).ceil().as_ivec3() + pad;
-            wanted.extend(bricks_between(
-                BrickCoord::containing(low).0,
-                BrickCoord::containing(high).0,
-            ));
-        }
-        let source = move |cell: IVec3| (cell.as_vec3() * inverse).round().as_ivec3();
-        self.gathered(
-            wanted,
-            |coord| Some((source(coord.origin()), source(coord.max_voxel()))),
-            source,
-            told,
-        )
+        self.successor(sides::resampled(&self.bricks, from_voxel, to_voxel, told))
     }
 
     pub(crate) fn warped(&self, by: Similarity, voxel_size: f32) -> PaintField {
-        let pad = IVec3::splat(gather_pad(by.scale.max_element()));
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let source_low = coord.origin().as_vec3() * voxel_size;
-            let source_high = coord.max_voxel().as_vec3() * voxel_size;
-            let (low, high) = crate::transform::forward_bounds(by, source_low, source_high);
-            let low = BrickCoord::containing((low / voxel_size).floor().as_ivec3() - pad).0;
-            let high = BrickCoord::containing((high / voxel_size).ceil().as_ivec3() + pad).0;
-            wanted.extend(bricks_between(low, high));
-        }
-        self.gathered(
-            wanted,
-            |_| None,
-            |cell| {
-                (by.inverse_transform_point(cell.as_vec3() * voxel_size) / voxel_size)
-                    .round()
-                    .as_ivec3()
-            },
-            None,
-        )
+        self.successor(sides::warped(&self.bricks, by, voxel_size))
     }
 
-    /// Rebuilt through any map onto the same lattice: each `wanted` brick's
-    /// voxel takes the one `source_of` names, nearest neighbour. For a warp
-    /// that is not a similarity (`crate::deform`).
+    /// Rebuilt through any map onto the same lattice: see [`sides::through`].
     pub(crate) fn gathered_through(
         &self,
-        wanted: FxHashSet<BrickCoord>,
+        wanted: &[BrickCoord],
         source_of: impl Fn(IVec3) -> IVec3 + Sync,
     ) -> PaintField {
-        self.gathered(wanted, |_| None, source_of, None)
-    }
-
-    fn gathered(
-        &self,
-        wanted: FxHashSet<BrickCoord>,
-        source_box: impl Fn(&BrickCoord) -> Option<(IVec3, IVec3)> + Sync,
-        source_of: impl Fn(IVec3) -> IVec3 + Sync,
-        told: Option<(&Steps, usize)>,
-    ) -> PaintField {
-        let mut out = self.successor();
-        if self.bricks.is_empty() {
-            return out;
-        }
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
-        let built: Vec<(BrickCoord, PaintBrick)> = coords
-            .par_iter()
-            .map(|coord| {
-                if let Some((low, high)) = source_box(coord)
-                    && let Some(rgba) = self.uniform_over(low, high)
-                {
-                    return (rgba != BARE).then_some((*coord, PaintBrick::Uniform(rgba)));
-                }
-                let origin = coord.origin();
-                let mut brick = PaintBrick::dense_filled(BARE);
-                let data = brick.make_dense();
-                let mut cached: Option<(BrickCoord, PaintSlab<'_>)> = None;
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let cell = source_of(origin + IVec3::new(x as i32, y as i32, z as i32));
-                            let source = BrickCoord::containing(cell);
-                            let slab = match cached {
-                                Some((held, slab)) if held == source => slab,
-                                _ => {
-                                    let slab = self.slab(source);
-                                    cached = Some((source, slab));
-                                    slab
-                                }
-                            };
-                            let local = cell - source.origin();
-                            data[brick_index(x, y, z)] = slab.rgba_at(brick_index(
-                                local.x as usize,
-                                local.y as usize,
-                                local.z as usize,
-                            ));
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(BARE) => None,
-                    Some(rgba) => Some((*coord, PaintBrick::Uniform(rgba))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .inspect(|_| shared.iter().for_each(Shared::piece_done))
-            .flatten()
-            .collect();
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
-    }
-
-    fn uniform_over(&self, low: IVec3, high: IVec3) -> Option<Rgba> {
-        let mut found: Option<Rgba> = None;
-        for coord in bricks_between(BrickCoord::containing(low).0, BrickCoord::containing(high).0) {
-            let rgba = match self.bricks.get(&coord) {
-                None => BARE,
-                Some(PaintBrick::Uniform(rgba)) => *rgba,
-                Some(PaintBrick::Dense(_)) => return None,
-            };
-            match found {
-                None => found = Some(rgba),
-                Some(held) if held == rgba => {}
-                Some(_) => return None,
-            }
-        }
-        found
+        self.successor(sides::through(&self.bricks, wanted, source_of))
     }
 
     /// Take `other`'s paint at the voxels `admits` says of each brick, and
@@ -2090,7 +1925,11 @@ mod tests {
             let expected = if source.x == 63 { RED } else { BARE };
             assert_eq!(fine.at(cell), expected, "destination {x} reads from source {}", source.x);
         }
-        assert_eq!(gather_pad(1.0 / 0.104), 5);
-        assert_eq!(gather_pad(1.0), 1, "no refinement still pads by the one voxel it always did");
+        assert_eq!(crate::brick::gather_pad(1.0 / 0.104), 5);
+        assert_eq!(
+            crate::brick::gather_pad(1.0),
+            1,
+            "no refinement still pads by the one voxel it always did"
+        );
     }
 }

@@ -31,6 +31,7 @@ use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
 use crate::tally::{self, Grid, voxels_between};
 
+use super::Held;
 use super::plan::Visit;
 
 /// A brick of a grid beside the field: a tile of one value, or a value a
@@ -51,6 +52,8 @@ pub(crate) trait SideBrick: Clone + Send + Sync {
     const ACROSS_FROM: i64;
 
     fn tile(value: Self::Value) -> Self;
+    /// All of it as a read sees it, for a reader of many of its voxels.
+    fn held(&self) -> Held<'_, Self::Value>;
     fn at(&self, index: usize) -> Self::Value;
     /// The brick's voxels to write some of, made dense if it was a tile.
     fn open(&mut self) -> &mut [Self::Value; BRICK_VOXELS];
@@ -67,6 +70,14 @@ impl SideBrick for MaskBrick {
 
     fn tile(value: u8) -> Self {
         MaskBrick::Uniform(value)
+    }
+
+    #[inline]
+    fn held(&self) -> Held<'_, u8> {
+        match self {
+            MaskBrick::Uniform(value) => Held::Uniform(*value),
+            MaskBrick::Dense(data) => Held::Dense(data),
+        }
     }
 
     #[inline]
@@ -92,6 +103,14 @@ impl SideBrick for PaintBrick {
 
     fn tile(value: Rgba) -> Self {
         PaintBrick::Uniform(value)
+    }
+
+    #[inline]
+    fn held(&self) -> Held<'_, Rgba> {
+        match self {
+            PaintBrick::Uniform(value) => Held::Uniform(*value),
+            PaintBrick::Dense(data) => Held::Dense(data),
+        }
     }
 
     #[inline]

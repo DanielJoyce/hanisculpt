@@ -42,11 +42,12 @@ use crate::region::floor_parts;
 
 /// What a brick holds, as a read sees it: one value for every voxel (an
 /// absent brick, which reads as [`OUTSIDE`], or a uniform one), or an
-/// array.
+/// array. Of the field if nothing else is said, and the same of a brick of
+/// mask or of paint (`SideBrick::held`).
 #[derive(Clone, Copy)]
-pub enum Held<'a> {
-    Uniform(f32),
-    Dense(&'a [f32; BRICK_VOXELS]),
+pub enum Held<'a, T = f32> {
+    Uniform(T),
+    Dense(&'a [T; BRICK_VOXELS]),
 }
 
 impl<'a> Held<'a> {
@@ -59,10 +60,12 @@ impl<'a> Held<'a> {
             Some(Brick::Dense(values)) => Held::Dense(values),
         }
     }
+}
 
+impl<T: Copy> Held<'_, T> {
     /// The value at a voxel local to the brick.
     #[inline(always)]
-    pub fn at(self, local: IVec3) -> f32 {
+    pub fn at(self, local: IVec3) -> T {
         match self {
             Held::Uniform(value) => value,
             Held::Dense(values) => {
