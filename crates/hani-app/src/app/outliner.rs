@@ -3805,7 +3805,7 @@ mod body_panel_tests {
             ("enter mask mode", |app| update(app, Message::ToolChanged(Tool::Mask))),
             ("paint a mask", |app| {
                 let volume = app.doc.active_volume_mut();
-                volume.mask_mut().write(glam::IVec3::ZERO, 128);
+                volume.mask_mut_unrecorded().write(glam::IVec3::ZERO, 128);
             }),
             ("undo", |app| update(app, Message::Undo)),
             ("redo", |app| update(app, Message::Redo)),

@@ -138,7 +138,7 @@ fn erasing_a_mask_clears_it_to_the_free_state_and_not_to_a_residue() {
     for _ in 0..64 {
         mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Lower);
     }
-    volume.mask_mut().collapse();
+    volume.mask_mut_unrecorded().collapse();
     assert!(volume.mask().is_free(), "erasing left {} behind", volume.mask_fill());
 }
 
@@ -252,7 +252,7 @@ fn blurring_pulls_a_hard_mask_edge_toward_its_neighbours() {
         for y in -3..=3 {
             for x in -3..=3 {
                 let cell = (point / volume.voxel_size()).round().as_ivec3() + IVec3::new(x, y, z);
-                volume.mask_mut().write(cell, PROTECTED);
+                volume.mask_mut_unrecorded().write(cell, PROTECTED);
             }
         }
     }
@@ -302,7 +302,7 @@ fn the_mask_does_not_protect_itself_from_being_edited() {
 fn painting_under_an_inverted_mask_still_paints_protection() {
     let mut volume = sphere();
     let (point, normal) = surface(&volume);
-    volume.mask_mut().set_inverted(true);
+    volume.mask_mut_unrecorded().set_inverted(true);
     let cell = (point / volume.voxel_size()).round().as_ivec3();
     assert_eq!(volume.mask().at(cell), PROTECTED, "inversion did not protect everything");
 

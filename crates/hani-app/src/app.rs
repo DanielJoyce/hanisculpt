@@ -980,7 +980,7 @@ pub struct Hani {
     /// Whether the field has changed since it was last written to a file.
     ///
     /// Named `unsaved` rather than `dirty` on purpose: `Hani::dirty` is the
-    /// remesh scratch list and `Volume` has its own `mark_dirty`/`take_dirty`
+    /// remesh scratch list and `Volume` has its own `mark_altered`/`take_dirty`
     /// vocabulary, so a second meaning for the word would cost a reader every
     /// time.
     ///

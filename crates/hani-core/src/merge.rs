@@ -33,12 +33,11 @@
 //!
 //! A target brick the merge never touched still changes its *mesh* when a
 //! neighbour changes, because a brick's apron reads one voxel into each of the
-//! 26 around it, and its crease shading one more. So every brick that is
-//! written marks a voxel range rather than a coordinate:
-//! [`Volume::mark_dirty_voxel_range`] grows the range by as far as a mesh
-//! reads ([`crate::mesh::MESH_REACH`]), which for a whole brick is precisely
-//! the 26 neighbours. Mark only what was written and there is a crack along
-//! the join that no slicer will accept.
+//! 26 around it, and its crease shading one more. So every brick goes in by
+//! [`Volume::put_brick_recording`], which marks the voxels that changed and
+//! as far round them as a mesh reads ([`crate::mesh::MESH_REACH`]). Mark only
+//! what was written and there is a crack along the join that no slicer will
+//! accept.
 //!
 //! # Whose paint survives
 //!
@@ -67,7 +66,7 @@ use crate::body::{Document, NodeId};
 use crate::brick::{BRICK_VOXELS, Brick, INSIDE, OUTSIDE};
 use crate::tally::{self, Grid, Part};
 use crate::undo::{Change, Entry, predicted_prior_bytes, removed_node_bytes};
-use crate::volume::Volume;
+use crate::volume::{Altered, Volume};
 
 /// What the union does to one brick of the shared lattice.
 ///
@@ -208,30 +207,21 @@ impl Volume {
         let mut written = 0usize;
         for coord in other.brick_coords() {
             let source = other.brick(coord);
-            match fold(self.brick(coord), source) {
+            let merged = match fold(self.brick(coord), source) {
                 Fold::Keeps => continue,
-                Fold::Tile(value) => {
-                    self.record_for_undo(coord);
-                    self.insert_brick(coord, Brick::Uniform(value));
-                }
+                Fold::Tile(value) => Some(Brick::Uniform(value)),
+                // The source's own voxels, shared with it: it goes into the
+                // undo entry whole. Nothing was here, so all of it is marked
+                // as changed and none of it read to ask (issue 508).
                 Fold::Adopts => {
-                    // The one clone in the whole operation, and it is the
-                    // cheapest arrangement available: the alternative is to
-                    // take the source apart brick by brick, which would mean
-                    // the source could not then go into the undo entry whole.
-                    let Some(brick) = source.cloned() else {
-                        continue;
-                    };
-                    self.record_for_undo(coord);
-                    self.insert_brick(coord, brick);
+                    self.put_altered_recording(coord, source.cloned(), Altered::whole(coord));
+                    written += 1;
+                    continue;
                 }
                 Fold::Compares => {
-                    // Recorded before the brick is taken, because the recorder
-                    // reads the prior contents out of the map. Taking rather
-                    // than cloning is what keeps this to the one 128 KiB copy
-                    // undo needs instead of two; see `Volume::take_brick`.
-                    self.record_for_undo(coord);
-                    let Some(mut brick) = self.take_brick(coord) else {
+                    // Written away from the volume, in the one copy of it
+                    // that is made: what it was goes to the recorder.
+                    let Some(mut brick) = self.brick(coord).cloned() else {
                         continue;
                     };
                     let data = brick.make_dense();
@@ -247,21 +237,21 @@ impl Volume {
                     // A merge can only lower values, so a brick that came out
                     // `OUTSIDE` everywhere was empty before and is empty now --
                     // but it may have been a dense array of `OUTSIDE` all
-                    // along, and dropping it releases the 128 KiB either way.
-                    // Already recorded and already out of the map, so these only
-                    // decide what goes back in.
+                    // along.
                     match collapsed {
-                        Some(value) if value >= OUTSIDE => {}
-                        Some(value) => self.insert_brick(coord, Brick::Uniform(value)),
-                        None => self.insert_brick(coord, brick),
+                        Some(value) if value >= OUTSIDE => None,
+                        Some(value) => Some(Brick::Uniform(value)),
+                        None => Some(brick),
                     }
                 }
+            };
+            // A brick compared and found lower everywhere is recorded too:
+            // [`MergePlan`] counted it when it said what the undo entry would
+            // hold.
+            if !self.put_brick_recording(coord, merged) {
+                self.record_for_undo(coord);
             }
             written += 1;
-            // Per changed brick, and a voxel RANGE rather than a coordinate:
-            // the one-voxel grow inside this covers all 26 neighbours, whose
-            // aprons read into the brick that just changed. See the module doc.
-            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
         }
 
         // The masks union by `max`, and the two rules do not contradict each
@@ -639,9 +629,9 @@ mod tests {
         let mut into = Volume::new(VOXEL);
         into.insert_brick(coord, Brick::Uniform(0.5));
         for voxel in voxels(coord.origin(), coord.max_voxel()) {
-            into.mask_mut().write(voxel, PROTECTED);
+            into.mask_mut_unrecorded().write(voxel, PROTECTED);
         }
-        into.mask_mut().collapse();
+        into.mask_mut_unrecorded().collapse();
 
         // A solid tile beats 0.5 at every voxel of the brick.
         let mut from = Volume::new(VOXEL);
@@ -694,12 +684,12 @@ mod tests {
             if inverted {
                 // Mask All: the polarity flips and the brick map stays empty,
                 // so the bit is the entire mask.
-                from.mask_mut().set_inverted(true);
+                from.mask_mut_unrecorded().set_inverted(true);
             } else {
                 for voxel in voxels(coord.origin(), coord.max_voxel()) {
-                    from.mask_mut().write(voxel, PROTECTED);
+                    from.mask_mut_unrecorded().write(voxel, PROTECTED);
                 }
-                from.mask_mut().collapse();
+                from.mask_mut_unrecorded().collapse();
             }
             assert_eq!(from.mask().at(coord.origin()), PROTECTED, "the fixture is not masked");
 

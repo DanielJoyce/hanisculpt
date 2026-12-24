@@ -328,8 +328,8 @@ mod tests {
         // brick exists to carry a mask that rode along with one.
         let on_the_body = IVec3::new(3, 40, 7);
         let in_empty_space = IVec3::new(400, 400, 400);
-        volume.mask_mut().write(on_the_body, PROTECTED);
-        volume.mask_mut().write(in_empty_space, 200);
+        volume.mask_mut_unrecorded().write(on_the_body, PROTECTED);
+        volume.mask_mut_unrecorded().write(in_empty_space, 200);
         assert!(volume.brick(BrickCoord::containing(in_empty_space)).is_none(), "fixture");
 
         let turned = volume.rotated(rotation);
@@ -353,7 +353,7 @@ mod tests {
         use glam::IVec3;
 
         let mut volume = sphere(0.5);
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         assert_eq!(volume.mask().map_bytes(), 0, "Mask All must store no bricks at all");
 
         let turned = volume.rotated(AxisRotation::taking(Facing::Up, Facing::Front));

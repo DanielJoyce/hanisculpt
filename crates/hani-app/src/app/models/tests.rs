@@ -40,7 +40,7 @@ fn painted_ball() -> Volume {
     let mut volume = Volume::new(0.5);
     volume.seed_sphere(Vec3::ZERO, 6.0);
     let cell = glam::IVec3::new(0, 0, 12);
-    volume.mask_mut().write(cell, hani_core::PROTECTED);
+    volume.mask_mut_unrecorded().write(cell, hani_core::PROTECTED);
     volume.edit_paint(cell, cell, |_, _, _, _| [200, 10, 10, 255]);
     assert!(!volume.paint().is_empty(), "the ball was not painted");
     volume

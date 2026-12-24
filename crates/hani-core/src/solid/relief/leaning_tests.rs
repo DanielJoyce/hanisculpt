@@ -13,7 +13,7 @@ use crate::testing::{assert_same_bits, float_in};
 pub(super) const MIDDLE: Vec3 = Vec3::new(64.0, 64.0, 31.5);
 
 /// Half of a stamp of 64 voxels across.
-const HALF: f32 = 32.0;
+pub(super) const HALF: f32 = 32.0;
 
 /// A slab with a flat top.
 pub(super) fn flat() -> Volume {
@@ -22,7 +22,7 @@ pub(super) fn flat() -> Volume {
 
 /// A slab with the top of [`flat`], whose lowest voxel is `floor` up and
 /// which ends `end` voxels along X.
-fn slab(floor: i32, end: i32) -> Volume {
+pub(super) fn slab(floor: i32, end: i32) -> Volume {
     let mut volume = Volume::new(1.0);
     let (lo, hi) = (IVec3::new(0, 0, floor), IVec3::new(end, 127, 63));
     volume.edit_voxels(lo, hi, |_, position, _| (position.z - MIDDLE.z).clamp(INSIDE, OUTSIDE));
@@ -80,7 +80,7 @@ pub(super) fn held_out() -> VectorMap {
     })
 }
 
-fn relief_of(map: &VectorMap) -> Relief {
+pub(super) fn relief_of(map: &VectorMap) -> Relief {
     // No stamp here is wide enough to read the finest level.
     Relief::at(map, &LEVELS[..2]).expect("a shape")
 }

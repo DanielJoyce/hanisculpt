@@ -13,7 +13,10 @@ use super::*;
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::brush::FalloffCurve;
 use crate::mask::PROTECTED;
-use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
+use crate::testing::{
+    Kept, assert_marked_no_more_than, assert_marked_where_drawn_differently, assert_same_field,
+    meshes,
+};
 
 /// Every FIELD brush, both ways round the stroke, which is the grid the
 /// claims in [`Brush::leaves_constant_alone`] are made over.
@@ -285,6 +288,7 @@ fn a_stroke_of_big_overlapping_stamps_survives_the_settled_voxels() {
         volume
     };
     let drawn_before = meshes(&ball());
+    let start = Kept::of(&ball());
     for (kind, direction) in every_brush() {
         let brush = Brush { kind, radius: 22.0, strength: 0.8, ..Brush::default() };
         let run = |skipping| {
@@ -326,7 +330,9 @@ fn a_stroke_of_big_overlapping_stamps_survives_the_settled_voxels() {
         );
         // And what the marks are for: no brick is left with the mesh
         // it had that the stroke changed, the crease shading with the
-        // rest.
+        // rest; and none is meshed again that reads nothing it changed.
+        let reached = start.boxes(&whole).reached();
+        assert_marked_no_more_than(&reached, &whole_dirty, &format!("{kind} {direction:?}"));
         for (volume, dirty, way) in
             [(&skipped, &skipped_dirty, "skipping"), (&whole, &whole_dirty, "visiting")]
         {
@@ -385,10 +391,10 @@ fn every_brush_by_runs_is_that_brush() {
                     for index in 0..side * side * side {
                         let cell =
                             IVec3::new(index % side, index / side % side, index / (side * side));
-                        volume.mask_mut().write(origin + cell, level);
+                        volume.mask_mut_unrecorded().write(origin + cell, level);
                     }
                 }
-                volume.mask_mut().collapse();
+                volume.mask_mut_unrecorded().collapse();
                 volume.take_dirty(&mut Vec::new());
                 volume.begin_stroke();
                 let mut scratch = BrushScratch::new();
@@ -525,7 +531,7 @@ fn paint_bricks(volume: &mut Volume, lo: IVec3, hi: IVec3, protection: impl Fn(I
                     for y in 0..BRICK_DIM as i32 {
                         for x in 0..BRICK_DIM as i32 {
                             let cell = origin + IVec3::new(x, y, z);
-                            volume.mask_mut().write(cell, protection(cell));
+                            volume.mask_mut_unrecorded().write(cell, protection(cell));
                         }
                     }
                 }
@@ -635,7 +641,7 @@ fn skipping_through_a_mask_leaves_the_same_field_and_visits_fewer_bricks() {
                 paint_bricks(&mut volume, lo, hi, arm_of);
                 // Only the two uniform arms collapse to tiles; the ramp
                 // carries detail and stays dense, which is the point.
-                volume.mask_mut().collapse();
+                volume.mask_mut_unrecorded().collapse();
             }
             volume.begin_stroke();
             brush.stamp_or_drag_where(&mut volume, &stamp, &mut BrushScratch::new(), skipping);
@@ -744,10 +750,10 @@ fn a_fully_masked_block_feels_no_brush_at_all() {
         for protection in [Protection::Everything, Protection::Tiles, Protection::Dense] {
             let mut volume = ball();
             match protection {
-                Protection::Everything => volume.mask_mut().set_inverted(true),
+                Protection::Everything => volume.mask_mut_unrecorded().set_inverted(true),
                 Protection::Tiles => {
                     protect_bricks(&mut volume, lo, hi, PROTECTED);
-                    volume.mask_mut().collapse();
+                    volume.mask_mut_unrecorded().collapse();
                 }
                 Protection::Dense => protect_bricks(&mut volume, lo, hi, PROTECTED),
             }
@@ -789,7 +795,7 @@ fn a_fully_masked_block_feels_no_brush_at_all() {
         // protects everything from passing this whole test.
         let mut half = ball();
         protect_bricks(&mut half, lo, hi, PROTECTED / 2);
-        half.mask_mut().collapse();
+        half.mask_mut_unrecorded().collapse();
         brush.stamp_or_drag(&mut half, &stamp, &mut BrushScratch::new());
         let from_untouched = worst_difference(&half, &untouched, lo, hi);
         let from_plain = worst_difference(&half, &plain, lo, hi);
@@ -989,7 +995,7 @@ fn a_masked_carving_stroke_still_leaves_bricks_is_collapsible_accepts() {
             // The near half in X, so the stroke has both something it may
             // carve and something it may not.
             protect_bricks(&mut volume, IVec3::new(-8, -8, -8), IVec3::new(15, 40, 40), PROTECTED);
-            volume.mask_mut().collapse();
+            volume.mask_mut_unrecorded().collapse();
         }
         let mut scratch = BrushScratch::new();
         for _ in 0..20 {
@@ -1090,7 +1096,7 @@ fn thirty_stamps_through_a_half_mask_move_the_surface_about_half_as_far() {
         let mut volume = half_space();
         if let Some(value) = protection {
             protect_bricks(&mut volume, lo, hi, value);
-            volume.mask_mut().collapse();
+            volume.mask_mut_unrecorded().collapse();
         }
         let mut scratch = BrushScratch::new();
         for _ in 0..30 {
