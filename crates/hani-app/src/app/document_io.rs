@@ -100,7 +100,7 @@ impl Hani {
 
     /// When the crash net is next to be begun, or `None` if there is none
     /// to begin: one being written, a save being written, nowhere to write
-    /// it, nothing unsaved, a stroke down. One answer for
+    /// it, nothing unsaved, a stroke down, a replay playing. One answer for
     /// [`Hani::maybe_autosave`] and for the timer that wakes a window drawing
     /// nothing to call it, so that the two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {
@@ -119,6 +119,9 @@ impl Hani {
             // line, is still being laid, which is a stroke not yet ended.
             // See `app/rows.rs`.
             || self.rows_owed()
+            // Nor into a replay: its events are played later in the frame
+            // that would begin one, and what it measures is the stroke.
+            || self.replay.playing()
         {
             return None;
         }

@@ -138,8 +138,12 @@ impl Hani {
         // so it passes the guards every message meets (`update`). It is a
         // person's deed, so what a number owes is paid first, as a
         // message's deed pays it (`app/flush.rs`); and what a row of stamps
-        // still owes is laid before an undo sees it (`app/rows.rs`).
+        // still owes is laid before an undo sees it (`app/rows.rs`). Before
+        // either a crowded crash net lets its copy go: asked here and not as
+        // the frame begins, since a press comes from another thread and may
+        // come between.
         if action != ButtonAction::None {
+            self.give_up_a_crowded_autosave();
             self.pay_what_is_owed_for_a_button();
             self.finish_owed_rows();
         }

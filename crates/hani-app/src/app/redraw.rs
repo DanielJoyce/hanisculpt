@@ -240,8 +240,9 @@ impl Hani {
             Why::Gesture | Why::Rows | Why::Touch | Why::Airbrush | Why::Replay => {
                 self.frames_for(why)
             }
-            // Its buttons do what keys do; its cap only turns the view.
-            Why::Puck => self.spacemouse.presses_pending(),
+            // Its cap only turns the view, and its buttons say so themselves
+            // (`Hani::run_puck_button`).
+            Why::Puck => false,
             // What was read is filed beside the bricks; what waited for it is
             // laid in them.
             Why::ShapeReading => {

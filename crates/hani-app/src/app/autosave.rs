@@ -519,6 +519,54 @@ mod tests {
         }
     }
 
+    /// A button of the SpaceMouse is taken in the middle of a frame, from the
+    /// thread that reads it, and past half the ceiling gives the net up before
+    /// what it does. (By the contracts of `undo` and `redo`.)
+    #[test]
+    fn past_half_the_ceiling_a_button_of_the_puck_gives_the_net_up_first() {
+        use crate::spacemouse::ButtonAction;
+        let (mut app, _directory) = app("puck");
+        dab(&mut app, BrushKind::Draw);
+        app.spacemouse.config.buttons = [ButtonAction::Undo, ButtonAction::Redo];
+        let charged = hani_core::project::charged(&app.doc);
+        with_ceiling(&mut app, charged * 2 - 1);
+        for (button, how) in ["undo", "redo"].into_iter().enumerate() {
+            let _held = begun_and_held(&mut app);
+            let before = bytes_of(&app);
+            app.spacemouse.simulate_press(button);
+            frame(&mut app);
+            assert!(bytes_of(&app) != before, "{how} changed nothing");
+            assert!(!app.autosave.in_flight(), "{how}: the net went on beside it");
+        }
+    }
+
+    /// No net is begun while a replay is played: the frame that would begin it
+    /// plays the replay's next events after it. (By the contract of
+    /// `on_pointer`, past half the ceiling.) The next pause has it.
+    #[test]
+    fn no_net_is_begun_while_a_replay_plays() {
+        let (mut app, _directory) = app("replay");
+        dab(&mut app, BrushKind::Draw);
+        let charged = hani_core::project::charged(&app.doc);
+        with_ceiling(&mut app, charged * 2 - 1);
+        let recording = "hani-stroke 1\nframe\npress left 400 300 800 600\n\
+                         move 410 300 800 600\nframe\nrelease left\nframe\nframe\n";
+        let recording = crate::app::replay::Recording::parse(recording).expect("a recording");
+        app.begin_replay(recording, 0, false);
+        let _held = HeldBack::of(&app);
+        let mut frames = 0;
+        while app.replay.playing() {
+            interval_and_pause_gone_by(&mut app);
+            frame(&mut app);
+            assert!(!app.autosave.in_flight(), "frame {frames} of the replay began one");
+            frames += 1;
+        }
+        assert!(frames > 3, "the replay played nothing: {frames}");
+        interval_and_pause_gone_by(&mut app);
+        frame(&mut app);
+        assert!(app.autosave.in_flight(), "none was begun once the replay was over");
+    }
+
     /// Past half the ceiling a net is given up for its copy's sake, and so not
     /// once the copy is let go: with only the disk and the reading back to
     /// come, it goes on beside a change and is put down.
