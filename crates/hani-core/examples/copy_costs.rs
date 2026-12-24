@@ -15,10 +15,17 @@
 //! the copies, on a body no other shares and on a copy whose source lives,
 //! which is what a body is while a save of it is being written.
 //!
+//! The rings at the fine voxel rest the processor before each run. A laptop runs above its
+//! steady clock for some seconds of full load and then falls back, by a
+//! third on the machine this was written on, and what the untimed setting up
+//! of a run took decides which of the two it is timed at: a copy that costs
+//! 4 ms in place of 420 made the ring after it look a quarter slower.
+//!
 //! Written against the public interface alone, so that it can be laid over
 //! an older tree and run there.
 
 use std::hint::black_box;
+use std::time::Duration;
 
 use glam::{IVec3, Vec3};
 use web_time::Instant;
@@ -261,10 +268,14 @@ fn in_a_stroke(source: &Volume) -> Volume {
 }
 
 /// Rings of stamps: milliseconds a RING, of forty-eight.
-fn strokes(voxel: f32, runs: usize) {
+fn strokes(voxel: f32, runs: usize, rest: Duration) {
     let source = dressed(voxel, true, true);
     heading(&source, ", masked and painted all over, a ring of 48 stamps");
     let mut scratch = BrushScratch::new();
+    let rested = |volume| {
+        std::thread::sleep(rest);
+        volume
+    };
     for (name, laid) in [("Draw", Laid::Draw), ("Mask", Laid::Mask), ("Paint", Laid::Paint)] {
         for radius in [3.0, 10.0] {
             // Every brick written once, so that no other body holds any.
@@ -273,7 +284,7 @@ fn strokes(voxel: f32, runs: usize) {
                 move_all(&mut own);
                 mask_all(&mut own);
                 paint_all(&mut own);
-                own
+                rested(own)
             };
             row(&format!("{name}, {radius} mm, no other body"), runs, own, |volume| {
                 ring(volume, &mut scratch, laid, radius);
@@ -281,7 +292,7 @@ fn strokes(voxel: f32, runs: usize) {
             row(
                 &format!("{name}, {radius} mm, a copy, source living"),
                 runs,
-                || source.duplicated(IVec3::ZERO),
+                || rested(source.duplicated(IVec3::ZERO)),
                 |volume| ring(volume, &mut scratch, laid, radius),
             );
         }
@@ -291,11 +302,11 @@ fn strokes(voxel: f32, runs: usize) {
 fn main() {
     println!("{} threads", rayon::current_num_threads());
     let laying = std::env::args().any(|argument| argument == "strokes");
-    for (voxel, runs) in [(0.25, 41), (0.0625, 9)] {
-        if laying {
-            strokes(voxel, runs);
-        } else {
-            copies(voxel, runs);
-        }
+    if laying {
+        strokes(0.25, 41, Duration::ZERO);
+        strokes(0.0625, 5, Duration::from_secs(3));
+    } else {
+        copies(0.25, 41);
+        copies(0.0625, 9);
     }
 }
