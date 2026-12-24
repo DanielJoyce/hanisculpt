@@ -244,7 +244,8 @@ fn each_field_changed() -> Vec<(&'static str, LayerMeta)> {
 /// back, the layers over it taken off, and a file (issue 708).
 #[test]
 fn a_bodys_only_layer_keeps_each_of_its_fields() {
-    use crate::project::{ProjectState, read, write};
+    use crate::project::{ProjectState, Section, read, write};
+    let has = |bytes: &[u8], section: Section| bytes.windows(8).any(|w| w == section.tag());
     let mut lost = Vec::new();
     for (field, meta) in each_field_changed() {
         let painted = || {
@@ -289,6 +290,9 @@ fn a_bodys_only_layer_keeps_each_of_its_fields() {
 
         let mut bytes = Vec::new();
         write(&mut bytes, &doc, &ProjectState::default()).expect("writing to memory");
+        // Its paint is in the one section and not in the other as well.
+        let written = (has(&bytes, Section::Layers), has(&bytes, Section::Paint));
+        assert_eq!(written, (true, false), "{field}: written with the layers, and as paint");
         let (back, _) = read(&mut &bytes[..]).expect("a file just written");
         keeps("saved and opened", back.volume(back.active()).expect("the body"));
 

@@ -41,8 +41,9 @@ const LOCKED: u8 = 2;
 const METAL: u8 = 4;
 const CHROME: u8 = 8;
 
-/// The section for these bodies' stacks, `None` for a plain one, or `None`
-/// when every body is plain.
+/// The section for these bodies' stacks, each `None` for a body whose one
+/// layer says nothing of its own ([`super::layers::Layers::is_implicit`]), or
+/// `None` when every body's is.
 pub(crate) fn encode(bodies: &[Option<LayerState>]) -> Option<Vec<u8>> {
     if bodies.iter().all(Option::is_none) {
         return None;
@@ -84,8 +85,8 @@ pub(crate) fn encode(bodies: &[Option<LayerState>]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Read a section back into a stack, or `None` for a plain one, for each of
-/// `bodies` bodies.
+/// Read a section back into a stack for each of `bodies` bodies, or `None` for
+/// one that had only the layer every body has.
 ///
 /// Each layer's paint is charged to `charge` brick by brick as it is read
 /// ([`super::file::decode`]), and then the most each stack can be put
