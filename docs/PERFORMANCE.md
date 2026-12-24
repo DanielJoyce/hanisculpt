@@ -4608,16 +4608,18 @@ into. What the dear ones no longer do is in the two pull requests, test by test.
 Most of it was one of three things: a body built again for every case, a relief
 worked out over a whole body to be read at a few points
 (`testing::relief_round`), and a body larger than its rule needs. The review
-of 689 then had four tests ask more and added a fifth: 36 thousand million
-together, and 4 to 5 s on the i7, which are not in the figures above.
+of 689 then had three tests ask more and added a fourth: 13 thousand million
+together, and about 2 s on the i7, which are not in the figures above.
 
-The cap went from 495 to 440 s. The 353 s are 321 of the reference by the 9V74's
+The cap went from 495 to 455 s. The 353 s are 321 of the reference by the 9V74's
 factor of 1.10 (arithmetic, and from one job: no job of the finished work ran on
 the reference). A fifth over that is 385. But a job of pull request 685, on
 another 9V74, took 579 s where the factors and the job before it said 432, and
-its `offscreen` was a third over too: the machine and not the tests. A third over
-321 is 430 at the 34 in a hundred seen there, so 440 lets such a runner pass, and
-a suite that grows by a third is what it takes to be seen on a common one.
+its `offscreen` was a third over too: the machine and not the tests. At the 34
+in a hundred seen there 321 is 430, and the next job's 356 s with the review's
+tests about 436, so 455 lets such a runner pass with some 4 in a hundred over
+(arithmetic). The price is that a suite has to grow by about two fifths to be
+seen on a common one.
 
 No test is let over the limit of 35 s for one test any more. The two that were,
 the drag mirrored twice and the press, count 164 and 109 to 195 thousand million

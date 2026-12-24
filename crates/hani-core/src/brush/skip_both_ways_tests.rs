@@ -93,8 +93,9 @@ fn ball(masking: usize) -> Volume {
 /// With each, the stamps of a stroke under it: fewer where each is set down
 /// in more places, up to forty, since every place is a stamp to the verdict.
 /// The six take eight, since with seven a reach of 0.92 of the right one was
-/// not seen (the review of pull request 689).
-fn symmetries() -> [(&'static str, Symmetry, Vec3, usize); 4] {
+/// not seen (the review of pull request 689); a layer, the dearest, keeps
+/// five, since it does not see that with eight either.
+fn symmetries(road: Road) -> [(&'static str, Symmetry, Vec3, usize); 4] {
     [
         ("off", Symmetry::OFF, Vec3::ZERO, 10),
         ("X", Symmetry::OFF.with_axis(MirrorAxis::X, true), CENTRE, 10),
@@ -105,7 +106,7 @@ fn symmetries() -> [(&'static str, Symmetry, Vec3, usize); 4] {
                 .with_axis(MirrorAxis::X, true)
                 .with_axis(MirrorAxis::Z, true),
             CENTRE,
-            8,
+            if road == Road::Layer { 5 } else { 8 },
         ),
         (
             "5 round Y with X, Y and Z",
@@ -234,7 +235,7 @@ fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
     let mut skipped = 0;
     // Made once: masking a ball is half a million writes.
     let balls: [Volume; 4] = std::array::from_fn(ball);
-    for (way, (name, symmetry, centre, stamps)) in symmetries().into_iter().enumerate() {
+    for (way, (name, symmetry, centre, stamps)) in symmetries(road).into_iter().enumerate() {
         for (masking, ball) in balls.iter().enumerate() {
             for case in 0..STROKES {
                 let seed = (case + way as u64 * STROKES) * 7919 + masking as u64 * 31 + 1;
