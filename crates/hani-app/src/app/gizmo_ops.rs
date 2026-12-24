@@ -531,7 +531,7 @@ mod gizmo_tests {
 
     /// A 10 mm ball, not the 30 mm one: what these hold is the count of
     /// bakes, where they come from and where the handles are on screen, and
-    /// none of it is the body's size. The large ball made the thirty turns
+    /// none of it is the body's size. The large ball made the turns
     /// below a redistance of 320 dense bricks each (issue 195).
     fn app() -> Hani {
         let mut app = crate::app::test_support::with_ball(10.0);
@@ -1129,11 +1129,12 @@ mod gizmo_tests {
     /// said so, discovered at the printer. Baking from the field the gizmo
     /// ARMED on is one pass however many gestures there were.
     ///
-    /// On the 10 mm ball of this module's `app`: each of the thirty bakes is
-    /// a trilinear pass over the whole body, and on the 30 mm ball they were
-    /// most of the time this test took (issue 195).
+    /// On the 10 mm ball of this module's `app`, and eight of them: each
+    /// bake is a trilinear pass over the whole body, which is the time this
+    /// test takes (issue 195). The eighth is one pass off the armed field or
+    /// it is eight, and thirty said no more (issue 650).
     #[test]
-    fn thirty_adjustments_cost_exactly_one_resample_pass() {
+    fn eight_adjustments_cost_exactly_one_resample_pass() {
         let mut app = app();
         arm(&mut app);
         // The field the gizmo armed on, as it was.
@@ -1143,25 +1144,25 @@ mod gizmo_tests {
         // Free-angle turns, so every one of them genuinely takes the lossy
         // route. Snapped ones would pass this by taking no pass at all, which
         // is a different and weaker claim.
-        for step in 0..30 {
+        for step in 0..8 {
             turn_a_ring(&mut app, 0.2 + step as f32 * 0.03);
         }
         let after_drags = warps_made_on_this_thread() - before;
         assert!(after_drags > 0, "the fixture never dragged a ring at all");
         assert_eq!(
-            after_drags, 30,
+            after_drags, 8,
             "each gesture should bake once while the gizmo is up, and did {after_drags} times"
         );
 
-        // And the claim that matters: those thirty bakes all came off the SAME
-        // field, so the body has been through one pass, not thirty. Undoing the
+        // And the claim that matters: those eight bakes all came off the SAME
+        // field, so the body has been through one pass, not eight. Undoing the
         // session puts back a field that was never resampled at all.
         let placement = app.gizmo.expect("armed").placement;
         let route = placement.route(app.doc.voxel_size());
         assert!(route.is_lossy(), "the fixture snapped");
         // The body is one bake of the armed field at the last placement, to
-        // the bit: thirty bakes each off the one before would have blurred
-        // it thirty times over, and counting them does not see that.
+        // the bit: eight bakes each off the one before would have blurred
+        // it eight times over, and counting them does not see that.
         let once = super::super::bake_placed(&armed, placement, route);
         assert!(
             hani_core::testing::same_field(app.doc.active_volume(), &once),

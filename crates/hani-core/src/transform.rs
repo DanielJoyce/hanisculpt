@@ -255,9 +255,10 @@ impl Volume {
 
                 // Gather the source over this brick's own inverse image once,
                 // then read it from a flat array. A trilinear sample is eight
-                // reads and `sample_world` does each as a hash lookup, so a
-                // dense brick was paying 262,144 of them -- measured at 68.7 ns
-                // a sample against 20.1 ns through a gathered region. This is
+                // reads, and `sample_world` did each as a hash lookup, so a
+                // dense brick paid 262,144 of them: 68.7 ns a sample was
+                // measured then, against 20.1 ns through a gathered region. It
+                // looks a brick up once now (issue 650). This is
                 // the same treatment `Volume::resampled` has always had; the
                 // two loops are siblings and only this one was missing it.
                 //
@@ -384,6 +385,7 @@ mod tests {
     use crate::paint::field::tone;
     use crate::redistance::GRADIENT_TOLERANCE;
     use crate::similarity::Bake;
+    use crate::testing::same_bricks_and_field;
     use glam::Quat;
 
     const RADIUS: f32 = 20.0;
@@ -392,32 +394,6 @@ mod tests {
         let mut volume = Volume::new(voxel_size);
         volume.seed_sphere(Vec3::ZERO, RADIUS);
         volume
-    }
-
-    /// Every stored voxel, in a deterministic order, so two volumes can be
-    /// compared value by value rather than through a sampled surface.
-    ///
-    /// The same helper `rotate.rs` uses, and deliberately the same shape: a
-    /// claim of bit identity that is only checked at the surface is not a claim
-    /// of bit identity.
-    fn field(volume: &Volume) -> Vec<(BrickCoord, Vec<f32>)> {
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-        coords
-            .into_iter()
-            .map(|coord| {
-                let brick = volume.brick(coord).expect("came from the map");
-                let mut values = Vec::with_capacity(BRICK_DIM * BRICK_DIM * BRICK_DIM);
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            values.push(brick.get(x, y, z));
-                        }
-                    }
-                }
-                (coord, values)
-            })
-            .collect()
     }
 
     /// Where the surface sits along +X, found by walking outward.
@@ -448,9 +424,8 @@ mod tests {
         ] {
             let there = source.shifted(offset);
             let back = there.shifted(-offset);
-            assert_eq!(
-                field(&back),
-                field(&source),
+            assert!(
+                same_bricks_and_field(&back, &source),
                 "shifting by {offset:?} and back moved values"
             );
         }
@@ -462,7 +437,7 @@ mod tests {
         let offset_bricks = IVec3::new(2, -1, 3);
         let shifted = source.shifted(offset_bricks * BRICK_DIM as i32);
         let duplicated = source.duplicated(offset_bricks);
-        assert_eq!(field(&shifted), field(&duplicated));
+        assert!(same_bricks_and_field(&shifted, &duplicated));
     }
 
     #[test]

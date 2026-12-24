@@ -14,7 +14,7 @@ use super::super::presets::StampOf;
 use super::super::row_tests::{
     CENTRE, app, drag, line, moved, pressed, released, row_brush, set, update,
 };
-use super::super::test_support::digest;
+use super::super::test_support::{digest, with_ball};
 use super::super::{Hani, brush_pictures};
 use crate::message::{LoadedStamp, Message, PaintTouch, Rail, StudioMessage, Workspace};
 
@@ -366,7 +366,8 @@ fn stamp_is_not_offered_in_paint_and_its_message_is_passed_over() {
 fn no_touch_of_the_paint_brush_presses_a_stamp() {
     for touch in PaintTouch::ALL {
         let painted = |stamp: bool| {
-            let mut app = app();
+            // Small, for there is one a touch, twice (issue 650).
+            let mut app = with_ball(10.0);
             // Stamp on in Paint, which no message leaves it since the
             // paint brush is Paint's own, whole (issue 296): the fixture
             // sets it, so that what is held is that no touch asks.

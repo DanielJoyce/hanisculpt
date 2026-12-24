@@ -249,6 +249,7 @@ fn a_row_is_the_row_it_was() {
             // One stamp sized by the drag: not a row.
             continue;
         }
+        let fresh = was.doc.active_volume().duplicated(glam::IVec3::ZERO);
         // The viewport's size, as the first move of a drag tells it once
         // a frame has it handled.
         update(&mut was, moved(points[0]));
@@ -261,15 +262,20 @@ fn a_row_is_the_row_it_was() {
         }
         // The balls every case is laid on are one ball, so that a row laid
         // and held to `was` below is a row laid.
-        let mut fresh = app();
-        configure(&mut fresh);
         assert!(
-            !same_bricks_and_field(was.doc.active_volume(), fresh.doc.active_volume()),
+            !same_bricks_and_field(was.doc.active_volume(), &fresh),
             "{name}: the drag laid nothing"
         );
 
-        for (budget, a_frame) in [(None, per_frame), (None, 1), (NO_TIME, per_frame), (NO_TIME, 5)]
+        for (at, (budget, a_frame)) in
+            [(None, per_frame), (None, 1), (NO_TIME, per_frame), (NO_TIME, 5)]
+                .into_iter()
+                .enumerate()
         {
+            if at == 1 && per_frame == 1 {
+                // The run before, over again.
+                continue;
+            }
             let mut now = app();
             configure(&mut now);
             now.studio.rows.budget = budget;

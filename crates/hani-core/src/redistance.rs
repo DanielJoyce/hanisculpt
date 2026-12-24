@@ -683,7 +683,7 @@ mod tests {
 
         let signs = signs_of(&volume);
         volume.redistance().expect("the fixture needs the pass");
-        assert_eq!(signs, signs_of(&volume), "a voxel changed side");
+        assert!(signs == signs_of(&volume), "a voxel changed side");
     }
 
     /// **The early exits must be nearly free, and "nearly" is measured.**

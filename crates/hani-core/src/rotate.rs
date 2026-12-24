@@ -122,34 +122,13 @@ mod tests {
     use crate::brick::INSIDE;
     use crate::orientation::Facing;
     use crate::paint::field::tone;
+    use crate::testing::{painted_cells, same_bricks_and_field};
     use glam::{IVec3, Vec3};
 
     fn sphere(voxel_size: f32) -> Volume {
         let mut volume = Volume::new(voxel_size);
         volume.seed_sphere(Vec3::ZERO, 20.0);
         volume
-    }
-
-    /// Every stored voxel, in a deterministic order, for comparing two volumes
-    /// value by value rather than through a sampled surface.
-    fn field(volume: &Volume) -> Vec<(BrickCoord, Vec<f32>)> {
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-        coords
-            .into_iter()
-            .map(|coord| {
-                let brick = volume.brick(coord).expect("came from the map");
-                let mut values = Vec::with_capacity(BRICK_DIM * BRICK_DIM * BRICK_DIM);
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            values.push(brick.get(x, y, z));
-                        }
-                    }
-                }
-                (coord, values)
-            })
-            .collect()
     }
 
     /// Paint the whole shell in two paints alternating by cell parity, so
@@ -163,28 +142,11 @@ mod tests {
         assert!(!volume.paint().is_empty(), "the fixture painted nothing");
     }
 
-    /// Every voxel's paint, in the order [`field`] uses, so the two can be
-    /// compared side by side. **Not `field`'s twin by accident**: a rotation
-    /// that carried the distances and dropped the colour passed every test in
-    /// this module until this existed.
-    fn colour(volume: &Volume) -> Vec<(BrickCoord, Vec<crate::paint::field::Rgba>)> {
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-        coords
-            .into_iter()
-            .map(|coord| {
-                let origin = coord.origin();
-                let mut slots = Vec::with_capacity(BRICK_DIM * BRICK_DIM * BRICK_DIM);
-                for z in 0..BRICK_DIM as i32 {
-                    for y in 0..BRICK_DIM as i32 {
-                        for x in 0..BRICK_DIM as i32 {
-                            slots.push(volume.paint().at(origin + IVec3::new(x, y, z)));
-                        }
-                    }
-                }
-                (coord, slots)
-            })
-            .collect()
+    /// Every painted voxel and its paint, to hold beside the field: a
+    /// rotation that carried the distances and dropped the colour passed
+    /// every test in this module until this existed.
+    fn colour(volume: &Volume) -> Vec<(IVec3, crate::paint::field::Rgba)> {
+        painted_cells(volume, volume.paint())
     }
 
     #[test]
@@ -201,8 +163,8 @@ mod tests {
             turned = turned.rotated(quarter);
         }
 
-        assert_eq!(field(&turned), field(&source), "four quarter turns did not come home");
-        assert_eq!(colour(&turned), colour(&source), "the paint did not come home");
+        assert!(same_bricks_and_field(&turned, &source), "four quarter turns did not come home");
+        assert!(colour(&turned) == colour(&source), "the paint did not come home");
     }
 
     #[test]
@@ -212,19 +174,18 @@ mod tests {
         // back, and it has to return the sculpt rather than something like it.
         let mut source = sphere(0.5);
         paint(&mut source);
+        let painted = colour(&source);
         for from in Facing::ALL {
             for to in Facing::ALL {
                 let there = AxisRotation::taking(from, to);
                 let back = there.inverse();
                 let round_trip = source.rotated(there).rotated(back);
-                assert_eq!(
-                    field(&round_trip),
-                    field(&source),
+                assert!(
+                    same_bricks_and_field(&round_trip, &source),
                     "{from:?} -> {to:?} and back did not return the field"
                 );
-                assert_eq!(
-                    colour(&round_trip),
-                    colour(&source),
+                assert!(
+                    colour(&round_trip) == painted,
                     "{from:?} -> {to:?} and back did not return the paint"
                 );
             }
@@ -325,7 +286,7 @@ mod tests {
     fn the_identity_turn_gives_the_field_back() {
         let source = sphere(0.5);
         let same = source.rotated(AxisRotation::IDENTITY);
-        assert_eq!(field(&same), field(&source));
+        assert!(same_bricks_and_field(&same, &source));
     }
 
     #[test]

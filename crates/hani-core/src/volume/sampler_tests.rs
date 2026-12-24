@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The sampler held to the volume's own reads, to the bit, and to the
-//! lookups it promises.
+//! The sampler held to a plain reading of the field, a voxel at a time, to
+//! the bit, and to the lookups it promises.
 
 use std::cell::Cell;
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::testing::Noise;
-use crate::volume::{Sampler, Volume};
+use crate::volume::{Sampler, Volume, lerp};
 
 thread_local! {
     /// Bricks a sampler has looked up in the volume's map on this thread.
@@ -155,6 +155,30 @@ fn case() -> impl Strategy<Value = Case> {
     })
 }
 
+/// The field between its voxels, by the definition: the eight voxels round
+/// `point`, each asked of `voxel_at`, blended in x, then y, then z. What the
+/// volume did itself until its reads went through a sampler (issue 650).
+fn plain(volume: &Volume, voxel_at: fn(&Volume, IVec3) -> f32, point: Vec3) -> f32 {
+    let grid = point / volume.voxel_size();
+    let base = grid.floor();
+    let part = grid - base;
+    let low = base.as_ivec3();
+    let at = |x, y, z| voxel_at(volume, low + IVec3::new(x, y, z));
+    let along_x = |y, z| lerp(at(0, y, z), at(1, y, z), part.x);
+    let along_y = |z| lerp(along_x(0, z), along_x(1, z), part.y);
+    lerp(along_y(0), along_y(1), part.z)
+}
+
+/// The normal by the definition: central differences of [`plain`] a voxel
+/// to either side, and `Vec3::Y` where the field is flat.
+fn plain_gradient(volume: &Volume, voxel_at: fn(&Volume, IVec3) -> f32, point: Vec3) -> Vec3 {
+    let step = volume.voxel_size();
+    let across = |axis: Vec3| {
+        plain(volume, voxel_at, point + axis * step) - plain(volume, voxel_at, point - axis * step)
+    };
+    Vec3::new(across(Vec3::X), across(Vec3::Y), across(Vec3::Z)).try_normalize().unwrap_or(Vec3::Y)
+}
+
 /// The same bits, or both not numbers: which of the many values that
 /// are not numbers comes of a point that is not one (its sign among them)
 /// is the compiler's choice of the order of two operands, and differs
@@ -172,11 +196,11 @@ fn same_way(a: Vec3, b: Vec3) -> bool {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// One sampler kept over every point, one made for each, and the
-    /// volume's own reads: the same bits, of the field as it is and as it
-    /// was before the open stroke.
+    /// One sampler kept over every point, the volume's own reads, which make
+    /// one for each, and the plain reading: the same bits, of the field as it
+    /// is and as it was before the open stroke.
     #[test]
-    fn a_sampler_reads_what_the_volume_reads_to_the_bit(
+    fn a_sampler_reads_what_the_voxels_say_to_the_bit(
         (voxel, kinds, rewritten, points) in case()
     ) {
         let volume = volume_of(voxel, &kinds, &rewritten);
@@ -184,18 +208,19 @@ proptest! {
         let mut kept_before = volume.sampler_before();
         for point in &points {
             let point = *point;
-            let want = volume.sample_world(point);
+            let want = plain(&volume, Volume::sample_voxel, point);
             prop_assert!(same(kept.sample(point), want), "kept, at {}", point);
-            prop_assert!(same(volume.sampler().sample(point), want), "fresh, at {}", point);
-            let want = volume.gradient_world(point);
+            prop_assert!(same(volume.sample_world(point), want), "fresh, at {}", point);
+            let want = plain_gradient(&volume, Volume::sample_voxel, point);
             prop_assert!(same_way(kept.gradient(point), want), "gradient, at {}", point);
-            prop_assert!(same_way(volume.sampler().gradient(point), want), "fresh gradient, at {}", point);
+            prop_assert!(same_way(volume.gradient_world(point), want), "fresh gradient, at {}", point);
 
-            let want = volume.sample_world_before(point);
+            let want = plain(&volume, Volume::sample_voxel_before, point);
             prop_assert!(same(kept_before.sample(point), want), "before, at {}", point);
-            prop_assert!(same(volume.sampler_before().sample(point), want), "fresh before, at {}", point);
-            let want = volume.gradient_world_before(point);
+            prop_assert!(same(volume.sample_world_before(point), want), "fresh before, at {}", point);
+            let want = plain_gradient(&volume, Volume::sample_voxel_before, point);
             prop_assert!(same_way(kept_before.gradient(point), want), "gradient before, at {}", point);
+            prop_assert!(same_way(volume.gradient_world_before(point), want), "fresh gradient before, at {}", point);
 
             let coord = BrickCoord::containing((point / voxel).floor().as_ivec3());
             prop_assert_eq!(kept.fill(coord), volume.brick_fill(coord), "fill at {}", point);
@@ -203,13 +228,14 @@ proptest! {
     }
 }
 
-/// A point that is not a number reads as the volume reads it.
+/// A point that is not a number reads as the plain reading reads it.
 #[test]
-fn a_point_that_is_not_a_number_reads_as_the_volume_reads_it() {
+fn a_point_that_is_not_a_number_reads_as_the_voxels_say() {
     let volume = volume_of(0.5, &[Kind::Dense(7); 27], &[]);
     for point in [Vec3::NAN, Vec3::new(f32::NAN, 1.0, 1.0), Vec3::new(1.0, 1.0, f32::NAN)] {
-        assert!(same(volume.sampler().sample(point), volume.sample_world(point)));
-        assert!(same_way(volume.sampler().gradient(point), volume.gradient_world(point)));
+        assert!(same(volume.sample_world(point), plain(&volume, Volume::sample_voxel, point)));
+        let want = plain_gradient(&volume, Volume::sample_voxel, point);
+        assert!(same_way(volume.gradient_world(point), want));
     }
 }
 
