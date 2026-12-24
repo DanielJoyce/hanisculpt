@@ -5311,15 +5311,22 @@ load 4.8 to 6.0 before and 3.4 to 6.0 after), in ms:
 | A save, its longest message | 187.8, 189.0 | 5.6, 5.6 |
 | A resample to half the voxel, copying at the press | 17.6, 17.7 | 0.8, 0.8 |
 
+**A press of Duplicate** on the large model is 352 to 357 ms before and 165 to 172
+after, three of each, load 4.2 to 10, by the review of pull request 683. Of the
+165 to 172, 133 to 139 is making the mesh, which this did not touch.
+
 **A whole resample**, *finer* on the same model, with the gather of the section
 before this one under both sides. Two runs of each by turns, load 1.4 to 7.2 at
-their beginnings, in ms:
+their beginnings, in ms. The shift is one run before between two after, load 3.0
+to 8.6 at their beginnings, by `rebuild_costs`, with the same sum of every bit in
+all three:
 
 | | Before | After |
 |---|---:|---:|
 | The whole, from the press to the frame that lands it | 341.4, 340.7 | 318.1, 319.8 |
 | Of that, copying | 17.9, 17.5 | 0.8, 0.8 |
 | `Volume::resampled` alone, a masked and painted ball, least of 7 | 125.0, 123.6 | 124.4, 127.1 |
+| A shift by 5, 3 and 7 voxels, a masked and painted ball, least of 21 | 40.0 | 41.3, 41.1 |
 
 Between the two changes there was a slowdown. On the loops over the voxels of the
 mask and the paint that the gather replaced, sharing alone made the whole 120 to
