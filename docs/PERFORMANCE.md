@@ -5708,3 +5708,23 @@ The two sides of a mirrored stroke by frames came out 0.084 voxels apart
 after a pass at 0.8 (0.033 in round six, 0.0008 stamp by stamp; making the
 first stamp's twin whole gave 0.092). A bump under a brush of 30 at 0.4
 came down 5.39 by frames of two stamps and 4.68 by frames of four or more.
+
+### A deform's list of bricks, from the voxels and not the bricks (issue 682, 2026-12-24)
+
+Where a body can come to was taken from the box of its stored bricks, which
+rounds out to 32 voxels. A taper goes on past the ends of the body, so on a
+thin plate the corner of a brick was thrown many times as far as any of the
+body. It is taken from the box of the voxels now. `rebuild_costs`, release, 7
+runs of each row, before and after by turns and twice over, load 2.5 to 3.9 on
+a cloud container of four processors (Xeon, 2.1 GHz), which is not the machine
+of the tables above. Least / median in ms:
+
+| Row | Before | After |
+|---|---:|---:|
+| A plate 40 mm square and half a voxel thick, tapered to 0.5 | 1,517 / 1,531, 1,503 / 1,529 | 160 / 166, 166 / 178 |
+| The ball of 30 mm, twisted by 90 degrees | 859 / 878, 854 / 863 | 865 / 889, 882 / 921 |
+| The same, painted and masked | 1,544 / 1,658, 1,535 / 1,598 | 1,503 / 1,537, 1,560 / 1,737 |
+
+The sum of every bit is the same in every row. A ball gains nothing: its
+voxels fill the box of its bricks but for part of one, and what the twist
+costs there is the rebuild itself.
