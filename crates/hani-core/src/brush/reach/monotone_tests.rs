@@ -301,12 +301,16 @@ fn what_is_left_of_a_wall() {
     }
 }
 
-/// The maintainer's "Strength should not affect area": one stamp at two
-/// strengths moves every voxel toward the same target, by the strengths'
-/// shares of the way. So what one moves by, times the other's strength, is
-/// what the other moves by times the one's, wherever neither ran into the
-/// end of the band; and the stronger moves no voxel the weaker left alone
-/// but by rounding.
+/// The maintainer's "Strength should not affect area": of one stamp at two
+/// strengths, the stronger moves no voxel the weaker left alone but by
+/// rounding, moves none by less than the weaker did but by a tenth of a
+/// voxel, and moves them all by more, taken together: twice as much at three
+/// times the strength. Until issue 274 each voxel's move was the strength's
+/// share of one way to go, to 1e-4 of a voxel. It is not now: the wider move
+/// is worked out from what the stamp's own blend left, and its further
+/// steps from what the step before left, so a stronger stamp has less left
+/// to go. Measured, 2026-12-24: 0.062 of a voxel short at the worst (the
+/// horn), and 2.6 to 2.9 times as far in all.
 #[test]
 fn a_stamps_strength_is_how_far_it_goes_and_not_where() {
     for (form, radius) in
@@ -326,9 +330,10 @@ fn a_stamps_strength_is_how_far_it_goes_and_not_where() {
         };
         let (less, more) = (0.25_f32, 0.75_f32);
         let (gentle, strong) = (dab(less), dab(more));
-        let reach = IVec3::splat(radius as i32 + 2);
+        let reach = IVec3::splat((1.5 * radius) as i32 + 3);
         let middle = at.round().as_ivec3();
-        let (mut moved, mut worst): (usize, f32) = (0, 0.0);
+        let (mut moved, mut alone, mut short): (usize, f32, f32) = (0, 0.0, 0.0);
+        let (mut all_gentle, mut all_strong) = (0.0_f64, 0.0_f64);
         for z in (middle - reach).z..=(middle + reach).z {
             for y in (middle - reach).y..=(middle + reach).y {
                 for x in (middle - reach).x..=(middle + reach).x {
@@ -339,14 +344,21 @@ fn a_stamps_strength_is_how_far_it_goes_and_not_where() {
                         continue;
                     }
                     moved += usize::from(b != was);
-                    worst = worst.max(((a - was) * more - (b - was) * less).abs());
+                    if a == was {
+                        alone = alone.max((b - was).abs());
+                    }
+                    short = short.max((a - was).abs() - (b - was).abs());
+                    all_gentle += f64::from((a - was).abs());
+                    all_strong += f64::from((b - was).abs());
                 }
             }
         }
         assert!(moved > 500, "{form:?}: only {moved} voxels moved");
+        assert!(alone < 1.0e-5, "{form:?}: {less} left alone what {more} moved by {alone}");
+        assert!(short < 0.1, "{form:?}: {more} moved a voxel {short} less than {less} did");
         assert!(
-            worst < 1.0e-4,
-            "{form:?}: a voxel's moves are {worst} out of the strengths' shares"
+            all_strong > 2.0 * all_gentle,
+            "{form:?}: {all_strong} moved in all at {more}, {all_gentle} at {less}"
         );
     }
 }

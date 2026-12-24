@@ -1808,6 +1808,9 @@ mod lumps_tests;
 mod monotone_tests;
 
 #[cfg(test)]
+mod past_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
@@ -1928,17 +1931,16 @@ mod tests {
         most
     }
 
-    /// The wider move made once a frame comes to what it came to stamp by
+    /// The wider move made once a frame comes near what it comes to stamp by
     /// stamp: over a bump, two passes, in frames of one, three (seventeen
     /// stamps: the stroke's last frame is two) and eight; and a ball's shrink.
-    /// A frame's first stamp is made whole, so a frame of one stamp is the
-    /// stamp to the bit. Measured, 2026-12-01: by frames of three and eight
-    /// the surfaces at most 0.178 and 0.161 voxels apart, of the 4.49 the
-    /// stroke moved the bump's top, and the plain balls 0.178 and 0.161 of
-    /// the 0.62 they came in. The plain balls were 0.043 and 0.059 apart
-    /// while a second blur kept a ball where it was: a ball comes in now by
-    /// what each copy's blur takes, and a stroke by frames makes its copies
-    /// at other stamps than one stamp by stamp does.
+    /// A stamp with no frame round it is a frame of its own, so a frame of
+    /// one stamp is the stamp to the bit. Measured, 2026-12-24: by frames of
+    /// three and eight the surfaces at most 0.320 and 0.406 voxels apart, of
+    /// the 4.24 the stroke moved the bump's top, and the plain balls 0.156
+    /// and 0.097. Before the further steps of issue 274 the bump's were 0.178
+    /// and 0.161: a group makes its further steps once for all its stamps,
+    /// and a stamp by itself makes them for itself.
     #[test]
     fn a_frame_moves_the_surface_as_its_stamps_did() {
         let across = 10.0;
@@ -1966,13 +1968,12 @@ mod tests {
                 assert_eq!(surface, 0.0, "a frame of one stamp is not the stamp");
                 assert_eq!(shrink, 0.0, "a frame of one stamp is not the stamp");
             }
-            assert!(surface < 0.25, "by frames of {frame} the surface is {surface} off");
+            assert!(surface < 0.5, "by frames of {frame} the surface is {surface} off");
             assert!(shrink < 0.25, "by frames of {frame} a plain ball is {shrink} off");
         }
     }
 
-    /// One stamp, by itself a frame, is the stamp: the first of a frame is
-    /// made whole.
+    /// One stamp, by itself a frame, is the stamp to the bit.
     #[test]
     fn a_single_dab_by_frames_is_the_stamp() {
         let ball_radius = 60.0;
@@ -1996,14 +1997,12 @@ mod tests {
 
     /// A stroke and its mirror twin, each a group of its own with a copy of
     /// its own: the two sides move alike, and as they did stamp by stamp.
-    /// Measured, 2026-12-01: 0.138 voxels from the stroke stamp by stamp, and
-    /// the twins 0.084 apart (0.0008 stamp by stamp). Not alike enough: the
-    /// one side's copy is made at the frame's first kept stamp and the
-    /// twin's at the frame's end, from the field the frame's blends have
-    /// moved, and with one blur a copy's age shows in where it puts the
-    /// surface (0.033 apart while a second blur kept a large form where it
-    /// was). Making the first stamp's twin whole as the first stamp is did
-    /// not mend it (0.092). Issue 271.
+    /// Measured, 2026-12-24: 0.139 voxels from the stroke stamp by stamp, and
+    /// the twins 0.049 apart (0.0007 stamp by stamp; 0.084 while a frame's
+    /// first stamp was made whole). Not alike enough: the one side's copy is
+    /// made at the frame's first kept stamp and the twin's at the frame's
+    /// end, from the field the frame's blends have moved, and a copy's age
+    /// shows in where it puts the surface. Issue 271.
     #[test]
     fn a_mirrored_stroke_by_frames_moves_both_sides_alike() {
         let ball_radius = 60.0;
@@ -2035,7 +2034,7 @@ mod tests {
 
     /// A pen pressing harder and softer from stamp to stamp within a frame:
     /// one reach for the frame, the brush's, and each stamp's weight its own.
-    /// Measured, 2026-12-01: 0.154 voxels apart of the 4.12 the stroke moved
+    /// Measured, 2026-12-24: 0.348 voxels apart of the 4.05 the stroke moved
     /// the bump's top.
     #[test]
     fn a_pen_whose_pressure_changes_along_a_frame() {
@@ -2203,10 +2202,12 @@ mod tests {
         assert!(most < 0.05, "the plane moved {most} voxels");
     }
 
-    /// Nothing outside the ball moves, and a voxel the mask protects in full
-    /// does not either.
+    /// Nothing further from the brush's middle than its radius and
+    /// [`frame::TALL`] of it moves, and a voxel the mask protects in full
+    /// does not either, wherever it is. Past the ball itself some do, since
+    /// issue 274: what stands on a foot that is under the brush.
     #[test]
-    fn nothing_outside_the_ball_or_under_the_mask_moves() {
+    fn nothing_past_the_reach_or_under_the_mask_moves() {
         let (mut volume, centre) = ball(40.0, Some(12.0));
         let before = volume.duplicated(IVec3::ZERO);
         let top = centre + Vec3::Y * 40.0;
@@ -2223,13 +2224,17 @@ mod tests {
         }
         let (low, high) = before.world_bounds().expect("a field");
         let (lo_all, hi_all) = before.voxel_bounds(low, high);
-        let mut moved_inside = 0;
+        let (mut moved_inside, mut furthest) = (0, 0.0_f32);
         for z in lo_all.z..=hi_all.z {
             for y in lo_all.y..=hi_all.y {
                 for x in lo_all.x..=hi_all.x {
                     let voxel = IVec3::new(x, y, z);
                     let (was, now) = (before.sample_voxel(voxel), volume.sample_voxel(voxel));
-                    let outside = voxel.as_vec3().distance(top) >= radius;
+                    let away = voxel.as_vec3().distance(top);
+                    if was != now {
+                        furthest = furthest.max(away);
+                    }
+                    let outside = away >= radius + (radius * frame::TALL).ceil() + 1.0;
                     let protected = voxel.cmpge(lo).all() && voxel.cmple(hi).all();
                     if outside || protected {
                         assert!(
@@ -2243,6 +2248,7 @@ mod tests {
             }
         }
         assert!(moved_inside > 100, "only {moved_inside} voxels moved");
+        assert!(furthest > radius, "the furthest that moved was {furthest} of {radius}");
     }
 
     /// The band holds distances after the bump is half smoothed away: the
@@ -2290,12 +2296,11 @@ mod tests {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
         /// A stamp of Smooth moves no voxel further than toward the mean of
-        /// its neighbours and then a stamp's most: the blend and the wider
-        /// move added to it, and nothing of its own. For any strength,
-        /// radius, pressure and place on a bumped ball. It said "or,
-        /// whichever is further" until round four, true while the wider move
-        /// took the blend's place and not since it was added to it (round
-        /// three); the cases it drew had passed by chance.
+        /// its neighbours, then a stamp's most, then a voxel for each of the
+        /// further steps: the blend and the wider move added to it, and
+        /// nothing of its own. For any strength, radius, pressure and place
+        /// on a bumped ball. Without the further steps, issue 274's, a case
+        /// it drew went 0.034 of a voxel past.
         #[test]
         fn a_smooth_stamp_only_blends_toward_its_targets(
             strength in 0.05_f32..=1.0,
@@ -2326,7 +2331,7 @@ mod tests {
                             .map(|axis| before.sample_voxel(at + *axis) + before.sample_voxel(at - *axis))
                             .sum::<f32>()
                             / 6.0;
-                        let bound = (average - was).abs() + most + 1e-4;
+                        let bound = (average - was).abs() + most + frame::FURTHER as f32 + 1e-4;
                         proptest::prop_assert!(
                             (now - was).abs() <= bound,
                             "{at:?} moved {} past {bound}", (now - was).abs()

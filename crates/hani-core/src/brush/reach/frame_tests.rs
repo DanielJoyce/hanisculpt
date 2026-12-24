@@ -309,10 +309,14 @@ fn a_plate_under_many_stamps_in_one_frame_keeps_its_band() {
 
 /// How far a stroke by frames is from the same stroke stamp by stamp, of
 /// how far it moved the bump's top, at Smooth's default (a 15-voxel brush
-/// at 0.4 over a 10-voxel bump) and at 0.8: within a tenth, for frames of
-/// 2, 8 and 30 stamps. MEASURED: see `docs/PERFORMANCE.md`.
+/// at 0.4 over a 10-voxel bump) and at 0.8: within 0.15 of it, for frames of
+/// 2, 8 and 30 stamps. Measured, 2026-12-24: 0.039 at the most at 0.4 (0.14
+/// voxels of 3.61), and 0.127 at 0.8 (0.54 of 4.24, by frames of two). It was
+/// a tenth, and 0.052 measured, until issue 274: a group of kept stamps makes
+/// its first step for them all and then up to [`frame::FURTHER`] more, where
+/// each stamp by itself makes as many of its own.
 #[test]
-fn a_stroke_by_frames_is_within_a_tenth_of_its_move() {
+fn a_stroke_by_frames_is_near_the_stroke_stamp_by_stamp() {
     for strength in [0.4, 0.8] {
         let (start, centre) = ball(60.0, Some(10.0));
         let brush = smooth(15.0, strength);
@@ -329,7 +333,7 @@ fn a_stroke_by_frames_is_within_a_tenth_of_its_move() {
         for frame in [2, 8, 30] {
             let off = apart(&base, &run(Some(frame)), centre);
             assert!(
-                off < 0.1 * moved,
+                off < 0.15 * moved,
                 "at {strength}, by frames of {frame}: {off} voxels off of {moved} moved"
             );
         }

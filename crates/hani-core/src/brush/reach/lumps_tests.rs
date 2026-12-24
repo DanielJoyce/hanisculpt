@@ -269,12 +269,11 @@ fn lone_lump_by_frames(ground: Ground, high: f32, aside: f32, radius: f32) -> Ve
 }
 
 /// The most of a lump's first height that one frame may take. Measured on
-/// 2026-12-23 over the sixteen rows of the two tests: 0.28 at the most (the
-/// lumps 4 high, which a frame of two stamps may bring down two voxels),
-/// and 0.19 of the lump as tall as the brush of 12 is wide to its middle.
-/// The law before issue 274 took 0.42 to 0.69, and the same carrying read
-/// by a normal made a unit length 0.35 to 0.40 of the lumps 4 high.
-const MOST_IN_A_FRAME: f32 = 0.32;
+/// 2026-12-24 over the sixteen rows of the two tests: 0.337 at the most (the
+/// lump 4 high on a ball, under the brush of 30). It takes the same share of
+/// a tall lump as of a low one: 0.16 to 0.26 under the brush of 12. The law
+/// before issue 274 took 0.42 to 0.69 of all but one.
+const MOST_IN_A_FRAME: f32 = 0.34;
 
 /// The least of a lump's first height that a pass takes while the lump
 /// stands over a voxel. Little, since a lump beside the line has its top by

@@ -191,7 +191,7 @@ const SHARE: f32 = 0.7;
 
 /// How far past a stamp's ball a voxel whose foot is under it is moved, as
 /// a share of the radius.
-const TALL: f32 = 0.5;
+pub(super) const TALL: f32 = 0.5;
 
 /// How far past a stamp's box the wider move reaches, in voxels, for a brush
 /// of `extent` voxels: [`TALL`] of its radius.
@@ -200,7 +200,7 @@ fn past(extent: f32) -> IVec3 {
 }
 
 /// The most further steps of a voxel after a frame's first.
-const FURTHER: u32 = 4;
+pub(super) const FURTHER: u32 = 4;
 
 /// The least a further step is to move a voxel by, in voxels, for the voxel
 /// to ask for one: a hundredth.
