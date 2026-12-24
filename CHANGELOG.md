@@ -34,6 +34,21 @@ leaves undo as it was, as a drawn cut does.
 A stroke redraws the parts of a model it changed, not all that the brush
 reaches. A wide Draw or Smooth on a detailed model is a little quicker for it.
 
+### Fixed: a body made coarser kept its inside in full, and did not hollow
+
+- After *Resample* to a larger voxel, *Hollow* could leave lumps of solid
+  standing inside the body.
+- A body made coarser held its solid inside voxel by voxel. A ball 60 mm across
+  made 1.11 times coarser now takes 105 MB less, and smoothing all of it takes
+  a third to a half less time.
+- The tools that work on the form of a body, and *Deform*, misread how deep the
+  inside of such a body is and how far it reaches.
+- With *Pooling* or *Pooling reach* set by you, a painted body that had just been
+  deformed, resampled, turned, split or extracted was drawn for a moment with
+  the usual pooling.
+
+What is drawn of a body made coarser is the same as before.
+
 ### Fixed: the only paint layer lost its lock and its name
 
 On a body with one layer of paint, locking the layer, undoing and redoing

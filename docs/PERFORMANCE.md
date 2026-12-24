@@ -5217,7 +5217,7 @@ three are told a brick at a time.
 - **Coarser, a solid brick is stored in detail.** To 1.11 times the voxel, 914
   of 1,882 bricks kept are 32,768 copies of one value, -2.7, for the end of the
   old band rescaled is not the end of the new. That is what it was and is left
-  as it was.
+  as it was. (Mended since: "A body made coarser", below.)
 
 ### A mask and a paint made anew, only where they differ (2026-12-24, issue 667)
 
@@ -5833,3 +5833,46 @@ a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
 
 The sum of every bit is the same in every row. Not timed: a bend, and the whole
 of letting go of the gizmo in the application.
+
+### A body made coarser, its inside held as one value again (2026-12-24, issue 681)
+
+Values are held in voxels, so on larger voxels the old end of the band is short
+of the new one, and each brick of the inside was stored as 32,768 copies of a
+value that nothing takes for solid. It is put at the new end wherever every
+voxel within 3 of it is at the same old end (`rebuild/ends.rs`), which no mesh
+reads. Of the causes the operations share this is visiting voxels that do not
+change: every later pass over the body went through them.
+
+The rows that begin "coarser" of `rebuild_costs`: release, before (ac554c0) and
+after by turns and twice over, the least of seven runs of each in ms, load 2.1
+to 3.7 left by the runs before, on a cloud container of four processors (Xeon,
+2.1 GHz). *Smoothed* is the whole body smoothed once, of what the resample made.
+Megabytes are arithmetic, 128 KB a full brick.
+
+| Made coarser | Full bricks | MB | The resample | Smoothed after |
+|---|---:|---:|---:|---:|
+| The ball of 30 mm, to 1.11, before | 1,882 | 235 | 38, 39 | 2,930, 2,499 |
+| after | 1,039 | 130 | 70, 71 | 1,727, 1,607 |
+| to 1.5, before | 640 | 80 | 35, 29 | 1,541, 1,361 |
+| after | 591 | 74 | 59, 49 | 1,284, 1,180 |
+| to 2, before | 320 | 40 | 30, 27 | 724, 661 |
+| after | 320 | 40 | 47, 37 | 594, 496 |
+| The same sculpted, to 1.11, before | 1,912 | 239 | 41, 39 | 3,109, 2,792 |
+| after | 1,051 | 131 | 82, 69 | 1,681, 1,500 |
+| to 1.5, before | 670 | 84 | 41, 33 | 1,784, 1,370 |
+| after | 593 | 74 | 47, 49 | 1,157, 999 |
+| to 2, before | 320 | 40 | 39, 28 | 812, 622 |
+| after | 320 | 40 | 38, 36 | 507, 481 |
+
+On one thread, as in a browser (not run in one), the least of two runs: the ball
+to 1.11 went from 166 to 266 ms and the Smooth after it from 9,143 to 4,475; the
+sculpted ball to 1.5 from 117 to 185 and from 4,511 to 3,192.
+
+- **The resample itself is slower**, by up to about 40 ms here and 100 on one
+  thread: each full brick is read twice more, once for its rows of bits and once
+  to put the ends back. Finer, nothing is done and nothing changed: the bricks
+  kept and the sum of every bit are the same.
+- **Tried and dropped:** every old end at the new one, as a scale does. It is
+  one line and changes the mesh: every one of 32 bricks of a ball at 1.5 times.
+- **Not done.** Within 3 voxels of the band an end is still short, and what asks
+  for "in the band" by its ends takes it for a distance there.

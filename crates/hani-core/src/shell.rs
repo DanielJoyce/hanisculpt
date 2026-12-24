@@ -209,4 +209,19 @@ mod tests {
             prop_assert!((found[0] - (9.0 - wall)).abs() < 0.1, "inner at {} for {}", found[0], wall);
         }
     }
+
+    /// A body made coarser hollows as any other does. The inside of one was a
+    /// value short of solid, and each brick of it out of the wall's reach was
+    /// left standing in the hollow (issue 681).
+    #[test]
+    fn a_body_made_coarser_is_hollow_all_through() {
+        let coarse = ball(0.125, 20.0).resampled(0.125 * 1.11);
+        let shell = coarse.shelled(2.0).expect("hollowed");
+        for step in 0..=170 {
+            let depth = step as f32 * 0.1;
+            for way in [Vec3::X, Vec3::NEG_Y, Vec3::ONE.normalize()] {
+                assert!(shell.sample_world(way * depth) > 0.0, "solid {depth} mm from the middle");
+            }
+        }
+    }
 }

@@ -964,7 +964,8 @@ Two things a resample has to get right, both with tests. Distances are stored in
 voxels rather than world units, so they are rescaled by the ratio of the two
 sizes: copying them across unchanged would move the surface. And empty and
 solid regions are recognised from the brick structure without sampling anything,
-so resampling a solid ball does not allocate its whole interior.
+so resampling a solid ball does not allocate its whole interior, finer or
+coarser.
 
 ### Stylus
 

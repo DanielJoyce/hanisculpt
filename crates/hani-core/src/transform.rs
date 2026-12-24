@@ -190,7 +190,7 @@ impl Volume {
             return self.duplicated(offset_voxels / dim);
         }
 
-        let mut shifted = Volume::new(self.voxel_size());
+        let mut shifted = self.made_into(self.voxel_size());
 
         // Every destination brick some source brick reaches. A source brick
         // moved by a sub-brick offset straddles up to eight of them, and the
@@ -271,7 +271,7 @@ impl Volume {
     pub fn warped(&self, by: Similarity) -> Volume {
         WARPS_MADE.with(|made| made.set(made.get() + 1));
         let voxel_size = self.voxel_size();
-        let mut warped = Volume::new(voxel_size);
+        let mut warped = self.made_into(voxel_size);
         // Before the empty-field return, exactly as in `resampled` and for the
         // same reason: a mask can protect empty space, so a body with no bricks
         // at all can still have one to carry.

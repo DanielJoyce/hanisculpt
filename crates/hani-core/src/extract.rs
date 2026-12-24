@@ -230,7 +230,7 @@ impl Volume {
             })
             .collect();
 
-        let mut out = Volume::new(voxel_size);
+        let mut out = self.made_into(voxel_size);
         let mut exact: FxHashMap<BrickCoord, Vec<bool>> = FxHashMap::default();
         for (coord, brick, kept) in built {
             out.insert_brick(coord, brick);
