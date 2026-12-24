@@ -7,12 +7,15 @@
 //! low plateau on a flat face along the grid, and for maps drawn at
 //! random.
 
+use std::collections::BTreeSet;
+
 use glam::{IVec3, Mat3, Vec3};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
 
 use super::*;
 use crate::solid::{BuiltInMap, Draped, Heights, Join, Relief, VectorMap};
+use crate::testing::same_brick;
 
 const CENTRE: Vec3 = Vec3::splat(64.0);
 const RADIUS: f32 = 40.0;
@@ -83,19 +86,20 @@ fn block(top: f32) -> Volume {
 /// `seats`, which is what a drag shows, and what [`lifted`] makes of that
 /// stroke.
 fn lift_of(relief: &Relief, seats: &[Seat], turned: bool, lift: Lift) -> (Volume, Volume, Volume) {
-    lift_on(&ball, relief, seats, turned, lift)
+    lift_on(&ball(), relief, seats, turned, lift)
 }
 
-/// [`lift_of`] on a body of the caller's making.
+/// [`lift_of`] on a body of the caller's making. The body before and the
+/// body shown are copies of it, which share every brick the drag left
+/// alone.
 fn lift_on(
-    body: &dyn Fn() -> Volume,
+    body: &Volume,
     relief: &Relief,
     seats: &[Seat],
     turned: bool,
     lift: Lift,
 ) -> (Volume, Volume, Volume) {
-    let before = body();
-    let mut shown = body();
+    let (before, mut shown) = (body.shape_only(), body.shape_only());
     let mut join = Join::new();
     shown.begin_stroke();
     for seat in seats {
@@ -287,19 +291,27 @@ fn nearer(united: &dyn Fn(Vec3) -> f32, point: Vec3, nearest: f32) -> f32 {
 /// How many ways [`nearer`] looks.
 const SPREAD: usize = 4096;
 
-/// Judge `made` against the body `before` and the body `shown`, over the
-/// whole of the three, and along lines out of each of `seats`. For
-/// [`Lift::Taken`] the two bodies are read inside out, where taking is
-/// adding.
+/// Judge `made` against the body `before` and the body `shown`, and along
+/// lines out of each of `seats`. For [`Lift::Taken`] the two bodies are read
+/// inside out, where taking is adding.
+///
+/// Every voxel is judged of every brick that `made` has or that is not the
+/// same in the two bodies. In any other brick `made` is outside and the two
+/// bodies are one, so nothing there is inside, missing or differs, which is
+/// all that is counted.
 fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: Lift) -> Judged {
     let sign = lift.sign();
-    let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-    for volume in [before, shown, made] {
-        if let Some((low, high)) = volume.world_bounds() {
-            let (low, high) = volume.voxel_bounds(low, high);
-            (lo, hi) = (lo.min(low - IVec3::splat(4)), hi.max(high + IVec3::splat(4)));
-        }
-    }
+    let touched: BTreeSet<BrickCoord> = [before, shown, made]
+        .into_iter()
+        .flat_map(Volume::brick_coords)
+        .filter(|coord| {
+            made.brick(*coord).is_some() || !same_brick(before.brick(*coord), shown.brick(*coord))
+        })
+        .collect();
+    // As far round them as a voxel is asked for, which is three.
+    let lo = touched.iter().map(|coord| coord.origin() - 4).reduce(IVec3::min);
+    let hi = touched.iter().map(|coord| coord.max_voxel() + 4).reduce(IVec3::max);
+    let (lo, hi) = (lo.unwrap_or(IVec3::ZERO), hi.unwrap_or(IVec3::NEG_ONE));
     let size = hi - lo + IVec3::ONE;
     let cells = (size.x * size.y * size.z) as usize;
     let at = |index: usize| {
@@ -316,9 +328,22 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         (vec![false; cells], vec![false; cells], vec![false; cells]);
     let fields =
         |voxel: IVec3| (sign * before.sample_voxel(voxel), sign * shown.sample_voxel(voxel));
-    for index in 0..cells {
-        let voxel = at(index);
-        let ((was, is), own) = (fields(voxel), made.sample_voxel(voxel));
+    let voxels = touched.iter().flat_map(|coord| {
+        let bricks = [before, shown, made].map(|volume| volume.brick(*coord));
+        (0..BRICK_VOXELS).map(move |index| {
+            let (x, y, z) =
+                (index % BRICK_DIM, index / BRICK_DIM % BRICK_DIM, index / (BRICK_DIM * BRICK_DIM));
+            let read = bricks.map(|brick| brick.map_or(OUTSIDE, |brick| brick.get(x, y, z)));
+            (coord.origin() + IVec3::new(x as i32, y as i32, z as i32), read)
+        })
+    });
+    for (voxel, [was, is, own]) in voxels {
+        // Neither changed nor lifted: nothing below counts it.
+        if own >= 0.0 && was == is {
+            continue;
+        }
+        let (was, is) = (sign * was, sign * is);
+        let index = index_of(voxel).expect("a voxel of a brick touched");
         differs[index] = (is - was).abs() > 0.5;
         inside[index] = own < 0.0;
         // How far the surface rose, read at the voxel, or where the surface
@@ -512,18 +537,17 @@ fn plateau(high: f32) -> Relief {
 #[test]
 fn a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies() {
     let half = 20.0;
+    let blocks = [0.1_f32, 0.3, 0.5, 0.7, 0.9].map(|offset| (offset, block(40.0 + offset)));
     let mut found = Vec::new();
     for high in [0.8_f32, 1.2, 1.5, 1.8, 1.95, 2.2, 2.6] {
         let relief = plateau(high / half);
-        for offset in [0.1_f32, 0.3, 0.5, 0.7, 0.9] {
-            let top = 40.0 + offset;
+        for (offset, block) in &blocks {
             let seat = Seat {
-                centre: Vec3::new(64.0, top, 64.0),
+                centre: Vec3::new(64.0, 40.0 + offset, 64.0),
                 frame: Mat3::from_cols(Vec3::X, -Vec3::Z, Vec3::Y),
                 half,
             };
-            let (before, shown, made) =
-                lift_on(&move || block(top), &relief, &[seat], false, Lift::Added);
+            let (before, shown, made) = lift_on(block, &relief, &[seat], false, Lift::Added);
             let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
             eprintln!(
                 "a plateau {high} voxels high, the face {offset} over a plane of voxels: {} \
@@ -671,11 +695,12 @@ fn a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing() {
         ("on top", Seat::on_top(20.0)),
         ("aslant", Seat::on(Vec3::new(0.05, 1.0, 0.03), Vec3::new(1.0, 0.2, 0.4), 20.0)),
     ];
+    let body = stamped(1.5);
     let mut found = Vec::new();
-    for (name, seat) in seats {
-        for high in [0.9_f32, 0.95, 1.15] {
-            let (before, shown, made) =
-                lift_on(&|| stamped(1.5), &plateau(high / 20.0), &[seat], false, Lift::Added);
+    for high in [0.9_f32, 0.95, 1.15] {
+        let relief = plateau(high / 20.0);
+        for (name, seat) in seats {
+            let (before, shown, made) = lift_on(&body, &relief, &[seat], false, Lift::Added);
             let rise = apart(&before, &shown, &Volume::new(1.0), &[seat], Lift::Added).0;
             let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
             eprintln!(
@@ -719,13 +744,8 @@ fn a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing() {
     ];
     for (body, deep, wide, turned, high, lift) in cases {
         let said = format!("a plateau {high} voxels high {body}, {lift:?}");
-        let (before, shown, made) = lift_on(
-            &|| stamped_as(deep, wide, turned),
-            &plateau(high / 20.0),
-            &[aslant],
-            true,
-            lift,
-        );
+        let body = stamped_as(deep, wide, turned);
+        let (before, shown, made) = lift_on(&body, &plateau(high / 20.0), &[aslant], true, lift);
         let rise = apart(&before, &shown, &Volume::new(1.0), &[aslant], lift).0;
         let judged = judge(&before, &shown, &made, &[aslant], lift);
         eprintln!("{said} stands {rise:.3} off the body: {judged:?}");

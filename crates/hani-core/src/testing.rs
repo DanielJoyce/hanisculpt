@@ -160,7 +160,7 @@ pub fn same_field(a: &Volume, b: &Volume) -> bool {
 
 /// Whether two stored bricks, or the absence of one, read the same in every
 /// voxel, to the bit.
-fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
+pub(crate) fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
     let tile = |brick: Option<&Brick>| match brick {
         None => Some(OUTSIDE.to_bits()),
         Some(Brick::Uniform(value)) => Some(value.to_bits()),
