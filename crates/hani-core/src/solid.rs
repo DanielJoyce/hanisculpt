@@ -1042,7 +1042,7 @@ mod tests {
             for solid in solids {
                 assert!(solid.steady(), "the fixture is of solids that say they are steady");
                 let run = || {
-                    let mut volume = ball();
+                    let mut volume = untouched.duplicated(IVec3::ZERO);
                     volume.begin_stroke();
                     Join::new().add(&mut volume, solid, how);
                     let undo = volume.end_stroke().map(|edit| (edit.len(), edit.bytes()));

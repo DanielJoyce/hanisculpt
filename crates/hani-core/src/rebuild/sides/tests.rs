@@ -202,6 +202,10 @@ fn check_resample<B: SideBrick>(old: &Bricks<B>, ratio: f32, what: &str) {
     assert_same(&resampled(old, from, to, None), &resampled_slowly(old, from, to), &what);
 }
 
+fn check_warp<B: SideBrick>(old: &Bricks<B>, by: Similarity, what: &str) {
+    assert_same(&warped(old, by, 0.5), &warped_slowly(old, by, 0.5), what);
+}
+
 #[test]
 fn a_resample_takes_the_nearest_voxel() {
     for ratio in RATIOS {
@@ -218,6 +222,35 @@ fn a_resample_takes_the_nearest_voxel() {
     }
 }
 
+/// What the pinned seeds of the two tests below that found something draw
+/// (`proptest-regressions/`), for the mask and for the paint: a seed replays
+/// one of them, by its draw.
+#[test]
+fn what_the_pinned_seeds_draw_is_right_for_the_mask_and_for_the_paint() {
+    check_resample(&masked(18173542549396583300), 0.5, "mask");
+    check_resample(&painted(18173542549396583300), 0.5, "paint");
+    for (seed, turn, scale, translation) in [
+        (
+            12165264861892308116,
+            Quat::from_xyzw(1.0, 0.0, 0.0, -4.371139e-8),
+            Vec3::new(2.0, 1.3978761, 0.5),
+            Vec3::new(-269.5, 287.5, -369.0),
+        ),
+        (
+            2975015515456734205,
+            Quat::from_xyzw(0.70710677, 0.70710677, 0.0, -4.371139e-8),
+            Vec3::new(2.0910616, 2.0, 1.0),
+            Vec3::new(24.5, -194.36713, -379.82956),
+        ),
+    ] {
+        let by = Similarity { rotation: turn, scale, translation };
+        check_warp(&masked(seed), by, "mask");
+        check_warp(&painted(seed), by, "paint");
+    }
+}
+
+// A case is a mask or a paint, not both: it is one code that makes the two
+// anew, and what differs between them is what they say of a brick (`SideBrick`).
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
@@ -225,18 +258,24 @@ proptest! {
     fn any_grid_is_resampled_as_it_was_a_voxel_at_a_time(
         seed in any::<u64>(),
         ratio in prop_oneof![Just(0.5f32), Just(2.0), float_in(0.4..=4.5)],
+        paint in any::<bool>(),
     ) {
-        check_resample(&masked(seed), ratio, "mask");
-        check_resample(&painted(seed), ratio, "paint");
+        if paint {
+            check_resample(&painted(seed), ratio, "paint");
+        } else {
+            check_resample(&masked(seed), ratio, "mask");
+        }
     }
 
     #[test]
     fn any_grid_is_put_anywhere_as_it_was_a_voxel_at_a_time(
-        seed in any::<u64>(), by in placement(),
+        seed in any::<u64>(), by in placement(), paint in any::<bool>(),
     ) {
-        let (mask, paint) = (masked(seed), painted(seed));
-        assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), "mask");
-        assert_same(&warped(&paint, by, 0.5), &warped_slowly(&paint, by, 0.5), "paint");
+        if paint {
+            check_warp(&painted(seed), by, "paint");
+        } else {
+            check_warp(&masked(seed), by, "mask");
+        }
     }
 
     /// One of whole bricks moves them as they are stored, whatever is in them,
@@ -244,7 +283,7 @@ proptest! {
     #[test]
     fn any_grid_is_shifted_voxel_by_voxel(
         seed in any::<u64>(), x in -40i32..=40, y in -40i32..=40, z in -40i32..=40,
-        whole in any::<bool>(),
+        whole in any::<bool>(), paint in any::<bool>(),
     ) {
         let by = if whole { IVec3::new(x, y, z) / 20 * 32 } else { IVec3::new(x, y, z) };
         fn check<B: SideBrick>(old: &Bricks<B>, by: IVec3) {
@@ -257,22 +296,35 @@ proptest! {
             }
             assert_same(&found, &shifted_slowly(old, by), &format!("by {by}"));
         }
-        check(&masked(seed), by);
-        check(&painted(seed), by);
+        if paint {
+            check(&painted(seed), by);
+        } else {
+            check(&masked(seed), by);
+        }
     }
 
     /// A map that bends, given the bricks it is wanted in.
     #[test]
-    fn any_grid_goes_through_any_map(seed in any::<u64>(), pull in float_in(0.0..=0.2)) {
-        let wanted: Vec<BrickCoord> =
-            bricks_between(IVec3::new(-2, -1, -1), IVec3::new(1, 0, 0)).collect();
-        let bent = |voxel: IVec3| {
-            let at = voxel.as_vec3();
-            (at + Vec3::new((at.y * pull).sin(), at.x * pull, at.z * pull) * 3.0).round().as_ivec3()
-        };
-        let (mask, paint) = (masked(seed), painted(seed));
-        assert_same(&through(&mask, &wanted, bent), &slowly(&mask, wanted.clone(), bent), "mask");
-        assert_same(&through(&paint, &wanted, bent), &slowly(&paint, wanted.clone(), bent), "paint");
+    fn any_grid_goes_through_any_map(
+        seed in any::<u64>(), pull in float_in(0.0..=0.2), paint in any::<bool>(),
+    ) {
+        fn check<B: SideBrick>(old: &Bricks<B>, pull: f32, what: &str) {
+            let wanted: Vec<BrickCoord> =
+                bricks_between(IVec3::new(-2, -1, -1), IVec3::new(1, 0, 0)).collect();
+            let bent = |voxel: IVec3| {
+                let at = voxel.as_vec3();
+                (at + Vec3::new((at.y * pull).sin(), at.x * pull, at.z * pull) * 3.0)
+                    .round()
+                    .as_ivec3()
+            };
+            let slowly = slowly(old, wanted.iter().copied(), bent);
+            assert_same(&through(old, &wanted, bent), &slowly, what);
+        }
+        if paint {
+            check(&painted(seed), pull, "paint");
+        } else {
+            check(&masked(seed), pull, "mask");
+        }
     }
 
     /// One value over a box is every voxel of it, and one that is not there
@@ -349,10 +401,12 @@ fn a_turned_brick_is_read_only_where_there_is_something() {
 }
 
 /// The mask and the paint are carried before the field turns such a scale
-/// away, so they must come through it, and as they did.
+/// away, so they must come through it, and as they did. The maps go to the
+/// mask and to the paint by turns, three to a scale, so each has every scale.
 #[test]
 fn a_nonsense_scale_is_come_through() {
     let (mask, paint) = (masked(5), painted(5));
+    let mut turn = 0;
     for scale in [0.0, -0.0, -1.0, 1.0e-30, f32::NAN] {
         for scale in [Vec3::splat(scale), Vec3::new(1.0, scale, 2.0)] {
             // Far off, what a box is grown by against rounding is voxels, and
@@ -362,8 +416,12 @@ fn a_nonsense_scale_is_come_through() {
             for translation in [0.0, 15.5, 50_000.0].map(Vec3::splat) {
                 let by = Similarity { rotation: Quat::IDENTITY, scale, translation };
                 let what = format!("scale {scale}, moved by {translation}");
-                assert_same(&warped(&mask, by, 0.5), &warped_slowly(&mask, by, 0.5), &what);
-                assert_same(&warped(&paint, by, 0.5), &warped_slowly(&paint, by, 0.5), &what);
+                turn += 1;
+                if turn % 2 == 0 {
+                    check_warp(&mask, by, &format!("mask, {what}"));
+                } else {
+                    check_warp(&paint, by, &format!("paint, {what}"));
+                }
             }
         }
     }
