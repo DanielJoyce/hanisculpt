@@ -14,7 +14,8 @@
 //! 2. Copies what it works on, and hands [`Hani::begin_long_work`] its words,
 //!    what the copy is of ([`Of`]), and the work as a closure over the copy.
 //!    The closure says how far it is ([`Progress`]) and gives a [`Landing`]:
-//!    what is to be done to the application with what it made.
+//!    what is to be done to the application with what it made. The landing is
+//!    told how long the work took, which is without what it waited after.
 //!
 //! The rest is here. Each frame ([`Hani::long_work_frame`]) writes how far it
 //! is on the status line, for as long as nothing else has been said there, and
@@ -25,13 +26,13 @@
 //!   and the status line says so. Never laid over what came after its press.
 //! - **The worker stopped** without an answer, which a panic in it is: the
 //!   status line says so, and the document is as it was.
-//! - **It has to wait** ([`Hani::long_work_is_held`]), and is judged when that
-//!   is over: while a body is in the hand ([`Hani::has_a_body_in_hand`]), so
-//!   that no stroke is ended under the pen; while a card is up
-//!   ([`Hani::modal_open`]), since some hold what they worked out from the
-//!   document, as Split holds its parts; and while the workbench has the
-//!   document aside (`app/workbench.rs`). A work on the piece on the bench is
-//!   of what is there, and does not wait for it.
+//! - **What it made has to wait** ([`Hani::long_work_is_held`]), and is judged
+//!   when that is over: while a body is in the hand
+//!   ([`Hani::has_a_body_in_hand`]), so that no stroke is ended under the pen;
+//!   while a card is up ([`Hani::modal_open`]), since some hold what they
+//!   worked out from the document, as Split holds its parts; and while the
+//!   workbench has the document aside (`app/workbench.rs`). A work on the
+//!   piece on the bench is of what is there, and does not wait for it.
 //!
 //! Nothing else waits for it. A document may be opened, begun or saved while
 //! it runs, and the window closed: a save writes the document as it is and
@@ -63,17 +64,35 @@
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use hani_core::paint::layers::LayerMeta;
 use hani_core::progress::Progress;
 use hani_core::{NodeId, Volume};
+use web_time::Instant;
 
 use super::in_browser::BROWSER;
 use super::{Hani, cores};
 
-/// What a finished work does to the application, on the window's thread. What
-/// it made is inside it.
-pub(super) type Landing = Box<dyn FnOnce(&mut Hani) + Send>;
+/// What a finished work does to the application, on the window's thread, told
+/// how long the work took. What it made is inside it.
+pub(super) type Landing = Box<dyn FnOnce(&mut Hani, Duration) + Send>;
+
+/// A work done, and not yet landed.
+struct Done {
+    landing: Landing,
+    took: Duration,
+}
+
+impl Done {
+    /// Do `work`, on whichever thread this is, and time it there: its answer
+    /// may have to wait for as long as a person likes.
+    fn of(work: impl FnOnce(&Progress) -> Landing, progress: &Progress) -> Self {
+        let started = Instant::now();
+        let landing = work(progress);
+        Self { landing, took: started.elapsed() }
+    }
+}
 
 /// What the status line says of a work, but for what its landing says.
 pub(super) struct Words {
@@ -155,9 +174,9 @@ impl Witness {
 /// Where a work's answer is.
 enum Answer {
     /// Its thread has not sent it.
-    Coming(Receiver<Landing>),
+    Coming(Receiver<Done>),
     /// It is here, or its thread ended without one.
-    Here(Option<Landing>),
+    Here(Option<Done>),
 }
 
 struct Running {
@@ -230,13 +249,18 @@ impl LongWork {
 }
 
 impl Hani {
-    /// Whether a long work runs already, said on the status line if it does:
-    /// asked before what another would cost.
+    /// Whether there is a long work already, running or done and waiting, and
+    /// if so says which on the status line: asked before what another would
+    /// cost.
     pub(super) fn still_at_long_work(&mut self) -> bool {
         let Some(running) = &self.long_work.running else {
             return false;
         };
-        self.status = format!("still {}", running.words.doing);
+        let doing = &running.words.doing;
+        self.status = match running.answer {
+            Answer::Coming(_) => format!("still {doing}"),
+            Answer::Here(_) => format!("{doing}: done, waiting for the model"),
+        };
         true
     }
 
@@ -261,13 +285,13 @@ impl Hani {
                 let worker = move || {
                     #[cfg(test)]
                     let held = held.inspect(Held::wait);
-                    let landing = pool.install(|| work(&telling));
+                    let done = pool.install(|| Done::of(work, &telling));
                     #[cfg(test)]
                     if let Some(held) = held {
                         held.worked();
                     }
                     // The window may have closed; nothing then waits for it.
-                    let _ = send.send(landing);
+                    let _ = send.send(done);
                 };
                 std::thread::Builder::new().name("long work".to_string()).spawn(worker).ok()
             });
@@ -277,7 +301,7 @@ impl Hani {
             }
             Answer::Coming(answer)
         } else {
-            Answer::Here(Some(work(&progress)))
+            Answer::Here(Some(Done::of(work, &progress)))
         };
         let said = words.doing.clone();
         self.status.clone_from(&said);
@@ -298,13 +322,14 @@ impl Hani {
 
     /// Whether a work is done and has to wait before it is judged: see the
     /// module documentation. It asks for no frames meanwhile
-    /// (`app/redraw.rs`), since what it waits for ends by a message.
+    /// (`app/redraw.rs`), since what it waits for ends by a message. One that
+    /// stopped without an answer has nothing to wait with, and is said at once.
     pub(super) fn long_work_is_held(&self) -> bool {
         let Some(running) = &self.long_work.running else {
             return false;
         };
         let aside = self.on_the_bench() && !running.of_the_piece;
-        matches!(running.answer, Answer::Here(_))
+        matches!(running.answer, Answer::Here(Some(_)))
             && (aside || self.modal_open() || self.has_a_body_in_hand())
     }
 
@@ -315,7 +340,7 @@ impl Hani {
         };
         if let Answer::Coming(answer) = &running.answer {
             match answer.try_recv() {
-                Ok(landing) => running.answer = Answer::Here(Some(landing)),
+                Ok(done) => running.answer = Answer::Here(Some(done)),
                 Err(TryRecvError::Disconnected) => running.answer = Answer::Here(None),
                 // The window asks for frames while it runs (`app/redraw.rs`).
                 Err(TryRecvError::Empty) => {
@@ -338,7 +363,7 @@ impl Hani {
             of,
             began_with,
             of_the_piece,
-            answer: Answer::Here(landing),
+            answer: Answer::Here(done),
             ticket,
             ..
         }) = self.long_work.running.take()
@@ -349,7 +374,7 @@ impl Hani {
         // Work that is lost is said over a tool's prompt, as what an action
         // says is (`app/said.rs`): how far it was is not, and what a landing
         // says is the landing's own to decide.
-        let Some(landing) = landing else {
+        let Some(Done { landing, took }) = done else {
             self.say(format!("{}: {}", words.not_done, words.stopped));
             return;
         };
@@ -361,7 +386,7 @@ impl Hani {
             self.say(format!("{}: {}", words.not_done, words.changed));
             return;
         }
-        landing(self);
+        landing(self, took);
     }
 }
 

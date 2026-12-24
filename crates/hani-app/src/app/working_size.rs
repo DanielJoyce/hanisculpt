@@ -57,7 +57,6 @@ impl Hani {
             }
         }
 
-        let started = Instant::now();
         let copy = self.doc.snapshot();
         let words = Words {
             doing: format!("resampling to {voxel_size:.3} mm"),
@@ -70,7 +69,7 @@ impl Hani {
             // Here and not in the frame that lands it, which would hold the
             // window for it.
             drop(copy);
-            Box::new(move |app| app.put_resampled_in_place(resampled, capped, started))
+            Box::new(move |app, took| app.put_resampled_in_place(resampled, capped, took))
         });
     }
 
@@ -80,7 +79,7 @@ impl Hani {
         &mut self,
         resampled: hani_core::Resampled,
         capped: Option<f32>,
-        started: Instant,
+        took: std::time::Duration,
     ) {
         // A gizmo armed since holds a handle on a body that goes: put down,
         // with nothing baked or this would not be the document that was
@@ -107,13 +106,13 @@ impl Hani {
                  ({wanted:.3} mm did not fit), {} dense bricks, {:.0} MB, {:.0} ms",
                 self.doc_stats.dense_bricks,
                 self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0),
-                started.elapsed().as_secs_f64() * 1000.0
+                took.as_secs_f64() * 1000.0
             ),
             None => format!(
                 "resampled to {voxel_size:.3} mm, {} dense bricks, {:.0} MB, {:.0} ms",
                 self.doc_stats.dense_bricks,
                 self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0),
-                started.elapsed().as_secs_f64() * 1000.0
+                took.as_secs_f64() * 1000.0
             ),
         });
         log::info!("{}", self.status);

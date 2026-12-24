@@ -42,7 +42,6 @@ use glam::IVec3;
 use hani_core::brush::reach::SmoothedAllOver;
 use hani_core::{NodeId, Volume};
 use iced::Element;
-use web_time::Instant;
 
 use super::Hani;
 use super::long_work::{Of, Ticket, Words};
@@ -57,7 +56,6 @@ struct Smoothed {
     body: NodeId,
     name: String,
     strength: f32,
-    started: Instant,
     volume: Volume,
     all_over: SmoothedAllOver,
 }
@@ -121,7 +119,6 @@ impl Hani {
             stopped: "the smoothing stopped",
             changed: "it changed while it was being smoothed",
         };
-        let started = Instant::now();
         self.smooth_body.running = self.begin_long_work(words, Of::Body(body), move |progress| {
             // A copy comes with every brick marked for the mesher; only
             // those the smoothing writes are to be meshed again. A press
@@ -129,14 +126,14 @@ impl Hani {
             // what is meshed: the deep inside and the far outside are not.
             copy.take_dirty(&mut Vec::new());
             let all_over = copy.smooth_all_over_telling(strength, progress);
-            let smoothed = Smoothed { body, name, strength, started, volume: copy, all_over };
-            Box::new(move |app| app.put_smoothed_in_place(smoothed))
+            let smoothed = Smoothed { body, name, strength, volume: copy, all_over };
+            Box::new(move |app, took| app.put_smoothed_in_place(smoothed, took))
         });
     }
 
     /// Put a finished smoothing in place, as one undo entry.
-    fn put_smoothed_in_place(&mut self, smoothed: Smoothed) {
-        let Smoothed { body, name, strength, started, mut volume, all_over } = smoothed;
+    fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
+        let Smoothed { body, name, strength, mut volume, all_over } = smoothed;
         let Some(edit) = all_over.edit else {
             self.status = format!("{name} not smoothed: nothing there to smooth");
             return;
@@ -171,12 +168,8 @@ impl Hani {
         self.unsaved = true;
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
-        self.status = format!(
-            "smoothed {} at {:.2} ({:.0} ms)",
-            name,
-            strength,
-            started.elapsed().as_secs_f64() * 1000.0
-        );
+        self.status =
+            format!("smoothed {} at {:.2} ({:.0} ms)", name, strength, took.as_secs_f64() * 1000.0);
     }
 
     /// The row: the strength and the button.

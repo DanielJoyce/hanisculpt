@@ -137,6 +137,15 @@ fn it_lands_now(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "it still waits: {}", app.status);
 }
 
+/// Have the work that waits have taken so long, so that no test of what is
+/// said of it reads a clock.
+fn it_took(app: &mut Hani, time: Duration) {
+    let Some(Running { answer: Answer::Here(Some(done)), .. }) = &mut app.long_work.running else {
+        panic!("none waits: {}", app.status);
+    };
+    done.took = time;
+}
+
 /// One of the workbench's buttons.
 fn bench(app: &mut Hani, message: WorkbenchMessage) {
     update(app, Message::Workbench(message));
@@ -477,6 +486,22 @@ fn a_worker_that_dies_says_so_and_leaves_the_document() {
     }
 }
 
+/// One that dies while the workbench is up has nothing to put in the model:
+/// it is said at once, and is no bar to a work on the piece.
+#[test]
+fn a_worker_that_dies_behind_the_workbench_is_no_bar_there() {
+    let mut app = two_bodies();
+    let hold = resampling(&mut app);
+    bench(&mut app, WorkbenchMessage::Opened(Piece::Copy));
+    hold.have_it_die();
+    settle_long_work(&mut app);
+    assert!(app.on_the_bench());
+    assert_eq!(app.status, "not resampled: the resampling stopped");
+    update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
+    settle_long_work(&mut app);
+    assert!(app.status.starts_with("smoothed "), "{}", app.status);
+}
+
 /// How far it is, on the status line, a frame at a time, and what came of
 /// the resample over a tool's prompt, as when the press itself said it.
 #[test]
@@ -593,7 +618,7 @@ fn it_shares_its_work_out_on_a_pool_of_its_own() {
     };
     let begun = app.begin_long_work(words, Of::Document, move |_| {
         send.send(workers()).expect("the test waits");
-        Box::new(|_| ())
+        Box::new(|_, _| ())
     });
     assert!(begun.is_some(), "{}", app.status);
     let theirs = theirs.recv().expect("the work was done");
@@ -624,14 +649,16 @@ fn with_no_threads_to_be_had_it_is_not_begun_and_says_so() {
     }
 }
 
-/// One body in two pieces, for Split.
+/// One small body in two pieces, for Split, at [`COARSER`]: a cube is sized by
+/// the ball it is put beside.
 fn in_two_pieces() -> Hani {
-    let mut app = app();
+    let mut app = with_ball(5.0);
     update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
     let upper = app.doc.nodes()[0].id;
     update(&mut app, Message::BodySelected(upper));
     update(&mut app, Message::BodyMergedDown);
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+    resampled_to(&mut app, COARSER);
     app
 }
 
@@ -641,12 +668,12 @@ fn in_two_pieces() -> Hani {
 /// the work lands, and a split asked for then is of what it made.
 #[test]
 fn an_answer_waits_for_the_split_card() {
-    let finer = Message::Resample(super::super::VOXEL_SIZE_MM / 2.0);
-    for message in both().into_iter().chain([finer]) {
-        let mut alone = in_two_pieces();
-        update(&mut alone, Message::BodySplit);
-        update(&mut alone, Message::BodySplitConfirmed);
-        assert_eq!(alone.doc.body_count(), 2, "{}", alone.status);
+    let mut alone = in_two_pieces();
+    update(&mut alone, Message::BodySplit);
+    update(&mut alone, Message::BodySplitConfirmed);
+    assert_eq!(alone.doc.body_count(), 2, "{}", alone.status);
+    let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
+    for message in [Message::Resample(COARSER / 2.0), Message::Resample(COARSER * 2.0), smooth] {
         let mut after = in_two_pieces();
         update(&mut after, message.clone());
         settle_long_work(&mut after);
@@ -710,7 +737,9 @@ fn how_far_it_is_does_not_hide_what_was_said_meanwhile() {
 
 /// The workbench sets the document aside. An answer that comes meanwhile is
 /// not judged against the piece on it: it waits, the piece is left alone,
-/// and it is put in the document when that is back.
+/// and it is put in the document when that is back. Another work asked for
+/// meanwhile is refused by saying that this one is done and waits, and what is
+/// said of it at last is how long it took to do, whatever it waited.
 #[test]
 fn an_answer_waits_for_the_workbench_to_be_left() {
     for message in both() {
@@ -725,10 +754,14 @@ fn an_answer_waits_for_the_workbench_to_be_left() {
         assert!(app.on_the_bench(), "{}", app.status);
         let piece = in_a_file(&app);
         let_it_come_and_wait(&mut app, hold);
+        update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
+        assert!(app.status.ends_with(": done, waiting for the model"), "{}", app.status);
         assert_same_bytes(&in_a_file(&app), &piece, "the piece on the bench");
+        it_took(&mut app, Duration::from_secs(7));
         bench(&mut app, WorkbenchMessage::Left);
         it_lands_now(&mut app);
         assert!(!app.status.contains("not "), "{}", app.status);
+        assert!(app.status.contains("7000 ms"), "{}", app.status);
         assert_same_bytes(&in_a_file(&app), &in_a_file(&stayed), "the document");
     }
 }
