@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: with a mirror on, both sides take the same paint
+
+On a model that is the same on both sides, *Drybrush* and *Sponge* could
+leave more paint on one side of a mirror than on the other, most of all near
+its plane, and *Smooth* could differ by a shade where the two sides meet.
+Every touch laid by the brush now leaves the same paint on both sides.
+
 ### Fixed: in the browser, work could be lost without being asked about
 
 - A sculpt opened from *Sculpts in this browser* that arrived while you were

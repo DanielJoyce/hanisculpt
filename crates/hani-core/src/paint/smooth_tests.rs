@@ -404,3 +404,33 @@ fn what_a_stamp_of_smooth_costs() {
         );
     }
 }
+
+/// The mean under a twin is the mean under the stamp, to the bit, where the
+/// two sides are the same: on a lattice whose places are rounded, a twin
+/// that weighed each voxel from its own place would be off.
+#[test]
+fn the_mean_under_a_twin_is_the_mean_under_the_stamp() {
+    let voxel = 0.3;
+    let about = Vec3::X * 3.0;
+    let volume = crate::paint::mirror_tests::rough(voxel, about, Vec3::X);
+    let brush = Brush { radius: 3.0, ..Brush::default() };
+    for step in 0..240 {
+        let beside =
+            Vec3::new(1.0 + (step % 24) as f32 * 0.2, (step / 24) as f32 * 0.7 - 3.0, 14.0);
+        let from = about * voxel + beside;
+        let at = crate::raycast(&volume, from, -Vec3::Z, 30.0).expect("a hit").position;
+        let normal = volume.gradient_world(at);
+        let stamp = Stamp::new(at, normal, crate::brush::BrushDirection::Add);
+        let means: Vec<Film> = Symmetry::X
+            .twins(about * voxel)
+            .stamps(&stamp)
+            .map(|(flip, twin)| {
+                let asks = Asks::of(&stamp, &twin, flip, voxel);
+                volume.mean_paint_under(&brush, &twin, &asks, false).expect("paint")
+            })
+            .collect();
+        assert_eq!(means.len(), 2);
+        assert_eq!(means[0].coverage, means[1].coverage, "{beside}");
+        assert_eq!(means[0].light, means[1].light, "{beside}");
+    }
+}

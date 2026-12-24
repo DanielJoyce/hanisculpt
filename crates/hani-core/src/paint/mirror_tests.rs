@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! With a mirror on, both sides take the same paint to the bit (issue 701).
+
+use std::sync::LazyLock;
+
+use glam::{IVec3, Vec3};
+
+use super::mirror::{Alike, Asks, VoxelFlip};
+use crate::brick::{BrickCoord, INSIDE, OUTSIDE};
+use crate::brush::{Brush, BrushDirection, BrushKind, Flip, MirrorAxis, Stamp, Symmetry};
+use crate::paint::Finish;
+use crate::paint::catch::{Drybrush, Foam, Sponge};
+use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::testing::painted_cells;
+use crate::volume::Volume;
+
+/// Millimetres a voxel, where a test does not say another.
+const VOXEL: f32 = 0.25;
+
+/// Further from the middle than any voxel of [`rough`] holds paint.
+const OUT: i32 = 44;
+
+/// A rough block in two paints, of `voxel` mm a voxel, the mirror image of itself to the bit
+/// across the planes through `about`, in voxels, on every axis `mirrored` is
+/// not nought on.
+pub(super) fn rough(voxel: f32, about: Vec3, mirrored: Vec3) -> Volume {
+    // In whole and half voxels, which a reflection does not round.
+    let beside = move |position: Vec3| {
+        let from = (position / voxel).round() - about;
+        Vec3::select(mirrored.cmpgt(Vec3::ZERO), from.abs(), from)
+    };
+    let mut volume = Volume::new(voxel);
+    volume.edit_box(Vec3::splat(-11.0), Vec3::splat(11.0), |position, _| {
+        let at = beside(position) * voxel;
+        let bumps = (at.x * 2.3 + 0.4).sin() * (at.y * 1.9).cos()
+            + (at.y * 3.7 + at.z * 1.3).sin() * 0.6
+            + (at.z * 2.9 - at.x * 4.1).cos() * 0.5;
+        let block = (at.abs() - Vec3::new(7.0, 6.0, 5.0)).max_element();
+        ((block + bumps * 0.6) * 0.5 / voxel).clamp(INSIDE, OUTSIDE)
+    });
+    volume.edit_paint(IVec3::splat(-OUT), IVec3::splat(OUT), |_, position, _, _| {
+        let at = beside(position);
+        let first = (at.x + at.y * 2.0 + at.z).rem_euclid(9.0) < 4.0;
+        if first { [200, 60, 20, 255] } else { [20, 90, 180, 160] }
+    });
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// Every touch that lays paint by a stamp and its mirrors; `None` is Smooth.
+fn touches() -> Vec<(&'static str, Option<Lay>)> {
+    let red = |mode| Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode };
+    let varnish = Pigment { lays: Lays::Finish(Finish::Gloss), opacity: 1.0, mode: Mode::Paint };
+    let lay = |pigment, catch| Some(Lay { catch, seed: 7, ..Lay::loaded(pigment) });
+    let foam = |foam| Catch::Specks(Sponge { foam, ..Sponge::default() });
+    vec![
+        ("loaded", lay(red(Mode::Paint), Catch::All)),
+        ("the eraser", lay(red(Mode::Erase), Catch::All)),
+        ("a varnish", lay(varnish, Catch::All)),
+        ("smooth", None),
+        ("a drybrush", lay(red(Mode::Paint), Catch::Raised(Drybrush::default()))),
+        ("a sponge", lay(red(Mode::Paint), foam(Foam::Fine))),
+        ("a torn sponge", lay(red(Mode::Paint), foam(Foam::Torn))),
+        ("a smooth sponge", lay(red(Mode::Paint), foam(Foam::Smooth))),
+    ]
+}
+
+/// Eight stamps from above along y, `beside` mm from `centre` along x.
+fn along_y(volume: &Volume, centre: Vec3, beside: f32) -> Vec<Stamp> {
+    (0..8)
+        .filter_map(|step| {
+            let from = centre + Vec3::new(beside, step as f32 * 0.7 - 2.0, 12.0);
+            let at = crate::raycast(volume, from, -Vec3::Z, 30.0)?.position;
+            let stamp = Stamp::new(at, volume.gradient_world(at), BrushDirection::Add);
+            Some(stamp.with_tangent(Vec3::Y))
+        })
+        .collect()
+}
+
+fn stroke(
+    volume: &mut Volume,
+    radius: f32,
+    lay: Option<&Lay>,
+    stamps: &[Stamp],
+    symmetry: Symmetry,
+    centre: Vec3,
+) {
+    let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
+    let mut stroke = PaintStroke::new();
+    volume.begin_stroke();
+    for stamp in stamps {
+        match lay {
+            Some(lay) => stroke.stamp_symmetric(volume, &brush, stamp, lay, symmetry, centre),
+            None => brush.smooth_paint_symmetric(volume, stamp, symmetry, centre),
+        }
+    }
+    let _ = volume.end_stroke();
+}
+
+fn voxels() -> impl Iterator<Item = IVec3> {
+    let out = -OUT..=OUT;
+    out.clone().flat_map(move |z| {
+        let row = out.clone();
+        out.clone().flat_map(move |y| row.clone().map(move |x| IVec3::new(x, y, z)))
+    })
+}
+
+/// Two strokes of every touch over `body`, one across the plane and one
+/// beside it, and every voxel held to its images.
+fn both_sides_are_the_same(
+    voxel: f32,
+    about: Vec3,
+    mirrored: Vec3,
+    symmetry: Symmetry,
+    radius: f32,
+) {
+    let body = rough(voxel, about, mirrored);
+    let centre = about * voxel;
+    let flips: Vec<VoxelFlip> = symmetry
+        .twins(centre)
+        .copies()
+        .iter()
+        .map(|flip| VoxelFlip::of(*flip, voxel).expect("voxels to voxels"))
+        .collect();
+    for (touch, lay) in touches() {
+        let mut volume = body.duplicated(IVec3::ZERO);
+        for beside in [0.3, 4.0] {
+            let stamps = along_y(&volume, centre, beside);
+            assert_eq!(stamps.len(), 8);
+            stroke(&mut volume, radius, lay.as_ref(), &stamps, symmetry, centre);
+        }
+        // A bare voxel whose image is painted is found from its image.
+        let painted = painted_cells(&volume, volume.paint());
+        for (at, paint) in &painted {
+            for flip in &flips {
+                let image = flip.image(*at);
+                assert_eq!(
+                    *paint,
+                    volume.paint().at(image),
+                    "{touch}, {radius} mm, about {about}: {at} and its image {image}"
+                );
+            }
+        }
+        let changed = painted.iter().filter(|(at, paint)| body.paint().at(*at) != *paint).count();
+        assert!(changed > 1000, "{touch}: {changed} voxels changed");
+    }
+}
+
+/// Across a plane of voxels, where every node of the ball's lattice on the
+/// plane has two points as near, one the image of the other.
+#[test]
+fn both_sides_of_a_plane_through_voxels_take_the_same_paint() {
+    both_sides_are_the_same(VOXEL, Vec3::ZERO, Vec3::X, Symmetry::X, 3.0);
+}
+
+/// Across a plane that is none of the ball's lattice's, whose nodes are two
+/// voxels apart for a brush this large. At 0.3 mm a voxel, where a place
+/// carried across the plane in millimetres is rounded.
+#[test]
+fn both_sides_of_a_plane_between_nodes_take_the_same_paint() {
+    both_sides_are_the_same(0.3, Vec3::X * 3.0, Vec3::X, Symmetry::X, 6.0);
+}
+
+/// Across a plane half way between voxels, which the stroke crosses.
+#[test]
+fn both_sides_of_a_plane_between_voxels_take_the_same_paint() {
+    let y = Symmetry::OFF.with_axis(MirrorAxis::Y, true);
+    both_sides_are_the_same(VOXEL, Vec3::Y * 3.5, Vec3::Y, y, 3.0);
+}
+
+/// Across two planes at once.
+#[test]
+fn all_four_sides_of_two_planes_take_the_same_paint() {
+    let xz = Symmetry::X.with_axis(MirrorAxis::Z, true);
+    both_sides_are_the_same(VOXEL, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), xz, 6.0);
+}
+
+/// A block that is its own mirror image but for a pit in the side at -x.
+static PITTED: LazyLock<Volume> = LazyLock::new(|| {
+    let mut volume = rough(VOXEL, Vec3::ZERO, Vec3::X);
+    let pit = Vec3::new(-4.0, 0.0, 5.0);
+    volume.edit_box(pit - Vec3::splat(2.0), pit + Vec3::splat(2.0), |at, held| {
+        held.max(((1.2 - at.distance(pit)) / VOXEL).clamp(INSIDE, OUTSIDE))
+    });
+    volume
+});
+
+/// Where the two sides are not the same model, a twin reads the shape of its
+/// own side: what it leaves is what the same stroke leaves there by itself.
+/// With touches that have no pattern, which is the stamp's side's.
+#[test]
+fn a_twin_over_another_shape_reads_its_own() {
+    let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
+    let even = Sponge { foam: Foam::Smooth, ..Sponge::default() };
+    let dry = Drybrush { streak: 0.0, ..Drybrush::default() };
+    for catch in [Catch::Raised(dry), Catch::Specks(even)] {
+        let lay = Lay { catch, ..Lay::loaded(red) };
+        let stamps = along_y(&PITTED, Vec3::ZERO, 4.0);
+        let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
+        let images: Vec<Stamp> = stamps.iter().map(|stamp| flip.carry(stamp)).collect();
+        let mut mirrored = PITTED.duplicated(IVec3::ZERO);
+        stroke(&mut mirrored, 1.5, Some(&lay), &stamps, Symmetry::X, Vec3::ZERO);
+        let mut alone = PITTED.duplicated(IVec3::ZERO);
+        stroke(&mut alone, 1.5, Some(&lay), &images, Symmetry::OFF, Vec3::ZERO);
+        let mut unlike = 0;
+        for at in voxels().filter(|at| at.x < 0) {
+            let paint = mirrored.paint().at(at);
+            assert_eq!(paint, alone.paint().at(at), "{catch:?} at {at}");
+            unlike += usize::from(paint != mirrored.paint().at(at * IVec3::new(-1, 1, 1)));
+        }
+        assert!(unlike > 100, "{catch:?}: the pit made no difference, {unlike}");
+    }
+}
+
+/// A brick is an image only where the field all round it is one, as far as
+/// it is asked, and a change to the field is seen.
+#[test]
+fn what_is_not_the_image_is_found_as_far_as_it_is_asked() {
+    let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
+    let flip = VoxelFlip::of(flip, VOXEL).expect("voxels to voxels");
+    let mut volume = Volume::new(VOXEL);
+    volume.seed_sphere(Vec3::ZERO, 24.0);
+    let bricks: Vec<BrickCoord> = (0..3).map(|x| BrickCoord::new(-1 - x, 0, 0)).collect();
+    let mut alike = Alike::default();
+    assert_eq!(alike.round(&volume, flip, &bricks, 8), [true; 3]);
+    // One voxel in the last of them.
+    let changed = Vec3::new(-90.0, 5.0, 5.0) * VOXEL;
+    volume.edit_box(changed, changed, |_, _| 0.25);
+    assert_eq!(alike.round(&volume, flip, &bricks, 0), [true, true, false]);
+    assert_eq!(alike.round(&volume, flip, &bricks, 8), [true, false, false]);
+    assert_eq!(alike.round(&volume, flip, &bricks, 33), [false; 3]);
+}
+
+/// A twin asks at the very place the stamp does, to the bit, on a lattice
+/// whose places are rounded; carried back in millimetres they are not that.
+#[test]
+fn a_twin_asks_at_the_very_place_the_stamp_does() {
+    let voxel = 0.3;
+    let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::X * 3.0 * voxel);
+    let stamp = Stamp::new(Vec3::ONE, Vec3::Z, BrushDirection::Add);
+    let asks = Asks::of(&stamp, &flip.carry(&stamp), flip, voxel);
+    let image = asks.flip.expect("voxels to voxels");
+    let mut rounded = 0;
+    for at in (0..200).map(|x| IVec3::new(x, 7, -x)) {
+        let twin = image.image(at).as_vec3() * voxel;
+        let asked = asks.position(image.image(at), twin, voxel);
+        assert_eq!(asked, at.as_vec3() * voxel);
+        rounded += usize::from(flip.source_of(twin) != asked);
+    }
+    assert!(rounded > 20, "{rounded} places are rounded on the way back");
+}
+
+/// Which copies take voxels to voxels, and that the way there is undone by
+/// the way back: mirrors across planes of voxels and half way between them,
+/// and quarter turns; not a plane a third of the way, nor a sixth of a turn.
+#[test]
+fn a_copy_that_takes_voxels_to_voxels_is_known() {
+    let mirror = |at: f32| Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::X * at * VOXEL);
+    for (at, image) in [(0.0, -7), (3.0, -1), (-2.5, -12)] {
+        let flip = VoxelFlip::of(mirror(at), VOXEL).expect("voxels to voxels");
+        assert_eq!(flip.image(IVec3::new(7, 2, 5)), IVec3::new(image, 2, 5));
+    }
+    assert!(VoxelFlip::of(mirror(1.0 / 3.0), VOXEL).is_none());
+    assert!(VoxelFlip::of(Flip::IDENTITY, VOXEL).is_none(), "nothing to carry");
+    let turns = |copies: u8| Symmetry::OFF.with_radial(copies, MirrorAxis::Y).twins(Vec3::ZERO);
+    for flip in turns(4).copies() {
+        let held = VoxelFlip::of(*flip, VOXEL).expect("a quarter turn");
+        for at in [IVec3::new(7, 2, 5), IVec3::new(-3, 40, 11)] {
+            assert_eq!(held.source(held.image(at)), at);
+            assert!(flip.point(at.as_vec3()).distance(held.image(at).as_vec3()) < 1e-3);
+        }
+    }
+    assert!(turns(6).copies().iter().any(|flip| VoxelFlip::of(*flip, VOXEL).is_none()));
+}

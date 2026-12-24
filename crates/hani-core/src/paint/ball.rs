@@ -124,7 +124,8 @@ use rustc_hash::FxHashSet;
 
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::paint::far_field::{
-    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, chunks_meeting, volume_box,
+    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, chunks_meeting,
+    field_margin, volume_box,
 };
 use crate::volume::Volume;
 
@@ -212,6 +213,15 @@ fn lattice_of(voxel: f32, radius_mm: f32) -> Lattice {
 /// `radius_mm` to the nearest of [`STEPS_AN_OCTAVE`].
 fn quantised(radius_mm: f32) -> f32 {
     ((radius_mm.max(1e-3).log2() * STEPS_AN_OCTAVE).round() / STEPS_AN_OCTAVE).exp2()
+}
+
+/// How far from a point the field can say what a ball of `radius_mm` finds
+/// at it, over a field of `voxel` mm, millimetres.
+pub(crate) fn field_read_within(voxel: f32, radius_mm: f32) -> f32 {
+    let radius = quantised(radius_mm);
+    let lattice = lattice_of(voxel, radius);
+    // The nodes of the cell round the point, and the field round those.
+    lattice.spacing + field_margin(lattice, radius)
 }
 
 /// Every relief made has its own number.
