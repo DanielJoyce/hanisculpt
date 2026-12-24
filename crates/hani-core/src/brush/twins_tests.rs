@@ -165,31 +165,23 @@ fn the_mask_walks_each_place_once() {
                 let mut volume = ball();
                 if op == MaskOp::Blur {
                     // Something to blur: the stamps raised with no symmetry.
-                    let mut stroke = crate::mask::stroke::MaskStroke::new();
+                    let mut stroke = crate::mask::stroke::MaskStroke::new(MaskOp::Raise);
                     for stamp in stamps() {
                         for (_, twin) in old_stamps(symmetry, CENTRE, &stamp) {
                             let mut scratch = BrushScratch::new();
                             let s = Symmetry::OFF;
-                            stroke.stamp(
-                                &brush,
-                                &mut volume,
-                                &twin,
-                                MaskOp::Raise,
-                                s,
-                                CENTRE,
-                                &mut scratch,
-                            );
+                            stroke.stamp(&brush, &mut volume, &twin, s, CENTRE, &mut scratch);
                         }
                     }
                 }
                 volume
             };
             let run = |volume: &mut Volume, twins: &dyn Fn(&Stamp) -> Vec<(Stamp, Symmetry)>| {
-                let mut stroke = crate::mask::stroke::MaskStroke::new();
+                let mut stroke = crate::mask::stroke::MaskStroke::new(op);
                 let mut scratch = BrushScratch::new();
                 for stamp in stamps() {
                     for (twin, symmetry) in twins(&stamp) {
-                        stroke.stamp(&brush, volume, &twin, op, symmetry, CENTRE, &mut scratch);
+                        stroke.stamp(&brush, volume, &twin, symmetry, CENTRE, &mut scratch);
                     }
                 }
             };

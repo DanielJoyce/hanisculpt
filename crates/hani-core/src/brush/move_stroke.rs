@@ -9,6 +9,7 @@ use glam::{IVec3, Vec3};
 use super::{Brush, FalloffCurve, Skipping, Symmetry, Writable};
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
+use crate::paint::field::{BARE, PaintRegion, Rgba};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -76,32 +77,57 @@ struct MoveAnchor {
     hi: IVec3,
 }
 
-/// Which bricks of one locked copy hold a single value everywhere.
+/// Which bricks of one locked copy hold a single value everywhere: of the
+/// field, of the mask (its resolved protection) or of a layer of the paint.
 ///
 /// The warp resamples from the copy, so what a voxel ends up holding is decided
 /// by the copy and not by the volume being written. Answering "was everything
 /// this brick could pull from already the same value" needs the copy classified
 /// the way [`Volume::edit_voxels_where`] classifies the volume, and it is
 /// classified once per lock rather than once per pointer event.
-#[derive(Debug, Default)]
-struct LockedFills {
+#[derive(Debug)]
+struct LockedFills<V> {
     /// Inclusive voxel box the copy stores, taken from it rather than
-    /// reconstructed, because a read outside it clamps to its rim.
+    /// reconstructed, because a read outside it is answered otherwise.
     lo: IVec3,
     hi: IVec3,
+    /// What a read outside that box is answered with, or `None` where it is
+    /// answered by the box's own rim.
+    outside: Option<V>,
     /// Minimum brick of the grid, and its extent in bricks.
     min: IVec3,
     size: IVec3,
     /// `Some(v)` when every voxel of that brick held `v` at the lock, laid out
     /// with X fastest from `min`.
-    fills: Vec<Option<f32>>,
+    fills: Vec<Option<V>>,
 }
 
-impl LockedFills {
-    /// Classify every brick the copy covers. Reuses the last lock's storage.
-    fn build(&mut self, volume: &Volume, lo: IVec3, hi: IVec3) {
+impl<V> Default for LockedFills<V> {
+    fn default() -> Self {
+        Self {
+            lo: IVec3::ZERO,
+            hi: IVec3::ZERO,
+            outside: None,
+            min: IVec3::ZERO,
+            size: IVec3::ZERO,
+            fills: Vec::new(),
+        }
+    }
+}
+
+impl<V: Copy + PartialEq> LockedFills<V> {
+    /// Classify every brick the copy covers, the inclusive voxel box it
+    /// stores being `bounds`, and `outside` what it answers for a voxel out of
+    /// that box if not its rim. Reuses the last lock's storage.
+    fn build(
+        &mut self,
+        (lo, hi): (IVec3, IVec3),
+        outside: Option<V>,
+        fill: impl Fn(BrickCoord) -> Option<V>,
+    ) {
         self.lo = lo;
         self.hi = hi;
+        self.outside = outside;
         self.min = BrickCoord::containing(lo).0;
         self.size = BrickCoord::containing(hi).0 - self.min + IVec3::ONE;
 
@@ -111,10 +137,21 @@ impl LockedFills {
             for y in 0..self.size.y {
                 for x in 0..self.size.x {
                     let coord = BrickCoord(self.min + IVec3::new(x, y, z));
-                    self.fills.push(volume.brick_fill(coord));
+                    self.fills.push(fill(coord));
                 }
             }
         }
+    }
+
+    /// What the brick at `coord` held everywhere at the lock, if one value.
+    /// `None` for a brick the copy does not cover.
+    fn at(&self, coord: BrickCoord) -> Option<V> {
+        let brick = coord.0 - self.min;
+        if brick.cmplt(IVec3::ZERO).any() || brick.cmpge(self.size).any() {
+            return None;
+        }
+        let index = brick.x + brick.y * self.size.x + brick.z * self.size.x * self.size.y;
+        self.fills[index as usize]
     }
 
     /// Which part of an inclusive voxel range could read something other than
@@ -137,18 +174,19 @@ impl LockedFills {
         hi: IVec3,
         back_min: IVec3,
         back_max: IVec3,
-        value: f32,
+        value: V,
     ) -> Option<(IVec3, IVec3)> {
         let read_lo = lo - back_max;
         let read_hi = hi - back_min;
-        // A read past the stored box is answered by its rim rather than by the
-        // brick it nominally lands in, so rather than reason about that, give
-        // up and let the whole range be resolved. It only arises at the outer
-        // rim of the box, where the falloff has gone to nothing and the warp is
-        // barely displacing anything anyway.
-        if read_lo.cmplt(self.lo).any() || read_hi.cmpgt(self.hi).any() {
+        // A read past the stored box is answered by its rim, or by one value.
+        // The rim is what the clamped range takes in; the value is asked for
+        // by itself.
+        let past = read_lo.cmplt(self.lo).any() || read_hi.cmpgt(self.hi).any();
+        if past && self.outside.is_some_and(|outside| outside != value) {
             return Some((lo, hi));
         }
+        let read_lo = read_lo.clamp(self.lo, self.hi);
+        let read_hi = read_hi.clamp(self.lo, self.hi);
 
         let dim = BRICK_DIM as i32;
         let b_min = BrickCoord::containing(read_lo).0;
@@ -158,10 +196,7 @@ impl LockedFills {
         for bz in b_min.z..=b_max.z {
             for by in b_min.y..=b_max.y {
                 for bx in b_min.x..=b_max.x {
-                    let brick = IVec3::new(bx, by, bz) - self.min;
-                    let index =
-                        brick.x + brick.y * self.size.x + brick.z * self.size.x * self.size.y;
-                    if self.fills[index as usize] == Some(value) {
+                    if self.at(BrickCoord::new(bx, by, bz)) == Some(value) {
                         continue;
                     }
                     // The part of that brick the range actually reads.
@@ -173,6 +208,12 @@ impl LockedFills {
         }
         if bad_lo.cmpgt(bad_hi).any() {
             return None;
+        }
+        // Which voxels read the rim from beyond it is not worth working out:
+        // it only arises at the outer edge of the box, so all of them are
+        // resolved.
+        if past {
+            return Some((lo, hi));
         }
 
         // A voxel reads from itself minus the displacement, so the ones that
@@ -188,7 +229,7 @@ impl LockedFills {
 #[derive(Debug, Default)]
 struct Locked {
     field: FieldRegion,
-    fills: LockedFills,
+    fills: LockedFills<f32>,
     /// The mask over the same box, snapshotted with the field.
     ///
     /// **Both warps read from the lock, which is what makes the gesture a pure
@@ -204,6 +245,7 @@ struct Locked {
     /// `Volume::snapshot_mask` already gives: it exists, it is tested, and it
     /// samples.
     mask: FieldRegion,
+    mask_fills: LockedFills<u8>,
     /// False when the body carries no mask at all, so the second pass and the
     /// per voxel multiply are both skipped entirely.
     masked: bool,
@@ -212,7 +254,8 @@ struct Locked {
     /// dragging out and back returns it. A box a layer, bottom to top. See
     /// `paint/layers.rs`. `coloured` is false when the body carries no
     /// paint, so the third pass is skipped.
-    rgba: Vec<crate::paint::field::PaintRegion>,
+    rgba: Vec<PaintRegion>,
+    rgba_fills: Vec<LockedFills<Rgba>>,
     coloured: bool,
 }
 
@@ -405,23 +448,29 @@ impl MoveStroke {
                 volume.voxel_bounds(anchor.origin - read, anchor.origin + read);
             let locked = &mut self.locked[index];
             volume.snapshot(read_lo, read_hi, &mut locked.field);
-            let (stored_lo, stored_hi) = locked.field.bounds();
-            locked.fills.build(volume, stored_lo, stored_hi);
+            locked.fills.build(locked.field.bounds(), None, |coord| volume.brick_fill(coord));
             // Only when there is one. An unmasked body pays nothing for any of
             // this: no snapshot, no second pass, no multiply.
             locked.masked = !volume.mask().is_free();
             if locked.masked {
                 volume.snapshot_mask(read_lo, read_hi, &mut locked.mask);
+                let mask = volume.mask();
+                locked
+                    .mask_fills
+                    .build(locked.mask.bounds(), None, |coord| mask.protection_fill(coord));
             }
             // Every layer, each from its own lock, since every layer goes
             // with the material.
             let layers = volume.layer_fields();
             locked.coloured = layers.iter().any(|layer| !layer.is_empty());
             locked.rgba.resize_with(layers.len(), Default::default);
-            locked.rgba.truncate(layers.len());
+            locked.rgba_fills.resize_with(layers.len(), Default::default);
             if locked.coloured {
-                for index in 0..layers.len() {
+                for (index, layer) in layers.iter().enumerate() {
                     volume.snapshot_layer_paint(index, read_lo, read_hi, &mut locked.rgba[index]);
+                    let bounds = locked.rgba[index].bounds();
+                    locked.rgba_fills[index]
+                        .build(bounds, Some(BARE), |coord| layer.brick_fill(coord));
                 }
             }
         }
@@ -469,87 +518,17 @@ impl MoveStroke {
         }
         self.applied = drag;
 
-        let inverse_radius = 1.0 / self.brush.radius;
-        let falloff = self.brush.falloff;
-        let cap = self.max_drag;
-        let anchors = self.anchors.as_slice();
+        let warp = Warp {
+            anchors: &self.anchors,
+            drag,
+            inverse_radius: 1.0 / self.brush.radius,
+            falloff: self.brush.falloff,
+            cap: self.max_drag,
+            voxel_size,
+        };
 
-        for (anchor, locked) in anchors.iter().zip(&self.locked) {
+        for (anchor, locked) in self.anchors.iter().zip(&self.locked) {
             let field = &locked.field;
-            let fills = &locked.fills;
-            // Which bricks of the box this event could change at all. See the
-            // type docs: the ball misses half the cube, and of what is left the
-            // bricks that already hold one value can only change if the region
-            // the warp pulls them from held something else.
-            let decide = |preview: &BrickPreview| {
-                if skipping == Skipping::Off {
-                    return BrickVerdict::Whole;
-                }
-                // Nothing here may be written at all. See the same three lines
-                // in `Brush::stamp`: resolved protection, so it fires on a Mask
-                // All rather than in spite of one.
-                if preview.mask == Some(PROTECTED) {
-                    return BrickVerdict::Skip;
-                }
-                // Grown by a voxel so this bounds the per voxel test rather
-                // than racing the last bit of its rounding.
-                let slack = Vec3::splat(voxel_size);
-                let box_min = preview.lo.as_vec3() * voxel_size - slack;
-                let box_max = preview.hi.as_vec3() * voxel_size + slack;
-
-                // How far the warp displaces anything in this brick, as a box
-                // rather than a radius. Every anchor's contribution is the drag
-                // scaled by a weight between zero and its largest here, so the
-                // total lies inside the box spanned by those segments -- and
-                // the final clamp to the cap only shrinks it. Direction is the
-                // whole point: the source region is this brick swept BACK along
-                // the drag, and at a 20 mm radius that is a couple of bricks
-                // against the hundred an isotropic grow by the same distance
-                // would have to look at.
-                //
-                // The falloff never rises with distance, so evaluating it at
-                // the brick's nearest point to each anchor bounds it over the
-                // whole brick.
-                //
-                // The cull is the WEIGHT and not the displacement, for the same
-                // reason the per voxel test is: a drag that has come back to
-                // where it started displaces nothing anywhere, and those voxels
-                // are precisely the ones that have to be rewritten from the
-                // locked copy to put the form back.
-                let mut back_min = Vec3::ZERO;
-                let mut back_max = Vec3::ZERO;
-                let mut reached = false;
-                for one in anchors {
-                    let near = one.origin.clamp(box_min, box_max).distance(one.origin);
-                    let weight = falloff.weight(near * inverse_radius);
-                    if weight <= 0.0 {
-                        continue;
-                    }
-                    reached = true;
-                    let far = one.flip * drag * weight;
-                    back_min += far.min(Vec3::ZERO);
-                    back_max += far.max(Vec3::ZERO);
-                }
-                if !reached {
-                    return BrickVerdict::Skip;
-                }
-
-                let Some(value) = preview.uniform else {
-                    return BrickVerdict::Whole;
-                };
-                // A voxel at `p` reads from `p - displacement`, rounded outward
-                // and then by the one further voxel the trilinear cell
-                // straddles.
-                let back_min = (back_min / voxel_size).floor().as_ivec3() - IVec3::ONE;
-                let back_max = (back_max / voxel_size).ceil().as_ivec3() + IVec3::ONE;
-                match fills
-                    .reachable_from_elsewhere(preview.lo, preview.hi, back_min, back_max, value)
-                {
-                    None => BrickVerdict::Skip,
-                    Some((near_lo, near_hi)) => BrickVerdict::OnlyWithin(near_lo, near_hi),
-                }
-            };
-
             // Zero reach: this never answers `OnlyNearDifferentNeighbours`,
             // because what it has to prove is about the locked copy and not
             // about the brick's neighbours in the volume.
@@ -559,20 +538,19 @@ impl MoveStroke {
             // (`Volume::snapshot_mask`), so a voxel's share is asked of the one
             // rule, `mask::free`, as every other brush and paint tool asks it.
             let locked_free = |voxel: IVec3| crate::mask::free(locked_mask.get(voxel) as u8);
-            // `use_mask` stays ON -- it is what gives `decide` a resolved
-            // `preview.mask`, and a fully protected brick has to keep being
-            // skipped whole. Only the per voxel multiply is taken from the
-            // LOCKED mask instead of the live one: the second pass below moves
-            // the mask, and a live read would feed the next event a mask this
-            // event had just moved, so the drag would creep while the pointer
-            // stood still. That is the accumulation this file warns about.
+            // `use_mask` stays ON, and what is protected is nevertheless read
+            // from the LOCKED mask and not the live one, here and in
+            // `Warp::verdict`: the second pass below moves the mask, and a live
+            // read would feed the next event a mask this event had just moved,
+            // so the drag would creep while the pointer stood still. That is
+            // the accumulation this file warns about.
             volume.edit_voxels_where(
                 anchor.lo,
                 anchor.hi,
                 0,
                 true,
                 crate::Settled::NONE,
-                decide,
+                |preview| warp.verdict(skipping, locked, &locked.fills, preview),
                 |voxel, position, value, _| {
                     let free = if masked { locked_free(voxel) } else { 1.0 };
                     // Explicitly, and not by way of a zero displacement. A zero
@@ -585,9 +563,7 @@ impl MoveStroke {
                     if free <= 0.0 {
                         return value;
                     }
-                    let Some(displacement) =
-                        move_displacement(anchors, drag, position, inverse_radius, falloff, cap)
-                    else {
+                    let Some(displacement) = warp.displacement(position) else {
                         // Outside every falloff, so no drag this gesture could
                         // have would move it and it still holds its locked
                         // value. Resampling would be eight reads and seven
@@ -636,24 +612,28 @@ impl MoveStroke {
             // they both reach. Protection is resolved on both sides, as the
             // lock is.
             if masked {
-                volume.edit_mask(anchor.lo, anchor.hi, |voxel, position, current| {
-                    let free = locked_free(voxel);
-                    if free <= 0.0 {
-                        // Protected voxels do not move, so their protection
-                        // does not either. Leaving them is not an
-                        // optimisation: writing them would resample at zero
-                        // displacement and could round a saturated byte down
-                        // off PROTECTED.
-                        return current;
-                    }
-                    let Some(displacement) =
-                        move_displacement(anchors, drag, position, inverse_radius, falloff, cap)
-                    else {
-                        return current;
-                    };
-                    let from = (position - displacement * free) / voxel_size;
-                    locked_mask.sample(from).clamp(0.0, PROTECTED as f32).round() as u8
-                });
+                volume.edit_mask_where(
+                    anchor.lo,
+                    anchor.hi,
+                    None,
+                    |preview| warp.verdict(skipping, locked, &locked.mask_fills, preview),
+                    |voxel, position, current| {
+                        let free = locked_free(voxel);
+                        if free <= 0.0 {
+                            // Protected voxels do not move, so their protection
+                            // does not either. Leaving them is not an
+                            // optimisation: writing them would resample at zero
+                            // displacement and could round a saturated byte down
+                            // off PROTECTED.
+                            return current;
+                        }
+                        let Some(displacement) = warp.displacement(position) else {
+                            return current;
+                        };
+                        let from = (position - displacement * free) / voxel_size;
+                        locked_mask.sample(from).clamp(0.0, PROTECTED as f32).round() as u8
+                    },
+                );
             }
 
             // **The paint travels with the material too**, by the same
@@ -662,24 +642,23 @@ impl MoveStroke {
             if locked.coloured {
                 volume.edit_each_layer(|volume, layer| {
                     let locked_rgba = &locked.rgba[layer];
-                    volume.edit_paint(anchor.lo, anchor.hi, |voxel, position, held, _| {
-                        let free = if masked { locked_free(voxel) } else { 1.0 };
-                        if free <= 0.0 {
-                            return held;
-                        }
-                        let Some(displacement) = move_displacement(
-                            anchors,
-                            drag,
-                            position,
-                            inverse_radius,
-                            falloff,
-                            cap,
-                        ) else {
-                            return held;
-                        };
-                        let from = (position - displacement * free) / voxel_size;
-                        locked_rgba.get(from.round().as_ivec3())
-                    });
+                    let fills = &locked.rgba_fills[layer];
+                    volume.edit_paint_where(
+                        anchor.lo,
+                        anchor.hi,
+                        |preview| warp.verdict(skipping, locked, fills, preview),
+                        |voxel, position, held, _| {
+                            let free = if masked { locked_free(voxel) } else { 1.0 };
+                            if free <= 0.0 {
+                                return held;
+                            }
+                            let Some(displacement) = warp.displacement(position) else {
+                                return held;
+                            };
+                            let from = (position - displacement * free) / voxel_size;
+                            locked_rgba.get(from.round().as_ivec3())
+                        },
+                    );
                 });
             }
         }
@@ -727,39 +706,134 @@ fn mask_drag_scale(volume: &Volume) -> f32 {
     if volume.mask().is_free() { 1.0 } else { 0.5 }
 }
 
-/// How far the field under `position` is displaced, summed over every mirror,
-/// or `None` when the position is outside every falloff and so is not this
-/// gesture's to write at all.
-///
-/// The distinction matters: a voxel inside the falloff with the drag back at
-/// zero has a displacement of zero too, and it is precisely those that have to
-/// be rewritten from the locked copy to put the form back.
-#[inline]
-fn move_displacement(
-    anchors: &[MoveAnchor],
+/// What one pointer event does to space: every anchor's share of the drag.
+/// The field, the mask and the paint are all moved by this one.
+struct Warp<'a> {
+    anchors: &'a [MoveAnchor],
     drag: Vec3,
-    position: Vec3,
     inverse_radius: f32,
     falloff: FalloffCurve,
     cap: f32,
-) -> Option<Vec3> {
-    // The overwhelmingly common case, and the one the bound on the read box was
-    // proved for. Kept separate so symmetry costs nothing when it is off.
-    if let [only] = anchors {
-        let weight = falloff.weight(position.distance(only.origin) * inverse_radius);
-        return (weight > 0.0).then(|| drag * weight);
+    voxel_size: f32,
+}
+
+impl Warp<'_> {
+    /// How far what is under `position` is displaced, summed over every mirror,
+    /// or `None` when the position is outside every falloff and so is not this
+    /// gesture's to write at all.
+    ///
+    /// The distinction matters: a voxel inside the falloff with the drag back at
+    /// zero has a displacement of zero too, and it is precisely those that have to
+    /// be rewritten from the locked copy to put the form back.
+    #[inline]
+    fn displacement(&self, position: Vec3) -> Option<Vec3> {
+        let weight = |anchor: &MoveAnchor| {
+            self.falloff.weight(position.distance(anchor.origin) * self.inverse_radius)
+        };
+        // The overwhelmingly common case, and the one the bound on the read box was
+        // proved for. Kept separate so symmetry costs nothing when it is off.
+        if let [only] = self.anchors {
+            let weight = weight(only);
+            return (weight > 0.0).then(|| self.drag * weight);
+        }
+
+        let mut total = Vec3::ZERO;
+        let mut reached = false;
+        for anchor in self.anchors {
+            let weight = weight(anchor);
+            if weight > 0.0 {
+                total += anchor.flip * self.drag * weight;
+                reached = true;
+            }
+        }
+        // Continuous, so two overlapping brushes crease rather than tear, and it is
+        // what keeps the summed reach inside the copies that were taken for it.
+        reached.then(|| total.clamp_length_max(self.cap))
     }
 
-    let mut total = Vec3::ZERO;
-    let mut reached = false;
-    for anchor in anchors {
-        let weight = falloff.weight(position.distance(anchor.origin) * inverse_radius);
-        if weight > 0.0 {
-            total += anchor.flip * drag * weight;
+    /// The box every displacement in the inclusive voxel box `lo..=hi` lies
+    /// in, in voxels and rounded outward by the one further voxel a read's
+    /// trilinear cell straddles. `None` when no falloff reaches the box.
+    ///
+    /// A box rather than a radius. Every anchor's contribution is the drag
+    /// scaled by a weight between zero and its largest here, so the total
+    /// lies inside the box spanned by those segments -- and the final clamp
+    /// to the cap, and what the mask holds back, only shrink it. Direction is
+    /// the whole point: the source region is this box swept BACK along the
+    /// drag, and at a 20 mm radius that is a couple of bricks against the
+    /// hundred an isotropic grow by the same distance would have to look at.
+    ///
+    /// The falloff never rises with distance, so evaluating it at the box's
+    /// nearest point to each anchor bounds it over the whole box.
+    ///
+    /// The cull is the WEIGHT and not the displacement, for the same reason
+    /// the per voxel test is: a drag that has come back to where it started
+    /// displaces nothing anywhere, and those voxels are precisely the ones
+    /// that have to be rewritten from the locked copy to put the form back.
+    fn displacements(&self, lo: IVec3, hi: IVec3) -> Option<(IVec3, IVec3)> {
+        // Grown by a voxel so this bounds the per voxel test rather than
+        // racing the last bit of its rounding.
+        let slack = Vec3::splat(self.voxel_size);
+        let box_min = lo.as_vec3() * self.voxel_size - slack;
+        let box_max = hi.as_vec3() * self.voxel_size + slack;
+        let mut back_min = Vec3::ZERO;
+        let mut back_max = Vec3::ZERO;
+        let mut reached = false;
+        for one in self.anchors {
+            let near = one.origin.clamp(box_min, box_max).distance(one.origin);
+            let weight = self.falloff.weight(near * self.inverse_radius);
+            if weight <= 0.0 {
+                continue;
+            }
             reached = true;
+            let far = one.flip * self.drag * weight;
+            back_min += far.min(Vec3::ZERO);
+            back_max += far.max(Vec3::ZERO);
+        }
+        reached.then(|| {
+            (
+                (back_min / self.voxel_size).floor().as_ivec3() - IVec3::ONE,
+                (back_max / self.voxel_size).ceil().as_ivec3() + IVec3::ONE,
+            )
+        })
+    }
+
+    /// Which bricks of an anchor's box this event could change at all, asked
+    /// alike for the field, the mask and each layer of the paint, `fills`
+    /// being what the lock knows of the grid asked about. See the docs of
+    /// [`MoveStroke`]: the ball misses half the cube, and of what is left the
+    /// bricks that already hold one value can only change if the region the
+    /// warp pulls them from held something else.
+    ///
+    /// The value is the one the brick holds NOW (`preview.uniform`) and not
+    /// the one it held at the lock. A longer drag before this one may have
+    /// brought something in, and then a brick the lock knows as one value is
+    /// the very one that has to be written, to take it out again.
+    fn verdict<V: Copy + PartialEq>(
+        &self,
+        skipping: Skipping,
+        locked: &Locked,
+        fills: &LockedFills<V>,
+        preview: &BrickPreview<V>,
+    ) -> BrickVerdict {
+        if skipping == Skipping::Off {
+            return BrickVerdict::Whole;
+        }
+        // Nothing here may be written at all: what was protected at the lock
+        // stays where it is for the whole gesture, and so do its protection
+        // and its paint.
+        if locked.masked && locked.mask_fills.at(preview.coord) == Some(PROTECTED) {
+            return BrickVerdict::Skip;
+        }
+        let Some((back_min, back_max)) = self.displacements(preview.lo, preview.hi) else {
+            return BrickVerdict::Skip;
+        };
+        let Some(value) = preview.uniform else {
+            return BrickVerdict::Whole;
+        };
+        match fills.reachable_from_elsewhere(preview.lo, preview.hi, back_min, back_max, value) {
+            None => BrickVerdict::Skip,
+            Some((near_lo, near_hi)) => BrickVerdict::OnlyWithin(near_lo, near_hi),
         }
     }
-    // Continuous, so two overlapping brushes crease rather than tear, and it is
-    // what keeps the summed reach inside the copies that were taken for it.
-    reached.then(|| total.clamp_length_max(cap))
 }

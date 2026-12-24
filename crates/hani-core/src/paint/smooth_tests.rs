@@ -22,14 +22,14 @@ const BLUE: Rgba = [20, 40, 210, 255];
 
 /// A ball whose paint is what `paint` says for each voxel of its band, with
 /// an undo stroke open for what follows.
-fn ball(radius: f32, paint: impl Fn(IVec3) -> Rgba) -> Volume {
+fn ball(radius: f32, paint: impl Fn(IVec3) -> Rgba + Sync) -> Volume {
     let mut volume = Volume::new(VOXEL);
     volume.seed_sphere(Vec3::ZERO, radius);
     painted(&mut volume, paint);
     volume
 }
 
-fn painted(volume: &mut Volume, paint: impl Fn(IVec3) -> Rgba) {
+fn painted(volume: &mut Volume, paint: impl Fn(IVec3) -> Rgba + Sync) {
     let reach = IVec3::splat(24);
     volume.begin_stroke();
     volume.edit_paint(-reach, reach, |voxel, _, _, _| paint(voxel));

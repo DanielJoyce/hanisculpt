@@ -467,11 +467,10 @@ enum DragKind {
     Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
-    /// **Whether it blurs is taken at the press**, as whether a stroke of
-    /// Sculpt smooths is: Shift is held to the release on both sides, one
-    /// rule for the two (issue 576). Raise or Lower is still read per event
-    /// from the invert modifiers, through [`Hani::mask_op`].
-    Masking(shift_smooths::Begun),
+    /// **What it does is taken at the press**, from Shift, the invert
+    /// modifiers and the pen ([`Hani::mask_op`]), and held to the release, as
+    /// a stroke of Sculpt's direction and smoothing are (issue 576).
+    Masking(MaskOp),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
     ///
@@ -658,9 +657,10 @@ pub struct Hani {
     /// recycled ones so a stroke never allocates.
     mesh_buffers: Vec<BrickMesh>,
     brush_scratch: BrushScratch,
-    /// The mask stroke under way: the most each voxel has been given, so a
-    /// stroke ends in the brush's falloff. See `hani_core::mask_stroke`.
-    mask_stroke: hani_core::mask_stroke::MaskStroke,
+    /// The mask stroke under way, from its press to its end: the most each
+    /// voxel has been given, so a stroke ends in the brush's falloff. See
+    /// `hani_core::mask_stroke`.
+    mask_stroke: Option<hani_core::mask_stroke::MaskStroke>,
     /// Each tool's own radius, falloff and strength, so switching tools
     /// restores what that tool was last set to rather than carrying a number
     /// that means something different (issue 446, `app/tool_own.rs`).
@@ -2379,7 +2379,7 @@ impl Hani {
                 scratch.smooth_by_frames(true);
                 scratch
             },
-            mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
+            mask_stroke: None,
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
                 Brush::default().kind,
             ))),
@@ -2911,7 +2911,7 @@ impl Hani {
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
         // `pointer_in`. A key or the pen's Smooth or Invert changing in a
-        // stroke of Sculpt lets them wait (`Hani::moves_wait_for`).
+        // stroke of Sculpt or the mask lets them wait (`Hani::moves_wait_for`).
         if !self.moves_wait_for(&message) {
             self.handle_moves();
         }

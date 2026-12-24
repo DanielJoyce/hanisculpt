@@ -169,7 +169,8 @@ Rest the pointer on a button to see what it does.
   paint brush, and so does a line drawn on the Stroke strip or the mask's
   strip that is used as its button comes up: the ring and the bar show
   what the stroke is doing until the button comes up. **Ctrl** or **Alt**
-  held carves instead of adding.
+  held carves instead of adding, and with the mask in hand unmasks. That
+  too is as it was when the button went down, for the whole stroke.
 - **In Paint, Shift blends the paint** and never changes the shape,
   whichever touch is picked: see *Blending paint*, in *Paints*.
 - **Each tool keeps its own size, strength and falloff**: each sculpt

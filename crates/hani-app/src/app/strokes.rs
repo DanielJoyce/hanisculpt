@@ -350,9 +350,14 @@ impl Hani {
     ///
     /// Shift outranks the pair, which mirrors the field side: shift is Smooth
     /// there whatever the invert modifier says, and it is Blur here.
+    ///
+    /// The stroke under way's, taken at its press and held to its release;
+    /// with none, what a press now would begin. See `app/shift_smooths.rs`.
     pub(super) fn mask_op(&self) -> MaskOp {
-        // Shift, or a pen's button set to smooth, as the stroke under way
-        // took it at its press. See `app/shift_smooths.rs`.
+        if let Some(DragKind::Masking(op)) = self.drag.map(|drag| drag.kind) {
+            return op;
+        }
+        // Shift, or a pen's button set to smooth.
         if self.smoothing() {
             return MaskOp::Blur;
         }
@@ -392,15 +397,12 @@ impl Hani {
         self.stamp_centres.clear();
         if start {
             self.stroke.begin(point, &mut self.stamp_centres);
-            // A stroke's own record of what it gave: see `mask_stroke`.
-            self.mask_stroke.begin();
         } else {
             let spacing = self.brush.spacing(self.doc.voxel_size());
             self.stroke.advance(point, spacing, &mut self.stamp_centres);
         }
 
         let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
-        let op = self.mask_op();
         // `self.brush` and not `effective_brush`: shift means Blur here, and
         // asking for the effective brush would hand the mask painter Smooth's
         // kind, which it does not read, and Smooth's strength, which it must
@@ -413,23 +415,24 @@ impl Hani {
             let centre = self.stamp_centres[index];
             let normal = lean_normal(self.doc.active_volume().gradient_world(centre), lean);
             // The direction a mask stamp carries is never read -- protection has
-            // no add and subtract, `op` says which way this goes -- so `Add` is
-            // the value that cannot be wrong rather than a choice.
+            // no add and subtract, the stroke's op says which way it goes -- so
+            // `Add` is the value that cannot be wrong rather than a choice.
             let stamp = Stamp::new(centre, normal, BrushDirection::Add)
                 .with_pressure(pressure)
                 .with_tangent(tangent);
             // By the stroke, so it fades to nothing at the radius rather
             // than settling solid nearly to it: `hani_core::mask_stroke`.
             let symmetry = self.framed_symmetry();
-            self.mask_stroke.stamp(
-                &brush,
-                self.doc.active_volume_mut(),
-                &stamp,
-                op,
-                symmetry,
-                MIRROR_CENTRE,
-                &mut self.brush_scratch,
-            );
+            if let Some(stroke) = &mut self.mask_stroke {
+                stroke.stamp(
+                    &brush,
+                    self.doc.active_volume_mut(),
+                    &stamp,
+                    symmetry,
+                    MIRROR_CENTRE,
+                    &mut self.brush_scratch,
+                );
+            }
         }
 
         self.perf.stamps = self.stamp_centres.len();
@@ -808,6 +811,7 @@ impl Hani {
     /// The end of a stroke itself. [`Hani::finish_stroke`] is this, timed.
     fn end_the_stroke(&mut self) {
         self.stroke.end();
+        self.mask_stroke = None;
         // Releases the locked field. One gesture is one lock, so a new drag
         // starts from the surface as it now stands rather than re-warping the
         // last one's copy.

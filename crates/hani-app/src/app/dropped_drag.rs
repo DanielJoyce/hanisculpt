@@ -82,7 +82,7 @@ pub(super) fn lets_a_stroke_go_on(message: &Message) -> bool {
 impl DragKind {
     /// Whether this drag writes the model as it goes, with an undo record
     /// open to its end.
-    fn is_a_stroke(self) -> bool {
+    pub(super) fn is_a_stroke(self) -> bool {
         match self {
             Self::Sculpt(..) | Self::Masking(_) => true,
             Self::Orbit
