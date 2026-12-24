@@ -10,9 +10,10 @@
 //! Everything here is one lookup a brick, and answers to the bit what
 //! asking voxel by voxel answers.
 
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::brush::{BrushDirection, Stamp};
 use crate::mask::{MaskBrick, MaskField, MaskSlab};
 use crate::paint::field::{BARE, PaintField, PaintSlab, Rgba};
 use crate::volume::Volume;
@@ -280,6 +281,14 @@ pub fn painted_cells(volume: &Volume, paint: &PaintField) -> Vec<(IVec3, Rgba)> 
         }
     }
     cells
+}
+
+/// The way the side of `volume` that a brush of `radius` is on faces, set
+/// down at `at`: what a stamp of paint asks by (issue 648,
+/// `paint/facing.rs`).
+pub fn side_under(volume: &Volume, at: Vec3, radius: f32) -> Vec3 {
+    let stamp = Stamp::new(at, volume.gradient_world(at), BrushDirection::Add);
+    crate::paint::facing::on_its_side(volume, &stamp, radius).surface.normalize_or_zero()
 }
 
 #[cfg(test)]

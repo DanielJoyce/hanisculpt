@@ -128,7 +128,7 @@ fn preview_against_mesh(app: &mut Hani, hover: Vec3, radius: f32) -> (usize, usi
         .collect();
     let off = shown.iter().filter(|triangle| !drawn_keys.contains(*triangle)).count();
     let inside = radius - voxel * 2.0;
-    let pressed = volume.gradient_world(hover).normalize_or_zero();
+    let pressed = hani_core::testing::side_under(volume, hover, radius);
     let missing = drawn
         .iter()
         .filter(|corners| corners.iter().all(|corner| corner.distance(hover) < inside))
