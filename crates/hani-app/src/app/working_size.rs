@@ -4,6 +4,7 @@
 //! length, and what the resolution means for a print. Moved out of `app.rs`
 //! (issue 189).
 
+use super::long_work::{Of, Words};
 use super::*;
 
 /// Roughly what a consumer resin printer resolves in XY, in millimetres.
@@ -26,8 +27,12 @@ impl Hani {
         requested.clamp(FINEST_VOXEL_MM, COARSEST_VOXEL_MM)
     }
 
-    /// Rebuild the volume at a different voxel size.
+    /// Rebuild every body at a different voxel size, beside the window
+    /// (`app/long_work.rs`). The document is as it was until that is done.
     pub(super) fn resample(&mut self, voxel_size: f32) {
+        if self.still_at_long_work() {
+            return;
+        }
         let mut voxel_size = Self::clamped_voxel_size(voxel_size);
         if (voxel_size - self.doc.voxel_size()).abs() < 1.0e-6 {
             return;
@@ -53,13 +58,39 @@ impl Hani {
         }
 
         let started = Instant::now();
+        let copy = self.doc.snapshot();
+        let words = Words {
+            doing: format!("resampling to {voxel_size:.3} mm"),
+            not_done: "not resampled".to_string(),
+            stopped: "the resampling stopped",
+            changed: "the model changed while it was being resampled",
+        };
+        self.begin_long_work(words, Of::Document, move |progress| {
+            let resampled = copy.resampled(voxel_size, progress);
+            // Here and not in the frame that lands it, which would hold the
+            // window for it.
+            drop(copy);
+            Box::new(move |app| app.put_resampled_in_place(resampled, capped, started))
+        });
+    }
+
+    /// Put the bodies rebuilt at another voxel size in the document, which is
+    /// as it was when they were copied (`app/long_work.rs`).
+    fn put_resampled_in_place(
+        &mut self,
+        resampled: hani_core::Resampled,
+        capped: Option<f32>,
+        started: Instant,
+    ) {
+        // A gizmo armed since holds a handle on a body that goes: put down,
+        // with nothing baked or this would not be the document that was
+        // copied, and armed again on the new one after this frame.
+        self.disarm_gizmo(true);
         // Every body at once, because they share the lattice: the old bricks
         // have to be cleared out of the renderer's pool, and after a resample
         // their coordinates mean something different, so they are marked in the
         // new volume to remesh to nothing.
-        self.doc.resample(voxel_size);
-        // Past the early return above, so resampling to the size already in use
-        // stays the no-op its test asserts it is.
+        self.doc.take_resampled(resampled);
         self.unsaved = true;
         // History refers to bricks of a volume that no longer exists, and at a
         // different resolution, so keeping it would splice nonsense back in.
@@ -68,7 +99,9 @@ impl Hani {
         self.rebuild_everything();
         self.refresh_detail_advice();
 
-        self.status = match capped {
+        let voxel_size = self.doc.voxel_size();
+        // Said over a tool's prompt, as when the press itself said it.
+        self.say(match capped {
             Some(wanted) => format!(
                 "resampled to {voxel_size:.3} mm -- the finest the mesh pool holds at this size \
                  ({wanted:.3} mm did not fit), {} dense bricks, {:.0} MB, {:.0} ms",
@@ -82,7 +115,7 @@ impl Hani {
                 self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0),
                 started.elapsed().as_secs_f64() * 1000.0
             ),
-        };
+        });
         log::info!("{}", self.status);
     }
 
@@ -425,6 +458,7 @@ mod working_size_tests {
         });
 
         update(&mut app, Message::Resample(VOXEL_SIZE_MM / 2.0));
+        crate::app::test_support::settle_long_work(&mut app);
 
         let expected = VOXEL_SIZE_MM / (11.0f32 / 6.0).sqrt() * 1.03;
         assert!(
@@ -458,6 +492,7 @@ mod working_size_tests {
         let before = app.doc.voxel_size();
 
         update(&mut app, Message::Resample(before / 2.0));
+        crate::app::test_support::settle_long_work(&mut app);
 
         assert!(app.doc.voxel_size() < before, "it should still go finer, just not that fine");
         assert!(app.doc.voxel_size() > before / 2.0, "and not all the way to the requested size");
@@ -484,6 +519,7 @@ mod working_size_tests {
 
         update(&mut app, Message::Resample(before / 2.0));
 
+        assert!(!app.long_work.is_running(), "a refused step was begun");
         assert_eq!(app.doc.voxel_size(), before, "there was no room, so nothing should move");
         assert!(app.status.contains("could not resample"), "{}", app.status);
     }

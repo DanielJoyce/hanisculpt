@@ -124,6 +124,9 @@ mod place;
 // Part on Transform's rail, with PART and PARTING KEY on the Tool tab
 // (issue 270, piece 3c).
 mod part_tool;
+// Work on the document longer than a frame, beside the window:
+// `app/long_work.rs`.
+mod long_work;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -1143,6 +1146,8 @@ pub struct Hani {
     deform: deform::DeformState,
     /// SIZE AND FACING's face and where it is to look. See `app/facing.rs`.
     facing: facing::FacingChoice,
+    /// The work being done beside the window. See `app/long_work.rs`.
+    long_work: long_work::LongWork,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
     smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
@@ -2507,6 +2512,7 @@ impl Hani {
             revolve: revolve::RevolveState::default(),
             deform: deform::DeformState::default(),
             facing: facing::FacingChoice::default(),
+            long_work: long_work::LongWork::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
@@ -3047,9 +3053,9 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
-                // A whole-body smoothing done on its own thread, put in
-                // place. See `app/smooth_body.rs`.
-                self.smooth_body_frame();
+                // Work on the document done on its own thread, put in
+                // place. See `app/long_work.rs`.
+                self.long_work_frame();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which

@@ -75,7 +75,7 @@
 use iced::Task;
 
 use super::dropped_drag::Ending;
-use super::{Document, Hani, PendingAction};
+use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
 
@@ -248,6 +248,29 @@ impl Hani {
         // An answer that let the document go was about the one that went.
         self.let_go = None;
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
+    }
+
+    /// Whether a gesture that writes a body, or is about to, is in
+    /// progress: a stroke, let go or not, that is not all laid, or a drag
+    /// of the brush, the mask, a cut or a gizmo's handle. A body is not
+    /// exchanged under one (`app/long_work.rs`). Turning the view is none,
+    /// nor is a slider held, whose release acts on whatever body is there.
+    pub(super) fn has_a_body_in_hand(&self) -> bool {
+        let dragged = self.drag.is_some_and(|drag| match drag.kind {
+            DragKind::Sculpt(..)
+            | DragKind::Cutting(..)
+            | DragKind::Masking(..)
+            | DragKind::Transforming(..) => true,
+            DragKind::Orbit
+            | DragKind::Pan
+            | DragKind::Sizing
+            | DragKind::Selecting
+            | DragKind::Refused => false,
+        });
+        dragged
+            || self.rows_owed()
+            || !self.painting.waiting.is_empty()
+            || self.doc.bodies().any(|(_, volume)| volume.is_recording())
     }
 
     /// End every gesture in progress on the document in place, as letting

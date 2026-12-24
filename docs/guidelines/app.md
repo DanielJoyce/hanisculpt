@@ -5,7 +5,7 @@ paths:
 ---
 # The application: `hani-app`
 
-What holds for every file of the application. The interface, settings and input devices have their own guides.
+The interface, settings and devices have their own guides.
 
 - **The shape today.** One `Hani` struct of 162 fields, written from 88 files; one `Message` enum of 196 variants (`message.rs`); one `dispatch` in `app.rs` with guards before its match and repairs after it, in an order that matters. The work is toward sub-states and sub-enums with their feature (issues 189, 456).
 - **Modules that share an idea live in one module named for it,** as the device readers do in `devices/`. `app/` is still one flat list of about 130; grouping it by feature is issue 470.
@@ -17,9 +17,9 @@ What holds for every file of the application. The interface, settings and input 
 - **The status line is said after an action, here.** `Hani::say` (`app/said.rs`) is for what is not a message of its own. The words are made here, not in the engine; one thing has one name on every surface (issue 447).
 - **No `self.update(Message::...)` from inside an update.** There are 25, each running every guard again (issue 461). Call the handler.
 - **A save ends with its answer** (`app/saving.rs`), not its press; what lets the document go waits for it (`Class::waits_for_a_save`), and a test does by `settle_saves`. A file chosen goes in by `replace_now` (`app/let_go.rs`).
-- **Work off the frame and what is cached:** four patterns of background job and nine unbounded global caches exist (issue 460). Use one that is there; a new cache has a bound.
-- **The browser is the same code.** The gate runs clippy for `wasm32-unknown-unknown`. What differs sits behind a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. In the browser every directory of `paths.rs` is `None`, so nothing is kept but saved sculpts (`docs/WEB.md`).
+- **Long work on the document goes beside the window by one door,** `begin_long_work` (`app/long_work.rs`): one at a time, thrown away if what it is of changes, landed with no body in hand. No thread of a feature's own. Merge, revolve and drawn cut are not on it yet; nine global caches have no bound, a new one has (issue 460).
+- **The browser is the same code.** What differs sits behind a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. In the browser every directory of `paths.rs` is `None`, so nothing is kept but saved sculpts (`docs/WEB.md`).
 - **One SHA-256,** `sha256.rs` (`Hash`, `Hashing`, `of_file`), the same in both builds: for the updater's payload check and the library's names (issue 467).
 - **One writer replaces a file:** `files::Replacement`, fronts `replace`, `write_replacing`. Links followed, not by the updater or the crash net; mode kept; read-only refused; old parts swept (issue 477).
-- **Tests drive it by its messages and pointer events** through `app/test_support.rs` (`app`, `with_ball`, `update`, `press`, `release`, `same_field`, `Scratch`). No private copies (issue 464).
+- **Tests drive it by its messages and pointer events** through `app/test_support.rs` (see the guide to tests). No private copies (issue 464).
 - **Then look at it on a screen** (`docs/DRIVING-THE-APP.md`): picking a handle or a widget needs a compositor, and no test sees them.

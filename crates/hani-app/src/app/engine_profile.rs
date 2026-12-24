@@ -134,8 +134,10 @@ impl Meter {
         self.does(app, &what, |app| update(app, message));
     }
 
-    /// Work that is not a message of the application's: the writer's thread,
-    /// waited for. It is in the whole and is nobody's longest message.
+    /// Work that is not a message of the application's: the writer's thread or
+    /// a long work's, waited for. It is in the whole and is nobody's longest
+    /// message; what it visited is counted, and its time is in no part, the
+    /// parts being those of the window's own thread.
     fn waits(&mut self, app: &mut Hani, work: impl FnOnce(&mut Hani)) {
         let began = Instant::now();
         work(app);
@@ -229,7 +231,7 @@ impl Meter {
 fn model(voxel: f32, masked: bool) -> Hani {
     let mut app = app();
     if voxel != VOXEL_SIZE_MM {
-        update(&mut app, Message::Resample(voxel));
+        resampled_to(&mut app, voxel);
     }
     app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
     let across = |app: &Hani, x: f32| {
@@ -408,7 +410,11 @@ fn operations() -> Vec<Operation> {
                 "A resample to half the voxel",
                 |_| {},
                 |app, meter| {
+                    // Beside the window (`app/long_work.rs`): the press, the
+                    // worker, and the frame that puts what it made in place.
                     meter.say(app, Message::Resample(FINE));
+                    meter.waits(app, |app| app.long_work.wait_for_the_answer());
+                    meter.say(app, Message::Frame);
                     assert_eq!(app.doc.voxel_size(), FINE, "{}", app.status);
                 },
             )

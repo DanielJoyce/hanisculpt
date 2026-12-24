@@ -1603,7 +1603,7 @@ mod tests {
         for voxel in [super::super::VOXEL_SIZE_MM, super::super::VOXEL_SIZE_MM / 4.0] {
             let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
             if voxel != super::super::VOXEL_SIZE_MM {
-                update(&mut app, Message::Resample(voxel));
+                crate::app::test_support::resampled_to(&mut app, voxel);
             }
             update(&mut app, Message::Frame);
             let body = app.doc.active();

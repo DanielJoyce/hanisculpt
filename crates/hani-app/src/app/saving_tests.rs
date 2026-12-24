@@ -275,6 +275,7 @@ fn resampling_to_the_current_size_leaves_the_flag_alone() {
     assert!(!app.unsaved, "a resample that did nothing armed the unsaved marker");
 
     app.resample(app.doc.voxel_size() * 2.0);
+    settle_long_work(&mut app);
     assert!(app.unsaved, "a real resample did not mark the document unsaved");
 }
 
@@ -1095,7 +1096,7 @@ fn what_a_save_holds() {
             let ms = |at: usize| spent[at].as_secs_f64() * 1000.0;
             println!("  {name}: median {:.2} ms, worst {:.2} ms", ms(5), ms(10));
         }
-        update(&mut app, Message::Resample(VOXEL_SIZE_MM / 3.0));
+        resampled_to(&mut app, VOXEL_SIZE_MM / 3.0);
     }
 }
 
@@ -1127,7 +1128,7 @@ fn what_syncing_costs() {
     };
     let mut app = painted_all_over();
     let painted = project(&app);
-    update(&mut app, Message::Resample(VOXEL_SIZE_MM / 3.0));
+    resampled_to(&mut app, VOXEL_SIZE_MM / 3.0);
     let large = project(&app);
 
     let median = |mut ms: Vec<f64>| {

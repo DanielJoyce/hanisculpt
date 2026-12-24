@@ -48,7 +48,8 @@
 //!   worker threads measured, an update fetched, a file read): its answer
 //!   is a message. Work whose result is looked for on a frame instead is on
 //!   the list as long as it runs: the relief of `app/shape_reading.rs`, the
-//!   crash net written in pieces, and a body smoothed all over.
+//!   crash net written in pieces, and long work on the document
+//!   (`app/long_work.rs`).
 //!
 //! # What was relied on
 //!
@@ -138,10 +139,13 @@ pub(super) enum Why {
     /// The crash net being written, a piece a frame, and then until what it
     /// came to has been heard (`app/autosave.rs`).
     Autosave,
-    /// A body being smoothed all over on a thread of its own, looked for
-    /// once a frame and put in place by the frame it is found
-    /// (`app/smooth_body.rs`).
+    /// A body being smoothed all over (`app/smooth_body.rs`), which is a
+    /// [`Why::LongWork`] with a name of its own.
     SmoothBody,
+    /// Work on the document on a thread of its own, looked for once a
+    /// frame and put in place by the frame it is found
+    /// (`app/long_work.rs`).
+    LongWork,
     /// What the view shows under a closed sketch being looked at, a
     /// frame's worth to a frame, the line drawn alone until it is done
     /// (`app/sketch_shade.rs`).
@@ -159,7 +163,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 16] = [
+    pub(super) const ALL: [Why; 17] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -171,6 +175,7 @@ impl Why {
         Why::Replay,
         Why::Autosave,
         Why::SmoothBody,
+        Why::LongWork,
         Why::Look,
         Why::Puck,
         Why::PenReadout,
@@ -214,6 +219,7 @@ impl Hani {
             }
             Why::Autosave => self.autosave.in_flight() || self.autosave.awaited(),
             Why::SmoothBody => self.smooth_body.is_running(),
+            Why::LongWork => self.long_work.is_running(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),
         }

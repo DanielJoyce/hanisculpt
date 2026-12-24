@@ -57,8 +57,19 @@ changes the numbers in the voxels under it:
   again for more. A click does to the whole body about what one pass of the
   Smooth brush as it opens (3 mm) does under its middle at the same
   strength: a thin horn or rod goes in a click or two at half strength.
-  Each click is one undo. A large body takes a moment, and
-  the status line says when it is done; a click while one runs is refused.
+  Each click is one undo. A large body takes a moment, which does not hold
+  the window: see *finer* and *coarser*, next.
+- **finer** and **coarser** in RESOLUTION, on the Model tab, make every body
+  again at half or twice the voxel size, and clear undo. They and *Smooth*
+  are done beside the window: look round, change a brush or save meanwhile,
+  and the status line says how far they are. One runs at a time, and another
+  asked for is refused until it is done. Change what is being worked on
+  before then (every body for *finer* and *coarser*, the one body for
+  *Smooth*; shape, mask or paint, an undo too) and what was being made is
+  thrown away, as the status line says; so is it if you open or begin
+  another sculpt. A save made meanwhile holds the model as it was before. A
+  large model catches for a moment as they start and as they end. In a
+  browser the page waits instead.
 - **Clay**, **Flatten** and **Scrape** pull the surface toward a plane under
   the brush. With *Builds up* on, the strength and the pen's pressure set how
   far off the surface Clay's and Scrape's plane is held, and so how fast they

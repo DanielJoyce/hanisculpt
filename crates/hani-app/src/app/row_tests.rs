@@ -146,7 +146,7 @@ pub(super) fn fixtures() -> Vec<(&'static str, Box<dyn Fn(&mut Hani)>, Vec<[f32;
         (
             "at half the voxel",
             Box::new(|app| {
-                update(app, Message::Resample(super::VOXEL_SIZE_MM / 2.0));
+                crate::app::test_support::resampled_to(app, super::VOXEL_SIZE_MM / 2.0);
                 row_brush(app, 1.0, 1.5);
             }),
             across(150.0, 5),

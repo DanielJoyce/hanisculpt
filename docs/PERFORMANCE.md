@@ -4639,7 +4639,8 @@ is reading voxels and writing none.
 | A save | 521.8 | 176.3 | 0 | 0 | 0 | 0 | 0 | 345.5 | 176.8 |
 
 The save's rest is the wait for the writer's thread, which does not hold the
-drawing thread. Everything else in the table holds it.
+drawing thread. Everything else in the table holds it. (The resample no longer
+does: "A resample, beside the window", below.)
 
 **Shares**, arithmetic from the two tables. The first column adds the fifteen
 wholes up (19,035 ms), and the masked Move, the merge and the resample are 73%
@@ -4719,6 +4720,43 @@ charged to the field, though it folds paint too. Only the active layer's paint
 is compared for what changed. What of a time is allocation or page faults was
 not separated (scratch made anew for each piece of work would show there). The
 upload and the drawing are not here at all: there is no renderer.
+
+### A resample, beside the window (2026-12-23, issues 460 and 667)
+
+The first of step 4 above. The resample is worked out on a thread of its own
+from a copy of the document (`app/long_work.rs`), and a frame puts it in place.
+Nothing in it was made quicker. Measured by `what_the_operations_take`, one run
+of each, release, the machine to itself, the same laptop. The tree before is
+5e8e8725, so these are not the figures of the table above. The load was 7.63
+just after the run before, and 7.69 just after the run with it.
+
+| A resample to half the voxel, ms | Before | After |
+|---|---:|---:|
+| The whole, from the press to the frame that lands it | 3,099.1 | 2,965.4 |
+| The longest message | 3,099.1 | 266.1 |
+
+The other fourteen rows are within 3 in a hundred of what they were, or 5 ms.
+
+**What the row says now.** It is the press, the wait for the worker, and one
+frame. The parts are of the drawing thread alone, so the visiting, which is the
+worker's now, is 0 in them, and the wait is in "the rest" (2,709.4). The counts
+of `what_the_operations_count` are of every thread and still have it.
+
+**What still holds the window.**
+
+- **The frame that lands it, 266.1 ms:** 172.2 is meshing every brick of every
+  body and 66.7 scanning. It was in the 3,099 before. Meshing on the worker, or
+  over several frames, would take most of it, and is not done.
+- **The copy at the press, 17.1 ms** of copying here, which is new. A probe of
+  `Document::snapshot` on this model (taken out again; load 4.90) gave 15.3 to
+  18.3 ms, and 0.66 to 0.77 for the field alone, whose bricks are shared. At
+  half the voxel it gave 169.4 to 190.7 ms, and 4.3 to 4.45 for the field. So
+  over 95 in a hundred of it is the mask and the paint, copied whole: issue 661.
+
+**Memory.** The old bodies and the new were both held before, a body at a time.
+Now all the old ones are held until all the new are made, and the copied mask
+and paint besides. The ceiling is asked before it starts, as it was, and does
+not count that copy.
 
 ## One table of sections (issue 436, 2026-12-17)
 

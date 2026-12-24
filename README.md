@@ -956,6 +956,10 @@ eight buffer pairs as needed, because `wgpu`'s default `max_buffer_size` caps a
 single buffer at 256 MiB; the binding limit is now system RAM rather than the
 GPU.
 
+It is done beside the window, on a copy, and put in place when it is done
+(`app/long_work.rs`, which *Smooth all over* uses too). A change to any body
+before then throws it away, and the status line says so.
+
 Two things a resample has to get right, both with tests. Distances are stored in
 voxels rather than world units, so they are rescaled by the ratio of the two
 sizes: copying them across unchanged would move the surface. And empty and

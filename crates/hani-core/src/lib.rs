@@ -54,6 +54,7 @@ pub mod outline;
 pub mod overhang;
 pub mod paint;
 pub mod primitive;
+pub mod progress;
 pub mod pyramid;
 pub mod raycast;
 mod reach;
@@ -90,7 +91,8 @@ pub use mask::{generate, stroke as mask_stroke};
 pub use apron::ApronBuffer;
 pub use body::{
     Document, DropRefusal, DropTarget, Gigabytes, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES,
-    Node, NodeId, NodeMeta, PastCeiling, drop_refusal, drop_target, resolve_visibility, subtree,
+    Node, NodeId, NodeMeta, PastCeiling, Resampled, drop_refusal, drop_target, resolve_visibility,
+    subtree,
 };
 pub use brick::{
     APRON_DIM, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND,
