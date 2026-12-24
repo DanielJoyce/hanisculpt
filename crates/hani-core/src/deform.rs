@@ -34,8 +34,10 @@ use glam::{IVec3, Quat, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::shell::{settled, voxel_of};
+use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::rebuild::by_places;
+use crate::region::nearest_voxel;
+use crate::shell::settled;
 use crate::volume::Volume;
 
 /// Which deformer.
@@ -325,33 +327,24 @@ impl Volume {
                     return (value <= INSIDE).then_some((coord, Brick::Uniform(INSIDE)));
                 }
                 let mut brick = Brick::dense_filled(OUTSIDE);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let at = voxel_of(origin, x, y, z).as_vec3() * voxel_size;
-                            let value = self.sample_world(frame.inverse(at));
-                            data[brick_index(x, y, z)] = value.clamp(INSIDE, OUTSIDE);
-                        }
-                    }
-                }
+                let from = |voxel: IVec3| frame.inverse(voxel.as_vec3() * voxel_size);
+                by_places(self, origin, from, brick.open());
                 settled(brick).map(|brick| (coord, brick))
             })
             .collect();
 
         let mut out = Volume::new(voxel_size);
-        let mut wanted = FxHashSet::default();
+        let mut wanted = Vec::new();
         for (coord, brick) in built {
             if matches!(brick, Brick::Dense(_)) {
-                wanted.insert(coord);
+                wanted.push(coord);
             }
             out.insert_brick(coord, brick);
         }
         // The paint goes where the surface went, nearest voxel.
-        let source_of = |cell: IVec3| {
-            (frame.inverse(cell.as_vec3() * voxel_size) / voxel_size).round().as_ivec3()
-        };
-        out.carry_layers_from(self, |paint| paint.gathered_through(wanted.clone(), source_of));
+        let source_of =
+            |cell: IVec3| nearest_voxel(frame.inverse(cell.as_vec3() * voxel_size) / voxel_size);
+        out.carry_layers_from(self, |paint| paint.gathered_through(&wanted, source_of));
         out.mark_everything_dirty();
         Some(out)
     }
@@ -362,6 +355,7 @@ mod tests {
     use super::*;
     use crate::paint::field::tone;
     use crate::primitive::{PrimitiveKind, build};
+    use crate::tally::{self, Grid};
     use proptest::prelude::*;
 
     fn cube() -> Volume {
@@ -370,6 +364,49 @@ mod tests {
 
     fn solid(volume: &Volume, at: Vec3) -> bool {
         volume.sample_world(at) < 0.0
+    }
+
+    /// Only what has surface in it is read, and what is stored is what reading
+    /// every voxel of every brick would store: each in its place in the body
+    /// it came from, one at a time.
+    #[test]
+    fn a_deformed_body_is_every_voxel_read_one_at_a_time() {
+        let body = cube();
+        let (low, high) = body.surface_bounds().expect("a surface");
+        for (kind, amount) in
+            [(DeformKind::Twist, 90.0), (DeformKind::Bend, 70.0), (DeformKind::Taper, 0.4)]
+        {
+            let how = Deformation { kind, axis: Axis::Y, amount };
+            let frame = Frame::new(how, low, high);
+            let (new, counted) = tally::counted(|| body.deformed(how).expect("a surface"));
+            let mut coords: Vec<BrickCoord> = new.brick_coords().collect();
+            coords.sort();
+            for &coord in &coords {
+                assert!(
+                    new.brick(coord).and_then(Brick::is_collapsible).is_none()
+                        || new.brick_fill(coord).is_some(),
+                    "{kind:?}: {coord:?} is one value and stored as detail"
+                );
+            }
+            // And a brick more each way, where nothing should be missing.
+            let first = coords.iter().fold(IVec3::MAX, |low, coord| low.min(coord.0)) - 1;
+            let last = coords.iter().fold(IVec3::MIN, |high, coord| high.max(coord.0)) + 1;
+            let (lo, hi) = (BrickCoord(first).origin(), BrickCoord(last).max_voxel());
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        let voxel = IVec3::new(x, y, z);
+                        let at = frame.inverse(voxel.as_vec3() * body.voxel_size());
+                        let wanted = body.sample_world(at).clamp(INSIDE, OUTSIDE);
+                        let found = new.sample_voxel(voxel);
+                        assert_eq!(found.to_bits(), wanted.to_bits(), "{kind:?}: {voxel}");
+                    }
+                }
+            }
+            let read = counted.visited[Grid::Field as usize];
+            let detail = (new.stats().dense_bricks * crate::brick::BRICK_VOXELS) as u64;
+            assert!(read > 0 && read < detail, "{kind:?}: {read} read for {detail} stored");
+        }
     }
 
     #[test]

@@ -72,7 +72,8 @@ impl Hani {
         let mut bytes = Vec::new();
         hani_core::project::write_under(&mut bytes, &self.doc, &state, self.ceiling)
             .map_err(|error| super::refused_project::words(&error))?;
-        self.check_written(&mut bytes.as_slice())?;
+        let meant = hani_core::project::Outline::of(&self.doc);
+        super::writer::reads_back_as(&mut bytes.as_slice(), &meant)?;
         Ok(bytes)
     }
 
@@ -99,7 +100,8 @@ impl Hani {
                 return Task::none();
             }
         };
-        self.unsaved = false;
+        // The bytes have them now.
+        let _ = self.take_the_changes();
         self.status = format!("saving {}…", crate::files::shown(&name));
         let kept = name.clone();
         Task::perform(crate::web::store(name, bytes), move |result| {
@@ -163,11 +165,14 @@ impl Hani {
             ShelfMessage::Download(name) => return self.fetch_kept(name, AfterFetch::Download),
             ShelfMessage::Fetched { name, result, then } => {
                 let file = format!("{name}.{PROJECT_EXTENSION}");
+                if then == AfterFetch::Open && !matches!(result, Ok(Some(_))) {
+                    let _ = self.replace_now(None);
+                }
                 match result {
                     Ok(Some(bytes)) => match then {
                         AfterFetch::Open => {
                             let path = crate::files::hold(&file, bytes.to_vec());
-                            self.open_project(&path);
+                            return self.replace_now(Some(PendingAction::OpenRecent(path)));
                         }
                         AfterFetch::Download => self.hand_over(&file, &bytes),
                     },
@@ -253,9 +258,10 @@ impl Hani {
     /// Ask the browser to warn before the page is left while there is work
     /// not saved, and to stop when there is none.
     pub(super) fn warn_if_unsaved(&mut self) {
-        if self.shelf.warning != self.unsaved {
-            self.shelf.warning = self.unsaved;
-            crate::web::warn_on_leaving(self.unsaved);
+        let unsaved = self.unsaved || self.document_unsaved();
+        if self.shelf.warning != unsaved {
+            self.shelf.warning = unsaved;
+            crate::web::warn_on_leaving(unsaved);
         }
     }
 

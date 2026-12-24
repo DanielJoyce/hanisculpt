@@ -56,8 +56,10 @@ pub(super) struct Bench {
     doc: Document,
     history: History,
     camera: OrbitCamera,
-    unsaved: bool,
-    project_path: Option<std::path::PathBuf>,
+    /// These two are also set by a save that is answered with the bench up
+    /// (`app/saving.rs`).
+    pub(super) unsaved: bool,
+    pub(super) project_path: Option<std::path::PathBuf>,
     piece: Piece,
 }
 
@@ -81,9 +83,18 @@ impl Hani {
 
     /// Whether the document has work not saved: its own flag where the
     /// workbench has set it aside, since what is done to the piece is
-    /// never kept.
+    /// never kept. Work in a save not yet down is in no file, and counts
+    /// (`app/saving.rs`), and so does work let go and not yet replaced
+    /// (`app/let_go.rs`).
     pub(super) fn document_unsaved(&self) -> bool {
         self.bench.as_ref().map_or(self.unsaved, |bench| bench.unsaved)
+            || self.saves.hold_a_change()
+            || self.let_go_of_a_change()
+    }
+
+    /// Whether the title bar marks what is on the screen as not saved.
+    pub(super) fn marked_unsaved(&self) -> bool {
+        if self.on_the_bench() { self.unsaved } else { self.document_unsaved() }
     }
 
     pub(super) fn workbench_changed(&mut self, message: WorkbenchMessage) -> Task<Message> {
@@ -103,16 +114,10 @@ impl Hani {
     fn test_piece(&self, piece: Piece) -> Volume {
         // The document is the one set aside, if the workbench is up.
         let doc = self.bench.as_ref().map_or(&self.doc, |bench| &bench.doc);
-        let mut volume = match piece {
-            Piece::Ball => {
-                let mut ball = Volume::new(doc.voxel_size());
-                ball.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
-                ball
-            }
+        match piece {
+            Piece::Ball => super::starting_ball::ball(doc.voxel_size(), MODEL_RADIUS_MM),
             Piece::Copy => doc.active_volume().duplicated(glam::IVec3::ZERO),
-        };
-        volume.mark_everything_dirty();
-        volume
+        }
     }
 
     /// Put a test piece where the document is, setting the document aside
@@ -368,7 +373,7 @@ mod tests {
         drop(app.view());
         // The piece is a ball nobody has touched.
         let fresh = fields(&Hani::with_tablet(crate::tablet::Tablet::inert()));
-        assert_eq!(fields(&app), fresh);
+        assert!(fields(&app) == fresh);
 
         // A brush is made and tried: strokes land on the piece, and undo
         // there undoes them and nothing of the document's.
@@ -380,23 +385,23 @@ mod tests {
         update(&mut app, Message::BrushStrengthChanged(0.6));
         stroke(&mut app);
         stroke(&mut app);
-        assert_ne!(fields(&app), fresh, "a stroke on the bench did nothing");
+        assert!(fields(&app) != fresh, "a stroke on the bench did nothing");
         update(&mut app, Message::Undo);
         update(&mut app, Message::Undo);
-        assert_eq!(fields(&app), fresh);
+        assert!(fields(&app) == fresh);
         assert!(!app.history.can_undo(), "undo on the bench reached past the piece");
         stroke(&mut app);
 
         // A fresh piece is a fresh piece.
         update(&mut app, Message::Workbench(WorkbenchMessage::Fresh));
         assert!(app.on_the_bench());
-        assert_eq!(fields(&app), fresh);
+        assert!(fields(&app) == fresh);
 
         stroke(&mut app);
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
         assert!(!app.on_the_bench());
         assert_eq!(app.doc.body_count(), bodies);
-        assert_eq!(fields(&app), before, "the document did not come back as it was");
+        assert!(fields(&app) == before, "the document did not come back as it was");
         assert_eq!(app.history.stats().undo_entries, undo_entries);
         assert_eq!(app.unsaved, unsaved);
         assert_eq!(seen_from(&app.camera), seen_from(&camera), "the view of the document moved");
@@ -406,7 +411,7 @@ mod tests {
         assert_eq!(app.brush.strength, 0.6);
         // And the document's own undo still undoes the document.
         update(&mut app, Message::Undo);
-        assert_ne!(fields(&app), before);
+        assert!(fields(&app) != before);
 
         // Leaving when not there, and a fresh piece when not there, are
         // nothing.
@@ -414,7 +419,7 @@ mod tests {
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
         update(&mut app, Message::Workbench(WorkbenchMessage::Fresh));
         assert!(!app.on_the_bench());
-        assert_eq!(fields(&app), now);
+        assert!(fields(&app) == now);
     }
 
     /// The field of view changed on the bench is the field of view the
@@ -444,15 +449,15 @@ mod tests {
         let active = app.doc.index_of(app.doc.active()).expect("a body in hand");
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Copy)));
         assert_eq!(app.doc.body_count(), 1);
-        assert_eq!(fields(&app)[0], before[active], "the piece is not a copy of the body in hand");
+        assert!(fields(&app)[0] == before[active], "the piece is not a copy of the body in hand");
         assert_eq!(seen_from(&app.camera), seen_from(&camera), "the view moved");
         stroke(&mut app);
-        assert_ne!(fields(&app)[0], before[active]);
+        assert!(fields(&app)[0] != before[active]);
         // A fresh piece is the body again, as the document has it.
         update(&mut app, Message::Workbench(WorkbenchMessage::Fresh));
-        assert_eq!(fields(&app)[0], before[active]);
+        assert!(fields(&app)[0] == before[active]);
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
-        assert_eq!(fields(&app), before);
+        assert!(fields(&app) == before);
     }
 
     /// Anything that is about the document as something to keep puts the
@@ -484,7 +489,7 @@ mod tests {
             !app.on_the_bench(),
             "a save was begun with the test piece in the document's place"
         );
-        assert_eq!(fields(&app), before);
+        assert!(fields(&app) == before);
         assert!(app.unsaved, "the document's unsaved work was forgotten");
     }
 
@@ -501,7 +506,7 @@ mod tests {
         assert!(app.on_the_bench(), "typing a name left the workbench");
         update(&mut app, Message::Shelf(ShelfMessage::SaveHere));
         assert!(!app.on_the_bench(), "the shelf saved with the test piece in the model's place");
-        assert_eq!(fields(&app), before, "what was saved is not the model");
+        assert!(fields(&app) == before, "what was saved is not the model");
         assert!(!app.unsaved, "the model's work is still marked unsaved after the save");
         assert_eq!(app.status, "saving kept…");
     }

@@ -29,11 +29,12 @@ use rustc_hash::FxHashSet;
 use contracts::debug_requires;
 
 use super::decal_slots::{SlotInk, Slots};
-use super::field::{PaintField, PaintVisit, Rgba, bricks_between};
+use super::field::{PaintField, Rgba, bricks_between};
 use super::stroke::{Lays, Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::mask::free;
 use crate::volume::Volume;
+use crate::volume::plan::{Visit, visits_of};
 
 /// A picture: sRGB colour and straight alpha, row by row from the top.
 #[derive(Debug, Clone, PartialEq)]
@@ -265,19 +266,9 @@ impl Volume {
         // given its paint back, as is the rest of a brick this one is in.
         if let Some((was_lo, was_hi)) = also {
             let (lo_all, hi_all) = (lo.min(was_lo), hi.max(was_hi));
-            for coord in
-                bricks_between(BrickCoord::containing(lo_all).0, BrickCoord::containing(hi_all).0)
-            {
-                if done.contains(&coord) {
-                    continue;
-                }
-                let origin = coord.origin();
-                let (from, to) = (lo_all.max(origin), hi_all.min(coord.max_voxel()));
-                if from.cmpgt(to).any() {
-                    continue;
-                }
-                self.edit_paint_over(from, to, |_, _, _, before, _| before);
-            }
+            let mut rest: Vec<Visit> =
+                visits_of(lo_all, hi_all).filter(|visit| !done.contains(&visit.coord)).collect();
+            self.edit_paint_bricks(&mut rest, |(), _, _, _, _, before, _| before);
         }
         (lo, hi)
     }
@@ -409,8 +400,8 @@ impl Volume {
                                 continue;
                             };
                             // The normal by central differences of the
-                            // stored field: six lookups, where the
-                            // trilinear gradient is forty-eight.
+                            // stored field: six voxels, where the
+                            // trilinear gradient blends forty-eight.
                             let sample = |step: IVec3| self.sample_voxel(voxel + step);
                             let normal = Vec3::new(
                                 sample(IVec3::X) - sample(-IVec3::X),
@@ -436,7 +427,7 @@ impl Volume {
 
     /// Lay what [`Self::dab_takes`] worked out on the paint field held, a
     /// brick at a time across every core, as a stroke is
-    /// (`Volume::edit_paint_across_cores`): `lay` is given what a voxel
+    /// (`Volume::edit_paint_bricks`): `lay` is given what a voxel
     /// takes, the paint it had before the stroke, and how free of the mask
     /// it is, 0..=1. Returns the bricks it laid in.
     fn lay_takes<T: Copy + Send>(
@@ -446,14 +437,14 @@ impl Volume {
         lay: impl Fn(T, Rgba, f32) -> Rgba + Sync,
     ) -> FxHashSet<BrickCoord> {
         let done: FxHashSet<BrickCoord> = takes.iter().map(|(coord, _)| *coord).collect();
-        let mut visits: Vec<PaintVisit<BrickTakes<T>>> = takes
+        let mut visits: Vec<Visit<BrickTakes<T>>> = takes
             .into_iter()
             .map(|(coord, take)| {
                 let origin = coord.origin();
-                PaintVisit { coord, lo: lo.max(origin), hi: hi.min(coord.max_voxel()), state: take }
+                Visit { coord, lo: lo.max(origin), hi: hi.min(coord.max_voxel()), state: take }
             })
             .collect();
-        self.edit_paint_across_cores(&mut visits, |take, _, index, _, _, before, protection| {
+        self.edit_paint_bricks(&mut visits, |take, _, index, _, _, before, protection| {
             let free = free(protection);
             lay(take[index], before, free)
         });

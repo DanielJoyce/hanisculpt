@@ -161,7 +161,7 @@ mod way;
 pub(crate) use frame::Frame;
 pub use laid::laid_reach;
 pub(crate) use laid::{LaidScratch, laid_margin};
-pub use press::{PRESS_BRUSH, PRESS_SWEEPS, PressProgress, SmoothedAllOver, press_gain};
+pub use press::{PRESS_BRUSH, PRESS_SWEEPS, SmoothedAllOver, press_gain};
 
 /// How far a brush's smoothing reaches, as a share of its radius: the width
 /// `σ` of the Gaussian, in voxels, is this times the radius.

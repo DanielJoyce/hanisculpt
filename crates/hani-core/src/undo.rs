@@ -459,6 +459,27 @@ pub enum Change {
 }
 
 impl Change {
+    /// Whether this is of what a body is made of (its field, its mask, its
+    /// paint and their layers) or of which bodies there are, and not of a row's
+    /// settings alone. See [`History::content_revision`].
+    fn is_of_content(&self) -> bool {
+        match self {
+            Change::Bricks { .. }
+            | Change::NodeAdded { .. }
+            | Change::NodeRemoved { .. }
+            | Change::WholeMask { .. }
+            | Change::WholeVolume { .. }
+            | Change::Layers { .. }
+            | Change::LayersAdded { .. }
+            | Change::LayerSettings { .. }
+            | Change::LayersTaken { .. } => true,
+            Change::Outline { .. }
+            | Change::Boolean { .. }
+            | Change::SymmetryFrame { .. }
+            | Change::Symmetry { .. } => false,
+        }
+    }
+
     /// Put this change into the document and hand back the change that would
     /// put the document back as it was.
     fn apply(self, doc: &mut Document) -> Self {
@@ -740,6 +761,12 @@ impl Entry {
         self.changes.iter().any(|change| matches!(change, Change::NodeRemoved { .. }))
     }
 
+    /// Whether any of it is of what a body is made of. See
+    /// [`History::content_revision`].
+    fn is_of_content(&self) -> bool {
+        self.changes.iter().any(Change::is_of_content)
+    }
+
     /// The first node this entry names, which is what the caller selects or
     /// reports on.
     fn first_node(&self) -> Option<NodeId> {
@@ -862,6 +889,9 @@ pub struct History {
     dropped_bodies: usize,
     /// One more at every push, undo and redo. See [`History::revision`].
     revision: u64,
+    /// The same, of the entries that changed what a body is made of. See
+    /// [`History::content_revision`].
+    content_revision: u64,
 }
 
 impl History {
@@ -872,6 +902,26 @@ impl History {
     /// `app/layers.rs`.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// [`History::revision`] for the entries that changed what a body is made
+    /// of or which bodies there are: a row renamed, hidden or combined another
+    /// way leaves it where it is. For work on a copy of the bodies, which asks
+    /// at its end whether they are the ones it copied (`app/long_work.rs`).
+    ///
+    /// A body's own counts do not say it alone: an undo that puts a whole
+    /// stack of layers back puts their paint's counts back with it, and the
+    /// stroke after it comes to a number that was there before, over other
+    /// paint.
+    pub fn content_revision(&self) -> u64 {
+        self.content_revision
+    }
+
+    /// One more thing has happened to the history, over an entry that is of a
+    /// body's content or is not.
+    fn count(&mut self, of_content: bool) {
+        self.revision += 1;
+        self.content_revision += u64::from(of_content);
     }
 
     /// The stroke budget is a parameter and the reclaim allowance is not,
@@ -891,6 +941,7 @@ impl History {
             dropped: 0,
             dropped_bodies: 0,
             revision: 0,
+            content_revision: 0,
         }
     }
 
@@ -905,8 +956,8 @@ impl History {
         }
         self.bytes += entry.stroke_bytes;
         self.reclaim_bytes += entry.reclaim_bytes;
+        self.count(entry.is_of_content());
         self.undo.push_back(entry);
-        self.revision += 1;
         self.clear_redo();
         self.trim();
     }
@@ -1015,7 +1066,7 @@ impl History {
             return UndoOutcome::Refused(hidden);
         }
         let entry = self.undo.pop_back().expect("checked just above");
-        self.revision += 1;
+        self.count(entry.is_of_content());
         self.apply(entry, doc, |history, inverse| history.redo.push_back(inverse))
     }
 
@@ -1033,7 +1084,7 @@ impl History {
             return UndoOutcome::Refused(hidden);
         }
         let entry = self.redo.pop_back().expect("checked just above");
-        self.revision += 1;
+        self.count(entry.is_of_content());
         self.apply(entry, doc, |history, inverse| history.undo.push_back(inverse))
     }
 
@@ -1075,7 +1126,7 @@ impl History {
         self.reclaim_bytes = 0;
         self.dropped = 0;
         self.dropped_bodies = 0;
-        self.revision += 1;
+        self.count(true);
     }
 
     pub fn stats(&self) -> HistoryStats {
@@ -1123,11 +1174,11 @@ mod tests {
     /// `Dense` fallback exists for, which is also the weight these budgets were
     /// written against: 131,104 bytes an entry.
     fn incompressible_brick() -> Brick {
-        let mut values = Box::new([0.0f32; crate::BRICK_VOXELS]);
-        for (index, slot) in values.iter_mut().enumerate() {
+        let mut brick = Brick::dense_filled(0.0);
+        for (index, slot) in brick.make_dense().iter_mut().enumerate() {
             *slot = f32::from_bits(0x3f00_0000 | (index as u32 & 0xffff));
         }
-        Brick::Dense(values)
+        brick
     }
 
     fn sculpted() -> (Document, Brush, BrushScratch) {
@@ -1135,6 +1186,49 @@ mod tests {
         doc.active_volume_mut().seed_sphere(Vec3::ZERO, 24.0);
         let brush = Brush { kind: BrushKind::Draw, radius: 8.0, strength: 0.4, ..Brush::default() };
         (doc, brush, BrushScratch::new())
+    }
+
+    /// An entry of what a body is made of, or of which there are, counts for
+    /// both when it is pushed, undone and redone; one of a row's settings
+    /// alone counts for the history and not for the content.
+    #[test]
+    fn a_rows_settings_are_no_change_of_the_content() {
+        let (mut doc, brush, mut scratch) = sculpted();
+        let mut history = History::new(1 << 20);
+        let body = doc.active();
+        let top = Vec3::new(0.0, 0.0, 24.0);
+        let of_content = [
+            stroke(&mut doc, &brush, &mut scratch, top),
+            mask_stroke(&mut doc, &brush, top, crate::MaskOp::Raise),
+            Entry::new(vec![Change::Layers {
+                body,
+                state: Box::new(doc.active_volume().layer_state()),
+            }]),
+        ];
+        let of_a_row = [
+            Change::Boolean { id: body, state: doc.bool_state(body) },
+            Change::Outline { before: doc.outline(), after: doc.outline() },
+        ]
+        .map(|change| Entry::new(vec![change]));
+        let all = of_content.into_iter().map(|entry| (entry, 1));
+        for (entry, counts) in all.chain(of_a_row.into_iter().map(|entry| (entry, 0))) {
+            let what = format!("{:?}", entry.changes.first().map(std::mem::discriminant));
+            let mut at = (history.revision(), history.content_revision());
+            let mut went_on = |history: &History, did: &str| {
+                let now = (history.revision(), history.content_revision());
+                assert_eq!(now, (at.0 + 1, at.1 + counts), "{what} {did}");
+                at = now;
+            };
+            history.push(entry);
+            went_on(&history, "pushed");
+            undo(&mut history, &mut doc);
+            went_on(&history, "undone");
+            redo(&mut history, &mut doc);
+            went_on(&history, "redone");
+        }
+        let before = history.content_revision();
+        history.clear();
+        assert_ne!(history.content_revision(), before, "a history cleared is another document's");
     }
 
     /// One MASK stroke on the active body, as one entry.
@@ -1894,7 +1988,7 @@ mod tests {
         assert_eq!(mask_prior_bytes(Some(&MaskBrick::Uniform(200))), 32);
         assert_eq!(mask_prior_bytes(None), 32);
 
-        let field = Brick::Dense(Box::new([0.0; crate::BRICK_VOXELS]));
+        let field = Brick::dense_filled(0.0);
         // What it used to cost, and what the predictor must no longer quote.
         assert_eq!(size_of::<(BrickCoord, Option<Brick>)>() + field.heap_bytes(), 131_104);
         // One value throughout is one run.
@@ -1915,7 +2009,8 @@ mod tests {
     /// back a brick that looks right in a debugger and is not what was there.
     #[test]
     fn an_encoded_brick_restores_bit_for_bit() {
-        let mut values = [crate::OUTSIDE; crate::BRICK_VOXELS];
+        let mut original = Brick::dense_filled(crate::OUTSIDE);
+        let values = original.make_dense();
         // A shell of varying distance in a saturated field, which is the shape
         // every real brick has.
         for (index, slot) in values.iter_mut().enumerate().take(4096).skip(1000) {
@@ -1927,7 +2022,7 @@ mod tests {
         for slot in values.iter_mut().take(30_000).skip(20_000) {
             *slot = crate::INSIDE;
         }
-        let original = Brick::Dense(Box::new(values));
+        let values = *values;
 
         let encoded = StoredBrick::encode(&original);
         assert_eq!(encoded.heap_bytes(), original.encoded_bytes(), "predictor disagrees");

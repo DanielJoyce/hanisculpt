@@ -23,6 +23,151 @@ before it, see the
 
 ## Unreleased
 
+### Changed: finer and coarser are quicker, and no longer hold the window
+
+The *finer* and *coarser* buttons of RESOLUTION stopped the window until
+every body was made again, which on a large painted model took seconds. *finer*
+now takes about a tenth of that time there, and both work beside the window: look
+round, change a brush or save while the status line says how far they are.
+What they make is the same, and it still clears undo. A large model still
+catches for a moment when they are done.
+
+Change the model before they are done and what they were making is thrown
+away, and the status line says *not resampled*. One such work runs at a time,
+a *Smooth* of a whole body among them; a second is refused. One that
+finishes while a card is open, *Split*'s for one, or while you are on the
+workbench, waits until you are back at the model, and until then another is
+still refused. While one runs or waits it takes more memory than it did, for
+what it has made. In the browser it still holds the page.
+
+*Smooth* of a whole body is now also thrown away if you change its mask or
+its paint, or the working size, before it is done, and leaves in hand a paint
+layer you chose meanwhile.
+
+### Changed: duplicating a painted model is quicker
+
+Duplicating a body copied all of its mask and paint, and on a large painted
+model the window stopped for it. Now only the parts you change afterwards are
+copied, when you change them, as was so already of the shape. Making the
+duplicate's mesh takes as long as before, so on such a model the window still
+stops, for about half the time.
+
+### Changed: turning, scaling and bending a model are quicker
+
+Turning a model is quicker, and so are scaling, twisting, bending and tapering
+one. A model with paint or a mask gains the most: a large painted one scales in
+about a quarter of the time, and turns in about two thirds of it. A quarter turn
+is quicker only for such a model. What they make is the same.
+
+### Changed: letting go of a turned or stretched model holds the window less
+
+After a turn, an uneven scale, a twist, a bend or an inflate the distances round
+the surface are put right again, and on a large model that held the window for up
+to two seconds. It now takes about a tenth of a second there. The rest of
+letting go takes as long as it did, but for an inflate, where it is quicker too:
+1.8 seconds in place of 2.8 on such a model. What comes out is the same.
+
+### Changed: a Move over a masked model and a big mask brush are quicker
+
+Dragging a large Move over a model that is part masked took up to a third of
+a second at each step on a finely detailed model. It now takes under a tenth,
+and the whole drag about a quarter of the time. A Move over paint gains too,
+and so does a large mask brush: a stamp of 10 mm takes about a sixth of the
+time to mask or unmask, and a third to blur. What they make is the same,
+but for a mask stroke whose key changed partway through, which is next.
+
+### Fixed: Ctrl pressed or let go partway through a mask stroke turned it
+
+A stroke of the mask now masks or unmasks as Ctrl, Alt, the pen's Invert
+button or its eraser end had it when the button went down, and keeps to it
+until the button comes up, as a stroke of a sculpt brush does and as Shift
+already did. Until now the rest of the stroke went the other way, and could
+leave a hard step, from free to fully masked, where it turned. A mask stroke
+pressed beside the model and dragged onto it is now a stroke of its own too.
+Until now it was held back by what the stroke before it had given, and could
+do nothing at all.
+
+### Changed: merging a painted body, and sculpting on one, are quicker
+
+Merging a large painted body into another held the window for seconds. It now
+takes about a ninth of that. A Draw or a Smooth over paint costs about two
+thirds of what it did. What they leave is the same.
+
+### Changed: a drawn cut and a large Revolve are quicker
+
+A cut along a curved or freehand line, or round a loop, and a Revolve of a
+detailed line, compared every part of the model with every point of the
+line. They now look only at the points near by. What they make is the same.
+A freehand line full of small wiggles gains the most; one hatched back and
+forth gains less and, where it is dense, still takes near half a second. A big
+ring gains too, though it still takes a moment. A straight cut costs what it
+did.
+
+A curved cut that crosses a body and moves none of its surface now says that
+it *found nothing to remove*, and leaves no step to undo.
+
+### Changed: a large displacement map keeps up with the pointer
+
+*Stud*, *Horn*, *Shingle* and the maps you take in lagged a quarter of a
+second and more behind the pointer when dragged out large, and more with
+mirrors or copies round an axis. At its largest a map now takes a sixth
+of the time a move or less, and a third or less with mirrors or copies.
+The copy of the model it made, up to 256 MB and kept until HaniSculpt was
+closed, is no longer made.
+
+On a small part, or on thin or uneven ground, a map about as wide as what
+it was set on could be set down with square pieces of it missing. It no
+longer is. Elsewhere what is set down is the same as before.
+
+### Changed: a stroke along a sketched line is laid as you watch
+
+A long line stroked with Apply held the window until the whole of it was
+laid. It is now laid over the frames that follow, drawn as it goes, with
+*laying the stroke* on the status line, and is still one step to undo. A
+Smooth laid along a line now smooths as one drawn by hand does.
+
+A fast flick of a stamp that is still being laid no longer lands all at once
+because Shift, Ctrl or Alt is held or a finger moves.
+
+### Changed: you can go on working while a project is saved
+
+*Save* and *Save as* held the window still until the file was on the disk,
+however slow the disk. The file is now written in the background, and holds
+the sculpt as it was when you pressed Save, whatever you do to it
+meanwhile. The status line says *saving* until the file is safely down, then
+*saved*, and the `*` in the title goes only then, and stays if you have
+changed something since. Quitting, *New*, *Open*,
+*Import* and a restart into an update wait for the save, and if it fails
+they do not go ahead: your work is still there, the file you had is as it
+was, and the status line says why. A sculpt that takes more than half the
+memory ceiling is still saved with the window held, since the copy to write
+from might not fit. In the browser nothing has changed.
+
+The autosave is now read back and checked before it takes the place of the
+one before, as a save always was.
+
+### Fixed: *Open* and *Import* could replace work without asking
+
+They ask about unsaved work before the file chooser is up. What you did
+while it was up, or while a model was being read, went when the file came
+in, with no question. That is now asked about before anything is replaced,
+and you are not asked twice about the same work. If you let your work go
+and then choose no file, it is still marked as not saved.
+
+### Fixed: an autosave that failed was tried again without a pause
+
+On a full disk it began again as soon as it had failed, for as long as the
+window was open, and said nothing. It is now tried again two minutes later
+at the soonest, and the status line says once that it failed.
+
+### Changed: a copy of a large body is made at once
+
+Duplicating a body, or anything else that begins from a copy of one, no
+longer copies all its voxels first. The copy shares them with the body it
+came from, and each part gets voxels of its own when one of the two is
+changed there. On an unpainted body of 577 MB the copying took a quarter of a
+second and now takes 5 ms; its mesh takes as long as before.
+
 ### Changed: Shift in Paint blends the paint, and never touches the shape
 
 A stroke with Shift held in Paint, or with a pen's Smooth button,
@@ -47,6 +192,34 @@ where the loop circles empty space, nor on the far side of the model, nor,
 for the cut, where the mask protects the surface. While the view turns,
 pans or zooms under a closed shape, the shape is drawn without its
 shading, which comes back a moment after the view rests.
+
+### Fixed: a stroke interrupted before you let go could not be undone
+
+A stroke now ends whole when something interrupts it before you let the
+button go: another mouse button or the pen's barrel button, a number key,
+another brush or tool, undo, Preferences or another card opened, or a new
+sculpt. It stays on the model as it was drawn so far, and one undo takes
+it back. That goes for the sculpt brushes, the mask, paint, the stamp, and
+a smoothing with Shift. Until now the work of a stroke interrupted by
+another button stayed on the model with no undo of its own, one
+interrupted by a number key went on with the other brush, and one
+interrupted by Preferences never ended.
+
+A shape or a cable still being dragged out when any of these happens is
+dropped, and its outline goes with it. Until now the outline could stay on
+the screen, or the shape could be set down by the tool you changed to. A
+line of the cut half drawn when a card opens is dropped too, and a second
+button pressed while a ring of Part is drawn does nothing, as with a line.
+Undo or redo with a shape or a cable in hand drops that and does nothing
+more: until now undo took back the stroke before it as well.
+
+Undo and redo by a button of the SpaceMouse or of the pen do what the keys
+do while a body is being moved in Transform. Until now they left the move
+out of the history, and the stroke before it could not be taken back.
+
+A key held down is one press. Only **[** and **]**, undo and redo, and
+Backspace go on while they are held. Until now a number key, for one, took
+its brush up again at every repeat.
 
 ### Fixed: Shift pressed or let go partway through a stroke changed it
 

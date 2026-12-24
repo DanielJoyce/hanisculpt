@@ -20,15 +20,14 @@
 //!
 //! A body is smoothed all over, and on a figure of any size that is longer
 //! than a frame: measured in `docs/PERFORMANCE.md`. So a click copies the
-//! body and smooths the copy on a thread of its own, as the measuring of the
-//! worker threads does (`app/cores.rs`), and the status line says so. Each
-//! frame looks for it; when it is done it takes the body's place and its
-//! undo entry is pushed. A second click while one runs is refused, and the
-//! status line says why. If the body changed while it ran (a stroke, an
-//! undo, anything that went into the history), the smoothing is thrown away
-//! and the status line says that too: it was made from a body that is no
-//! longer there. In the web build, which has no threads to start, the click
-//! smooths on the window's thread and the window waits for it.
+//! body and smooths the copy beside the window (`app/long_work.rs`, which
+//! began here), and the status line says so. When it is done it takes the
+//! body's place and its undo entry is pushed. A second click while one runs
+//! is refused, and the status line says why. If the body changed while it ran
+//! (a stroke, an undo, anything that went into the history), the smoothing
+//! is thrown away and the status line says that too: it was made from a body
+//! that is no longer there. In the web build, which has no threads to start,
+//! the click smooths on the window's thread and the window waits for it.
 //!
 //! # In a combining folder
 //!
@@ -39,43 +38,33 @@
 //! The strength is not kept in a file: it is this session's, as the
 //! deformers' amounts and the shell's wall are.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-
 use glam::IVec3;
-use std::sync::Arc;
-
-use hani_core::brush::reach::{PressProgress, SmoothedAllOver};
+use hani_core::brush::reach::SmoothedAllOver;
 use hani_core::{NodeId, Volume};
 use iced::Element;
-use web_time::Instant;
 
 use super::Hani;
+use super::long_work::{Of, Ticket, Words};
 use crate::message::{Message, SmoothBodyMessage};
 
 /// The range of the strength, which a setting is clamped to.
 pub(super) const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 
-/// A smoothing worked out on its own thread.
-#[derive(Debug)]
-struct Running {
+/// A smoothing, worked out: the body it is of, the copy smoothed, and what
+/// the status line says of it.
+struct Smoothed {
     body: NodeId,
     name: String,
     strength: f32,
-    started: Instant,
-    /// What the body and the history were when it began: if either has
-    /// moved on, the smoothing is of a body that is no longer there.
-    generation: u64,
-    history: hani_core::HistoryStats,
-    done: Receiver<(Volume, SmoothedAllOver)>,
-    /// How far through it the worker is: the status line's.
-    progress: Arc<PressProgress>,
+    volume: Volume,
+    all_over: SmoothedAllOver,
 }
 
 /// What the application holds for the button.
 #[derive(Debug)]
 pub(super) struct SmoothBodyState {
     pub strength: f32,
-    running: Option<Running>,
+    running: Option<Ticket>,
 }
 
 impl Default for SmoothBodyState {
@@ -85,10 +74,10 @@ impl Default for SmoothBodyState {
 }
 
 impl SmoothBodyState {
-    /// Whether a smoothing is being worked out: a reason for frames, as
-    /// the frame looks for it (`app/redraw.rs`).
+    /// Whether a smoothing is being worked out: a reason for frames
+    /// (`app/redraw.rs`).
     pub(super) fn is_running(&self) -> bool {
-        self.running.is_some()
+        self.running.as_ref().is_some_and(Ticket::is_running)
     }
 }
 
@@ -108,8 +97,7 @@ impl Hani {
 
     /// Start smoothing the body in hand, or say why not.
     fn smooth_active_body(&mut self) {
-        if let Some(running) = &self.smooth_body.running {
-            self.status = format!("still smoothing {}", running.name);
+        if self.still_at_long_work() {
             return;
         }
         let body = self.doc.active();
@@ -124,83 +112,37 @@ impl Hani {
             return;
         }
         let strength = self.smooth_body.strength;
-        let generation = volume.field_generation();
         let mut copy = volume.duplicated(IVec3::ZERO);
-        let (send, done) = mpsc::channel();
-        let progress = Arc::new(PressProgress::default());
-        let telling = Arc::clone(&progress);
-        let work = move || {
+        let words = Words {
+            doing: format!("smoothing {name}"),
+            not_done: format!("{name} not smoothed"),
+            stopped: "the smoothing stopped",
+            changed: "it changed while it was being smoothed",
+        };
+        self.smooth_body.running = self.begin_long_work(words, Of::Body(body), move |progress| {
             // A copy comes with every brick marked for the mesher; only
             // those the smoothing writes are to be meshed again. A press
             // writes every brick the surface is in, so that is most of
             // what is meshed: the deep inside and the far outside are not.
             copy.take_dirty(&mut Vec::new());
-            let smoothed = copy.smooth_all_over_telling(strength, &telling);
-            // The window may have closed; nothing then waits for it.
-            let _ = send.send((copy, smoothed));
-        };
-        // The web build has no thread to hand it to, so there the window
-        // waits for it, and the next frame puts it in place.
-        #[cfg(target_arch = "wasm32")]
-        work();
-        #[cfg(not(target_arch = "wasm32"))]
-        if std::thread::Builder::new().name("smooth body".to_string()).spawn(work).is_err() {
-            self.status = format!("{name} not smoothed: no thread could be started for it");
-            return;
-        }
-        self.status = format!("smoothing {name}");
-        self.smooth_body.running = Some(Running {
-            body,
-            name,
-            strength,
-            started: Instant::now(),
-            generation,
-            history: self.history.stats(),
-            done,
-            progress,
+            let all_over = copy.smooth_all_over_telling(strength, progress);
+            let smoothed = Smoothed { body, name, strength, volume: copy, all_over };
+            Box::new(move |app, took| app.put_smoothed_in_place(smoothed, took))
         });
     }
 
-    /// Once a frame: put a finished smoothing in place, as one undo entry.
-    pub(super) fn smooth_body_frame(&mut self) {
-        let Some(running) = &self.smooth_body.running else {
+    /// Put a finished smoothing in place, as one undo entry.
+    fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
+        let Smoothed { body, name, strength, mut volume, all_over } = smoothed;
+        let Some(edit) = all_over.edit else {
+            self.status = format!("{name} not smoothed: nothing there to smooth");
             return;
         };
-        // A stroke on the body is finished before its smoothing is looked at.
-        if self.doc.volume(running.body).is_some_and(Volume::is_recording) {
-            return;
+        // Which layer paint goes to is a choice and no change to the body, so
+        // one made while it was being smoothed stands.
+        if let Some(live) = self.doc.volume(body) {
+            volume.set_active_layer(live.layers().active());
         }
-        let (volume, smoothed) = match running.done.try_recv() {
-            Ok(done) => done,
-            // How far it is, on the status line, a frame at a time: the
-            // window asks for frames while it runs (`app/redraw.rs`).
-            Err(TryRecvError::Empty) => {
-                let percent = running.progress.thousandths() / 10;
-                self.status = format!("smoothing {} {percent}%", running.name);
-                return;
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.status = format!("{} not smoothed: the smoothing stopped", running.name);
-                self.smooth_body.running = None;
-                return;
-            }
-        };
-        let Some(running) = self.smooth_body.running.take() else {
-            return;
-        };
-        let unchanged = self.history.stats() == running.history
-            && self.doc.volume(running.body).map(Volume::field_generation)
-                == Some(running.generation);
-        if !unchanged {
-            self.status =
-                format!("{} not smoothed: it changed while it was being smoothed", running.name);
-            return;
-        }
-        let Some(edit) = smoothed.edit else {
-            self.status = format!("{} not smoothed: nothing there to smooth", running.name);
-            return;
-        };
-        let body = running.body;
         let Some(previous) = self.doc.replace_volume(body, volume) else {
             return;
         };
@@ -226,12 +168,8 @@ impl Hani {
         self.unsaved = true;
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
-        self.status = format!(
-            "smoothed {} at {:.2} ({:.0} ms)",
-            running.name,
-            running.strength,
-            running.started.elapsed().as_secs_f64() * 1000.0
-        );
+        self.status =
+            format!("smoothed {} at {:.2} ({:.0} ms)", name, strength, took.as_secs_f64() * 1000.0);
     }
 
     /// The row: the strength and the button.
@@ -290,12 +228,22 @@ mod tests {
         settle(app);
     }
 
-    /// The starting ball with a bump on its top: a small ball let into it.
+    /// The starting ball with a bump on its top.
+    fn bumped() -> (Hani, Vec3, f32) {
+        with_a_bump(app())
+    }
+
+    /// A 10 mm ball with one, for the tests that smooth and look at
+    /// nothing else (issue 650).
+    fn bumped_small() -> (Hani, Vec3, f32) {
+        with_a_bump(crate::app::test_support::with_ball(10.0))
+    }
+
+    /// `app` with a bump on the top of its ball: a small ball let into it.
     /// Its middle on the ball's surface: a knob on a neck, with its middle
     /// above it, keeps its top the first click while its neck fills (see
     /// `hani_core::brush::reach`, `a_knob_on_a_neck_comes_down_and_never_up`).
-    fn bumped() -> (Hani, Vec3, f32) {
-        let mut app = app();
+    fn with_a_bump(mut app: Hani) -> (Hani, Vec3, f32) {
         let (low, high) = app.doc.active_volume().surface_bounds().expect("the ball");
         let centre = (low + high) * 0.5;
         let top = centre + Vec3::Y * height(&app, centre);
@@ -337,7 +285,7 @@ mod tests {
 
     #[test]
     fn a_click_lowers_a_bump_and_undo_puts_it_back_to_the_bit() {
-        let (mut app, centre, _) = bumped();
+        let (mut app, centre, _) = bumped_small();
         let was = height(&app, centre);
         let original = digest(&app);
         let entries = app.history.stats();
@@ -353,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_second_click_smooths_further() {
-        let (mut app, centre, _) = bumped();
+        let (mut app, centre, _) = bumped_small();
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(1.0)));
         click(&mut app);
         let once = height(&app, centre);
@@ -366,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_click_while_one_runs_is_refused() {
-        let (mut app, _, _) = bumped();
+        let (mut app, _, _) = bumped_small();
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
         assert!(app.status.starts_with("still smoothing"), "{}", app.status);

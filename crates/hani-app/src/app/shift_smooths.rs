@@ -20,13 +20,13 @@
 //! in Sculpt is one of Sculpt's: Shift smooths the shape there.
 //!
 //! A stroke is what it began as. Whether it smooths is taken at its press,
-//! carried in its drag (`Begun`, in `DragKind::Sculpt`, `DragKind::Masking`
-//! and the sketch's `DragKind::Cutting`) and held until the button comes
-//! up: Shift going
+//! carried in its drag (`Begun`, in `DragKind::Sculpt` and the sketch's
+//! `DragKind::Cutting`) and held until the button comes up: Shift going
 //! down in the middle of a stroke of Draw does not make it a smoothing, and
 //! let go in the middle of a smoothing does not make it Draw again. The
 //! maintainer, 2026-12-21: "In general shift should be disabled while in a
-//! stroke." Carried in the drag, the choice goes with it, by whatever road
+//! stroke." A stroke of the mask carries its whole op (`DragKind::Masking`),
+//! so whether it raises or lowers waits for the button too. Carried in the drag, the choice goes with it, by whatever road
 //! the drag ends.
 //!
 //! A line drawn on the Stroke strip or the mask's strip that applies at its
@@ -36,16 +36,17 @@
 //! Enter, the closing click of a Polyline or a Curve, Edit on) reads the
 //! keys at that press, even with a knot of the sketch held. Which it is,
 //! `Hani::sketch_event` is told by its caller, and passes on as a `Begun`:
-//! the Apply asks no drag. While the sketch's drag is held, the ring and
-//! the bar show what its release would apply.
+//! the Apply asks no drag. While a line's drag is held, the ring and the bar
+//! show what its release would apply; while a knot's is, whose release
+//! applies nothing, what an Apply now would.
 //!
 //! Here is the rule, once: [`Hani::smoothing`] and [`Hani::smooths_over`],
 //! each the stroke's while one is under way and the keys' otherwise. They
 //! are asked by the press (`Hani::sculpt_to`), the brush a stroke runs
 //! with, what the tool in hand reads (`Hani::tool_in_hand`, and through it
 //! the bar, the Space card, the ring, the S and U drags and the brackets),
-//! the prompts and the release (`Hani::release_the_press`). The Tool tab
-//! stays the tool in hand's, as it stays Draw's under Shift.
+//! and the prompts. The Tool tab stays the tool in hand's, as it stays
+//! Draw's under Shift.
 //!
 //! Over something to set down, in Sculpt only: in Transform's Place a part
 //! in hand is set down whatever keys are held, as before, and Shift begins
@@ -55,6 +56,7 @@
 use super::picture_in_hand::Bench;
 use super::{DragKind, Hani, Tool};
 use crate::message::{Message, PaintTouch, PointerEvent, Workspace};
+use hani_core::MaskOp;
 
 /// Whether a stroke smooths, taken at its press and held to its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,11 +89,14 @@ impl Hani {
     }
 
     /// What the stroke or the sketch's drag under way began as, if one is.
+    /// None while a knot of a sketch up in Edit is dragged: the Apply is
+    /// still to come, and reads the keys at its own press (issue 609).
     fn begun(&self) -> Option<Begun> {
         match self.drag?.kind {
-            DragKind::Sculpt(_, begun) | DragKind::Masking(begun) | DragKind::Cutting(_, begun) => {
-                Some(begun)
-            }
+            DragKind::Cutting(..) if self.sketch.sketcher.editing() => None,
+            DragKind::Sculpt(_, begun) | DragKind::Cutting(_, begun) => Some(begun),
+            DragKind::Masking(MaskOp::Blur) => Some(Begun::Smooths),
+            DragKind::Masking(MaskOp::Raise | MaskOp::Lower) => Some(Begun::AsItIs),
             _ => None,
         }
     }
@@ -131,42 +136,16 @@ impl Hani {
         if self.blends_by_shift() { PaintTouch::Smooth } else { self.touch.kind }
     }
 
-    /// At the press of a stroke that smooths over what is in hand: stop
-    /// drawing the preview of an insert's press that an earlier drag left
-    /// behind. At a press any press still held is stale, left by a drag that
-    /// ended without its release (a number key, a new document, a card
-    /// opened over it). The press itself is let go at the release
-    /// (`Hani::release_the_press`).
-    pub(super) fn drop_a_stale_preview(&mut self) {
-        if self.smooths_over() && !self.inserts.preview.is_empty() {
-            self.inserts.preview.clear();
-            self.refresh_overlay();
-        }
-    }
-
-    /// What the release of a drag of Sculpt or of the mask does with an
-    /// insert's press: sets down what it holds (`Hani::add_released`),
-    /// unless the drag smoothed over it. A smoothing sets nothing down and
-    /// lets go of whatever press another drag left behind, by whatever road
-    /// that drag ended. Its stroke was closed on that road, so nothing is
-    /// put back.
-    pub(super) fn release_the_press(&mut self) {
-        if self.smooths_over() {
-            self.let_go_of_the_press();
-        } else {
-            self.add_released();
-        }
-    }
-
     /// Whether the pointer's moves kept for the frame (`Hani::pointer_in`)
     /// go on waiting for it past `message`: a move, and, while a stroke of
-    /// Sculpt is under way, the keys changing or a button of the pen set to
-    /// Smooth or Invert pressed or let go. That stroke reads neither until
-    /// its release, and handling its moves early, in two lots where the
-    /// frame would have made one, lays a different stroke. Any other button
-    /// of the pen may run an action, so the moves are handled first.
+    /// Sculpt or the mask is under way, the keys changing or a button of the
+    /// pen set to Smooth or Invert pressed or let go. That stroke reads
+    /// neither until its release, and handling its moves early, in two lots
+    /// where the frame would have made one, lays a different stroke. Any
+    /// other button of the pen may run an action, so the moves are handled
+    /// first.
     pub(super) fn moves_wait_for(&self, message: &Message) -> bool {
-        let stroking = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..)));
+        let stroking = self.drag.is_some_and(|drag| drag.kind.is_a_stroke());
         match message {
             Message::Pointer(PointerEvent::Moved { .. }) => true,
             Message::Pointer(PointerEvent::Modifiers { .. }) => stroking,

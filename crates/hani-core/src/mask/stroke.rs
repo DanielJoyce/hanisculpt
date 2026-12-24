@@ -26,18 +26,25 @@
 //! share again of what is left, as a second coat of paint does
 //! (`paint/stroke.rs` lays its coats the same way).
 //!
+//! **A stroke goes one way.** It is made with its [`MaskOp`] and a stamp is
+//! not given one: what it has given a voxel is a share of the way to one
+//! target, and says nothing of the way to another. So a brick that already
+//! holds the target throughout can be passed over with nothing noted of it.
+//! While a stamp was given its op, a stroke could turn in the middle, and
+//! left a step of up to 255 where it did.
+//!
 //! Blur has no target and is left to [`Brush::blur_mask_symmetric`], which
 //! is here too, as is the [`MaskOp`] a stroke is given.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 
-use glam::{IVec3, Vec3};
+use glam::Vec3;
 
-use crate::brick::{BRICK_VOXELS, BrickCoord, brick_index};
+use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::{PROTECTED, UNMASKED};
-use crate::volume::Volume;
+use crate::volume::plan::Visit;
+use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// What a mask stroke does to the protection under the brush.
 ///
@@ -80,31 +87,26 @@ impl Held {
     }
 }
 
-/// One stroke of the mask brush. See the module documentation.
-#[derive(Default)]
+/// One stroke of the mask brush, of one op from its first stamp to its last.
+/// Another stroke is another of these. See the module documentation.
 pub struct MaskStroke {
+    op: MaskOp,
     held: HashMap<BrickCoord, Held>,
 }
 
 impl MaskStroke {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Start a new stroke: what the last one reached is forgotten.
-    pub fn begin(&mut self) {
-        self.held.clear();
+    /// A stroke that is to do `op`, and has reached nothing yet.
+    pub fn new(op: MaskOp) -> Self {
+        Self { op, held: HashMap::new() }
     }
 
     /// Mask under one stamp of the stroke, and under its mirrors when
     /// symmetry is on, as [`Brush::blur_mask_symmetric`] does.
-    #[allow(clippy::too_many_arguments)]
     pub fn stamp(
         &mut self,
         brush: &Brush,
         volume: &mut Volume,
         stamp: &Stamp,
-        op: MaskOp,
         symmetry: Symmetry,
         centre: Vec3,
         scratch: &mut BrushScratch,
@@ -113,16 +115,17 @@ impl MaskStroke {
         // were laid under: their wider move is made before the mask changes.
         // See `brush/door.rs`.
         scratch.finish_frame(volume);
-        if op == MaskOp::Blur {
+        if self.op == MaskOp::Blur {
             brush.blur_mask_symmetric(volume, stamp, symmetry, centre, scratch);
             return;
         }
         for (_, twin) in symmetry.twins(centre).stamps(stamp) {
-            self.one(brush, volume, &twin, op);
+            self.one(brush, volume, &twin);
         }
     }
 
-    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp, op: MaskOp) {
+    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp) {
+        let op = self.op;
         if brush.radius <= 0.0 || brush.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
@@ -135,10 +138,27 @@ impl MaskStroke {
         let falloff = brush.falloff;
         let middle = stamp.centre;
         let radius_squared = brush.radius * brush.radius;
-        let target = if op == MaskOp::Raise { f32::from(PROTECTED) } else { f32::from(UNMASKED) };
-
-        let held = RefCell::new(std::mem::take(&mut self.held));
-        volume.edit_mask(lo, hi, |voxel: IVec3, position: Vec3, protection: u8| {
+        // Each brick with what the stroke has done to it, taken out for the
+        // stamp and put back after it, as a stroke of paint does with its
+        // coverage. A brick out of the ball is not reached, and one that is
+        // already everywhere what this lays has nothing to be given, now or
+        // by a later stamp, which lays the same.
+        let whole = if op == MaskOp::Raise { PROTECTED } else { UNMASKED };
+        let target = f32::from(whole);
+        let mut visits: Vec<Visit<Option<Held>>> = volume
+            .plan_mask(lo, hi, None, |preview| {
+                if out_of_the_ball(preview, middle, brush.radius, voxel_size)
+                    || preview.uniform == Some(whole)
+                {
+                    BrickVerdict::Skip
+                } else {
+                    BrickVerdict::Whole
+                }
+            })
+            .into_iter()
+            .map(|visit| visit.with(self.held.remove(&visit.coord)))
+            .collect();
+        volume.edit_mask_bricks(&mut visits, |held, _, index, position, protection| {
             let offset = position - middle;
             if offset.length_squared() >= radius_squared {
                 return protection;
@@ -149,11 +169,7 @@ impl MaskStroke {
             if weight == 0 {
                 return protection;
             }
-            let coord = BrickCoord::containing(voxel);
-            let local = voxel - coord.origin();
-            let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
-            let mut held = held.borrow_mut();
-            let brick = held.entry(coord).or_insert_with(Held::new);
+            let brick = held.get_or_insert_with(Held::new);
             if brick.most[index] == 0 {
                 brick.before[index] = protection;
             } else if weight <= brick.most[index] {
@@ -189,8 +205,22 @@ impl MaskStroke {
             };
             next.clamp(f32::from(UNMASKED), f32::from(PROTECTED)) as u8
         });
-        self.held = held.into_inner();
+        for visit in visits {
+            if let Some(held) = visit.state {
+                self.held.insert(visit.coord, held);
+            }
+        }
     }
+}
+
+/// Whether no voxel of the brick that a stamp's box covers is within
+/// `radius` of the stamp's middle. Grown by a voxel, so that this bounds the
+/// test each voxel makes and does not race the last bit of its rounding.
+fn out_of_the_ball(preview: &BrickPreview<u8>, middle: Vec3, radius: f32, voxel_size: f32) -> bool {
+    let slack = Vec3::splat(voxel_size);
+    let low = preview.lo.as_vec3() * voxel_size - slack;
+    let high = preview.hi.as_vec3() * voxel_size + slack;
+    middle.clamp(low, high).distance_squared(middle) >= radius * radius
 }
 
 impl Brush {
@@ -272,7 +302,19 @@ impl Brush {
         let centre = stamp.centre;
         let radius_squared = self.radius * self.radius;
 
-        volume.edit_mask(lo, hi, |voxel, position, protection| {
+        // A voxel is averaged with the six it touches, and an average of one
+        // value is that value: in a brick that holds one, only what is a voxel
+        // from something else can change.
+        let decide = |preview: &BrickPreview<u8>| {
+            if out_of_the_ball(preview, centre, self.radius, voxel_size) {
+                BrickVerdict::Skip
+            } else if preview.uniform.is_some() {
+                BrickVerdict::OnlyNearDifferentNeighbours
+            } else {
+                BrickVerdict::Whole
+            }
+        };
+        volume.edit_mask_where(lo, hi, Some(1), decide, |voxel, position, protection| {
             let offset = position - centre;
             if offset.length_squared() >= radius_squared {
                 return protection;
@@ -305,6 +347,7 @@ mod mask_tests;
 mod tests {
     use super::*;
     use crate::brush::{BrushDirection, FalloffCurve};
+    use glam::IVec3;
 
     /// A flat floor at z = 0 in a box, at one voxel a millimetre.
     fn floor() -> Volume {
@@ -321,13 +364,12 @@ mod tests {
 
     /// A stroke down the y axis, a stamp every `spacing` millimetres.
     fn stroke(volume: &mut Volume, brush: &Brush, op: MaskOp, spacing: f32) {
-        let mut stroke = MaskStroke::new();
-        stroke.begin();
+        let mut stroke = MaskStroke::new(op);
         let mut scratch = BrushScratch::new();
         let mut y = -30.0;
         while y <= 30.0 {
             let stamp = Stamp::new(Vec3::new(0.0, y, 0.0), Vec3::Z, BrushDirection::Add);
-            stroke.stamp(brush, volume, &stamp, op, Symmetry::default(), Vec3::ZERO, &mut scratch);
+            stroke.stamp(brush, volume, &stamp, Symmetry::default(), Vec3::ZERO, &mut scratch);
             y += spacing;
         }
     }
@@ -384,5 +426,60 @@ mod tests {
             assert!((f32::from(profile[x]) - want).abs() <= 1.5, "{x}: {profile:?} from {was:?}");
         }
         assert_eq!(profile[4..], was[4..], "past the eraser's radius");
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+    use crate::brush::BrushDirection;
+
+    /// The twin of the paint's `what_a_stamp_of_paint_costs`.
+    #[test]
+    #[ignore = "a measurement, not a claim: run by hand, in release"]
+    fn what_a_stamp_of_the_mask_costs() {
+        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0)] {
+            let brush = Brush { radius, ..Brush::default() };
+            // Twenty stamps a quarter of a radius apart, as a stroke lays
+            // them; the middle of eleven strokes, each on what the last left.
+            let mut volume = Volume::new(voxel);
+            volume.seed_sphere(Vec3::ZERO, 30.0);
+            let mut time_of = |op: MaskOp| {
+                let mut took: Vec<f64> = (0..11)
+                    .map(|_| {
+                        let mut stroke = MaskStroke::new(op);
+                        let mut scratch = BrushScratch::new();
+                        volume.begin_stroke();
+                        let started = web_time::Instant::now();
+                        for step in 0..20 {
+                            let at = Vec3::new(step as f32 * radius * 0.25, 0.0, 30.0);
+                            let stamp = Stamp::new(at, Vec3::Z, BrushDirection::Add);
+                            let off = Symmetry::OFF;
+                            stroke.stamp(
+                                &brush,
+                                &mut volume,
+                                &stamp,
+                                off,
+                                Vec3::ZERO,
+                                &mut scratch,
+                            );
+                        }
+                        let each = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
+                        let _ = volume.end_stroke();
+                        each
+                    })
+                    .collect();
+                took.sort_by(f64::total_cmp);
+                took[took.len() / 2]
+            };
+            let raise = time_of(MaskOp::Raise);
+            let blur = time_of(MaskOp::Blur);
+            let lower = time_of(MaskOp::Lower);
+            eprintln!(
+                "{:.0} voxels of radius at {voxel} mm: raise {raise:.3} ms a stamp, blur \
+                 {blur:.3}, lower {lower:.3}",
+                radius / voxel
+            );
+        }
     }
 }

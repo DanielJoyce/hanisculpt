@@ -143,6 +143,7 @@ use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, b
 use crate::brush::{Flip, Symmetry};
 use crate::mask::{MaskField, UNMASKED};
 use crate::sweep::Cutter;
+use crate::tally::{self, Grid, Part};
 use crate::undo::{Change, Entry};
 use crate::volume::{Freedom, Volume};
 
@@ -684,6 +685,7 @@ impl Volume {
     /// Split out only so that [`Volume::with_mask_lifted`] can hold the mask
     /// across it; everything the cut does is here.
     fn clip_convex_masked(&mut self, planes: &[ClipPlane], mask: Option<&MaskField>) -> ClipCounts {
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let voxel_size = self.voxel_size();
         let band_mm = NARROW_BAND * voxel_size;
         let brick_mm = BRICK_DIM as f32 * voxel_size;
@@ -726,9 +728,7 @@ impl Volume {
                 // OUTSIDE, so dropping it is both correct and free.
                 Cut::Removes => {
                     // One call, because the brick being dropped IS the prior
-                    // undo needs: recording and then removing copies 128 KB
-                    // and immediately throws the original away. See
-                    // `Volume::remove_brick_recording`.
+                    // undo needs. See `Volume::remove_brick_recording`.
                     self.remove_brick_recording(coord);
                     counts.changed += 1;
                     counts.removed += 1;
@@ -779,9 +779,10 @@ impl Volume {
                         continue;
                     }
                     // Recorded before the brick is taken, because the recorder
-                    // reads the prior contents out of the map. That copy is the
-                    // one undo needs; taking rather than cloning avoids making a
-                    // second one of every brick along the cut.
+                    // reads the prior contents out of the map. That is the one
+                    // copy undo needs. Taking the brick rather than cloning it
+                    // keeps the map from holding it as well, and the write from
+                    // making a second.
                     self.record_for_undo(coord);
                     let Some(mut brick) = self.take_brick(coord) else {
                         continue;

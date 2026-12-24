@@ -504,9 +504,7 @@ impl Hani {
             return false;
         }
         let what = self.sketch.purpose.take().unwrap_or(CutDrag::Carve);
-        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..))) {
-            self.drag = None;
-        }
+        self.abandon_a_line_in_hand();
         self.status = match what {
             CutDrag::Line => "cancelled the line".to_string(),
             CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),

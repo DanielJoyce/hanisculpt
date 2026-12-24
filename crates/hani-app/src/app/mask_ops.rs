@@ -1320,7 +1320,7 @@ mod mask_tool_tests {
 #[cfg(test)]
 mod mask_verb_tests {
     use super::*;
-    use crate::app::test_support::stored_mask;
+    use crate::app::test_support::{amount_step, stored_mask};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -1534,16 +1534,6 @@ mod mask_verb_tests {
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
     }
 
-    /// What the Amount slider sends for a step, held or by an arrow key
-    /// (which sends no release at all): the step, and its release owed.
-    fn amount_step(amount: f32) -> Message {
-        Message::FieldSet(
-            "mask.amount",
-            Box::new(Message::MaskAmountChanged(amount)),
-            crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
-        )
-    }
-
     fn bench_opened(app: &mut Hani) {
         let piece = crate::app::workbench::Piece::Ball;
         update(app, Message::Workbench(crate::message::WorkbenchMessage::Opened(piece)));
@@ -1682,11 +1672,24 @@ mod mask_verb_tests {
     /// between its two steps is one entry, and lays the mask the same drag
     /// lays with nothing between: `between` did not end it (issue 496).
     fn the_drag_holds_across(between: &[Message], what: &str) {
+        the_drag_lays(&unbroken(), between, what);
+    }
+
+    /// What the drag lays with nothing between its two steps.
+    fn unbroken() -> Vec<(hani_core::BrickCoord, hani_core::testing::Bytes)> {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
         update(&mut twin, Message::FieldReleased("mask.amount"));
+        stored_mask(&twin)
+    }
 
+    /// [`the_drag_holds_across`], against the [`unbroken`] drag's mask.
+    fn the_drag_lays(
+        unbroken: &[(hani_core::BrickCoord, hani_core::testing::Bytes)],
+        between: &[Message],
+        what: &str,
+    ) {
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
         update(&mut app, amount_step(0.3));
@@ -1696,7 +1699,7 @@ mod mask_verb_tests {
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::FieldReleased("mask.amount"));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
-        assert_eq!(stored_mask(&app), stored_mask(&twin), "{what} made the filter compound");
+        assert!(stored_mask(&app) == unbroken, "{what} made the filter compound");
     }
 
     /// A modifier or lock key pressed mid-drag (Shift for the slider's fine
@@ -1706,11 +1709,12 @@ mod mask_verb_tests {
     #[test]
     fn a_modifier_pressed_mid_drag_does_not_split_it() {
         use iced::keyboard::{Key, Modifiers, key::Named};
+        let unbroken = unbroken();
         for (key, what) in
             [(Key::Unidentified, "a dead key"), (Key::Named(Named::Compose), "Compose")]
         {
             let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
-            the_drag_holds_across(&[key], what);
+            the_drag_lays(&unbroken, &[key], what);
         }
         for name in [
             Named::Alt,
@@ -1729,7 +1733,7 @@ mod mask_verb_tests {
             Named::Super,
         ] {
             let key = Message::KeyPressed { key: Key::Named(name), modifiers: Modifiers::empty() };
-            the_drag_holds_across(&[key], &format!("{name:?}"));
+            the_drag_lays(&unbroken, &[key], &format!("{name:?}"));
         }
     }
 
@@ -1846,6 +1850,17 @@ mod mask_verb_tests {
         assert_eq!(app.doc.active_volume().mask_fill(), fill, "Undo laid the old mask here");
     }
 
+    /// The same of what is asked for before a file is chosen: the gesture is
+    /// ended when the file is there, asked about, and let go.
+    fn the_gesture_is_asked_about_and_stays_behind(file_is_there: impl FnOnce(&mut Hani)) {
+        the_gesture_stays_behind(|app| {
+            file_is_there(app);
+            assert!(app.confirm.is_some(), "the gesture was replaced unasked");
+            assert!(app.mask_grab.is_none(), "the gesture is held under the question");
+            update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        });
+    }
+
     #[test]
     fn a_new_sculpt_ends_the_gesture_first() {
         the_gesture_stays_behind(|app| update(app, Message::NewSculpt));
@@ -1854,7 +1869,9 @@ mod mask_verb_tests {
     #[test]
     fn an_open_ends_the_gesture_first() {
         let (_folder, path) = a_plain_project("496-open");
-        the_gesture_stays_behind(|app| update(app, Message::OpenChosen(Some(path))));
+        the_gesture_is_asked_about_and_stays_behind(|app| {
+            update(app, Message::OpenChosen(Some(path)))
+        });
     }
 
     #[test]
@@ -1874,7 +1891,7 @@ mod mask_verb_tests {
 
     #[test]
     fn an_import_ends_the_gesture_first() {
-        the_gesture_stays_behind(|app| {
+        the_gesture_is_asked_about_and_stays_behind(|app| {
             let imported = crate::app::test_support::imported_with(None);
             let payload = crate::message::ImportPayload::new(Ok(imported));
             update(app, Message::ImportLoaded(payload));
@@ -1886,7 +1903,7 @@ mod mask_verb_tests {
     #[test]
     fn an_open_from_the_shelf_ends_the_gesture_first() {
         let bytes = std::fs::read(a_plain_project("496-shelf").1).unwrap();
-        the_gesture_stays_behind(|app| {
+        the_gesture_is_asked_about_and_stays_behind(|app| {
             let fetched = crate::message::ShelfMessage::Fetched {
                 name: "496-shelf".to_string(),
                 result: Ok(Some(std::sync::Arc::new(bytes))),

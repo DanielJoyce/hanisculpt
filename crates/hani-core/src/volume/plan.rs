@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Which bricks of a box an edit opens, and how much of each.
+//!
+//! One plan for the three grids a body is made of: the field
+//! ([`super::Volume::edit_voxels_where`]), the mask
+//! ([`super::Volume::edit_mask_where`]) and a layer of the paint
+//! ([`super::Volume::edit_paint_where`]). An edit covers a box, and most of
+//! a box is bricks it cannot change: outside its ball, protected, or all one
+//! value that it leaves alone. The caller says which, a brick at a time, in
+//! a [`BrickVerdict`]; what the brick holds is in the [`BrickPreview`] it is
+//! handed.
+//!
+//! What a plan leaves out is never opened, recorded for undo or marked for
+//! the remesh, so a verdict has to be right and not only likely: what an
+//! edit leaves is the same to the bit with the plan and without it. The
+//! tests hold every caller to that with `volume::without_settled`, which
+//! turns the plan off.
+
+use glam::IVec3;
+
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord};
+use crate::paint::field::bricks_between;
+
+/// Voxels to visit below which an edit of the field stays on one core. The
+/// mask and the paint have their own (`ACROSS_FROM` in `side_write.rs`).
+///
+/// Measured, and it matters in both directions. Sending a small stamp to a
+/// thread pool cost more than it saved and put the fast drag case over its
+/// budget. Two bricks' worth of voxels sits comfortably between the two
+/// regimes.
+pub(crate) const PARALLEL_VOXEL_THRESHOLD: i64 = 2 * BRICK_VOXELS as i64;
+
+/// What is known about one brick before an edit decides whether to touch it.
+///
+/// `V` is what a voxel of the grid holds: a distance, a protection or a
+/// paint.
+///
+/// The useful part is [`BrickPreview::uniform`]. Most of a large brush's box is
+/// deep interior or far exterior, saturated at a single value across whole
+/// bricks, and a brush that resamples or averages cannot change a region that
+/// already reads as one value everywhere. Answering that before the brick is
+/// made dense is what keeps a 20 mm brush from allocating and rewriting thirty
+/// megabytes it will not change.
+#[derive(Debug, Clone, Copy)]
+pub struct BrickPreview<V = f32> {
+    pub coord: BrickCoord,
+    /// Inclusive world voxel range of this brick that the edit's box covers.
+    pub lo: IVec3,
+    pub hi: IVec3,
+    /// `Some(v)` when every voxel of this brick holds `v`, which covers both a
+    /// uniform tile and an absent brick -- absent reads as [`crate::OUTSIDE`]
+    /// in the field and as bare in the paint. `None` when the brick carries
+    /// detail, or may.
+    ///
+    /// For the mask it is RESOLVED protection, as [`BrickPreview::mask`] is.
+    ///
+    /// This says nothing about its neighbours. A brush that answers
+    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] is telling the volume it
+    /// leaves `v` alone, and the volume works out how much of the brick is far
+    /// enough from anything else for that to hold.
+    pub uniform: Option<V>,
+    /// `Some(p)` when every voxel of this brick resolves to the same
+    /// protection `p`, which covers an absent mask brick as well as a collapsed
+    /// tile. `None` when the mask carries detail across it.
+    ///
+    /// **RESOLVED protection, with polarity already applied**, so
+    /// `Some(`[`crate::PROTECTED`]`)` means "no brush may touch any of this" whichever
+    /// way the polarity is pointing. Reading it as the stored byte instead
+    /// would fire the skip on the fully FREE bricks the moment Invert is on,
+    /// which is the loudest possible way to get masking wrong.
+    ///
+    /// Always `Some(`[`crate::UNMASKED`]`)` for an edit that passed `use_mask` as
+    /// false, so a caller that does not mask sees a mask that protects nothing
+    /// rather than a mask it has to reason about.
+    pub mask: Option<u8>,
+}
+
+/// What an edit wants done with one brick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrickVerdict {
+    /// Nothing in it can change, so do not read it, make it dense, record it
+    /// for undo or write it.
+    ///
+    /// A fully protected brick is the strongest case there is for this, and the
+    /// only one that needs no reasoning about neighbours at all: a mask kills
+    /// the WRITE rather than the read, so there is nothing that could reach in
+    /// and no rim to leave behind. The consequence is worth stating plainly --
+    /// a stroke over a masked region gets cheaper, not dearer.
+    Skip,
+    /// Resolve every voxel of it that the edit's box covers.
+    Whole,
+    /// It holds one value that this edit leaves alone, so only the part of it
+    /// within reach of a neighbour holding something different can change.
+    ///
+    /// Only legal when [`BrickPreview::uniform`] is `Some`. This is where the
+    /// bulk of a large brush's saving comes from, and it is much stronger than
+    /// asking for the whole neighbourhood to be uniform: a brick is 32 voxels
+    /// across and a stamp reads two, so a tile sitting against the surface
+    /// still has 96 percent of itself out of reach.
+    OnlyNearDifferentNeighbours,
+    /// It holds one value everywhere, and the edit has worked out for itself
+    /// which part of it can change. Only that inclusive voxel range is
+    /// resolved, and the rest is left exactly as it was.
+    ///
+    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] is this with the volume
+    /// doing the working out, which it can only do for an edit whose reads come
+    /// from the volume. A warping gesture reads a copy locked before the
+    /// gesture started and displaces by tens of voxels along the drag, so
+    /// neither the grid nor the shape of the reach is the volume's to reason
+    /// about, and it answers for itself. See [`crate::brush::MoveStroke`].
+    OnlyWithin(IVec3, IVec3),
+}
+
+/// What the last edit's planning phase decided, brick by brick and voxel by
+/// voxel.
+///
+/// Bricks alone cannot answer whether the skipping is working. A brick the
+/// classifier narrowed to a two voxel slab still counts as one visited brick,
+/// so a brick ratio reads a 94 percent saving as no saving at all. The voxel
+/// counts are the ones to look at; the verdict tallies say which rule earned
+/// them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PlanStats {
+    /// Bricks the edit's box covers, whatever was decided about them.
+    pub bricks_in_box: usize,
+    /// Bricks the edit ruled out entirely, by either verdict.
+    pub bricks_skipped: usize,
+    /// Bricks resolved over the whole of what the box covers.
+    pub bricks_whole: usize,
+    /// Bricks narrowed to the part within reach of a different neighbour,
+    /// by [`BrickVerdict::OnlyNearDifferentNeighbours`] or
+    /// [`BrickVerdict::OnlyWithin`].
+    pub bricks_narrowed: usize,
+    /// Voxels the edit's box covers.
+    pub voxels_in_box: i64,
+    /// Voxels the edit will actually visit.
+    pub voxels_visited: i64,
+    /// Bricks with detail in them whose settled voxels were found and left
+    /// alone, one by one. Those voxels are still in `voxels_visited`: they
+    /// are found on the workers, where nothing is counted. See
+    /// `volume/settled.rs`.
+    pub bricks_settled: usize,
+}
+
+/// One brick an edit visits: which, the box of it to edit, and what the
+/// edit keeps for that brick alone (a stroke's coverage of it, a spray's
+/// amounts), which is `()` for most.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Visit<T = ()> {
+    pub coord: BrickCoord,
+    pub lo: IVec3,
+    pub hi: IVec3,
+    pub state: T,
+}
+
+impl<T> Visit<T> {
+    pub(crate) fn voxels(&self) -> i64 {
+        (self.hi - self.lo + IVec3::ONE).as_i64vec3().element_product()
+    }
+
+    /// The same visit, with something of its own to keep.
+    pub(crate) fn with<S>(self, state: S) -> Visit<S> {
+        let Self { coord, lo, hi, .. } = self;
+        Visit { coord, lo, hi, state }
+    }
+}
+
+/// Every brick of the inclusive voxel box `lo..=hi`, each over all the box
+/// covers of it: a plan that leaves nothing out.
+pub(crate) fn visits_of(lo: IVec3, hi: IVec3) -> impl Iterator<Item = Visit> {
+    bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+        .map(move |coord| Visit {
+            coord,
+            lo: lo.max(coord.origin()),
+            hi: hi.min(coord.max_voxel()),
+            state: (),
+        })
+        .filter(|visit| visit.lo.cmple(visit.hi).all())
+}
+
+/// A plan, and the working space it is made in, kept from edit to edit by
+/// whoever makes many.
+#[derive(Debug)]
+pub(crate) struct Plan<V> {
+    /// One entry per brick of the edit's box, plus a ring around it for an
+    /// edit that has a reach: `Some(v)` when every voxel of that brick holds
+    /// `v`. Laid out with X fastest, from the grown box's minimum brick.
+    pub fills: Vec<Option<V>>,
+    /// The lowest brick of that grid and how many bricks it is each way.
+    pub grid_min: IVec3,
+    pub grid_size: IVec3,
+    /// Bricks the classifier kept, strictly ascending in z, y and x.
+    pub visits: Vec<Visit>,
+    /// What was decided. Counters only, never read by the edit itself.
+    pub stats: PlanStats,
+}
+
+impl<V> Default for Plan<V> {
+    fn default() -> Self {
+        Self {
+            fills: Vec::new(),
+            grid_min: IVec3::ZERO,
+            grid_size: IVec3::ZERO,
+            visits: Vec::new(),
+            stats: PlanStats::default(),
+        }
+    }
+}
+
+impl<V: Copy + PartialEq> Plan<V> {
+    /// Work out which bricks of the inclusive voxel box `v_min..=v_max` the
+    /// edit will visit, and how much of each.
+    ///
+    /// Two passes. The first records, for every brick of the box and the ring
+    /// of bricks around it, whether it holds a single value everywhere -- one
+    /// map lookup each, which `fill` makes. The second
+    /// offers each brick of the box to `decide`, and for the ones it answers
+    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] about, narrows the range
+    /// to whatever sits within `reach` voxels of a neighbour that holds
+    /// something else.
+    ///
+    /// `reach` is `None` for an edit that never gives that answer, and there
+    /// is then no ring: round a stamp two bricks across it is seven looked up
+    /// for each one of the box.
+    ///
+    /// The mask is answered per brick by `protection` -- one lookup, no ring,
+    /// because a mask kills the write and so needs no neighbour reasoning.
+    pub(crate) fn make(
+        &mut self,
+        v_min: IVec3,
+        v_max: IVec3,
+        reach: Option<i32>,
+        fill: impl Fn(BrickCoord) -> Option<V>,
+        protection: impl Fn(BrickCoord) -> Option<u8>,
+        decide: impl Fn(&BrickPreview<V>) -> BrickVerdict,
+    ) {
+        let dim = BRICK_DIM as i32;
+        let b_min = BrickCoord::containing(v_min).0;
+        let b_max = BrickCoord::containing(v_max).0;
+        // One brick of margin, because a voxel at a brick's face reads into the
+        // brick next door. `reach` never exceeds a brick, which is checked
+        // below rather than assumed.
+        let ring = if reach.is_some() { IVec3::ONE } else { IVec3::ZERO };
+        let grid_min = b_min - ring;
+        let grid_size = b_max - b_min + IVec3::ONE + 2 * ring;
+        self.grid_min = grid_min;
+        self.grid_size = grid_size;
+
+        self.fills.clear();
+        self.fills.reserve(grid_size.max(IVec3::ZERO).as_i64vec3().element_product() as usize);
+        for z in 0..grid_size.z {
+            for y in 0..grid_size.y {
+                for x in 0..grid_size.x {
+                    self.fills.push(fill(BrickCoord(grid_min + IVec3::new(x, y, z))));
+                }
+            }
+        }
+
+        let at = |brick: IVec3| {
+            let local = brick - grid_min;
+            (local.x + local.y * grid_size.x + local.z * grid_size.x * grid_size.y) as usize
+        };
+
+        self.visits.clear();
+        self.stats = PlanStats::default();
+        for bz in b_min.z..=b_max.z {
+            for by in b_min.y..=b_max.y {
+                for bx in b_min.x..=b_max.x {
+                    let brick = IVec3::new(bx, by, bz);
+                    let coord = BrickCoord(brick);
+                    let lo = v_min.max(coord.origin());
+                    let hi = v_max.min(coord.max_voxel());
+                    if lo.cmpgt(hi).any() {
+                        continue;
+                    }
+                    let mut visit = Visit { coord, lo, hi, state: () };
+                    self.stats.bricks_in_box += 1;
+                    self.stats.voxels_in_box += visit.voxels();
+
+                    let uniform = self.fills[at(brick)];
+                    // Resolved protection, not the stored byte: see
+                    // `BrickPreview::mask`.
+                    let mask = protection(coord);
+                    let verdict = decide(&BrickPreview { coord, lo, hi, uniform, mask });
+                    let within = match verdict {
+                        BrickVerdict::Skip => None,
+                        BrickVerdict::Whole => Some((lo, hi)),
+                        BrickVerdict::OnlyWithin(near_lo, near_hi) => {
+                            debug_assert!(
+                                uniform.is_some(),
+                                "a brick with detail in it has no constant to leave alone"
+                            );
+                            Some((near_lo, near_hi))
+                        }
+                        BrickVerdict::OnlyNearDifferentNeighbours => match (uniform, reach) {
+                            // Reach is clamped to a brick so that only the 26
+                            // immediate neighbours can be within it. A brush
+                            // that reads further than that would have to look
+                            // at more of them, and clamping keeps the answer
+                            // conservative rather than wrong. `None` when
+                            // nothing else is close enough to reach in, so the
+                            // whole brick stays the value it is.
+                            (Some(value), Some(reach)) => reachable_from_elsewhere(
+                                brick,
+                                value,
+                                reach.clamp(0, dim),
+                                &at,
+                                &self.fills,
+                            ),
+                            _ => {
+                                debug_assert!(
+                                    uniform.is_some(),
+                                    "a brick with detail in it has no constant to leave alone"
+                                );
+                                debug_assert!(reach.is_some(), "an edit with no reach has no ring");
+                                Some((lo, hi))
+                            }
+                        },
+                    };
+                    let within = within
+                        .map(|(near_lo, near_hi)| (lo.max(near_lo), hi.min(near_hi)))
+                        .filter(|(near_lo, near_hi)| near_lo.cmple(*near_hi).all());
+                    let Some((near_lo, near_hi)) = within else {
+                        self.stats.bricks_skipped += 1;
+                        continue;
+                    };
+                    (visit.lo, visit.hi) = (near_lo, near_hi);
+                    if verdict == BrickVerdict::Whole {
+                        self.stats.bricks_whole += 1;
+                    } else {
+                        self.stats.bricks_narrowed += 1;
+                    }
+                    self.stats.voxels_visited += visit.voxels();
+                    self.visits.push(visit);
+                }
+            }
+        }
+    }
+}
+
+/// The part of a uniform brick that an edit could still change, given that the
+/// brick holds `value` everywhere and can read `reach` voxels past its own
+/// faces.
+///
+/// Returns the inclusive voxel range within `reach` of a neighbouring brick
+/// that holds something other than `value`, or `None` when all 26 of them hold
+/// `value` too and the brick is therefore untouchable.
+///
+/// A bounding box of the union rather than the union itself, which is exact
+/// whenever the differing neighbours are all on one side -- the usual case,
+/// because what makes a neighbour differ is the surface passing through it.
+fn reachable_from_elsewhere<V: PartialEq>(
+    brick: IVec3,
+    value: V,
+    reach: i32,
+    at: &impl Fn(IVec3) -> usize,
+    fills: &[Option<V>],
+) -> Option<(IVec3, IVec3)> {
+    let dim = BRICK_DIM as i32;
+    let origin = brick * dim;
+    let last = origin + IVec3::splat(dim - 1);
+
+    let mut lo = IVec3::splat(i32::MAX);
+    let mut hi = IVec3::splat(i32::MIN);
+
+    for dz in -1..=1 {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let offset = IVec3::new(dx, dy, dz);
+                if offset == IVec3::ZERO {
+                    continue;
+                }
+                if fills[at(brick + offset)].as_ref() == Some(&value) {
+                    continue;
+                }
+                // The slab of this brick lying within `reach` of that
+                // neighbour, per axis: the near face, the far face, or all of
+                // it when the neighbour is not offset along that axis at all.
+                let mut near_lo = origin;
+                let mut near_hi = last;
+                for axis in 0..3 {
+                    match offset[axis] {
+                        -1 => near_hi[axis] = origin[axis] + reach - 1,
+                        1 => near_lo[axis] = last[axis] - reach + 1,
+                        _ => {}
+                    }
+                }
+                if near_lo.cmpgt(near_hi).any() {
+                    continue;
+                }
+                lo = lo.min(near_lo);
+                hi = hi.max(near_hi);
+            }
+        }
+    }
+
+    (lo.cmple(hi).all()).then_some((lo, hi))
+}

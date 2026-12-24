@@ -153,9 +153,9 @@ struct Drape {
 }
 
 impl Drape {
-    /// How many samples of `volume` this stamp's copy of it is: what a
-    /// stamp costs goes by, and what [`Hani::drapes`] sums over the
-    /// mirrors. Nought for a stamp that is none.
+    /// How many voxels of `volume` this stamp's box is: what
+    /// [`Hani::drapes`] sums over the mirrors. Nought for a stamp that is
+    /// none.
     fn samples(&self, relief: &solid::Relief, volume: &hani_core::Volume, turned: bool) -> i64 {
         let size = volume.voxel_size();
         Draped::on(relief, &self.heights, self.centre, self.frame, self.half, size, turned)
@@ -973,22 +973,18 @@ impl Hani {
     /// that is THERE, which need not be the mirror of the surface here.
     ///
     /// Nothing when the stamps of all of them **together** are more than
-    /// one stamp may be: their copies of the body, counted in samples and
-    /// summed, against what one copy holds (`Draped::samples`,
+    /// one stamp may be: their boxes, counted in voxels and summed, against
+    /// the most one may be (`Draped::samples`,
     /// `hani_core::region::MAX_SAMPLES`). The map is in every mirror or in
     /// none, and the surface under the mirrors after the one that went
     /// past is not measured.
     ///
-    /// With no symmetry that is one stamp against what one copy holds,
+    /// With no symmetry that is one stamp against the most one may be,
     /// which is whether it can be set down at all (`Draped::fits`). With
     /// symmetry each stamp could be that large and be set down, and was at
-    /// first: a move of a map held at its largest was then a third of a
-    /// second for every mirror, 2.8 seconds with three mirrors on and 5.5
-    /// with sixteen copies round an axis (measured by the review of pull
-    /// request 280, in release). Most of what a stamp that size costs goes
-    /// by the samples it copies, so held to one copy's worth together a
-    /// move is a third to two thirds of a second up to sixteen stamps, and
-    /// not seconds (`docs/PERFORMANCE.md`, "A map held at its largest").
+    /// first, for seconds a move (the review of pull request 280). What a
+    /// move costs, held so, is in `docs/PERFORMANCE.md`, "A map dragged
+    /// large".
     fn drapes(&self, relief: &solid::Relief, seat: Placed) -> Option<Vec<Drape>> {
         let volume = self.doc.active_volume();
         let turned = self.inserts.cut;
@@ -1018,8 +1014,7 @@ impl Hani {
     /// the largest of the same seat that is not, and that it was held.
     ///
     /// **Found from the map in hand on the surface under it, and not from a
-    /// table** (issue 277). A stamp copies the whole of its box as the body
-    /// was before the stroke, and a copy holds only so much. The box is the
+    /// table** (issue 277). A stamp's box may be only so big. The box is the
     /// map's square, wider by as much as the map leans, by its height, and
     /// its height takes in how far the surface under the square is from the
     /// square's plane: as much as half the square where the square runs off
@@ -1116,35 +1111,23 @@ impl Hani {
     }
 
     /// A drag that adds was ended by something other than its button
-    /// coming up: a second button took the drag (`Hani::on_pointer`), or
-    /// the workspace changed under it (`Hani::end_an_open_stroke`).
-    /// Nothing is set down: the body in hand is put back as it was, its
-    /// stroke is closed with nothing in it, and the preview goes. Without
-    /// this the press was left for the next drag to set down (the review
-    /// of pull request 573).
+    /// coming up (`app/dropped_drag.rs`). Nothing is set down: the body in
+    /// hand is put back as it was, its stroke is closed with nothing in it,
+    /// and the press and its preview go. Does nothing where no press of an
+    /// insert is held, as under a stamp or a smoothing.
     pub(super) fn give_up_the_insert(&mut self) {
-        if !self.let_go_of_the_press() {
-            return;
-        }
-        // Through the door, as every write of the field here is.
-        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
-        drop(self.doc.active_volume_mut().end_stroke());
-        self.remesh_dirty();
-        self.refresh_overlay();
-    }
-
-    /// Let go of the press of a drag that adds, and of its preview, as the
-    /// next press would: nothing is set down and nothing put back. Whether
-    /// there was a press. The drawn overlay is the caller's to refresh.
-    pub(super) fn let_go_of_the_press(&mut self) -> bool {
         if self.inserts.press.take().is_none() {
-            return false;
+            return;
         }
         self.inserts.held = false;
         self.inserts.last = None;
         self.inserts.pieces.clear();
         self.inserts.preview.clear();
-        true
+        // Through the door, as every write of the field here is.
+        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
+        drop(self.doc.active_volume_mut().end_stroke());
+        self.remesh_dirty();
+        self.refresh_overlay();
     }
 
     /// The button came up on a drag that adds. A laid cable gets its far
@@ -1584,7 +1567,7 @@ mod tests {
     #[test]
     fn a_shape_dragged_out_past_any_size_is_set_down() {
         let mut app = app();
-        update(&mut app, Message::Resample(super::super::VOXEL_SIZE_MM / 2.0));
+        crate::app::test_support::resampled_to(&mut app, super::super::VOXEL_SIZE_MM / 2.0);
         choose(&mut app, Insert::Shape(Form::Ball));
         press(&mut app, MIDDLE);
         for step in 1..=4 {
@@ -1639,6 +1622,24 @@ mod tests {
         }
     }
 
+    /// The body's own account of the edits of `moves` moves, a move's worth,
+    /// for the measurements below ([`hani_core::Volume::time_edits`]).
+    fn parts_of_an_edit(app: &mut Hani, moves: i32) -> String {
+        let cost = app.doc.active_volume_mut().take_edit_cost();
+        let each = |time: std::time::Duration| time.as_secs_f64() * 1000.0 / f64::from(moves);
+        format!(
+            "the edit's plan {:.1}, record {:.1}, writing {:.1} and putting back {:.1}, bricks {} \
+             in the box, {} visited, {} unchanged",
+            each(cost.plan),
+            each(cost.record),
+            each(cost.write),
+            each(cost.settle),
+            cost.bricks_in_box / moves as u64,
+            cost.bricks_visited / moves as u64,
+            cost.bricks_unchanged / moves as u64,
+        )
+    }
+
     /// What one move of a drag of a map costs, at 64 voxels across and
     /// dragged far off the model, where it is held at its largest, and what
     /// the release then costs, in Sculpt and in Transform. A measurement,
@@ -1663,13 +1664,17 @@ mod tests {
                             pixels *= 32.0 / map_half(&app);
                         }
                     }
+                    app.doc.active_volume_mut().time_edits(true);
                     let started = web_time::Instant::now();
                     let moves = 6;
+                    let mut remesh = 0.0;
                     for step in 0..moves {
                         let nudge = if far { step as f32 } else { 0.01 * (step % 2) as f32 };
                         move_to(&mut app, MIDDLE - Vec2::new(pixels + nudge, 0.0));
+                        remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
                     }
-                    let each = started.elapsed().as_secs_f64() * 1000.0 / moves as f64;
+                    let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
+                    let parts = parts_of_an_edit(&mut app, moves);
                     let half = map_half(&app);
                     let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
                     // How much of a move is finding the largest that fits:
@@ -1694,7 +1699,7 @@ mod tests {
                     eprintln!(
                         "{kind:?} in {workspace:?}, {:.0} voxels across{}: {each:.1} ms a move, \
                          {search:.1} ms of it the surface under it and whether it fits, \
-                         {released:.1} ms the release",
+                         {parts}, the remesh {remesh:.1}; {released:.1} ms the release",
                         half * 2.0,
                         if held { ", held at its largest" } else { "" },
                     );
@@ -1944,9 +1949,9 @@ mod tests {
         }
     }
 
-    /// How many samples of the body each stamp of the map being dragged
-    /// out would copy, its own and each mirror's, at `scale` times the size
-    /// it has: or nothing where that size is more than is set down.
+    /// How many voxels the box of each stamp of the map being dragged out
+    /// would be, its own and each mirror's, at `scale` times the size it
+    /// has: or nothing where that size is more than is set down.
     fn stamps_at(app: &Hani, kind: BuiltInMap, scale: f32) -> Option<Vec<i64>> {
         let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
         let seat = map_seat(app);
@@ -1957,7 +1962,7 @@ mod tests {
     }
 
     /// What is held of a map held at its largest, whatever the body and
-    /// the symmetry: its stamps together are no more than one copy holds,
+    /// the symmetry: its stamps together are no more than one may be,
     /// and a hundredth larger they are more. The second is what says the
     /// size is the LARGEST that fits and not just one that does: with the
     /// search for it cut from twelve halvings to one, the size held is
@@ -1968,7 +1973,7 @@ mod tests {
         let together: i64 = stamps.iter().sum();
         assert!(
             together <= hani_core::region::MAX_SAMPLES,
-            "{said}: its stamps copy {together} samples together: {stamps:?}"
+            "{said}: its stamps are {together} voxels together: {stamps:?}"
         );
         let larger = stamps_at(app, kind, 1.01);
         assert!(
@@ -2007,14 +2012,13 @@ mod tests {
     /// the same one.
     ///
     /// It took the application down: the stamp copied the whole of its box
-    /// as the body was before the stroke, the box grows as the cube of the
-    /// drag, and the bound on the drag knew nothing of how much a copy
-    /// holds. The maintainer's crash was a box of 417 by 392 by 448 voxels,
-    /// 73 million samples where a copy holds 67 million.
+    /// as the body was before the stroke, as it did until issue 281, the box
+    /// grows as the cube of the drag, and the bound on the drag knew nothing
+    /// of how much a copy holds. The maintainer's crash was a box of 417 by
+    /// 392 by 448 voxels, 73 million samples where a copy holds 67 million.
     ///
     /// A test for each map in each workspace, so that each says what it
-    /// found and they run side by side: a stamp this size is the slowest
-    /// thing these tests do.
+    /// found and they run side by side.
     fn dragged_far_it_is_held_at_its_largest(kind: BuiltInMap, workspace: Workspace) {
         let said = format!("{kind:?} in {workspace:?}");
         let mut app = app();
@@ -2155,16 +2159,16 @@ mod tests {
     }
 
     /// With symmetry on, a map dragged far is held where its stamps
-    /// TOGETHER are one copy's worth, and not each of them: smaller than
+    /// TOGETHER are what one may be, and not each of them: smaller than
     /// with no symmetry, with three mirrors on and with eight copies round
     /// an axis, and still the largest that fits.
     ///
-    /// Each was held to a copy of its own at first, since that is what can
-    /// be set down, and a move was then a third of a second for every
-    /// stamp: 2.8 seconds with three mirrors and 5.5 with sixteen copies
-    /// (the review of pull request 280, in release).
+    /// Each was held to that by itself at first, since that is what can be
+    /// set down, and a move was then a third of a second for every stamp:
+    /// 2.8 seconds with three mirrors and 5.5 with sixteen copies (the
+    /// review of pull request 280, in release, before issue 281).
     #[test]
-    fn with_symmetry_a_map_is_held_where_its_stamps_together_are_one_copy() {
+    fn with_symmetry_a_map_is_held_where_its_stamps_together_are_what_one_may_be() {
         use crate::app::RadialMessage;
         use hani_core::MirrorAxis;
         let limit = hani_core::region::MAX_SAMPLES;
@@ -2302,7 +2306,7 @@ mod tests {
             let stamps = it_is_the_largest_that_fits(&lump, kind, &said);
             eprintln!(
                 "{said}: held at {:.1} voxels from its middle, {:.1} on the ball alone; its \
-                 stamp copies {} samples and its twin's {}",
+                 stamp is {} voxels and its twin's {}",
                 map_half(&lump),
                 map_half(&plain),
                 stamps[0],
@@ -2352,12 +2356,16 @@ mod tests {
                 let started = web_time::Instant::now();
                 move_to(&mut app, Vec2::new(-3000.0, 330.0));
                 let first = started.elapsed().as_secs_f64() * 1000.0;
+                app.doc.active_volume_mut().time_edits(true);
                 let started = web_time::Instant::now();
                 let moves = 3;
+                let mut remesh = 0.0;
                 for step in 0..moves {
                     move_to(&mut app, Vec2::new(-3000.0 - step as f32, 330.0));
+                    remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
                 }
                 let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
+                let parts = parts_of_an_edit(&mut app, moves);
                 let half = map_half(&app);
                 let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
                 let stamps = stamps_at(&app, kind, 1.0).expect("what was set down fits");
@@ -2377,7 +2385,8 @@ mod tests {
                 eprintln!(
                     "{kind:?}, {name} ({} stamps, {} samples together): held {held} at {:.0} \
                      voxels across: the first move {first:.0} ms, then {each:.0} ms a move, \
-                     {search:.0} ms of it finding the size, {released:.0} ms the release",
+                     {search:.0} ms of it finding the size, {parts}, the remesh {remesh:.0}; \
+                     {released:.0} ms the release",
                     stamps.len(),
                     stamps.iter().sum::<i64>(),
                     half * 2.0

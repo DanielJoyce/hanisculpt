@@ -3,32 +3,36 @@
 //! Reading the field between its voxels with the brick it is in held, so
 //! that a run of reads near each other finds it once (issue 54).
 //!
-//! [`Volume::sample_world`] reads the eight voxels round a point, and finds
-//! the brick of each in the volume's map: eight lookups a read, each a
-//! division on three axes and a hash, and [`Volume::gradient_world`] is six
-//! reads, forty-eight. Most of them find the same brick: the eight voxels
-//! round a point are all in one brick for 31 of every 32 places along each
-//! axis, which is 91 reads in a hundred (arithmetic: `(31/32)^3`), and the
-//! work that reads the field most (the pick's march, the ring's walk, a
-//! lent body's or a stamp's shape read voxel by voxel) reads one place and
-//! then the next one over.
+//! A read is of the eight voxels round a point, and a gradient is six
+//! reads. With the brick of each voxel found in the volume's map, that is
+//! eight lookups and forty-eight, each a division on three axes and a hash.
+//! Most of them find the same brick: the eight voxels round a point are all
+//! in one brick for 31 of every 32 places along each axis, which is 91
+//! reads in a hundred (arithmetic: `(31/32)^3`), and the work that reads
+//! the field most (the pick's march, the ring's walk, a lent body's or a
+//! stamp's shape read voxel by voxel) reads one place and then the next one
+//! over.
 //!
 //! A [`Sampler`] keeps the brick it last found. Where the eight voxels are
 //! all in it, it reads them with no lookup; where they are all in one
 //! other brick, it looks that one up and keeps it; where they straddle a
 //! face, it reads the ones in the brick it keeps and looks the others up,
-//! a brick once. What it answers is the same to the bit as the volume's
-//! own: the same eight values, blended in the same order, and the floor
-//! taken by [`crate::region`]'s, which is `floor` to the bit. One
-//! exception, which no caller can see: at a point that is not a number
-//! both answer something that is not a number, and not always the same
-//! one.
+//! a brick once. What it answers is to the bit what eight
+//! [`Volume::sample_voxel`] blended in x, then y, then z answer, which its
+//! tests hold it to: the floor is [`crate::region`]'s, which is `floor` to
+//! the bit. One exception, which no caller can see: at a point that is not
+//! a number both answer something that is not a number, and not always the
+//! same one.
+//!
+//! [`Volume::sample_world`], [`Volume::gradient_world`] and the two of the
+//! field before the stroke make a sampler for the one call (issue 650), so
+//! that a read is one lookup where its voxels are in one brick.
 //!
 //! It borrows the volume, so the borrow checker sees that no edit comes
 //! between two reads. It is not shared between threads: work on many
 //! threads takes one a thread, or one a read where the thread cannot keep
 //! it (a [`crate::solid::Solid`] is asked from a closure every thread
-//! shares), which is still one lookup a read where there were eight.
+//! shares), which is what the volume's own reads do.
 
 use glam::{IVec3, Vec3};
 
@@ -38,17 +42,30 @@ use crate::region::floor_parts;
 
 /// What a brick holds, as a read sees it: one value for every voxel (an
 /// absent brick, which reads as [`OUTSIDE`], or a uniform one), or an
-/// array.
+/// array. Of the field if nothing else is said, and the same of a brick of
+/// mask or of paint (`SideBrick::held`).
 #[derive(Clone, Copy)]
-enum Held<'a> {
-    Uniform(f32),
-    Dense(&'a [f32; BRICK_VOXELS]),
+pub enum Held<'a, T = f32> {
+    Uniform(T),
+    Dense(&'a [T; BRICK_VOXELS]),
 }
 
-impl Held<'_> {
+impl<'a> Held<'a> {
+    /// What `brick` holds, one that is not there among them.
+    #[inline]
+    pub(super) fn of(brick: Option<&'a Brick>) -> Self {
+        match brick {
+            None => Held::Uniform(OUTSIDE),
+            Some(Brick::Uniform(value)) => Held::Uniform(*value),
+            Some(Brick::Dense(values)) => Held::Dense(values),
+        }
+    }
+}
+
+impl<T: Copy> Held<'_, T> {
     /// The value at a voxel local to the brick.
     #[inline(always)]
-    fn at(self, local: IVec3) -> f32 {
+    pub fn at(self, local: IVec3) -> T {
         match self {
             Held::Uniform(value) => value,
             Held::Dense(values) => {
@@ -79,15 +96,15 @@ pub struct Sampler<'a> {
 }
 
 impl Volume {
-    /// A [`Sampler`] of this volume's field as it is: the same answers as
-    /// [`Volume::sample_world`] and [`Volume::gradient_world`].
+    /// A [`Sampler`] of this volume's field as it is, for a run of what
+    /// [`Volume::sample_world`] and [`Volume::gradient_world`] answer once.
     pub fn sampler(&self) -> Sampler<'_> {
         Sampler { volume: self, before: false, held: None }
     }
 
     /// A [`Sampler`] of this volume's field as it was before the open
-    /// stroke: the same answers as [`Volume::sample_world_before`] and
-    /// [`Volume::gradient_world_before`].
+    /// stroke, for a run of what [`Volume::sample_world_before`] and
+    /// [`Volume::gradient_world_before`] answer once.
     pub fn sampler_before(&self) -> Sampler<'_> {
         Sampler { volume: self, before: true, held: None }
     }
@@ -110,11 +127,7 @@ impl<'a> Sampler<'a> {
         } else {
             self.volume.bricks.get(&coord)
         };
-        match brick {
-            None => Held::Uniform(OUTSIDE),
-            Some(Brick::Uniform(value)) => Held::Uniform(*value),
-            Some(Brick::Dense(values)) => Held::Dense(values),
-        }
+        Held::of(brick)
     }
 
     /// The brick at `coord`, kept from here on.
@@ -141,8 +154,7 @@ impl<'a> Sampler<'a> {
     }
 
     /// The eight voxels round the cell whose low corner is `low`, in the
-    /// order [`Volume::sample_world`] blends them: x fastest, then y, then
-    /// z.
+    /// order [`Sampler::sample`] blends them: x fastest, then y, then z.
     #[inline(always)]
     fn corners(&mut self, low: IVec3) -> [f32; 8] {
         let (origin, held) = match self.held {
@@ -220,8 +232,8 @@ impl<'a> Sampler<'a> {
     }
 
     /// The field at a world space point, interpolated between its voxels:
-    /// [`Volume::sample_world`], or [`Volume::sample_world_before`] for a
-    /// sampler of the field as it was, to the bit.
+    /// what [`Volume::sample_world`] answers, or
+    /// [`Volume::sample_world_before`] for a sampler of the field as it was.
     #[inline]
     pub fn sample(&mut self, point: Vec3) -> f32 {
         let grid = point / self.volume.voxel_size;
@@ -242,9 +254,9 @@ impl<'a> Sampler<'a> {
     }
 
     /// The surface's normal at a world space point, from central
-    /// differences: [`Volume::gradient_world`], or
+    /// differences: what [`Volume::gradient_world`] answers, or
     /// [`Volume::gradient_world_before`] for a sampler of the field as it
-    /// was, to the bit. `Vec3::Y` where the field is flat.
+    /// was. `Vec3::Y` where the field is flat.
     #[inline]
     pub fn gradient(&mut self, point: Vec3) -> Vec3 {
         let h = self.volume.voxel_size;

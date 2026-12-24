@@ -17,6 +17,8 @@ that went wrong.
 | `scripts/test-cargo-serial.sh` | script | the rules of those three, tried on a toy repository |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts; with `--changed`, the steps a change can reach; with `--tests NAME...`, the lints and the tests named |
 | `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
+| `scripts/test_cost.py` | script | in CI, what each test binary cost in processor time, held to the caps written in it |
+| `scripts/gate_names.py` | script | which test binaries have a test of a name, read from the sources; `gate.sh --tests` builds those |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
 | `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |
@@ -96,6 +98,13 @@ when a path written in one leads to a file outside the crate that no row
 gives to the crate, or when it cannot tell where such a path leads and no
 line of `BY_HAND` says. The head of `scripts/gate_reach_test.py` says which
 paths it sees, and which ways of reading a file it does not.
+
+`--tests` builds only the test binaries that have a test of a NAME, and its
+line names the crates left out for having none. Which those are,
+`scripts/gate_names.py` reads from the sources. What it reads wrongly does not
+pass: every NAME must have run a test, and any gate fails a step that ran a
+test the script did not read. Clippy has type-checked the tests that were not
+built.
 
 A gate with `--changed` or `--tests` fails if a file was written while it
 ran, though it was put back; the whole gate says so and does not fail. A

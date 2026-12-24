@@ -424,7 +424,7 @@ fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
     release(&mut app);
     assert!(painted(&app).iter().all(|rgba| rgba[..3] == [Finish::Matte.code(), 0, 0]));
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
-    assert_eq!(painted(&app), red, "a stroke laid on the red");
+    assert!(painted(&app) == red, "a stroke laid on the red");
 
     // A colour, while erasing on a Varnish layer, then Paint.
     let top = app.doc.active_volume().layers().len() - 1;

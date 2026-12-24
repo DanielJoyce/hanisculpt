@@ -181,7 +181,7 @@ use super::super::reach::{LaidScratch, UNLAID, laid_margin};
 use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
+use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// How far a push at full strength moves the surface in the middle of a
@@ -410,11 +410,7 @@ impl Reach {
     /// Which brick a voxel is in, and where in it.
     #[inline]
     fn place(&self, voxel: IVec3) -> (usize, usize) {
-        let coord = BrickCoord(IVec3::new(
-            voxel.x.div_euclid(BRICK_DIM as i32),
-            voxel.y.div_euclid(BRICK_DIM as i32),
-            voxel.z.div_euclid(BRICK_DIM as i32),
-        ));
+        let coord = BrickCoord::containing(voxel);
         (self.index(coord), local_index(voxel, coord))
     }
 

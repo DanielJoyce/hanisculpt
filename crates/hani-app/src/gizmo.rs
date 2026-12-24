@@ -190,7 +190,7 @@ impl Handle {
 /// is bounded by how many times the user left the gizmo rather than by how many
 /// times they nudged it. Thirty adjustments cost one pass. See
 /// `Hani::rebake_gizmo`, which is where that promise is kept, and
-/// `thirty_adjustments_cost_exactly_one_resample_pass`, which is what holds it.
+/// `eight_adjustments_cost_exactly_one_resample_pass`, which is what holds it.
 #[derive(Debug, Clone, Copy)]
 pub struct Gizmo {
     /// The body being placed.

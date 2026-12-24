@@ -11,6 +11,10 @@ mod adapter;
 mod adding;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
+// A project written in the background, by the crash net and by a save, and
+// the save. See `app/writer.rs` and `app/saving.rs`.
+mod saving;
+mod writer;
 // Where the crash net is written, and a refused one kept. See `app/net.rs`.
 mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
@@ -39,6 +43,9 @@ mod lighting;
 pub(crate) use lighting::LightingMessage;
 // The active body's layers of paint. See `app/layers.rs`.
 mod layers;
+// The answer that the document may be replaced, kept until there is
+// something to put in its place. See `app/let_go.rs`.
+mod let_go;
 // Racks of paints, and the index they are filled from. See `app/rack.rs`.
 mod rack;
 // The airbrush, and the Paint mode's brush sizes. See `app/airbrush.rs`.
@@ -117,6 +124,9 @@ mod place;
 // Part on Transform's rail, with PART and PARTING KEY on the Tool tab
 // (issue 270, piece 3c).
 mod part_tool;
+// Work on the document longer than a frame, beside the window:
+// `app/long_work.rs`.
+mod long_work;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -129,6 +139,9 @@ mod ui_scale;
 mod view_lens;
 // How wide the dock is, by its handle: `app/dock_width.rs`.
 mod dock_width;
+// How a drag ends, let go or dropped (issue 583). See
+// `app/dropped_drag.rs`.
+mod dropped_drag;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
 mod insert_turn;
 // An insert brush: a named group of models, one in hand. Issue 218.
@@ -199,6 +212,7 @@ mod refused_project;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;
+mod starting_ball;
 mod studio;
 mod swatch;
 mod workbench;
@@ -231,11 +245,12 @@ use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
     DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskOp,
     MaskRecipe, MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome,
-    Volume, VolumeStats, lean_normal,
+    VolumeStats, lean_normal,
 };
-// The tests of the body guards fill the pool to the shipped ceiling.
+// The tests of the body guards fill the pool to the shipped ceiling, and
+// many tests make bodies of their own.
 #[cfg(test)]
-use hani_core::MAX_VOLUME_BYTES;
+use hani_core::{MAX_VOLUME_BYTES, Volume};
 use iced::{Subscription, Task};
 
 use crate::camera::OrbitCamera;
@@ -452,11 +467,10 @@ enum DragKind {
     Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
-    /// **Whether it blurs is taken at the press**, as whether a stroke of
-    /// Sculpt smooths is: Shift is held to the release on both sides, one
-    /// rule for the two (issue 576). Raise or Lower is still read per event
-    /// from the invert modifiers, through [`Hani::mask_op`].
-    Masking(shift_smooths::Begun),
+    /// **What it does is taken at the press**, from Shift, the invert
+    /// modifiers and the pen ([`Hani::mask_op`]), and held to the release, as
+    /// a stroke of Sculpt's direction and smoothing are (issue 576).
+    Masking(MaskOp),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
     ///
@@ -643,9 +657,10 @@ pub struct Hani {
     /// recycled ones so a stroke never allocates.
     mesh_buffers: Vec<BrickMesh>,
     brush_scratch: BrushScratch,
-    /// The mask stroke under way: the most each voxel has been given, so a
-    /// stroke ends in the brush's falloff. See `hani_core::mask_stroke`.
-    mask_stroke: hani_core::mask_stroke::MaskStroke,
+    /// The mask stroke under way, from its press to its end: the most each
+    /// voxel has been given, so a stroke ends in the brush's falloff. See
+    /// `hani_core::mask_stroke`.
+    mask_stroke: Option<hani_core::mask_stroke::MaskStroke>,
     /// Each tool's own radius, falloff and strength, so switching tools
     /// restores what that tool was last set to rather than carrying a number
     /// that means something different (issue 446, `app/tool_own.rs`).
@@ -1016,6 +1031,12 @@ pub struct Hani {
     last_autosave: Instant,
     /// A crash net being written a piece a frame. See `app/autosave.rs`.
     autosave: autosave::Autosave,
+    /// The saves being written, and what waits for them. See
+    /// `app/saving.rs`.
+    saves: saving::Saves,
+    /// The document may be replaced by a file being chosen or read. See
+    /// `app/let_go.rs`.
+    let_go: Option<let_go::LetGo>,
     /// When the pointer last did anything, so the autosave can wait for a pause.
     last_activity: Instant,
     /// A numeric field in the menu being typed into.
@@ -1125,6 +1146,8 @@ pub struct Hani {
     deform: deform::DeformState,
     /// SIZE AND FACING's face and where it is to look. See `app/facing.rs`.
     facing: facing::FacingChoice,
+    /// The work being done beside the window. See `app/long_work.rs`.
+    long_work: long_work::LongWork,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
     smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
@@ -1500,7 +1523,8 @@ pub(crate) enum PendingAction {
     NewSculpt,
     /// Open, by way of the file dialog.
     Open,
-    /// Open a specific file, chosen from the recent list, so no dialog.
+    /// Open a specific file: chosen from the recent list, or in the file
+    /// dialog once it has been (`app/let_go.rs`).
     OpenRecent(std::path::PathBuf),
     /// Open a sculpt kept in the browser, by its name. See `app/shelf.rs`.
     OpenStored(String),
@@ -1513,6 +1537,10 @@ pub(crate) enum PendingAction {
     /// not put a file the user chose in their place, which is why it is guarded
     /// on the body count as well as on `unsaved`.
     Import,
+    /// Put the mesh an [`PendingAction::Import`] has read in the document's
+    /// place: asked about only where something changed while it was chosen
+    /// and read. See `app/let_go.rs`.
+    ImportRead(crate::message::ImportPayload),
     /// Carries the window, because with `exit_on_close_request(false)` the
     /// close has to be issued by us against that specific window.
     Quit(iced::window::Id),
@@ -1538,7 +1566,9 @@ impl PendingAction {
                 "Opening another file"
             }
             PendingAction::RecoverAutosave => "Recovering the autosave",
-            PendingAction::Import => "Importing a mesh in place of every body",
+            PendingAction::Import | PendingAction::ImportRead(_) => {
+                "Importing a mesh in place of every body"
+            }
             PendingAction::Quit(_) => "Quitting",
             // A fixed phrase, not the ordinal: `describe` returns `&'static
             // str` and has one call site.
@@ -1892,17 +1922,12 @@ fn key_event(
         return None;
     }
     match event {
-        // A held Space repeats, and Space opens and shuts a card: a repeat
-        // would strobe it (`app/at_pointer.rs`). Every other key goes on
-        // repeating: `[` and `]` step the brush size as long as they are held.
+        // A key held is one press, but for the few that are meant to go on:
+        // `viewport::acts_while_held` says which.
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            repeat: true,
-            ..
-        }) => None,
-        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-            Some(Message::KeyPressed { key, modifiers })
-        }
+            key, modifiers, repeat, ..
+        }) => (!repeat || crate::viewport::acts_while_held(&key, modifiers))
+            .then_some(Message::KeyPressed { key, modifiers }),
         // The window moved to a screen of another density, or the system's
         // factor changed: the pictures made at the pixels there were are
         // made again. See `Hani::picture_pixels`.
@@ -1993,10 +2018,11 @@ fn bake_placed(
             // the centre handle with a field whose plateau had been carried
             // from 3.0 voxels down to 0.15 and nothing to put it back.
             //
-            // Costing nothing when it is not needed is `redistance`'s own
-            // job: it gates on measured drift and returns `None` after one
-            // read-only sweep, which is the cost the rotation-only case
-            // already accepts a few lines above.
+            // Whether it is needed is `redistance`'s own to say, from the
+            // drift it measures. After a uniform scale up by about a third or
+            // more it is not. After a smaller one, a turn without a scale, or a
+            // move by part of a voxel, it is: the field is off at the edge of
+            // the band, and the pass runs in full.
             warped.redistance();
             warped
         }
@@ -2108,7 +2134,13 @@ impl Hani {
         places: crate::paths::Places,
         settings: crate::settings::Settings,
     ) -> (Self, Task<Message>) {
-        let mut app = Self::with_devices(Tablet::start(), SpaceMouse::start(), places, settings);
+        let mut app = Self::with_devices(
+            Tablet::start(),
+            SpaceMouse::start(),
+            places,
+            settings,
+            MODEL_RADIUS_MM,
+        );
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
         app.keys = keys::Keys::load();
@@ -2282,36 +2314,39 @@ impl Hani {
     /// is read. This is not tidiness: the user's are the real recent list,
     /// the real autosave and the real crash report, and building one used to
     /// take the crash report and set aside an autosave this build could not
-    /// read, and `save_project` both records into the recent list and
+    /// read, and a save both records into the recent list and
     /// deletes the autosave -- so a plain `cargo test` would swallow a crash
     /// the user had not seen, rewrite their recent list and destroy a crash
     /// net belonging to a live session (issue 194). See
     /// [`crate::paths::Places::of_this_test`].
     #[cfg(test)]
     fn with_tablet(tablet: Tablet) -> Self {
+        Self::with_tablet_over(tablet, MODEL_RADIUS_MM)
+    }
+
+    /// [`Self::with_tablet`], over a starting ball `ball_mm` from its middle
+    /// to its surface (`with_ball` in `app/test_support.rs`).
+    #[cfg(test)]
+    fn with_tablet_over(tablet: Tablet, ball_mm: f32) -> Self {
         let places = crate::paths::Places::of_this_test();
         let settings = crate::settings::Settings::load(&places);
-        Self::with_devices(tablet, SpaceMouse::inert(), places, settings)
+        Self::with_devices(tablet, SpaceMouse::inert(), places, settings, ball_mm)
     }
 
     /// Build with given input devices, so tests do not go looking through
     /// `/dev/input` and spawn reader threads, and given the places its files
     /// are kept in, so tests do not read or write the user's, with the
-    /// settings read from those places.
+    /// settings read from those places, over a starting ball `ball_mm` from
+    /// its middle to its surface.
     fn with_devices(
         tablet: Tablet,
         spacemouse: SpaceMouse,
         places: crate::paths::Places,
         settings: crate::settings::Settings,
+        ball_mm: f32,
     ) -> Self {
         let shared = SharedFrame::new();
-        let mut volume = Volume::new(VOXEL_SIZE_MM);
-        volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
-        // Everything the sphere touches plus a one brick margin, because bricks
-        // with no voxels of their own still own the quads on their low faces.
-        volume.mark_everything_dirty();
-
-        let doc = Document::from_volume(volume);
+        let doc = Document::from_volume(starting_ball::ball(VOXEL_SIZE_MM, ball_mm));
         let mut app = Self {
             model_radius_body: doc.active(),
             offer: None,
@@ -2328,7 +2363,7 @@ impl Hani {
             crash_revert: None,
             crashed_last_session: false,
             doc,
-            camera: OrbitCamera::framing(Vec3::ZERO, MODEL_RADIUS_MM),
+            camera: OrbitCamera::framing(Vec3::ZERO, ball_mm),
             brush: Brush::default(),
             tablet,
             spacemouse,
@@ -2345,7 +2380,7 @@ impl Hani {
                 scratch.smooth_by_frames(true);
                 scratch
             },
-            mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
+            mask_stroke: None,
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
                 Brush::default().kind,
             ))),
@@ -2388,7 +2423,7 @@ impl Hani {
             hover_body: None,
             sizing: None,
             dynamic_radius: false,
-            model_radius: MODEL_RADIUS_MM,
+            model_radius: ball_mm,
             working_size_field: String::new(),
             detail_advice: String::new(),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
@@ -2440,6 +2475,8 @@ impl Hani {
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
+            saves: saving::Saves::default(),
+            let_go: None,
             last_activity: Instant::now(),
             drafts: crate::ui::Drafts::new(),
             owed: crate::ui::Owed::new(),
@@ -2476,6 +2513,7 @@ impl Hani {
             revolve: revolve::RevolveState::default(),
             deform: deform::DeformState::default(),
             facing: facing::FacingChoice::default(),
+            long_work: long_work::LongWork::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
@@ -2521,7 +2559,7 @@ impl Hani {
         app.refresh_camera_lattice();
         // Under the view's lens as kept, the starting ball framed through
         // it (`app/view_lens.rs`), which publishes the camera.
-        app.open_under(view_lens::kept(&app.settings));
+        app.open_under(view_lens::kept(&app.settings), ball_mm);
         app.refresh_detail_advice();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty
@@ -2625,11 +2663,9 @@ impl Hani {
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
     fn undo(&mut self) {
-        // A drag of Radial copies still open is a step first. See
-        // `app/symmetry_frame.rs`.
-        self.finish_symmetry_drag();
-        // See `app/said.rs`.
-        self.unsay_at_a_history_step();
+        if !self.settled_for_a_history_step() {
+            return;
+        }
         let shown = self.saved_nodes();
         let before = self.body_ids();
         let layer = self.layer_in_hand();
@@ -2644,10 +2680,9 @@ impl Hani {
     }
 
     fn redo(&mut self) {
-        // See `app/symmetry_frame.rs`.
-        self.finish_symmetry_drag();
-        // See `app/said.rs`.
-        self.unsay_at_a_history_step();
+        if !self.settled_for_a_history_step() {
+            return;
+        }
         let shown = self.saved_nodes();
         let before = self.body_ids();
         let layer = self.layer_in_hand();
@@ -2877,16 +2912,22 @@ impl Hani {
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
         // `pointer_in`. A key or the pen's Smooth or Invert changing in a
-        // stroke of Sculpt lets them wait (`Hani::moves_wait_for`).
+        // stroke of Sculpt or the mask lets them wait (`Hani::moves_wait_for`).
         if !self.moves_wait_for(&message) {
             self.handle_moves();
         }
-        // What a row of stamps still owes is laid, and its stroke ended if
-        // it was let go, before anything but the frame and the pointer: an
-        // undo, a save, a key, another press each see a finished row. After
-        // the moves, which the row has to take in first. See `app/rows.rs`.
+        // What a row of stamps or a sketched line's stroke still owes is
+        // laid, and the stroke ended if it was let go, before anything that
+        // reads or changes the body: an undo, a save, another press each see
+        // a finished stroke. After the moves, which a row has to take in
+        // first. See `app/rows.rs`.
         if self.rows_owed() && !rows::lets_rows_wait(&message) {
             self.finish_owed_rows();
+        }
+        // A stroke in hand is ended before anything a hand does not do in
+        // the middle of one. See `app/dropped_drag.rs`.
+        if !dropped_drag::lets_a_stroke_go_on(&message) {
+            self.finish_a_stroke_in_hand();
         }
         // **The same pattern as the rename above, and it is here for a
         // stronger reason than tidiness.** While the gizmo is armed the
@@ -2912,6 +2953,13 @@ impl Hani {
         if self.top_menu.is_some() && closes_the_file_menu(&message) {
             self.top_menu = None;
         }
+        // What puts another document in this one's place, or closes the
+        // window, waits for the saves under way, and comes again when they
+        // are down. No number's release carries one, so nothing is owed
+        // after it. See `app/saving.rs`.
+        let Some(message) = self.held_for_a_save(message) else {
+            return paid;
+        };
         // Whatever is about the document as something to keep finds the
         // document in its place and not a piece off the workbench. See
         // `app/workbench.rs`.
@@ -2970,6 +3018,9 @@ impl Hani {
             self.status = why;
             self.tool = Tool::Sculpt;
         }
+        // A card raised by any of the above has the pointer from here on.
+        // See `app/dropped_drag.rs`.
+        self.end_a_drag_under_a_card();
         // Whether another frame is asked for, decided after all of the
         // above, which can write the status line. See `app/redraw.rs`.
         if framed {
@@ -3003,9 +3054,9 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
-                // A whole-body smoothing done on its own thread, put in
-                // place. See `app/smooth_body.rs`.
-                self.smooth_body_frame();
+                // Work on the document done on its own thread, put in
+                // place. See `app/long_work.rs`.
+                self.long_work_frame();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which
@@ -3632,14 +3683,8 @@ impl Hani {
                 // of it", and the gesture is undone by throwing it away rather
                 // than by inverting it -- `pinned` is what the placement was
                 // before the button went down.
-                if let Some(gizmo) = &mut self.gizmo
-                    && gizmo.grabbed.is_some()
-                {
-                    gizmo.placement = gizmo.pinned;
-                    gizmo.grabbed = None;
-                    self.drag = None;
-                    self.refresh_gizmo();
-                    self.status = "cancelled the drag".to_string();
+                if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Transforming(_))) {
+                    self.end_the_drag(dropped_drag::Ending::Abandoned);
                     return Task::none();
                 }
                 // A sketch drawn or up, whatever is in hand now, is thrown
@@ -3658,7 +3703,6 @@ impl Hani {
                 // A ring or the cut it proposed is dropped, the tool still in
                 // hand. See `app/ring_cut.rs`.
                 if self.tool == Tool::Part && self.ring_escaped() {
-                    self.drag = None;
                     return Task::none();
                 }
                 if matches!(self.tool, Tool::Cut | Tool::Part) {
@@ -4118,15 +4162,7 @@ impl Hani {
                     // the prompt, so the prompt stays up.
                     return Task::none();
                 };
-                self.save_project(&path);
-                if self.unsaved {
-                    // The write failed and `status` says why. Leave the prompt
-                    // up rather than quitting on a file that was never written.
-                    return Task::none();
-                }
-                if let Some(action) = self.confirm.take() {
-                    return self.run_pending(action);
-                }
+                return self.save_and_go_on(path);
             }
 
             // --- files -------------------------------------------------------
@@ -4149,7 +4185,7 @@ impl Hani {
             Message::ImportRequested => return self.guard(PendingAction::Import),
             Message::ImportChosen(path) => {
                 let Some(path) = path else {
-                    return Task::none();
+                    return self.replace_now(None);
                 };
                 self.status = format!("importing {}…", crate::files::shown_path(&path));
                 let voxel_size = self.doc.voxel_size();
@@ -4209,13 +4245,17 @@ impl Hani {
             }
             Message::ImportLoaded(payload) => {
                 match payload.take() {
-                    Some(Ok(imported)) => self.adopt_import(imported),
+                    Some(Ok(imported)) => {
+                        let read = crate::message::ImportPayload::new(Ok(imported));
+                        return self.replace_now(Some(PendingAction::ImportRead(read)));
+                    }
                     // The "could not" prefix is load bearing: the header colours
                     // the status line by that substring, so a message without it
                     // renders in muted grey as though the import had worked.
                     Some(Err(error)) => {
                         self.status = format!("could not import: {error}");
                         log::error!("{}", self.status);
+                        return self.replace_now(None);
                     }
                     // Already taken, which can only happen if the message were
                     // delivered twice. Nothing to do, and nothing is lost.
@@ -4223,9 +4263,7 @@ impl Hani {
                 }
             }
             Message::OpenChosen(path) => {
-                if let Some(path) = path {
-                    self.open_project(&path);
-                }
+                return self.replace_now(path.map(PendingAction::OpenRecent));
             }
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
@@ -4237,10 +4275,10 @@ impl Hani {
                 return self.shelf_changed(crate::message::ShelfMessage::Opened);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Message::SaveRequested => match self.project_path.clone() {
+            Message::SaveRequested => match self.save_target() {
                 // Save over the file it came from; with no file yet this is a
                 // Save As, which is what a first Save should do.
-                Some(path) => self.save_project(&path),
+                Some(path) => return self.begin_save(path),
                 None => return Task::perform(pick_project_to_save(), Message::SaveChosen),
             },
             #[cfg(not(target_arch = "wasm32"))]
@@ -4249,9 +4287,10 @@ impl Hani {
             }
             Message::SaveChosen(path) => {
                 if let Some(path) = path {
-                    self.save_project(&path);
+                    return self.begin_save(path);
                 }
             }
+            Message::SaveAnswered => return self.save_may_be_done(),
             Message::ExportRequested(format) => {
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
@@ -4277,6 +4316,10 @@ impl Hani {
 mod camera_tests;
 #[cfg(test)]
 mod cut_tests;
+// What the common operations share of the engine's cost (issue 667). See
+// `app/engine_profile.rs`.
+#[cfg(test)]
+mod engine_profile;
 #[cfg(test)]
 mod ghost_tests;
 // Help's Open the issue tracker (issue 433). See `app/help_menu_tests.rs`.
@@ -4318,6 +4361,10 @@ mod ceiling_preference_tests;
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
+// What is done while a save is written (issue 518). See
+// `app/save_under_way_tests.rs`.
+#[cfg(test)]
+mod save_under_way_tests;
 // A crash net this build refuses (issue 535). See `app/net_tests.rs`.
 #[cfg(test)]
 mod net_tests;
@@ -4341,6 +4388,10 @@ mod sketch_shade_tests;
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]
 mod sketch_stroke_tests;
+// That stroke laid over the frames after it (issue 414). See
+// `app/sketch_stroke_frames_tests.rs`.
+#[cfg(test)]
+mod sketch_stroke_frames_tests;
 // A cable laid along a sketch (issue 571). See `app/sketch_tube_tests.rs`.
 #[cfg(test)]
 mod sketch_tube_tests;

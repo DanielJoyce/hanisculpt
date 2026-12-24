@@ -54,9 +54,12 @@ pub mod outline;
 pub mod overhang;
 pub mod paint;
 pub mod primitive;
+pub mod progress;
 pub mod pyramid;
 pub mod raycast;
 mod reach;
+// A field rebuilt on another lattice, and only where it has surface in it.
+mod rebuild;
 pub mod redistance;
 // Reference pictures and the floor, kept in the project file.
 pub mod reference;
@@ -69,6 +72,8 @@ pub mod signals;
 pub mod similarity;
 pub mod solid;
 pub mod surface;
+// What an operation copies, visits and marks, counted for the tests.
+mod tally;
 // The tests' own helpers, for this crate's tests and, behind the
 // `test-support` feature, the application's (issue 195).
 #[cfg(any(test, feature = "test-support"))]
@@ -88,11 +93,12 @@ pub use mask::{generate, stroke as mask_stroke};
 pub use apron::ApronBuffer;
 pub use body::{
     Document, DropRefusal, DropTarget, Gigabytes, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES,
-    Node, NodeId, NodeMeta, PastCeiling, drop_refusal, drop_target, resolve_visibility, subtree,
+    Node, NodeId, NodeMeta, PastCeiling, Resampled, drop_refusal, drop_target, resolve_visibility,
+    subtree,
 };
 pub use brick::{
     APRON_DIM, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND,
-    OUTSIDE,
+    OUTSIDE, Voxels,
 };
 pub use brush::{
     Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Flip, MaskOp, MirrorAxis,
@@ -127,6 +133,6 @@ pub use undo::{
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{
-    BrickPreview, BrickVerdict, EditCost, PlanStats, Sampler, Settled, Volume, VolumeStats,
+    BrickPreview, BrickVerdict, EditCost, Held, PlanStats, Sampler, Settled, Volume, VolumeStats,
     VoxelEdit,
 };

@@ -47,11 +47,15 @@
 //! - **The release waits.** A stroke let go with stamps owed ends when the
 //!   last is laid, as a paint stroke whose stamps wait for the shape does
 //!   (`app/shape_reading.rs`). The row is one undo entry either way.
-//! - **Anything else finishes it first.** An undo, a save, a key, another
-//!   press, a brush chosen: whatever is not the frame or the pointer
-//!   moving or coming up first has everything owed laid, there and then,
-//!   and the stroke ended if it was let go, so that it sees a finished
-//!   row. That is the one place a row can still hold the window.
+//! - **What reads or changes the body finishes it first.** An undo, a
+//!   save, another press, a brush chosen, a key's command: whatever is not
+//!   on the list of what waits first has everything owed laid, there and
+//!   then, and the stroke ended if it was let go, so that it sees a
+//!   finished row. That is the one place a row can still hold the window.
+//!   What waits (`Class::lets_rows_wait`): the frame; the pointer, or a
+//!   finger, moving or coming up; the keys held round it changing; and a key
+//!   that does nothing of its own. A shortcut's letter is one of those: what
+//!   it asks for is a message after it, which is asked in its turn.
 //! - **Frames are asked for while anything is owed** (`app/redraw.rs`,
 //!   `Why::Rows`).
 //! - **A row owed is a stroke under way** to what waits for a stroke's
@@ -61,6 +65,19 @@
 //!   eight came out seven (the review of pull request 289).
 //! - **A replay is not over while anything is owed** (`app/replay.rs`), and
 //!   no crash net is begun (`autosave_due`).
+//!
+//! # A stroke along a sketch waits in the same queue
+//!
+//! Issue 414. A brush laid along a sketched line is hundreds of moves owed
+//! at once, and laid in one message they held the window for up to 724 ms.
+//! They are kept here, in the one queue, and laid by the same frames. A row
+//! of stamps along the line is the moves of any row. Any other brush's are
+//! kept a hand's frame at a time ([`Owed::Line`], [`A_HANDS_MOVES`]),
+//! because Smooth's wider move is made once a frame of the pointer's
+//! moves (`Hani::end_the_frame`), so that how many moves a frame has is
+//! part of what Smooth lays. Here that number is fixed: a frame of the
+//! window lays as many of those groups as it has time for, and at least
+//! one, and the stroke is the same whatever it had time for.
 //!
 //! Off unless set ([`Rows::budget`]): the application sets it for its
 //! window, and a test and a picture lay a move whole, as the relief is
@@ -77,6 +94,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::phases::Phase;
+use super::shift_smooths::Begun;
 use crate::camera::OrbitCamera;
 use crate::message::Message;
 
@@ -112,10 +130,64 @@ pub(super) const A_FRAMES_WORTH: Duration = Duration::from_millis(8);
 /// may not (`Hani::pointer_in`): they are not kept without limit.
 const MOST_OWED: usize = 256;
 
+/// How many moves of a sketched line are laid as one frame of a hand's: a
+/// mouse that reports 240 times a second, over a window drawn 60 times. A
+/// hand has two to eight. Only Smooth asks (the module's heading).
+pub(super) const A_HANDS_MOVES: usize = 4;
+
+/// What the status line says while a sketched line's stroke is laid.
+pub(super) const LAYING: &str = "laying the stroke";
+
+/// What is owed: a move of a row, which is laid from a stamp at a time, or
+/// one hand's frame of a sketched line, which is laid whole.
+#[derive(Debug, Clone, Copy)]
+enum Owed {
+    Row(RowMove),
+    Line(HandsFrame),
+}
+
+/// One hand's frame of a brush's stroke along a sketched line: up to
+/// [`A_HANDS_MOVES`] moves handled together, and what the stroke is, which
+/// a drag would have held. Laid by `Hani::lay_a_hands_frame`
+/// (`app/sketch_stroke.rs`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HandsFrame {
+    moves: [Vec2; A_HANDS_MOVES],
+    /// How many of `moves` there are: the line's last frame has what is
+    /// left.
+    count: usize,
+    pub(super) direction: BrushDirection,
+    pub(super) begun: Begun,
+    /// Where the line began.
+    pub(super) origin: Vec2,
+    pub(super) camera: OrbitCamera,
+    pub(super) viewport: Vec2,
+}
+
+impl HandsFrame {
+    /// Where the pointer goes in this frame.
+    pub(super) fn moves(&self) -> &[Vec2] {
+        &self.moves[..self.count]
+    }
+}
+
+/// A stroke along a sketched line, for [`Hani::owe_a_line`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Line<'a> {
+    /// Where the pointer goes after the press.
+    pub moves: &'a [Vec2],
+    pub direction: BrushDirection,
+    pub begun: Begun,
+    /// Where it was pressed.
+    pub origin: Vec2,
+    /// A row of the picture in hand, and not a stroke of the brush.
+    pub row: bool,
+}
+
 /// A move of the pointer a row has not caught up with: where it went, and
 /// how the model was looked at when it did.
 #[derive(Debug, Clone, Copy)]
-struct Owed {
+struct RowMove {
     /// Where the pointer was, on its lead (`StudioState::follow`).
     pixel: Vec2,
     direction: BrushDirection,
@@ -149,12 +221,24 @@ pub(super) struct Rows {
     steps: u32,
     /// Stamps have been laid that nothing has meshed.
     unmeshed: bool,
+    /// What is owed is a sketched line's stroke, which the status line says
+    /// (`Hani::status_shown`).
+    line: bool,
+    /// A hand's frame of a line is being laid: what it laid is meshed with
+    /// the rest of the window's frame, and not by it (`remesh_dirty`).
+    pub laying: bool,
 }
 
 impl Rows {
     /// Whether the frame has no time left to begin another stamp in.
     fn out_of_time(&self) -> bool {
         self.budget.is_some_and(|budget| self.steps > 0 && self.spent >= budget)
+    }
+
+    /// Something was laid that took this long, since `began`.
+    fn took(&mut self, began: Instant) {
+        self.spent += began.elapsed();
+        self.steps += 1;
     }
 }
 
@@ -167,9 +251,9 @@ enum Step {
     Over,
 }
 
-/// Whether `message` lets a row's owed stamps go on waiting: the frame,
-/// and the pointer moving, coming up or changing its keys. Anything else
-/// has them laid first.
+/// Whether `message` lets what is owed go on waiting: the frame, the
+/// pointer or a finger moving or coming up, the keys held changing, and a
+/// key that does nothing of its own. Anything else has it laid first.
 pub(super) fn lets_rows_wait(message: &Message) -> bool {
     message.class().lets_rows_wait
 }
@@ -206,10 +290,8 @@ impl Hani {
         // A row is a stroke, and can be led like one.
         let pixel = self.studio.follow(pixel, start);
         if start {
-            // A press is not a message a row waits through (`update`), so
-            // nothing is owed by the time one is here. Were something, it
-            // is the row before's, and is laid before this one begins.
-            self.finish_owed_rows();
+            // Nothing is owed: a press has it laid first, as a message
+            // (`update`) and as one that is not (`Hani::on_pointer`).
             self.studio.rows.trail = None;
             let Some(point) = self.surface_under(pixel) else {
                 return;
@@ -218,21 +300,64 @@ impl Hani {
             self.studio.rows.trail = Some((point, pixel));
             return;
         }
-        self.studio.rows.owed.push_back(Owed {
+        self.owe_a_row_move(pixel, direction);
+        let all = self.studio.rows.owed.len() > MOST_OWED;
+        self.lay_owed_rows(all);
+    }
+
+    /// Keep a move of a row, under the view it is made in.
+    fn owe_a_row_move(&mut self, pixel: Vec2, direction: BrushDirection) {
+        self.studio.rows.owed.push_back(Owed::Row(RowMove {
             pixel,
             direction,
             camera: self.camera,
             viewport: self.viewport_size,
             pointer: None,
             steps: 0,
-        });
-        let all = self.studio.rows.owed.len() > MOST_OWED;
-        self.lay_owed_rows(all);
+        }));
     }
 
-    /// Whether a row has moves it has not caught up with.
+    /// Keep a whole sketched line's moves, in the order the pointer would
+    /// make them, and lay from them as far as this frame has time. The
+    /// press is laid already (`Hani::lay_stroke_along`), and the caller
+    /// ends the stroke as a release does.
+    #[contracts::debug_requires(!self.rows_owed(), "a stroke before the line is not finished")]
+    pub(super) fn owe_a_line(&mut self, line: Line<'_>) {
+        if line.row {
+            for &pixel in line.moves {
+                self.owe_a_row_move(pixel, line.direction);
+            }
+        } else {
+            for group in line.moves.chunks(A_HANDS_MOVES) {
+                let mut moves = [Vec2::ZERO; A_HANDS_MOVES];
+                moves[..group.len()].copy_from_slice(group);
+                self.studio.rows.owed.push_back(Owed::Line(HandsFrame {
+                    moves,
+                    count: group.len(),
+                    direction: line.direction,
+                    begun: line.begun,
+                    origin: line.origin,
+                    camera: self.camera,
+                    viewport: self.viewport_size,
+                }));
+            }
+        }
+        self.studio.rows.line = true;
+        let timed = self.phases.enter(Phase::Edit);
+        self.phases.count(|frame| frame.stroke = true);
+        self.lay_owed_rows(false);
+        self.phases.leave(timed);
+    }
+
+    /// Whether there are moves not caught up with: a row's, or a sketched
+    /// line's.
     pub(super) fn rows_owed(&self) -> bool {
         !self.studio.rows.owed.is_empty()
+    }
+
+    /// Whether a stroke along a sketched line is still being laid.
+    pub(super) fn laying_a_line(&self) -> bool {
+        self.studio.rows.line && self.rows_owed()
     }
 
     /// The frame's turn at a row: what the frames before had no time for,
@@ -251,12 +376,24 @@ impl Hani {
         rows.steps = 0;
     }
 
-    /// Lay everything a row owes, here and now, and end its stroke if it
-    /// was let go: what any message but the frame and the pointer's moving
-    /// does first, so that it sees a finished row.
+    /// Lay everything owed, here and now, and end its stroke if it was let
+    /// go: what any message that does not let it wait
+    /// ([`lets_rows_wait`]) does first, so that it sees a finished stroke.
+    ///
+    /// Meshed too, asked from among several moves handled together or not:
+    /// what asks for it here is about to change what the rest is laid with.
     pub(super) fn finish_owed_rows(&mut self) {
-        if self.rows_owed() {
-            self.lay_owed_rows(true);
+        if !self.rows_owed() {
+            return;
+        }
+        let line = self.studio.rows.line;
+        let batching = std::mem::replace(&mut self.batching, false);
+        self.lay_owed_rows(true);
+        self.batching = batching;
+        // A line of paint may have left stamps waiting for the shape, which
+        // whoever asked has already had laid once (`update`).
+        if line {
+            self.finish_waiting_stamps();
         }
     }
 
@@ -276,7 +413,21 @@ impl Hani {
     /// is owed any more.
     fn lay_owed_rows(&mut self, all: bool) {
         while let Some(mut owed) = self.studio.rows.owed.pop_front() {
-            if !self.lay_row_to(&mut owed, all) {
+            let done = match &mut owed {
+                Owed::Row(row) => self.lay_row_to(row, all),
+                Owed::Line(_) if !all && self.studio.rows.out_of_time() => false,
+                Owed::Line(group) => {
+                    let began = Instant::now();
+                    self.studio.rows.laying = true;
+                    self.lay_a_hands_frame(group);
+                    let rows = &mut self.studio.rows;
+                    rows.laying = false;
+                    rows.unmeshed = true;
+                    rows.took(began);
+                    true
+                }
+            };
+            if !done {
                 self.studio.rows.owed.push_front(owed);
                 break;
             }
@@ -294,12 +445,21 @@ impl Hani {
             self.studio.rows.ends = false;
             self.finish_stroke();
         }
+        if self.studio.rows.line && !self.rows_owed() {
+            self.studio.rows.line = false;
+            // The surface under a pointer that has not moved since is not
+            // where it was.
+            if let Some(at) = self.cursor {
+                self.refresh_hover(at);
+            }
+            self.refresh_overlay();
+        }
     }
 
     /// Lay stamps along one move's line, from where the row has got to
     /// toward where the pointer was, until it has caught up, the frame is
     /// out of time, or the move is over. Whether the move is done with.
-    fn lay_row_to(&mut self, owed: &mut Owed, all: bool) -> bool {
+    fn lay_row_to(&mut self, owed: &mut RowMove, all: bool) -> bool {
         let Some((mut anchor, mut under)) = self.studio.rows.trail else {
             // The press was off the model: there is no row.
             return true;
@@ -343,9 +503,7 @@ impl Hani {
             owed.steps += 1;
             let began = Instant::now();
             let came = self.lay_a_step(owed, pointer, &mut anchor, &mut under, radius, height);
-            let rows = &mut self.studio.rows;
-            rows.spent += began.elapsed();
-            rows.steps += 1;
+            self.studio.rows.took(began);
             if came == Step::Over {
                 break;
             }
@@ -359,7 +517,7 @@ impl Hani {
     /// there.
     fn lay_a_step(
         &mut self,
-        owed: &Owed,
+        owed: &RowMove,
         pointer: Vec3,
         anchor: &mut Vec3,
         under: &mut Vec2,

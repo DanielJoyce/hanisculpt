@@ -84,29 +84,25 @@ fn moved(strength: f32) -> Volume {
 /// it at `strength`: the protection across the top of the ball.
 fn mask(strength: f32, blur: bool) -> Vec<u8> {
     let (mut volume, stamp) = ball();
-    let mut stroke = MaskStroke::new();
     let mut scratch = BrushScratch::new();
     let brush =
         |strength| Brush { kind: BrushKind::Draw, radius: 8.0, strength, ..Brush::default() };
-    stroke.begin();
     let (first, then) = if blur { (0.6, Some(strength)) } else { (strength, None) };
     let off = Vec3::new(4.0, 0.0, 0.0);
     let to = Stamp { centre: stamp.centre + off, ..stamp };
-    stroke.stamp(
+    MaskStroke::new(MaskOp::Raise).stamp(
         &brush(first),
         &mut volume,
         &to,
-        MaskOp::Raise,
         Symmetry::OFF,
         Vec3::ZERO,
         &mut scratch,
     );
     if let Some(strength) = then {
-        stroke.stamp(
+        MaskStroke::new(MaskOp::Blur).stamp(
             &brush(strength),
             &mut volume,
             &stamp,
-            MaskOp::Blur,
             Symmetry::OFF,
             Vec3::ZERO,
             &mut scratch,
@@ -137,7 +133,7 @@ fn past_all_of_its_strength_a_stamp_bites_as_at_all_of_it_on_every_path() {
         assert!(!crate::testing::same_field(&at(1.0), &at(0.9)), "{path}: 1 is held lower");
     }
     for (path, blur) in [("the mask", false), ("Blur", true)] {
-        assert_eq!(mask(1.5, blur), mask(1.0, blur), "{path}");
-        assert_ne!(mask(1.0, blur), mask(0.9, blur), "{path}: 1 is held lower");
+        assert!(mask(1.5, blur) == mask(1.0, blur), "{path}");
+        assert!(mask(1.0, blur) != mask(0.9, blur), "{path}: 1 is held lower");
     }
 }

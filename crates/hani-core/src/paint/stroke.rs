@@ -20,7 +20,7 @@
 //! ```
 //!
 //! worked out from the paint as it was before the stroke, which the open
-//! undo record already holds ([`Volume::edit_paint_over`]). A second
+//! undo record already holds ([`Volume::edit_paint_bricks`]). A second
 //! stroke lays a second coat.
 //!
 //! # Coverage: the most, and what was deposited
@@ -56,7 +56,8 @@ use rustc_hash::FxHashMap;
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
-use crate::paint::field::{PaintVisit, Rgba, bricks_between};
+use crate::paint::field::{Rgba, bricks_between};
+use crate::volume::plan::Visit;
 
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::{Finish, linear, srgb};
@@ -423,6 +424,11 @@ impl Sweep {
     /// and out of the brush, for a point further than a radius above or
     /// below the path, which is some other part of the model. And how hard
     /// the pen was pressed at the point of the path nearest it.
+    ///
+    /// Asked of every paintable voxel under a stamp, and the compiler left
+    /// to itself made it a call in one build and not in the next (issue
+    /// 649): a stamp of paint then took a sixth longer.
+    #[inline]
     #[debug_requires(self.radius > 0.0, "a brush of some size")]
     #[debug_ensures(ret.0 >= 0.0 && (0.0..=1.0).contains(&ret.1), "a distance and a pressure")]
     fn reach(&self, position: Vec3) -> (f32, f32) {
@@ -666,13 +672,13 @@ impl PaintStroke {
 
         // Each brick of the stamp with its own coverage, taken out for the
         // stamp and put back after it, the bricks written across every
-        // core (`Volume::edit_paint_across_cores`). A brick's coverage is
+        // core (`Volume::edit_paint_bricks`). A brick's coverage is
         // only made when the stamp has something to lay in it.
-        let mut visits: Vec<PaintVisit<Option<Cover>>> = sweep
+        let mut visits: Vec<Visit<Option<Cover>>> = sweep
             .bricks(volume)
-            .map(|(coord, lo, hi)| PaintVisit { coord, lo, hi, state: coverage.remove(&coord) })
+            .map(|(coord, lo, hi)| Visit { coord, lo, hi, state: coverage.remove(&coord) })
             .collect();
-        volume.edit_paint_across_cores(
+        volume.edit_paint_bricks(
             &mut visits,
             |cover, voxel, index, position, held, before, protection| {
                 let free = free(protection);

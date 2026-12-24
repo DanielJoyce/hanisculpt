@@ -48,8 +48,8 @@
 //! what landed, for a reason the argmin cannot see: paint is written only in
 //! the band and can be left behind outside it, so "the incoming body is
 //! painted here" has to be checked against the incoming FIELD, not the paint
-//! alone. `PaintField::union_from` takes that predicate from
-//! `Volume::union_paint_from`. Where both bodies are painted in band the
+//! alone. `PaintField::union_from` is told it a brick at a time, by
+//! `Volume::material_in`. Where both bodies are painted in band the
 //! incoming one wins, because its material is what the merge is adding.
 //! Neither rule can unpaint anything. The bricks it overwrites go into the
 //! open stroke's recorder, so undoing a merge puts the target's own paint
@@ -65,6 +65,7 @@
 
 use crate::body::{Document, NodeId};
 use crate::brick::{BRICK_VOXELS, Brick, INSIDE, OUTSIDE};
+use crate::tally::{self, Grid, Part};
 use crate::undo::{Change, Entry, predicted_prior_bytes, removed_node_bytes};
 use crate::volume::Volume;
 
@@ -203,6 +204,7 @@ impl Volume {
             "an unbracketed merge records nothing and is silent total data loss"
         );
 
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let mut written = 0usize;
         for coord in other.brick_coords() {
             let source = other.brick(coord);

@@ -30,6 +30,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::body::{Document, Node, NodeId};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::tally::{self, Grid, Part};
 use crate::undo::Change;
 use crate::volume::Volume;
 
@@ -248,13 +249,25 @@ pub struct Booleans {
     built_for: Option<u64>,
 }
 
-/// A brick of a shape being worked out: one value, or every voxel's.
-enum Tile {
-    Uniform(f32),
-    Dense(Box<[f32; BRICK_VOXELS]>),
+impl Booleans {
+    /// The arrangement without the results built from it, which is what a file
+    /// holds.
+    pub(crate) fn arrangement(&self) -> Booleans {
+        // Every field by name, as `Document::snapshot` has them.
+        let Booleans { states, results: _, built_for: _ } = self;
+        Booleans { states: states.clone(), results: FxHashMap::default(), built_for: None }
+    }
 }
 
+/// A brick of a shape being worked out.
+struct Tile(Brick);
+
 impl Tile {
+    /// A brick with nothing in it, which is what an absent one reads as.
+    fn nothing() -> Self {
+        Tile(Brick::Uniform(OUTSIDE))
+    }
+
     fn of(brick: Option<&Brick>) -> TileView<'_> {
         match brick {
             None => TileView::Uniform(OUTSIDE),
@@ -264,33 +277,22 @@ impl Tile {
     }
 
     fn view(&self) -> TileView<'_> {
-        match self {
-            Tile::Uniform(value) => TileView::Uniform(*value),
-            Tile::Dense(data) => TileView::Dense(data),
-        }
+        Tile::of(Some(&self.0))
     }
 
     /// `self = op(self, operand)`, voxel by voxel.
     fn apply(&mut self, op: BoolOp, soft: f32, operand: TileView<'_>) {
-        match (&mut *self, operand) {
-            (Tile::Uniform(held), TileView::Uniform(value)) => {
+        match (&mut self.0, operand) {
+            (Brick::Uniform(held), TileView::Uniform(value)) => {
                 *held = op.apply_soft(*held, value, soft);
             }
-            (Tile::Uniform(held), TileView::Dense(data)) => {
-                let held = *held;
-                let mut out = Box::new([0.0; BRICK_VOXELS]);
-                for (out, value) in out.iter_mut().zip(data.iter()) {
-                    *out = op.apply_soft(held, *value, soft);
-                }
-                *self = Tile::Dense(out);
-            }
-            (Tile::Dense(held), TileView::Uniform(value)) => {
-                for held in held.iter_mut() {
+            (held, TileView::Uniform(value)) => {
+                for held in held.make_dense() {
                     *held = op.apply_soft(*held, value, soft);
                 }
             }
-            (Tile::Dense(held), TileView::Dense(data)) => {
-                for (held, value) in held.iter_mut().zip(data.iter()) {
+            (held, TileView::Dense(data)) => {
+                for (held, value) in held.make_dense().iter_mut().zip(data) {
                     *held = op.apply_soft(*held, *value, soft);
                 }
             }
@@ -300,20 +302,19 @@ impl Tile {
 
     /// A dense tile that holds one saturated value throughout is that value.
     fn settle(&mut self) {
-        if let Tile::Dense(data) = self {
+        if let Brick::Dense(data) = &self.0 {
             let first = data[0];
             if (first >= OUTSIDE || first <= INSIDE) && data.iter().all(|value| *value == first) {
-                *self = Tile::Uniform(first);
+                self.0 = Brick::Uniform(first);
             }
         }
     }
 
     /// As a brick, or nothing where it is all outside.
     fn into_brick(self) -> Option<Brick> {
-        match self {
-            Tile::Uniform(value) if value >= OUTSIDE => None,
-            Tile::Uniform(value) => Some(Brick::Uniform(value)),
-            Tile::Dense(data) => Some(Brick::Dense(data)),
+        match self.0 {
+            Brick::Uniform(value) if value >= OUTSIDE => None,
+            brick => Some(brick),
         }
     }
 }
@@ -510,7 +511,7 @@ impl Document {
             let brick = self.booleans.results.get(&id).and_then(|result| result.brick(coord));
             tile.apply(op, soft, Tile::of(brick));
         } else {
-            let mut plain = Tile::Uniform(OUTSIDE);
+            let mut plain = Tile::nothing();
             for child in self.children_of(id) {
                 if self.node(child).is_some_and(|node| node.visible) {
                     self.join_operand(child, coord, BoolOp::Add, 0.0, &mut plain);
@@ -523,7 +524,7 @@ impl Document {
     /// A combining folder's result at one brick, from its operands as they
     /// stand (and from its nested folders' results as last built).
     fn fold_brick(&self, folder: NodeId, coord: BrickCoord) -> Tile {
-        let mut tile = Tile::Uniform(OUTSIDE);
+        let mut tile = Tile::nothing();
         for (index, (operand, op)) in self.operands(folder).into_iter().enumerate() {
             // The base joins nothing.
             let soft = if index == 0 { 0.0 } else { self.bool_state(operand).blend_voxels() };
@@ -554,6 +555,7 @@ impl Document {
         if !self.has_booleans() {
             return;
         }
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let signature = self.boolean_signature();
         if self.booleans.built_for != Some(signature) {
             self.rebuild_booleans(dirty);
@@ -766,6 +768,7 @@ impl Volume {
     /// the bake.
     pub(crate) fn combine_from(&mut self, other: &Volume, op: BoolOp, soft: f32) {
         debug_assert!(self.is_recording(), "an unbracketed boolean records nothing");
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
         let coords: Vec<BrickCoord> = match op {
             // Where the cutter has no brick it is all outside, and cuts
             // nothing.
@@ -781,11 +784,8 @@ impl Volume {
             BoolOp::Add => other.brick_coords().collect(),
         };
         for coord in coords {
-            let mut tile = match self.brick(coord) {
-                None => Tile::Uniform(OUTSIDE),
-                Some(Brick::Uniform(value)) => Tile::Uniform(*value),
-                Some(Brick::Dense(data)) => Tile::Dense(data.clone()),
-            };
+            let mut tile =
+                self.brick(coord).map_or_else(Tile::nothing, |brick| Tile(brick.clone()));
             let before = tile.view_value();
             tile.apply(op, soft, Tile::of(other.brick(coord)));
             if before.is_some() && before == tile.view_value() {
@@ -804,9 +804,9 @@ impl Volume {
 impl Tile {
     /// The one value of a uniform tile.
     fn view_value(&self) -> Option<f32> {
-        match self {
-            Tile::Uniform(value) => Some(*value),
-            Tile::Dense(_) => None,
+        match &self.0 {
+            Brick::Uniform(value) => Some(*value),
+            Brick::Dense(_) => None,
         }
     }
 }

@@ -36,13 +36,14 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Finish;
-use super::field::{PaintField, PaintSlab, PaintVisit, Rgba, stored};
+use super::field::{PaintField, PaintSlab, Rgba, stored};
 use super::layers::Blend;
 use super::stroke::{dab_bricks, dab_reach, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
 use crate::volume::Volume;
+use crate::volume::plan::Visit;
 
 /// What a voxel holds, as amounts that can be mixed: its coverage, its
 /// colour as light times that coverage, and on a Varnish layer its finish,
@@ -260,7 +261,7 @@ impl Brush {
 
         // Every mean before any of them is written.
         let mut places = Vec::new();
-        let mut visits: Vec<PaintVisit<Vec<usize>>> = Vec::new();
+        let mut visits: Vec<Visit<Vec<usize>>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
         for (_, twin) in symmetry.twins(centre).stamps(&stamp) {
             let Some(mean) = volume.mean_paint_under(self, &twin, varnish) else {
@@ -268,7 +269,7 @@ impl Brush {
             };
             for (coord, lo, hi) in dab_bricks(volume, self, &twin) {
                 let at = *visit_of.entry(coord).or_insert_with(|| {
-                    visits.push(PaintVisit { coord, lo, hi, state: Vec::new() });
+                    visits.push(Visit { coord, lo, hi, state: Vec::new() });
                     visits.len() - 1
                 });
                 let visit = &mut visits[at];
@@ -282,26 +283,23 @@ impl Brush {
             });
         }
 
-        volume.edit_paint_across_cores(
-            &mut visits,
-            |reached, _, _, position, held, _, protection| {
-                let free = free(protection) * gain;
-                if free <= 0.0 {
-                    return held;
+        volume.edit_paint_bricks(&mut visits, |reached, _, _, position, held, _, protection| {
+            let free = free(protection) * gain;
+            if free <= 0.0 {
+                return held;
+            }
+            let mut film = None;
+            for place in reached.iter().map(|place| &places[*place]) {
+                let share = (place.reach)(position) * free;
+                if share <= 0.0 {
+                    continue;
                 }
-                let mut film = None;
-                for place in reached.iter().map(|place| &places[*place]) {
-                    let share = (place.reach)(position) * free;
-                    if share <= 0.0 {
-                        continue;
-                    }
-                    let share = (share * place.pattern.weight(position)).clamp(0.0, 1.0);
-                    let own = film.unwrap_or_else(|| Film::of(held, varnish));
-                    film = Some(own.toward(&place.mean, share));
-                }
-                film.map_or(held, |film| film.held(varnish))
-            },
-        );
+                let share = (share * place.pattern.weight(position)).clamp(0.0, 1.0);
+                let own = film.unwrap_or_else(|| Film::of(held, varnish));
+                film = Some(own.toward(&place.mean, share));
+            }
+            film.map_or(held, |film| film.held(varnish))
+        });
     }
 }
 

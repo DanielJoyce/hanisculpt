@@ -32,16 +32,16 @@
 //!
 //! An orthographic view is as high as the perspective one is at its
 //! target, and the camera does not move: turned back on, the view is the
-//! one that was left. What is half drawn when it is thrown is ended as a
-//! change of workspace ends it (`Hani::end_an_open_stroke`): a stroke is
-//! finished as letting go finishes it, a line of a cut or of Part is
-//! dropped, since its points were taken through the other projection. A
-//! drag of the gizmo goes on, pinned again to where the pointer is
-//! (`Hani::publish_camera`); a turn or a pan goes on as it was.
+//! one that was left. What is half drawn when it is thrown is taken out of
+//! the hand (`app/dropped_drag.rs`): a stroke is finished as letting go
+//! finishes it, a line of a cut or of Part is dropped, since its points
+//! were taken through the other projection. A drag of the gizmo goes on,
+//! pinned again to where the pointer is (`Hani::publish_camera`); a turn or
+//! a pan goes on as it was.
 
 use iced::Element;
 
-use super::{Hani, MODEL_RADIUS_MM};
+use super::Hani;
 use crate::camera::{Lens, OrbitCamera};
 use crate::message::{LensMessage, Message};
 use crate::settings::{Described, FIELD_OF_VIEW, PERSPECTIVE, Settings};
@@ -81,10 +81,11 @@ impl Hani {
     }
 
     /// The application opening under the kept `lens`: its angle and its
-    /// projection, with the starting ball framed through it.
-    pub(super) fn open_under(&mut self, lens: Lens) {
+    /// projection, with the starting ball, `ball_mm` from its middle to its
+    /// surface, framed through it.
+    pub(super) fn open_under(&mut self, lens: Lens, ball_mm: f32) {
         self.camera.distance =
-            OrbitCamera::framing_through(self.camera.target, MODEL_RADIUS_MM, lens).distance;
+            OrbitCamera::framing_through(self.camera.target, ball_mm, lens).distance;
         self.camera.fov_y = lens.fov_y;
         self.camera.orthographic = lens.orthographic;
         self.publish_camera();
@@ -96,7 +97,7 @@ impl Hani {
         if orthographic == self.camera.orthographic {
             return;
         }
-        self.end_an_open_stroke();
+        self.end_a_drag_through_the_lens();
         self.camera.set_lens(self.camera.lens().orthographic(orthographic));
         self.publish_camera();
         self.refresh_overlay();
@@ -141,6 +142,7 @@ impl Hani {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MODEL_RADIUS_MM;
     use super::super::test_support::*;
     use super::*;
     use glam::Vec2;

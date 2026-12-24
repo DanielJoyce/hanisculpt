@@ -18,7 +18,9 @@ use super::super::test_support::{BodyBytes, body_bytes, update};
 use super::tests::{across, keys, lay_then, opened};
 use super::*;
 use crate::app::adding::Insert;
-use crate::message::{AddMessage, Message, PointerButton, PointerEvent, SketchMessage, Workspace};
+use crate::message::{
+    AddMessage, Message, PointerButton, PointerEvent, SketchMessage, StudioMessage, Workspace,
+};
 use crate::pen::{PenAction, PenButton};
 use crate::sketch::Shape;
 use hani_core::BrushKind;
@@ -30,6 +32,8 @@ enum With {
     Brush(BrushKind),
     Mask,
     Insert(Insert),
+    /// The stamp in Sculpt, one of them.
+    Stamp,
     /// The paint brush, in Paint, over a stroke of paint already laid,
     /// which Shift blends (issue 575).
     Paint,
@@ -43,6 +47,8 @@ enum With {
     SketchMask,
 }
 
+/// All but the stamp, which has a test of its own at the one pace that
+/// found a fault in it, for what each kind here costs.
 const EVERY: [With; 10] = [
     With::Brush(BrushKind::Draw),
     With::Brush(BrushKind::Clay),
@@ -70,17 +76,35 @@ const A_MOVE_A_FRAME: Pace = Pace { per_frame: 1, split: 4 };
 /// and the second of one frame's.
 const THREE_A_FRAME: Pace = Pace { per_frame: 3, split: 5 };
 
-/// What smooths: Shift, or the pen's upper button set to smooth.
-#[derive(Debug, Clone, Copy)]
+/// What is held: Shift, or the pen's upper button set to smooth; Ctrl, or
+/// the pen's lower button set to invert.
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum By {
     Shift,
     Pen,
+    Ctrl,
+    PenInverts,
+}
+
+impl By {
+    /// The key that does the same.
+    fn key(self) -> Self {
+        match self {
+            Self::Shift | Self::Pen => Self::Shift,
+            Self::Ctrl | Self::PenInverts => Self::Ctrl,
+        }
+    }
 }
 
 fn hold(app: &mut Hani, by: By, down: bool) {
     match by {
         By::Shift => keys(app, down),
         By::Pen => update(app, Message::PenButton(PenButton::Upper, down)),
+        By::Ctrl => {
+            let keys = PointerEvent::Modifiers { shift: false, control: down, alt: false };
+            update(app, Message::Pointer(keys));
+        }
+        By::PenInverts => update(app, Message::PenButton(PenButton::Lower, down)),
     }
 }
 
@@ -90,6 +114,7 @@ fn hold(app: &mut Hani, by: By, down: bool) {
 fn holding(with: With) -> Hani {
     let mut app = opened();
     update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
+    update(&mut app, Message::PenButtonSet(PenButton::Lower, PenAction::Invert));
     match with {
         With::Brush(kind) => update(&mut app, Message::BrushKindChanged(kind)),
         With::Mask => {
@@ -99,6 +124,11 @@ fn holding(with: With) -> Hani {
         With::Insert(insert) => {
             update(&mut app, Message::Add(AddMessage::Chosen(Some(insert))));
             assert_eq!(app.inserts.what, Some(insert), "{with:?}: {}", app.status);
+        }
+        With::Stamp => {
+            update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+            update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.0)));
+            assert!(app.stamping(), "{with:?}");
         }
         With::Paint => {
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
@@ -139,24 +169,24 @@ fn left(app: &mut Hani) -> Left {
     Left { body: body_bytes(app), undo_entries: app.history_stats.undo_entries }
 }
 
-/// The stroke laid at `pace` with Shift held from before its press to after
-/// its release, or nothing at all. Shift and the pen's Smooth hold the same
-/// stroke, so either key's half-way case is held to this.
-fn laid_throughout(with: With, held: bool, pace: Pace) -> Left {
+/// The stroke laid at `pace` with `held`, a key, down from before its press
+/// to after its release, or nothing at all. The pen's Smooth and Invert make
+/// the stroke that their key does, so either's half-way case is held to this.
+fn laid_throughout(with: With, held: Option<By>, pace: Pace) -> Left {
     let mut app = holding(with);
     let before = app.history_stats.undo_entries;
-    if held {
-        keys(&mut app, true);
+    if let Some(key) = held {
+        hold(&mut app, key, true);
     }
     let points = down();
     let (first, rest) = points.split_at(pace.split);
     lay_then(&mut app, first, rest, pace.per_frame, |_| {});
-    if held {
-        keys(&mut app, false);
+    if let Some(key) = held {
+        hold(&mut app, key, false);
     }
     let left = left(&mut app);
     if !matches!(with, With::Insert(_) | With::SketchCable) {
-        assert_eq!(left.undo_entries, before + 1, "{with:?}, held {held}: not one entry");
+        assert_eq!(left.undo_entries, before + 1, "{with:?}, held {held:?}: not one entry");
     }
     left
 }
@@ -164,8 +194,8 @@ fn laid_throughout(with: With, held: bool, pace: Pace) -> Left {
 /// [`laid_throughout`], laid once for all the tests of this file: only
 /// what is in hand, the key and the moves a frame make it, and not the test
 /// that asks or where its key changes.
-fn throughout(with: With, held: bool, pace: Pace) -> Left {
-    type Laid = Vec<((With, bool, usize), Left)>;
+fn throughout(with: With, held: Option<By>, pace: Pace) -> Left {
+    type Laid = Vec<((With, Option<By>, usize), Left)>;
     static LAID: Mutex<Laid> = Mutex::new(Vec::new());
     let key = (with, held, pace.per_frame);
     let known = |laid: &Laid| laid.iter().find(|(of, _)| *of == key).map(|(_, left)| left.clone());
@@ -183,7 +213,7 @@ fn throughout(with: With, held: bool, pace: Pace) -> Left {
 /// ring's brush, the bar and the mask's operation are the stroke's. What
 /// differs, said; nothing if nothing does.
 fn changed_half_way(with: With, by: By, pressed: bool, pace: Pace) -> Vec<String> {
-    let throughout = throughout(with, pressed, pace);
+    let throughout = throughout(with, pressed.then_some(by.key()), pace);
     let mut app = holding(with);
     if pressed {
         hold(&mut app, by, true);
@@ -244,6 +274,72 @@ fn the_pens_smooth_button_half_way_through_a_stroke_changes_nothing() {
     every_stroke_changed_half_way(By::Pen, &[false, true], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
 }
 
+/// The mask's direction is its stroke's from the press to the release too
+/// (the review of pull request 677): turned half way, the stroke left a step
+/// of up to 255 in the mask. The moves kept for the frame wait past the key,
+/// as a stroke of Sculpt's do.
+#[test]
+fn ctrl_half_way_through_a_stroke_of_the_mask_changes_nothing() {
+    let mut wrong = Vec::new();
+    for by in [By::Ctrl, By::PenInverts] {
+        for pressed in [false, true] {
+            for pace in [A_MOVE_A_FRAME, THREE_A_FRAME] {
+                wrong.extend(changed_half_way(With::Mask, by, pressed, pace));
+            }
+            let mut app = holding(With::Mask);
+            hold(&mut app, by, pressed);
+            let points = down();
+            let (first, rest) = points.split_at(THREE_A_FRAME.split);
+            lay_then(&mut app, first, rest, THREE_A_FRAME.per_frame, |app| {
+                let kept = app.moves.len();
+                hold(app, by, !pressed);
+                if kept == 0 || app.moves.len() != kept {
+                    wrong.push(format!("{by:?}: of {kept} moves {} wait", app.moves.len()));
+                }
+            });
+        }
+    }
+    let lowered = throughout(With::Mask, Some(By::Ctrl), A_MOVE_A_FRAME);
+    assert_ne!(lowered, throughout(With::Mask, None, A_MOVE_A_FRAME), "Ctrl lowers nothing");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A stroke of the mask pressed off the model and dragged onto it is a
+/// stroke of its own, of the op at its press: what the stroke before it gave
+/// is not held against it.
+#[test]
+fn a_stroke_of_the_mask_pressed_off_the_model_is_one_of_its_own() {
+    let laid = |app: &mut Hani, press: [f32; 2]| {
+        let mut points = vec![press];
+        points.extend(down());
+        lay_then(app, &points[..1], &points[1..], 1, |_| {});
+        body_bytes(app)
+    };
+    let off = [4.0, 4.0];
+    let mut app = holding(With::Mask);
+    laid(&mut app, down()[0]);
+    let once = body_bytes(&app);
+    hold(&mut app, By::Ctrl, true);
+    let lowered = laid(&mut app, off);
+    assert_ne!(once, lowered, "the second stroke gave nothing");
+
+    let mut other = holding(With::Mask);
+    laid(&mut other, down()[0]);
+    hold(&mut other, By::Ctrl, true);
+    assert_eq!(laid(&mut other, down()[0]), lowered, "not the stroke pressed on the model");
+}
+
+/// The stamp is a path of its own: its moves too wait for the frame when
+/// the pen's button changes (issue 609).
+#[test]
+fn the_pens_smooth_button_half_way_through_a_stamp_changes_nothing() {
+    let wrong: Vec<String> = [false, true]
+        .into_iter()
+        .flat_map(|pressed| changed_half_way(With::Stamp, By::Pen, pressed, THREE_A_FRAME))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The sketch kinds, set to Edit: a line drawn stays up until its Apply.
 const SKETCHED: [With; 3] = [With::SketchDraw, With::SketchCable, With::SketchMask];
 
@@ -272,6 +368,8 @@ fn entered(with: With, by: By, at_enter: bool, knot: Option<bool>) -> Left {
         assert!(app.drag.is_some(), "{with:?}: the knot was not taken");
     }
     hold(&mut app, by, at_enter);
+    // What is shown is what Enter is about to apply, a knot held or not.
+    assert_eq!(app.smoothing(), at_enter, "{with:?}, {by:?}, knot {knot:?}: not Enter's shown");
     super::super::sketch_stroke_tests::key(&mut app, iced::keyboard::key::Named::Enter);
     if knot.is_some() {
         update(&mut app, pointer(PointerEvent::Released { button: PointerButton::Left }));

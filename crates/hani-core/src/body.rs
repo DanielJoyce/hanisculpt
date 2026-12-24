@@ -56,14 +56,16 @@
 
 use std::ops::Range;
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, MeshScratch};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch};
+use crate::progress::{Progress, Steps};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
+use crate::tally::{self, Part};
 use crate::undo::Change;
 use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume, VolumeStats};
 
@@ -402,6 +404,14 @@ impl Node {
     }
 }
 
+/// Every body of a document rebuilt at another voxel size, to be put in the
+/// document's place of them: [`Document::resampled`] makes it and
+/// [`Document::take_resampled`] takes it.
+pub struct Resampled {
+    voxel_size: f32,
+    bodies: Vec<(NodeId, Volume)>,
+}
+
 /// Every body in the sculpt, in display order, on one lattice.
 ///
 /// There is always at least one body. Deleting the last one is refused, which
@@ -456,6 +466,38 @@ impl Document {
         };
         doc.assert_invariants();
         doc
+    }
+
+    /// A copy of everything a file holds of this document, to be written on
+    /// another thread while this one is worked on: [`super::io::project::write`]
+    /// puts out the same bytes for the two.
+    ///
+    /// The bodies are copied by [`Volume::duplicated`], so the voxels of the
+    /// field, the mask and the paint are shared, and the thread that calls it
+    /// pays for the maps. A brick written while the copy is held is copied by
+    /// the write. What is left out
+    /// is what no file holds: a stroke's record, the caches, and the results a
+    /// combining folder is drawn from.
+    #[contracts::debug_ensures(ret.node_count() == self.node_count())]
+    #[contracts::debug_ensures(ret.active() == self.active())]
+    pub fn snapshot(&self) -> Document {
+        // Every field by name, so that one added to the document is asked about
+        // here by the compiler.
+        let Self { voxel_size, nodes, active, next_id, booleans, frames } = self;
+        Self {
+            voxel_size: *voxel_size,
+            nodes: nodes
+                .iter()
+                .map(|node| {
+                    let volume = node.volume().map(|volume| volume.duplicated(IVec3::ZERO));
+                    Node::from_meta(node.meta(), volume)
+                })
+                .collect(),
+            active: *active,
+            next_id: *next_id,
+            booleans: booleans.arrangement(),
+            frames: frames.clone(),
+        }
     }
 
     /// A document rebuilt from a file's node table, in the file's own order.
@@ -1511,7 +1553,9 @@ impl Document {
             });
         }
         // The boolean groups' results follow their operands. See `combine.rs`.
+        let of_bodies = out.len();
         self.refresh_booleans(out);
+        tally::marked(|| out.len() - of_bodies);
     }
 
     /// Mark every brick of every body as needing a remesh.
@@ -1549,9 +1593,10 @@ impl Document {
     /// triangles on screen.
     pub fn mesh_dirty(&self, work: &[(NodeId, BrickCoord)], out: &mut [BrickMesh]) {
         assert_eq!(work.len(), out.len(), "one output mesh per dirty brick");
+        let _meshing = tally::during(Part::Meshing);
 
         if work.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = MeshScratch::new();
+            let mut scratch = KeptScratch::take();
             for ((body, coord), mesh) in work.iter().zip(out.iter_mut()) {
                 self.mesh_one(*body, *coord, &mut scratch, mesh);
             }
@@ -1559,7 +1604,7 @@ impl Document {
         }
 
         out.par_iter_mut().zip(work.par_iter()).for_each_init(
-            MeshScratch::new,
+            KeptScratch::take,
             |scratch, (mesh, (body, coord))| {
                 self.mesh_one(*body, *coord, scratch, mesh);
             },
@@ -1598,22 +1643,59 @@ impl Document {
         debug_assert!(self.lattice_agrees(), "rescale left the bodies on different lattices");
     }
 
-    /// Rebuild every body at a different voxel size.
+    /// Rebuild every body at a different voxel size, at once: for a caller
+    /// that has nothing to do until it is done. One that has does the two
+    /// halves of it, [`Document::resampled`] on another thread and then
+    /// [`Document::take_resampled`].
+    pub fn resample(&mut self, voxel_size: f32) {
+        let resampled = self.resampled(voxel_size, &Progress::default());
+        self.take_resampled(resampled);
+    }
+
+    /// Every body rebuilt at a different voxel size, this document left as it
+    /// is, saying in `progress` how far through it is.
+    #[contracts::debug_requires(voxel_size > 0.0)]
+    #[contracts::debug_ensures(progress.thousandths() == 1000 || self.body_count() == 0)]
+    pub fn resampled(&self, voxel_size: f32, progress: &Progress) -> Resampled {
+        let steps = Steps::new(
+            progress,
+            self.bodies().map(|(_, volume)| volume.resample_steps()).sum::<usize>(),
+        );
+        Resampled {
+            voxel_size,
+            bodies: self
+                .bodies()
+                .map(|(id, volume)| (id, volume.resampled_telling(voxel_size, &steps)))
+                .collect(),
+        }
+    }
+
+    /// Put bodies rebuilt from this document's own in their places, and the
+    /// document on their lattice.
     ///
     /// The outgoing bricks are marked dirty in the *incoming* volume, because
     /// after a resample their coordinates mean something else: without that the
     /// renderer keeps drawing slices nothing will ever overwrite.
-    pub fn resample(&mut self, voxel_size: f32) {
-        for data in self.bodies_data_mut() {
-            let mut resampled = data.volume.resampled(voxel_size);
+    ///
+    /// What a body is beside its volume (its name, its eye, its place in the
+    /// outline) is left as it is now, and so is which of its layers paint goes
+    /// to: those may have been changed since the bodies were rebuilt.
+    #[contracts::debug_requires(
+        self.bodies().map(|(id, _)| id).eq(resampled.bodies.iter().map(|(id, _)| *id)),
+        "resampled from other bodies than these"
+    )]
+    #[contracts::debug_ensures(self.lattice_agrees())]
+    pub fn take_resampled(&mut self, resampled: Resampled) {
+        let Resampled { voxel_size, bodies } = resampled;
+        for (data, (_, mut volume)) in self.bodies_data_mut().zip(bodies) {
             for coord in data.volume.brick_coords() {
-                resampled.mark_dirty(coord);
+                volume.mark_dirty(coord);
             }
-            data.volume = resampled;
+            volume.set_active_layer(data.volume.layers().active());
+            data.volume = volume;
             data.recompute_bounds();
         }
         self.voxel_size = voxel_size;
-        debug_assert!(self.lattice_agrees(), "resample left the bodies on different lattices");
     }
 
     /// Turn **every** body by a multiple of a quarter turn, about the lattice
@@ -2495,6 +2577,63 @@ mod tests {
         for (_, volume) in doc.bodies() {
             assert_eq!(volume.voxel_size(), 0.25, "a body was left on the old lattice");
         }
+    }
+
+    /// Bodies rebuilt from the document while it goes on being looked at: it
+    /// is as it was until they are taken, each is the one its own resample
+    /// makes, and what was said meanwhile of a row, or of the layer paint
+    /// goes to, stands.
+    #[test]
+    fn bodies_resampled_aside_are_taken_under_what_the_rows_say_now() {
+        let document = || {
+            let mut doc = Document::new(0.5);
+            doc.active_volume_mut().seed_sphere(Vec3::ZERO, 6.0);
+            assert!(doc.active_volume_mut().base_coat([200, 40, 10]));
+            let mut second = Volume::new(0.5);
+            second.seed_sphere(Vec3::new(90.0, 0.0, 0.0), 6.0);
+            let second = doc.add_body("Body 2", second);
+            (doc, second)
+        };
+        let in_a_file = |doc: &Document| {
+            let mut bytes = Vec::new();
+            crate::project::write(&mut bytes, doc, &Default::default()).expect("written");
+            bytes
+        };
+        // What is said of the rows while the bodies are rebuilt.
+        let meanwhile = |doc: &mut Document, second: NodeId| {
+            let first = doc.active();
+            let mut meta = doc.node(second).expect("a row").meta();
+            meta.name = "Head".to_string();
+            doc.set_meta(&meta);
+            doc.set_active(second);
+            let volume = doc.volume_mut(first).expect("a body");
+            assert_eq!(volume.layers().active(), 0);
+            volume.set_active_layer(1);
+        };
+
+        let (mut doc, second) = document();
+        let before = in_a_file(&doc);
+        let progress = Progress::default();
+        let resampled = doc.snapshot().resampled(0.25, &progress);
+        assert_eq!(progress.thousandths(), 1000);
+        assert!(in_a_file(&doc) == before, "the document moved before they were taken");
+        meanwhile(&mut doc, second);
+        let old: Vec<BrickCoord> = doc.active_volume().brick_coords().collect();
+        doc.take_resampled(resampled);
+        let mut marked = Vec::new();
+        doc.active_volume_mut().take_dirty(&mut marked);
+        assert!(
+            old.iter().all(|coord| marked.contains(coord)),
+            "a brick of the old body is not meshed to nothing"
+        );
+
+        let (mut each, second) = document();
+        for data in each.bodies_data_mut() {
+            data.volume = data.volume.resampled(0.25);
+        }
+        each.voxel_size = 0.25;
+        meanwhile(&mut each, second);
+        crate::testing::assert_same_bytes(&in_a_file(&doc), &in_a_file(&each), "the document");
     }
 
     #[test]

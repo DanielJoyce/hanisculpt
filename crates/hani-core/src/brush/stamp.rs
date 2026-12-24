@@ -119,7 +119,7 @@
 //!
 //! The same field and the same undo entry as visiting every voxel of every
 //! brick from copies of the whole boxes, to the bit:
-//! the tests on `drags_pass_over` and the property test beside them.
+//! the tests on `drags_both_ways` and the property test beside them.
 
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
@@ -1972,8 +1972,10 @@ mod tests {
         visited
     }
 
-    /// The ball of the drags below, in millimetres, at a voxel of a quarter.
-    const DRAGGED: f32 = 20.0;
+    /// The ball of the drags below, in millimetres, at a voxel of a quarter:
+    /// as small as leaves the eight bricks round its middle, 55 voxels to
+    /// their far corners, of one value throughout.
+    const DRAGGED: f32 = 15.0;
 
     /// A drag as the application makes one, on the ball where `out` leaves
     /// it: the middle and the facing fixed at the press, the size and the
@@ -1983,18 +1985,20 @@ mod tests {
         let press =
             |size: f32, up: Vec3| Do::Press(on_a_ball(DRAGGED, out, up, size, size * 0.35 * sign));
         vec![
-            press(1.0, Vec3::Y),
-            press(2.0, Vec3::Y),
+            press(0.75, Vec3::Y),
+            press(1.5, Vec3::Y),
             // Past what the first copy covers: put back, copied again.
-            press(5.0, Vec3::new(0.3, 1.0, 0.2)),
-            press(5.2, Vec3::new(1.0, 0.2, -0.4)),
-            // Wider than a brick, so that it changes bricks the next, back
-            // in, comes nowhere near: they are put back all the same.
-            press(9.0, Vec3::Y),
-            press(1.5, Vec3::Z),
+            press(3.75, Vec3::new(0.3, 1.0, 0.2)),
+            press(3.9, Vec3::new(1.0, 0.2, -0.4)),
+            // Wider than a brick, and the next far back in. With no mirror
+            // it changes, on one of the ways out, a brick the next comes
+            // nowhere near, which is put back all the same; under a mirror
+            // that is [`back_in_from_a_wide_press`].
+            press(6.75, Vec3::Y),
+            press(1.125, Vec3::Z),
             // The pointer back on the press: refused, the field put back.
             press(0.0, Vec3::Z),
-            press(3.0, Vec3::X),
+            press(2.25, Vec3::X),
             Do::Next,
             // Another, over the edge of the one before: bricks it left
             // dense, as each stamp of a row finds the last.
@@ -2002,35 +2006,72 @@ mod tests {
                 DRAGGED,
                 out + Vec3::new(0.05, 0.12, -0.08),
                 Vec3::Y,
-                3.0,
-                1.2 * sign,
+                2.25,
+                0.9 * sign,
             )),
             Do::Cancel,
-            press(2.5, Vec3::new(0.0, 1.0, 1.0)),
+            press(1.875, Vec3::new(0.0, 1.0, 1.0)),
         ]
+    }
+
+    /// The symmetries the drags are under, by how many mirrors.
+    fn mirrored(mirrors: usize) -> (Symmetry, &'static str) {
+        let once = Symmetry::X;
+        let twice = once.with_axis(MirrorAxis::Z, true);
+        [
+            (Symmetry::OFF, "no mirror"),
+            (once, "mirrored in x"),
+            (twice, "mirrored in x and z"),
+            (twice.with_axis(MirrorAxis::Y, true), "mirrored in all three"),
+        ][mirrors]
+    }
+
+    /// Two presses more for a mirrored drag, a wide one and then one far back
+    /// in, placed so that the wide one changes a brick that neither the small
+    /// one nor its twin is over: what is left there is for the press after to
+    /// put back, and only what the last press reached says so. Under a mirror
+    /// none of the drags' own presses is so placed (seen, with that left out
+    /// of [`StampGesture::apply_where`]).
+    ///
+    /// Here the middle is 17 voxels up Y, which neither mirror turns over,
+    /// and the border of the next brick 15 above that. The wide press is
+    /// turned so that the image's one blob is straight up from the middle,
+    /// and lands over the border. The small one is upright, so that its
+    /// square, carried out along a normal that leans up Y, stays clear of it:
+    /// at 1.125 mm and turned as the wide one it did not, and nothing was
+    /// found. Found with the small one from 0.5 to 1.5 mm and the wide one
+    /// from 4.125 to 4.875.
+    fn back_in_from_a_wide_press(mirrors: usize) -> (u64, u64) {
+        let press = |size: f32, up: Vec3| {
+            let out = Vec3::new(-0.45, 0.28, 0.85);
+            Do::Press(on_a_ball(DRAGGED, out, up, size, size * 0.35))
+        };
+        let (symmetry, named) = mirrored(mirrors);
+        both_ways(
+            &|| ball(0.25, DRAGGED),
+            &off_centre(),
+            &[press(4.5, Vec3::new(-1.0, 1.0, 0.0)), press(0.75, Vec3::Y)],
+            symmetry,
+            &format!("a wide press and one far back in, {named}"),
+        )
     }
 
     /// Each drag of `drags` (which way out of the ball, raised or engraved,
     /// and which mirrors, by their places in the three lists here) leaves,
     /// after every press of it, the field that visiting every brick of its
-    /// box leaves, to the bit ([`both_ways`]); and it visits a small part
-    /// of them.
-    fn drags_pass_over(drags: impl Iterator<Item = (usize, usize, usize)>) {
+    /// box leaves, to the bit ([`both_ways`]).
+    fn drags_both_ways(drags: impl IntoIterator<Item = (usize, usize, usize)>) -> Visited {
         let blob = off_centre();
         let mut visited = Visited::default();
         for (out, sign, mirrors) in drags {
             let out = [Vec3::Z, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-0.3, 0.9, 0.45), Vec3::X][out];
             let sign = [1.0, -1.0][sign];
-            let (symmetry, named) = [
-                (Symmetry::OFF, "no mirror"),
-                (Symmetry::X, "mirrored in x"),
-                (Symmetry::X.with_axis(MirrorAxis::Z, true), "mirrored in x and z"),
-            ][mirrors];
+            let (symmetry, named) = mirrored(mirrors);
             let what = format!("a drag at {out}, sign {sign}, {named}");
             let fine = || ball(0.25, DRAGGED);
             visited.count(both_ways(&fine, &blob, &a_drag(out, sign), symmetry, &what));
         }
-        visited.is_a_small_part();
+        visited
     }
 
     /// How many bricks the presses of a test passed over, of how many.
@@ -2056,12 +2097,15 @@ mod tests {
     }
 
     /// The drags the three tests below take between them, `mirrors` each:
-    /// from every way out of the ball under every mirror, raised and
+    /// from every way out of the ball under none, one and two, raised and
     /// engraved by turns, so that each way out and each mirror is met both
     /// ways. Every pair of the three is among them
-    /// ([`the_drags_meet_every_pair`]); the 24 drags of all three at once
-    /// are [`every_drag_passes_over_the_bricks_it_cannot_change`], and the
-    /// property below draws all of it at random.
+    /// ([`the_drags_meet_every_pair`]). Under all three mirrors, eight
+    /// stamps a press, a fourth test takes one drag; the 32 drags of
+    /// everything at once are
+    /// [`every_drag_passes_over_the_bricks_it_cannot_change`], and the
+    /// property below draws all of it at random, though none under two
+    /// mirrors or three as large as these.
     fn drags_under(mirrors: usize) -> impl Iterator<Item = (usize, usize, usize)> {
         (0..4).map(move |out| (out, (out + mirrors) % 2, mirrors))
     }
@@ -2079,24 +2123,68 @@ mod tests {
 
     #[test]
     fn a_drag_passes_over_the_bricks_it_cannot_change() {
-        drags_pass_over(drags_under(0));
+        drags_both_ways(drags_under(0)).is_a_small_part();
     }
 
     #[test]
     fn a_mirrored_drag_passes_over_the_bricks_it_cannot_change() {
-        drags_pass_over(drags_under(1));
+        let mut visited = drags_both_ways(drags_under(1));
+        visited.count(back_in_from_a_wide_press(1));
+        visited.is_a_small_part();
     }
 
     #[test]
     fn a_drag_mirrored_twice_passes_over_the_bricks_it_cannot_change() {
-        drags_pass_over(drags_under(2));
+        let mut visited = drags_both_ways(drags_under(2));
+        visited.count(back_in_from_a_wide_press(2));
+        visited.is_a_small_part();
+    }
+
+    /// The largest stamps under all three mirrors: up to 6.75 mm, where the
+    /// property below presses none of more than 2 mm. That it visits a
+    /// small part is not asked: eight such stamps cover much of the ball, and
+    /// it passes over two bricks in three.
+    #[test]
+    fn a_drag_mirrored_in_all_three_is_the_drag_that_visits_every_brick() {
+        drags_both_ways([(2, 0, 3)]);
     }
 
     /// Every way out of the ball, raised and engraved, under every mirror.
     #[test]
-    #[ignore = "an instrument: the 24 drags of which the tests above take 12"]
+    #[ignore = "an instrument: the 32 drags of which the tests above take 13"]
     fn every_drag_passes_over_the_bricks_it_cannot_change() {
-        drags_pass_over((0..24).map(|at| (at / 6, at / 3 % 2, at % 3)));
+        drags_both_ways((0..32).map(|at| (at / 8, at / 4 % 2, at % 4))).is_a_small_part();
+    }
+
+    /// The case the property below failed on while the marks were a voxel
+    /// short of `MESH_REACH`, as it shrank: a rivet pressed into the plate
+    /// under two mirrors, and another beside it. Its seed draws a smaller
+    /// stamp since the property takes a share of the size under two mirrors
+    /// (issue 650), and no longer fails on that fault.
+    #[test]
+    fn two_mirrored_presses_on_a_plate_mark_every_brick_drawn_differently() {
+        const SIZE: f32 = 2.428598;
+        let press = |x: f32, y: f32, up: Vec3| {
+            Do::Press(Placement {
+                centre: Vec3::new(x, y, 1.5),
+                normal: Vec3::Z,
+                up,
+                radius: SIZE,
+                height: SIZE * 0.83461887,
+            })
+        };
+        both_ways(
+            &|| plate_of(0.25, 1.5, 3.0),
+            &Alpha::built_in(BuiltIn::Rivet),
+            &[
+                // Its top along its facing, as a press may come.
+                press(0.0, -0.7427539 * 9.0, Vec3::Z * 2.0),
+                Do::Next,
+                press(0.636679 * 9.0, 0.0, Vec3::Y),
+            ],
+            Symmetry::X.with_axis(MirrorAxis::Z, true),
+            "two presses on a plate",
+        );
     }
 
     /// A press that passes over the bricks it cannot change is the press
@@ -2107,7 +2195,7 @@ mod tests {
         let rivet = Alpha::built_in(BuiltIn::Rivet);
         let mut visited = Visited::default();
         // Twins whose squares overlap across the plane.
-        let near_the_plane: Vec<Do> = [1.0, 3.0, 4.5, 2.0]
+        let near_the_plane: Vec<Do> = [0.75, 2.25, 3.375, 1.5]
             .iter()
             .map(|size| {
                 let out = Vec3::new(0.06, 0.2, 1.0);
@@ -2325,7 +2413,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(32))]
+        #![proptest_config(ProptestConfig::with_cases(24))]
 
         /// Wherever a stamp is pressed on a ball, a plate or a slab,
         /// whichever way it faces and is turned (its top along its facing
@@ -2382,6 +2470,14 @@ mod tests {
             for (bit, axis) in MirrorAxis::ALL.into_iter().enumerate() {
                 symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
             }
+            // Four and eight stamps, each asked for at every voxel of every
+            // box, were nearly all of what the test took, and how many such
+            // cases a run drew was what it took by. So under one mirror none
+            // is above 4 mm here, under two none above 3 and under three none
+            // above 2; up to 6.75 mm there are four drags under one mirror
+            // and four under two, and `a_drag_mirrored_in_all_three_...`.
+            let share = [1.0, 0.8, 0.6, 0.4][mirrors.count_ones() as usize];
+            let sizes: Vec<f32> = sizes.iter().map(|size| size * share).collect();
             let mut steps: Vec<Do> = (0..presses)
                 .map(|index| {
                     // As the application drags one: the facing and the
@@ -2418,6 +2514,45 @@ mod tests {
             }
             let rivet = Alpha::built_in(BuiltIn::Rivet);
             both_ways(make, &rivet, &steps, symmetry, "a press on a body");
+        }
+    }
+
+    proptest! {
+        /// A voxel under a stamp is in no range, and at no place of a line,
+        /// that is said to have none: asked of the stamp's own bounds, up to
+        /// its very edge. The presses above cannot tell a bound that is short
+        /// by a fifth, since a rivet is black from 0.85 of its half side.
+        #[test]
+        fn a_voxel_under_a_stamp_is_never_said_not_to_be(
+            centre in (-8.0_f32..8.0, -8.0_f32..8.0, -8.0_f32..8.0),
+            normal in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            up in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            radius in 1.0_f32..9.0,
+            depth in 0.0_f32..4.0,
+            at in (-1.0_f32..1.0, -1.0_f32..1.0, 0.0_f32..1.0),
+            before in (0_i32..4, 0_i32..4, 0_i32..4),
+            after in (0_i32..4, 0_i32..4, 0_i32..4),
+            place in 0_i32..BRICK_DIM as i32,
+        ) {
+            let normal = Vec3::from(normal);
+            prop_assume!(normal.length() > 0.2);
+            let (centre, up) = (Vec3::from(centre), Vec3::from(up));
+            let frame = Frame::of(&Placement { centre, normal, up, radius, height: 1.0 });
+            let Frame { centre, normal, right, up } = frame.expect("a frame");
+            let prism = Prism { centre, right, up, normal, radius, depth };
+            let point = centre
+                + right * (at.0 * radius)
+                + up * (at.1 * radius)
+                + normal * (at.2 * 12.0 - depth);
+            let voxel = (point / VOXEL).round().as_ivec3();
+            let offset = voxel.as_vec3() * VOXEL - centre;
+            prop_assume!(offset.dot(right).abs().max(offset.dot(up).abs()) < radius);
+            prop_assume!(offset.dot(normal) > -depth);
+
+            let (lo, hi) = (voxel - IVec3::from(before), voxel + IVec3::from(after));
+            prop_assert!(prism.over(lo, hi, VOXEL), "{voxel} of {lo} to {hi}");
+            let line = prism.along_line(voxel - IVec3::X * place, VOXEL);
+            prop_assert!(line & (1 << place) != 0, "{voxel}, {place} along {line:032b}");
         }
     }
 

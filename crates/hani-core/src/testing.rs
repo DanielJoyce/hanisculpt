@@ -24,13 +24,22 @@ use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
+mod changes;
 mod readings;
 mod scratch;
+pub use changes::{Changed, Kept};
 pub use readings::{
-    Bytes, assert_same_bytes, digest_of, field_digest, mask_bytes, painted_cells,
-    same_bricks_and_field, solid_voxels, stored_mask, voxels_that_differ,
+    Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
+    painted_cells, same_bricks_and_field, same_grids, solid_voxels, stored_mask,
+    voxels_that_differ,
 };
 pub use scratch::Scratch;
+
+/// What an operation copies, visits and marks (`tally.rs`), counted for a test
+/// by [`tally::counted`] and for an instrument by [`tally::count_everywhere`].
+pub mod tally {
+    pub use crate::tally::{Grid, Spent, Tally, clock, count_everywhere, counted, spent, taken};
+}
 
 /// A seeded xorshift.
 ///
@@ -73,9 +82,8 @@ impl Noise {
 /// application paints the mask by ([`MaskStroke`]). A test that wants
 /// stamps to compound calls it again: each call is a stroke of its own.
 pub fn mask_dab(volume: &mut Volume, brush: &Brush, stamp: &Stamp, op: MaskOp) {
-    let mut stroke = MaskStroke::new();
-    stroke.begin();
-    stroke.stamp(brush, volume, stamp, op, Symmetry::OFF, Vec3::ZERO, &mut BrushScratch::new());
+    let mut stroke = MaskStroke::new(op);
+    stroke.stamp(brush, volume, stamp, Symmetry::OFF, Vec3::ZERO, &mut BrushScratch::new());
 }
 
 /// Assert two volumes hold the same field, brick for brick.
@@ -214,20 +222,26 @@ pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
             continue;
         }
         volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
-        // Taken apart by name, so that a field added to a mesh does not
-        // compile until it is counted here.
-        let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = &mesh;
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(bytemuck::cast_slice(vertices));
-        bytes.extend_from_slice(bytemuck::cast_slice(indices));
-        bytes.extend_from_slice(bytemuck::cast_slice(cells));
-        bytes.extend_from_slice(mask);
-        bytes.extend_from_slice(bytemuck::cast_slice(paint));
-        bytes.extend_from_slice(bytemuck::cast_slice(finish));
-        bytes.extend_from_slice(cavity);
-        drawn.insert(coord, bytes);
+        drawn.insert(coord, mesh_bytes(&mesh));
     }
     drawn
+}
+
+/// Every byte `mesh` is drawn from, one array after another: two meshes with
+/// the same bytes are drawn the same.
+pub fn mesh_bytes(mesh: &BrickMesh) -> Vec<u8> {
+    // Taken apart by name, so that a field added to a mesh does not
+    // compile until it is counted here.
+    let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = mesh;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(bytemuck::cast_slice(vertices));
+    bytes.extend_from_slice(bytemuck::cast_slice(indices));
+    bytes.extend_from_slice(bytemuck::cast_slice(cells));
+    bytes.extend_from_slice(mask);
+    bytes.extend_from_slice(bytemuck::cast_slice(paint));
+    bytes.extend_from_slice(bytemuck::cast_slice(finish));
+    bytes.extend_from_slice(cavity);
+    bytes
 }
 
 /// The bricks whose mesh is not the same in `before` and `after`
@@ -444,10 +458,9 @@ mod tests {
                 Kept::Tile(value) => volume.insert_brick(coord, Brick::Uniform(*value)),
                 Kept::Dense(fill, odd) => {
                     let mut brick = Brick::dense_filled(*fill);
-                    if let Brick::Dense(values) = &mut brick {
-                        for (index, value) in odd {
-                            values[*index] = *value;
-                        }
+                    let values = brick.make_dense();
+                    for (index, value) in odd {
+                        values[*index] = *value;
                     }
                     volume.insert_brick(coord, brick);
                 }

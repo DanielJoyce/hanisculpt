@@ -273,8 +273,6 @@ impl FieldRegion {
         let (z, base_z) = floor_parts(voxel.z);
         let frac = voxel - Vec3::new(base_x, base_y, base_z);
         let [c000, c100, c010, c110, c001, c101, c011, c111] = self.cell(IVec3::new(x, y, z));
-        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-
         let x00 = lerp(c000, c100, frac.x);
         let x10 = lerp(c010, c110, frac.x);
         let x01 = lerp(c001, c101, frac.x);
@@ -282,6 +280,14 @@ impl FieldRegion {
 
         lerp(lerp(x00, x10, frac.y), lerp(x01, x11, frac.y), frac.z)
     }
+}
+
+/// The blend [`FieldRegion::sample`] makes of two values. One home for it, so
+/// that whatever makes the same blend a row at a time (`crate::rebuild`) comes
+/// to the same bits.
+#[inline(always)]
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 /// `value.floor()`, as the integer it casts to and as the float itself.
@@ -315,6 +321,27 @@ pub(crate) fn floor_parts(value: f32) -> (i32, f32) {
     // `floor(-0.0)` is `-0.0`, and a cast there and back is `0.0`.
     let floored = if floored == 0.0 { 0.0f32.copysign(value) } else { floored };
     (whole, floored)
+}
+
+/// `value.round() as i32`, for any bits: the nearest whole number, and of the
+/// halfway ones the one further from nought.
+///
+/// `round` is a call into a library for the reason [`floor_parts`] gives, and
+/// a mask or a paint put on another lattice asks for three a voxel. A cast
+/// rounds toward nought, and what it took off, which is exact, says whether
+/// to go one further. Past what an `i32` holds the cast stops at its ends and
+/// so does the step after it, and what is not a number is nought either way.
+#[inline(always)]
+pub(crate) fn nearest(value: f32) -> i32 {
+    let truncated = value as i32;
+    let rest = value - truncated as f32;
+    truncated.saturating_add(i32::from(rest >= 0.5) - i32::from(rest <= -0.5))
+}
+
+/// The voxel nearest to a place measured in voxels: [`nearest`] on each axis.
+#[inline(always)]
+pub(crate) fn nearest_voxel(place: Vec3) -> IVec3 {
+    IVec3::from_array(place.to_array().map(nearest))
 }
 
 #[cfg(test)]
@@ -427,6 +454,52 @@ mod tests {
             let (whole, floored) = floor_parts(value);
             prop_assert_eq!(floored.to_bits(), value.floor().to_bits());
             prop_assert_eq!(whole, value.floor() as i32);
+        }
+
+        #[test]
+        fn nearest_is_round_for_any_bits(bits in any::<u32>()) {
+            let value = f32::from_bits(bits);
+            prop_assert_eq!(nearest(value), value.round() as i32, "{}", value);
+        }
+
+        /// And at the halves and the last bit on either side of one, where the
+        /// two ways of rounding could part.
+        #[test]
+        fn nearest_is_round_beside_a_half(whole in -9_000_000i32..=9_000_000, by in -2i32..=2) {
+            let half = whole as f32 + 0.5;
+            let value = f32::from_bits(half.to_bits().wrapping_add_signed(by));
+            prop_assert_eq!(nearest(value), value.round() as i32, "{}", value);
+        }
+    }
+
+    #[test]
+    fn nearest_is_round_at_the_edges() {
+        for value in [
+            0.0f32,
+            -0.0,
+            0.5,
+            -0.5,
+            0.499_999_97,
+            -0.499_999_97,
+            1.5,
+            -1.5,
+            2.5,
+            -2.5,
+            8_388_607.5,
+            -8_388_607.5,
+            8_388_609.0,
+            2_147_483_520.0,
+            2_147_483_648.0,
+            -2_147_483_648.0,
+            3.0e9,
+            -3.0e9,
+            f32::MAX,
+            f32::MIN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ] {
+            assert_eq!(nearest(value), value.round() as i32, "{value}");
         }
     }
 

@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d78273448a624872a612feeefaa076b146441832a424a468591c91d2ff781f8f # shrinks to seed = 0, by = Similarity { rotation: Quat(0.0, 0.0, 0.0, 1.0), scale: Vec3(2.0, 1.0, 1.0), translation: Vec3(-134.5, 287.5, -369.0) }
+cc 746c6ff22eca3f9fb3eb5533821949502657e6c2a2832901f773a6ace1bd97e6 # shrinks to seed = 0, ratio = 0.5
+cc dfae1b799195d04738a899f287dfe1e75d0edfa817b70304ae7224cb4056f59a # shrinks to seed = 9991175473329964528, low = [0, 0, -2], side = 1
+cc 43f186c7a775ea8dd3b8a7a3b30c119f2911db00c47ba5d383b35f5be24d3e3e # shrinks to seed = 15978754063512484696, low = [-1, -3, 0], side = 0
+cc 173f03eeadc2eac37683e26969261af603c1a48cd47dbce65249af1c2e8101b0 # shrinks to seed = 346337390, by = Similarity { rotation: Quat(0.70710677, 0.70710677, 0.0, -4.371139e-8), scale: Vec3(1.0, 2.0, 1.0), translation: Vec3(24.5, -194.36713, -379.82956) }

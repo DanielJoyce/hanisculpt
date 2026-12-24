@@ -17,8 +17,9 @@
 //! `keeps_the_rename_open` in `app.rs`, `said::is_an_action` and
 //! `said::is_a_press_or_release`, `flush::done_by_a_person`,
 //! `rows::lets_rows_wait`, `shape_reading::lets_stamps_wait` and
-//! `shape_reading::reads_the_films`, `workbench::leaves_the_bench` and
-//! `folds::may_add_rows`. `app/message_class_tests.rs` pins what each
+//! `shape_reading::reads_the_films`, `workbench::leaves_the_bench`,
+//! `folds::may_add_rows`, `dropped_drag::lets_a_stroke_go_on` and
+//! `saving::waits_for_a_save`. `app/message_class_tests.rs` pins what each
 //! answers for every message.
 //!
 //! Being an action is what lets the line a message writes win over the
@@ -31,10 +32,11 @@
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, an answer that comes back among a feature's
 //! messages), and whole where every message inside answers alike. A key
-//! is asked whether it waits for the next key ([`waits_for_the_next_key`]).
+//! is asked whether it waits for the next key ([`waits_for_the_next_key`]),
+//! and whether it does nothing itself ([`does_nothing_itself`]).
 
 use crate::message::{
-    CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
+    ConfirmChoice, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
     ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage, TouchPhase,
     TurnMessage,
 };
@@ -55,11 +57,13 @@ pub(super) struct Class {
     pub(super) reads_the_films: bool,
     pub(super) leaves_the_bench: bool,
     pub(super) may_add_rows: bool,
+    pub(super) lets_a_stroke_go_on: bool,
+    pub(super) waits_for_a_save: bool,
 }
 
 /// Most messages: somebody's action, which may add a row, and asks
-/// nothing else of the guards. A held gesture is finished first, a rename
-/// is committed, owed rows and stamps are laid.
+/// nothing else of the guards. A held gesture is finished first, a stroke
+/// among them, a rename is committed, owed rows and stamps are laid.
 const ACTION: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
@@ -73,11 +77,13 @@ const ACTION: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
+    waits_for_a_save: false,
 };
 
 /// An answer that came back by itself, a wake of the clock or a device, or
 /// the pointer over a picture: no one's action, and nothing held is let go
-/// for it.
+/// for it. None reads or changes the body.
 const BY_ITSELF: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
@@ -86,11 +92,13 @@ const BY_ITSELF: Class = Class {
     is_an_action: false,
     done_by_a_person: false,
     is_a_press_or_release: false,
-    lets_rows_wait: false,
+    lets_rows_wait: true,
     lets_stamps_wait: false,
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
 };
 
 /// The answer to something a person asked for: a file picked, a download
@@ -111,6 +119,47 @@ const ANSWER: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
+};
+
+/// What a person does in the middle of a stroke and goes on with it: an
+/// action, with the stroke's button still down.
+const IN_A_STROKE: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+    lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
+};
+
+/// The answer that takes what a person picked in hand: a brush, a map, a
+/// model, a decal, a stamp's picture. An answer, and a change of what is in
+/// hand.
+const TAKEN_IN_HAND: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: false,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+    lets_a_stroke_go_on: false,
+    waits_for_a_save: false,
 };
 
 /// A key, a menu shut, the end of a sizing or a peek: what happens round
@@ -128,6 +177,8 @@ const ROUND_A_GESTURE: Class = Class {
     reads_the_films: false,
     leaves_the_bench: false,
     may_add_rows: true,
+    lets_a_stroke_go_on: true,
+    waits_for_a_save: false,
 };
 
 /// What the welcome card and the File menu both offer, and what opens
@@ -145,6 +196,8 @@ const OPENS_ANOTHER: Class = Class {
     reads_the_films: false,
     leaves_the_bench: true,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
+    waits_for_a_save: true,
 };
 
 /// Keeping the document, or replacing or closing it: a request that may
@@ -165,6 +218,28 @@ const ABOUT_THE_DOCUMENT: Class = Class {
     reads_the_films: false,
     leaves_the_bench: true,
     may_add_rows: true,
+    lets_a_stroke_go_on: false,
+    waits_for_a_save: false,
+};
+
+/// Letting the document go, by closing the window or by a start again: about
+/// the document as the ones above, and it waits for a save under way, so
+/// that what is let go is known to be in its file or is asked about.
+const LETS_THE_DOCUMENT_GO: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: true,
+    may_add_rows: true,
+    lets_a_stroke_go_on: false,
+    waits_for_a_save: true,
 };
 
 impl Message {
@@ -188,6 +263,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: false,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Pressed { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -202,6 +279,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Released { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -216,6 +295,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Scrolled { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -230,6 +311,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Modifiers { .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -244,6 +327,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Moved, .. }) => Class {
                 keeps_the_gizmo_armed: true,
@@ -253,16 +338,15 @@ impl Message {
                 is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: true,
-                lets_rows_wait: false,
+                lets_rows_wait: true,
                 lets_stamps_wait: false,
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
-            Message::Pointer(PointerEvent::Touch {
-                phase: TouchPhase::Down | TouchPhase::Up,
-                ..
-            }) => Class {
+            Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Down, .. }) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -275,6 +359,27 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
+            // Lifted, a finger is the button coming up. One that began
+            // nothing is a click, whose press finishes what is owed itself
+            // (`Hani::on_pointer`).
+            Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Up, .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: true,
+                lets_rows_wait: true,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             // A pen's sample is taken at the top of `update`, before the
             // guards; its stamps wait as the pointer's do.
@@ -291,6 +396,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
             // The SpaceMouse and the kernel's pen send a wake, and their
             // moves are taken on the frame. The window measured (its
@@ -302,6 +409,25 @@ impl Message {
             | Message::GraphicsNamed(_)
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
+            // The brush's size and strength set, by a key or a number: the
+            // stroke goes on with them. The keys that show the mask, throw
+            // the lens (which ends what is drawn through it,
+            // `Hani::project`) and set the mirror; undo and redo, and a
+            // button of the pen that is set to one, which end the stroke
+            // themselves (`Hani::settled_for_a_history_step`); and the
+            // pointer coming up over the turn picture, which the stroke's
+            // own release follows.
+            Message::SizingStarted(..)
+            | Message::BrushRadiusScaled(..)
+            | Message::BrushRadiusChanged(..)
+            | Message::BrushStrengthChanged(..)
+            | Message::MaskPeekStarted
+            | Message::Lens(..)
+            | Message::SymmetryAxisToggled(..)
+            | Message::PenButton(..)
+            | Message::Undo
+            | Message::Redo
+            | Message::Turn(..) => IN_A_STROKE,
             // A modifier or a lock pressed alone is held round a gesture
             // (Shift for a slider's fine step, Ctrl before the wheel, AltGr
             // on the way to a character), and a dead key or Compose is on
@@ -316,26 +442,47 @@ impl Message {
                 is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
-                lets_rows_wait: false,
+                lets_rows_wait: true,
                 lets_stamps_wait: false,
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
             },
+            // A letter does nothing itself: what it asks for is a message of
+            // its own, sent after it, and that one is asked whether a row
+            // waits. A letter that asks for nothing changes nothing.
+            Message::KeyPressed { key, .. } if does_nothing_itself(key) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: true,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
+            Message::Studio(
+                StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
+            )
+            | Message::Models(ModelsMessage::FileTaken(_))
+            | Message::Maps(MapsMessage::Taken(_))
+            | Message::Decal(DecalMessage::TakenIn(_)) => TAKEN_IN_HAND,
             // Answers: a file picked, a download, a printer, a timing, what
             // a browser keeps, a picture of the window taken.
             Message::PrinterAnswered(..)
             | Message::PaletteSynced(..)
             | Message::UpdateDownloaded(..)
-            | Message::UpdateInstalled(..)
+            | Message::UpdateInstalled(_, Err(_))
             | Message::FitTestChosen(..)
             | Message::Cores(CoresMessage::Measured(_))
-            | Message::Studio(
-                StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
-            )
-            | Message::Models(ModelsMessage::FileTaken(_))
-            | Message::Maps(MapsMessage::Taken(_))
-            | Message::Decal(DecalMessage::TakenIn(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
             | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
             | Message::Shelf(
@@ -344,13 +491,47 @@ impl Message {
                 | ShelfMessage::Fetched { .. }
                 | ShelfMessage::Deleted { .. },
             ) => ANSWER,
+            // The end of an update closes the window, and waits for a save
+            // under way.
+            Message::UpdateInstalled(_, Ok(_)) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: true,
+            },
+            // A save is down, or is not. Its line is said over a prompt, and
+            // it comes in the middle of whatever is being done, which goes on.
+            Message::SaveAnswered => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: true,
+                lets_stamps_wait: true,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
             // The answers that keep the document or put another in its
             // place: about the document, as their asking was.
             Message::SaveChosen(_)
             | Message::SavedThenContinue(_)
-            | Message::OpenChosen(_)
-            | Message::ImportChosen(_)
-            | Message::ImportLoaded(_) => Class {
+            | Message::ImportChosen(_) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -363,15 +544,34 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
+            },
+            // And the ones that put another document in this one's place.
+            Message::OpenChosen(_) | Message::ImportLoaded(_) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
             },
             Message::KeyPressed { .. }
             | Message::MenuClosed
             | Message::SizingEnded
             | Message::MaskPeekEnded => ROUND_A_GESTURE,
-            // Changing the tool keeps a placement going; framing the
-            // active body is how a user gets back to what they are
-            // placing, and changes no document state at all.
-            Message::ToolChanged(_) | Message::CameraFramedOnActive => Class {
+            // Framing the active body is how a user gets back to what they
+            // are placing, and changes no document state at all: a stroke
+            // goes on through it as through the other moves of the camera.
+            Message::CameraFramedOnActive => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -384,6 +584,26 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: true,
+                waits_for_a_save: false,
+            },
+            // Changing the tool keeps a placement going, and ends a stroke
+            // of the tool put down.
+            Message::ToolChanged(_) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::BodyRenameEdited(_) => Class {
                 keeps_the_gizmo_armed: false,
@@ -398,6 +618,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::WelcomeClosed => Class {
                 keeps_the_gizmo_armed: false,
@@ -412,6 +634,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             // The sculpts a browser keeps (`app/shelf.rs`): offered by the
             // welcome card, and about the document, whose name the card
@@ -429,14 +653,17 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::NewSculpt
             | Message::OpenRequested
             | Message::ImportRequested
             | Message::OpenRecent(_) => OPENS_ANOTHER,
             // The File menu's entries that ask after the printer, or take
-            // away a crash net unopened, and nothing of the document.
-            Message::PrinterChecked | Message::DiscardAutosave => Class {
+            // away a crash net unopened, and nothing of the document. The
+            // net is taken away once no thread writes, which a save does.
+            Message::DiscardAutosave => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
@@ -449,12 +676,45 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: false,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
             },
-            // The File menu's entries that keep the document or put
-            // another in its place.
+            Message::PrinterChecked => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
+            },
+            // The File menu's entry that puts the crash net in the
+            // document's place, and the ones that keep the document.
+            Message::RecoverAutosave => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
+            },
             Message::SaveRequested
             | Message::SaveAsRequested
-            | Message::RecoverAutosave
             | Message::Shelf(ShelfMessage::ToComputer) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
@@ -468,6 +728,8 @@ impl Message {
                 reads_the_films: false,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             // An export, and the 3MF a slicer is handed, bake the colours
             // the films are put together into, so they are finished first.
@@ -484,6 +746,8 @@ impl Message {
                 reads_the_films: true,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             // The file an export is written to: an answer, about the
             // document.
@@ -500,15 +764,35 @@ impl Message {
                 reads_the_films: true,
                 leaves_the_bench: true,
                 may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
             },
             Message::Export(_)
             | Message::FitTestRequested
-            | Message::ResetSphere
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
+            Message::ResetSphere
             | Message::WindowClose
             | Message::CloseRequested(_)
             // Installing an update closes the window, as closing it does.
-            | Message::UpdateInstallRequested(_)
-            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
+            | Message::UpdateInstallRequested(_) => LETS_THE_DOCUMENT_GO,
+            // The prompt answered with what lets the work go, which waits to
+            // hear whether it is saved.
+            Message::ConfirmAnswered(ConfirmChoice::Discard) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: true,
+            },
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
@@ -523,16 +807,11 @@ impl Message {
             | Message::BugReportCopied
             | Message::BugReportDismissed
             | Message::BrushKindChanged(..)
-            | Message::BrushRadiusChanged(..)
-            | Message::BrushStrengthChanged(..)
             | Message::FalloffChanged(..)
             | Message::PatternChanged(..)
             | Message::PatternScaleChanged(..)
             | Message::PatternDepthChanged(..)
-            | Message::SymmetryAxisToggled(..)
             | Message::Radial(..)
-            | Message::BrushRadiusScaled(..)
-            | Message::SizingStarted(..)
             | Message::DynamicRadiusToggled(..)
             | Message::PressedNothing
             | Message::OrientFace(..)
@@ -563,14 +842,11 @@ impl Message {
             | Message::Kept(..)
             | Message::Lighting(..)
             | Message::Snip(..)
-            | Message::PenButton(..)
             | Message::PenButtonSet(..)
             | Message::PressureToggled(..)
             | Message::PressureCurveChanged(..)
             | Message::TiltToggled(..)
             | Message::ResetPressurePeak
-            | Message::Undo
-            | Message::Redo
             | Message::RecentCleared
             | Message::WelcomeOpened
             | Message::UpdateDownloadRequested
@@ -586,7 +862,7 @@ impl Message {
             | Message::TitleBarDoubleClicked
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
-            | Message::ConfirmAnswered(..)
+            | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)
@@ -624,7 +900,6 @@ impl Message {
             | Message::ThumbnailsToggled
             | Message::ShowMaskToggled
             | Message::MaskTintChanged(..)
-            | Message::MaskPeekStarted
             | Message::Studio(..)
             | Message::Form(..)
             | Message::Hollow(..)
@@ -633,10 +908,8 @@ impl Message {
             | Message::Reference(..)
             | Message::Keep(..)
             | Message::Scale(..)
-            | Message::Lens(..)
             | Message::Ceiling(..)
             | Message::DockWidth(..)
-            | Message::Turn(..)
             | Message::Revolve(..)
             | Message::Add(..)
             | Message::Models(..)
@@ -706,5 +979,16 @@ pub(super) fn waits_for_the_next_key(key: &iced::keyboard::Key) -> bool {
                     | Named::Hyper
                     | Named::Super
             )
+    )
+}
+
+/// Whether `Hani::on_key` does nothing with `key` but send on the message a
+/// shortcut's letter stands for, which has a class of its own. Of the named
+/// keys, it acts on five.
+pub(super) fn does_nothing_itself(key: &iced::keyboard::Key) -> bool {
+    use iced::keyboard::{Key, key::Named};
+    !matches!(
+        key,
+        Key::Named(Named::Escape | Named::Tab | Named::Enter | Named::Backspace | Named::Space)
     )
 }

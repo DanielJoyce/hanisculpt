@@ -73,10 +73,15 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
+use crate::progress::Steps;
+use crate::rebuild::sides;
 use crate::similarity::Similarity;
+use crate::tally::{self, Grid};
 use crate::volume::VolumeStats;
+use crate::volume::plan::Visit;
+use crate::volume::side_write::{Recorded, write_bricks};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
@@ -228,37 +233,60 @@ impl MaskFilter {
 
 /// The protection values of one brick.
 ///
-/// Mirrors [`crate::Brick`] one for one, including the allocate-on-the-heap
-/// discipline: 32 KB is small enough to build on the stack and large enough
-/// that doing it in a rayon worker is not worth the argument.
+/// Mirrors [`crate::Brick`] one for one, and its dense bricks are the same
+/// [`Voxels`]: a clone shares them until either is written.
 #[derive(Debug, Clone)]
 pub enum MaskBrick {
     /// Every voxel holds this byte. Costs no allocation.
     Uniform(u8),
     /// Per voxel stored bytes, indexed by [`brick_index`].
-    Dense(Box<[u8; BRICK_VOXELS]>),
+    Dense(Voxels<u8>),
 }
 
 impl MaskBrick {
     /// A dense brick with every voxel set to `value`.
     pub(crate) fn dense_filled(value: u8) -> Self {
-        let data: Box<[u8]> = vec![value; BRICK_VOXELS].into_boxed_slice();
-        let data: Box<[u8; BRICK_VOXELS]> = data.try_into().expect("length is BRICK_VOXELS");
-        MaskBrick::Dense(data)
+        MaskBrick::Dense(Voxels::filled(value))
     }
 
-    /// Promote a uniform brick so individual voxels can be written.
+    /// This brick's voxels, to be written from end to end, and counted as a
+    /// visit to all of them: see [`crate::Brick::make_dense`].
     pub(crate) fn make_dense(&mut self) -> &mut [u8; BRICK_VOXELS] {
+        tally::visited(Grid::Mask, || BRICK_VOXELS);
+        self.open()
+    }
+
+    /// [`MaskBrick::make_dense`] for a writer that counts what it visits.
+    pub(crate) fn open(&mut self) -> &mut [u8; BRICK_VOXELS] {
         if let MaskBrick::Uniform(value) = *self {
             *self = MaskBrick::dense_filled(value);
         }
         match self {
-            MaskBrick::Dense(data) => data,
+            MaskBrick::Dense(data) => data.writable(),
             MaskBrick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }
 
-    /// Heap bytes this brick holds, excluding the enum itself.
+    /// This brick as it is now, for the record of a brick about to be
+    /// written: [`Voxels::before_a_write`].
+    pub(crate) fn before_a_write(&self) -> MaskBrick {
+        match self {
+            MaskBrick::Uniform(value) => MaskBrick::Uniform(*value),
+            MaskBrick::Dense(data) => MaskBrick::Dense(data.before_a_write()),
+        }
+    }
+
+    /// The byte of one voxel of the brick.
+    #[inline]
+    pub(crate) fn byte_at(&self, index: usize) -> u8 {
+        match self {
+            MaskBrick::Uniform(value) => *value,
+            MaskBrick::Dense(data) => data[index],
+        }
+    }
+
+    /// Heap bytes this brick holds, excluding the enum itself, in full
+    /// whoever else holds them: see [`crate::Brick::heap_bytes`].
     #[inline]
     pub(crate) fn heap_bytes(&self) -> usize {
         match self {
@@ -540,18 +568,19 @@ impl MaskField {
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
         match self.bricks.get_mut(&coord) {
-            // Writing what the tile already holds must not promote it: a stroke
-            // that grazes a fully protected brick would otherwise turn 0 heap
-            // bytes into 32 KB for no change at all.
-            Some(MaskBrick::Uniform(held)) if *held == stored => {}
-            Some(brick) => brick.make_dense()[index] = stored,
+            // Writing what the voxel already holds must not promote a tile, nor
+            // copy voxels another body shares: a stroke that grazes a fully
+            // protected brick would otherwise turn 0 heap bytes into 32 KB for
+            // no change at all.
+            Some(brick) if brick.byte_at(index) == stored => {}
+            Some(brick) => brick.open()[index] = stored,
             // An absent brick already stores 0 everywhere, so writing 0 into one
             // is the difference between a mask that costs nothing and one that
             // allocates a brick per voxel the brush passed over.
             None if stored == UNMASKED => {}
             None => {
                 let mut brick = MaskBrick::dense_filled(UNMASKED);
-                brick.make_dense()[index] = stored;
+                brick.open()[index] = stored;
                 self.bricks.insert(coord, brick);
             }
         }
@@ -607,54 +636,44 @@ impl MaskField {
         lo: IVec3,
         hi: IVec3,
         voxel_size: f32,
-        edit: &impl Fn(IVec3, Vec3, u8) -> u8,
+        edit: &(impl Fn(IVec3, Vec3, u8) -> u8 + Sync),
     ) -> MaskEdit {
-        let origin = coord.origin();
-        let existed = self.bricks.contains_key(&coord);
-        let prior = self.bricks.get(&coord).cloned();
-        let brick = self.bricks.entry(coord).or_insert(MaskBrick::Uniform(UNMASKED));
-        let was_uniform = matches!(brick, MaskBrick::Uniform(_));
-        let uniform_byte = match brick {
-            MaskBrick::Uniform(byte) => *byte,
-            MaskBrick::Dense(_) => UNMASKED,
-        };
+        // A record of its own for the one brick, which is what it was.
+        let mut recorded = Some(Recorded::default());
+        let mut visit = [Visit { coord, lo, hi, state: () }];
+        self.edit_bricks(&mut recorded, &mut visit, voxel_size, |(), voxel, _, position, held| {
+            edit(voxel, position, held)
+        });
+        match recorded.and_then(|mut recorded| recorded.remove(&coord)) {
+            Some(prior) => MaskEdit::Changed(prior),
+            None => MaskEdit::Unchanged,
+        }
+    }
+
+    /// Rewrite the protection of the visited bricks, each over the box its
+    /// visit gives, and say which changed: how every edit of a box of the mask
+    /// is written. See [`crate::volume`]'s `edit_mask_bricks`.
+    pub(crate) fn edit_bricks<T: Send>(
+        &mut self,
+        recorder: &mut Option<Recorded<MaskBrick>>,
+        visits: &mut [Visit<T>],
+        voxel_size: f32,
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
+    ) -> Vec<bool> {
         let inverted = self.inverted;
-        let resolve = |byte: u8| resolved(byte, inverted);
-
-        let data = brick.make_dense();
-        let mut changed = false;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = IVec3::new(x, y, z);
-                    let local = voxel - origin;
-                    let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
-                    let position = voxel.as_vec3() * voxel_size;
-                    let stored = resolve(edit(voxel, position, resolve(data[index])));
-                    if stored != data[index] {
-                        data[index] = stored;
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        if changed {
+        let changed = write_bricks(&mut self.bricks, recorder, visits, |visit, brick| {
+            let Visit { coord, lo, hi, state } = visit;
+            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
+                let protection = resolved(brick.held(index), inverted);
+                let position = voxel.as_vec3() * voxel_size;
+                let next = edit(state, voxel, index, position, protection);
+                brick.put(index, resolved(next, inverted));
+            });
+        });
+        if changed.contains(&true) {
             self.touch();
-            return MaskEdit::Changed(prior);
         }
-        // Nothing moved, so the promotion above is undone rather than left to
-        // `collapse` at the end of the stroke: between here and there the brick
-        // is 32 KB of a value it already had, and a large brush grazes hundreds
-        // of them per stamp.
-        if was_uniform {
-            if existed {
-                self.bricks.insert(coord, MaskBrick::Uniform(uniform_byte));
-            } else {
-                self.bricks.remove(&coord);
-            }
-        }
-        MaskEdit::Unchanged
+        changed
     }
 
     /// Sum of the resolved protection over one brick, in units of one voxel.
@@ -919,7 +938,7 @@ impl MaskField {
     /// affordability argument for a global filter is that the slow path runs
     /// over the shell and not the volume. `filtered` drops it; the test named
     /// for the shortcut counts it. A test-only predicate that re-asked
-    /// `uniform_over` would not do: deleting the shortcut from here would leave
+    /// `sides::one_over` would not do: deleting the shortcut from here would leave
     /// it green, which is the failure this exists to make impossible.
     ///
     /// `padded` is scratch, reused across the bricks one worker handles. Every
@@ -940,7 +959,7 @@ impl MaskField {
         // The cheap case, and after a collapse it is most of them. Polarity is
         // uniform over the whole field, so one stored byte everywhere is one
         // protection value everywhere, and all four filters return it unchanged.
-        if let Some(byte) = self.uniform_over(low, high) {
+        if let Some(byte) = sides::one_over(&self.bricks, low, high) {
             return ((byte != UNMASKED).then_some(MaskBrick::Uniform(byte)), true);
         }
 
@@ -990,12 +1009,12 @@ impl MaskField {
         let data = brick.make_dense();
         for z in 0..BRICK_DIM {
             for y in 0..BRICK_DIM {
+                let across = Across::of(padded, y + 1, z + 1);
                 for x in 0..BRICK_DIM {
                     let held = padded[padded_index(x + 1, y + 1, z + 1)];
-                    let target = kernel(padded, filter, x + 1, y + 1, z + 1);
+                    let target = across.kernel(filter, held, x + 1);
                     let blended = held as f32 + (target - held as f32) * amount;
-                    let protection = blended.round().clamp(0.0, PROTECTED as f32) as u8;
-                    data[brick_index(x, y, z)] = self.resolve(protection);
+                    data[brick_index(x, y, z)] = self.resolve(nearest_byte(blended));
                 }
             }
         }
@@ -1038,356 +1057,51 @@ impl MaskField {
 
     // -------------------------------------------------------------- transforms
 
-    /// A deep copy, with every brick moved by `offset_bricks`.
+    /// A mask made from this one, of `bricks`.
     ///
-    /// The mask half of [`crate::Volume::duplicated`], and whole bricks for the
-    /// same reason: a translation by whole bricks moves no voxel within its
-    /// brick, so each one is a `clone` and a tile stays a tile.
-    pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
-        let mut copy = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, so a resample or a rotation
-            // cannot hand a body a fresh mask wearing a stamp its cache has
-            // already seen. See the field.
-            revision: self.revision + 1,
-        };
-        copy.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
-            copy.bricks.insert(BrickCoord(coord.0 + offset_bricks), brick.clone());
-        }
-        copy
+    /// The revision is carried forward and not reset, so that a resample or a
+    /// rotation cannot hand a body a fresh mask wearing a stamp its cache has
+    /// already seen. See the field.
+    fn successor(&self, bricks: FxHashMap<BrickCoord, MaskBrick>) -> MaskField {
+        MaskField { bricks, inverted: self.inverted, revision: self.revision + 1 }
     }
 
-    /// This mask turned by `rotation`.
-    ///
-    /// Exact, and for the same reason the field's rotation is: a quarter turn
-    /// maps the lattice onto itself, so a brick turns into a brick and a tile
-    /// costs nothing at all.
+    /// A copy, with every brick moved by `offset_bricks`: the mask half of
+    /// [`crate::Volume::duplicated`]. Its dense bricks are shared with this
+    /// mask until either is written.
+    pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
+        self.successor(sides::translated(&self.bricks, offset_bricks))
+    }
+
+    /// This mask turned by `rotation`, to the bit.
     pub(crate) fn rotated(&self, rotation: AxisRotation) -> MaskField {
-        let map = rotation.axis_map();
-        let last = BRICK_DIM - 1;
-        let mut turned = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, so a resample or a rotation
-            // cannot hand a body a fresh mask wearing a stamp its cache has
-            // already seen. See the field.
-            revision: self.revision + 1,
-        };
-        turned.bricks.reserve(self.bricks.len());
-        for (coord, brick) in &self.bricks {
-            let destination = BrickCoord(rotation.apply_voxel(coord.0));
-            let moved = match brick {
-                MaskBrick::Uniform(byte) => MaskBrick::Uniform(*byte),
-                MaskBrick::Dense(data) => {
-                    let mut moved = MaskBrick::dense_filled(UNMASKED);
-                    let out = moved.make_dense();
-                    for z in 0..BRICK_DIM {
-                        for y in 0..BRICK_DIM {
-                            for x in 0..BRICK_DIM {
-                                let from = [x, y, z];
-                                let mut to = [0usize; 3];
-                                for (axis, (into, flipped)) in map.into_iter().enumerate() {
-                                    to[into] = if flipped { last - from[axis] } else { from[axis] };
-                                }
-                                out[brick_index(to[0], to[1], to[2])] = data[brick_index(x, y, z)];
-                            }
-                        }
-                    }
-                    moved
-                }
-            };
-            turned.bricks.insert(destination, moved);
-        }
-        turned
+        self.successor(sides::turned(&self.bricks, rotation))
     }
 
     /// This mask on a different lattice, at the same world positions.
     ///
-    /// Nearest neighbour, where the field is trilinear, and that is deliberate:
-    /// interpolating protection would soften a mask edge every time the detail
-    /// button is pressed, and the value being carried is an authored intent
-    /// rather than a measurement. Coarsening still loses feathering, because
-    /// there are fewer voxels to hold it in.
-    ///
-    /// Cost is proportional to what the MASK covers rather than to the model: a
-    /// destination brick whose whole source footprint holds one byte is answered
-    /// from the brick structure without a voxel loop, which after
-    /// [`MaskField::collapse`] is the ordinary case.
-    pub(crate) fn resampled(&self, from_voxel: f32, to_voxel: f32) -> MaskField {
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, so a resample or a rotation
-            // cannot hand a body a fresh mask wearing a stamp its cache has
-            // already seen. See the field.
-            revision: self.revision + 1,
-        };
-        if self.bricks.is_empty() {
-            return out;
-        }
-
-        // Destination bricks any source mask brick reaches. Built from the mask
-        // alone: a mask over empty space has no field brick to be found through.
-        let ratio = from_voxel / to_voxel;
-        let dim = BRICK_DIM as i32;
-        // Half the ratio and not one voxel; see `crate::brick::gather_pad`,
-        // which names the bytes a pad of one dropped past a 2x refinement.
-        let pad = IVec3::splat(crate::brick::gather_pad(ratio));
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let low = (coord.origin().as_vec3() * ratio).floor().as_ivec3() - pad;
-            let high = (coord.max_voxel().as_vec3() * ratio).ceil().as_ivec3() + pad;
-            let b_low = BrickCoord::containing(low).0;
-            let b_high = BrickCoord::containing(high).0;
-            for bz in b_low.z..=b_high.z {
-                for by in b_low.y..=b_high.y {
-                    for bx in b_low.x..=b_high.x {
-                        wanted.insert(BrickCoord::new(bx, by, bz));
-                    }
-                }
-            }
-        }
-
-        let inverse = to_voxel / from_voxel;
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let built: Vec<(BrickCoord, MaskBrick)> = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let origin = coord.origin();
-                let source_low = source_cell(origin, inverse);
-                let source_high = source_cell(origin + IVec3::splat(dim - 1), inverse);
-
-                // The cheap case, and after a collapse it is most of them.
-                if let Some(byte) = self.uniform_over(source_low, source_high) {
-                    return (byte != UNMASKED).then_some((*coord, MaskBrick::Uniform(byte)));
-                }
-
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                let data = brick.make_dense();
-                // One map lookup per run of destination voxels that share a
-                // source brick, rather than one per voxel: at any refinement
-                // ratio that is at least a 32-fold saving along X.
-                let mut cached: Option<(BrickCoord, MaskSlab<'_>)> = None;
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let cell = source_cell(
-                                origin + IVec3::new(x as i32, y as i32, z as i32),
-                                inverse,
-                            );
-                            let source = BrickCoord::containing(cell);
-                            let slab = match cached {
-                                Some((held, slab)) if held == source => slab,
-                                _ => {
-                                    let slab = self.slab(source);
-                                    cached = Some((source, slab));
-                                    slab
-                                }
-                            };
-                            let local = cell - source.origin();
-                            data[brick_index(x, y, z)] = slab.byte_at(brick_index(
-                                local.x as usize,
-                                local.y as usize,
-                                local.z as usize,
-                            ));
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(UNMASKED) => None,
-                    Some(byte) => Some((*coord, MaskBrick::Uniform(byte))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .collect();
-
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
+    /// Coarsening loses feathering, because there are fewer voxels to hold it
+    /// in; the value of the nearest voxel is taken whole and never blended.
+    /// `told` as in [`crate::Volume::rebuild_into`], and nothing is told of an
+    /// empty mask.
+    pub(crate) fn resampled(
+        &self,
+        from_voxel: f32,
+        to_voxel: f32,
+        told: Option<(&Steps, usize)>,
+    ) -> MaskField {
+        self.successor(sides::resampled(&self.bricks, from_voxel, to_voxel, told))
     }
 
-    /// This mask moved by whole VOXELS, sub-brick offsets included.
-    ///
-    /// The mask half of [`crate::Volume::shifted`], and value-exact for the
-    /// same reason: every destination cell takes exactly one source cell's
-    /// byte. [`MaskField::translated`] moves whole bricks and cannot express a
-    /// sub-brick offset at all; this one gathers, and delegates to it when the
-    /// offset happens to be brick aligned so that the common case still moves
-    /// `Box` pointers rather than bytes.
-    ///
-    /// Nearest neighbour is not a choice here, it is the absence of one: at
-    /// whole-voxel granularity there is nothing between two cells to
-    /// interpolate.
+    /// This mask moved by whole VOXELS, sub-brick offsets included: the mask
+    /// half of [`crate::Volume::shifted`], and as exact.
     pub(crate) fn shifted(&self, offset_voxels: IVec3) -> MaskField {
-        let dim = BRICK_DIM as i32;
-        if offset_voxels.rem_euclid(IVec3::splat(dim)) == IVec3::ZERO {
-            return self.translated(offset_voxels / dim);
-        }
-
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            // Carried forward rather than reset, for the reason
-            // [`MaskField::translated`] gives.
-            revision: self.revision + 1,
-        };
-        if self.bricks.is_empty() {
-            return out;
-        }
-
-        // Every destination brick any source brick reaches. A source brick
-        // shifted by a sub-brick offset straddles up to eight of them.
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let low = BrickCoord::containing(coord.origin() + offset_voxels).0;
-            let high = BrickCoord::containing(coord.max_voxel() + offset_voxels).0;
-            for bz in low.z..=high.z {
-                for by in low.y..=high.y {
-                    for bx in low.x..=high.x {
-                        wanted.insert(BrickCoord::new(bx, by, bz));
-                    }
-                }
-            }
-        }
-
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let built: Vec<(BrickCoord, MaskBrick)> = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let source_low = coord.origin() - offset_voxels;
-                let source_high = coord.max_voxel() - offset_voxels;
-                if let Some(byte) = self.uniform_over(source_low, source_high) {
-                    return (byte != UNMASKED).then_some((*coord, MaskBrick::Uniform(byte)));
-                }
-
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let cell = source_low + IVec3::new(x as i32, y as i32, z as i32);
-                            data[brick_index(x, y, z)] = self.byte_at(cell);
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(UNMASKED) => None,
-                    Some(byte) => Some((*coord, MaskBrick::Uniform(byte))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .collect();
-
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.successor(sides::shifted(&self.bricks, offset_voxels))
     }
 
     /// This mask rebuilt through a similarity, onto the SAME lattice.
-    ///
-    /// Nearest neighbour, for the reason [`MaskField::resampled`] gives:
-    /// protection is an authored intent rather than a measurement, and
-    /// interpolating it would soften a painted edge on every pass.
-    ///
-    /// The destination footprint is found by pushing each source brick's own
-    /// box FORWARD through the map, rather than by walking the field's bounds.
-    /// Protection over empty space is real -- it is what stops Draw growing
-    /// material there -- so a mask brick with no field brick under it has to be
-    /// carried, and it would be invisible to a walk of the field.
     pub(crate) fn warped(&self, by: Similarity, voxel_size: f32) -> MaskField {
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: self.inverted,
-            revision: self.revision + 1,
-        };
-        if self.bricks.is_empty() {
-            return out;
-        }
-
-        let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
-        for coord in self.bricks.keys() {
-            let source_low = coord.origin().as_vec3() * voxel_size;
-            let source_high = coord.max_voxel().as_vec3() * voxel_size;
-            // The forward image of a box, by the same eight-corner argument
-            // [`Similarity::inverse_bounds`] makes for the backward one --
-            // which is what `inverse().inverse_bounds(..)` says.
-            let (low, high) = crate::transform::forward_bounds(by, source_low, source_high);
-            let pad = IVec3::splat(crate::brick::gather_pad(by.scale.max_element()));
-            let low = BrickCoord::containing((low / voxel_size).floor().as_ivec3() - pad).0;
-            let high = BrickCoord::containing((high / voxel_size).ceil().as_ivec3() + pad).0;
-            for bz in low.z..=high.z {
-                for byy in low.y..=high.y {
-                    for bx in low.x..=high.x {
-                        wanted.insert(BrickCoord::new(bx, byy, bz));
-                    }
-                }
-            }
-        }
-
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
-        let built: Vec<(BrickCoord, MaskBrick)> = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let origin = coord.origin();
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                let data = brick.make_dense();
-                for z in 0..BRICK_DIM {
-                    for y in 0..BRICK_DIM {
-                        for x in 0..BRICK_DIM {
-                            let world = (origin + IVec3::new(x as i32, y as i32, z as i32))
-                                .as_vec3()
-                                * voxel_size;
-                            let source = by.inverse_transform_point(world) / voxel_size;
-                            data[brick_index(x, y, z)] = self.byte_at(source.round().as_ivec3());
-                        }
-                    }
-                }
-                match brick.is_collapsible() {
-                    Some(UNMASKED) => None,
-                    Some(byte) => Some((*coord, MaskBrick::Uniform(byte))),
-                    None => Some((*coord, brick)),
-                }
-            })
-            .collect();
-
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
-    }
-
-    /// The one stored byte covering an inclusive source cell box, or `None` when
-    /// it carries detail.
-    ///
-    /// Absent bricks count as stored 0, which is what they read as.
-    fn uniform_over(&self, low: IVec3, high: IVec3) -> Option<u8> {
-        let b_low = BrickCoord::containing(low).0;
-        let b_high = BrickCoord::containing(high).0;
-        let mut found: Option<u8> = None;
-        for bz in b_low.z..=b_high.z {
-            for by in b_low.y..=b_high.y {
-                for bx in b_low.x..=b_high.x {
-                    let byte = match self.bricks.get(&BrickCoord::new(bx, by, bz)) {
-                        None => UNMASKED,
-                        Some(MaskBrick::Uniform(byte)) => *byte,
-                        Some(MaskBrick::Dense(_)) => return None,
-                    };
-                    match found {
-                        None => found = Some(byte),
-                        Some(held) if held == byte => {}
-                        Some(_) => return None,
-                    }
-                }
-            }
-        }
-        found
+        self.successor(sides::warped(&self.bricks, by, voxel_size))
     }
 
     /// Take the greater protection of the two, everywhere the other one has
@@ -1438,28 +1152,28 @@ impl MaskField {
                 continue;
             }
 
+            tally::visited(Grid::Mask, || BRICK_VOXELS);
+            let polarity = self.inverted;
+            let greater = |index: usize, held: u8| {
+                let theirs = other.resolve(incoming.byte_at(index));
+                resolved(theirs.max(resolved(held, polarity)), polarity)
+            };
+            // Looked for before the brick is opened: one the union leaves as
+            // it was is not copied, and is not in the undo entry.
+            let slab = self.slab(coord);
+            let Some(first) = (0..BRICK_VOXELS).find(|&index| {
+                let held = slab.byte_at(index);
+                greater(index, held) != held
+            }) else {
+                continue;
+            };
             // An absent target brick stores 0 everywhere, which is what a
             // uniform tile of 0 is, so there is no separate arm for it.
-            let prior = self.bricks.remove(&coord);
-            let mut brick = prior.clone().unwrap_or(MaskBrick::Uniform(UNMASKED));
-            let data = brick.make_dense();
-            let mut changed = false;
-            for (index, held) in data.iter_mut().enumerate() {
-                let winner = other.resolve(incoming.byte_at(index)).max(self.resolve(*held));
-                let stored = self.resolve(winner);
-                changed |= stored != *held;
-                *held = stored;
+            overwritten(coord, self.bricks.get(&coord).map(MaskBrick::before_a_write));
+            let brick = self.bricks.entry(coord).or_insert(MaskBrick::Uniform(UNMASKED));
+            for (index, held) in brick.open().iter_mut().enumerate().skip(first) {
+                *held = greater(index, *held);
             }
-            // A brick the union left as it was goes back as it was, so the
-            // undo entry holds only what changed.
-            if !changed {
-                if let Some(prior) = prior {
-                    self.bricks.insert(coord, prior);
-                }
-                continue;
-            }
-            overwritten(coord, prior);
-            self.bricks.insert(coord, brick);
         }
     }
 
@@ -1489,12 +1203,6 @@ impl MaskField {
     }
 }
 
-/// The source cell a destination voxel reads from, nearest neighbour.
-#[inline]
-fn source_cell(destination: IVec3, inverse_ratio: f32) -> IVec3 {
-    (destination.as_vec3() * inverse_ratio).round().as_ivec3()
-}
-
 /// Index into the padded protection block [`MaskField::filter_brick`] builds.
 ///
 /// Its own function rather than [`brick_index`] with a different stride,
@@ -1506,40 +1214,63 @@ fn padded_index(x: usize, y: usize, z: usize) -> usize {
     x + y * PADDED_DIM + z * PADDED_DIM * PADDED_DIM
 }
 
-/// What one filter makes of the 27 protection values around a voxel.
-///
-/// Coordinates are into the padded block, so the caller passes the CENTRE and
-/// every neighbour is in range by construction -- there is no bounds test in
-/// here and there must not be one, because this runs 27 times per voxel over
-/// 32,768 voxels a brick.
+/// `value.round()` held to 0 to 255, halves going up, without the call into
+/// the maths library that `round` is on a processor taken at its plainest.
 #[inline]
-fn kernel(padded: &[u8], filter: MaskFilter, x: usize, y: usize, z: usize) -> f32 {
-    let mut sum = 0u32;
-    let mut lowest = PROTECTED;
-    let mut highest = UNMASKED;
-    for dz in 0..3 {
-        for dy in 0..3 {
-            for dx in 0..3 {
-                let value = padded[padded_index(x + dx - 1, y + dy - 1, z + dz - 1)];
-                sum += value as u32;
-                lowest = lowest.min(value);
-                highest = highest.max(value);
+fn nearest_byte(value: f32) -> u8 {
+    let whole = value as u8;
+    whole.saturating_add((value - whole as f32 >= 0.5) as u8)
+}
+
+/// One row of a padded block along x, each place holding what the nine
+/// protection values across y and z come to there. Three places side by side
+/// are then the 27 round a voxel, and a row is gathered once and not 27 times.
+struct Across {
+    sum: [u16; PADDED_DIM],
+    lowest: [u8; PADDED_DIM],
+    highest: [u8; PADDED_DIM],
+}
+
+impl Across {
+    /// The row through `y` and `z` of the padded block, which are the CENTRE:
+    /// every neighbour is in range by construction.
+    #[inline]
+    fn of(padded: &[u8], y: usize, z: usize) -> Self {
+        let mut across = Across {
+            sum: [0; PADDED_DIM],
+            lowest: [PROTECTED; PADDED_DIM],
+            highest: [UNMASKED; PADDED_DIM],
+        };
+        for (dy, dz) in (0..9).map(|at| (at % 3, at / 3)) {
+            let from = padded_index(0, y + dy - 1, z + dz - 1);
+            for (x, value) in padded[from..from + PADDED_DIM].iter().enumerate() {
+                across.sum[x] += *value as u16;
+                across.lowest[x] = across.lowest[x].min(*value);
+                across.highest[x] = across.highest[x].max(*value);
             }
         }
+        across
     }
-    let mean = sum as f32 / 27.0;
-    match filter {
-        MaskFilter::Blur => mean,
-        // The value pushed as far the other side of its neighbourhood mean as
-        // it currently sits this side of it: the unsharp mask, clamped by the
-        // caller. On a settled region it is the identity, which is what makes
-        // repeated gestures converge rather than ring.
-        MaskFilter::Sharpen => {
-            let held = padded[padded_index(x, y, z)] as f32;
-            (held + (held - mean)).clamp(UNMASKED as f32, PROTECTED as f32)
+
+    /// What one filter makes of the 27 protection values around the voxel at
+    /// `x` of the row, which holds `held` itself.
+    #[inline]
+    fn kernel(&self, filter: MaskFilter, held: u8, x: usize) -> f32 {
+        let near = x - 1..x + 2;
+        let mean = || self.sum[near.clone()].iter().sum::<u16>() as f32 / 27.0;
+        match filter {
+            MaskFilter::Blur => mean(),
+            // The value pushed as far the other side of its neighbourhood mean
+            // as it currently sits this side of it: the unsharp mask, clamped
+            // by the caller. On a settled region it is the identity, which is
+            // what makes repeated gestures converge rather than ring.
+            MaskFilter::Sharpen => {
+                let held = held as f32;
+                (held + (held - mean())).clamp(UNMASKED as f32, PROTECTED as f32)
+            }
+            MaskFilter::Grow => self.highest[near].iter().fold(UNMASKED, |a, b| a.max(*b)) as f32,
+            MaskFilter::Shrink => self.lowest[near].iter().fold(PROTECTED, |a, b| a.min(*b)) as f32,
         }
-        MaskFilter::Grow => highest as f32,
-        MaskFilter::Shrink => lowest as f32,
     }
 }
 
@@ -1886,7 +1617,7 @@ mod tests {
         mask.set_inverted(true);
         mask.set_inverted(false);
 
-        assert_eq!(fingerprint(&mask), before, "two flips did not come back to the same bytes");
+        assert!(fingerprint(&mask) == before, "two flips did not come back to the same bytes");
         assert!(!mask.inverted());
         assert!(mask.revision() > revision, "a flip has to move the card's cache key");
     }
@@ -1922,6 +1653,54 @@ mod tests {
         assert_eq!(all.at(cell(3, 4, 5)), PROTECTED);
     }
 
+    /// Each filter against the 27 values read one at a time, over a mask with
+    /// no pattern to it, at part of its strength and at all of it.
+    #[test]
+    fn every_filter_is_what_the_27_values_round_a_voxel_say() {
+        // Two bricks of values with no pattern to them, so that the seam
+        // between them is read across.
+        let mut mask = MaskField::default();
+        for coord in [BrickCoord::new(-1, 0, 0), BrickCoord::new(0, 0, 0)] {
+            mask.edit_brick(coord, coord.origin(), coord.max_voxel(), 1.0, &|cell, _, _| {
+                let mixed = (cell.x + cell.y * 37 + cell.z * 1361).wrapping_mul(0x2545_F491);
+                (mixed >> 13) as u8
+            });
+        }
+        for filter in [MaskFilter::Blur, MaskFilter::Sharpen, MaskFilter::Grow, MaskFilter::Shrink]
+        {
+            for amount in [0.35, 1.0] {
+                let filtered = mask.filtered(filter, amount);
+                for index in (0..64 * 32 * 32).step_by(97) {
+                    let cell = cell(index % 64 - 32, index / 64 % 32, index / 2048);
+                    let round: Vec<u8> = (0..27)
+                        .map(|n| mask.at(cell + IVec3::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1)))
+                        .collect();
+                    let held = mask.at(cell) as f32;
+                    let mean = round.iter().map(|value| *value as u32).sum::<u32>() as f32 / 27.0;
+                    let target = match filter {
+                        MaskFilter::Blur => mean,
+                        MaskFilter::Sharpen => (held + (held - mean)).clamp(0.0, 255.0),
+                        MaskFilter::Grow => *round.iter().max().unwrap() as f32,
+                        MaskFilter::Shrink => *round.iter().min().unwrap() as f32,
+                    };
+                    let want = (held + (target - held) * amount).round().clamp(0.0, 255.0) as u8;
+                    assert_eq!(filtered.at(cell), want, "{filter:?} at {amount}, {cell}");
+                }
+            }
+        }
+    }
+
+    /// The byte nearest a value is what rounding and holding it gives, at
+    /// every half and either side of each.
+    #[test]
+    fn the_nearest_byte_is_the_value_rounded() {
+        let ends = [0.499_999_97, -0.4, -3.0, 300.0, f32::NAN];
+        let halves = (-2..520).map(|half| half as f32 * 0.5);
+        for value in halves.flat_map(|at| [at.next_down(), at, at.next_up()]).chain(ends) {
+            assert_eq!(nearest_byte(value), value.round().clamp(0.0, 255.0) as u8, "{value}");
+        }
+    }
+
     /// A filter at zero is the mask that went in, value for value.
     ///
     /// It still produces a new field -- the caller needs one to put on the body
@@ -1947,7 +1726,7 @@ mod tests {
 
         let once = snapshot.filtered(MaskFilter::Blur, 1.0);
         let again = snapshot.filtered(MaskFilter::Blur, 1.0);
-        assert_eq!(fingerprint(&once), fingerprint(&again));
+        assert!(fingerprint(&once) == fingerprint(&again), "one snapshot, two blurs");
 
         // And it is genuinely a blur, not a copy: the rim of the block has to
         // come down off 255 and the space outside it has to come up off 0.
@@ -2074,7 +1853,7 @@ mod tests {
     /// returns bit-for-bit what the slow path returns -- a dense block of one
     /// repeated byte collapses straight back to [`MaskBrick::Uniform`] -- so an
     /// assertion about the VALUE passes with the shortcut deleted. Confirmed:
-    /// with `if false &&` in front of the `uniform_over` test the whole
+    /// with `if false &&` in front of the `one_over` test the whole
     /// workspace stayed green. So this counts the shortcut instead, through the
     /// bool [`MaskField::filter_brick`] returns, which only the shortcut itself
     /// can set.

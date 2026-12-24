@@ -315,9 +315,9 @@ mod tests {
             assert!(edit.mask_len() > 0);
             let after = every_voxel(volume.mask(), &region);
             let redo = volume.apply_edit(edit);
-            assert_eq!(every_voxel(volume.mask(), &region), before, "{op:?} undone");
+            assert!(every_voxel(volume.mask(), &region) == before, "{op:?} undone");
             volume.apply_edit(redo);
-            assert_eq!(every_voxel(volume.mask(), &region), after, "{op:?} redone");
+            assert!(every_voxel(volume.mask(), &region) == after, "{op:?} redone");
         }
     }
 

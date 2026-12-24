@@ -74,7 +74,8 @@
 
 use iced::Task;
 
-use super::{Document, Hani, PendingAction};
+use super::dropped_drag::Ending;
+use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
 
@@ -98,7 +99,8 @@ impl PendingAction {
             | PendingAction::OpenRecent(_)
             | PendingAction::OpenStored(_)
             | PendingAction::RecoverAutosave
-            | PendingAction::Import => false,
+            | PendingAction::Import
+            | PendingAction::ImportRead(_) => false,
         }
     }
 }
@@ -210,25 +212,22 @@ impl Hani {
     /// The one door every swap of the whole document goes through: a new
     /// sculpt, an open (from a file, the recent list, the autosave, the
     /// browser's shelf, a replay), an import, and the workbench either way.
-    /// The stroke, the drag and every gesture in progress end on the
-    /// document in place first ([`Self::end_gestures`]), so none becomes an
-    /// undo entry of the next one; then the document `next` makes of what
-    /// is in place then is put there, and what named a body or a point of
-    /// the one that went goes with it. Hands back the document put aside,
-    /// and what the ending paid.
+    /// The drag and every gesture in progress end on the document in place
+    /// first ([`Self::end_gestures`]), so none becomes an undo entry of the
+    /// next one; then the document `next` makes of what is in place then is
+    /// put there, and what named a body or a point of the one that went goes
+    /// with it. Hands back the document put aside, and what the ending paid.
     pub(super) fn replace_document(
         &mut self,
         next: impl FnOnce(&Self) -> Document,
     ) -> (Document, Task<Message>) {
-        self.finish_stroke();
-        self.drag = None;
         let paid = self.end_gestures();
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
         self.documents = self.documents.wrapping_add(1);
-        // A refusal said of the crash net was of the document that went;
+        // A failure said of the crash net was of the document that went;
         // one of this document is said anew. See `app/autosave.rs`.
-        self.autosave.fits();
+        self.autosave.next_failure_is_news();
         // A ring proposed, or being dragged, names a body of the document
         // that went: Split on it was refused with "the ring does not go all
         // the way round" (the review of pull request 352, T1).
@@ -246,7 +245,32 @@ impl Hani {
     /// so, for the day one does.
     pub(super) fn put_document(&mut self, doc: Document) {
         let (_, paid) = self.replace_document(|_| doc);
+        // An answer that let the document go was about the one that went.
+        self.let_go = None;
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
+    }
+
+    /// Whether a gesture that writes a body, or is about to, is in
+    /// progress: a stroke, let go or not, that is not all laid, or a drag
+    /// of the brush, the mask, a cut or a gizmo's handle. A body is not
+    /// exchanged under one (`app/long_work.rs`). Turning the view is none,
+    /// nor is a slider held, whose release acts on whatever body is there.
+    pub(super) fn has_a_body_in_hand(&self) -> bool {
+        let dragged = self.drag.is_some_and(|drag| match drag.kind {
+            DragKind::Sculpt(..)
+            | DragKind::Cutting(..)
+            | DragKind::Masking(..)
+            | DragKind::Transforming(..) => true,
+            DragKind::Orbit
+            | DragKind::Pan
+            | DragKind::Sizing
+            | DragKind::Selecting
+            | DragKind::Refused => false,
+        });
+        dragged
+            || self.rows_owed()
+            || !self.painting.waiting.is_empty()
+            || self.doc.bodies().any(|(_, volume)| volume.is_recording())
     }
 
     /// End every gesture in progress on the document in place, as letting
@@ -255,6 +279,12 @@ impl Hani {
     /// name, for one held with nothing owed. Afterwards nothing is owed and
     /// no gesture is held.
     pub(super) fn end_gestures(&mut self) -> Task<Message> {
+        // The drag first, a stroke or any other: see `app/dropped_drag.rs`.
+        self.end_the_drag(Ending::Dropped);
+        // A stroke let go, or laid along a sketch, that is still being laid:
+        // `app/shape_reading.rs`, `app/rows.rs`.
+        self.finish_waiting_stamps();
+        self.finish_owed_rows();
         let owed = std::mem::take(&mut self.owed);
         let paid: Vec<Task<Message>> =
             owed.into_values().map(|released| self.dispatch(released)).collect();

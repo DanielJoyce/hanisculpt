@@ -96,7 +96,10 @@ fn laid(writer: Writer, pattern: Pattern, symmetry: Symmetry, stamps: &[Stamp]) 
     };
     let mut layer = Layer::new();
     layer.begin(false);
-    let mut mask = MaskStroke::new();
+    let mut mask = match writer {
+        Writer::Mask(op) => Some(MaskStroke::new(op)),
+        _ => None,
+    };
     let mut paint = PaintStroke::new();
     paint.begin();
     let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 1.0, mode: Mode::Paint };
@@ -127,11 +130,10 @@ fn laid(writer: Writer, pattern: Pattern, symmetry: Symmetry, stamps: &[Stamp]) 
                 &mut layer,
                 &mut scratch,
             ),
-            Writer::Mask(op) => mask.stamp(
+            Writer::Mask(_) => mask.as_mut().expect("made above").stamp(
                 &classic(BrushKind::Draw),
                 &mut volume,
                 stamp,
-                op,
                 symmetry,
                 CENTRE,
                 &mut scratch,

@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_taper_narrows_the_top_and_undo_puts_it_back() {
-        let mut app = app();
+        let mut app = crate::app::test_support::with_ball(10.0);
         let (low, high) = app.doc.active_volume().surface_bounds().expect("a surface");
         let near_top = Vec3::new(high.x * 0.55, low.y + (high.y - low.y) * 0.8, 0.0);
         assert!(app.doc.active_volume().sample_world(near_top) < 0.0, "starts inside");

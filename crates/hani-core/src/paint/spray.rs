@@ -28,13 +28,14 @@
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-use super::field::{PaintField, PaintVisit, bricks_between};
+use super::field::{PaintField, bricks_between};
 #[cfg(test)]
 use super::stroke::Lays;
 use super::stroke::{Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::mask::free;
 use crate::volume::Volume;
+use crate::volume::plan::Visit;
 
 /// What is in the airbrush.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,8 +130,8 @@ impl Volume {
                                 continue;
                             }
                             // The normal by central differences of the stored
-                            // field: six lookups, where the trilinear gradient
-                            // is forty-eight.
+                            // field: six voxels, where the trilinear gradient
+                            // blends forty-eight.
                             let sample = |step: IVec3| self.sample_voxel(voxel + step);
                             let normal = Vec3::new(
                                 sample(IVec3::X) - sample(-IVec3::X),
@@ -155,21 +156,16 @@ impl Volume {
         }
         let pigment = spray.pigment;
         // Laid a brick at a time across every core, as the stroke lays it
-        // (`Volume::edit_paint_across_cores`): each brick's amounts, and a
+        // (`Volume::edit_paint_bricks`): each brick's amounts, and a
         // count of what it laid on.
-        let mut visits: Vec<PaintVisit<(Vec<f32>, usize)>> = takes
+        let mut visits: Vec<Visit<(Vec<f32>, usize)>> = takes
             .into_iter()
             .map(|(coord, take)| {
                 let origin = coord.origin();
-                PaintVisit {
-                    coord,
-                    lo: lo.max(origin),
-                    hi: hi.min(coord.max_voxel()),
-                    state: (take, 0),
-                }
+                Visit { coord, lo: lo.max(origin), hi: hi.min(coord.max_voxel()), state: (take, 0) }
             })
             .collect();
-        self.edit_paint_across_cores(&mut visits, |state, _, index, _, held, _, protection| {
+        self.edit_paint_bricks(&mut visits, |state, _, index, _, held, _, protection| {
             let amount = state.0[index];
             if amount <= 0.0 {
                 return held;

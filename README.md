@@ -839,7 +839,8 @@ fast-drag row sits close enough to its budget that a busy desktop decides it.
 On the studio branch there is more to measure with, and a record of what was
 measured: phase timings behind the Info toggle, a stroke that can be recorded
 and replayed for a table of what it cost (`HANI_RECORD`, `HANI_REPLAY`),
-and a stroke timed with no window. See [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+a stroke timed with no window, and fifteen operations side by side. See
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 Sculpting and painting are spread over every thread the machine has.
 *Worker threads*, in Preferences' THIS APPLICATION, sets how many, and *Measure* times a
 stroke's kind of work at each count and picks the fewest that are as
@@ -869,8 +870,10 @@ one undo. It is not a stroke of its own kind: the line is walked in steps
 of at most 2 px through the same press, moves and release a pointer
 makes, at full pressure with the lead and the pen's lean off, so it lays
 the bytes a mouse dragged along those pixels lays, mirrored and masked as
-that would be; a smooth (Shift) is laid as a drag 64 moves to a frame. Move, a stamp pressed once, and the
-paint brush's Fill, Decal and Airbrush grey it out.
+that would be; a smooth (Shift) is laid as a drag of four moves to a frame. A long
+line is laid over the frames after Apply, drawn as it goes, and whatever needs the
+finished model (undo, a save, the next press) lays the rest first. Move, a stamp
+pressed once, and the paint brush's Fill, Decal and Airbrush grey it out.
 
 **A cable can follow a drawn line** (issue 571, `app/sketch_tube.rs`).
 With *Cable* or *Hung cable* in hand the Stroke strip offers Freehand as
@@ -952,6 +955,10 @@ The **finer** and **coarser** buttons, in RESOLUTION on the Model tab, halve and
 eight buffer pairs as needed, because `wgpu`'s default `max_buffer_size` caps a
 single buffer at 256 MiB; the binding limit is now system RAM rather than the
 GPU.
+
+It is done beside the window, on a copy, and put in place when it is done
+(`app/long_work.rs`, which *Smooth all over* uses too). A change to any body
+before then throws it away, and the status line says so.
 
 Two things a resample has to get right, both with tests. Distances are stored in
 voxels rather than world units, so they are rescaled by the ratio of the two

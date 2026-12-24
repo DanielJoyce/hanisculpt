@@ -997,45 +997,83 @@ fn flood(blocks: &Blocks, seeds: &[Seed], spacing: f32, band: i32) -> Vec<[u32; 
     // else of them.
     let places: Vec<Vec3> = seeds.iter().map(|seed| seed.at).collect();
     for step in steps {
-        let offsets: Vec<IVec3> = (0..27)
-            .filter(|at| *at != 13)
-            .map(|at| (IVec3::new(at % 3, at / 3 % 3, at / 9) - IVec3::ONE) * step)
-            .collect();
+        // A block nothing has reached gives its neighbours nothing.
+        let reached: Vec<bool> =
+            nearest.iter().map(|held| held.iter().any(|held| *held != NONE)).collect();
         nearest = (0..blocks.order.len())
             .into_par_iter()
-            .map(|at| {
-                let mut out = [NONE; BLOCK_NODES];
-                let origin = blocks.order[at] * BLOCK;
-                for (index, slot) in out.iter_mut().enumerate() {
-                    let within = unlocal(index);
-                    let here = (origin + within).as_vec3() * spacing;
-                    let mut best = nearest[at][index];
-                    let mut best_gap = if best == NONE {
-                        f32::INFINITY
-                    } else {
-                        here.distance_squared(places[best as usize])
-                    };
-                    for offset in &offsets {
-                        let Some((block, other)) = blocks.step(at, within, *offset) else {
-                            continue;
-                        };
-                        let held = nearest[block][other];
-                        if held == NONE || held == best {
-                            continue;
-                        }
-                        let gap = here.distance_squared(places[held as usize]);
-                        if gap < best_gap || (gap == best_gap && held < best) {
-                            best = held;
-                            best_gap = gap;
-                        }
-                    }
-                    *slot = best;
-                }
-                out
-            })
+            .map(|at| flood_block(blocks, at, &nearest, &reached, &places, spacing, step))
             .collect();
     }
     nearest
+}
+
+/// Block `at` after one pass of [`flood`]: each node the nearest of what it
+/// and the 26 nodes `step` away from it held, and of two as near the one of
+/// the lower number, so that the order they are looked at in says nothing.
+///
+/// A row of eight nodes and one way out of it at a time: the nodes a way
+/// out are in one row of the block itself or of a neighbour, or part in
+/// each, so the block is looked up once or twice a row and not once a node.
+fn flood_block(
+    blocks: &Blocks,
+    at: usize,
+    nearest: &[[u32; BLOCK_NODES]],
+    reached: &[bool],
+    places: &[Vec3],
+    spacing: f32,
+    step: i32,
+) -> [u32; BLOCK_NODES] {
+    let around = &blocks.around[at];
+    let mut best = nearest[at];
+    if !around.iter().any(|block| *block != NONE && reached[*block as usize]) {
+        return best;
+    }
+    let origin = blocks.order[at] * BLOCK;
+    let here = |x: i32, y: i32, z: i32| (origin + IVec3::new(x, y, z)).as_vec3() * spacing;
+    let mut gaps = [f32::INFINITY; BLOCK_NODES];
+    if reached[at] {
+        for (index, gap) in gaps.iter_mut().enumerate() {
+            if best[index] != NONE {
+                let IVec3 { x, y, z } = unlocal(index);
+                *gap = here(x, y, z).distance_squared(places[best[index] as usize]);
+            }
+        }
+    }
+    for way in (0..27).filter(|way| *way != 13) {
+        let off = (IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE) * step;
+        for z in 0..BLOCK {
+            for y in 0..BLOCK {
+                let (there_y, there_z) = (y + off.y, z + off.z);
+                let row = ((there_y & 7) << 3 | (there_z & 7) << 6) as usize;
+                let beside = ((there_y >> 3) + 1) * 3 + ((there_z >> 3) + 1) * 9;
+                // Which of the row's nodes are answered by the block to the
+                // left of it, by it, and by the one to its right.
+                for side in -1..=1 {
+                    let lo = (side * BLOCK - off.x).clamp(0, BLOCK);
+                    let hi = ((side + 1) * BLOCK - off.x).clamp(0, BLOCK);
+                    let block = around[(side + 1 + beside) as usize];
+                    if lo >= hi || block == NONE || !reached[block as usize] {
+                        continue;
+                    }
+                    let from = &nearest[block as usize];
+                    for x in lo..hi {
+                        let index = local(IVec3::new(x, y, z));
+                        let held = from[row | ((x + off.x) & 7) as usize];
+                        if held == NONE || held == best[index] {
+                            continue;
+                        }
+                        let gap = here(x, y, z).distance_squared(places[held as usize]);
+                        if gap < gaps[index] || (gap == gaps[index] && held < best[index]) {
+                            best[index] = held;
+                            gaps[index] = gap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best
 }
 
 /// The distance from `here` to the surface at `seed`: to its tangent plane
@@ -1166,6 +1204,57 @@ mod tests {
             assert!(seeds.len() > 1000, "{} seeds at a gap of {gap}", seeds.len());
             for seed in seeds {
                 assert!(volume.near_a_crossing(seed.at), "a seed at {} is a ghost", seed.at);
+            }
+        }
+    }
+
+    /// A pass of the flood is the rule it states, node by node: the nearest
+    /// of what the node and the 26 a step away held, the lower number of
+    /// two as near, over blocks with gaps between them, at every step the
+    /// flood takes.
+    #[test]
+    fn a_pass_of_the_flood_keeps_the_nearest_a_step_away() {
+        let mut noise = crate::testing::Noise::seeded(5);
+        let order = (0..27)
+            .filter(|at| at % 5 != 2)
+            .map(|at| IVec3::new(at % 3, at / 3 % 3, at / 9) - IVec3::ONE)
+            .collect();
+        let blocks = Blocks::of(order);
+        let spacing = 0.5;
+        // On the nodes themselves, so that many are as near as each other.
+        let places: Vec<Vec3> = (0..200)
+            .map(|_| Vec3::from_array(std::array::from_fn(|_| noise.below(24) as f32 - 8.0)))
+            .map(|node| node * spacing)
+            .collect();
+        for step in [8, 4, 2, 1] {
+            // One block in six holds nothing.
+            let nearest: Vec<[u32; BLOCK_NODES]> = (0..blocks.order.len())
+                .map(|at| {
+                    std::array::from_fn(|_| match noise.below(4) {
+                        0 if at % 6 != 0 => noise.below(places.len()) as u32,
+                        _ => NONE,
+                    })
+                })
+                .collect();
+            let reached: Vec<bool> =
+                nearest.iter().map(|held| held.iter().any(|held| *held != NONE)).collect();
+            assert!(reached.contains(&false) && reached.contains(&true));
+            for at in 0..blocks.order.len() {
+                let now = flood_block(&blocks, at, &nearest, &reached, &places, spacing, step);
+                for (index, now) in now.into_iter().enumerate() {
+                    let within = unlocal(index);
+                    let here = (blocks.order[at] * BLOCK + within).as_vec3() * spacing;
+                    let rule = (0..27)
+                        .map(|way| IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE)
+                        .filter_map(|way| blocks.step(at, within, way * step))
+                        .map(|(block, other)| nearest[block][other])
+                        .filter(|held| *held != NONE)
+                        .min_by(|one, other| {
+                            let gap = |held: u32| here.distance_squared(places[held as usize]);
+                            gap(*one).total_cmp(&gap(*other)).then(one.cmp(other))
+                        });
+                    assert_eq!(now, rule.unwrap_or(NONE), "step {step}, block {at}, {within}");
+                }
             }
         }
     }

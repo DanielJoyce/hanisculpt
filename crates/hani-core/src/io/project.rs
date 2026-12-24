@@ -255,13 +255,6 @@ const TAG_UNIFORM: u8 = 0;
 /// Tag for a brick stored as a full array.
 const TAG_DENSE: u8 = 1;
 
-/// Bytes a dense mask brick occupies in the file, at one byte per voxel.
-///
-/// Exactly a quarter of [`BRICK_BYTES`], which is the +25.000% the masking
-/// design budgets for and the number every file-size figure about masking is
-/// arithmetic over.
-const MASK_BRICK_BYTES: usize = BRICK_VOXELS;
-
 /// Tag for a mask brick stored as a single byte.
 const TAG_MASK_UNIFORM: u8 = 0;
 /// Tag for a mask brick stored as a full byte array.
@@ -927,9 +920,10 @@ pub fn read_under(input: &mut impl Read, ceiling: u64) -> Result<(Document, Proj
 /// What a file says it holds, from its header and node table alone.
 ///
 /// A few hundred bytes rather than gigabytes: the whole point is that this can
-/// be read back straight after a save, on the thread that draws, to check that
-/// what landed on disk is the document that was in memory. See
-/// `Hani::save_project`, which will not delete the crash net until it agrees.
+/// be read back straight after a save, by the thread that wrote it, to check
+/// that what landed on disk is the document it was written from
+/// ([`Outline::of`]). The application's `Writer` does, and a save does not
+/// delete the crash net until the two agree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     pub voxel_size: f32,
@@ -937,6 +931,17 @@ pub struct Outline {
     pub nodes: usize,
     /// Rows that carry a field.
     pub bodies: usize,
+}
+
+impl Outline {
+    /// What a file of `doc` says it holds.
+    pub fn of(doc: &Document) -> Outline {
+        Outline {
+            voxel_size: doc.voxel_size(),
+            nodes: doc.node_count(),
+            bodies: doc.bodies().count(),
+        }
+    }
 }
 
 /// Read a file's header and node table, and stop before the geometry.
@@ -1270,18 +1275,14 @@ fn read_bricks(
         let brick = match tag[0] {
             TAG_UNIFORM => Brick::Uniform(read_distance(input)?),
             TAG_DENSE => {
-                let mut values = vec![0.0f32; BRICK_VOXELS];
+                let mut brick = Brick::dense_filled(0.0);
                 let mut bytes = vec![0u8; BRICK_BYTES];
                 input.read_exact(&mut bytes)?;
-                for (slot, chunk) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                for (slot, chunk) in brick.make_dense().iter_mut().zip(bytes.as_chunks::<4>().0) {
                     let value = f32::from_le_bytes(*chunk);
                     *slot = checked_distance(value)?;
                 }
-                let boxed: Box<[f32; BRICK_VOXELS]> = values
-                    .into_boxed_slice()
-                    .try_into()
-                    .expect("the vector was built at exactly BRICK_VOXELS");
-                Brick::Dense(boxed)
+                brick
             }
             other => return Err(ProjectError::UnknownBrickTag(other)),
         };
@@ -1346,13 +1347,10 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -
         let brick = match tag[0] {
             TAG_MASK_UNIFORM => MaskBrick::Uniform(read_exact::<1>(input)?[0]),
             TAG_MASK_DENSE => {
-                let mut values = vec![0u8; MASK_BRICK_BYTES];
-                input.read_exact(&mut values)?;
-                let boxed: Box<[u8; BRICK_VOXELS]> = values
-                    .into_boxed_slice()
-                    .try_into()
-                    .expect("the vector was built at exactly BRICK_VOXELS");
-                MaskBrick::Dense(boxed)
+                // One byte a voxel, so they are read into the brick itself.
+                let mut brick = MaskBrick::dense_filled(0);
+                input.read_exact(brick.make_dense())?;
+                brick
             }
             other => return Err(ProjectError::UnknownMaskTag(other)),
         };
@@ -3416,10 +3414,12 @@ mod tests {
         use crate::brush::Symmetry;
         use crate::combine::{BoolOp, BoolState};
         use crate::reference::References;
-        // Two bodies, each a small ball in one brick: every byte of the
-        // sections is a file to read, bodies and all (issue 195).
+        // Two bodies, each a small ball: every byte of the sections is a
+        // file to read, bodies and all (issue 195). The first is across the
+        // plane between two bricks, one of them at a negative coordinate, so
+        // that every list of bricks has two in it (issue 629).
         let mut first = Volume::new(0.5);
-        first.seed_sphere(Vec3::splat(8.0), 4.0);
+        first.seed_sphere(Vec3::new(0.0, 8.0, 8.0), 4.0);
         let mut doc = Document::from_volume(first);
         let body = doc.active();
         // A second body, whose paint stays one plain
@@ -3439,11 +3439,12 @@ mod tests {
 
         doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 2 });
         doc.put_symmetry(body, Symmetry::X);
-        // A patch of paint on the surface where the ball meets +x, and a
-        // second layer over it, so that the paint and its layers have
-        // sections too: small ones, so that a test can cut every byte.
+        // A patch of paint on the surface where the ball meets -y, half of
+        // it in each brick, and a second layer over it, so that the paint and
+        // its layers have sections too: small ones, so that a test can cut
+        // every byte.
         let volume = doc.volume_mut(body).expect("the body");
-        let (low, high) = (IVec3::new(20, 13, 13), IVec3::new(28, 19, 19));
+        let (low, high) = (IVec3::new(-3, 4, 13), IVec3::new(3, 12, 19));
         volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
         volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
         volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);

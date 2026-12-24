@@ -151,6 +151,7 @@ fn anything_but_the_frame_and_the_pointer_finishes_a_row_first() {
     assert_eq!(digest(&set), whole, "a row was cut short by a number set");
 
     // And the pointer moving or its keys changing does not.
+    // (what else does not: `what_reads_nothing_leaves_a_row_waiting`).
     let mut waiting = begun(true);
     update(&mut waiting, moved([far[0], far[1] + 5.0]));
     update(
@@ -248,6 +249,7 @@ fn a_row_is_the_row_it_was() {
             // One stamp sized by the drag: not a row.
             continue;
         }
+        let fresh = was.doc.active_volume().duplicated(glam::IVec3::ZERO);
         // The viewport's size, as the first move of a drag tells it once
         // a frame has it handled.
         update(&mut was, moved(points[0]));
@@ -260,15 +262,20 @@ fn a_row_is_the_row_it_was() {
         }
         // The balls every case is laid on are one ball, so that a row laid
         // and held to `was` below is a row laid.
-        let mut fresh = app();
-        configure(&mut fresh);
         assert!(
-            !same_bricks_and_field(was.doc.active_volume(), fresh.doc.active_volume()),
+            !same_bricks_and_field(was.doc.active_volume(), &fresh),
             "{name}: the drag laid nothing"
         );
 
-        for (budget, a_frame) in [(None, per_frame), (None, 1), (NO_TIME, per_frame), (NO_TIME, 5)]
+        for (at, (budget, a_frame)) in
+            [(None, per_frame), (None, 1), (NO_TIME, per_frame), (NO_TIME, 5)]
+                .into_iter()
+                .enumerate()
         {
+            if at == 1 && per_frame == 1 {
+                // The run before, over again.
+                continue;
+            }
             let mut now = app();
             configure(&mut now);
             now.studio.rows.budget = budget;
@@ -393,6 +400,22 @@ fn a_button_of_the_puck_finishes_a_row_first() {
     assert_eq!(digest(&app), whole, "what the puck's undo took off was not the whole row");
 }
 
+/// A document put aside with the button down and stamps owed, as a replay
+/// puts one aside, takes them with it: none is owed to the new document,
+/// and none is laid on it in the frames after.
+#[test]
+fn a_document_put_aside_takes_the_stamps_owed_with_it() {
+    let mut app = owing(false);
+    app.reset_sculpt_to(8.0);
+    assert!(!app.rows_owed(), "the new document owes the old one's stamps");
+    let fresh = digest(&app);
+    for _ in 0..12 {
+        update(&mut app, Message::Frame);
+    }
+    assert_eq!(digest(&app), fresh, "a stamp of the old row was laid on the new document");
+    assert_eq!(app.history_stats.undo_entries, 0);
+}
+
 /// No crash net is begun of a row half laid: with work unsaved and a row
 /// let go with stamps owed, none is due until the last is laid.
 #[test]
@@ -482,4 +505,111 @@ fn moves_are_not_kept_owed_without_limit() {
     update(&mut app, released());
     frames_until_laid(&mut app, &mut Vec::new());
     assert_eq!(digest(&app), whole, "laid past the limit, another row");
+}
+
+fn key(key: iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Message {
+    Message::KeyPressed { key, modifiers }
+}
+
+/// What neither reads the body nor changes it leaves what is owed for the
+/// frames: a key held for the next one, one that stands for nothing, a wake
+/// of the clock. A shortcut's letter does what it stands for to a finished
+/// row: the undo it asks for takes off the whole of it.
+#[test]
+fn what_reads_nothing_leaves_a_row_waiting() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    let (fresh, whole) = fresh_and_whole();
+    let mut app = owing(true);
+    let owed = app.studio.rows.owed.len();
+    for message in [
+        key(Key::Named(Named::Shift), Modifiers::SHIFT),
+        key(Key::Named(Named::Control), Modifiers::CTRL),
+        key(Key::Unidentified, Modifiers::empty()),
+        key(Key::Named(Named::F9), Modifiers::empty()),
+        key(Key::Character("\u{e6}".into()), Modifiers::empty()),
+        Message::Wake,
+    ] {
+        update(&mut app, message.clone());
+        assert_eq!(app.studio.rows.owed.len(), owed, "{message:?} had what is owed laid");
+    }
+    update(&mut app, key(Key::Character("z".into()), Modifiers::CTRL));
+    assert!(!app.rows_owed(), "an undo by its key left a row owed");
+    assert_eq!(digest(&app), fresh, "an undo by its key took off part of a row");
+    update(&mut app, Message::Redo);
+    assert_eq!(digest(&app), whole, "what the undo took off was not the whole row");
+}
+
+/// A finger draws a row as the mouse does: its moves lay what the frame has
+/// time for and the rest waits, and its lift is the button's. With a frame
+/// of no time, a finger's next move laid all that was owed.
+#[test]
+fn a_finger_leaves_a_row_waiting_as_the_mouse_does() {
+    use crate::message::TouchPhase;
+    let touch = |app: &mut Hani, phase, at: [f32; 2]| {
+        let position = iced::Vector::new(at[0], at[1]);
+        update(
+            app,
+            Message::Pointer(PointerEvent::Touch { finger: 1, phase, position, size: SIZE }),
+        );
+    };
+    let mut app = app();
+    row_brush(&mut app, 1.0, 1.5);
+    app.studio.rows.budget = NO_TIME;
+    touch(&mut app, TouchPhase::Down, CENTRE);
+    touch(&mut app, TouchPhase::Moved, FAR);
+    update(&mut app, Message::Frame);
+    assert!(app.rows_owed(), "the fixture owes nothing");
+    let laid = app.doc.active_volume().is_recording();
+    assert!(laid, "no stroke is under way");
+    touch(&mut app, TouchPhase::Moved, [FAR[0], FAR[1] + 1.0]);
+    assert!(app.rows_owed(), "a finger's move had the row laid whole");
+    touch(&mut app, TouchPhase::Up, [FAR[0], FAR[1] + 1.0]);
+    assert!(app.rows_owed(), "a finger's lift had the row laid whole");
+    assert_eq!(app.history_stats.undo_entries, 0, "a row still owed was ended");
+    frames_until_laid(&mut app, &mut Vec::new());
+    assert_eq!(app.history_stats.undo_entries, 1, "a finger's row is not one undo entry");
+}
+
+/// What a row's fast flick costs with a key held in its tail, which the
+/// window repeats: the longest the window is held for, and the whole, at a
+/// voxel of 0.0625 mm, with a brush of 62 voxels and one of 16. The best of
+/// three, each figure by itself. Not a claim: run by hand,
+/// `cargo test --release -p hani-app -- --ignored what_a_flick_costs_with_a_key_in_its_tail --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_flick_costs_with_a_key_in_its_tail() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    for voxels in [62.0, 16.0] {
+        let (mut longest, mut whole) = (f32::INFINITY, f32::INFINITY);
+        let mut frames = 0;
+        for _ in 0..3 {
+            let mut app = app();
+            crate::app::test_support::resampled_to(&mut app, 0.0625);
+            row_brush(&mut app, voxels * 0.0625, 0.25);
+            app.studio.rows.budget = Some(A_FRAMES_WORTH);
+            update(&mut app, moved(CENTRE));
+            update(&mut app, pressed(CENTRE));
+            update(&mut app, Message::Frame);
+            update(&mut app, moved([CENTRE[0] + 220.0, CENTRE[1]]));
+            let mut held = Vec::new();
+            loop {
+                let started = web_time::Instant::now();
+                update(&mut app, Message::Frame);
+                if !held.is_empty() {
+                    let (key, modifiers) = (Key::Named(Named::Shift), Modifiers::SHIFT);
+                    update(&mut app, Message::KeyPressed { key, modifiers });
+                }
+                held.push(started.elapsed().as_secs_f32() * 1000.0);
+                if !app.rows_owed() {
+                    break;
+                }
+            }
+            longest = longest.min(held.iter().copied().fold(0.0, f32::max));
+            whole = whole.min(held.iter().sum());
+            frames = held.len();
+        }
+        eprintln!(
+            "{voxels} voxels: longest {longest:.1} ms, whole {whole:.1} ms in {frames} frames"
+        );
+    }
 }

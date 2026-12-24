@@ -406,19 +406,19 @@ proptest! {
         walked_either_way(&stamps, radius, pigment, catch, under)?;
     }
 
-    /// An edit across cores leaves what the same edit a brick at a time on
-    /// one core leaves, to the bit, for any box over a part painted and a
+    /// An edit big enough to go across the cores leaves what the same edit a
+    /// brick at a time on one core leaves, to the bit, for any box over a part painted and a
     /// part not, in or out of a stroke; and undone in a stroke, it is the
     /// paint that was there.
     #[test]
     fn an_edit_across_cores_is_the_edit_on_one(
         lo in (-14_i32..4, -14_i32..4, -14_i32..4),
-        span in (1_i32..30, 1_i32..30, 1_i32..30),
+        span in (30_i32..50, 30_i32..50, 30_i32..50),
         colour in rgba(),
         under in rgba(),
         stroke in any::<bool>(),
     ) {
-        use crate::paint::field::PaintVisit;
+        use crate::volume::{plan::{Visit, visits_of}, without_settled};
         let lo = IVec3::new(lo.0, lo.1, lo.2);
         let hi = lo + IVec3::new(span.0, span.1, span.2);
         // Some paint already there, over part of the box.
@@ -439,17 +439,14 @@ proptest! {
             serial.begin_stroke();
             across.begin_stroke();
         }
-        serial.edit_paint_over(lo, hi, |voxel, _, held, was, _| paint(voxel, held, was));
-        let mut visits: Vec<PaintVisit<u32>> =
-            super::field::bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
-                .filter_map(|coord| {
-                    let origin = coord.origin();
-                    let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
-                    (!from.cmpgt(to).any())
-                        .then_some(PaintVisit { coord, lo: from, hi: to, state: 0 })
-                })
-                .collect();
-        across.edit_paint_across_cores(&mut visits, |count, voxel, _, _, held, was, _| {
+        let mut visits: Vec<Visit> = visits_of(lo, hi).collect();
+        without_settled(|| {
+            serial.edit_paint_bricks(&mut visits, |_, voxel, _, _, held, was, _| {
+                paint(voxel, held, was)
+            });
+        });
+        let mut visits: Vec<_> = visits_of(lo, hi).map(|visit| visit.with(0)).collect();
+        across.edit_paint_bricks(&mut visits, |count, voxel, _, _, held, was, _| {
             *count += 1;
             paint(voxel, held, was)
         });

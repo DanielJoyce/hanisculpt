@@ -569,7 +569,9 @@ impl Hani {
         // their messages), so it leaves by the door a close goes through:
         // what is owed is paid and the settings not yet kept are kept
         // (`app/flush.rs`). Not through `guard`, which would stop to ask
-        // about the stroke it played.
+        // about the stroke it played. A save pressed meanwhile is waited
+        // for (`app/saving.rs`).
+        drop(self.settle_saves());
         self.flush_settings().chain(iced::exit())
     }
 
@@ -888,7 +890,7 @@ mod tests {
             .collect();
         for per_frame in [1, 8] {
             let mut app = app();
-            drop(app.update(Message::Resample(super::super::VOXEL_SIZE_MM / 2.0)));
+            crate::app::test_support::resampled_to(&mut app, super::super::VOXEL_SIZE_MM / 2.0);
             let ball = Insert::Shape(hani_core::solid::Form::Ball);
             drop(app.update(Message::Add(AddMessage::Chosen(Some(ball)))));
             drop(app.update(Message::Frame));
@@ -938,7 +940,7 @@ mod tests {
             ] {
                 let mut app = app();
                 if voxel != super::super::VOXEL_SIZE_MM {
-                    drop(app.update(Message::Resample(voxel)));
+                    crate::app::test_support::resampled_to(&mut app, voxel);
                 }
                 if creases != app.show_cavity {
                     drop(app.update(Message::ShowCavityToggled));
@@ -1160,7 +1162,7 @@ mod tests {
             ] {
                 let mut app = app();
                 if voxel != own {
-                    drop(app.update(Message::Resample(voxel)));
+                    crate::app::test_support::resampled_to(&mut app, voxel);
                 }
                 take_up(&mut app, name, times);
                 drop(app.update(Message::Frame));

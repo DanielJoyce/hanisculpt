@@ -169,7 +169,8 @@ Rest the pointer on a button to see what it does.
   paint brush, and so does a line drawn on the Stroke strip or the mask's
   strip that is used as its button comes up: the ring and the bar show
   what the stroke is doing until the button comes up. **Ctrl** or **Alt**
-  held carves instead of adding.
+  held carves instead of adding, and with the mask in hand unmasks. A
+  stroke's direction too is as it was when the button went down.
 - **In Paint, Shift blends the paint** and never changes the shape,
   whichever touch is picked: see *Blending paint*, in *Paints*.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
@@ -268,9 +269,8 @@ Rest the pointer on a button to see what it does.
   off the model nothing is stamped, and the stroke goes on when it comes
   back, as a drawn one does. A closed line is stroked round and ends
   where it began.
-  - Held when the line is used: **Shift** smooths, as one quick pass of
-    the brush would, which is a little different from a slow one, and in
-    Paint blends the paint;
+  - Held when the line is used: **Shift** smooths, as the brush drawn
+    by hand does, and in Paint blends the paint;
     **Ctrl** or **Alt**, or the pen's eraser, carves instead of adding,
     or with the paint brush takes paint off. A line used as its button
     comes up (a Line with Edit off) smooths if Shift or the pen's Smooth
@@ -342,6 +342,13 @@ Rest the pointer on a button to see what it does.
   back to the mask, and putting it down leaves the brush you had. A stroke
   still under way when you switch ends there. None of this is kept when
   the application closes.
+- **A stroke interrupted is kept.** Another button pressed, another brush
+  or tool taken up, or a card such as Preferences opened while you are
+  still drawing ends the stroke where it is: what you drew stays, and one
+  undo takes it back. Undo pressed in the middle of a stroke takes back
+  that stroke. A shape or a cable still being dragged out is dropped
+  instead, and undo pressed then drops it and takes back nothing else. A
+  drag of the gizmo's handle is given up if another button is pressed.
 - **A part in hand does not change the brush under it.** Put the part
   away and the brush you had comes back as it was. A shape shares the
   brush's size; a cable has a thickness of its own. A part goes on whole,
@@ -645,7 +652,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   Until you choose one, it is kept: the new session saves aside under the
   next free name (`autosave-2.hani` and on), and a save of other work
   leaves it to be offered again. Several waiting are offered the newest
-  first. With nine waiting nothing more is saved aside, and the status line
+  first. If the saving aside fails, on a full disk say, the status line
+  says so once, and it is tried again every two minutes or so. With nine waiting nothing more is saved aside, and the status line
   says the autosave is off until you recover or discard one. Quitting
   without saving, when you choose to let the work go, leaves no autosave
   of that session. A restart into an update on which you let unsaved work
@@ -662,6 +670,16 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the next free name instead, which the status line names. In a folder that
   cannot be written nothing is saved aside, and the status line says the
   autosave is off.
+- A save is written in the background, and you can go on working. The file
+  holds the sculpt as it was when you pressed Save. The status line says
+  *saving* until it is down, and the `*` in the title, which marks work in
+  no file, goes only then, and stays if you have changed something since.
+  Quitting, *New*, *Open*, *Import* and a restart into an update wait for
+  the save; if it fails, they do not go ahead. A sculpt that takes more
+  than half the memory ceiling (below) is saved with the window held until
+  the file is down.
+- *Open* and *Import* ask about work not saved before you choose a file,
+  and again when it comes in if you have changed something since.
 - A save is written beside the file and put in its place only when it is
   whole, so a save that fails, or a crash in the middle of one, leaves the
   file you had as it was. So a save or an export needs a folder it can
@@ -690,7 +708,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   line says how much it comes to and what to do: remove or merge paint
   layers, or raise the ceiling in Preferences, which lets the next Save
   through at once (of the saving aside it says so once, until the sculpt
-  fits again or another is opened). A file or a model that comes to more
+  has been saved again or another is opened). A file or a model that comes to more
   than the ceiling is not opened, and the status line says both numbers.
 - Setting the ceiling under the sculpt you have loses nothing: the status
   line says so, and the sculpt stays as it is, with what adds to it, a

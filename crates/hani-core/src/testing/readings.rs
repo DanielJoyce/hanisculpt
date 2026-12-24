@@ -13,7 +13,7 @@
 use glam::IVec3;
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
-use crate::mask::{MaskField, MaskSlab};
+use crate::mask::{MaskBrick, MaskField, MaskSlab};
 use crate::paint::field::{BARE, PaintField, PaintSlab, Rgba};
 use crate::volume::Volume;
 
@@ -65,6 +65,16 @@ pub fn assert_same_bytes(a: &[u8], b: &[u8], what: &str) {
         near(a),
         near(b)
     );
+}
+
+/// Assert the file at `path` holds `bytes` and no others, by
+/// [`assert_same_bytes`].
+#[track_caller]
+pub fn assert_file_holds(path: &std::path::Path, bytes: &[u8], what: &str) {
+    match std::fs::read(path) {
+        Ok(found) => assert_same_bytes(&found, bytes, what),
+        Err(why) => panic!("{what}: {} was not read: {why}", path.display()),
+    }
 }
 
 /// FNV-1a, 64 bits.
@@ -133,6 +143,40 @@ pub fn field_digest(volume: &Volume) -> u64 {
 /// without making it, which is a comparison of memory in place of a hash.
 pub fn same_bricks_and_field(a: &Volume, b: &Volume) -> bool {
     in_order(a) == in_order(b) && super::same_field(a, b)
+}
+
+/// Whether two bodies are the same in all three grids, to the bit and to the
+/// brick: the field, the mask as it is stored and which way up, and the paint
+/// of every layer. A brick dense in one and of one value in the other is a
+/// difference, though every voxel of it reads the same: an edit that changes
+/// nothing in a brick leaves it as it was. `Err` says which grid.
+pub fn same_grids(a: &Volume, b: &Volume) -> Result<(), String> {
+    if !same_bricks_and_field(a, b) {
+        return Err("the field differs".into());
+    }
+    let (one, other) = (a.mask(), b.mask());
+    if one.inverted() != other.inverted() {
+        return Err("the mask is the other way up".into());
+    }
+    let only_in_other = other.brick_coords().filter(|&coord| one.brick(coord).is_none());
+    for coord in one.brick_coords().chain(only_in_other) {
+        let same = match (one.brick(coord), other.brick(coord)) {
+            (Some(MaskBrick::Uniform(x)), Some(MaskBrick::Uniform(y))) => x == y,
+            (Some(MaskBrick::Dense(x)), Some(MaskBrick::Dense(y))) => x == y,
+            _ => false,
+        };
+        if !same {
+            return Err(format!("the mask differs in {coord:?}"));
+        }
+    }
+    let (one, other) = (a.layer_fields(), b.layer_fields());
+    if one.len() != other.len() {
+        return Err("one has more layers".into());
+    }
+    match one.iter().zip(&other).position(|(x, y)| x.bricks() != y.bricks()) {
+        Some(layer) => Err(format!("the paint of layer {layer} differs")),
+        None => Ok(()),
+    }
 }
 
 /// How many voxels are inside `volume`: read below nought.
@@ -242,6 +286,7 @@ pub fn painted_cells(volume: &Volume, paint: &PaintField) -> Vec<(IVec3, Rgba)> 
 mod tests {
     use super::*;
     use crate::mask::UNMASKED;
+    use crate::testing::Scratch;
     use crate::testing::tests::{Kept, kept, pair, volume};
     use proptest::prelude::*;
 
@@ -440,6 +485,21 @@ mod tests {
         // One the start of the other: the first difference is its end.
         let short = said(&long, &long[..5]);
         assert!(short.contains("against 5, 1048571 differ, the first at 5:"), "{short}");
+        // And of a file, that is not what it should be or is not there.
+        let folder = Scratch::new("bytes");
+        let path = folder.join("held");
+        std::fs::write(&path, &long).expect("a file");
+        assert_file_holds(&path, &long, "the same");
+        let of_file = || {
+            let (path, other) = (path.clone(), other.clone());
+            let failed =
+                std::panic::catch_unwind(move || assert_file_holds(&path, &other, "a file"));
+            *failed.expect_err("a file that differs passed").downcast::<String>().unwrap()
+        };
+        let there = of_file();
+        std::fs::remove_file(&path).expect("the file");
+        assert!(there.contains("the first at 70000:") && there.len() < 300, "{there}");
+        assert!(of_file().contains("was not read"));
         let shown = format!("{:?}", Bytes(long));
         assert!(shown.starts_with("1048576 bytes of digest ") && shown.len() < 60, "{shown}");
     }

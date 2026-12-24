@@ -9,6 +9,7 @@ use super::net::{DISCARDED, Found, NET, NET_NAMES, Net, Why, net_name, settle};
 use super::test_support::*;
 use super::*;
 use crate::message::WorkbenchMessage;
+use hani_core::testing::assert_file_holds;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -465,7 +466,7 @@ fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     let id = restart(&mut app, &scratch);
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
 
-    assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the restart took the net away");
+    assert_file_holds(&net, &bytes, "the restart took the net away");
     drop(app);
     let next = app_over(places);
     assert_eq!(next.status, "an autosave from a previous session is in File > Recover");
@@ -493,7 +494,7 @@ fn an_install_that_ends_on_the_workbench_leaves_the_models_net() {
     assert!(app.on_the_bench() && !app.unsaved, "the piece is not what is in hand");
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
 
-    assert_eq!(std::fs::read(&net).ok(), Some(written), "the restart took the stroke's net away");
+    assert_file_holds(&net, &written, "the restart took the stroke's net away");
 }
 
 /// With nothing unsaved in the document, the restart closes as a quit

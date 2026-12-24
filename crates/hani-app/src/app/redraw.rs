@@ -48,7 +48,8 @@
 //!   worker threads measured, an update fetched, a file read): its answer
 //!   is a message. Work whose result is looked for on a frame instead is on
 //!   the list as long as it runs: the relief of `app/shape_reading.rs`, the
-//!   crash net written in pieces, and a body smoothed all over.
+//!   crash net written in pieces, and long work on the document
+//!   (`app/long_work.rs`).
 //!
 //! # What was relied on
 //!
@@ -135,12 +136,17 @@ pub(super) enum Why {
     /// relief's workers are the core's (`hani_core::paint::ball`) and have
     /// no way to wake the window, so this is a term and not a message.
     ShapeReading,
-    /// The crash net being written, a piece a frame (`app/autosave.rs`).
+    /// The crash net being written, a piece a frame, and then until what it
+    /// came to has been heard (`app/autosave.rs`).
     Autosave,
-    /// A body being smoothed all over on a thread of its own, looked for
-    /// once a frame and put in place by the frame it is found
-    /// (`app/smooth_body.rs`).
+    /// A body being smoothed all over (`app/smooth_body.rs`), which is a
+    /// [`Why::LongWork`] with a name of its own.
     SmoothBody,
+    /// Work on the document on a thread of its own, looked for once a
+    /// frame and put in place by the frame it is found
+    /// (`app/long_work.rs`). Not while it is done and has to wait, for a
+    /// card to be answered or the workbench to be left.
+    LongWork,
     /// What the view shows under a closed sketch being looked at, a
     /// frame's worth to a frame, the line drawn alone until it is done
     /// (`app/sketch_shade.rs`).
@@ -148,16 +154,17 @@ pub(super) enum Why {
     /// A stroke being played (`HANI_REPLAY`) or recorded (`HANI_RECORD`),
     /// a frame line a frame (`app/replay.rs`).
     Replay,
-    /// A row of stamps with moves it has not caught up with: laid from a
-    /// frame's worth to a frame, and its stroke, if it was let go, ended
-    /// by the frame that lays the last (`app/rows.rs`). The button may be
+    /// A row of stamps, or a stroke along a sketched line, with moves it has
+    /// not caught up with: laid from a frame's worth to a frame, and its
+    /// stroke, if it was let go, ended by the frame that lays the last
+    /// (`app/rows.rs`). The button may be
     /// up by then, so the gesture is no reason any more.
     Rows,
 }
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 16] = [
+    pub(super) const ALL: [Why; 17] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -169,6 +176,7 @@ impl Why {
         Why::Replay,
         Why::Autosave,
         Why::SmoothBody,
+        Why::LongWork,
         Why::Look,
         Why::Puck,
         Why::PenReadout,
@@ -210,8 +218,9 @@ impl Hani {
                         .bodies()
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
-            Why::Autosave => self.autosave.in_flight(),
-            Why::SmoothBody => self.smooth_body.is_running(),
+            Why::Autosave => self.autosave.in_flight() || self.autosave.awaited(),
+            Why::SmoothBody => self.smooth_body.is_running() && !self.long_work_is_held(),
+            Why::LongWork => self.long_work.is_running() && !self.long_work_is_held(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),
         }

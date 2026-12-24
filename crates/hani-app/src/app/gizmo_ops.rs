@@ -4,6 +4,7 @@
 //! field at its placement, and putting it away. Moved out of `app.rs`
 //! (issue 189). A folder's gizmo is `group_gizmo.rs`.
 
+use super::dropped_drag::Ending;
 use super::*;
 
 /// How much a scaled bake is assumed to overshoot the square law.
@@ -233,9 +234,9 @@ impl Hani {
         //
         // Something baked and then undone by hand -- a nudge out and a nudge
         // back, which is an ordinary way to change your mind -- must not go on
-        // to `base.shifted(IVec3::ZERO)`. That route is real work:
-        // `Volume::duplicated`'s own header quotes 1.53 GiB on the dragon, and
-        // it would be spent producing a field identical to the one already
+        // to `base.shifted(IVec3::ZERO)`. That route is real work: a copy, with
+        // its mask and its paint whole, and every brick of it meshed again, for
+        // a field identical to the one already
         // held. Worse, it leaves `gizmo_base` set, so the disarm pushes a
         // whole-field undo entry for a placement that changed nothing --
         // charged against the reclaim allowance, where `History::trim` can
@@ -381,6 +382,11 @@ impl Hani {
     /// Either way the base is given up, which is what makes the erosion bound
     /// -- one pass per arming -- a statement about the whole session.
     pub(super) fn disarm_gizmo(&mut self, commit: bool) {
+        // A handle still held is let go where it is, so that what is kept
+        // is what the model was dragged to. See `app/dropped_drag.rs`.
+        if commit && self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Transforming(_))) {
+            self.end_the_drag(Ending::Dropped);
+        }
         let Some(gizmo) = self.gizmo.take() else {
             return;
         };
@@ -513,7 +519,7 @@ impl Hani {
 #[cfg(test)]
 mod gizmo_tests {
     use super::*;
-    use crate::app::test_support::digest;
+    use crate::app::test_support::{digest, same_field};
     use hani_core::{Bake, BrickCoord, warps_made_on_this_thread};
     use iced::Vector;
 
@@ -525,7 +531,7 @@ mod gizmo_tests {
 
     /// A 10 mm ball, not the 30 mm one: what these hold is the count of
     /// bakes, where they come from and where the handles are on screen, and
-    /// none of it is the body's size. The large ball made the thirty turns
+    /// none of it is the body's size. The large ball made the turns
     /// below a redistance of 320 dense bricks each (issue 195).
     fn app() -> Hani {
         let mut app = crate::app::test_support::with_ball(10.0);
@@ -962,6 +968,58 @@ mod gizmo_tests {
         assert!(app.drag.is_none(), "a drag survived the cancel");
     }
 
+    /// A handle held when a card opens is let go where it was dragged to, and
+    /// one held when the gizmo is put away by another tool's key is too: the
+    /// body is where its release would have left it, in one entry
+    /// (issue 583). The release after it does nothing.
+    #[test]
+    fn a_handle_taken_from_the_hand_is_let_go_where_it_is() {
+        let held = || {
+            let mut app = app();
+            arm(&mut app);
+            let (grip, along) = x_shaft_grip(&app);
+            let size = SIZE;
+            let at = |at: Vec2| Vector::new(at.x, at.y);
+            let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
+            pointer(&mut app, PointerEvent::Moved { position: at(grip), size });
+            let button = PointerButton::Left;
+            pointer(&mut app, PointerEvent::Pressed { button, position: at(grip), size });
+            pointer(&mut app, PointerEvent::Moved { position: at(grip + along * 60.0), size });
+            update(&mut app, Message::Frame);
+            assert!(app.gizmo.expect("armed").grabbed.is_some(), "no handle was taken");
+            app
+        };
+        let release = Message::Pointer(PointerEvent::Released { button: PointerButton::Left });
+        let away = Message::ToolChanged(Tool::Sculpt);
+
+        let mut let_go = held();
+        let before = let_go.history.stats().undo_entries;
+        update(&mut let_go, release.clone());
+        update(&mut let_go, away.clone());
+        assert_eq!(let_go.history.stats().undo_entries, before + 1);
+
+        let mut carded = held();
+        update(&mut carded, Message::PreferencesOpened);
+        assert!(carded.drag.is_none(), "the handle is still held under the card");
+        assert!(carded.gizmo.is_none_or(|gizmo| gizmo.grabbed.is_none()), "a handle still lit");
+        update(&mut carded, release.clone());
+        update(&mut carded, Message::PreferencesClosed);
+
+        let mut put_away = held();
+        update(&mut put_away, away.clone());
+        assert!(put_away.drag.is_none(), "the handle outlived its gizmo");
+        update(&mut put_away, release);
+
+        for (road, mut app) in [("a card", carded), ("another tool", put_away)] {
+            if app.tool != Tool::Sculpt {
+                update(&mut app, away.clone());
+            }
+            assert!(app.gizmo.is_none(), "{road}");
+            assert_eq!(app.history.stats().undo_entries, before + 1, "{road}: not one entry");
+            assert!(same_field(&app, &let_go), "{road}: not where the release leaves it");
+        }
+    }
+
     /// **Moving the camera under a held handle must not move the body.**
     ///
     /// `gizmo::drag` rebuilds both rays from the current camera, so a scroll, a
@@ -1071,11 +1129,12 @@ mod gizmo_tests {
     /// said so, discovered at the printer. Baking from the field the gizmo
     /// ARMED on is one pass however many gestures there were.
     ///
-    /// On the 10 mm ball of this module's `app`: each of the thirty bakes is
-    /// a trilinear pass over the whole body, and on the 30 mm ball they were
-    /// most of the time this test took (issue 195).
+    /// On the 10 mm ball of this module's `app`, and eight of them: each
+    /// bake is a trilinear pass over the whole body, which is the time this
+    /// test takes (issue 195). The eighth is one pass off the armed field or
+    /// it is eight, and thirty said no more (issue 650).
     #[test]
-    fn thirty_adjustments_cost_exactly_one_resample_pass() {
+    fn eight_adjustments_cost_exactly_one_resample_pass() {
         let mut app = app();
         arm(&mut app);
         // The field the gizmo armed on, as it was.
@@ -1085,25 +1144,25 @@ mod gizmo_tests {
         // Free-angle turns, so every one of them genuinely takes the lossy
         // route. Snapped ones would pass this by taking no pass at all, which
         // is a different and weaker claim.
-        for step in 0..30 {
+        for step in 0..8 {
             turn_a_ring(&mut app, 0.2 + step as f32 * 0.03);
         }
         let after_drags = warps_made_on_this_thread() - before;
         assert!(after_drags > 0, "the fixture never dragged a ring at all");
         assert_eq!(
-            after_drags, 30,
+            after_drags, 8,
             "each gesture should bake once while the gizmo is up, and did {after_drags} times"
         );
 
-        // And the claim that matters: those thirty bakes all came off the SAME
-        // field, so the body has been through one pass, not thirty. Undoing the
+        // And the claim that matters: those eight bakes all came off the SAME
+        // field, so the body has been through one pass, not eight. Undoing the
         // session puts back a field that was never resampled at all.
         let placement = app.gizmo.expect("armed").placement;
         let route = placement.route(app.doc.voxel_size());
         assert!(route.is_lossy(), "the fixture snapped");
         // The body is one bake of the armed field at the last placement, to
-        // the bit: thirty bakes each off the one before would have blurred
-        // it thirty times over, and counting them does not see that.
+        // the bit: eight bakes each off the one before would have blurred
+        // it eight times over, and counting them does not see that.
         let once = super::super::bake_placed(&armed, placement, route);
         assert!(
             hani_core::testing::same_field(app.doc.active_volume(), &once),
@@ -1552,7 +1611,7 @@ mod gizmo_tests {
     ///
     /// Nudging a body and nudging it back is an ordinary way to change your
     /// mind, and the identity route used to run `base.shifted(IVec3::ZERO)` --
-    /// a full deep copy, quoted at 1.53 GiB on the dragon -- to produce a field
+    /// a copy, of every voxel when this was written -- to produce a field
     /// identical to the one already held, then a whole-document remesh, and
     /// then a whole-field undo entry charged against the reclaim allowance,
     /// where `History::trim` can evict real strokes to make room for it.
