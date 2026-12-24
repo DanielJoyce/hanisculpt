@@ -219,9 +219,8 @@ fn copies(voxel: f32, runs: usize) {
             || Some(source.duplicated(IVec3::ZERO)),
             |copy| drop(copy.take()),
         );
-        let writes: [(&str, fn(&mut Volume)); 2] =
-            [("the mask", mask_all), ("the paint", paint_all)];
-        for (which, write) in writes {
+        let writes: [fn(&mut Volume); 2] = [mask_all, paint_all];
+        for (which, write) in ["the mask", "the paint"].into_iter().zip(writes) {
             if which == "the mask" && !masked || which == "the paint" && !painted {
                 continue;
             }

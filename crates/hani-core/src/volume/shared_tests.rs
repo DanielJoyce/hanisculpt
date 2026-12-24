@@ -6,7 +6,7 @@
 //!
 //! That no writer can reach another's voxels is mostly the compiler's to
 //! keep: [`crate::brick::Voxels`] can be read and not written, and the one
-//! way to write them is [`crate::brick::Voxels::to_write`]. What is here is
+//! way to write them is [`crate::brick::Voxels::writable`]. What is here is
 //! what that rests on, driven through the doors a stroke goes through.
 
 use glam::{IVec3, Vec3};
@@ -259,7 +259,8 @@ fn a_copy_takes_its_own_voxels_of_the_bricks_it_writes() {
 fn what_an_edit_leaves_as_it_was_is_still_shared() {
     let source = ball();
     let before = places(&source);
-    let doors: [(&str, fn(&mut Volume, &Volume)); 5] = [
+    type Door = fn(&mut Volume, &Volume);
+    let doors: [(&str, Door); 5] = [
         ("the mask's edit", |copy, _| copy.edit_mask(ALL.0, ALL.1, |_, _, held| held)),
         ("the paint's edit", |copy, _| copy.edit_paint(ALL.0, ALL.1, |_, _, held, _| held)),
         ("a voxel of the mask", |copy, _| {

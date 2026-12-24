@@ -168,7 +168,7 @@ pub const fn apron_index(x: usize, y: usize, z: usize) -> usize {
 /// handle on the same voxels, and a brick is copied by the first write to it
 /// that finds another handle.
 ///
-/// **There is one way to write, [`Voxels::to_write`]**, which the three kinds
+/// **There is one way to write, [`Voxels::writable`]**, which the three kinds
 /// of brick reach by their `make_dense` and `open`, and it hands out the
 /// whole brick: asking whether another holds these voxels is one atomic
 /// operation, which is nothing once a brick and would not be once a voxel.
@@ -201,7 +201,7 @@ impl<T: Copy> Voxels<T> {
     /// The voxels to write, copied first if another holds them, so that what
     /// is written is this holder's alone. **Ask once a brick and never once a
     /// voxel**, and not before something is to change.
-    pub(crate) fn to_write(&mut self) -> &mut [T; BRICK_VOXELS] {
+    pub(crate) fn writable(&mut self) -> &mut [T; BRICK_VOXELS] {
         let _copying = tally::during(Part::Copying);
         tally::copied(|| if self.is_shared() { size_of_val(&**self) } else { 0 });
         Arc::make_mut(&mut self.0)
@@ -224,7 +224,7 @@ impl<T: Copy> Voxels<T> {
         let mut prior = self.clone();
         // This holder, and the one just made.
         if Arc::strong_count(&self.0) == 2 {
-            prior.to_write();
+            prior.writable();
         }
         prior
     }
@@ -283,7 +283,7 @@ impl Brick {
             *self = Brick::dense_filled(value);
         }
         match self {
-            Brick::Dense(data) => data.to_write(),
+            Brick::Dense(data) => data.writable(),
             Brick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }

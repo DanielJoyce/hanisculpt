@@ -124,7 +124,7 @@ impl PaintBrick {
             *self = PaintBrick::dense_filled(rgba);
         }
         match self {
-            PaintBrick::Dense(data) => data.to_write(),
+            PaintBrick::Dense(data) => data.writable(),
             PaintBrick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }

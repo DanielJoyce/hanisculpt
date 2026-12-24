@@ -260,7 +260,7 @@ impl MaskBrick {
             *self = MaskBrick::dense_filled(value);
         }
         match self {
-            MaskBrick::Dense(data) => data.to_write(),
+            MaskBrick::Dense(data) => data.writable(),
             MaskBrick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }
