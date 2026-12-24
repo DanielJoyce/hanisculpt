@@ -9,6 +9,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp, Symmetry};
+use crate::mesh::{BrickMesh, MeshScratch};
 use crate::paint::Finish;
 use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::{BARE, PaintField, Rgba};
@@ -246,49 +247,181 @@ fn a_stroke_over_the_rim_of_a_wall_leaves_no_gap() {
     }
 }
 
-/// Walls of one, two and three voxels, at five places on the lattice. The
-/// near face is drawn painted. The far one is drawn as it was from two
-/// voxels up. In a wall of one voxel that is centred on the lattice both
-/// faces are drawn from the voxel in the middle, which is painted, so the
-/// far side shows half of it.
+/// Every vertex the body is drawn from, which way the surface faces there,
+/// and the paint it is drawn with.
+fn drawn(volume: &Volume) -> Vec<(Vec3, Vec3, Rgba)> {
+    let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
+    let mut all = Vec::new();
+    for coord in volume.brick_coords() {
+        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        for (vertex, rgba) in mesh.vertices.iter().zip(&mesh.paint) {
+            all.push((Vec3::from(vertex.position), Vec3::from(vertex.normal), *rgba));
+        }
+    }
+    all
+}
+
+/// The mean coverage, 0..=1, a body is drawn with where `within` says, and
+/// the least of it.
+fn covered(volume: &Volume, within: impl Fn(Vec3, Vec3) -> bool) -> (f32, f32) {
+    let alphas: Vec<f32> = drawn(volume)
+        .into_iter()
+        .filter(|(at, normal, _)| within(*at, *normal))
+        .map(|(_, _, rgba)| f32::from(rgba[3]) / 255.0)
+        .collect();
+    assert!(alphas.len() > 10, "{} vertices", alphas.len());
+    let least = alphas.iter().copied().fold(1.0, f32::min);
+    (alphas.iter().sum::<f32>() / alphas.len() as f32, least)
+}
+
+/// Walls of one voxel to three, at five places on the lattice, read where
+/// they are drawn: at the vertices of the mesh, under the middle of a stamp
+/// of a full coat. From two voxels up the near side has all of it and the
+/// far side none. A wall of one voxel has one voxel to share: off the
+/// lattice its near side is drawn half covered, however many coats it has,
+/// and centred on the lattice its far side shows half of it.
 #[test]
-fn a_wall_of_a_few_voxels_is_painted_on_the_near_side() {
-    for thick in [1.0_f32, 2.0, 3.0] {
-        for shift in [0.0_f32, 0.2, 0.25, 0.4, 0.5] {
-            let (near, far) = (shift + thick * 0.5, shift - thick * 0.5);
+fn a_wall_of_a_few_voxels_is_drawn_painted_on_the_near_side() {
+    for thick in [1.0_f32, 1.5, 2.0, 3.0] {
+        for shift in [0.0_f32, 0.1, 0.2, 0.25, 0.4] {
             let wall = move |at: Vec3| {
                 slab(at - Vec3::Z * shift * VOXEL, Vec3::new(8.0, 8.0, thick * 0.5 * VOXEL))
             };
-            for touch in [Touch::Loaded, Touch::Smooth] {
-                let paint = |voxel: IVec3| match touch {
-                    Touch::Smooth if voxel.x < 0 => RED,
-                    Touch::Smooth => BLUE,
-                    _ => BARE,
-                };
-                let mut volume = solid(VOXEL, false, wall, paint);
-                let was = volume.duplicated(IVec3::ZERO);
-                touch.stroke(
-                    &mut volume,
-                    5.0,
-                    &[on(Vec3::Z * near * VOXEL, Vec3::Z)],
-                    Symmetry::OFF,
-                );
-                // How much of what is drawn at a height, in voxels, is from
-                // voxels the stamp changed.
-                let changed = |height: f32| {
-                    let (below, share) = (height.floor(), height - height.floor());
-                    let at = |z: f32| {
-                        let voxel = IVec3::new(0, 0, z as i32);
-                        f32::from(u8::from(volume.paint().at(voxel) != was.paint().at(voxel)))
-                    };
-                    at(below) * (1.0 - share) + at(below + 1.0) * share
-                };
-                let what =
-                    format!("{touch:?}, a wall of {thick} voxels off the lattice by {shift}");
-                assert!(changed(near) >= 0.7, "{what}: {} of the near side", changed(near));
-                let most = if thick < 2.0 { 0.5 } else { 0.0 };
-                assert!(changed(far) <= most, "{what}: {} of the far side", changed(far));
+            let mut volume = solid(VOXEL, false, wall, |_| BARE);
+            let near = Vec3::Z * (shift + thick * 0.5) * VOXEL;
+            for _ in 0..3 {
+                Touch::Loaded.stroke(&mut volume, 5.0, &[on(near, Vec3::Z)], Symmetry::OFF);
+                volume.end_stroke();
             }
+            let under = |at: Vec3| at.truncate().length() < 1.5;
+            let (_, near) = covered(&volume, |at, normal| under(at) && normal.z > 0.5);
+            let (far, _) = covered(&volume, |at, normal| under(at) && normal.z < -0.5);
+            let what = format!("a wall of {thick} voxels, {shift} off the lattice: {near}, {far}");
+            if thick < 2.0 {
+                assert!(near > 0.49 && far < 0.51, "{what}");
+            } else {
+                assert!(near > 0.98 && far == 0.0, "{what}");
+            }
+        }
+    }
+}
+
+/// A stroke along a wall leaves its far side as it was to the bit. The path
+/// from the last stamp and the stamp at its end each reach through, and each
+/// asks for itself: one stamp by itself is its own path, so only a stroke
+/// says it of the second.
+#[test]
+fn a_stroke_along_a_wall_leaves_its_far_side_as_it_was() {
+    for thick in [2.0_f32, 8.0] {
+        let half = thick * 0.5 * VOXEL;
+        let wall = move |at: Vec3| slab(at, Vec3::new(9.0, 9.0, half));
+        let stamps: Vec<Stamp> = (0..11)
+            .map(|step| on(Vec3::new(step as f32 * 0.6 - 3.0, 0.0, half), Vec3::Z))
+            .collect();
+        for touch in TOUCHES {
+            let paint = |voxel: IVec3| touch.under(if voxel.x % 4 < 2 { RED } else { GREEN });
+            let mut volume = solid(VOXEL, touch == Touch::Varnish, wall, paint);
+            let before = paint_of(&volume);
+            touch.stroke(&mut volume, 5.0, &stamps, Symmetry::OFF);
+            let mut near = 0;
+            for ((voxel, was), (_, is)) in before.iter().zip(paint_of(&volume)) {
+                if *was != is {
+                    assert!(voxel.z >= 0, "{touch:?}, {thick} voxels: the far side at {voxel}");
+                    near += 1;
+                }
+            }
+            // Nothing stands up on a flat for a drybrush to catch.
+            let flat = touch == Touch::Drybrush && thick > 2.0;
+            assert!(near > 100 || flat, "{touch:?}, {thick} voxels: {near} of the near side");
+        }
+    }
+}
+
+/// A pen that leans paints the side of an edge and the wall of a groove that
+/// it leans away from as an upright one does: what takes paint is asked of
+/// the surface the stamp is on, and not of where the pen points. The side it
+/// leans toward was never refused any.
+#[test]
+fn a_leaned_pen_paints_round_an_edge_as_an_upright_one() {
+    let groove =
+        |at: Vec3| at.y.max(-(at.x.abs() - 1.2).max(-2.0 - at.y)).max(slab(at, Vec3::splat(9.0)));
+    let cube = |at: Vec3| slab(at, Vec3::splat(6.0));
+    let stroke = |at: Vec3, normal: Vec3, along: Vec3, lean: Vec3| -> Vec<Stamp> {
+        (0..9).map(|step| on(at + along * (step as f32 - 4.0) * 0.5, normal).leaned(lean)).collect()
+    };
+    let laid = |lean: f32| {
+        let mut edge = solid(VOXEL, false, cube, |_| BARE);
+        let stamps = stroke(Vec3::new(5.0, 0.0, 6.0), Vec3::Z, Vec3::Y, Vec3::X * lean);
+        Touch::Loaded.stroke(&mut edge, 3.0, &stamps, Symmetry::OFF);
+        let mut cut = solid(VOXEL, false, groove, |_| BARE);
+        let stamps = stroke(Vec3::Y * -2.0, Vec3::Y, Vec3::Z, Vec3::X * lean);
+        Touch::Loaded.stroke(&mut cut, 3.0, &stamps, Symmetry::OFF);
+        // The wall whose way out is against the lean.
+        let against = -lean.signum();
+        let wall = covered(&cut, |at, normal| {
+            normal.x * against > 0.9 && at.x.abs() < 2.0 && at.z.abs() < 1.5
+        });
+        let side = covered(&edge, |at, normal| {
+            normal.x > 0.9 && at.z > 4.0 && at.z < 5.7 && at.y.abs() < 1.5
+        });
+        [side.0, wall.0]
+    };
+    let upright = laid(0.0);
+    assert!(upright.iter().all(|share| *share > 0.6), "{upright:?}");
+    for degrees in [10.0_f32, 30.0, 49.0] {
+        // Away from the cube's side; and each way in the groove.
+        let away = laid(-degrees.to_radians());
+        let toward = laid(degrees.to_radians());
+        assert!(away[0] > upright[0] - 0.01, "{degrees}: the cube's side {away:?} of {upright:?}");
+        for wall in [away[1], toward[1]] {
+            assert!(wall > upright[1] - 0.01, "{degrees}: the groove's wall {wall} of {upright:?}");
+        }
+    }
+}
+
+/// One dab on the flank of a small bump, a rivet or a wart, paints all of it
+/// that is in sight of the ground it stands on, its far flank too.
+#[test]
+fn a_dab_on_the_flank_of_a_small_bump_covers_it() {
+    let bump = |at: Vec3| slab(at + Vec3::Z * 3.0, Vec3::new(9.0, 9.0, 3.0)).min(at.length() - 1.0);
+    for out in [0.0_f32, 0.7, 0.85, 0.95] {
+        let normal = Vec3::new(out, 0.0, (1.0 - out * out).sqrt());
+        let mut volume = solid(0.25, false, bump, |_| BARE);
+        Touch::Loaded.stroke(&mut volume, 3.0, &[on(normal, normal)], Symmetry::OFF);
+        let (_, least) =
+            covered(&volume, |at, facing| at.z > 0.3 && at.length() < 1.3 && facing.z > 0.05);
+        assert!(least > 0.4, "pressed {out} of the way out: {least}");
+    }
+}
+
+/// Which way the side a stamp is on faces is never taken from the far side
+/// of a form, however much smaller than the brush it is and wherever on it
+/// the stamp is, a slanted fin on a floor among them.
+#[test]
+fn the_far_side_has_no_say_in_which_side_it_is() {
+    let turned = |facing: Vec3, at: Vec3, volume: &Volume| {
+        on_its_side(volume, &on(at, facing), 6.0).surface.dot(facing.normalize())
+    };
+    let ball = solid(VOXEL, false, |at| at.length() - 2.0, |_| BARE);
+    for way in [Vec3::X, Vec3::NEG_Y, Vec3::new(1.0, 2.0, -0.7), Vec3::new(-0.3, 0.1, 0.9)] {
+        let way = way.normalize();
+        assert!(turned(way, way * 2.0, &ball) > 0.99, "{way}");
+    }
+    for degrees in [90.0_f32, 70.0, 50.0] {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (up, out) = (Vec3::new(cos, sin, 0.0), Vec3::new(sin, -cos, 0.0));
+        let fin = move |at: Vec3| {
+            slab(Vec3::new(at.dot(out), at.dot(up) - 2.0, at.z), Vec3::new(0.5, 2.0, 3.0))
+                .min(slab(at + Vec3::Y * 3.0, Vec3::new(9.0, 3.0, 9.0)))
+        };
+        for face in [out, -out] {
+            let mut volume = solid(VOXEL, false, fin, |_| BARE);
+            let at = up * 2.5 + face * 0.5;
+            Touch::Loaded.stroke(&mut volume, 6.0, &[on(at, face)], Symmetry::OFF);
+            let (far, _) = covered(&volume, |at, normal| {
+                normal.dot(face) < -0.95 && at.dot(up) > 1.5 && at.dot(up) < 3.5
+            });
+            assert!(far < 0.01, "a fin at {degrees} pressed on {face}: {far} of its far side");
         }
     }
 }

@@ -741,7 +741,10 @@ real one, and then painted over or washed like anything else.
 (A ninth touch, **Smooth**, which blends the paint that is there and lays
 none, came with issue 575 on 2026-12-22, `paint/smooth.rs`; the touches
 are three rows of three since. Since issue 648 a stamp of any touch lays
-nothing on a surface turned away from it, `paint/facing.rs`.)
+nothing on a surface turned away from it, `paint/facing.rs`: turned away
+from the surface under the whole brush, as seen from the side it is
+pressed on, and not from the slope at one point or from where a pen
+points.)
 
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a
@@ -956,7 +959,7 @@ triangles under the ring, from the mesher itself a brick at a time
 part of each brick under the ring), each corner tinted by what a stroke
 would leave there. So there is no ghost, no hole and no gap by construction:
 the triangles shown are the mesh's, to the bit, and every triangle of the
-mesh under the ring is shown. What a corner shows is what one dab at the
+mesh under the ring that is not turned away from the brush is shown. What a corner shows is what one dab at the
 pointer leaves, set down as a press sets down the first stamp of a stroke,
 asked as the stroke asks it (`PaintStroke::stamp_symmetric`): voxel by voxel
 at each voxel's step down the gradient, the brush's falloff and pressure

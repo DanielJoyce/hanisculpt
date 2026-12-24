@@ -30,9 +30,10 @@ or a leaf it painted the far side as well. It now stays on the side it is
 pressed on, with every touch that lays paint by the brush, *Smooth* and the
 eraser among them, and the preview of a drybrush and a sponge shows the
 same. Paint still goes round an edge, on to a rim and down into a groove as
-before; it fades out just past the point where the surface turns away from
-the brush. A wall about one voxel thick can still show some of the paint
-behind, since both its sides are drawn from the same voxels.
+before, whichever way a pen leans; it fades out just past the point where the
+surface turns away from the brush. A wall about one voxel thick has its two
+sides drawn from the same voxels, so it can show some of the paint behind, or
+be only partly covered in front.
 
 ### Changed: finer and coarser are quicker, and no longer hold the window
 

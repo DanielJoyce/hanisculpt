@@ -49,9 +49,10 @@ A stroke of paint stays on the side of the model it is pressed on: the back
 of an ear, a cloak or a leaf keeps the paint it had, however large the brush.
 It goes round an edge, on to a rim or down the walls of a groove, as far as
 the brush reaches, and fades out just past where the surface turns away from
-the brush. So a steep far side of a ridge wants a stroke of its own. A wall
-about one voxel thick can show some of the paint on its other side. *finer*,
-in RESOLUTION, gives such a part more voxels.
+the brush. So a steep far side of a ridge wants a stroke of its own. Which way
+a pen leans makes no difference to that. A wall about one voxel thick can show
+some of the paint on its other side, or stay partly covered on the side you
+paint. *finer*, in RESOLUTION, gives such a part more voxels.
 
 ## Blending paint
 

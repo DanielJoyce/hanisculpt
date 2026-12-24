@@ -75,11 +75,9 @@ impl Hani {
             return Default::default();
         };
         let brush = self.studio.sized(self.effective_brush(), 1.0);
-        let normal = hani_core::lean_normal(
-            self.doc.active_volume().gradient_world(centre),
-            self.pen_lean(),
-        );
-        let stamp = hani_core::Stamp::new(centre, normal, hani_core::BrushDirection::Add);
+        let normal = self.doc.active_volume().gradient_world(centre);
+        let stamp = hani_core::Stamp::new(centre, normal, hani_core::BrushDirection::Add)
+            .leaned(self.pen_lean());
         let opacity = self.pigment(hani_core::BrushDirection::Add).opacity;
         let dab = hani_core::paint::catch::Dab { brush, stamp, opacity };
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);

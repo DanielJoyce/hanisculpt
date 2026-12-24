@@ -196,6 +196,10 @@ pub struct Stamp {
     /// Outward surface normal at that point, used by the directional brushes
     /// and by the flatten and clay planes.
     pub normal: Vec3,
+    /// Which way the surface faces there, whichever way the pen leans: the
+    /// normal the stamp was made with, before [`Stamp::leaned`]. Paint asks
+    /// by it which side of the model the stamp is on (`paint/facing.rs`).
+    pub(crate) surface: Vec3,
     /// Stylus pressure from 0 to 1, scaling strength. Defaults to 1, which is
     /// what a mouse always reports.
     pub pressure: f32,
@@ -215,7 +219,22 @@ pub struct Stamp {
 
 impl Stamp {
     pub fn new(centre: Vec3, normal: Vec3, direction: BrushDirection) -> Self {
-        Self { centre, normal, pressure: 1.0, tangent: Vec3::ZERO, direction, twin: Flip::IDENTITY }
+        Self {
+            centre,
+            normal,
+            surface: normal,
+            pressure: 1.0,
+            tangent: Vec3::ZERO,
+            direction,
+            twin: Flip::IDENTITY,
+        }
+    }
+
+    /// The stamp of a pen that leans ([`lean_normal`]). It is on the side of
+    /// the model an upright pen's is.
+    pub fn leaned(mut self, lean: Vec3) -> Self {
+        self.normal = lean_normal(self.normal, lean);
+        self
     }
 
     pub fn with_pressure(mut self, pressure: f32) -> Self {

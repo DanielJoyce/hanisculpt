@@ -56,7 +56,7 @@ use rustc_hash::FxHashMap;
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
-use crate::paint::facing::takes;
+use crate::paint::facing::{on_its_side, takes};
 use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 
@@ -341,6 +341,9 @@ struct Sweep {
     /// nothing for a stamp that has not moved.
     per_length: f32,
     axis: Vec3,
+    /// Which way the side of the model it is on faces: the axis, but for a
+    /// pen that leans and what the footprint has on it ([`on_its_side`]).
+    side: Vec3,
     radius: f32,
 }
 
@@ -355,8 +358,11 @@ impl Sweep {
     fn between(one: End, other: End, radius: f32) -> Self {
         let key = |end: End| end.at.abs().to_array();
         let (first, second) = if key(other) < key(one) { (other, one) } else { (one, other) };
-        let axis = (first.facing.normalize_or_zero() + second.facing.normalize_or_zero())
-            .normalize_or_zero();
+        let between = |one: Vec3, other: Vec3| {
+            (one.normalize_or_zero() + other.normalize_or_zero()).normalize_or_zero()
+        };
+        let axis = between(first.facing, second.facing);
+        let side = between(first.side, second.side);
         let path = second.at - first.at;
         let along = path - axis * path.dot(axis);
         let length_squared = along.length_squared();
@@ -369,7 +375,7 @@ impl Sweep {
         } else {
             (pressed.0.max(pressed.1), pressed.0.max(pressed.1))
         };
-        Self { from: first.at, to: second.at, pressed, along, per_length, axis, radius }
+        Self { from: first.at, to: second.at, pressed, along, per_length, axis, side, radius }
     }
 
     /// Whether any voxel of the brick at `coord` can be within reach.
@@ -481,7 +487,7 @@ impl Pressed {
     #[inline]
     pub fn lays(&self, position: Vec3, slope: impl FnOnce() -> Vec3) -> f32 {
         let reach = self.reach(position);
-        if reach <= 0.0 { 0.0 } else { reach * takes(slope(), self.sweep.axis) }
+        if reach <= 0.0 { 0.0 } else { reach * takes(slope(), self.sweep.side) }
     }
 }
 
@@ -496,23 +502,35 @@ pub(super) fn dab_bricks(
     Sweep::between(here, here, brush.radius).bricks(volume).collect()
 }
 
-/// One end of a sweep: where a stamp was, which way the surface faced
-/// there, and how hard the pen was pressed.
+/// One end of a sweep: where a stamp was, which way the brush faced there,
+/// which way the side of the model it was on did, and how hard the pen was
+/// pressed.
 #[derive(Debug, Clone, Copy)]
 struct End {
     at: Vec3,
     facing: Vec3,
+    side: Vec3,
     pressure: f32,
 }
 
 impl End {
     fn of(stamp: &Stamp) -> Self {
-        Self { at: stamp.centre, facing: stamp.normal, pressure: stamp.pressure }
+        Self {
+            at: stamp.centre,
+            facing: stamp.normal,
+            side: stamp.surface,
+            pressure: stamp.pressure,
+        }
     }
 
     /// The end as a twin's copy sees it.
     fn flipped(self, flip: Flip) -> Self {
-        Self { at: flip.point(self.at), facing: flip.direction(self.facing), ..self }
+        Self {
+            at: flip.point(self.at),
+            facing: flip.direction(self.facing),
+            side: flip.direction(self.side),
+            ..self
+        }
     }
 }
 
@@ -607,6 +625,7 @@ impl PaintStroke {
         symmetry: Symmetry,
         centre: Vec3,
     ) {
+        let stamp = &on_its_side(volume, stamp, brush.radius);
         let here = End::of(stamp);
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
@@ -650,7 +669,7 @@ impl PaintStroke {
         let sweep = Sweep::between(from, here, radius);
         // A stamp that has not moved or turned is swept from itself, and
         // the sweep is the brush set down already.
-        let moved = from.at != here.at || from.facing != here.facing;
+        let moved = from.at != here.at || from.facing != here.facing || from.side != here.side;
         let dab = moved.then(|| Sweep::between(here, here, radius));
         // What this stamp deposits on a voxel the sweep reaches fully, in
         // coats: the distance moved across the surface over what one
@@ -717,9 +736,9 @@ impl PaintStroke {
                 // Nothing on a surface turned away from the brush, the path
                 // and the stamp at its end each asked by its own way.
                 let slope = slope.read();
-                swept *= takes(slope, sweep.axis);
+                swept *= takes(slope, sweep.side);
                 if let Some(dab) = &dab {
-                    dabbed *= takes(slope, dab.axis);
+                    dabbed *= takes(slope, dab.side);
                 }
                 let reach = swept.max(dabbed);
                 if reach <= 0.0 {

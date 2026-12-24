@@ -44,7 +44,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Finish;
-use super::facing::speaks;
+use super::facing::{on_its_side, speaks};
 use super::field::{PaintField, PaintSlab, Rgba, stored};
 use super::layers::Blend;
 use super::stroke::{Pressed, dab_bricks, encode, light};
@@ -258,7 +258,7 @@ impl Brush {
         let varnish =
             layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish);
         // Pressure is in the gain, once, and not in the reach as well.
-        let stamp = Stamp { pressure: 1.0, ..*stamp };
+        let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, self.radius);
         let voxel_size = volume.voxel_size();
 
         // Every mean before any of them is written.

@@ -222,6 +222,7 @@ impl Flip {
         Stamp {
             centre: self.point(stamp.centre),
             normal: self.direction(stamp.normal),
+            surface: self.direction(stamp.surface),
             tangent: self.direction(stamp.tangent),
             twin: self.after(stamp.twin),
             ..*stamp
