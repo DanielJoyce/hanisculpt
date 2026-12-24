@@ -17,6 +17,23 @@ pub(super) fn update(app: &mut Hani, message: Message) {
     drop(task);
 }
 
+/// Wait for the long work that runs beside the window, and send the frame
+/// that puts its answer in place. It waits on the worker's answer, not on a
+/// clock.
+pub(super) fn settle_long_work(app: &mut Hani) {
+    assert!(app.long_work.is_running(), "no long work was begun: {}", app.status);
+    app.long_work.wait_for_the_answer();
+    update(app, Message::Frame);
+    assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
+}
+
+/// The Detail control pressed for `voxel_size`, and its answer in place.
+pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
+    update(app, Message::Resample(voxel_size));
+    settle_long_work(app);
+    assert_eq!(app.doc.voxel_size(), voxel_size, "the resample was not taken: {}", app.status);
+}
+
 /// Let the autosave's interval and the pause after the last action go by,
 /// and send the frames a write takes, as a window idle that long would.
 pub(super) fn wait_out_the_interval(app: &mut Hani) {

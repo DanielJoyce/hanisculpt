@@ -11,6 +11,10 @@
 //! the meshes the application made for the renderer. The same operations are
 //! then played again with nothing counted and nothing compared, for the
 //! times. How to run it is in `docs/PERFORMANCE.md`.
+//!
+//! A third table is of the strokes made while a long work runs beside the
+//! window (`app/long_work.rs`): times alone, since how much of the work falls
+//! under them is the machine's to say.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -27,7 +31,7 @@ use super::test_support::*;
 use super::*;
 use crate::message::{
     AddMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent, RevolveMessage,
-    SketchMessage,
+    SketchMessage, SmoothBodyMessage,
 };
 use crate::sketch::Shape;
 
@@ -134,8 +138,10 @@ impl Meter {
         self.does(app, &what, |app| update(app, message));
     }
 
-    /// Work that is not a message of the application's: the writer's thread,
-    /// waited for. It is in the whole and is nobody's longest message.
+    /// Work that is not a message of the application's: the writer's thread or
+    /// a long work's, waited for. It is in the whole and is nobody's longest
+    /// message; what it visited is counted, and its time is in no part, the
+    /// parts being those of the window's own thread.
     fn waits(&mut self, app: &mut Hani, work: impl FnOnce(&mut Hani)) {
         let began = Instant::now();
         work(app);
@@ -229,7 +235,7 @@ impl Meter {
 fn model(voxel: f32, masked: bool) -> Hani {
     let mut app = app();
     if voxel != VOXEL_SIZE_MM {
-        update(&mut app, Message::Resample(voxel));
+        resampled_to(&mut app, voxel);
     }
     app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
     let across = |app: &Hani, x: f32| {
@@ -408,7 +414,11 @@ fn operations() -> Vec<Operation> {
                 "A resample to half the voxel",
                 |_| {},
                 |app, meter| {
+                    // Beside the window (`app/long_work.rs`): the press, the
+                    // worker, and the frame that puts what it made in place.
                     meter.say(app, Message::Resample(FINE));
+                    meter.waits(app, |app| app.long_work.wait_for_the_answer());
+                    meter.say(app, Message::Frame);
                     assert_eq!(app.doc.voxel_size(), FINE, "{}", app.status);
                 },
             )
@@ -564,6 +574,51 @@ fn what_the_operations_take() {
         );
     }
     tally::clock(false);
+}
+
+/// How long the window's own messages take while a long work runs beside it:
+/// six short strokes of a 3 mm Draw, with nothing beside them, a resample to
+/// half the voxel, and a Smooth of the whole body. The press that begins the
+/// work is not in them. Run alone, on a machine with nothing else to do:
+///
+/// ```text
+/// cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_strokes_take_beside_long_work() {
+    println!(
+        "| Beside the strokes | Messages | All of them, ms | The longest, ms | It was \
+         | Ran to the last stroke's end |\n|---|---|---|---|---|---|"
+    );
+    for (beside, press) in [
+        ("Nothing", None),
+        ("A resample to half the voxel", Some(Message::Resample(FINE))),
+        ("A Smooth of the whole body", Some(Message::SmoothBody(SmoothBodyMessage::Applied))),
+    ] {
+        let mut app = model(2.0 * FINE, true);
+        take_up(&mut app, BrushKind::Draw, Some(3.0));
+        if let Some(press) = press {
+            update(&mut app, press);
+            assert!(app.long_work.is_running(), "{}", app.status);
+        }
+        let mut meter = Meter::timing(&app);
+        for stroke in 0..6 {
+            let down = 280.0 + 10.0 * stroke as f32;
+            meter.drags(&mut app, &moves((400.0, down), (4.0, 0.0), 10));
+        }
+        let ran = app.long_work.is_running();
+        app.long_work.wait_for_the_answer();
+        let spent = meter.spending;
+        println!(
+            "| {beside} | {} | {:.1} | {:.1} | {} | {} |",
+            spent.messages,
+            ms(spent.whole),
+            ms(spent.longest),
+            spent.longest_was,
+            if ran { "yes" } else { "no" },
+        );
+    }
 }
 
 /// What the table is read by, held to the engine's own comparisons on a small
