@@ -42,6 +42,13 @@ along a sketch, and for a brush of your own that only smooths. *Smooth* of the
 whole body, and a brush that smooths and does something else as well, are as they
 were. It takes more work than before, which a very wide brush may show.
 
+### Fixed: deforming a very thin body no longer stops the application
+
+A *Taper* of a body with almost no thickness along the chosen axis could run
+for many minutes. A body left with a single layer of voxels along the axis is
+now refused by every deform, and the status line says so; along its other axes
+it deforms as any body does. Tapering a thin plate is also several times quicker.
+
 ### Fixed: the same Fill could give two slightly different paints
 
 A Fill of a sculpted surface could take a few spots just under or over the
