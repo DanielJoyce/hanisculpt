@@ -157,35 +157,39 @@ pub const fn apron_index(x: usize, y: usize, z: usize) -> usize {
 }
 
 /// The voxels of a dense brick, shared by every copy of it until one is
-/// written (issue 649).
+/// written: a distance a voxel in the field, a byte in the mask
+/// ([`crate::mask::MaskBrick`]), a colour in a layer of paint
+/// ([`crate::paint::field::PaintBrick`]).
 ///
 /// A copy of a body was a copy of all its voxels: 15.7 ms for the 30 mm ball
-/// the application opens with, as long as seeding it anew. Most copies are
-/// then changed in a few bricks or in none, so a copy is a second handle on
-/// the same 128 KB, and a brick is copied by the first write to it that finds
-/// another handle.
+/// the application opens with, as long as seeding it anew (issue 649), and
+/// 20.7 more for that ball masked and painted all over (issue 661). Most
+/// copies are then changed in a few bricks or in none, so a copy is a second
+/// handle on the same voxels, and a brick is copied by the first write to it
+/// that finds another handle.
 ///
-/// **There is one way to write, [`Brick::make_dense`]**, and it hands out the
+/// **There is one way to write, [`Voxels::writable`]**, which the three kinds
+/// of brick reach by their `make_dense` and `open`, and it hands out the
 /// whole brick: asking whether another holds these voxels is one atomic
 /// operation, which is nothing once a brick and would not be once a voxel.
 /// To read, this is the array it derefs to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Voxels(Arc<[f32; BRICK_VOXELS]>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voxels<T = f32>(Arc<[T; BRICK_VOXELS]>);
 
-impl Voxels {
+impl<T: Copy> Voxels<T> {
     /// Voxels nobody else holds, every one of them `value`.
     ///
     /// Made in place on the heap and not on the stack, which 128 KB would
     /// overflow on a default thread.
-    fn filled(value: f32) -> Self {
-        let voxels: Arc<[f32]> = std::iter::repeat_n(value, BRICK_VOXELS).collect();
+    pub(crate) fn filled(value: T) -> Self {
+        let voxels: Arc<[T]> = std::iter::repeat_n(value, BRICK_VOXELS).collect();
         // The length is BRICK_VOXELS by construction, so this cannot fail.
-        Voxels(voxels.try_into().expect("length is BRICK_VOXELS"))
+        Voxels(voxels.try_into().ok().expect("length is BRICK_VOXELS"))
     }
 
     /// Whether these are the very same voxels as `other`'s and not a copy:
     /// then they are equal, and nothing need be read to know it.
-    pub(crate) fn shares(&self, other: &Voxels) -> bool {
+    pub(crate) fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
@@ -193,10 +197,41 @@ impl Voxels {
     fn is_shared(&self) -> bool {
         Arc::strong_count(&self.0) > 1
     }
+
+    /// The voxels to write, copied first if another holds them, so that what
+    /// is written is this holder's alone. **Ask once a brick and never once a
+    /// voxel**, and not before something is to change.
+    pub(crate) fn writable(&mut self) -> &mut [T; BRICK_VOXELS] {
+        let _copying = tally::during(Part::Copying);
+        tally::copied(|| if self.is_shared() { size_of_val(&**self) } else { 0 });
+        Arc::make_mut(&mut self.0)
+    }
+
+    /// These voxels as they are now, for the record of a brick about to be
+    /// written.
+    ///
+    /// One copy is made of voxels nobody else holds, whichever of the two
+    /// takes it, and it is the record's: the body goes on writing where it
+    /// is. With a clone here the write would move the body's voxels to new
+    /// memory every stroke, which measured 10% on a slow drag and twice the
+    /// time of a cut through the middle of a ball. Voxels another body shares
+    /// are shared by the record too, and the write makes the one copy.
+    ///
+    /// Another thread may let go of its copy between the count and the write.
+    /// The count was then one too many, the record shares, and the write
+    /// makes the copy as if the other were still there: one copy either way.
+    pub(crate) fn before_a_write(&self) -> Self {
+        let mut prior = self.clone();
+        // This holder, and the one just made.
+        if Arc::strong_count(&self.0) == 2 {
+            prior.writable();
+        }
+        prior
+    }
 }
 
-impl std::ops::Deref for Voxels {
-    type Target = [f32; BRICK_VOXELS];
+impl<T> std::ops::Deref for Voxels<T> {
+    type Target = [T; BRICK_VOXELS];
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -248,33 +283,18 @@ impl Brick {
             *self = Brick::dense_filled(value);
         }
         match self {
-            Brick::Dense(data) => {
-                let _copying = tally::during(Part::Copying);
-                tally::copied(|| if data.is_shared() { size_of_val(&**data) } else { 0 });
-                Arc::make_mut(&mut data.0)
-            }
+            Brick::Dense(data) => data.writable(),
             Brick::Uniform(_) => unreachable!("just promoted to dense"),
         }
     }
 
     /// This brick as it is now, for the record of a brick about to be
-    /// written.
-    ///
-    /// One copy is made of voxels nobody else holds, whichever of the two
-    /// takes it, and it is the record's: the body goes on writing where it
-    /// is. With a clone here the write would move the body's voxels to new
-    /// memory every stroke, which measured 10% on a slow drag and twice the
-    /// time of a cut through the middle of a ball. Voxels another body shares
-    /// are shared by the record too, and the write makes the one copy.
+    /// written: [`Voxels::before_a_write`].
     pub(crate) fn before_a_write(&self) -> Brick {
-        let mut prior = self.clone();
-        if let Brick::Dense(voxels) = self
-            // This brick's handle, and the one just taken.
-            && Arc::strong_count(&voxels.0) == 2
-        {
-            prior.open();
+        match self {
+            Brick::Uniform(value) => Brick::Uniform(*value),
+            Brick::Dense(data) => Brick::Dense(data.before_a_write()),
         }
-        prior
     }
 
     /// Value at a voxel local to this brick. Coordinates must be in range.

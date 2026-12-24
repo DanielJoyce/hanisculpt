@@ -118,7 +118,7 @@ pub(crate) fn flatten(
     // left bare without being worked out, most of every brick, which is
     // nothing but the band round the surface. Both found needed in review,
     // when a flatten in release took twice main's.
-    let one_brick = |coord: &BrickCoord| -> Option<(BrickCoord, BrickOut)> {
+    let one_brick = |coord: &BrickCoord| -> Option<(BrickCoord, [Option<PaintBrick>; 5])> {
         let bricks: Vec<(&LayerMeta, &PaintBrick)> = metas
             .iter()
             .zip(fields)
@@ -155,15 +155,19 @@ pub(crate) fn flatten(
                 brick.set(Out::Rougher, voxel, rougher);
             }
         }
-        Some((*coord, brick))
+        Some((*coord, brick.done()))
     };
-    let built: Vec<(BrickCoord, BrickOut)> = {
+    let built: Vec<(BrickCoord, [Option<PaintBrick>; 5])> = {
         use rayon::prelude::*;
         coords.par_iter().filter_map(one_brick).collect()
     };
     let mut out = Laid::default();
-    for (coord, brick) in built {
-        brick.store(coord, &mut out);
+    for (coord, bricks) in built {
+        for (brick, field) in bricks.into_iter().zip(&mut out.fields) {
+            if let Some(brick) = brick {
+                field.insert(coord, brick);
+            }
+        }
     }
     for field in &mut out.fields {
         field.collapse();
@@ -303,27 +307,30 @@ enum Out {
     Rougher,
 }
 
-/// One brick of each of the five, made only where something is laid.
+/// One brick of each of the five while it is worked out, made only where
+/// something is laid. Plain voxels, since a [`PaintBrick`] is asked for its
+/// own once a brick and never once a voxel.
 #[derive(Default)]
 struct BrickOut {
-    bricks: [Option<PaintBrick>; 5],
+    voxels: [Option<Box<[Rgba]>>; 5],
 }
 
 impl BrickOut {
     fn set(&mut self, out: Out, voxel: usize, rgba: Rgba) {
-        let slot = &mut self.bricks[out as usize];
+        let slot = &mut self.voxels[out as usize];
         if rgba == BARE && slot.is_none() {
             return;
         }
-        slot.get_or_insert_with(|| PaintBrick::dense_filled(BARE)).open()[voxel] = rgba;
+        slot.get_or_insert_with(|| vec![BARE; BRICK_VOXELS].into())[voxel] = rgba;
     }
 
-    fn store(self, coord: BrickCoord, laid: &mut Laid) {
-        for (brick, field) in self.bricks.into_iter().zip(&mut laid.fields) {
-            if let Some(brick) = brick {
-                field.insert(coord, brick);
-            }
-        }
+    fn done(self) -> [Option<PaintBrick>; 5] {
+        self.voxels.map(|voxels| {
+            let voxels = voxels?;
+            let mut brick = PaintBrick::dense_filled(BARE);
+            brick.open().copy_from_slice(&voxels);
+            Some(brick)
+        })
     }
 }
 

@@ -5,9 +5,9 @@
 //! The save used to be one call on the thread that draws: encoding, writing,
 //! reading back, syncing and renaming, 222 ms for a file of 350 MB. What that
 //! thread pays now is a copy of the document ([`Document::snapshot`]), which
-//! shares the field's bricks and has the mask and the paint copied whole: 66 ms
-//! for that file, which is painted all over, and the disk no longer
-//! counts (`docs/PERFORMANCE.md`). So the file is what the document was at the
+//! shares every brick of the field, the mask and the paint until one is
+//! written: 2 ms for that file, which is painted all over, and the disk no
+//! longer counts (`docs/PERFORMANCE.md`). So the file is what the document was at the
 //! press whatever is done to it afterwards; the rest is the writing thread's
 //! (`app/writer.rs`).
 //!
