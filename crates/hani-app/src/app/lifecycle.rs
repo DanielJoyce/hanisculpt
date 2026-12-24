@@ -12,6 +12,12 @@ impl Hani {
     /// One function so the two cannot drift: the header used to derive this
     /// itself.
     pub(crate) fn document_name(&self) -> String {
+        // What a browser keeps goes by its name. The workbench's piece has none.
+        if let Some(kept) = &self.shelf.kept
+            && !self.on_the_bench()
+        {
+            return format!("{kept}.{PROJECT_EXTENSION}");
+        }
         match &self.project_path {
             Some(path) => path
                 .file_name()
@@ -92,6 +98,10 @@ impl Hani {
                 self.let_the_document_go();
                 self.fetch_kept(name, crate::message::AfterFetch::Open)
             }
+            PendingAction::OpenFetched(name, bytes) => {
+                self.open_fetched(name, bytes);
+                Task::none()
+            }
             PendingAction::Import => {
                 self.let_the_document_go();
                 Task::perform(pick_mesh_to_import(), Message::ImportChosen)
@@ -111,8 +121,7 @@ impl Hani {
             // was not saved has just been saved or let go. See
             // `web::tell_host`.
             PendingAction::Quit(_) if cfg!(target_arch = "wasm32") => {
-                crate::web::warn_on_leaving(false);
-                crate::web::tell_host("close");
+                self.leave_to_the_host();
                 Task::none()
             }
             PendingAction::Quit(id) => self.close_for_good(id),
@@ -344,7 +353,7 @@ impl Hani {
             },
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
-            ConfirmChoice::Save => self.shelf_save(crate::message::AfterSave::Continue),
+            ConfirmChoice::Save => self.shelf_save_and_go_on(),
             #[cfg(not(target_arch = "wasm32"))]
             ConfirmChoice::Save => match self.save_target() {
                 // It has a file already, so this is a plain write. The

@@ -12,6 +12,10 @@ use std::time::Duration;
 use super::test_support::*;
 use super::*;
 
+/// The same of a save in a browser's own storage (issue 660).
+#[cfg(test)]
+mod in_browser;
+
 /// An application with its tasks run, as the window's runtime runs them:
 /// what a task answers is sent back, and a window asked to close is noted.
 struct Running {

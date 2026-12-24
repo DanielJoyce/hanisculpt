@@ -430,7 +430,7 @@ impl Hani {
 
     /// Read the project at `path`, and on a refusal say why on the status
     /// line and leave the document as it was.
-    fn read_project(
+    pub(super) fn read_project(
         &mut self,
         path: &std::path::Path,
     ) -> Result<(Document, hani_core::ProjectState), NotOpened> {
@@ -460,7 +460,7 @@ impl Hani {
 
     /// Put a project that was read in place of the document, as the file
     /// at `path`.
-    fn adopt_project(
+    pub(super) fn adopt_project(
         &mut self,
         path: &std::path::Path,
         doc: Document,
@@ -764,7 +764,7 @@ impl Hani {
 
 /// Why a project was not put in place of the document. The words are on the
 /// status line by then; this is what a caller decides by.
-enum NotOpened {
+pub(super) enum NotOpened {
     /// The file could not be opened: gone, or not ours to read.
     Unopenable,
     /// It was opened and this build refused what it holds.

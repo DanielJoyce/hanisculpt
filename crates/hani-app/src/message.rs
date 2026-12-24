@@ -169,7 +169,6 @@ pub enum ShelfMessage {
     Saved {
         name: String,
         result: Result<(), String>,
-        then: AfterSave,
     },
     /// Open a kept sculpt, asking first if there is work to lose.
     Open(String),
@@ -188,14 +187,6 @@ pub enum ShelfMessage {
     },
     /// The sculpt open now, to the computer as a `.hani` download.
     ToComputer,
-}
-
-/// What follows a save in the browser.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AfterSave {
-    Stay,
-    /// The unsaved-work prompt asked, and its action goes ahead.
-    Continue,
 }
 
 /// What a kept sculpt was fetched for.

@@ -4205,6 +4205,31 @@ finest level of up to 256 MB (arithmetic), which is kept until the library
 is read again; one that leans no further than its own half-width, about
 27 MB, and the Stud's is about 4.
 
+### A map that leans past its square (2026-12-24, issue 670)
+
+Such a map was hollow past the square's edge, since a voxel deep in the
+shape was passed over there. Now it is made solid, and a block of voxels
+deep in the shape is known to be so without asking it, past the edge as
+over the square, so there is less to ask and not more.
+
+Release, a cloud container of 4 processors (Xeon at 2.30 GHz), load 2.2 to
+3.7 with nothing else building, `main` (`833df0ec`) and the branch by turns,
+six runs of each. The median of the runs, each the median of 20 stamps set
+down on a ball of 200 voxels (`what_a_stamp_costs` in `solid/relief.rs`),
+milliseconds:
+
+| | Voxels across | Before | After | Blocks asked, before | after |
+|---|---:|---:|---:|---:|---:|
+| Leaning (the ticket's bump) | 64 | 3.9 | **2.6** | 1,891 | 1,312 |
+| Leaning | 180 | 29.5 | **23.5** | 18,470 | 14,751 |
+| Leaning | 240 | 60.6 | **49.0** | 41,131 | 32,469 |
+| Stud / Horn / Shingle | 64 | 1.5 / 1.1 / 1.2 | 1.5 / 1.1 / 1.2 | 714 / 372 / 461 | the same |
+| Stud / Horn / Shingle | 240 | 20.7 / 11.2 / 15.4 | 21.0 / 11.4 / 15.5 | 13,418 / 6,949 / 9,880 | the same |
+
+A whole move in the application, at its largest, by
+`what_a_move_of_a_map_costs`, the median of three runs: Stud 45.9 before and
+46.2 after, Horn 31.5 and 30.4, Shingle 47.3 and 47.4.
+
 ### A copy of a body shares its bricks (2026-12-23, issue 649)
 
 A dense brick of the field was a box, and every copy of a body a copy of all
@@ -5725,3 +5750,23 @@ The two sides of a mirrored stroke by frames came out 0.084 voxels apart
 after a pass at 0.8 (0.033 in round six, 0.0008 stamp by stamp; making the
 first stamp's twin whole gave 0.092). A bump under a brush of 30 at 0.4
 came down 5.39 by frames of two stamps and 4.68 by frames of four or more.
+
+### A deform's list of bricks, from the voxels and not the bricks (issue 682, 2026-12-24)
+
+Where a body can come to was taken from the box of its stored bricks, which
+rounds out to 32 voxels. A taper goes on past the ends of the body, so on a
+thin plate the corner of a brick was thrown many times as far as any of the
+body. It is taken from the box of the voxels now. `rebuild_costs`, release, 7
+runs of each row, before and after by turns and twice over, load 2.5 to 3.9 on
+a cloud container of four processors (Xeon, 2.1 GHz), which is not the machine
+of the tables above. Least / median in ms:
+
+| Row | Before | After |
+|---|---:|---:|
+| A plate 40 mm square and half a voxel thick, tapered to 0.5 | 1,517 / 1,531, 1,503 / 1,529 | 160 / 166, 166 / 178 |
+| The ball of 30 mm, twisted by 90 degrees | 859 / 878, 854 / 863 | 865 / 889, 882 / 921 |
+| The same, painted and masked | 1,544 / 1,658, 1,535 / 1,598 | 1,503 / 1,537, 1,560 / 1,737 |
+
+The sum of every bit is the same in every row. A ball gains nothing: its
+voxels fill the box of its bricks but for part of one, and what the twist
+costs there is the rebuild itself.
