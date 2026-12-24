@@ -67,9 +67,10 @@ changes the numbers in the voxels under it:
   before then (every body for *finer* and *coarser*, the one body for
   *Smooth*; shape, mask or paint, an undo too) and what was being made is
   thrown away, as the status line says; so is it if you open or begin
-  another sculpt. A save made meanwhile holds the model as it was before. A
-  large model catches for a moment as they start and as they end. In a
-  browser the page waits instead.
+  another sculpt. One that finishes while a card is open or the workbench is
+  up waits until you are back at the model. A save made meanwhile holds the
+  model as it was before. A large model catches for a moment as they start
+  and as they end. In a browser the page waits instead.
 - **Clay**, **Flatten** and **Scrape** pull the surface toward a plane under
   the brush. With *Builds up* on, the strength and the pen's pressure set how
   far off the surface Clay's and Scrape's plane is held, and so how fast they

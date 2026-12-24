@@ -100,6 +100,7 @@ pointer path. No renderer is involved, so the upload and draw rows are empty.
 ```bash
 cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_count
 cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_take
+cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
 ```
 
 Fifteen common operations on one large model (issue 667), as two tables. The
@@ -109,6 +110,9 @@ so it need not be alone. The second is times by cause, on the thread that
 draws, and does. **Run the first before making one operation quicker**, to see
 whether others pay for the same thing, and both after a change to a door they
 share. `app/engine_profile.rs`, over the counters of `hani_core::testing::tally`.
+The third is of strokes made while a resample, or a Smooth of the whole body,
+runs beside the window: how long all their messages take, and the longest. Run
+it, alone, after a change to `app/long_work.rs` or to what such a work does.
 
 ### The core's own
 
@@ -4760,6 +4764,28 @@ of `what_the_operations_count` are of every thread and still have it.
 Now all the old ones are held until all the new are made, and the copied mask
 and paint besides. The ceiling is asked before it starts, as it was, and does
 not count that copy.
+
+**A pool of its own.** The review of pull request 678 found that a thread was
+not enough: what the resample shares out went to the one pool of the process,
+and what a stroke shares out was queued behind it, for 2,061.8 ms in one
+message by its probe. The work now has a pool made for it, of as many threads
+as the window's (`cores::pool_beside_the_window`). Measured by
+`what_strokes_take_beside_long_work`: the model at twice the voxel of the table
+above (1,154 dense bricks), six strokes of a 3 mm Draw begun right after the
+press, 144 messages. Release, the machine to itself, one run of each, the first
+with the work put back on the process's pool by hand and nothing else changed.
+The load was 6.72 just after it and 7.69 just after the other.
+
+| Beside the strokes, ms | All, one pool | All, its own | Longest, one pool | Longest, its own |
+|---|---:|---:|---:|---:|
+| Nothing | 98.4 | 99.3 | 3.3 | 3.2 |
+| A resample to half the voxel | 3,091.6 | 646.9 | 1,939.6 | 45.1 |
+| A Smooth of the whole body | 217.6 | 226.9 | 10.9 | 10.5 |
+
+The resample was no slower for it, by the review's probe: 3,174 ms against
+3,161. The strokes are still six times as long as with nothing beside them,
+for the two pools share the same cores. A smaller pool would give the window
+more and the resample less, and was not tried.
 
 ### A merge's paint and the paint carried, by bits (2026-12-23, issue 667)
 

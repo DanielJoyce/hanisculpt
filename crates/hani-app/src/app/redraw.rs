@@ -144,7 +144,8 @@ pub(super) enum Why {
     SmoothBody,
     /// Work on the document on a thread of its own, looked for once a
     /// frame and put in place by the frame it is found
-    /// (`app/long_work.rs`).
+    /// (`app/long_work.rs`). Not while it is done and has to wait, for a
+    /// card to be answered or the workbench to be left.
     LongWork,
     /// What the view shows under a closed sketch being looked at, a
     /// frame's worth to a frame, the line drawn alone until it is done
@@ -218,8 +219,8 @@ impl Hani {
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
             Why::Autosave => self.autosave.in_flight() || self.autosave.awaited(),
-            Why::SmoothBody => self.smooth_body.is_running(),
-            Why::LongWork => self.long_work.is_running(),
+            Why::SmoothBody => self.smooth_body.is_running() && !self.long_work_is_held(),
+            Why::LongWork => self.long_work.is_running() && !self.long_work_is_held(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),
         }

@@ -17,23 +17,35 @@
 //!    what is to be done to the application with what it made.
 //!
 //! The rest is here. Each frame ([`Hani::long_work_frame`]) writes how far it
-//! is on the status line, and when it is done runs the landing, on the
-//! window's thread, unless one of these:
+//! is on the status line, for as long as nothing else has been said there, and
+//! when it is done runs the landing, on the window's thread, unless one of
+//! these:
 //!
 //! - **What it was made from has changed** ([`Witness`]): it is thrown away
 //!   and the status line says so. Never laid over what came after its press.
 //! - **The worker stopped** without an answer, which a panic in it is: the
 //!   status line says so, and the document is as it was.
-//! - **A body is in the hand** ([`Hani::has_a_body_in_hand`]): it waits for
-//!   the frame after. A stroke is not ended under the pen by a work that
-//!   happened to be done.
+//! - **It has to wait** ([`Hani::long_work_is_held`]), and is judged when that
+//!   is over: while a body is in the hand ([`Hani::has_a_body_in_hand`]), so
+//!   that no stroke is ended under the pen; while a card is up
+//!   ([`Hani::modal_open`]), since some hold what they worked out from the
+//!   document, as Split holds its parts; and while the workbench has the
+//!   document aside (`app/workbench.rs`). A work on the piece on the bench is
+//!   of what is there, and does not wait for it.
 //!
 //! Nothing else waits for it. A document may be opened, begun or saved while
 //! it runs, and the window closed: a save writes the document as it is and
 //! not the one being made, another document is a change and so throws the
 //! work away at its end, and a close leaves the thread to the end of the
-//! process. A work that will be thrown away is not stopped: it runs to its
-//! end, and another is refused until then.
+//! process. From the workbench each of them leaves the bench first, and is
+//! then the same. A work that will be thrown away is not stopped: it runs to
+//! its end, and another is refused until then.
+//!
+//! # A pool of its own
+//!
+//! What the work shares out among the cores goes to a pool made for it
+//! (`cores::pool_beside_the_window`) and not to the one the window's own work
+//! goes to, where a stroke's would be queued behind it.
 //!
 //! # In the browser
 //!
@@ -56,8 +68,8 @@ use hani_core::paint::layers::LayerMeta;
 use hani_core::progress::Progress;
 use hani_core::{NodeId, Volume};
 
-use super::Hani;
 use super::in_browser::BROWSER;
+use super::{Hani, cores};
 
 /// What a finished work does to the application, on the window's thread. What
 /// it made is inside it.
@@ -152,6 +164,11 @@ struct Running {
     words: Words,
     of: Of,
     began_with: Witness,
+    /// Whether it is of the piece on the workbench, and not of the document.
+    of_the_piece: bool,
+    /// The last line it wrote on the status line, and the only one it writes
+    /// over.
+    said: String,
     progress: Arc<Progress>,
     answer: Answer,
     /// Held for as long as it runs. See [`Ticket`].
@@ -177,6 +194,9 @@ pub(super) struct LongWork {
     /// The next work is held until the test lets it go. See [`Hold`].
     #[cfg(test)]
     held: Option<Held>,
+    /// As if the machine had no thread left to give.
+    #[cfg(test)]
+    none_left: bool,
 }
 
 impl Default for LongWork {
@@ -186,6 +206,8 @@ impl Default for LongWork {
             threads: !BROWSER,
             #[cfg(test)]
             held: None,
+            #[cfg(test)]
+            none_left: false,
         }
     }
 }
@@ -195,6 +217,15 @@ impl LongWork {
     /// (`app/redraw.rs`).
     pub(super) fn is_running(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// The pool for a work about to begin, if there are threads for one.
+    fn pool(&self) -> Option<rayon::ThreadPool> {
+        #[cfg(test)]
+        if self.none_left {
+            return None;
+        }
+        cores::pool_beside_the_window().ok()
     }
 }
 
@@ -210,8 +241,8 @@ impl Hani {
     }
 
     /// Do `work` beside the window, on what is copied into it from `of` as it
-    /// is now, and say so on the status line. `None` if no thread could be
-    /// started, which the status line says too.
+    /// is now, and say so on the status line. `None` if its threads could not
+    /// be started, which the status line says too.
     #[contracts::debug_requires(!self.long_work.is_running(), "one long work at a time")]
     pub(super) fn begin_long_work(
         &mut self,
@@ -226,19 +257,21 @@ impl Hani {
             let (send, answer) = mpsc::channel();
             #[cfg(test)]
             let held = self.long_work.held.take();
-            let begun =
-                std::thread::Builder::new().name("long work".to_string()).spawn(move || {
+            let begun = self.long_work.pool().and_then(|pool| {
+                let worker = move || {
                     #[cfg(test)]
                     let held = held.inspect(Held::wait);
-                    let landing = work(&telling);
+                    let landing = pool.install(|| work(&telling));
                     #[cfg(test)]
                     if let Some(held) = held {
                         held.worked();
                     }
                     // The window may have closed; nothing then waits for it.
                     let _ = send.send(landing);
-                });
-            if begun.is_err() {
+                };
+                std::thread::Builder::new().name("long work".to_string()).spawn(worker).ok()
+            });
+            if begun.is_none() {
                 self.status = format!("{}: no thread could be started for it", words.not_done);
                 return None;
             }
@@ -246,11 +279,33 @@ impl Hani {
         } else {
             Answer::Here(Some(work(&progress)))
         };
-        self.status = words.doing.clone();
+        let said = words.doing.clone();
+        self.status.clone_from(&said);
         let ticket = Arc::new(());
         let theirs = Ticket(Arc::downgrade(&ticket));
-        self.long_work.running = Some(Running { words, of, began_with, progress, answer, ticket });
+        self.long_work.running = Some(Running {
+            words,
+            of,
+            began_with,
+            of_the_piece: self.on_the_bench(),
+            said,
+            progress,
+            answer,
+            ticket,
+        });
         Some(theirs)
+    }
+
+    /// Whether a work is done and has to wait before it is judged: see the
+    /// module documentation. It asks for no frames meanwhile
+    /// (`app/redraw.rs`), since what it waits for ends by a message.
+    pub(super) fn long_work_is_held(&self) -> bool {
+        let Some(running) = &self.long_work.running else {
+            return false;
+        };
+        let aside = self.on_the_bench() && !running.of_the_piece;
+        matches!(running.answer, Answer::Here(_))
+            && (aside || self.modal_open() || self.has_a_body_in_hand())
     }
 
     /// Once a frame: say how far the work is, or put what it made in place.
@@ -264,17 +319,29 @@ impl Hani {
                 Err(TryRecvError::Disconnected) => running.answer = Answer::Here(None),
                 // The window asks for frames while it runs (`app/redraw.rs`).
                 Err(TryRecvError::Empty) => {
-                    let percent = running.progress.thousandths() / 10;
-                    self.status = format!("{} {percent}%", running.words.doing);
+                    // Only over its own last line: what anything else said
+                    // since, that a save failed for one, stays.
+                    if self.status == running.said {
+                        let percent = running.progress.thousandths() / 10;
+                        running.said = format!("{} {percent}%", running.words.doing);
+                        self.status.clone_from(&running.said);
+                    }
                     return;
                 }
             }
         }
-        if self.has_a_body_in_hand() {
+        if self.long_work_is_held() {
             return;
         }
-        let Some(Running { words, of, began_with, answer: Answer::Here(landing), ticket, .. }) =
-            self.long_work.running.take()
+        let Some(Running {
+            words,
+            of,
+            began_with,
+            of_the_piece,
+            answer: Answer::Here(landing),
+            ticket,
+            ..
+        }) = self.long_work.running.take()
         else {
             return;
         };
@@ -286,6 +353,10 @@ impl Hani {
             self.say(format!("{}: {}", words.not_done, words.stopped));
             return;
         };
+        if of_the_piece && !self.on_the_bench() {
+            self.say(format!("{}: it was of the piece on the workbench", words.not_done));
+            return;
+        }
         if Witness::of(self, of) != began_with {
             self.say(format!("{}: {}", words.not_done, words.changed));
             return;

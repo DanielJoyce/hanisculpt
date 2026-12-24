@@ -4,20 +4,22 @@
 //! becomes of it (issue 460). Each holds the worker back with a [`Hold`] or
 //! waits for its answer by its channel: none sleeps, and none reads a clock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::thread::ThreadId;
 
-use hani_core::BrickCoord;
 use hani_core::paint::layers::Blend;
 use hani_core::testing::{assert_same_bytes, mesh_bytes};
+use hani_core::{BrickCoord, PrimitiveKind};
 use iced::Vector;
 
 use super::super::redraw::Why;
 use super::super::test_support::*;
+use super::super::workbench::Piece;
 use super::super::{BrushKind, DragKind, Tool};
 use super::*;
 use crate::message::{
-    LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton, PointerEvent,
-    SmoothBodyMessage,
+    ConfirmChoice, LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton,
+    PointerEvent, SmoothBodyMessage, WorkbenchMessage,
 };
 
 /// The voxel the documents here are resampled to: twice their own, which is
@@ -110,6 +112,39 @@ fn resampling(app: &mut Hani) -> Hold {
 fn let_it_land(app: &mut Hani, hold: Hold) {
     drop(hold);
     settle_long_work(app);
+}
+
+/// Let the worker go and have its answer come, with a frame after it, while
+/// something it has to wait for is up: it is still to land, and asks for no
+/// frame till then.
+fn let_it_come_and_wait(app: &mut Hani, hold: Hold) {
+    drop(hold);
+    app.long_work.wait_for_the_answer();
+    update(app, Message::Frame);
+    assert!(app.long_work.is_running(), "it did not wait: {}", app.status);
+    assert!(!asks_for_frames(app), "it asks for frames, which cannot end the wait");
+}
+
+/// Whether a long work asks for frames, under either of its names.
+fn asks_for_frames(app: &Hani) -> bool {
+    app.frames_for(Why::LongWork) || app.frames_for(Why::SmoothBody)
+}
+
+/// What it waited for is over: it asks for a frame, and that one takes it.
+fn it_lands_now(app: &mut Hani) {
+    assert!(asks_for_frames(app), "no frame would come to take it");
+    update(app, Message::Frame);
+    assert!(!app.long_work.is_running(), "it still waits: {}", app.status);
+}
+
+/// One of the workbench's buttons.
+fn bench(app: &mut Hani, message: WorkbenchMessage) {
+    update(app, Message::Workbench(message));
+}
+
+/// The two long works there are.
+fn both() -> [Message; 2] {
+    [Message::Resample(COARSER), Message::SmoothBody(SmoothBodyMessage::Applied)]
 }
 
 const THROWN_AWAY: &str = "not resampled: the model changed while it was being resampled";
@@ -447,9 +482,9 @@ fn a_worker_that_dies_says_so_and_leaves_the_document() {
 #[test]
 fn the_status_line_says_how_far_it_is_and_what_came_of_it() {
     let mut app = two_bodies();
-    let hold = resampling(&mut app);
     update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
     let prompt = app.status_shown().0.to_string();
+    let hold = resampling(&mut app);
     assert!(app.frames_for(Why::LongWork), "no frame would come to say it");
     update(&mut app, Message::Frame);
     assert_eq!(app.status, "resampling to 0.500 mm 0%");
@@ -538,4 +573,264 @@ fn a_close_does_not_wait_for_it() {
         matches!(action, iced_runtime::Action::Window(iced_runtime::window::Action::Close(_)))
     });
     assert!(closed, "the window stayed");
+}
+
+/// What the work shares out goes to threads the window's own work never
+/// waits for, as many of them as the window has: on the window's pool a
+/// stroke made meanwhile is queued behind it.
+#[test]
+fn it_shares_its_work_out_on_a_pool_of_its_own() {
+    fn workers() -> HashSet<ThreadId> {
+        rayon::broadcast(|_| std::thread::current().id()).into_iter().collect()
+    }
+    let mut app = two_bodies();
+    let (send, theirs) = mpsc::channel();
+    let words = Words {
+        doing: "counting".into(),
+        not_done: "not counted".into(),
+        stopped: "it stopped",
+        changed: "it changed",
+    };
+    let begun = app.begin_long_work(words, Of::Document, move |_| {
+        send.send(workers()).expect("the test waits");
+        Box::new(|_| ())
+    });
+    assert!(begun.is_some(), "{}", app.status);
+    let theirs = theirs.recv().expect("the work was done");
+    settle_long_work(&mut app);
+    let windows = workers();
+    assert!(theirs.is_disjoint(&windows), "it is on the window's threads");
+    assert_eq!(theirs.len(), windows.len(), "the setting's number of threads");
+}
+
+/// With no thread to be had for it the work is not begun: the status line
+/// says so, the document is as it was, and it is no bar to the next.
+#[test]
+fn with_no_threads_to_be_had_it_is_not_begun_and_says_so() {
+    for message in both() {
+        let mut app = two_bodies();
+        let before = in_a_file(&app);
+        app.long_work.none_left = true;
+        update(&mut app, message.clone());
+        assert!(!app.long_work.is_running(), "{message:?}");
+        assert!(app.status.contains("not "), "{}", app.status);
+        assert!(app.status.ends_with(": no thread could be started for it"), "{}", app.status);
+        assert_same_bytes(&in_a_file(&app), &before, "the document");
+
+        app.long_work.none_left = false;
+        update(&mut app, message);
+        settle_long_work(&mut app);
+        assert!(!app.status.contains("not "), "{}", app.status);
+    }
+}
+
+/// One body in two pieces, for Split.
+fn in_two_pieces() -> Hani {
+    let mut app = app();
+    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    let upper = app.doc.nodes()[0].id;
+    update(&mut app, Message::BodySelected(upper));
+    update(&mut app, Message::BodyMergedDown);
+    assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+    app
+}
+
+/// Split's card holds the parts it found, of the body as it was. An answer
+/// that comes under it waits: confirmed, the parts are the ones of a split
+/// with nothing running, and the work is of a body that is gone; cancelled,
+/// the work lands, and a split asked for then is of what it made.
+#[test]
+fn an_answer_waits_for_the_split_card() {
+    let finer = Message::Resample(super::super::VOXEL_SIZE_MM / 2.0);
+    for message in both().into_iter().chain([finer]) {
+        let mut alone = in_two_pieces();
+        update(&mut alone, Message::BodySplit);
+        update(&mut alone, Message::BodySplitConfirmed);
+        assert_eq!(alone.doc.body_count(), 2, "{}", alone.status);
+        let mut after = in_two_pieces();
+        update(&mut after, message.clone());
+        settle_long_work(&mut after);
+        let landed = in_a_file(&after);
+        update(&mut after, Message::BodySplit);
+        update(&mut after, Message::BodySplitConfirmed);
+        assert_eq!(after.doc.body_count(), 2, "{}", after.status);
+
+        for confirmed in [true, false] {
+            let mut app = in_two_pieces();
+            let before = in_a_file(&app);
+            let hold = app.long_work.hold_the_next();
+            update(&mut app, message.clone());
+            update(&mut app, Message::BodySplit);
+            assert!(app.pending_split.is_some(), "{}", app.status);
+            let_it_come_and_wait(&mut app, hold);
+            assert_same_bytes(&in_a_file(&app), &before, "the document under the card");
+            if confirmed {
+                update(&mut app, Message::BodySplitConfirmed);
+                it_lands_now(&mut app);
+                assert!(app.status.contains("changed while it was being"), "{}", app.status);
+                assert_same_bytes(&in_a_file(&app), &in_a_file(&alone), "the parts");
+            } else {
+                update(&mut app, Message::BodySplitCancelled);
+                it_lands_now(&mut app);
+                assert_same_bytes(&in_a_file(&app), &landed, "what landed");
+                update(&mut app, Message::BodySplit);
+                update(&mut app, Message::BodySplitConfirmed);
+                assert_same_bytes(&in_a_file(&app), &in_a_file(&after), "the parts after it");
+            }
+        }
+    }
+}
+
+/// How far it is goes over its own last line and over nothing else: what a
+/// save said, that it failed above all, is there to be read, and what comes
+/// of the work is still said.
+#[test]
+fn how_far_it_is_does_not_hide_what_was_said_meanwhile() {
+    let folder = Scratch::new("long-work-said");
+    let nowhere = folder.join("no").join("such").join("folder.hani");
+    for (path, says) in [(folder.join("a.hani"), "saved "), (nowhere, "could not write ")] {
+        let mut app = two_bodies();
+        app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+        app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+        let hold = resampling(&mut app);
+        update(&mut app, Message::Frame);
+        assert_eq!(app.status, "resampling to 0.500 mm 0%");
+        app.save_project(&path);
+        let said = app.status.clone();
+        assert!(said.starts_with(says), "{said}");
+        update(&mut app, Message::Frame);
+        assert_eq!(app.status, said, "written over by how far it is");
+        hold.let_it_work();
+        update(&mut app, Message::Frame);
+        assert_eq!(app.status, said, "written over by how far it is");
+        let_it_land(&mut app, hold);
+        assert!(app.status.starts_with("resampled to 0.500 mm"), "{}", app.status);
+    }
+}
+
+/// The workbench sets the document aside. An answer that comes meanwhile is
+/// not judged against the piece on it: it waits, the piece is left alone,
+/// and it is put in the document when that is back.
+#[test]
+fn an_answer_waits_for_the_workbench_to_be_left() {
+    for message in both() {
+        let mut stayed = two_bodies();
+        update(&mut stayed, message.clone());
+        settle_long_work(&mut stayed);
+
+        let mut app = two_bodies();
+        let hold = app.long_work.hold_the_next();
+        update(&mut app, message);
+        bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
+        assert!(app.on_the_bench(), "{}", app.status);
+        let piece = in_a_file(&app);
+        let_it_come_and_wait(&mut app, hold);
+        assert_same_bytes(&in_a_file(&app), &piece, "the piece on the bench");
+        bench(&mut app, WorkbenchMessage::Left);
+        it_lands_now(&mut app);
+        assert!(!app.status.contains("not "), "{}", app.status);
+        assert_same_bytes(&in_a_file(&app), &in_a_file(&stayed), "the document");
+    }
+}
+
+/// A document changed before the bench was opened is a change after it.
+#[test]
+fn a_change_made_before_the_workbench_is_one_after_it() {
+    let mut app = two_bodies();
+    let hold = resampling(&mut app);
+    stroke(&mut app, -30.0);
+    let changed = in_a_file(&app);
+    bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
+    let_it_come_and_wait(&mut app, hold);
+    bench(&mut app, WorkbenchMessage::Left);
+    it_lands_now(&mut app);
+    assert_eq!(app.status, THROWN_AWAY);
+    assert_same_bytes(&in_a_file(&app), &changed, "the document");
+}
+
+/// A work on the piece itself is put in the piece while the bench is up, and
+/// goes with the piece when it is left before that, saying what it was of.
+/// The document is not touched by either.
+#[test]
+fn a_work_on_the_piece_stays_on_the_workbench() {
+    for message in both() {
+        for left_first in [false, true] {
+            let mut app = two_bodies();
+            let before = in_a_file(&app);
+            bench(&mut app, WorkbenchMessage::Opened(Piece::Copy));
+            let piece = in_a_file(&app);
+            let hold = app.long_work.hold_the_next();
+            update(&mut app, message.clone());
+            assert!(app.long_work.is_running(), "{}", app.status);
+            if left_first {
+                bench(&mut app, WorkbenchMessage::Left);
+                let_it_land(&mut app, hold);
+                let says = ": it was of the piece on the workbench";
+                assert!(app.status.ends_with(says), "{}", app.status);
+            } else {
+                let_it_land(&mut app, hold);
+                assert!(!app.status.contains("not "), "{}", app.status);
+                assert!(in_a_file(&app) != piece, "{message:?} is not in the piece");
+                bench(&mut app, WorkbenchMessage::Left);
+            }
+            assert_same_bytes(&in_a_file(&app), &before, "the document");
+        }
+    }
+}
+
+/// New, Open and closing the window, asked for on the workbench with work
+/// unsaved, leave the bench and ask: the answer waits for that card too.
+/// Cancelled, it is put in the document; New gone on with, it is of a
+/// document that went.
+#[test]
+fn new_open_and_close_from_the_workbench_ask_before_it_lands() {
+    let close = Message::CloseRequested(iced::window::Id::unique());
+    for (message, choice) in [
+        (Message::NewSculpt, ConfirmChoice::Cancel),
+        (Message::OpenRequested, ConfirmChoice::Cancel),
+        (close, ConfirmChoice::Cancel),
+        (Message::NewSculpt, ConfirmChoice::Discard),
+    ] {
+        let mut app = two_bodies();
+        app.unsaved = true;
+        let hold = resampling(&mut app);
+        bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
+        update(&mut app, message.clone());
+        assert!(!app.on_the_bench() && app.confirm.is_some(), "{message:?}: {}", app.status);
+        let_it_come_and_wait(&mut app, hold);
+        assert_eq!(app.doc.body_count(), 2, "{message:?}: the model is not back");
+        update(&mut app, Message::ConfirmAnswered(choice));
+        it_lands_now(&mut app);
+        if matches!(choice, ConfirmChoice::Cancel) {
+            assert_eq!(app.doc.voxel_size(), COARSER, "{message:?}: {}", app.status);
+        } else {
+            assert_eq!(app.status, THROWN_AWAY, "{message:?}");
+            assert_eq!(app.doc.body_count(), 1, "{message:?}");
+        }
+    }
+}
+
+/// A save from the workbench is of the model as it is, with the answer still
+/// waiting; that is put in the model after it, and is still to be saved.
+#[test]
+fn a_save_from_the_workbench_is_of_the_model_as_it_is() {
+    let folder = Scratch::new("long-work-bench-save");
+    let path = folder.join("sculpt.hani");
+    let mut app = two_bodies();
+    app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+    app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+    app.project_path = Some(path.clone());
+    let was = digest(&app);
+    let hold = resampling(&mut app);
+    bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
+    let_it_come_and_wait(&mut app, hold);
+    update(&mut app, Message::SaveRequested);
+    let _ = app.settle_saves();
+    assert!(!app.on_the_bench());
+    let mut opened = with_ball(5.0);
+    opened.open_project(&path);
+    assert_eq!(digest(&opened), was, "the file is not of the model as it was: {}", opened.status);
+    it_lands_now(&mut app);
+    assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
+    assert!(app.unsaved, "the resample is not marked to be saved");
 }

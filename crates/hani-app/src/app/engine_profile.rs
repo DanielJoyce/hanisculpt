@@ -11,6 +11,10 @@
 //! the meshes the application made for the renderer. The same operations are
 //! then played again with nothing counted and nothing compared, for the
 //! times. How to run it is in `docs/PERFORMANCE.md`.
+//!
+//! A third table is of the strokes made while a long work runs beside the
+//! window (`app/long_work.rs`): times alone, since how much of the work falls
+//! under them is the machine's to say.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -27,7 +31,7 @@ use super::test_support::*;
 use super::*;
 use crate::message::{
     AddMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent, RevolveMessage,
-    SketchMessage,
+    SketchMessage, SmoothBodyMessage,
 };
 use crate::sketch::Shape;
 
@@ -570,6 +574,51 @@ fn what_the_operations_take() {
         );
     }
     tally::clock(false);
+}
+
+/// How long the window's own messages take while a long work runs beside it:
+/// six short strokes of a 3 mm Draw, with nothing beside them, a resample to
+/// half the voxel, and a Smooth of the whole body. The press that begins the
+/// work is not in them. Run alone, on a machine with nothing else to do:
+///
+/// ```text
+/// cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_strokes_take_beside_long_work() {
+    println!(
+        "| Beside the strokes | Messages | All of them, ms | The longest, ms | It was \
+         | Ran to the last stroke's end |\n|---|---|---|---|---|---|"
+    );
+    for (beside, press) in [
+        ("Nothing", None),
+        ("A resample to half the voxel", Some(Message::Resample(FINE))),
+        ("A Smooth of the whole body", Some(Message::SmoothBody(SmoothBodyMessage::Applied))),
+    ] {
+        let mut app = model(2.0 * FINE, true);
+        take_up(&mut app, BrushKind::Draw, Some(3.0));
+        if let Some(press) = press {
+            update(&mut app, press);
+            assert!(app.long_work.is_running(), "{}", app.status);
+        }
+        let mut meter = Meter::timing(&app);
+        for stroke in 0..6 {
+            let down = 280.0 + 10.0 * stroke as f32;
+            meter.drags(&mut app, &moves((400.0, down), (4.0, 0.0), 10));
+        }
+        let ran = app.long_work.is_running();
+        app.long_work.wait_for_the_answer();
+        let spent = meter.spending;
+        println!(
+            "| {beside} | {} | {:.1} | {:.1} | {} | {} |",
+            spent.messages,
+            ms(spent.whole),
+            ms(spent.longest),
+            spent.longest_was,
+            if ran { "yes" } else { "no" },
+        );
+    }
 }
 
 /// What the table is read by, held to the engine's own comparisons on a small
