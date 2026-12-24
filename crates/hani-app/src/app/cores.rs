@@ -14,7 +14,8 @@
 //! ([`hani_core::calibrate`]) and chooses the fewest threads within a
 //! few parts in a hundred of the fastest. The choice is a setting
 //! (`settings::WORKER_THREADS`), read once as the application starts, which
-//! is when the pool is sized.
+//! is when the pool is sized. Long work beside the window has a pool of its
+//! own, of the same size ([`pool_beside_the_window`]).
 
 use hani_core::calibrate::{self, Trial};
 use iced::Task;
@@ -41,6 +42,19 @@ pub(crate) fn start_pool(threads: Option<usize>) {
     if let Err(why) = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global() {
         log::warn!("the worker threads were not set to {threads}: {why}");
     }
+}
+
+/// A pool for one long work beside the window (`app/long_work.rs`), of as many
+/// threads as the window's own has: the setting as the application started
+/// with it, so that one changed since is "from the next start" here too. Asked
+/// on the window's thread.
+///
+/// A pool of its own because the window waits for its own pool: what a stroke
+/// shares out there is queued behind whatever else is, and behind a resample
+/// one message of a stroke took 2 s (`docs/PERFORMANCE.md`). The relief has
+/// one for the same reason (`hani_core::paint::ball`).
+pub(super) fn pool_beside_the_window() -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    rayon::ThreadPoolBuilder::new().num_threads(rayon::current_num_threads()).build()
 }
 
 /// One choice in the list: a count, or `None` for one a thread.

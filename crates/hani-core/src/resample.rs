@@ -24,6 +24,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
+use crate::progress::{Progress, Shared, Steps};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
@@ -46,7 +47,44 @@ pub(crate) enum Coverage {
     Surface,
 }
 
+/// What one body's resample is counted as: its field, its mask and its paint,
+/// in the order they are done.
+///
+/// By their full bricks, a brick of the field at five to a mask's or a paint's
+/// two, which is about how a resample's time went on a body with all three
+/// (64 parts of a hundred, 9 and 26, over 4,610 bricks of field, 1,246 of mask
+/// and 4,610 of paint; `what_the_operations_take`, in `docs/PERFORMANCE.md`).
+/// Only the field is told a brick at a time: the mask and the paint are told
+/// when each is done.
+#[derive(Debug, Clone, Copy)]
+struct Weights {
+    field: usize,
+    mask: usize,
+    paint: usize,
+}
+
+impl Weights {
+    fn of(volume: &Volume) -> Self {
+        let stats = volume.stats();
+        Self {
+            // One more, so that an empty body is still a step.
+            field: stats.dense_bricks * 5 + 1,
+            mask: stats.mask_dense_bricks * 2,
+            paint: stats.paint_dense_bricks * 2,
+        }
+    }
+
+    fn total(self) -> usize {
+        self.field + self.mask + self.paint
+    }
+}
+
 impl Volume {
+    /// How many steps [`Volume::resampled_telling`] tells for this body.
+    pub(crate) fn resample_steps(&self) -> usize {
+        Weights::of(self).total()
+    }
+
     /// What this volume holds over an inclusive world space box, answered from
     /// the brick structure without sampling.
     pub(crate) fn coverage(&self, minimum: Vec3, maximum: Vec3) -> Coverage {
@@ -85,8 +123,17 @@ impl Volume {
     /// solid regions are recognised from the brick structure and cost nothing.
     /// The work that remains runs across every core.
     pub fn resampled(&self, voxel_size: f32) -> Volume {
+        let progress = Progress::default();
+        self.resampled_telling(voxel_size, &Steps::new(&progress, self.resample_steps()))
+    }
+
+    /// [`Volume::resampled`], telling `steps` the body's
+    /// [`Volume::resample_steps`] as it goes.
+    pub(crate) fn resampled_telling(&self, voxel_size: f32, steps: &Steps) -> Volume {
         assert!(voxel_size > 0.0, "voxel size must be positive");
         let _visiting = tally::during(Part::Visiting(Grid::Field));
+
+        let weights = Weights::of(self);
 
         let mut resampled = Volume::new(voxel_size);
         // Before the empty-field return, not after it: a mask can protect empty
@@ -96,12 +143,15 @@ impl Volume {
             let _visiting = tally::during(Part::Visiting(Grid::Mask));
             resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size));
         }
+        steps.step(weights.mask);
         {
             let _visiting = tally::during(Part::Visiting(Grid::Paint));
             resampled
                 .carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
         }
+        steps.step(weights.paint);
         let Some((world_min, world_max)) = self.world_bounds() else {
+            steps.step(weights.field);
             return resampled;
         };
 
@@ -124,9 +174,13 @@ impl Volume {
         }
 
         let dim = BRICK_DIM as i32;
+        let shared = Shared::new(steps, weights.field, coords.len());
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
             .map_init(FieldRegion::new, |region, coord| {
+                // Told as it is begun, so that a brick with nothing in it,
+                // which leaves early below, is counted too.
+                shared.piece_done();
                 let origin = coord.origin();
                 let brick_min = origin.as_vec3() * voxel_size;
                 let brick_max = (origin + IVec3::splat(dim - 1)).as_vec3() * voxel_size;

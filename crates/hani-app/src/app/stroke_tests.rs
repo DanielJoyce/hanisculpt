@@ -1354,7 +1354,7 @@ fn a_dynamic_radius_keeps_its_proportion_to_the_model() {
     // leave it alone.
     let mut fixed = app();
     let before = fixed.brush.radius;
-    update(&mut fixed, Message::Resample(VOXEL_SIZE_MM / 2.0));
+    resampled_to(&mut fixed, VOXEL_SIZE_MM / 2.0);
     assert_eq!(fixed.brush.radius, before, "a fixed radius must survive a resample");
 
     // On, and the model doubles: the brush should follow it.

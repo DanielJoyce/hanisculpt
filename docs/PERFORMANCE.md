@@ -100,6 +100,7 @@ pointer path. No renderer is involved, so the upload and draw rows are empty.
 ```bash
 cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_count
 cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_take
+cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
 ```
 
 Fifteen common operations on one large model (issue 667), as two tables. The
@@ -109,6 +110,9 @@ so it need not be alone. The second is times by cause, on the thread that
 draws, and does. **Run the first before making one operation quicker**, to see
 whether others pay for the same thing, and both after a change to a door they
 share. `app/engine_profile.rs`, over the counters of `hani_core::testing::tally`.
+The third is of strokes made while a resample, or a Smooth of the whole body,
+runs beside the window: how long all their messages take, and the longest. Run
+it, alone, after a change to `app/long_work.rs` or to what such a work does.
 
 ### The core's own
 
@@ -4640,7 +4644,8 @@ is reading voxels and writing none.
 | A save | 521.8 | 176.3 | 0 | 0 | 0 | 0 | 0 | 345.5 | 176.8 |
 
 The save's rest is the wait for the writer's thread, which does not hold the
-drawing thread. Everything else in the table holds it.
+drawing thread. Everything else in the table holds it. (The resample no longer
+does: "A resample, beside the window", below.)
 
 **Shares**, arithmetic from the two tables. The first column adds the fifteen
 wholes up (19,035 ms), and the masked Move, the merge and the resample are 73%
@@ -4720,6 +4725,68 @@ charged to the field, though it folds paint too. Only the active layer's paint
 is compared for what changed. What of a time is allocation or page faults was
 not separated (scratch made anew for each piece of work would show there). The
 upload and the drawing are not here at all: there is no renderer.
+
+### A resample, beside the window (2026-12-23, issues 460 and 667)
+
+The first of step 4 above (step 3 of issue 667 now). The resample is worked out
+on a thread of its own from a copy of the document (`app/long_work.rs`), and a
+frame puts it in place.
+Nothing in it was made quicker. Measured by `what_the_operations_take`, one run
+of each, release, the machine to itself, the same laptop. The tree before is
+5e8e8725, so these are not the figures of the table above. The load was 7.63
+just after the run before, and 7.69 just after the run with it.
+
+| A resample to half the voxel, ms | Before | After |
+|---|---:|---:|
+| The whole, from the press to the frame that lands it | 3,099.1 | 2,965.4 |
+| The longest message | 3,099.1 | 266.1 |
+
+The other fourteen rows are within 3 in a hundred of what they were, or 5 ms.
+The whole is not quicker: the next section has it from 2,687 to 3,319 ms from
+run to run, with nothing of it changed. The longest message is what this is for.
+
+**What the row says now.** It is the press, the wait for the worker, and one
+frame. The parts are of the drawing thread alone, so the visiting, which is the
+worker's now, is 0 in them, and the wait is in "the rest" (2,709.4). The counts
+of `what_the_operations_count` are of every thread and still have it.
+
+**What still holds the window.**
+
+- **The frame that lands it, 266.1 ms:** 172.2 is meshing every brick of every
+  body and 66.7 scanning. It was in the 3,099 before. Meshing on the worker, or
+  over several frames, would take most of it, and is not done.
+- **The copy at the press, 17.1 ms** of copying here, which is new. A probe of
+  `Document::snapshot` on this model (taken out again; load 4.90) gave 15.3 to
+  18.3 ms, and 0.66 to 0.77 for the field alone, whose bricks are shared. At
+  half the voxel it gave 169.4 to 190.7 ms, and 4.3 to 4.45 for the field. So
+  over 95 in a hundred of it is the mask and the paint, copied whole: issue 661.
+
+**Memory.** The old bodies and the new were both held before, a body at a time.
+Now all the old ones are held until all the new are made, and the copied mask
+and paint besides. The ceiling is asked before it starts, as it was, and does
+not count that copy.
+
+**A pool of its own.** The review of pull request 678 found that a thread was
+not enough: what the resample shares out went to the one pool of the process,
+and what a stroke shares out was queued behind it, for 2,061.8 ms in one
+message by its probe. The work now has a pool made for it, of as many threads
+as the window's (`cores::pool_beside_the_window`). Measured by
+`what_strokes_take_beside_long_work`: the model at twice the voxel of the table
+above (1,154 dense bricks), six strokes of a 3 mm Draw begun right after the
+press, 144 messages. Release, the machine to itself, one run of each, the first
+with the work put back on the process's pool by hand and nothing else changed.
+The load was 6.72 just after it and 7.69 just after the other.
+
+| Beside the strokes, ms | All, one pool | All, its own | Longest, one pool | Longest, its own |
+|---|---:|---:|---:|---:|
+| Nothing | 98.4 | 99.3 | 3.3 | 3.2 |
+| A resample to half the voxel | 3,091.6 | 646.9 | 1,939.6 | 45.1 |
+| A Smooth of the whole body | 217.6 | 226.9 | 10.9 | 10.5 |
+
+The resample was no slower for it, by the review's probe: 3,174 ms against
+3,161. The strokes are still six times as long as with nothing beside them,
+for the two pools share the same cores. A smaller pool would give the window
+more and the resample less, and was not tried.
 
 ### A merge's paint and the paint carried, by bits (2026-12-23, issue 667)
 

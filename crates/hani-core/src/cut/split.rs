@@ -904,8 +904,9 @@ impl Document {
                 // A coordinate the source no longer holds emits nothing rather
                 // than panicking. **The plan is only valid while the document
                 // stands still**, which the preview card guarantees by being
-                // modal; this is what keeps a stale plan a wrong answer instead
-                // of a crash.
+                // modal, and by whatever the application does beside its window
+                // waiting for the card (`app/long_work.rs`); this is what keeps
+                // a stale plan a wrong answer instead of a crash.
                 let Some(brick) = volume.brick(*coord) else {
                     return Vec::new();
                 };
