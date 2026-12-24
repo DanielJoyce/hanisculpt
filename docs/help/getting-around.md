@@ -652,9 +652,15 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   Until you choose one, it is kept: the new session saves aside under the
   next free name (`autosave-2.hani` and on), and a save of other work
   leaves it to be offered again. Several waiting are offered the newest
-  first. If the saving aside fails, on a full disk say, the status line
-  says so once, and it is tried again every two minutes or so. With nine waiting nothing more is saved aside, and the status line
-  says the autosave is off until you recover or discard one. Quitting
+  first. It is written in the background, about every two minutes, begun
+  when your hand has been still for three seconds; you can go on working,
+  and what you do after it began goes in the next one. A sculpt that takes
+  more than half the memory ceiling (below) is the exception: what you do
+  to it stops the saving aside, which begins again when you next pause. If
+  the saving aside fails, on a full disk say, the status line says so
+  once, and it is tried again every two minutes or so. With nine waiting
+  nothing more is saved aside, and the status line says the autosave is
+  off until you recover or discard one. Quitting
   without saving, when you choose to let the work go, leaves no autosave
   of that session. A restart into an update on which you let unsaved work
   go keeps its last autosave, and the next start offers it.

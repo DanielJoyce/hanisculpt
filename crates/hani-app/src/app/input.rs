@@ -7,6 +7,7 @@
 use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
 use super::*;
+use contracts::debug_requires;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
@@ -438,6 +439,7 @@ impl Hani {
         }
     }
 
+    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     pub(super) fn on_pointer(&mut self, event: PointerEvent) {
         // Fingers become the mouse's events, or the view's: `app/touch.rs`.
         if let PointerEvent::Touch { finger, phase, position, size } = event {

@@ -54,7 +54,7 @@ pub(super) enum Phase {
     Upload,
     /// The renderer encoding its passes: the draw calls.
     Encode,
-    /// Saving in the background's place: an autosave on this thread.
+    /// An autosave begun: the copy of the document it is written from.
     Save,
 }
 

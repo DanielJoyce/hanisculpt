@@ -98,12 +98,12 @@ use crate::volume::{Volume, VolumeStats};
 pub(crate) mod charge;
 #[cfg(test)]
 mod charge_tests;
-mod pieces;
 mod sections;
+pub(crate) mod streams;
 pub use charge::MAX_DOCUMENT_BYTES;
 use charge::{BrickOf, Charge, OverCeiling};
-pub use pieces::Pieces;
 pub use sections::Section;
+use streams::Wanted;
 
 /// Magic bytes. Long enough that a truncated or mistyped file is rejected
 /// immediately rather than part way through a brick.
@@ -509,6 +509,8 @@ pub enum ProjectError {
     UnreadableSection(Section),
     /// The file ended in the middle of something.
     Truncated,
+    /// Nobody wants the file being written any more ([`write_while`]).
+    GivenUp,
 }
 
 /// Where in a document its running memory total passed the ceiling.
@@ -670,17 +672,25 @@ pub fn write_under(
     state: &ProjectState,
     ceiling: u64,
 ) -> Result<()> {
-    // A piece at a time, by the one encoder there is: `project/pieces.rs`.
-    let mut pieces = Pieces::begin(doc, ceiling)?;
-    let mut piece = Vec::new();
-    loop {
-        piece.clear();
-        let done = pieces.next(&mut piece, doc, state, pieces::WHOLE_PIECE)?;
-        out.write_all(&piece)?;
-        if done {
-            break;
-        }
-    }
+    write_while(out, doc, state, ceiling, &|| true)
+}
+
+/// [`write_under`] for as long as `wanted` says the file is wanted, which it
+/// is asked about every megabyte that goes out and every painted brick.
+/// Once it says no the write ends with [`ProjectError::GivenUp`], and what
+/// went out is no file.
+pub fn write_while(
+    out: &mut impl Write,
+    doc: &Document,
+    state: &ProjectState,
+    ceiling: u64,
+    wanted: &dyn Fn() -> bool,
+) -> Result<()> {
+    let wanted = Wanted(wanted);
+    refuse_what_could_not_be_read_back(doc, ceiling)?;
+    write_head(out, doc, state)?;
+    streams::write(out, doc, wanted)?;
+    sections::write(out, doc, state, wanted)?;
     out.flush()?;
     Ok(())
 }
@@ -694,7 +704,7 @@ pub fn write_under(
 /// stream follows its bricks immediately, so the two are one
 /// section per body rather than two sections over the document. That is what
 /// lets the reader take them in one forward pass, and it is why the mask
-/// could never have been a trailer. See `project/pieces.rs` for the streams.
+/// could never have been a trailer. See `project/streams.rs` for the streams.
 fn write_head(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
     out.write_all(MAGIC)?;
     write_u16(out, CONTAINER_VERSION)?;
@@ -771,8 +781,7 @@ fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()
 /// suite still green. That is the exact shape of the save gate this file's
 /// history is about. `GrowthGuard::of` in `body.rs` is a `#[cfg(test)]`
 /// constructor for the same reason and says so. The application's tests
-/// reach it by [`write_under`] and [`Pieces::begin`] with a ceiling of
-/// their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
+/// reach it by [`write_under`] with a ceiling of their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
 fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
     let mut charge = Charge::under(limit);
     let censuses: Vec<(&Volume, VolumeStats)> =
@@ -3385,8 +3394,8 @@ mod tests {
 
     // ---------------------------------------------------------------------
     // The sections, read and written by the table in `project/sections.rs`.
-    // Every one of the five round trips to the bit in the property of
-    // `project/pieces.rs`; these are the files no writer makes.
+    // Every set of the five round trips to the bit in the tests of
+    // `project/streams.rs`; these are the files no writer makes.
     // ---------------------------------------------------------------------
 
     /// `bytes` with one more section on the end: its tag, the length given,

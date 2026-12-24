@@ -509,8 +509,9 @@ impl Message {
                 lets_a_stroke_go_on: true,
                 waits_for_a_save: true,
             },
-            // A save is down, or is not. Its line is said over a prompt, and
-            // it comes in the middle of whatever is being done, which goes on.
+            // A save or an autosave is down, or is not. Its line is said over a
+            // prompt, and it comes in the middle of whatever is being done,
+            // which goes on.
             Message::SaveAnswered => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,

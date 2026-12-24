@@ -37,6 +37,7 @@
 use std::io::{Read, Write};
 
 use super::charge::{Charge, Refused};
+use super::streams::Wanted;
 use super::{Charged, ProjectError, ProjectState, Result, read_u64, write_u64};
 use crate::body::{Document, Node, NodeId};
 
@@ -76,13 +77,17 @@ struct Row {
     section: Section,
     tag: [u8; 8],
     cap: u64,
-    /// The section's bytes, or `None` where the document has nothing for it.
-    encode: fn(&Document, &ProjectState) -> Option<Vec<u8>>,
+    /// The section, as bytes. One that can be long in the making (the paint,
+    /// the layers) looks at whether it is still wanted as it goes.
+    encode: fn(&Document, &ProjectState, Wanted) -> Encoded,
     /// The section's bytes into the document and the state, what they hold
     /// in memory charged to the document's total as they are read (the paint
     /// and the layers; the rest hold what their bytes hold, under their cap).
     decode: fn(&[u8], &mut Document, &mut ProjectState, &mut Charge) -> Decoded,
 }
+
+/// A section's bytes, or `None` where the document has nothing for it.
+type Encoded = Result<Option<Vec<u8>>>;
 
 /// What a row's decoder made of its bytes.
 type Decoded = std::result::Result<(), Refused>;
@@ -112,21 +117,21 @@ const TABLE: [Row; 5] = [
         section: Section::References,
         tag: *b"HANIREFS",
         cap: crate::reference::MOST_SECTION_BYTES,
-        encode: |_, state| state.references.encode(),
+        encode: |_, state, _| Ok(state.references.encode()),
         decode: decode_references,
     },
     Row {
         section: Section::Combine,
         tag: *b"HANIBOOL",
         cap: crate::combine::MOST_SECTION_BYTES,
-        encode: |doc, _| crate::combine::encode(doc),
+        encode: |doc, _, _| Ok(crate::combine::encode(doc)),
         decode: decode_combine,
     },
     Row {
         section: Section::Symmetry,
         tag: *b"HANISYMM",
         cap: crate::symmetry_frames::MOST_SECTION_BYTES,
-        encode: |doc, _| crate::symmetry_frames::encode(doc),
+        encode: |doc, _, _| Ok(crate::symmetry_frames::encode(doc)),
         decode: decode_symmetry,
     },
 ];
@@ -142,9 +147,14 @@ fn row(section: Section) -> &'static Row {
 }
 
 /// Every section the document has something for, down the table.
-pub(super) fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
+pub(super) fn write(
+    out: &mut impl Write,
+    doc: &Document,
+    state: &ProjectState,
+    wanted: Wanted,
+) -> Result<()> {
     for row in &TABLE {
-        let Some(bytes) = (row.encode)(doc, state) else {
+        let Some(bytes) = (row.encode)(doc, state, wanted)? else {
             continue;
         };
         let length = bytes.len() as u64;
@@ -157,7 +167,7 @@ pub(super) fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) 
         }
         out.write_all(&row.tag)?;
         write_u64(out, length)?;
-        out.write_all(&bytes)?;
+        super::streams::write_made(out, &bytes, wanted)?;
     }
     Ok(())
 }
@@ -230,13 +240,13 @@ fn read_tag(input: &mut impl Read) -> Result<Option<[u8; 8]>> {
 
 /// Each body's paint where it is one plain layer, and nothing for a body
 /// with a stack, whose paint is all in [`Section::Layers`].
-fn encode_paint(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
+fn encode_paint(doc: &Document, _: &ProjectState, wanted: Wanted) -> Encoded {
     let empty = crate::paint::field::PaintField::default();
     let fields: Vec<&crate::paint::field::PaintField> = doc
         .bodies()
         .map(|(_, volume)| if volume.layers().is_plain() { volume.paint() } else { &empty })
         .collect();
-    crate::paint::file::encode(fields.iter().copied())
+    crate::paint::file::encode_while(fields.iter().copied(), wanted)
 }
 
 fn decode_paint(
@@ -253,12 +263,12 @@ fn decode_paint(
 }
 
 /// Each body's stack, or nothing for a body whose paint is one plain layer.
-fn encode_layers(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
+fn encode_layers(doc: &Document, _: &ProjectState, wanted: Wanted) -> Encoded {
     let stacks: Vec<_> = doc
         .bodies()
         .map(|(_, volume)| (!volume.layers().is_plain()).then(|| volume.layer_state()))
         .collect();
-    crate::paint::layer_file::encode(&stacks)
+    crate::paint::layer_file::encode_while(&stacks, wanted)
 }
 
 fn decode_layers(

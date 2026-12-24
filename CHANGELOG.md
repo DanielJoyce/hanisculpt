@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Changed: your work is saved aside while you go on working
+
+The copy kept against a crash was given up at whatever you did while it was
+being written, a move of the pointer over the model among them, and begun again
+at your next pause. On a large model, whose copy takes a second or two, one who
+paused only briefly could go a long time with none newer. It is now written
+from the sculpt as it was when it began, beside whatever you do next, and
+beginning it no longer makes a large model miss frames.
+
+A sculpt that takes more than half the memory ceiling is the exception: there
+is no room for a second copy of it, so what you do still stops the saving
+aside, which begins again at your next pause.
+
 ### Changed: finer and coarser are quicker, and no longer hold the window
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until

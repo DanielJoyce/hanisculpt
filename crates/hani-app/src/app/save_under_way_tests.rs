@@ -8,28 +8,10 @@ use iced_runtime::Action;
 use iced_runtime::futures::futures::StreamExt;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use super::test_support::*;
 use super::*;
-
-/// The writing thread, kept busy until this is dropped, so that a save asked
-/// for meanwhile stays under way for as long as a test wants it to.
-struct HeldBack {
-    _until: Sender<()>,
-}
-
-impl HeldBack {
-    fn of(app: &Hani) -> Self {
-        let (until, let_go) = channel::<()>();
-        let held = app.autosave.writer.start("held back", move || {
-            let _ = let_go.recv();
-        });
-        held.expect("a thread to hold the writer back with");
-        Self { _until: until }
-    }
-}
 
 /// An application with its tasks run, as the window's runtime runs them:
 /// what a task answers is sent back, and a window asked to close is noted.
@@ -133,7 +115,6 @@ fn nothing_is_said_to_be_saved_before_it_is() {
     let mut it = Running::new("save-says");
     let path = it.path.clone();
     it.app.write_autosave();
-    it.app.autosave.settle();
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
 
@@ -158,7 +139,6 @@ fn a_save_that_fails_late_puts_the_marker_back() {
         let mut it = Running::new("save-fails-late");
         let path = it.path.clone();
         it.app.write_autosave();
-        it.app.autosave.settle();
         let held = HeldBack::of(&it.app);
         it.save_to(&path);
         if changed {
@@ -471,7 +451,7 @@ fn a_file_saved_after_all_is_not_said_to_have_failed() {
     block_the_rename(&path);
     drop(held);
     // The first is written, and the second not begun before it is answered.
-    it.app.autosave.settle();
+    it.app.autosave.writer.settle();
     std::fs::remove_dir_all(&path).expect("the folder in the file's place");
     it.run();
     let said = &it.app.status;
@@ -513,19 +493,19 @@ fn a_choice_that_waited_for_a_save_asks_about_what_was_done_since() {
     }
 }
 
-/// An autosave part way through is given up for a save, and does not land
-/// after it: with the save down there is no net.
+/// An autosave under way is given up for a save, which waits for none of it at
+/// the press, and does not land after it: with the save down there is no net.
 #[test]
 fn an_autosave_under_way_does_not_outlive_a_save() {
     let mut it = Running::new("autosave-then-save");
     let path = it.path.clone();
-    assert!(it.app.begin_autosave(), "the fixture needs an autosave under way");
     let held = HeldBack::of(&it.app);
+    let _ = it.app.begin_autosave();
+    assert!(it.app.autosave.in_flight(), "the fixture needs an autosave under way");
     it.save_to(&path);
     assert!(!it.app.autosave.in_flight(), "the autosave went on beside the save");
     drop(held);
     it.run();
-    it.app.autosave.settle();
 
     assert!(path.is_file(), "{}", it.app.status);
     assert!(!wrote_a_net(&it.app), "the autosave landed after the save");
@@ -578,23 +558,24 @@ fn the_answer_reaches_a_document_put_aside_by_the_workbench() {
     }
 }
 
-/// With no room under the memory ceiling for a copy, a save is written where
-/// it is asked for: slower, and never past the ceiling.
+/// With no room under the memory ceiling for a copy that does not share its
+/// bricks, a save is waited for where it is asked for, so that nothing changes
+/// one: slower, and never past the ceiling.
 #[test]
-fn with_no_room_for_a_copy_a_save_is_written_at_the_press() {
+fn with_no_room_for_a_copy_a_save_is_waited_for_at_the_press() {
     let mut it = Running::new("save-in-place");
     let path = it.path.clone();
     let charged = hani_core::project::charged(&it.app.doc);
     with_ceiling(&mut it.app, charged * 2 - 1);
     it.app.write_autosave();
     it.save_to(&path);
-    assert!(!it.app.saves.under_way(), "a copy was made past the ceiling");
+    assert!(!it.app.saves.under_way(), "the window went on with a copy past the ceiling");
     assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
     assert!(path.is_file() && !it.app.unsaved && !wrote_a_net(&it.app));
 
     with_ceiling(&mut it.app, charged * 2);
     it.save_to(&path);
-    assert!(it.app.saves.under_way(), "with room for a copy it was written at the press");
+    assert!(it.app.saves.under_way(), "with room for a copy it was waited for");
 
     // Room for that copy and not for another beside it.
     let second = it.folder.join("second.hani");

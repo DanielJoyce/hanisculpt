@@ -46,9 +46,10 @@
 //!   tremor of the pen is not something it does.
 //! - **Work on another thread that answers with a `Task`** (an import, the
 //!   worker threads measured, an update fetched, a file read): its answer
-//!   is a message. Work whose result is looked for on a frame instead is on
-//!   the list as long as it runs: the relief of `app/shape_reading.rs`, the
-//!   crash net written in pieces, and long work on the document
+//!   is a message, a save's and the crash net's among them
+//!   (`app/writer.rs`). Work whose result is looked for on a frame instead
+//!   is on the list as long as it runs: the relief of
+//!   `app/shape_reading.rs`, and long work on the document
 //!   (`app/long_work.rs`).
 //!
 //! # What was relied on
@@ -56,9 +57,8 @@
 //! "Frames stop when the compositor stops asking" was relied on in two
 //! places, and both still hold. The crash net (`Hani::maybe_autosave`) used
 //! the frame tick as its clock and said it stalled on a minimised window;
-//! the clock is now the timer, which does not stall, and the pieces still
-//! go a frame at a time, so a write begun on a hidden window waits there
-//! for it to be shown, as everything on this list does. And
+//! the clock is now the timer, which does not stall, and nothing of the
+//! write waits for a frame. And
 //! `docs/DRIVING-THE-APP.md` says a locked session draws nothing: still so,
 //! as a locked compositor sends no redraws whatever the application asks.
 //!
@@ -69,7 +69,7 @@
 
 use std::sync::Arc;
 
-use iced::Subscription;
+use iced::{Subscription, Task};
 use web_time::Instant;
 
 use super::Hani;
@@ -136,9 +136,6 @@ pub(super) enum Why {
     /// relief's workers are the core's (`hani_core::paint::ball`) and have
     /// no way to wake the window, so this is a term and not a message.
     ShapeReading,
-    /// The crash net being written, a piece a frame, and then until what it
-    /// came to has been heard (`app/autosave.rs`).
-    Autosave,
     /// A body being smoothed all over (`app/smooth_body.rs`), which is a
     /// [`Why::LongWork`] with a name of its own.
     SmoothBody,
@@ -164,7 +161,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 17] = [
+    pub(super) const ALL: [Why; 16] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -174,7 +171,6 @@ impl Why {
         Why::Explode,
         Why::Airbrush,
         Why::Replay,
-        Why::Autosave,
         Why::SmoothBody,
         Why::LongWork,
         Why::Look,
@@ -218,7 +214,6 @@ impl Hani {
                         .bodies()
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
-            Why::Autosave => self.autosave.in_flight() || self.autosave.awaited(),
             Why::SmoothBody => self.smooth_body.is_running() && !self.long_work_is_held(),
             Why::LongWork => self.long_work.is_running() && !self.long_work_is_held(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
@@ -234,6 +229,37 @@ impl Hani {
     /// Whether the window asks for a frame at every refresh of the display.
     pub(super) fn wants_frames(&self) -> bool {
         self.why_frames().is_some()
+    }
+
+    /// Whether the frame about to be handled may change the document by
+    /// itself: what is under way goes on in it, and no message says so. For
+    /// a crash net past half the memory ceiling, which has to let its copy go
+    /// first (`Hani::give_up_a_crowded_autosave`).
+    pub(super) fn a_frame_may_change_the_document(&self) -> bool {
+        Why::ALL.into_iter().any(|why| match why {
+            Why::Gesture | Why::Rows | Why::Touch | Why::Airbrush | Why::Replay => {
+                self.frames_for(why)
+            }
+            // Its buttons do what keys do; its cap only turns the view.
+            Why::Puck => self.spacemouse.presses_pending(),
+            // What was read is filed beside the bricks; what waited for it is
+            // laid in them.
+            Why::ShapeReading => {
+                !self.painting.waiting.is_empty()
+                    || self.doc.bodies().any(|(_, volume)| volume.films_wait_for_relief())
+            }
+            // They say so themselves, when they put in place what they made
+            // (`Hani::long_work_frame`).
+            Why::SmoothBody | Why::LongWork => false,
+            // The message that is owed the frame has said so already.
+            Why::Owed => false,
+            Why::FirstFrame
+            | Why::Flight
+            | Why::Explode
+            | Why::PenReadout
+            | Why::Thumbnail
+            | Why::Look => false,
+        })
     }
 
     /// When the next thing kept for later is due, if anything is: what the
@@ -317,11 +343,12 @@ impl Hani {
 
     /// Something kept for later came due, or the puck was touched. What is
     /// due is done; the puck is looked at by the frame this message is owed.
-    pub(super) fn woken(&mut self) {
+    pub(super) fn woken(&mut self) -> Task<Message> {
         let timed = self.phases.enter(super::phases::Phase::Save);
-        self.maybe_autosave();
+        let autosaved = self.maybe_autosave();
         self.phases.leave(timed);
         self.keep_lighting_when_still();
+        autosaved
     }
 
     /// The frame is handled, and what `update` does after every message

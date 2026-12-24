@@ -240,6 +240,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use web_time::Instant;
 
+use contracts::debug_requires;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
@@ -1029,7 +1030,7 @@ pub struct Hani {
     ceiling: u64,
     /// When the crash net was last written. See [`Hani::maybe_autosave`].
     last_autosave: Instant,
-    /// A crash net being written a piece a frame. See `app/autosave.rs`.
+    /// The crash net being written. See `app/autosave.rs`.
     autosave: autosave::Autosave,
     /// The saves being written, and what waits for them. See
     /// `app/saving.rs`.
@@ -2661,6 +2662,7 @@ impl Hani {
     /// cleared by open, resample and reset, so the marker would have to be
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
+    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn undo(&mut self) {
         if !self.settled_for_a_history_step() {
             return;
@@ -2678,6 +2680,7 @@ impl Hani {
         }
     }
 
+    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn redo(&mut self) {
         if !self.settled_for_a_history_step() {
             return;
@@ -2844,8 +2847,7 @@ impl Hani {
             self.dock_let_go();
         }
         if let Message::Wake = message {
-            self.woken();
-            return Task::none();
+            return self.woken();
         }
         // How a pen was held, which is no action and passes every guard
         // below. See `app/pen.rs`.
@@ -2862,6 +2864,12 @@ impl Hani {
         {
             self.pen_button(button, pressed);
             return Task::none();
+        }
+        // Before anything below, which may change the document: past half the
+        // memory ceiling a crash net being written lets its copy go. See
+        // `app/autosave.rs`.
+        if self.may_change_the_document(&message) {
+            self.give_up_a_crowded_autosave();
         }
         // A number's slider and its field send what they set inside a
         // `FieldSet`, which says which draft to let go and what its release
@@ -2900,14 +2908,6 @@ impl Hani {
         // A browser warns before the page is left with work unsaved; on
         // the desktop this does nothing. See `app/shelf.rs`.
         self.warn_if_unsaved();
-        // **A crash net being written in pieces is of the document as it
-        // was when the first piece was made.** Anything but the frame tick
-        // may be about to change it, so the write is given up before the
-        // message is acted on and begun again at the next pause. See
-        // `app/autosave.rs`.
-        if self.autosave.in_flight() && !matches!(message, Message::Frame) {
-            self.give_up_autosave();
-        }
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
         // `pointer_in`. A key or the pen's Smooth or Invert changing in a
@@ -3085,7 +3085,7 @@ impl Hani {
                 // `app/airbrush.rs`.
                 self.airbrush_frame();
                 let timed = self.phases.enter(phases::Phase::Save);
-                self.maybe_autosave();
+                let autosaved = self.maybe_autosave();
                 self.phases.leave(timed);
                 self.request_a_thumbnail();
                 // The frame's timings are closed off, and a replay takes its
@@ -3104,6 +3104,7 @@ impl Hani {
                 // And the compositor for the pen, as that is asked: once.
                 // See `app/pen.rs`.
                 let tasks = Task::batch([
+                    autosaved,
                     self.ask_the_monitor(),
                     self.ask_for_the_pen(),
                     self.replay_frame(),
@@ -3350,6 +3351,8 @@ impl Hani {
                         // (issue 558). Taking it only for what was let go
                         // waits for the close to ask again (issue 568).
                         if self.document_unsaved() {
+                            // One still being written ends with the process.
+                            self.autosave.writer.settle();
                             return flushed.chain(iced::window::close(id));
                         }
                         return flushed.chain(self.close_for_good(id));
@@ -4289,7 +4292,10 @@ impl Hani {
                     return self.begin_save(path);
                 }
             }
-            Message::SaveAnswered => return self.save_may_be_done(),
+            Message::SaveAnswered => {
+                self.hear_the_autosave();
+                return self.save_may_be_done();
+            }
             Message::ExportRequested(format) => {
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
