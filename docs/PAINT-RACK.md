@@ -128,8 +128,9 @@ flatten. Pressing a layer makes it active.
 volume's own paint field, so every tool, touch, stroke record and undo
 that wrote the paint before writes the active layer now, unchanged. The
 other layers sit beside it. A body with one plain layer (Normal, full
-opacity, shown) is exactly what a body was before: no composite, no
-extra bytes in the file, nothing extra in a frame. Sixteen layers a body.
+opacity, shown) is exactly what a body was before: no composite, nothing
+extra in a frame, and, until it is renamed or locked, no extra bytes in
+the file. Sixteen layers a body.
 
 **The composite.** Put together in `Volume::drain_dirty`, brick by brick,
 in the bricks anything marked dirty, before they are meshed; the mesher
@@ -155,12 +156,15 @@ layer's id. A change to the stack (add, duplicate, delete, move, merge,
 flatten, a name, blend, opacity, eye or lock) is one entry holding the
 whole stack before it. A drag of the opacity, or a name typed, is one
 entry however many messages it is, by a revision count the history
-keeps.
+keeps. A stroke keeps the layer it was pressed on: anything pressed in
+LAYERS ends a stroke in hand first, as one entry, and then acts, and
+`Volume`'s doors to the stack hold it by a contract (issue 684).
 
 **The file.** A section of its own, `HANILAYR`, after the paint's
-(`paint/layer_file.rs`), written only where a body has more than one
-plain layer. A body whose paint is one plain layer is in the paint
-section, `HANIPAIN`, and opens as one layer, "Paint".
+(`paint/layer_file.rs`), written only where a body's layers say something
+its paint alone does not: a second layer, or anything changed of the only
+one, its name and its lock too (issue 708). Any other body's paint is in
+the paint section, `HANIPAIN`, and opens as one layer, "Paint".
 
 **What reads which.** The renderer, the exports (PLY colours, the
 texture bake, the 3MF filament choice) and Pick from model read what is
@@ -1106,6 +1110,16 @@ Readers, asked whether a ghost could mislead them:
   the fill, 772 voxels more than main's fill, every one a ghost and none
   drawn (the reviewer counted it as 1,584 voxels on the seeded face
   against 1,366). A fill now paints no ghost.
+
+  Off the shell a voxel is painted when any of the neighbours nearest the
+  surface, of its twenty-six, is painted, and at no other time
+  (`through_the_band`, issue 686). Until 2026-12-24 a voxel was asked only
+  from across its faces, so on a field with any grain on it what was painted
+  hung on the order of a hash set, a few voxels in some thousands, and a voxel
+  led down to across an edge or a corner alone stayed bare. Those are few and
+  deep: on balls worked with 240 dabs of a brush the review of pull request
+  692 counted 1 voxel more in 1,200 to 8,600, each 2.5 voxels or more from the
+  surface, and as many bare spots as before with the surface moved in to them.
 
   A fill reaches what is joined to where it was poured by drawn surface,
   or across a gap of a voxel or so where every voxel it stands on is a

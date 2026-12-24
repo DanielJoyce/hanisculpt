@@ -89,10 +89,13 @@ fn share(tool: Tool, protection: u8) -> f32 {
     }
 }
 
-/// Lay `tool` once at [`FRONT`], as one undo stroke.
+/// Lay `tool` once at [`FRONT`], as one undo stroke; but a coat, which makes
+/// a layer, outside one, as its undo is of the layer.
 fn lay(volume: &mut Volume, tool: Tool) {
     let pigment = Pigment { opacity: 1.0, ..Pigment::default() };
-    volume.begin_stroke();
+    if !matches!(tool, Tool::Coat) {
+        volume.begin_stroke();
+    }
     match tool {
         Tool::Brush => {
             let brush = Brush { kind: BrushKind::Paint, radius: 3.0, ..Brush::default() };
