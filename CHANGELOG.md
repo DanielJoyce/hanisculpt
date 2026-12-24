@@ -160,6 +160,14 @@ On a small part, or on thin or uneven ground, a map about as wide as what
 it was set on could be set down with square pieces of it missing. It no
 longer is. Elsewhere what is set down is the same as before.
 
+### Fixed: a displacement map over the edge of a model is whole
+
+Set down where the model ends under it, a map was draped down a cliff that
+is not there: part of its shape stood by itself further down, and the side of
+the model was left marked, or hollow close under it. *Stud*, *Horn*, *Shingle*
+and maps of your own now stand out past the edge in one piece, as if the
+surface went on level.
+
 ### Fixed: a displacement map that leans past its square is solid there
 
 A map of your own whose shape leans out past the edge of its square, and is
