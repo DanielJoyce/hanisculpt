@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What it costs to rebuild a body's field on another lattice: a resample
-//! finer, a little finer and coarser, a turn, a scale, a shift by part of a
-//! brick, and a twist (issue 667).
+//! finer, a little finer and coarser, a quarter turn and a free one, a scale,
+//! a shift by part of a brick, and a twist (issue 667).
 //!
 //! ```text
 //! cargo run --release -p hani-core --example rebuild_costs
@@ -12,22 +12,26 @@
 //! The first word after it is how many runs of each row are timed, seven if
 //! there is none, and the rest pick the rows with any of them in the name.
 //!
-//! On a ball 30 mm in radius at 0.125 mm a voxel, with no mask and no paint,
-//! so that what is timed is the field. Each row is the least and the median
-//! of the runs, and beside them the processor time a run took over every
-//! thread (Linux only, from the kernel's count of hundredths of a second). It
-//! uses the public interface alone, so the same file times the tree before a
+//! On three balls at 0.125 mm a voxel: one 30 mm in radius with no mask and no
+//! paint, so that what is timed is the field; the same one painted all over
+//! and half masked, the rows that begin "painted"; and one of 3 mm painted and
+//! masked the same way, "small". Each row is the least and the median of the
+//! runs, and beside them the processor time a run took over every thread
+//! (Linux only, from the kernel's count of hundredths of a second). It uses
+//! the public interface alone, so the same file times the tree before a
 //! change.
 //!
-//! Each row also prints how many bricks it made of each kind and a sum of
-//! every bit of the field in them: the same before and after a change is the
-//! same answer.
+//! Each row also prints how many bricks it made of each kind, full and of one
+//! value, and a sum of every bit in them: the same before and after a change
+//! is the same answer.
 
 use glam::{IVec3, Quat, Vec3};
 use web_time::Instant;
 
 use hani_core::brick::BrickCoord;
 use hani_core::deform::{Axis, DeformKind, Deformation};
+use hani_core::orientation::{AxisRotation, Facing};
+use hani_core::paint::field::PaintRegion;
 use hani_core::region::FieldRegion;
 use hani_core::{Similarity, Volume};
 
@@ -36,20 +40,31 @@ fn fold(sum: &mut u64, value: u32) {
     *sum = (*sum ^ u64::from(value)).wrapping_mul(0x0000_0100_0000_01b3);
 }
 
-/// Which bricks a volume stores, and every bit of its field in them.
+/// Which bricks a volume stores, and every bit of its field, its mask and its
+/// paint in them.
 fn sum_of(volume: &Volume) -> u64 {
-    let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    let mut coords: Vec<BrickCoord> =
+        volume.brick_coords().chain(volume.mask().brick_coords()).collect();
     coords.sort();
+    coords.dedup();
+    let masked = !volume.mask().is_free();
     let mut sum = 0xcbf2_9ce4_8422_2325_u64;
     let mut region = FieldRegion::new();
+    let mut paint = PaintRegion::new();
     for coord in coords {
         coord.0.to_array().iter().for_each(|at| fold(&mut sum, *at as u32));
         let (lo, hi) = (coord.origin(), coord.max_voxel());
         volume.snapshot(lo, hi, &mut region);
+        volume.snapshot_paint(lo, hi, &mut paint);
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
-                    fold(&mut sum, region.get(IVec3::new(x, y, z)).to_bits());
+                    let voxel = IVec3::new(x, y, z);
+                    fold(&mut sum, region.get(voxel).to_bits());
+                    fold(&mut sum, u32::from_le_bytes(paint.get(voxel)));
+                    if masked {
+                        fold(&mut sum, u32::from(volume.mask().at(voxel)));
+                    }
                 }
             }
         }
@@ -90,32 +105,72 @@ fn row(what: &str, make: impl Fn() -> Volume) {
     }
     times.sort_by(f64::total_cmp);
     println!(
-        "{what}: {:.1} ms least, {:.1} median, {:.0} of processor ({} dense bricks, {} of one \
-         value), sum {sum:016x}",
+        "{what}: {:.1} ms least, {:.1} median, {:.0} of processor (field {} + {}, mask {} + {}, \
+         paint {} + {}), sum {sum:016x}",
         times[0],
         times[runs / 2],
         busy / runs as f64,
         stats.dense_bricks,
-        stats.uniform_bricks
+        stats.uniform_bricks,
+        stats.mask_dense_bricks,
+        stats.mask_bricks - stats.mask_dense_bricks,
+        stats.paint_dense_bricks,
+        stats.paint_bricks - stats.paint_dense_bricks
     );
 }
 
-fn main() {
+fn ball(radius: f32) -> Volume {
     let mut ball = Volume::new(0.125);
-    ball.seed_sphere(Vec3::ZERO, 30.0);
-    println!("the ball: {} dense bricks", ball.stats().dense_bricks);
+    ball.seed_sphere(Vec3::ZERO, radius);
+    ball
+}
 
-    row("resample to half the voxel", || ball.resampled(0.0625));
-    row("resample to nine tenths", || ball.resampled(0.1125));
-    row("resample to twice the voxel", || ball.resampled(0.25));
+/// A ball with a colour of its own every eight voxels all over it, and masked
+/// on one side of a feathered edge through its middle.
+fn painted(radius: f32) -> Volume {
+    let mut ball = ball(radius);
+    let coords: Vec<BrickCoord> = ball.brick_coords().collect();
+    ball.begin_stroke();
+    for coord in &coords {
+        ball.edit_paint(coord.origin(), coord.max_voxel(), |cell, _, _, _| {
+            let level = |at: i32| (at.div_euclid(8).rem_euclid(510) - 255).unsigned_abs() as u8;
+            [level(cell.x), level(cell.y), level(cell.z), u8::MAX]
+        });
+        ball.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
+            ((0.5 - cell.x as f32 / 8.0).clamp(0.0, 1.0) * 255.0) as u8
+        });
+    }
+    ball.end_stroke();
+    ball
+}
+
+fn main() {
+    let bare = ball(30.0);
+    println!("the ball: {} dense bricks", bare.stats().dense_bricks);
+    rows("", &bare);
+    let twist = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: 90.0 };
+    row("twist by 90 degrees", || bare.deformed(twist).expect("a surface"));
+
+    let painted_ball = painted(30.0);
+    rows("painted: ", &painted_ball);
+    row("painted: twist by 90 degrees", || painted_ball.deformed(twist).expect("a surface"));
+
+    rows("small: ", &painted(3.0));
+}
+
+fn rows(which: &str, ball: &Volume) {
+    let row = |what: &str, make: &dyn Fn() -> Volume| row(&format!("{which}{what}"), make);
+    row("resample to half the voxel", &|| ball.resampled(0.0625));
+    row("resample to nine tenths", &|| ball.resampled(0.1125));
+    row("resample to twice the voxel", &|| ball.resampled(0.25));
     let placed = |turn: f32, scale: f32| {
         let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
         let turn = Quat::from_axis_angle(axis, turn.to_radians());
         Similarity::about(Vec3::ZERO, turn, Vec3::splat(scale), Vec3::ZERO)
     };
-    row("turn by 30 degrees", || ball.warped(placed(30.0, 1.0)));
-    row("scale by 1.5", || ball.warped(placed(0.0, 1.5)));
-    row("shift by part of a brick", || ball.shifted(IVec3::new(5, 3, 7)));
-    let twist = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: 90.0 };
-    row("twist by 90 degrees", || ball.deformed(twist).expect("a surface"));
+    let quarter = AxisRotation::taking(Facing::Up, Facing::Front);
+    row("turn by a quarter", &|| ball.rotated(quarter));
+    row("turn by 30 degrees", &|| ball.warped(placed(30.0, 1.0)));
+    row("scale by 1.5", &|| ball.warped(placed(0.0, 1.5)));
+    row("shift by part of a brick", &|| ball.shifted(IVec3::new(5, 3, 7)));
 }

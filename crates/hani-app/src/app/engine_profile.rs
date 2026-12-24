@@ -192,7 +192,6 @@ impl Meter {
         let (meshed, differently) = before.drawn_differently(app);
         spending.meshed += meshed;
         spending.drawn_differently += differently;
-        tally::taken();
     }
 
     /// A drag of the left button through `points`, a frame after every move,

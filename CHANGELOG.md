@@ -27,7 +27,7 @@ before it, see the
 
 The *finer* and *coarser* buttons of RESOLUTION stopped the window until
 every body was made again, which on a large painted model took seconds. *finer*
-now takes under half that time there, and both work beside the window: look
+now takes about a tenth of that time there, and both work beside the window: look
 round, change a brush or save while the status line says how far they are.
 What they make is the same, and it still clears undo. A large model still
 catches for a moment when they start and when they are done.
@@ -46,8 +46,10 @@ layer you chose meanwhile.
 
 ### Changed: turning, scaling and bending a model are quicker
 
-Turning a model, other than by a quarter turn, is quicker, and so are scaling,
-twisting, bending and tapering one. What they make is the same.
+Turning a model is quicker, and so are scaling, twisting, bending and tapering
+one. A model with paint or a mask gains the most: a large painted one scales in
+about a quarter of the time, and turns in about two thirds of it. A quarter turn
+is quicker only for such a model. What they make is the same.
 
 ### Changed: a Move over a masked model and a big mask brush are quicker
 
