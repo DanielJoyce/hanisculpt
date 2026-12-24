@@ -12,6 +12,12 @@ impl Hani {
     /// One function so the two cannot drift: the header used to derive this
     /// itself.
     pub(crate) fn document_name(&self) -> String {
+        // What a browser keeps goes by its name. The workbench's piece has none.
+        if let Some(kept) = &self.shelf.kept
+            && !self.on_the_bench()
+        {
+            return format!("{kept}.{PROJECT_EXTENSION}");
+        }
         match &self.project_path {
             Some(path) => path
                 .file_name()
@@ -91,6 +97,10 @@ impl Hani {
             PendingAction::OpenStored(name) => {
                 self.let_the_document_go();
                 self.fetch_kept(name, crate::message::AfterFetch::Open)
+            }
+            PendingAction::OpenFetched(name, bytes) => {
+                self.open_fetched(name, bytes);
+                Task::none()
             }
             PendingAction::Import => {
                 self.let_the_document_go();

@@ -165,7 +165,12 @@ is critical too."* Both are there.
   kept sculpt that arrives goes in by the door a chosen file does
   (`app/let_go.rs`): it leaves the workbench and asks about work done since.
   Deleting the kept copy of the sculpt on the screen makes that sculpt
-  unsaved.
+  unsaved, from the second press on and not from the browser's answer, and it
+  stays so if the browser cannot delete it. With a store of it under another
+  name out, that store is what has it: refused, the sculpt is unsaved.
+- **A kept sculpt goes by its name, which is not a path**
+  (`ShelfState::kept`). A slash in it is part of it: "1/2" is "1/2" in the
+  title, in the card, at the next *Save* and at a deletion.
 - **Leaving the page** with work not saved makes the browser ask first.
 
 Seen in headless Chromium on 2026-11-26, the site from

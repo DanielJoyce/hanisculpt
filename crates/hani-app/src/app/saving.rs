@@ -63,11 +63,12 @@ pub(super) enum SaveTo {
 }
 
 impl SaveTo {
-    /// The path the document has once it is saved here.
-    fn path(&self) -> PathBuf {
+    /// The file this is, if it is one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn path(&self) -> Option<PathBuf> {
         match self {
-            SaveTo::File(path) => path.clone(),
-            SaveTo::Browser(name) => PathBuf::from(format!("{name}.{PROJECT_EXTENSION}")),
+            SaveTo::File(path) => Some(path.clone()),
+            SaveTo::Browser(_) => None,
         }
     }
 
@@ -181,6 +182,12 @@ impl Saves {
         self.go_on && self.last_to() == Some(to)
     }
 
+    /// Whether a save not answered goes to `to`.
+    pub(super) fn go_to(&self, to: &SaveTo) -> bool {
+        self.running.as_ref().is_some_and(|save| save.to == *to)
+            || self.waiting.iter().any(|save| save.to == *to)
+    }
+
     /// How many saves have not begun, for a test to count.
     #[cfg(test)]
     pub(super) fn waiting(&self) -> usize {
@@ -213,7 +220,7 @@ impl Hani {
     /// the sculpt's name (`Hani::sculpt_name`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save_target(&self) -> Option<PathBuf> {
-        self.saves.last_to().map(SaveTo::path).or_else(|| self.project_path.clone())
+        self.saves.last_to().and_then(SaveTo::path).or_else(|| self.project_path.clone())
     }
 
     /// Save the document as it is now to `path`, and return at once with it
@@ -377,6 +384,27 @@ impl Hani {
         self.take_the_answer(result.map_err(Unsaved::Written))
     }
 
+    /// The browser is asked to delete what it keeps as `name`. If that is
+    /// what the document is in, or is being stored in, the document is in no
+    /// store until one that outlasts the deletion has it: the one under way,
+    /// if it is under another name, or the first that has not begun, which
+    /// the browser takes up after the deletion. With neither it is unsaved.
+    pub(super) fn deleting_in_browser(&mut self, name: &str) {
+        let of_that_name = |to: &SaveTo| matches!(to, SaveTo::Browser(to) if to == name);
+        let under_way = self.saves.running.as_mut();
+        let stored_there = under_way.as_ref().is_some_and(|running| of_that_name(&running.to));
+        if !stored_there && self.shelf.kept.as_deref() != Some(name) {
+            return;
+        }
+        if let Some(running) = under_way.filter(|running| !of_that_name(&running.to)) {
+            running.was_unsaved = true;
+        } else if let Some(next) = self.saves.waiting.front_mut() {
+            next.was_unsaved = true;
+        } else {
+            *self.document_marker() = true;
+        }
+    }
+
     fn take_the_answer(&mut self, saved: Result<(), Unsaved>) -> Task<Message> {
         if let Some(running) = self.saves.running.take() {
             self.save_answered(&running.to, running.was_unsaved, saved);
@@ -426,13 +454,20 @@ impl Hani {
             self.saves.failed.push((to.clone(), why));
         } else {
             // The workbench has the document, and its file, aside.
-            match &mut self.bench {
-                Some(bench) => bench.project_path = Some(to.path()),
-                None => self.project_path = Some(to.path()),
-            }
-            // The recent list is of files; the shelf lists what a browser has.
-            if let SaveTo::File(path) = to {
-                self.recent.record(path);
+            let file = match &mut self.bench {
+                Some(bench) => &mut bench.project_path,
+                None => &mut self.project_path,
+            };
+            match to {
+                SaveTo::File(path) => {
+                    *file = Some(path.clone());
+                    self.recent.record(path);
+                }
+                // The recent list is of files; the shelf lists these.
+                SaveTo::Browser(name) => {
+                    *file = None;
+                    self.shelf.kept = Some(name.clone());
+                }
             }
             self.autosave.next_failure_is_news();
             if self.saves.waiting.is_empty() {

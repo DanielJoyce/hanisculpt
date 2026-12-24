@@ -47,6 +47,25 @@ impl Browser {
         self.it.run();
     }
 
+    /// *Delete* and then *Delete it* on the sculpt kept as `name`. The
+    /// browser has not answered.
+    fn press_delete(&mut self, name: &str) {
+        self.tell(Message::Shelf(ShelfMessage::Delete(name.into())));
+        self.tell(Message::Shelf(ShelfMessage::Delete(name.into())));
+    }
+
+    /// The browser's answer to that.
+    fn deleted(&mut self, name: &str) {
+        self.tell(Message::Shelf(ShelfMessage::Deleted { name: name.into(), result: Ok(()) }));
+    }
+
+    /// Whether *New* asks before it takes the sculpt.
+    fn new_asks(&mut self) -> bool {
+        self.it.send(Message::NewSculpt);
+        self.it.run();
+        self.it.app.confirm.is_some()
+    }
+
     fn work(&self) -> (u64, u64) {
         (self.it.app.documents, digest(&self.it.app))
     }
@@ -60,7 +79,7 @@ impl Browser {
     }
 
     fn name(&self) -> Option<&str> {
-        self.it.app.project_path.as_deref().and_then(Path::to_str)
+        self.it.app.shelf.kept.as_deref()
     }
 }
 
@@ -111,7 +130,7 @@ fn a_kept_sculpt_that_arrives_on_the_workbench_goes_in_the_models_place() {
             assert!(app.unsaved && app.project_path.is_none(), "the model was replaced unasked");
             browser.tell(Message::ConfirmAnswered(ConfirmChoice::Discard));
         }
-        assert_eq!(browser.name(), Some("Kept.hani"), "{}", browser.status());
+        assert_eq!(browser.name(), Some("Kept"), "{}", browser.status());
     }
 }
 
@@ -254,7 +273,7 @@ fn two_stores_are_one_after_the_other() {
         assert_eq!(browser.unsaved(), second.is_err(), "{case}: {}", browser.status());
         if !kept {
             assert!(browser.status().contains(OVER_QUOTA), "{case}: {}", browser.status());
-            let named = if second.is_ok() { "Two.hani" } else { "One.hani" };
+            let named = if second.is_ok() { "Two" } else { "One" };
             assert_eq!(browser.name(), Some(named), "{case}");
         }
     }
@@ -272,27 +291,138 @@ fn the_browsers_answer_reaches_a_model_put_aside_by_the_workbench() {
         assert!(browser.it.app.on_the_bench(), "the answer left the workbench");
         browser.tell(Message::Workbench(WorkbenchMessage::Left));
         assert_eq!(browser.it.app.unsaved, result.is_err());
-        assert_eq!(browser.name(), result.is_ok().then_some("Mine.hani"));
+        assert_eq!(browser.name(), result.is_ok().then_some("Mine"));
     }
 }
 
 /// A sculpt deleted from the browser while it is the one on the screen is in
-/// no store any more, and is asked about. Another's deletion is nothing to it.
+/// no store any more, and is asked about from the press on, whatever its name
+/// is made of. Another's deletion is nothing to it.
 #[test]
 fn the_sculpt_on_the_screen_is_unsaved_once_it_is_deleted() {
-    for (deleted, on_the_bench) in [("Mine", false), ("Mine", true), ("Other", false)] {
-        let mut browser = Browser::new("store-then-delete");
-        browser.store("Mine");
-        browser.answer("Mine", Ok(()));
-        if on_the_bench {
-            browser.tell(Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    for kept in ["Mine", "1/2", "a/", "/", "a.b", ".."] {
+        for (deleted, on_the_bench, answered) in
+            [(kept, false, false), (kept, false, true), (kept, true, true), ("2", false, true)]
+        {
+            let case = format!("{kept}, {deleted}, bench {on_the_bench}, answered {answered}");
+            let mut browser = Browser::new("store-then-delete");
+            browser.store(kept);
+            browser.answer(kept, Ok(()));
+            assert!(!browser.unsaved(), "{case}");
+            if on_the_bench {
+                browser.tell(Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+            }
+            browser.press_delete(deleted);
+            if answered {
+                browser.deleted(deleted);
+            }
+            assert_eq!(browser.new_asks(), deleted == kept, "{case}");
         }
-        let gone = ShelfMessage::Deleted { name: deleted.into(), result: Ok(()) };
-        browser.tell(Message::Shelf(gone));
-        browser.tell(Message::NewSculpt);
-        let asked = browser.it.app.confirm.is_some();
-        assert_eq!(asked, deleted == "Mine", "{deleted}, bench {on_the_bench}");
     }
+}
+
+/// The sculpt's copy is deleted while a store of it under another name is
+/// out: that store is all that has it. Refused, the sculpt is unsaved; kept,
+/// it is saved.
+#[test]
+fn a_copy_deleted_while_another_is_stored_leaves_the_sculpt_to_that_one() {
+    for result in [Ok(()), Err(OVER_QUOTA)] {
+        for answered_first in [false, true] {
+            let case = format!("{result:?}, answered first {answered_first}");
+            let mut browser = Browser::new("delete-while-storing");
+            browser.store("Mine");
+            browser.answer("Mine", Ok(()));
+            browser.store("Other");
+            assert!(!browser.unsaved(), "{case}: the sculpt is in the store as Mine");
+            browser.press_delete("Mine");
+            browser.tell(Message::Frame);
+            assert!(browser.it.starred() && browser.it.app.shelf.warning, "{case}");
+            if answered_first {
+                browser.deleted("Mine");
+            }
+            browser.answer("Other", result);
+            if !answered_first {
+                browser.deleted("Mine");
+            }
+            assert_eq!(browser.unsaved(), result.is_err(), "{case}: {}", browser.status());
+            assert_eq!(browser.new_asks(), result.is_err(), "{case}");
+        }
+    }
+}
+
+/// A store under way to the very name that is deleted does not outlast the
+/// deletion, though the browser says it was kept. One that waits behind it
+/// is begun after, and does.
+#[test]
+fn a_store_to_the_deleted_name_does_not_outlast_the_deletion() {
+    for behind in [None, Some(Ok(())), Some(Err(OVER_QUOTA))] {
+        let mut browser = Browser::new("delete-what-is-stored");
+        browser.store("Mine");
+        if behind.is_some() {
+            browser.store("Other");
+        }
+        browser.press_delete("Mine");
+        browser.answer("Mine", Ok(()));
+        assert!(browser.unsaved(), "{behind:?}: marked saved until the deletion is answered");
+        browser.deleted("Mine");
+        assert!(browser.unsaved(), "{behind:?}: it is in no store");
+        if let Some(result) = behind {
+            browser.answer("Other", result);
+        }
+        assert_eq!(browser.new_asks(), behind != Some(Ok(())), "{behind:?}: {}", browser.status());
+    }
+}
+
+/// A save to the name asked for after its deletion is kept, and the answer to
+/// the deletion, which comes first, is nothing to it.
+#[test]
+fn a_save_after_the_deletion_is_saved() {
+    let mut browser = Browser::new("delete-then-store");
+    browser.store("Mine");
+    browser.answer("Mine", Ok(()));
+    browser.press_delete("Mine");
+    browser.store("Mine");
+    browser.deleted("Mine");
+    browser.answer("Mine", Ok(()));
+    assert!(!browser.unsaved() && !browser.new_asks(), "{}", browser.status());
+}
+
+/// A sculpt on its way out of the store as it is deleted there arrives, and
+/// is in no store.
+#[test]
+fn a_sculpt_that_arrives_after_its_deletion_was_asked_for_is_unsaved() {
+    let mut browser = Browser::new("open-then-delete");
+    browser.it.app.unsaved = false;
+    browser.press_delete("Kept");
+    assert!(!browser.unsaved(), "another sculpt's deletion marked this one");
+    browser.tell(fetched());
+    browser.deleted("Kept");
+    assert!(browser.new_asks(), "{}", browser.status());
+}
+
+/// A name with a slash in it is the same from the store, in the title, in the
+/// card and at the next save.
+#[test]
+fn a_name_with_a_slash_comes_back_as_it_was() {
+    let mut browser = Browser::new("store-slash");
+    browser.store("a/b");
+    browser.answer("a/b", Ok(()));
+    assert_eq!(browser.it.app.document_name(), "a/b.hani");
+    browser.tell(Message::Shelf(ShelfMessage::Opened));
+    assert_eq!(browser.it.app.shelf.name, "a/b");
+    drop(browser.it.app.shelf_save());
+    assert_eq!(browser.status(), "saving a/b…");
+    browser.answer("a/b", Ok(()));
+
+    let bytes = Arc::new(with_ball(6.0).project_bytes().expect("a sculpt's bytes"));
+    let name = "c/d".to_string();
+    let opened = ShelfMessage::Fetched { name, result: Ok(Some(bytes)), then: AfterFetch::Open };
+    browser.tell(Message::Shelf(opened));
+    assert_eq!(browser.name(), Some("c/d"), "{}", browser.status());
+    assert_eq!(browser.status(), "opened c/d.hani");
+    // What takes its place is kept as nothing yet.
+    assert!(!browser.new_asks());
+    assert_eq!(browser.name(), None);
 }
 
 /// The host is told to close with the page's warning down. A page that stays

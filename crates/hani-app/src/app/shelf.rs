@@ -47,6 +47,9 @@ pub(crate) struct ShelfState {
     /// The host was told to close the page, with the warning taken down. It
     /// may not: a change made after it is warned about again.
     pub leaving: bool,
+    /// The name the document is kept under here: a name and not a path, so a
+    /// slash in it is part of it. A file from the computer has none.
+    pub kept: Option<String>,
 }
 
 /// A name as typed, made fit to keep: trimmed, without the extension, and
@@ -64,11 +67,14 @@ pub(crate) fn fit_name(typed: &str) -> Option<String> {
 }
 
 impl Hani {
-    /// The sculpt's name: the one the browser is keeping it under now, or
-    /// that of the file it came from or was kept as.
+    /// The sculpt's name: the one the browser is keeping it under now, the
+    /// one it is kept under, or that of the file it came from.
     fn sculpt_name(&self) -> Option<String> {
         if let Some(SaveTo::Browser(name)) = self.saves.last_to() {
             return Some(name.clone());
+        }
+        if let Some(kept) = &self.shelf.kept {
+            return Some(kept.clone());
         }
         // The workbench has the document, and its file, aside.
         let path = match &self.bench {
@@ -171,8 +177,7 @@ impl Hani {
                 match result {
                     Ok(Some(bytes)) => match then {
                         AfterFetch::Open => {
-                            let path = crate::files::hold(&file, bytes.to_vec());
-                            return self.replace_now(Some(PendingAction::OpenRecent(path)));
+                            return self.replace_now(Some(PendingAction::OpenFetched(name, bytes)));
                         }
                         AfterFetch::Download => self.hand_over(&file, &bytes),
                     },
@@ -194,6 +199,9 @@ impl Hani {
                     return Task::none();
                 }
                 self.shelf.armed = None;
+                // Now and not at the answer: what is asked for in between
+                // would take the document unasked. Refused, it stays marked.
+                self.deleting_in_browser(&name);
                 let forgotten = name.clone();
                 return Task::perform(crate::web::forget(name), move |result| {
                     Message::Shelf(ShelfMessage::Deleted { name: forgotten.clone(), result })
@@ -202,9 +210,10 @@ impl Hani {
             ShelfMessage::Deleted { name, result } => {
                 match result {
                     Ok(()) => {
-                        // What is on the screen is in no store now.
-                        if self.sculpt_name().as_ref() == Some(&name) {
-                            *self.document_marker() = true;
+                        // Again, for a sculpt that was opened after the
+                        // press. A save to the name was asked for later still.
+                        if !self.saves.go_to(&SaveTo::Browser(name.clone())) {
+                            self.deleting_in_browser(&name);
                         }
                         self.status =
                             format!("deleted {} from this browser", crate::files::shown(&name))
@@ -243,6 +252,18 @@ impl Hani {
                 then,
             })
         })
+    }
+
+    /// Put a kept sculpt in the document's place, which has been let go.
+    pub(super) fn open_fetched(&mut self, name: String, bytes: Arc<Vec<u8>>) {
+        let file = format!("{name}.{PROJECT_EXTENSION}");
+        let path = crate::files::hold(&file, Arc::unwrap_or_clone(bytes));
+        if let Ok((doc, state)) = self.read_project(&path) {
+            self.adopt_project(&path, doc, state);
+            // It is no file, but a sculpt kept here.
+            self.project_path = None;
+            self.shelf.kept = Some(name);
+        }
     }
 
     /// Bytes to the computer as a file of that name: a download.
@@ -440,7 +461,8 @@ mod tests {
         );
         assert!(app.status.starts_with("opened"), "{}", app.status);
         assert_eq!(app.doc.body_count(), bodies);
-        assert_eq!(app.project_path.as_deref(), Some(std::path::Path::new("Kept.hani")));
+        assert_eq!(app.shelf.kept.as_deref(), Some("Kept"));
+        assert!(app.project_path.is_none());
         assert!(!app.unsaved);
     }
 
@@ -457,7 +479,7 @@ mod tests {
         assert!(app.document_unsaved());
         shelf(&mut app, ShelfMessage::Saved { name: "Haniko".into(), result: Ok(()) });
         assert!(!app.document_unsaved());
-        assert_eq!(app.project_path.as_deref(), Some(std::path::Path::new("Haniko.hani")));
+        assert_eq!(app.document_name(), "Haniko.hani");
         assert!(!app.shelf.open);
         assert!(app.status.contains("saved Haniko"), "{}", app.status);
     }
