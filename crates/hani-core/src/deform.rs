@@ -545,6 +545,28 @@ mod tests {
         }
     }
 
+    /// A solid brick with no surface near it is material too: it is no part
+    /// of the length the body is deformed over, and it goes with the body.
+    #[test]
+    fn a_solid_brick_with_no_band_goes_with_the_body() {
+        let mut body = cube();
+        body.insert_brick(BrickCoord::new(5, 0, 0), Brick::dense_filled(INSIDE));
+        let (_, high) = body.surface_bounds().expect("a surface");
+        assert!(high.x < 8.0, "the brick is in the surface's box, which ends at {high}");
+        for (kind, amount) in
+            [(DeformKind::Twist, 90.0), (DeformKind::Bend, 70.0), (DeformKind::Taper, 0.5)]
+        {
+            for axis in Axis::ALL {
+                let how = Deformation { kind, axis, amount };
+                let frame = frame_of(&body, how);
+                let coords = body.where_it_goes(&frame).expect("a body");
+                let wide = body.deformed_in(&frame, &grown(&coords, 7));
+                let deformed = body.deformed(how).expect("a surface");
+                assert!(crate::testing::same_bricks_and_field(&deformed, &wide), "{how:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_twisted_cube_turns_its_middle_by_half_the_angle() {
         let how = Deformation { kind: DeformKind::Twist, axis: Axis::Y, amount: 90.0 };
