@@ -50,7 +50,7 @@ mod mask_edit;
 // `volume/near.rs`.
 mod near;
 pub(crate) use near::{Near, voxels};
-pub(crate) use settled::Bits;
+pub(crate) use settled::{Bits, NO_BITS, above_nought, in_band as line_in_band};
 
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.

@@ -28,7 +28,8 @@
 //! - **Voxels visited**: the voxels an edit's loop went to, whether it changed
 //!   them or not. A field edit counts each line it walks, less what it passes
 //!   over; a mask or paint edit counts its box in each brick, and a merge's
-//!   paint the voxels of the other body it can lie on; **a brick opened
+//!   paint the voxels of the other body it can lie on, and the pass that puts
+//!   distances back each voxel it works out, each time; **a brick opened
 //!   by `make_dense` is counted whole**, since every writer that opens one that
 //!   way goes over all of it. One that writes a voxel or two opens it by `open`
 //!   and counts for itself. A voxel read by something that writes no voxel (a

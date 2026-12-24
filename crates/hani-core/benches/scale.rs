@@ -89,9 +89,9 @@ struct BakePasses {
 /// A per-axis scale and the repair that follows it, which is what every gizmo
 /// release already pays for and what a deformer will pay again.
 ///
-/// The scale is deliberately non-uniform: a uniform one leaves the field a true
-/// distance field, `Similarity::is_uniform_scale` says so, and `rebake_gizmo`
-/// skips the repair entirely. This measures the branch that does not skip.
+/// The scale is deliberately non-uniform: after a uniform one up the pass finds
+/// every distance within its tolerance and stops at that. This measures the
+/// branch that does not.
 fn bake_passes(volume: &Volume) -> BakePasses {
     let before = volume.stats();
     let drift_before = volume.gradient_drift();
@@ -104,7 +104,7 @@ fn bake_passes(volume: &Volume) -> BakePasses {
     let drift_warped = warped.gradient_drift();
 
     let redistance_start = Instant::now();
-    let report = warped.redistance();
+    warped.redistance();
     let redistance_ms = millis(redistance_start);
 
     let after = warped.stats();
@@ -113,10 +113,7 @@ fn bake_passes(volume: &Volume) -> BakePasses {
         redistance_ms,
         drift_before,
         drift_warped,
-        // `redistance` returns None when it declined, which means it judged the
-        // field already within tolerance -- so the drift it would have reported
-        // is the one measured going in.
-        drift_repaired: report.map_or(drift_warped, |report| report.worst_after),
+        drift_repaired: warped.gradient_drift(),
         dense_before: before.dense_bricks,
         dense_after: after.dense_bricks,
         resident_before: before.resident_bytes,
@@ -190,11 +187,10 @@ fn report_release_passes() {
     }
 
     println!(
-        "Read the redistance column first. It runs NARROW_BAND + 1 outer iterations of eight\n\
-         Godunov sweeps over every dense brick, a colour of bricks at a time across the cores\n\
-         (it was serial when this was first written), and it still allocates a fresh 128 KB\n\
-         vector inside the outer loop. If it is seconds at the arm limit, then committing a deformation freezes the\n\
-         window and the repair has to be made parallel before anything is built on top of it.\n\n\
+        "Read the redistance column first. It runs up to NARROW_BAND + 1 rounds of up to eight\n\
+         Godunov sweeps, a colour of bricks at a time across the cores, over the voxels that can\n\
+         still move. If it is seconds at the arm limit, then committing a deformation freezes the\n\
+         window.\n\n\
          Read the resident column second. A warp that leaves more dense bricks than it found has\n\
          not grown the model -- it has failed to collapse bricks back to tiles, which costs\n\
          128 KB each and is invisible to any growth ceiling measured in stretch.\n"
