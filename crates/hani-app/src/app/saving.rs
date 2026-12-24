@@ -41,12 +41,14 @@ use contracts::debug_requires;
 use hani_core::ProjectState;
 use hani_core::project::Outline;
 
+use super::shelf::IfTaken;
 #[cfg(test)]
 use super::writer::reads_back_as;
 use super::writer::{Unsaved, nobody_answered, write_checked};
 use super::*;
 use crate::files::{Links, Replacement};
 use crate::message::ShelfMessage;
+use crate::web::NotStored;
 
 /// Whether a message lets the document go or puts another in its place, and
 /// so waits until the saves under way are answered.
@@ -110,7 +112,7 @@ enum What {
     /// A copy of the document, by the writing thread.
     File(Box<AtThePress>),
     /// The bytes of a `.hani` file, by the browser.
-    Browser { name: String, bytes: Vec<u8> },
+    Browser { name: String, bytes: Vec<u8>, if_taken: IfTaken },
 }
 
 /// The document as it was at the press, and the file it goes to.
@@ -156,6 +158,10 @@ pub(super) struct Saves {
     /// The saves of this run that failed, and what the status line says of
     /// each. One saved to the same file since is taken out.
     failed: Vec<(SaveTo, String)>,
+    /// Whether the last store begun may write over another sculpt, which
+    /// the browser is told and nothing else shows, for a test to look at.
+    #[cfg(test)]
+    pub(super) writes_over: Option<bool>,
 }
 
 impl Saves {
@@ -251,10 +257,11 @@ impl Hani {
         &mut self,
         name: String,
         bytes: Vec<u8>,
+        if_taken: IfTaken,
         go_on: bool,
     ) -> Task<Message> {
         self.saves.go_on |= go_on;
-        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes })
+        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes, if_taken })
     }
 
     /// Put a save of the document as it is now after those under way.
@@ -264,6 +271,12 @@ impl Hani {
             && let Some(earlier) = self.saves.waiting.remove(at)
         {
             save.was_unsaved |= earlier.was_unsaved;
+            // What was answered of the name was answered of the later one.
+            if let What::Browser { if_taken: IfTaken::Replace, .. } = earlier.what
+                && let What::Browser { if_taken, .. } = &mut save.what
+            {
+                *if_taken = IfTaken::Replace;
+            }
         }
         self.status = save.to.saving_words();
         self.saves.waiting.push_back(save);
@@ -317,10 +330,17 @@ impl Hani {
         let Save { to, what, was_unsaved } = save;
         let copy = match what {
             What::File(copy) => copy,
-            What::Browser { name, bytes } => {
+            What::Browser { name, bytes, if_taken } => {
+                // Asked now and not at the press: a save before this one may
+                // have made the name the document's own.
+                let over = if_taken == IfTaken::Replace || self.shelf.is_kept_as(&name);
+                #[cfg(test)]
+                {
+                    self.saves.writes_over = Some(over);
+                }
                 self.saves.running = Some(Running { to, was_unsaved, answer: Answer::Browser });
                 let kept = name.clone();
-                return Task::perform(crate::web::store(name, bytes), move |result| {
+                return Task::perform(crate::web::store(name, bytes, over), move |result| {
                     Message::Shelf(ShelfMessage::Saved { name: kept.clone(), result })
                 });
             }
@@ -375,13 +395,27 @@ impl Hani {
     pub(super) fn stored_in_browser(
         &mut self,
         name: String,
-        result: Result<(), String>,
+        result: Result<(), NotStored>,
     ) -> Task<Message> {
-        let to = SaveTo::Browser(name);
-        if self.saves.running.as_ref().is_none_or(|running| running.to != to) {
+        let to = SaveTo::Browser(name.clone());
+        let Some(running) = self.saves.running.as_mut().filter(|running| running.to == to) else {
             return Task::none();
-        }
-        self.take_the_answer(result.map_err(Unsaved::Written))
+        };
+        let saved = result.map_err(|why| match why {
+            NotStored::Refused(why) => Unsaved::Written(why),
+            NotStored::Taken => {
+                // Another save to the name would be told the same: the one
+                // question is about both.
+                self.saves.waiting.retain(|save| {
+                    let same = save.to == to;
+                    running.was_unsaved |= same && save.was_unsaved;
+                    !same
+                });
+                self.shelf.ask_about(name, self.saves.go_on && self.confirm.is_some());
+                Unsaved::Written("another sculpt has that name".to_string())
+            }
+        });
+        self.take_the_answer(saved)
     }
 
     /// The browser is asked to delete what it keeps as `name`. If that is
@@ -393,9 +427,11 @@ impl Hani {
         let of_that_name = |to: &SaveTo| matches!(to, SaveTo::Browser(to) if to == name);
         let under_way = self.saves.running.as_mut();
         let stored_there = under_way.as_ref().is_some_and(|running| of_that_name(&running.to));
-        if !stored_there && self.shelf.kept.as_deref() != Some(name) {
+        if !stored_there && !self.shelf.is_kept_as(name) {
             return;
         }
+        // Whatever has the name after this is another sculpt.
+        self.shelf.deleted(name, true);
         if let Some(running) = under_way.filter(|running| !of_that_name(&running.to)) {
             running.was_unsaved = true;
         } else if let Some(next) = self.saves.waiting.front_mut() {
@@ -466,7 +502,7 @@ impl Hani {
                 // The recent list is of files; the shelf lists these.
                 SaveTo::Browser(name) => {
                     *file = None;
-                    self.shelf.kept = Some(name.clone());
+                    self.shelf.kept_as(name.clone());
                 }
             }
             self.autosave.next_failure_is_news();

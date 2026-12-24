@@ -716,7 +716,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   browser the ceiling is 4 GB and cannot be set.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to
   computer* downloads it. The browser asks before you leave with work not
-  saved.
+  saved. **Save** asks before it replaces another sculpt of the same name.
 
 **?** on the keyboard shows every key on one card.
 

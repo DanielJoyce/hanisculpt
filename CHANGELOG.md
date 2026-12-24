@@ -39,6 +39,9 @@ before it, see the
   it stays unsaved until that is stored.
 - A sculpt stored under a name with a slash in it, such as `1/2`, was called
   `2` by the title and the next *Save*. It now keeps its whole name.
+- Saving under a name another stored sculpt has wrote over that one. It now
+  asks whether to replace it, or go back to the name. Saving the sculpt you
+  opened there, or last saved there, does not ask.
 
 ### Fixed: deforming a very thin body no longer stops the application
 

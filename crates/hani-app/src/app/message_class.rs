@@ -772,7 +772,9 @@ impl Message {
             },
             Message::Export(_)
             | Message::FitTestRequested
-            | Message::Shelf(ShelfMessage::SaveHere) => ABOUT_THE_DOCUMENT,
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::ReplaceTaken) => {
+                ABOUT_THE_DOCUMENT
+            }
             Message::ResetSphere
             | Message::WindowClose
             | Message::CloseRequested(_)
@@ -800,6 +802,7 @@ impl Message {
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
+                | ShelfMessage::NameAgain
                 | ShelfMessage::Download(_)
                 | ShelfMessage::Delete(_),
             ) => ACTION,
