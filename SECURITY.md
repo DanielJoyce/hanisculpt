@@ -144,51 +144,67 @@ below the highest it has ever accepted. That is what lets a leaked key actually
 be revoked, rather than merely joined on the list by its replacement. There are
 two keys from the first signed release onwards, a live one and a standby whose
 secret half is kept off the machine that builds and publishes, because a
-rotation path cannot be added to copies that are already installed. Signing a
+rotation path cannot be added to copies that are already installed. Both are
+minisign 2 keys, of the post-quantum scheme SLH-DSA (SLH-DSA-SHA2-128s), and a
+copy takes no other kind of signature: an Ed25519 one, minisign's older kind, is
+refused. Signing a
 manifest with the standby is the recovery path, and every client that takes it
 refuses the old epoch from then on.
 
 ### What a leaked signing key can and cannot do
 
-Someone holding the private key can **sign** a manifest. They cannot **serve**
-it. The download location is a GitHub release they cannot write to, and the URL
-prefix is compiled into the binary: the manifest supplies a *filename*, never
-a URL, and a name containing `/`, `\`, `..` or anything outside
-`[A-Za-z0-9._-]` is rejected. Two independent things have to fail.
+Someone holding the private key and nothing else can **sign** a manifest. They
+cannot **serve** it. The download location is a GitHub release they cannot write
+to, and the URL prefix is compiled into the binary: the manifest supplies a
+*filename*, never a URL, and a name containing `/`, `\`, `..` or anything
+outside `[A-Za-z0-9._-]` is rejected. If they get a copy to read their manifest
+all the same, the worst outcome is a **downgrade to one of our own previously
+published builds**, because every digest in it still has to match a file on our
+release.
 
-Even if both do, the worst available outcome is a **downgrade to one of our own
-previously published builds**, because every digest in a manifest they sign
-still has to match bytes we published. It is not arbitrary code execution. That
-bound is the reason the design is shaped this way, and it costs nothing.
+Someone who has the key **and** can write to the release can publish any program
+and have every copy install it. In CI the two are together: the release workflow
+signs each build it publishes, with the live key and its passphrase held as two
+secrets of one environment, so a compromised runner is that someone. Nothing
+prevents it beforehand. What ends it is the standby, which is never in CI and
+whose first manifest revokes the live key.
 
-The signing key is not in CI and will not be. The signing script downloads each
-payload and hashes it locally rather than reading digests back from the GitHub
-API, because keeping the key off CI protects the *key* and not the *artefact*:
-if the digests came from the API, a compromised runner could upload a
-backdoored payload that then got faithfully signed.
+The signing script checks each payload's build provenance attestation before it
+signs. That catches a payload put on the release by some other road than the
+release workflow. It is no defence against the runner, which makes the
+attestation itself, and no copy looks at one. The script also downloads each
+payload and hashes it itself rather than reading digests back from the GitHub
+API, and it checks its own signature against the key compiled into the client
+before anything is uploaded.
 
 ### Stopping a bad build
 
 Four mechanisms, in the order they should be reached for:
 
-1. **Delete `latest.conf` from the release.** No key, no command line, no
-   build: a browser and thirty seconds. Clients get a 404 and fall silent.
-   This is the emergency stop, it is the only one a co-maintainer can perform,
-   and it is the only one available when I am unreachable.
+1. **Delete `latest.conf.minisig2` from the release, and leave `latest.conf`.**
+   No key, no command line, no build: a browser and thirty seconds. Clients get
+   a 404 for the signature and fall silent. Leave `latest.conf`: the next
+   manifest counts on from the number in it, and without it the count starts
+   again at 1, which every updated copy refuses in silence. The stop lasts until
+   the next build is signed, at the next merge that changes code, unless the key
+   is taken away too (4). This is the emergency stop, it is the only one a
+   co-maintainer can perform, and it is the only one available when I am
+   unreachable.
 2. **Publish the next manifest naming the last good build.** Everyone walks
    backwards. This works only because payloads are stamped with their build
    ordinal and five sets of them are retained.
 3. **`minimum_build`.** Warns every client below a named build, naming both
    numbers. It never blocks launching: refusing to start a sculpting
    application that someone already has installed is worse than the bug.
-4. **The human signing gate.** Nothing reaches anyone until a manifest is
-   signed by hand, so nothing spreads on autopilot.
+4. **Take the key away from the release workflow.** With no key in its
+   environment it still publishes builds, unsigned, and no copy is offered
+   them. This stops the next one, not the one already signed.
 
 ### If it refuses to update
 
 An update can be refused permanently and entirely correctly (that is what the
-anti-rollback floor is for), and when it happens the status line says so, with
-the number. The documented reset is to **delete `update.state`** from the
+anti-rollback floor is for), and nothing on the screen says why: no update is
+offered, and About says that none is available. The documented reset is to **delete `update.state`** from the
 application's state directory (`$XDG_STATE_HOME` on Linux, `%LOCALAPPDATA%` on
 Windows, Application Support on macOS). That clears the floor this install
 recorded for itself. It disables no signature check.
