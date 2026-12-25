@@ -183,6 +183,7 @@ fn a_quit_and_an_open_wait_for_the_save() {
 
         assert!(it.app.confirm.is_none(), "{message:?} asked about work being saved");
         assert_eq!(digest(&it.app), work, "{message:?} let the document go");
+        assert!(it.app.status.starts_with("waiting for "), "{message:?}: {}", it.app.status);
         drop(held);
         it.run();
 

@@ -163,7 +163,13 @@ mod tests {
 
     fn fetched(result: Result<Option<std::sync::Arc<Vec<u8>>>, String>) -> Message {
         let name = "Kept".into();
-        Message::Shelf(ShelfMessage::Fetched { name, result, then: AfterFetch::Open })
+        let stamp = crate::web::Stamp(1);
+        let result = result.map(|bytes| bytes.map(|bytes| crate::web::Found { bytes, stamp }));
+        Message::Shelf(ShelfMessage::Fetched {
+            name,
+            result,
+            then: AfterFetch::Open { changes: 0 },
+        })
     }
 
     fn a_mesh_read() -> ImportPayload {

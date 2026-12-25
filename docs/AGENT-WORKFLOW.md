@@ -19,7 +19,7 @@ that went wrong.
 | `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
 | `scripts/test_cost.py` | script | in CI, what each test binary cost in processor time, held to the caps written in it |
 | `scripts/gate_names.py` | script | which test binaries have a test of a name, read from the sources; `gate.sh --tests` builds those |
-| `scripts/changelog.py` | script | puts the entries of `changelog.d/` together: for the notes of the `beta`, and into `CHANGELOG.md` at a release |
+| `scripts/changelog.py` | script | puts the entries of `changelog.d/` together: for the notes of the `beta`, and into `CHANGELOG.md` at a release; in CI, says whether the version is one the branch may have |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
 | `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |

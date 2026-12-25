@@ -19,16 +19,18 @@
 //!
 //! **A save goes unasked only over what this sculpt is kept as** (issue
 //! 696): [`Kept`], set by an open from here and by a save that went through,
-//! ended by a deletion and with the document. Under any other name the
-//! browser is told to write only if the name is free, and says so if it is
-//! not (`web::store`); then the question is up ([`Hani::taken_card`]). The
-//! store is what is asked, and not the list last drawn, so a name freed or
-//! taken meanwhile, by another tab too, is answered as it is.
+//! ended with the document. A deletion leaves it: what is kept under the
+//! name after one has another stamp. Under any other name the browser is
+//! told to write only if the name is free, and says so if it is not
+//! (`web::store`); then the question is up ([`Hani::taken_card`]). The store
+//! is what is asked, and not the list last drawn, so a name freed or taken
+//! meanwhile, by another tab too, is answered as it is.
 //!
 //! On the desktop none of this is offered: the menu has its own Save. The
 //! messages still run there, for the tests, and the storage answers that
 //! there is none. See `docs/WEB.md`.
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
@@ -37,9 +39,9 @@ use iced::{Alignment, Element, Length, Task};
 use super::panel::{Reply, question_card};
 use super::saving::SaveTo;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
-use crate::message::{AfterFetch, ConfirmChoice, Message, ShelfMessage};
+use crate::message::{AfterFetch, Message, ShelfMessage};
 use crate::theme;
-use crate::web::Stored;
+use crate::web::{Found, Over, Stamp, Stored};
 
 /// The card's state.
 #[derive(Debug, Default)]
@@ -59,25 +61,20 @@ pub(crate) struct ShelfState {
     /// What the document is kept as here. A file from the computer is kept
     /// as nothing yet.
     pub kept: Option<Kept>,
-    /// The question about a name that is taken, while it is up.
-    pub taken: Option<Taken>,
+    /// How often what a name has here was changed by this application: a
+    /// save that went through, a deletion asked for. A copy read before one
+    /// is not what the store has when it is opened.
+    changed: HashMap<String, u64>,
+    /// The names found taken, the first of which the question is up about.
+    pub taken: VecDeque<String>,
 }
 
-/// The kept sculpt a document is.
+/// The kept sculpt a document is: its name, and which of those that have had
+/// the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Kept {
     pub name: String,
-    /// It was deleted since: the name is the document's still, and what has
-    /// it now is not.
-    pub deleted: bool,
-}
-
-/// A save under a name another kept sculpt has.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Taken {
-    pub name: String,
-    /// The unsaved-work prompt asked for the save, and waits under this.
-    pub go_on: bool,
+    pub stamp: Stamp,
 }
 
 /// What a save does to another kept sculpt of its name.
@@ -90,30 +87,51 @@ pub(super) enum IfTaken {
 impl ShelfState {
     /// Whether the document is the sculpt kept as `name`.
     pub(super) fn is_kept_as(&self, name: &str) -> bool {
-        self.kept.as_ref().is_some_and(|kept| !kept.deleted && kept.name == name)
+        self.kept.as_ref().is_some_and(|kept| kept.name == name)
     }
 
-    /// The document is kept as `name` from now on.
-    pub(super) fn kept_as(&mut self, name: String) {
-        self.kept = Some(Kept { name, deleted: false });
-    }
-
-    /// The sculpt kept as `name` is deleted, or was not after all.
-    pub(super) fn deleted(&mut self, name: &str, deleted: bool) {
-        if let Some(kept) = self.kept.as_mut().filter(|kept| kept.name == name) {
-            kept.deleted = deleted;
+    /// What a save to `name` may write over. The store knows whether it has
+    /// that one still.
+    pub(super) fn over(&self, name: &str, if_taken: IfTaken) -> Over {
+        match (&self.kept, if_taken) {
+            (_, IfTaken::Replace) => Over::Anything,
+            (Some(kept), IfTaken::Ask) if kept.name == name => Over::Only(kept.stamp),
+            (_, IfTaken::Ask) => Over::Nothing,
         }
     }
 
-    /// Put the question up.
-    pub(super) fn ask_about(&mut self, name: String, go_on: bool) {
-        self.taken = Some(Taken { name, go_on });
+    /// How often what `name` has was changed.
+    pub(super) fn changes(&self, name: &str) -> u64 {
+        self.changed.get(name).copied().unwrap_or(0)
     }
 
-    /// Another document is in place.
+    pub(super) fn change(&mut self, name: &str) {
+        *self.changed.entry(name.to_string()).or_default() += 1;
+    }
+
+    /// The document was stored as `name`.
+    pub(super) fn stored_as(&mut self, name: String, stamp: Stamp) {
+        self.change(&name);
+        self.kept = Some(Kept { name, stamp });
+    }
+
+    /// Put the question up, under any that is up already.
+    pub(super) fn ask_about(&mut self, name: String) {
+        if !self.taken.contains(&name) {
+            self.taken.push_back(name);
+        }
+    }
+
+    /// Whether the question is up. What waits for a save waits for it too.
+    pub(super) fn asks(&self) -> bool {
+        !self.taken.is_empty()
+    }
+
+    /// Another document is in place. What puts one there waits for the
+    /// question, so none is up.
     pub(super) fn another_document(&mut self) {
+        debug_assert!(!self.asks(), "a question passed to the next document");
         self.kept = None;
-        self.taken = None;
     }
 }
 
@@ -234,17 +252,18 @@ impl Hani {
             }
             // The document as it is now, which what was refused was of.
             ShelfMessage::ReplaceTaken => {
-                if let Some(Taken { name, go_on }) = self.shelf.taken.take() {
-                    return self.keep(name, IfTaken::Replace, go_on);
+                if let Some(name) = self.shelf.taken.pop_front() {
+                    let kept = self.keep(name, IfTaken::Replace, false);
+                    // It may not have begun.
+                    return Task::batch([kept, self.after_the_saves()]);
                 }
             }
             ShelfMessage::NameAgain => {
-                let Some(Taken { name, go_on }) = self.shelf.taken.take() else {
+                let Some(name) = self.shelf.taken.pop_front() else {
                     return Task::none();
                 };
                 // What waited for the save does not go ahead without it.
-                let dropped =
-                    if go_on { self.answer_confirm(ConfirmChoice::Cancel) } else { Task::none() };
+                let dropped = Task::batch([self.drop_what_goes_on(), self.after_the_saves()]);
                 // A card still up has the name as it was typed.
                 if self.shelf.open {
                     return dropped;
@@ -260,15 +279,19 @@ impl Hani {
             ShelfMessage::Download(name) => return self.fetch_kept(name, AfterFetch::Download),
             ShelfMessage::Fetched { name, result, then } => {
                 let file = format!("{name}.{PROJECT_EXTENSION}");
-                if then == AfterFetch::Open && !matches!(result, Ok(Some(_))) {
+                if matches!(then, AfterFetch::Open { .. }) && !matches!(result, Ok(Some(_))) {
                     let _ = self.replace_now(None);
                 }
                 match result {
-                    Ok(Some(bytes)) => match then {
-                        AfterFetch::Open => {
-                            return self.replace_now(Some(PendingAction::OpenFetched(name, bytes)));
+                    Ok(Some(found)) => match then {
+                        AfterFetch::Open { changes } => {
+                            return self.replace_now(Some(PendingAction::OpenFetched {
+                                name,
+                                changes,
+                                found,
+                            }));
                         }
-                        AfterFetch::Download => self.hand_over(&file, &bytes),
+                        AfterFetch::Download => self.hand_over(&file, &found.bytes),
                     },
                     Ok(None) => {
                         self.status = format!(
@@ -290,6 +313,7 @@ impl Hani {
                 self.shelf.armed = None;
                 // Now and not at the answer: what is asked for in between
                 // would take the document unasked. Refused, it stays marked.
+                self.shelf.change(&name);
                 self.deleting_in_browser(&name);
                 let forgotten = name.clone();
                 return Task::perform(crate::web::forget(name), move |result| {
@@ -299,8 +323,9 @@ impl Hani {
             ShelfMessage::Deleted { name, result } => {
                 match result {
                     Ok(()) => {
-                        // Again, for a sculpt that was opened after the
-                        // press. A save to the name was asked for later still.
+                        // Again, for a store under way at the press, which
+                        // made the name the document's since. A save to the
+                        // name still out was asked for later.
                         if !self.saves.go_to(&SaveTo::Browser(name.clone())) {
                             self.deleting_in_browser(&name);
                         }
@@ -308,7 +333,6 @@ impl Hani {
                             format!("deleted {} from this browser", crate::files::shown(&name))
                     }
                     Err(why) => {
-                        self.shelf.deleted(&name, false);
                         self.status =
                             format!("could not delete {}: {why}", crate::files::shown(&name))
                     }
@@ -336,23 +360,22 @@ impl Hani {
     pub(super) fn fetch_kept(&mut self, name: String, then: AfterFetch) -> Task<Message> {
         let fetched = name.clone();
         Task::perform(crate::web::fetch(name), move |result| {
-            Message::Shelf(ShelfMessage::Fetched {
-                name: fetched.clone(),
-                result: result.map(|found| found.map(Arc::new)),
-                then,
-            })
+            Message::Shelf(ShelfMessage::Fetched { name: fetched.clone(), result, then })
         })
     }
 
-    /// Put a kept sculpt in the document's place, which has been let go.
-    pub(super) fn open_fetched(&mut self, name: String, bytes: Arc<Vec<u8>>) {
+    /// Put a kept sculpt in the document's place, which has been let go. The
+    /// store may have another by now, or none (issue 710): then this copy is
+    /// in no store, and is unsaved.
+    pub(super) fn open_fetched(&mut self, name: String, changes: u64, found: Found) {
         let file = format!("{name}.{PROJECT_EXTENSION}");
-        let path = crate::files::hold(&file, Arc::unwrap_or_clone(bytes));
+        let path = crate::files::hold(&file, Arc::unwrap_or_clone(found.bytes));
         if let Ok((doc, state)) = self.read_project(&path) {
             self.adopt_project(&path, doc, state);
             // It is no file, but a sculpt kept here.
             self.project_path = None;
-            self.shelf.kept_as(name);
+            self.unsaved = self.shelf.changes(&name) != changes;
+            self.shelf.kept = Some(Kept { name, stamp: found.stamp });
         }
     }
 
@@ -396,8 +419,7 @@ impl Hani {
     /// The question about a name another kept sculpt has, over everything
     /// below it, the shelf's card and the unsaved-work prompt among it.
     pub(super) fn taken_card(&self) -> Option<Element<'_, Message>> {
-        let taken = self.shelf.taken.as_ref()?;
-        let name = crate::files::shown(&taken.name);
+        let name = crate::files::shown(self.shelf.taken.front()?);
         Some(question_card(
             "Name taken",
             format!("Saving will replace the sculpt kept as {name}."),
@@ -535,6 +557,7 @@ use std::io::Write;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::message::ConfirmChoice;
     use crate::web::NotStored;
 
     fn app() -> Hani {
@@ -583,8 +606,8 @@ mod tests {
             &mut app,
             ShelfMessage::Fetched {
                 name: "Kept".into(),
-                result: Ok(Some(Arc::new(bytes))),
-                then: AfterFetch::Open,
+                result: Ok(Some(Found { bytes: Arc::new(bytes), stamp: Stamp(1) })),
+                then: AfterFetch::Open { changes: 0 },
             },
         );
         assert!(app.status.starts_with("opened"), "{}", app.status);
@@ -604,7 +627,7 @@ mod tests {
         shelf(&mut app, ShelfMessage::SaveHere);
         // Counted as saved once the browser says so.
         assert!(app.document_unsaved());
-        shelf(&mut app, ShelfMessage::Saved { name: "Haniko".into(), result: Ok(()) });
+        shelf(&mut app, ShelfMessage::Saved { name: "Haniko".into(), result: Ok(Stamp(1)) });
         assert!(!app.document_unsaved());
         assert_eq!(app.document_name(), "Haniko.hani");
         assert!(!app.shelf.open);
@@ -621,7 +644,7 @@ mod tests {
         shelf(&mut app, ShelfMessage::SaveHere);
         let name = fit_name(&typed).unwrap();
         assert_eq!(app.status, format!("saving {}…", crate::files::shown(&name)));
-        shelf(&mut app, ShelfMessage::Saved { name, result: Ok(()) });
+        shelf(&mut app, ShelfMessage::Saved { name, result: Ok(Stamp(1)) });
         let said = app.status.strip_prefix("saved ").unwrap().strip_suffix(" in this browser");
         let said = said.unwrap();
         assert!(said.starts_with("Moonn") && said.contains('…'), "{}", app.status);
@@ -648,7 +671,7 @@ mod tests {
         assert!(app.status.contains("over quota"), "{}", app.status);
         // And once it is kept, the prompt's action goes ahead.
         drop(app.shelf_save_and_go_on());
-        shelf(&mut app, ShelfMessage::Saved { name: "Sculpt".into(), result: Ok(()) });
+        shelf(&mut app, ShelfMessage::Saved { name: "Sculpt".into(), result: Ok(Stamp(1)) });
         assert_eq!(app.confirm, None);
         update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel));
     }

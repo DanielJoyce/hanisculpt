@@ -108,6 +108,44 @@ impl Hani {
         self.status = "rebuilt the view; the pool is packed again".to_string();
     }
 
+    /// Tell the renderer that `gone` are no longer in the document, so that
+    /// it lets their meshes go. The one door for it: a delete, a merge, a
+    /// split of any kind, a bake, and an undo or a redo that takes a body
+    /// away. The remesh after it is the caller's, as after any edit.
+    ///
+    /// The bodies that stay are not marked for having stayed (issue 713):
+    /// until then a small body deleted beside a large one meshed the large
+    /// one whole, to the meshes it had. What a merge or a split did change it
+    /// marks itself.
+    pub(super) fn let_go_of(&mut self, gone: impl IntoIterator<Item = NodeId>) {
+        for body in gone {
+            self.shared.forget_body(body);
+        }
+        self.offer_what_was_refused();
+        // A body may go and leave no brick to mesh, and the totals counted it.
+        self.measures_stale = true;
+    }
+
+    /// After room was made in the mesh pool: mark every brick of the
+    /// document if the pool had refused any, and otherwise nothing.
+    ///
+    /// The pool drops what it refuses and keeps a count alone, and the brick
+    /// is in no dirty set any more, so there is no telling which it was. Room
+    /// made also puts the count back to nought, and with it the pool-full
+    /// banner: with nothing offered again the banner would go and the hole in
+    /// the model would stay.
+    ///
+    /// The count is the last frame's, and that is enough. What is queued
+    /// since is uploaded after the room is made ([`SharedFrame::apply`]), and
+    /// what is refused then is counted then.
+    ///
+    /// [`SharedFrame::apply`]: crate::viewport::SharedFrame::apply
+    pub(super) fn offer_what_was_refused(&mut self) {
+        if self.shared.stats().overflowed > 0 {
+            self.doc.mark_everything_dirty();
+        }
+    }
+
     pub(super) fn remesh_dirty(&mut self) {
         // One of several moves handled together: the bricks stay marked, and
         // the last move's remesh takes them all. See `pointer_in`. And one
@@ -118,6 +156,10 @@ impl Hani {
         self.doc.take_dirty(&mut self.dirty);
         self.perf.dirty_bricks = self.dirty.len();
         if self.dirty.is_empty() {
+            // A body that went away, and nothing else. See `let_go_of`.
+            if self.measures_stale && !self.stroke_under_way() {
+                self.measure_document();
+            }
             return;
         }
         // **Every picture that is now out of date, marked in the one place that
