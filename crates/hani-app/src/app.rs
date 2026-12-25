@@ -2758,18 +2758,11 @@ impl Hani {
         // other changes, and whatever the next variant is; the diff is a
         // function of what actually happened and cannot drift from the enum.
         // It is a walk over at most 128 nodes, once per keystroke.
-        let mut forgot = false;
-        for id in bodies_before {
-            if self.doc.node(*id).is_none() {
-                self.shared.forget_body(*id);
-                forgot = true;
-            }
-        }
+        let gone: Vec<NodeId> =
+            bodies_before.iter().copied().filter(|id| self.doc.node(*id).is_none()).collect();
+        let forgot = !gone.is_empty();
         if forgot {
-            // The other half, for the reason `remove_body` records: freeing
-            // pool space without re-offering everything takes the pool-full
-            // banner down while leaving the geometry it refused missing.
-            self.doc.mark_everything_dirty();
+            self.let_go_of(gone);
         }
 
         self.history_stats = self.history.stats();
@@ -4344,6 +4337,10 @@ mod help_menu_tests;
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
+// What is meshed again when a body leaves the document (issue 713). See
+// `app/let_go_tests.rs`.
+#[cfg(test)]
+mod let_go_tests;
 // What each guard of `update` answers for every message (issue 426). See
 // `app/message_class_tests.rs`.
 #[cfg(test)]

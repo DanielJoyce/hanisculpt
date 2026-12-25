@@ -103,7 +103,7 @@ cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_ta
 cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
 ```
 
-Fifteen common operations on one large model (issue 667), as two tables. The
+Twenty-eight common operations on one large model (issues 667 and 713), as two tables. The
 first is counts: voxels visited and changed, bricks marked and drawn
 differently, bytes copied and written. They come out the same on any machine,
 so it need not be alone. The second is times by cause, on the thread that
@@ -5957,3 +5957,47 @@ their lengths; the window made as many at once before. What the ceiling is asked
 before a resample is what the new bodies come to, and not that the old ones are
 held until they are in place: a quarter of the new at half the voxel, by
 arithmetic. It was so before.
+
+### A body that goes, and the ones that stay (issue 713, 2026-12-25)
+
+Every brick of every body was marked for the remesh whenever a body left the
+document or was moved by the gizmo, in case the mesh pool had refused some of
+them while it was full. That is done only when the pool did refuse some now.
+`what_the_operations_count` and `what_the_operations_take`, with thirteen rows
+added: the ball at a quarter of its voxel, 4,610 dense bricks, painted all over
+and half masked. Release, one run of each, load 1.5 to 2.6 on a cloud container
+of four processors, which is not the machine of the first tables. There is no
+graphics card in it, so the upload is in none of the times.
+
+| Operation | Marked, before | After | Drawn differently | Whole, ms, before | After | Meshing, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A small body deleted beside the large | 21,626 | 0 | 0 | 321.5 | 26.9 | 290.9 | 0.0 |
+| An undo of a small body added | 21,626 | 0 | 0 | 296.5 | 0.4 | 292.3 | 0.0 |
+| A small body merged into the large | 21,962 | 596 | 212 | 337.7 | 83.1 | 277.6 | 16.0 |
+| The large body merged into a small one | 23,293 | 21,587 | 4,223 | 641.1 | 611.6 | 338.2 | 293.0 |
+
+The delete's 26.9 ms is a walk of the whole document, for its totals. In every
+other row the counts are the same to the last figure, and the times of a row
+that nothing changed differ by up to 28 in a hundred between the two runs.
+
+**Left as they are**, from the run before:
+
+| Operation | Marked | Drawn differently | By no body before | Whole, ms | Meshing, ms |
+|---|---:|---:|---:|---:|---:|
+| A split into loose parts | 22,522 | 4,459 | 2,179 | 2,217.0 | 305.7 |
+| Its undo | 22,658 | 4,459 | 2,179 | 307.3 | 276.2 |
+| A split along the mask | 25,267 | 6,114 | 4,128 | 1,447.9 | 415.9 |
+| Its undo | 21,626 | 4,175 | 2,189 | 285.0 | 253.6 |
+| A part, with keys | 43,252 | 5,595 | 3,719 | 1,167.4 | 401.4 |
+| Its undo | 21,626 | 4,175 | 2,299 | 315.0 | 282.0 |
+| A ring cut of an arm | 44,620 | 4,455 | 2,263 | 2,372.9 | 267.3 |
+| Its undo | 22,310 | 4,411 | 2,219 | 344.8 | 311.5 |
+| A resize | 21,626 | 4,175 | 4,175 | 351.5 | 289.8 |
+
+*By no body before* is the meshes that no body had at that brick: what would
+still be meshed if every mesh could go with its brick from one body to another.
+A resize changes every mesh, for they are in millimetres. The splits, the part
+and the ring cut are their own arithmetic: meshing is 11 to 34 in a hundred of
+them, and about half of that could go. It would save the undos, and a large
+body merged into a small one, 0.15 to 0.3 s each (arithmetic, from the counts),
+for passing the pool's slots between bodies in order with what is queued.

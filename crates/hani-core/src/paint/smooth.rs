@@ -47,7 +47,8 @@ use super::Finish;
 use super::facing::{on_its_side, speaks};
 use super::field::{PaintField, PaintSlab, Rgba, stored};
 use super::layers::Blend;
-use super::stroke::{Pressed, dab_bricks, encode, light};
+use super::mirror::Asks;
+use super::stroke::{Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
@@ -167,11 +168,19 @@ impl Volume {
     /// `None` where it reaches nothing that counts. The bricks are read
     /// across every core and added up in one order, so that the same stamp
     /// has the same mean every time.
-    fn mean_paint_under(&self, brush: &Brush, stamp: &Stamp, varnish: bool) -> Option<Film> {
-        let pressed = Pressed::new(brush, stamp);
+    ///
+    /// The brush is asked as `asks` says, over the bricks `stamp` is on.
+    fn mean_paint_under(
+        &self,
+        brush: &Brush,
+        stamp: &Stamp,
+        asks: &Asks,
+        varnish: bool,
+    ) -> Option<Film> {
+        let pressed = Pressed::new(brush, &asks.stamp);
         let towards = stamp.normal.normalize_or_zero();
         let voxel_size = self.voxel_size();
-        let sums: Vec<Sums> = dab_bricks(self, brush, stamp)
+        let sums: Vec<Sums> = dab_bricks(self, brush, stamp, asks)
             .into_par_iter()
             .filter_map(|(coord, lo, hi)| {
                 let field = match self.brick(coord)? {
@@ -196,7 +205,8 @@ impl Volume {
                             if !PaintField::paintable(distance) {
                                 continue;
                             }
-                            let weight = pressed.reach(voxel.as_vec3() * voxel_size)
+                            let position = voxel.as_vec3() * voxel_size;
+                            let weight = pressed.reach(asks.position(voxel, position, voxel_size))
                                 * free(self.mask().resolve(mask.byte_at(index)));
                             if weight <= 0.0 {
                                 continue;
@@ -222,8 +232,20 @@ impl Volume {
     }
 }
 
+/// The places that reach a brick, and room for what each of them gives one
+/// voxel: kept with the brick, since there may be [`Symmetry::MAX_TWINS`].
+#[derive(Debug, Default)]
+struct Reached {
+    places: Vec<usize>,
+    shares: Vec<(f32, usize)>,
+}
+
 /// One place the brush is set down: what it lays where, and the mean there.
 struct Place<P> {
+    asks: Asks,
+    /// Its own voxels: a brick two places reach is walked over the box round
+    /// both, and where the bricks lie is not the same either side of a mirror.
+    within: (IVec3, IVec3),
     pressed: Pressed,
     pattern: P,
     mean: Film,
@@ -263,44 +285,70 @@ impl Brush {
 
         // Every mean before any of them is written.
         let mut places = Vec::new();
-        let mut visits: Vec<Visit<Vec<usize>>> = Vec::new();
+        let mut visits: Vec<Visit<Reached>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
-        for (_, twin) in symmetry.twins(centre).stamps(&stamp) {
-            let Some(mean) = volume.mean_paint_under(self, &twin, varnish) else {
+        for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
+            let asks = Asks::of(&stamp, &twin, flip, voxel_size);
+            let Some(mean) = volume.mean_paint_under(self, &twin, &asks, varnish) else {
                 continue;
             };
-            for (coord, lo, hi) in dab_bricks(volume, self, &twin) {
+            for (coord, lo, hi) in dab_bricks(volume, self, &twin, &asks) {
                 let at = *visit_of.entry(coord).or_insert_with(|| {
-                    visits.push(Visit { coord, lo, hi, state: Vec::new() });
+                    visits.push(Visit { coord, lo, hi, state: Reached::default() });
                     visits.len() - 1
                 });
                 let visit = &mut visits[at];
                 (visit.lo, visit.hi) = (visit.lo.min(lo), visit.hi.max(hi));
-                visit.state.push(places.len());
+                visit.state.places.push(places.len());
             }
             places.push(Place {
-                pressed: Pressed::new(self, &twin),
-                pattern: self.pattern.prepare(voxel_size, &twin),
+                asks,
+                within: dab_box(volume, self, &asks),
+                pressed: Pressed::new(self, &asks.stamp),
+                pattern: self.pattern.prepare(voxel_size, &asks.stamp),
                 mean,
             });
         }
 
         volume.edit_paint_by_slope(
             &mut visits,
-            |reached, _, _, position, held, _, protection, slope| {
+            |reached, voxel, _, position, held, _, protection, slope| {
                 let free = free(protection) * gain;
                 if free <= 0.0 {
                     return held;
                 }
-                let mut film = None;
-                for place in reached.iter().map(|place| &places[*place]) {
-                    let share = place.pressed.lays(position, || slope.read()) * free;
-                    if share <= 0.0 {
-                        continue;
+                let share_of = |place: usize| {
+                    let place = &places[place];
+                    let (lo, hi) = place.within;
+                    if voxel.cmplt(lo).any() || voxel.cmpgt(hi).any() {
+                        return None;
                     }
-                    let share = (share * place.pattern.weight(position)).clamp(0.0, 1.0);
+                    let position = place.asks.position(voxel, position, voxel_size);
+                    let slope = || place.asks.slope(slope.read());
+                    let share = place.pressed.lays(position, slope) * free;
+                    (share > 0.0).then(|| (share * place.pattern.weight(position)).clamp(0.0, 1.0))
+                };
+                let mut film = None;
+                let mut blend = |share: f32, place: usize| {
                     let own = film.unwrap_or_else(|| Film::of(held, varnish));
-                    film = Some(own.toward(&place.mean, share));
+                    film = Some(own.toward(&places[place].mean, share));
+                };
+                if let [place] = reached.places[..] {
+                    if let Some(share) = share_of(place) {
+                        blend(share, place);
+                    }
+                } else {
+                    // The places that take the most first, and not in the order
+                    // of the copies: beside a mirror's plane two places reach a
+                    // voxel, and its image by the same two shares the other way
+                    // about.
+                    let Reached { places, shares } = reached;
+                    shares.clear();
+                    shares.extend(
+                        places.iter().filter_map(|place| Some((share_of(*place)?, *place))),
+                    );
+                    shares.sort_by(|one, other| other.0.total_cmp(&one.0));
+                    shares.iter().for_each(|(share, place)| blend(*share, *place));
                 }
                 film.map_or(held, |film| film.held(varnish))
             },

@@ -163,7 +163,7 @@ impl Hani {
             self.thumbs.geometry_changed(body);
         }
         self.group_gizmo.baked = Some(gizmo.placement);
-        self.doc.mark_everything_dirty();
+        self.offer_what_was_refused();
         self.refresh_model_radius();
         self.remesh_dirty();
         self.unsaved = true;
@@ -184,11 +184,12 @@ impl Hani {
             };
             let mut restored = *base;
             restored.mark_where_it_was(baked.brick_coords());
+            restored.mark_everything_dirty();
             self.doc.replace_volume(body, restored);
             self.shared.release_body(body);
             self.thumbs.geometry_changed(body);
         }
-        self.doc.mark_everything_dirty();
+        self.offer_what_was_refused();
         self.refresh_model_radius();
         self.remesh_dirty();
         true
