@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 208baee4e4982c5b159df1f376ceb542e5a00957a0d8804a19a266643771428b # shrinks to seed = 380360601840022628, rough = 0.27315938, stamps = [(Vec3(-2.5, 5.0, -2.5), 8.569676, 0.09811184, 0.20009989, Profile { shape: Smooth, plateau: 0.0 })], step = 1, patterned = true
+cc 716e6e05e58d367346d96cbb9a4fae42bf860d730c6201894964b39b2d4d3fa2 # shrinks to seed = 0, rough = 0.0, stamps = [(Vec3(-2.5, 5.0, -2.5), 8.0, 0.05, 0.20107728, Profile { shape: Smooth, plateau: 0.88339955 })], step = 0, patterned = false
+cc a155bbe6643d8d4a987a47228260d84ea3d6200be2ba3ffe91eafa9dd120e855 # shrinks to seed = 0, rough = 0.0, stamps = [(Vec3(-2.5, 5.0, -1.2377846), 12.11614, 0.7121298, 0.22067457, Profile { shape: Sharp, plateau: 0.0 })], step = 0, patterned = false
+cc 25d280ab6baa1a787a1b15cfb2c84034d0ed217c2f791c8543b40e8baa52cef1 # shrinks to seed = 0, rough = 0.0, high = 3.7200427, stamps = [(Vec3(-2.5, 5.0, -2.5), 8.089048, 0.40926567, 1.3374519, Profile { shape: Round, plateau: 0.6419438 })]
