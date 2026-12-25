@@ -469,10 +469,22 @@ fn a_stroke_on_a_copy_copies_each_brick_once() {
 
 /// On a body that shares nothing the copy is the record's and the body stays
 /// where it is; and undone, the record's own voxels come back, copied by
-/// nobody.
+/// nobody. That is so of bricks that do not pack, so these are speckled to
+/// their corners.
 #[test]
 fn a_stroke_leaves_the_voxels_of_a_body_with_no_copy_where_they_are() {
-    let mut body = ball();
+    let speckled = || {
+        let mut body = ball();
+        let brick = BRICK_DIM as i32;
+        let (lo, hi) = (IVec3::splat(-brick), IVec3::splat(brick - 1));
+        let speckle = |voxel: IVec3| (voxel.element_sum() & 0x3f) as u8;
+        // Every voxel near enough the surface to hold paint.
+        body.edit_voxels(lo, hi, |_, _, _| 0.5);
+        body.edit_mask(lo, hi, |voxel, _, _| speckle(voxel));
+        body.edit_paint(lo, hi, |voxel, _, _, _| tone(speckle(voxel)));
+        body
+    };
+    let mut body = speckled();
     let before = places(&body);
     body.begin_stroke();
     let ((), tally) = counted(|| colour(&mut body, ALL.0, ALL.1, 3));
@@ -481,7 +493,7 @@ fn a_stroke_leaves_the_voxels_of_a_body_with_no_copy_where_they_are() {
     let record = body.end_stroke().expect("a stroke");
     let (_, tally) = counted(|| body.apply_edit(record));
     assert_eq!(tally.copied_bytes, 0, "an undo of the mask and the paint copied them");
-    assert_eq!(same_grids(&body, &ball()), Ok(()));
+    assert_eq!(same_grids(&body, &speckled()), Ok(()));
 }
 
 /// Memory is charged to each body that holds it, in full: too much while a

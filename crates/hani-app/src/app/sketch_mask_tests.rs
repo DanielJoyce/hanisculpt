@@ -231,7 +231,7 @@ pub(super) fn masked_as_shaded_in(
     how: Drawn,
 ) -> TestCaseResult {
     let case = format!("{case} {how:?}");
-    let field = digest(&app);
+    let body = field_kept(&app);
     let mut points = under_the_surface_seen(&app);
     if !closed || how.alike_at_every_depth() {
         points.extend(on_the_shell(&app));
@@ -253,7 +253,7 @@ pub(super) fn masked_as_shaded_in(
         agreement,
         app.status
     );
-    prop_assert_eq!(digest(&app), field, "{}: the mask changed the body", case);
+    prop_assert!(field_kept(&app) == body, "{}: the mask changed the body", case);
     // Agreeing is not enough: a layer that shades nothing agrees with a
     // mask that masks nothing. Where the line, worked on the screen,
     // surely shades the shell, the layer shaded it and the mask took it.

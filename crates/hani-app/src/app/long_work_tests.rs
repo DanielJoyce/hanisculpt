@@ -91,6 +91,13 @@ pub(super) fn in_a_file(app: &Hani) -> Vec<u8> {
     bytes
 }
 
+/// How often the history was written to, undone or redone, and how often it was
+/// emptied. Not what it weighs, which goes down in any frame that packs an
+/// entry (`History::go_on_packing`).
+pub(super) fn history(app: &Hani) -> (u64, u64) {
+    (app.history.revision(), app.history.times_cleared())
+}
+
 /// What the renderer has been told to draw since this was last asked: the
 /// last mesh of each brick of each body.
 pub(super) fn drawn(app: &Hani) -> BTreeMap<(NodeId, BrickCoord), Vec<u8>> {
@@ -338,12 +345,12 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
         change(&mut app);
         let changed = in_a_file(&app);
         assert!(changed != before, "{what}: nothing changed: {}", app.status);
-        let (voxel, entries) = (app.doc.voxel_size(), app.history.stats());
+        let (voxel, entries) = (app.doc.voxel_size(), history(&app));
         it_ends_now(&mut app, THROWN_AWAY);
 
         assert_eq!(app.doc.voxel_size(), voxel, "{what}");
         assert_same_bytes(&in_a_file(&app), &changed, what);
-        assert_eq!(app.history.stats(), entries, "{what}: the history went with it");
+        assert_eq!(history(&app), entries, "{what}: the history went with it");
         let _ = app.end_gestures();
         let finer = voxel / 0.8;
         update(&mut app, Message::Resample(finer));

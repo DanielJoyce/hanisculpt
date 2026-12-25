@@ -94,8 +94,8 @@
 //! `Volume::neighbourhood_has_no_surface`.
 //!
 //! **The undo encode was serial and is embarrassingly parallel.** Every brick
-//! run-length encodes independently and `StrokeEdit::from_recording` did them
-//! one at a time, next door to a `par_iter` doing the identical shape of job.
+//! packs independently and `StrokeEdit::from_recording` did them one at a
+//! time, next door to a `par_iter` doing the identical shape of job.
 //!
 //! **Half the recorded bricks were copied for nothing.** A dropped brick IS the
 //! prior undo needs, and `record_for_undo` + a bare remove cloned 128 KB and

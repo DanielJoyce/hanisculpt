@@ -236,7 +236,7 @@ fn a_stop_leaves_the_document_and_the_next_press_works() {
             let (mut app, hold) = work.begun();
             app.unsaved = false;
             let _ = drawn(&app);
-            let (before, entries) = (in_a_file(&app), app.history.stats());
+            let (before, entries) = (in_a_file(&app), history(&app));
             if at_the_end {
                 hold.let_it_work();
             }
@@ -245,7 +245,7 @@ fn a_stop_leaves_the_document_and_the_next_press_works() {
             assert!(!app.long_work.is_running());
             assert!(app.status.ends_with(": stopped"), "{work:?}: {}", app.status);
             assert_same_bytes(&in_a_file(&app), &before, "the document");
-            assert_eq!(app.history.stats(), entries, "{work:?}");
+            assert_eq!(history(&app), entries, "{work:?}");
             assert!(!app.unsaved && drawn(&app).is_empty(), "{work:?}: something was put down");
 
             work.take_up(&mut app);
@@ -281,12 +281,12 @@ fn a_change_ends_a_merge_and_a_cut() {
         for (what, change) in changes {
             let (mut app, hold) = work.begun();
             change(&mut app);
-            let (changed, entries) = (in_a_file(&app), app.history.stats());
+            let (changed, entries) = (in_a_file(&app), history(&app));
             it_ends_now(&mut app, work.changed());
             drop(hold);
             update(&mut app, Message::Frame);
             assert_same_bytes(&in_a_file(&app), &changed, what);
-            assert_eq!(app.history.stats(), entries, "{work:?}, {what}");
+            assert_eq!(history(&app), entries, "{work:?}, {what}");
         }
     }
 }

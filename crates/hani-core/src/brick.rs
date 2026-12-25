@@ -8,6 +8,12 @@ use glam::IVec3;
 
 use crate::tally::{self, Grid, Part};
 
+// A brick as history and a file keep it, and how its voxels pack: see each.
+mod lines;
+mod runs;
+mod stored;
+pub(crate) use stored::{Block, Kind, Malformed, Packs, Parts, Stored, read as read_stored};
+
 /// Voxels along one edge of a brick.
 ///
 /// This is a tuning knob, not a magic number. Larger bricks mean fewer
@@ -353,145 +359,6 @@ impl Brick {
     }
 }
 
-/// A brick as undo history keeps it: run length encoded, never read directly.
-///
-/// **Measured before it was written.** On a 3,100,109 triangle import at
-/// 0.168 mm, the 4,265 dense bricks hold 533.1 MB and **86.8% of their voxels
-/// are saturated** at `INSIDE` or `OUTSIDE` -- a narrow band field is a thin
-/// shell of varying distance wrapped in two enormous constants. Encoded as
-/// runs the same bricks come to 121.5 MB, **4.39x smaller**, which is what buys
-/// the undo depth: the stroke budget holds four times the strokes for the same
-/// bytes, and a body that could not be moved at all now fits with room over.
-///
-/// **History only, never the live volume.** Sculpting needs random access to
-/// every voxel and a run table cannot give it without a search; the live
-/// [`Brick`] is untouched and no edit path pays anything for this. The cost is
-/// one pass over a brick when it enters history and one when it leaves.
-///
-/// Runs are `(f32, u16)` packed as six bytes with no padding -- a `struct` of
-/// those two would be eight, aligned, and throw away a quarter of the saving.
-/// A run is capped at `u16::MAX`, which is twice `BRICK_VOXELS`, so the cap can
-/// never split a run that a uniform brick would not have collapsed already.
-#[derive(Debug, Clone, PartialEq)]
-pub enum StoredBrick {
-    /// Every voxel holds this value; the tile case, free as it is live.
-    Uniform(f32),
-    /// Six bytes per run: little endian `f32` value, little endian `u16` count.
-    Runs(Box<[u8]>),
-    /// Verbatim, for a brick the run table would make BIGGER.
-    ///
-    /// **A run is six bytes and a voxel is four**, so a brick where no two
-    /// neighbours share a value encodes to 1.5x its own size. Real geometry
-    /// never does that -- 86.8% of voxels are saturated -- but "never on the
-    /// data I measured" is not a bound, and an encoder that can lose is one
-    /// that will lose on the one model that matters. Whichever is smaller
-    /// wins, so this is at worst exactly what it replaced.
-    Dense(Voxels),
-}
-
-/// Bytes one run occupies: an `f32` and a `u16`, packed.
-const RUN_BYTES: usize = 6;
-
-impl StoredBrick {
-    /// Encode a live brick for history.
-    pub fn encode(brick: &Brick) -> Self {
-        let values = match brick {
-            Brick::Uniform(value) => return StoredBrick::Uniform(*value),
-            Brick::Dense(values) => values,
-        };
-        let mut runs: Vec<u8> = Vec::with_capacity(1024);
-        let mut current = values[0];
-        let mut count: u32 = 1;
-        // Compared by BITS, not by value: two NaNs that differ in payload are
-        // different voxels to a bit for bit restore, and `-0.0 == 0.0` would
-        // silently merge two values a later read can tell apart.
-        for value in values.iter().skip(1) {
-            if value.to_bits() == current.to_bits() && count < u16::MAX as u32 {
-                count += 1;
-            } else {
-                runs.extend_from_slice(&current.to_le_bytes());
-                runs.extend_from_slice(&(count as u16).to_le_bytes());
-                current = *value;
-                count = 1;
-            }
-        }
-        runs.extend_from_slice(&current.to_le_bytes());
-        runs.extend_from_slice(&(count as u16).to_le_bytes());
-        if runs.len() >= BRICK_VOXELS * size_of::<f32>() {
-            return StoredBrick::Dense(values.clone());
-        }
-        runs.shrink_to_fit();
-        tally::copied(|| runs.len());
-        StoredBrick::Runs(runs.into_boxed_slice())
-    }
-
-    /// Rebuild the live brick this was encoded from, bit for bit.
-    pub fn decode(&self) -> Brick {
-        let runs = match self {
-            StoredBrick::Uniform(value) => return Brick::Uniform(*value),
-            StoredBrick::Dense(values) => return Brick::Dense(values.clone()),
-            StoredBrick::Runs(runs) => runs,
-        };
-        // A table that decoded short would leave voxels nobody wrote, which is
-        // a corrupted undo rather than a panic anyone can act on. They are
-        // `OUTSIDE`, which is what an absent voxel already reads as.
-        let mut brick = Brick::dense_filled(OUTSIDE);
-        tally::copied(|| brick.heap_bytes());
-        let values = brick.open();
-        let mut at = 0;
-        let (runs, _) = runs.as_chunks::<RUN_BYTES>();
-        for run in runs {
-            let value = f32::from_le_bytes([run[0], run[1], run[2], run[3]]);
-            let count = u16::from_le_bytes([run[4], run[5]]) as usize;
-            let end = (at + count).min(BRICK_VOXELS);
-            values[at..end].fill(value);
-            at += count;
-        }
-        debug_assert_eq!(at, BRICK_VOXELS, "a run table decoded to the wrong length");
-        brick
-    }
-
-    /// What this costs the budget that holds it.
-    pub fn heap_bytes(&self) -> usize {
-        match self {
-            StoredBrick::Uniform(_) => 0,
-            StoredBrick::Runs(runs) => runs.len(),
-            StoredBrick::Dense(_) => BRICK_VOXELS * size_of::<f32>(),
-        }
-    }
-}
-
-impl Brick {
-    /// What this brick WOULD cost in history, without encoding it.
-    ///
-    /// For the planners that have to quote a gesture's undo weight before
-    /// running it -- `merge` prices a whole body this way. Counting runs is the
-    /// same pass `StoredBrick::encode` makes and allocates nothing, and it has
-    /// to be the encoder's own arithmetic rather than a ratio: a 4.39x average
-    /// applied to a brick that happens to be all shell would under-quote it,
-    /// and the budget it is quoting against is the one that decides whether the
-    /// gesture is offered at all.
-    pub fn encoded_bytes(&self) -> usize {
-        let values = match self {
-            Brick::Uniform(_) => return 0,
-            Brick::Dense(values) => values,
-        };
-        let mut runs = 1usize;
-        let mut count: u32 = 1;
-        let mut current = values[0];
-        for value in values.iter().skip(1) {
-            if value.to_bits() == current.to_bits() && count < u16::MAX as u32 {
-                count += 1;
-            } else {
-                runs += 1;
-                current = *value;
-                count = 1;
-            }
-        }
-        (runs * RUN_BYTES).min(BRICK_VOXELS * size_of::<f32>())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,19 +436,5 @@ mod tests {
         brick.make_dense()[7] = 0.25;
         assert_eq!(place(&other), at);
         assert_eq!(prior.get(7, 0, 0), -0.5, "the write reached the record");
-    }
-
-    /// History keeps a brick that does not compress by sharing it too, and
-    /// both ways round.
-    #[test]
-    fn a_stored_brick_shares_the_voxels_it_cannot_compress() {
-        let mut brick = Brick::dense_filled(0.0);
-        for (index, value) in brick.make_dense().iter_mut().enumerate() {
-            *value = index as f32;
-        }
-        let stored = StoredBrick::encode(&brick);
-        let StoredBrick::Dense(values) = &stored else { panic!("it was compressed") };
-        assert_eq!(values.as_ptr(), place(&brick));
-        assert_eq!(place(&stored.decode()), place(&brick));
     }
 }

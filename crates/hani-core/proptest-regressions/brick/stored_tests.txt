@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 38c204cf47353f5c58b8dd49dec0124e37500b536b50b7292e450c1ba65cde60 # found with a mend taken out by hand (issue 674); the brick it shrinks to is left out
+cc 665e62ab9536dfa560afcec8b9daada483a804352c2499babc415c820e0f239d # shrinks to runs = [(1, [0, 0, 0, 0])], ragged = 10921
+cc 5639f28efe4a9cce258a039f5dc9752c1edbcfd10ba8f754a42cb0ce15c9eec1 # found with a mend taken out by hand (issue 674); the brick it shrinks to is left out
