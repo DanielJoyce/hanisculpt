@@ -286,18 +286,41 @@ pub(super) fn stored_mask(app: &Hani) -> Vec<(hani_core::BrickCoord, hani_core::
     hani_core::testing::stored_mask(app.doc.active_volume())
 }
 
-/// Everything a stroke can change of the active body: a digest of its
-/// field, where its paint is and what it is, and its mask. Two are equal
-/// where the bodies are, and one prints in a line.
+/// The field of the active body as it was, its bricks shared with the body
+/// and not copied. Two are equal where their [`digest`]s are, which is asked
+/// by comparing them: the digest is made only to print one.
+#[derive(Clone)]
+pub(super) struct FieldKept(std::sync::Arc<hani_core::Volume>);
+
+impl PartialEq for FieldKept {
+    fn eq(&self, other: &Self) -> bool {
+        hani_core::testing::same_bricks_and_field(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for FieldKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a field of digest {:016x}", hani_core::testing::field_digest(&self.0))
+    }
+}
+
+/// [`FieldKept`] of the active body.
+pub(super) fn field_kept(app: &Hani) -> FieldKept {
+    FieldKept(std::sync::Arc::new(app.doc.active_volume().shape_only()))
+}
+
+/// Everything a stroke can change of the active body: its field, where its
+/// paint is and what it is, and its mask. Two are equal where the bodies
+/// are, and one prints in a line.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct BodyBytes {
-    pub(super) field: u64,
+    pub(super) field: FieldKept,
     pub(super) paint: hani_core::testing::Bytes,
     pub(super) mask: hani_core::testing::Bytes,
 }
 
 pub(super) fn body_bytes(app: &Hani) -> BodyBytes {
-    BodyBytes { field: digest(app), paint: paint_bytes(app), mask: mask_bytes(app) }
+    BodyBytes { field: field_kept(app), paint: paint_bytes(app), mask: mask_bytes(app) }
 }
 
 /// How many voxels of the active body are inside it.

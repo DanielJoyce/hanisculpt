@@ -208,9 +208,25 @@ const TWIN_OFF_CUTTER_PX: f32 = 1.0;
 /// nothing, and then has no edge of its own to be kept clear of. Where the
 /// cut's edge meets the surface it was anchored on, it is the line.
 pub(super) fn judged(shown: &SketchDrawing, pixel: Vec2) -> bool {
-    distance_to_edges(&shown.region, pixel) > JUDGE_MARGIN_PX
+    clear_of_edges(&shown.region, pixel, JUDGE_MARGIN_PX)
         && (!shown.closed
-            || distance_to_edges(std::slice::from_ref(&shown.line), pixel) > JUDGE_MARGIN_PX)
+            || clear_of_edges(std::slice::from_ref(&shown.line), pixel, JUDGE_MARGIN_PX))
+}
+
+/// Whether [`distance_to_edges`] is over `margin`, without measuring to an
+/// edge whose box is further than that already: most are, of the hundreds
+/// that a region has, for each of some 10,000 points.
+fn clear_of_edges(outlines: &[Vec<Vec2>], pixel: Vec2, margin: f32) -> bool {
+    // A pixel more, so that no rounding of the box decides.
+    let near = Vec2::splat(margin + 1.0);
+    outlines.iter().all(|outline| {
+        (0..outline.len()).all(|index| {
+            let edge = [outline[index], outline[(index + 1) % outline.len()]];
+            pixel.cmplt(edge[0].min(edge[1]) - near).any()
+                || pixel.cmpgt(edge[0].max(edge[1]) + near).any()
+                || distance_to_edge(edge, pixel) > margin
+        })
+    })
 }
 
 /// How far `pixel` is from the nearest edge of any of `outlines`, each
@@ -220,14 +236,16 @@ pub(super) fn distance_to_edges(outlines: &[Vec<Vec2>], pixel: Vec2) -> f32 {
         .iter()
         .flat_map(|outline| {
             (0..outline.len()).map(move |index| {
-                let (a, b) = (outline[index], outline[(index + 1) % outline.len()]);
-                let along = b - a;
-                let t =
-                    ((pixel - a).dot(along) / along.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
-                pixel.distance(a + along * t)
+                distance_to_edge([outline[index], outline[(index + 1) % outline.len()]], pixel)
             })
         })
         .fold(f32::INFINITY, f32::min)
+}
+
+fn distance_to_edge([a, b]: [Vec2; 2], pixel: Vec2) -> f32 {
+    let along = b - a;
+    let t = ((pixel - a).dot(along) / along.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
+    pixel.distance(a + along * t)
 }
 
 /// `corners` as the pointer reports a hand drawing straight between them:
@@ -502,7 +520,7 @@ pub(super) fn surely_shaded(
         .zip(looked_for)
         .filter(|(_, pixel)| {
             hani_core::outline::contains(&outlines[0], *pixel) != outside
-                && distance_to_edges(&outlines, *pixel) > SURELY_INSIDE_PX
+                && clear_of_edges(&outlines, *pixel, SURELY_INSIDE_PX)
         })
         .map(|(point, _)| *point)
         .collect()
@@ -669,11 +687,48 @@ const SEEN_STEP_PX: f32 = 5.0;
 /// seen through each of a grid of pixels over the view, with its pixel,
 /// where the point is solid: what is seen, which is all a layer over the
 /// view can show (issue 399).
+///
+/// Some 19,000 rays, the same ones for every line drawn over the same bodies
+/// in the same view: the last few answers are kept, each with what it was
+/// worked out from, and one is given again only where all of that is the same,
+/// the field to the bit (issue 631).
 pub(super) fn under_the_surface_seen(app: &Hani) -> Vec<(Vec3, Vec2)> {
-    let size = Vec2::new(SIZE.x, SIZE.y);
+    use hani_core::testing::same_bricks_and_field;
+    struct Seen {
+        camera: crate::camera::OrbitCamera,
+        bodies: Vec<hani_core::Volume>,
+        points: Vec<(Vec3, Vec2)>,
+    }
+    const KEPT: usize = 6;
+    static KNOWN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
     let bodies = app.drawn_bodies();
     let volumes: Vec<&hani_core::Volume> =
         bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+    // Held while the points are worked out, so that two tests at one time do
+    // not both work out the same.
+    let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let same = |seen: &Seen| {
+        seen.camera == app.camera
+            && seen.bodies.len() == volumes.len()
+            && seen.bodies.iter().zip(&volumes).all(|(was, now)| {
+                was.voxel_size() == now.voxel_size() && same_bricks_and_field(was, now)
+            })
+    };
+    if let Some(seen) = known.iter().find(|seen| same(seen)) {
+        return seen.points.clone();
+    }
+    let points = look_under_the_surface(app, &volumes);
+    if known.len() == KEPT {
+        known.remove(0);
+    }
+    let bodies = volumes.iter().map(|volume| volume.shape_only()).collect();
+    known.push(Seen { camera: app.camera, bodies, points: points.clone() });
+    points
+}
+
+/// [`under_the_surface_seen`], worked out.
+fn look_under_the_surface(app: &Hani, volumes: &[&hani_core::Volume]) -> Vec<(Vec3, Vec2)> {
+    let size = Vec2::new(SIZE.x, SIZE.y);
     let below = BENEATH_VOXELS * app.doc.voxel_size();
     let mut points = Vec::new();
     let (columns, rows) = ((SIZE.x / SEEN_STEP_PX) as i32, (SIZE.y / SEEN_STEP_PX) as i32);
@@ -682,7 +737,7 @@ pub(super) fn under_the_surface_seen(app: &Hani) -> Vec<(Vec3, Vec2)> {
             let pixel = (Vec2::new(column as f32, row as f32) + 0.5) * SEEN_STEP_PX;
             let (origin, ray) = app.camera.ray_through_pixel(pixel, size);
             let Some(enter) =
-                super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
+                super::cutting::first_surface_of(volumes, origin, ray, app.camera.reach())
             else {
                 continue;
             };
