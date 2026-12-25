@@ -9,7 +9,7 @@ paths:
 ---
 # The renderer: `hani-gpu`
 
-- **No UI toolkit here.** The renderer takes a device, a queue and a target format and draws into the view it is handed; the Iced glue is the application's (`viewport.rs`). It prints nothing (issue 532): `lib.rs` denies print macros and `dbg!` save in `#[test]` and `#[cfg(test)]` code, which `testing.rs` is not, so its skip carries a reasoned `expect`. A write to `stderr()` by hand is refused too.
+- **No UI toolkit here.** The renderer takes a device, a queue and a target format and draws into the view it is handed; the Iced glue is the application's (`viewport.rs`). It prints nothing (issue 532): `lib.rs` denies print macros and `dbg!` save in `#[test]` and `#[cfg(test)]` code, which `testing.rs` is not, so its skip has a reasoned `expect`. A write to `stderr()` by hand is refused too.
 - **Not every build machine has a graphics card.** A change for the speed of a frame quotes `benches/render.rs` or `benches/uploads.rs` from one that has, and names it (`docs/PERFORMANCE.md`), or says it could not.
 - **A mesh goes to the card through the pool's staging** (`staging.rs`, issue 723): kept, mapped parts, submitted by the pool in upload order; with none back a block goes by `write_buffer`: no wait. `draw` and `draw_body` first send the part not full; whatever else reads the pool's buffers calls `send_uploads` before it, and nothing else writes them. The browser keeps `write_buffer`.
 - **A brick can be drawn with the mesh another body has there** (`MeshPool::hand_on`): one mesh, until both let go.
