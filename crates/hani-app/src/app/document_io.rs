@@ -1081,7 +1081,7 @@ mod export_tests {
         let directory = Scratch::new("export-detail");
         let full = directory.join("full.stl");
         let draft = directory.join("draft.stl");
-        let mut app = app();
+        let mut app = crate::app::test_support::with_ball(10.0);
 
         assert_eq!(
             app.export_detail,
