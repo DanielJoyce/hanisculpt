@@ -412,13 +412,18 @@ mod tests {
     #[test]
     fn leaving_an_outer_phase_ends_what_was_begun_inside_it() {
         let mut phases = Phases::default();
+        let began = Instant::now();
         let outer = phases.enter(Phase::Edit);
         let _forgotten = phases.enter(Phase::Pick);
         phases.leave(outer);
+        let inside = began.elapsed().as_secs_f32() * 1000.0;
         assert!(phases.stack.borrow().is_empty());
         std::thread::sleep(Duration::from_millis(5));
         let frame = phases.end_frame();
-        assert!(frame.timed_ms() < 4.0, "time ran on after the phase was left: {frame:?}");
+        assert!(
+            frame.timed_ms() <= inside + 0.01,
+            "time ran on after the phase was left: {frame:?}"
+        );
     }
 
     #[test]

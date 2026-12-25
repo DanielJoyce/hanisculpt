@@ -244,6 +244,12 @@ impl Thumbnails {
         self.last_change + SETTLE
     }
 
+    /// Pretend the last change was so long ago that it settles in `time`.
+    #[cfg(test)]
+    pub fn settles_in(&mut self, time: Duration) {
+        self.last_change = Instant::now() + time - SETTLE;
+    }
+
     /// Pretend the last change was long ago, so a test does not have to sleep.
     #[cfg(test)]
     pub fn settle_now(&mut self) {

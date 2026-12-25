@@ -290,7 +290,7 @@ fn the_answer_takes_the_card_away() {
 fn a_close_makes_no_room_beside_a_save() {
     let mut it = Running::new("close-no-room");
     let path = it.path.clone();
-    let over = a_moment_at_the_writer(&it.app);
+    let over = busy_until_waited_for(&it.app);
     it.save_to(&path);
     let no_room = charged(&it.app);
     with_ceiling(&mut it.app, no_room);
