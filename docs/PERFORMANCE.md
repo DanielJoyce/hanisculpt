@@ -6637,13 +6637,18 @@ threads (Xeon, 2.1 GHz). Each figure's three runs are from least to most:
 | A split into loose parts, the walk with it | 1815, 1903, 2362 | 5.9, 6.0, 7.1 | 2422, 2606, 3102 | 1779, 1996, 2071 |
 | A split along the mask | 1601, 1644, 1659 | 5.9, 6.1, 6.2 | 1601, 1644, 1659 | 702, 727, 910 |
 | A part, with keys | 1054, 1104, 1143 | 6.7, 6.8, 9.8 | 1055, 1105, 1144 | 1059, 1086, 1144 |
-| A ring cut of an arm | 2549, 2721, 2832 | 6.2, 6.3, 6.4 | 2549, 2721, 2832 | 2829, 3848, 4158 |
+| A ring cut of an arm | 2838, 3131, 3244 | 6.2, 6.9, 9.5 | 2838, 3131, 3244 | 975, 1043, 1052 |
 
 What is left of the longest message is nearly all the copy at the press. The two
 splits are quicker as a whole because each part's paint was taken from the body
 on one core, a brick after another, and is taken across the cores now
-(`Volume::adopt_rgba`). The ring cut is slower as a whole, and why was not
-looked into: it had the same arithmetic to do.
+(`Volume::adopt_rgba`). The ring
+cut's row is of three turns of its own, later the same day, against `main` with
+the packed brick in it, load 2.0 to 2.6. Four fifths of it was the building of
+its two bodies, on one core, with a look into a map for every voxel and a copy of
+every brick (`Volume::severed_side`; a probe that is not kept, which took as long
+on the window's thread, on another and on the long work's pool). It is across the
+cores now, looks once a brick, and shares the bricks the cut leaves as they were.
 
 `what_a_stop_takes`, the same machine, two runs, a stop at each tenth of the way
 and the longest of the nine:
@@ -6654,12 +6659,12 @@ and the longest of the nine:
 | A split into loose parts | 1199, 953 | 42.0, 26.7 |
 | A split along the mask | 728, 843 | 20.8, 21.2 |
 | A part, with keys | 1045, 1171 | 399.4, 375.1 |
-| A ring cut of an arm | 3432, 2541 | 25.7, 36.5 |
+| A ring cut of an arm | 1159, 1014 | 35.5, 36.6 |
 
 Before the paint was asked in as well the two splits went on for 1,217 and 678 ms
 (one run). Part does not ask while it looks for where its keys go, which is its
 first third, and says 0 per cent for as long. The ring's walk asks, but nothing
-says beforehand how far it has to go: it says 0 to 20 per cent for the first
+says beforehand how far it has to go: it says 0 per cent for the first
 half.
 
 **Still in the press**, one run of each, the longest message, ms: a twist 5,038,
