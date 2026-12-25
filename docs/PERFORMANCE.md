@@ -6232,6 +6232,48 @@ before a resample is what the new bodies come to, and not that the old ones are
 held until they are in place: a quarter of the new at half the voxel, by
 arithmetic. It was so before.
 
+### The merge, the cuts and the revolve beside the window (issue 679, 2026-12-25)
+
+Each was done in the press. Now the press copies the bodies it is of, whose
+bricks are shared; the worker does the work on the copies and meshes them; and
+one frame puts them in the document (`hani-core/src/written.rs`). None of the
+four was under 100 ms on the large model, so none stays in the press.
+`what_the_operations_take`, release, before and after by turns and three times
+over, load 1.5 to 2.3 on a cloud container of four threads (Xeon, 2.1 GHz):
+
+| | Longest message, before, ms | After | Whole, before, ms | After |
+|---|---:|---:|---:|---:|
+| A merge of two bodies | 523, 509, 504 | 9.5, 6.8, 7.1 | 548, 534, 528 | 584, 604, 549 |
+| A revolve | 308, 312, 308 | 3.0, 3.7, 3.3 | 312, 315, 312 | 338, 432, 321 |
+| A drawn cut, a loop | 300, 295, 301 | 6.3, 6.3, 6.2 | 300, 295, 301 | 310, 318, 309 |
+| A straight cut | 156, 153, 154 | 5.4, 5.8, 5.5 | 157, 153, 154 | 180, 184, 180 |
+| A merge of a small body into the large | 23.9, 25.0, 26.6 | 10.4, 7.6, 13.6 | 23.9, 25.0, 26.6 | 31.5, 24.3, 33.7 |
+
+The whole is longer, by some 10 to 120 ms, and why was not looked into. The merges
+after are of three runs by themselves, not by turns, made once their press was
+mended: it was 24.6, 24.9 and 24.9 ms, nearly all of it `Document::merge_plan`,
+which reads the bricks a merge would change to say whether to ask first. It read
+them on one core, and reads them across the cores now. The copy is most of what
+is left of the cuts' longest message, 5.1 of 5.4 ms.
+
+`what_a_stop_takes`, the same machine, two runs, a stop at each tenth of the way
+and the longest of the nine:
+
+| The work | Whole, ms | From the stop to the worker's end, ms, at most |
+|---|---:|---:|
+| A merge of two bodies | 504, 562 | 16.8, 7.2 |
+| A drawn cut, a loop | 301, 322 | 4.8, 3.3 |
+| A straight cut | 152, 151 | 9.5, 9.2 |
+| A revolve | 302, 306 | 1.6, 1.2 |
+| A resample to half the voxel | 527, 488 | 29.4, 28.7 |
+| A resample to twice the voxel | 226, 219 | 4.1, 5.6 |
+| A Smooth of the whole body | 4,272, 4,408 | 33.7, 33.4 |
+
+What the status line says of how far each is was weighed by the same run: at
+half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
+to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
+is weighed with it.
+
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 
 A vertex reads the mask from the eight voxels round it, as it reads the paint,

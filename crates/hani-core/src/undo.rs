@@ -890,6 +890,8 @@ pub struct History {
     /// The same, of the entries that changed what a body is made of. See
     /// [`History::content_revision`].
     content_revision: u64,
+    /// See [`History::times_cleared`].
+    times_cleared: u64,
 }
 
 impl History {
@@ -913,6 +915,14 @@ impl History {
     /// paint.
     pub fn content_revision(&self) -> u64 {
         self.content_revision
+    }
+
+    /// How often it was emptied, which it is when the document is another one,
+    /// or is on another lattice, or was turned: when a place in the one is no
+    /// place in the other. For work whose result is a body more, which asks
+    /// nothing else of the document.
+    pub fn times_cleared(&self) -> u64 {
+        self.times_cleared
     }
 
     /// One more thing has happened to the history, over an entry that is of a
@@ -940,6 +950,7 @@ impl History {
             dropped_bodies: 0,
             revision: 0,
             content_revision: 0,
+            times_cleared: 0,
         }
     }
 
@@ -1124,6 +1135,7 @@ impl History {
         self.reclaim_bytes = 0;
         self.dropped = 0;
         self.dropped_bodies = 0;
+        self.times_cleared += 1;
         self.count(true);
     }
 

@@ -28,6 +28,17 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
 }
 
+/// [`settle_long_work`] for a press that may have begun none, and with nothing
+/// else a frame does but what follows every message.
+pub(super) fn land_what_was_begun(app: &mut Hani) {
+    if app.long_work.is_running() {
+        app.long_work.wait_for_the_answer();
+        app.long_work_frame();
+        app.publish_visibility();
+        assert!(!app.long_work.is_running(), "the answer waits: {}", app.status);
+    }
+}
+
 /// How long a test waits for another thread before it says that nothing will
 /// come. No test passes by it: it is long beside anything waited for, and is
 /// there so that a thread that never answers fails a test by name, where it
@@ -288,8 +299,18 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
 
+/// The button let go, and what that began beside the window, a cut or a
+/// revolve, in place.
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+    land_what_was_begun(app);
+}
+
+/// Merge Down pressed, and what came of it in place: the merge, or nothing
+/// where it asks first or is refused.
+pub(super) fn merge_down(app: &mut Hani) {
+    update(app, Message::BodyMergedDown);
+    land_what_was_begun(app);
 }
 
 /// What the mask's Amount slider sends for a step, held or by an arrow key

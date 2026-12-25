@@ -53,6 +53,7 @@ fn key(app: &mut Hani, named: Named) {
             modifiers: iced::keyboard::Modifiers::empty(),
         },
     );
+    land_what_was_begun(app);
 }
 
 /// Escape, as the application hears it.
@@ -260,6 +261,7 @@ fn with_edit_on_the_line_stays_up_until_it_is_applied() {
     assert_eq!(top_and_bottom(&app), (true, true));
 
     update(&mut app, Message::Sketch(SketchMessage::Apply));
+    land_what_was_begun(&mut app);
     assert!(!app.sketch.sketcher.is_up(), "Apply left the line up");
     assert_eq!(top_and_bottom(&app), (false, true), "{}", app.status);
 }

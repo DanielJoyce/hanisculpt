@@ -77,6 +77,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord};
+use crate::progress::{Shared, Told};
 
 /// A layer's name for itself, kept however the stack is reordered: what an
 /// undo entry names a layer by.
@@ -1253,12 +1254,12 @@ impl Layers {
         let (merged, kept) = match split {
             Some((over, past)) => {
                 let lower = self.field(below, active_paint);
-                (merge_fields(&pair, &[lower, &over]), (!past.is_empty()).then_some(past))
+                (merge_fields(&pair, &[lower, &over], None), (!past.is_empty()).then_some(past))
             }
             None => {
                 let lower = self.field(below, active_paint);
                 let upper = self.field(index, active_paint);
-                (merge_fields(&pair, &[lower, upper]), None)
+                (merge_fields(&pair, &[lower, upper], None), None)
             }
         };
         let merged_meta = LayerMeta {
@@ -1340,13 +1341,21 @@ impl Layers {
 /// A set of layers put together into one field, with no crease anywhere:
 /// what a merge and a flatten keep. A wash or a contrast loses its pooling
 /// in a merge, which is why the panel says what merging does.
-pub(crate) fn merge_fields(metas: &[LayerMeta], fields: &[&PaintField]) -> PaintField {
+pub(crate) fn merge_fields(
+    metas: &[LayerMeta],
+    fields: &[&PaintField],
+    told: Told<'_>,
+) -> PaintField {
     let mut coords: Vec<BrickCoord> =
         fields.iter().flat_map(|field| field.bricks().keys().copied()).collect();
     coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
     coords.dedup();
+    let shared = Shared::of(told, coords.len());
     let mut out = PaintField::default();
     for coord in coords {
+        if !Shared::takes_the_next(&shared) {
+            break;
+        }
         let bricks: Vec<(&LayerMeta, &PaintBrick)> = metas
             .iter()
             .zip(fields)

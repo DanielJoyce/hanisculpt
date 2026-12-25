@@ -81,6 +81,7 @@ pub mod testing;
 pub mod transform;
 pub mod undo;
 pub mod volume;
+pub mod written;
 
 // A module that moved into a group keeps its old path here, so that nothing
 // that names it had to change in the pull request that moved it. Issue 470
@@ -104,12 +105,12 @@ pub use brush::{
     Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Flip, MaskOp, MirrorAxis,
     MoveStroke, Stamp, Symmetry, SymmetryFrame, lean_normal,
 };
-pub use clip::{ClipCounts, ClipPlane, CutOutcome};
+pub use clip::{ClipCounts, ClipPlane, CutAway, CutOutcome, Cutting};
 pub use export::{ExportMesh, ExportedBody, MeshReport, document_verdict};
 pub use generate::{MAX_THICKNESS_VOXELS, MaskRecipe};
 pub use import::{ImportError, MESH_EXTENSIONS};
 pub use mask::{MaskBrick, MaskField, MaskFilter, MaskSlab, PROTECTED, UNMASKED};
-pub use merge::{MergeOutcome, MergePlan, MergeTarget};
+pub use merge::{MergeOutcome, MergePlan, MergeTarget, Merged, Merging};
 pub use mesh::{BrickMesh, MeshScratch, Vertex};
 pub use orientation::{AxisRotation, Facing, from_print_space, resting_up, to_print_space};
 pub use pattern::{MAX_SCALE_MM, MIN_SCALE_VOXELS, Pattern, PatternKind};

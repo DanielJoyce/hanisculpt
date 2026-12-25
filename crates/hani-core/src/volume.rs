@@ -15,6 +15,7 @@ use crate::brick::{
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
+use crate::progress::Told;
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
 use crate::undo::StrokeEdit;
@@ -1287,13 +1288,22 @@ impl Volume {
     /// The whole stack put together into one field, as a flatten would,
     /// without changing the stack: what a merge brings into another body.
     pub fn flattened_paint(&self) -> std::borrow::Cow<'_, PaintField> {
+        self.flattened_paint_telling(None)
+    }
+
+    /// [`Volume::flattened_paint`], of the bricks it had come to when it is
+    /// stopped. It tells nothing of a body with one plain layer.
+    pub(crate) fn flattened_paint_telling(
+        &self,
+        told: Told<'_>,
+    ) -> std::borrow::Cow<'_, PaintField> {
         if self.layers.is_plain() {
             return std::borrow::Cow::Borrowed(&self.paint);
         }
         let stack = self.layer_stack();
         let metas: Vec<_> = stack.iter().map(|(meta, _)| meta.clone()).collect();
         let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
-        std::borrow::Cow::Owned(crate::paint::layers::merge_fields(&metas, &fields))
+        std::borrow::Cow::Owned(crate::paint::layers::merge_fields(&metas, &fields, told))
     }
 
     /// Take every layer of `source` through `f` onto this body: for an
@@ -1952,6 +1962,15 @@ impl Volume {
         for coord in was {
             self.mark_brick_and_neighbours_dirty(coord);
         }
+    }
+
+    /// Take from `was`, whose place this copy of it takes, what is of the
+    /// body and not of what it is made of: the layer in hand, and the marks not
+    /// meshed yet.
+    pub(crate) fn stands_for(&mut self, was: &mut Volume) {
+        self.set_active_layer(was.layers.active());
+        self.dirty.extend(was.dirty.drain());
+        self.remesh_only.extend(was.remesh_only.drain());
     }
 
     /// Mark every brick that can carry geometry: those with data, plus their
@@ -3103,15 +3122,18 @@ impl Volume {
     /// does in one comparison what a box walk would do a voxel at a time.
     /// Each brick it changes is recorded on first touch and marked for the
     /// remesh, so undoing a merge puts the target's mask back (issue 424).
+    ///
+    /// Left where it is when it is stopped.
     pub(crate) fn union_mask_from(
         &mut self,
         other: &MaskField,
         also: impl Iterator<Item = BrickCoord>,
+        told: Told<'_>,
     ) {
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let mut mask = std::mem::take(&mut self.mask);
         let mut changed = Vec::new();
-        mask.union_max_from(other, also, |coord, prior| changed.push((coord, prior)));
+        mask.union_max_from(other, also, told, |coord, prior| changed.push((coord, prior)));
         self.mask = mask;
         for (coord, prior) in changed {
             self.mark_altered(Altered::of_side(coord, prior.as_ref(), self.mask.brick(coord)));

@@ -62,11 +62,23 @@
 //! the undo entry: `union_max_from` hands back the bricks it overwrote, and
 //! `Volume::union_mask_from` records them (issue 424).
 
-use crate::body::{Document, NodeId};
-use crate::brick::{BRICK_VOXELS, Brick, INSIDE, OUTSIDE};
+use rayon::prelude::*;
+
+use crate::body::{Document, NodeId, Taken};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::progress::{Progress, Shared, Steps, Stretch, Told};
 use crate::tally::{self, Grid, Part};
-use crate::undo::{Change, Entry, predicted_prior_bytes, removed_node_bytes};
+use crate::undo::{Change, Entry, StrokeEdit, predicted_prior_bytes, removed_node_bytes};
 use crate::volume::{Altered, Volume};
+use crate::written::Written;
+
+/// How a union's steps are shared among its field, its mask and its paint: by
+/// what each took of a merge of two large bodies with a mask and paint
+/// (`docs/PERFORMANCE.md`).
+const FIELD_STEPS: usize = 100;
+const MASK_STEPS: usize = 300;
+const PAINT_STEPS: usize = 600;
+const UNION_STEPS: usize = FIELD_STEPS + MASK_STEPS + PAINT_STEPS;
 
 /// What the union does to one brick of the shared lattice.
 ///
@@ -193,6 +205,12 @@ impl Volume {
     /// world box of brick `c` of another and silently produce a field that is
     /// neither body.
     pub(crate) fn union_from(&mut self, other: &Volume) -> usize {
+        self.union_telling(other, None)
+    }
+
+    /// [`Volume::union_from`], told to `steps` in [`UNION_STEPS`]. Stopped, it
+    /// leaves a union half made, in a stroke still open.
+    fn union_telling(&mut self, other: &Volume, steps: Option<&Steps<'_>>) -> usize {
         assert_eq!(
             self.voxel_size(),
             other.voxel_size(),
@@ -205,7 +223,12 @@ impl Volume {
 
         let _visiting = tally::during(Part::Visiting(Grid::Field));
         let mut written = 0usize;
+        let told = |of: usize| -> Told<'_> { steps.map(|steps| (steps, of)) };
+        let shared = Shared::of(told(FIELD_STEPS), other.brick_count());
         for coord in other.brick_coords() {
+            if !Shared::takes_the_next(&shared) {
+                return written;
+            }
             let source = other.brick(coord);
             let merged = match fold(self.brick(coord), source) {
                 Fold::Keeps => continue,
@@ -259,10 +282,10 @@ impl Volume {
         // two protections is the HIGHER one, because a merge must not be a way
         // to unprotect what either body protected. Recorded, as the field is,
         // so undoing a merge puts the target's mask back (issue 424).
-        self.union_mask_from(other.mask(), other.brick_coords());
+        self.union_mask_from(other.mask(), other.brick_coords(), told(MASK_STEPS));
         // And the paint: the incoming body's material brings its own paint,
         // where it really has material. Recorded, as the mask is.
-        self.union_paint_from(other);
+        self.union_paint_from(other, told(PAINT_STEPS));
 
         written
     }
@@ -369,9 +392,10 @@ impl Document {
     /// `None` when there is nothing to merge into; ask [`Document::merge_target`]
     /// for which of the two reasons.
     ///
-    /// # Microseconds, and no allocation
+    /// # Read, and nothing changed
     ///
-    /// A walk of the source's brick coordinates with two map lookups apiece.
+    /// A walk of the source's bricks, of which those the merge would change in
+    /// the target are read there.
     /// The two extremes are worth stating because they are three orders of
     /// magnitude apart and both are ordinary. A DISJOINT merge is nearly free:
     /// every brick is adopted, every prior is `None`, so a 45,567-brick source
@@ -389,16 +413,14 @@ impl Document {
         let from = self.volume(source)?;
         let into = self.volume(target)?;
 
-        let mut bricks = 0usize;
-        let mut stroke_bytes = 0usize;
-        for coord in from.brick_coords() {
-            let prior = into.brick(coord);
-            if fold(prior, from.brick(coord)) == Fold::Keeps {
-                continue;
-            }
-            bricks += 1;
-            stroke_bytes += predicted_prior_bytes(prior);
-        }
+        // Across the cores: what a brick would be kept as takes a read of it.
+        let coords: Vec<BrickCoord> = from.brick_coords().collect();
+        let (bricks, stroke_bytes) = coords
+            .par_iter()
+            .map(|coord| (into.brick(*coord), from.brick(*coord)))
+            .filter(|(prior, other)| fold(*prior, *other) != Fold::Keeps)
+            .map(|(prior, _)| (1, predicted_prior_bytes(prior)))
+            .reduce(|| (0, 0), |one, other| (one.0 + other.0, one.1 + other.1));
 
         let reclaim_bytes = self.node(source).map_or(0, removed_node_bytes);
         Some(MergePlan { source, target, bricks, stroke_bytes, reclaim_bytes })
@@ -414,47 +436,108 @@ impl Document {
     /// to appear where the user was looking, and never as a third thing
     /// deposited somewhere else.
     ///
-    /// # The source is removed FIRST, and that is not an ordering accident
-    ///
-    /// Two bodies of one document cannot be borrowed at once, one of them
-    /// mutably. Taking the source out hands the whole [`Node`] over by value,
-    /// so its field can be read while the target's is written, and that same
-    /// [`Node`](crate::Node) then moves into `Change::NodeRemoved` rather than
-    /// being cloned -- [`Volume`] has no `Clone` at all. A merge therefore allocates only the
-    /// bricks it adopts.
-    ///
-    /// **The folder cannot be left empty by this**, which is why there is no
-    /// dissolve pass here as there is in a delete: the target is a sibling in
-    /// the same container, so that container still holds at least one row.
+    /// For a caller that has nothing to do until it is done. One that has does
+    /// the three parts of it: [`Document::merging`], then [`Merging::merged`]
+    /// on another thread, then [`Document::take_merged`].
     pub fn merge_down(&mut self, source: NodeId) -> Option<MergeOutcome> {
+        let merged = self.merging(source)?.merged(Progress::default().whole())?;
+        self.take_merged(merged).map(|(outcome, _)| outcome)
+    }
+
+    /// The merge of one body down, begun: copies of the two, which share their
+    /// voxels with them. `None` as [`Document::merge_down`].
+    pub fn merging(&self, source: NodeId) -> Option<Merging> {
         let MergeTarget::Body(target) = self.merge_target(source) else {
             return None;
         };
+        Some(Merging {
+            source,
+            target,
+            from: self.volume(source)?.to_write_aside(),
+            into: self.volume(target)?.to_write_aside(),
+        })
+    }
+
+    /// Put a merge worked out from this document's own bodies in their place.
+    ///
+    /// `None`, and nothing done, if the target is not the row below the source
+    /// any more: an outline may be rearranged while a merge is worked out, and
+    /// taking a body out of another place could leave its folder empty.
+    ///
+    /// **A folder cannot be left empty by it otherwise**, which is why there is
+    /// no dissolve pass here as there is in a delete: the target is a sibling
+    /// in the same container, so that container still holds at least one row.
+    pub fn take_merged(&mut self, merged: Merged) -> Option<(MergeOutcome, Taken)> {
+        let Merged { source, target, bricks, edit, written } = merged;
+        if self.merge_target(source) != MergeTarget::Body(target) {
+            return None;
+        }
         let at = self.index_of(source)?;
-
-        let node = self.remove(at);
+        let taken = self.take_written(written);
         let mut changes = Vec::with_capacity(2);
-        let mut bricks = 0;
-
-        if let Some(from) = node.volume() {
-            let into = self.volume_mut(target).expect("the target is a body and is still here");
-            // The bracketing this whole operation is `pub(crate)` to protect.
-            into.begin_stroke();
-            bricks = into.union_from(from);
-            if let Some(edit) = into.end_stroke().filter(|edit| !edit.is_empty()) {
-                changes.push(Change::Bricks { body: target, edit });
-            }
+        if let Some(edit) = edit {
+            changes.push(Change::Bricks { body: target, edit });
         }
         // After the bricks, so that applying the entry in reverse puts the body
-        // back before it restores the field it was merged into.
-        changes.push(Change::NodeRemoved { at, node: Box::new(node) });
+        // back before it restores the field it was merged into. The node itself
+        // moves into the entry, as it is now: not a copy of it.
+        changes.push(Change::NodeRemoved { at, node: Box::new(self.remove(at)) });
 
         // The result is selected. `Document::remove` has already moved the
         // selection here when the source was the active row, which it always is
         // from the panel; saying it outright costs one comparison and makes the
         // guarantee this function's rather than the caller's.
         self.set_active(target);
-        Some(MergeOutcome { target, bricks, entry: Entry::new(changes) })
+        Some((MergeOutcome { target, bricks, entry: Entry::new(changes) }, taken))
+    }
+}
+
+/// A merge begun, on copies of its two bodies.
+pub struct Merging {
+    source: NodeId,
+    target: NodeId,
+    from: Volume,
+    into: Volume,
+}
+
+impl Merging {
+    /// The body it is merged into.
+    pub fn target(&self) -> NodeId {
+        self.target
+    }
+
+    /// Work it out, saying in `telling` how far it is. `None` if it was
+    /// stopped.
+    #[contracts::debug_ensures(telling.is_over())]
+    pub fn merged(self, telling: Stretch<'_>) -> Option<Merged> {
+        let Self { source, target, from, mut into } = self;
+        let steps = Steps::new(telling, UNION_STEPS);
+        // The bracketing `union_from` is `pub(crate)` to protect.
+        into.begin_stroke();
+        let bricks = into.union_telling(&from, Some(&steps));
+        if !steps.goes_on() {
+            return None;
+        }
+        let edit = into.end_stroke().filter(|edit| !edit.is_empty());
+        let written = Written::new(vec![(target, into)]);
+        Some(Merged { source, target, bricks, edit, written })
+    }
+}
+
+/// A merge worked out, for [`Document::take_merged`].
+pub struct Merged {
+    source: NodeId,
+    target: NodeId,
+    bricks: usize,
+    edit: Option<StrokeEdit>,
+    written: Written,
+}
+
+impl Merged {
+    /// See [`Written::meshed`].
+    pub fn meshed(mut self, cavity: Option<bool>, telling: Stretch<'_>) -> Option<Self> {
+        self.written = self.written.meshed(cavity, telling)?;
+        Some(self)
     }
 }
 
