@@ -633,7 +633,7 @@ pub(crate) struct PaintParts<'a> {
 
 /// Whether a brick of the field has a voxel that can hold paint, or may: one
 /// saturated throughout has none.
-fn can_hold_paint(field: &Brick) -> bool {
+pub(crate) fn can_hold_paint(field: &Brick) -> bool {
     match field {
         Brick::Uniform(value) => PaintField::paintable(*value),
         Brick::Dense(_) => true,
@@ -836,7 +836,7 @@ impl Volume {
         "a paint for each voxel of the box"
     )]
     pub fn snapshot_paint(&self, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
-        snapshot_field(self.paint(), lo, hi, region);
+        self.paint().copy_out(lo, hi, region);
     }
 
     /// [`Volume::snapshot_paint`] of the layer at `index` in the stack.
@@ -847,25 +847,32 @@ impl Volume {
         hi: IVec3,
         region: &mut PaintRegion,
     ) {
-        snapshot_field(self.layer_fields()[index], lo, hi, region);
+        self.layer_fields()[index].copy_out(lo, hi, region);
     }
 }
 
-/// The paint of a box of voxels of one field, copied out.
-fn snapshot_field(field: &PaintField, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
-    {
+impl PaintField {
+    /// Whether any brick of the inclusive voxel box `lo..=hi` is held.
+    pub(crate) fn any_in(&self, lo: IVec3, hi: IVec3) -> bool {
+        !self.is_empty()
+            && bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                .any(|coord| self.bricks.contains_key(&coord))
+    }
+
+    /// The inclusive voxel box `lo..=hi`, copied into `region`.
+    pub(crate) fn copy_out(&self, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
         region.lo = lo;
         region.size = (hi - lo + IVec3::ONE).max(IVec3::ZERO);
         region.values.clear();
         region.values.resize(region.size.element_product().max(0) as usize, BARE);
         let _copying = tally::during(Part::Copying);
         tally::copied(|| size_of_val(region.values.as_slice()));
-        if field.is_empty() {
+        if self.is_empty() {
             return;
         }
         let size = region.size;
         for coord in bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0) {
-            let slab = field.slab(coord);
+            let slab = self.slab(coord);
             if matches!(slab, PaintSlab::Uniform(BARE) | PaintSlab::Bare) {
                 continue;
             }

@@ -409,7 +409,7 @@ fn all_of(lines: &mut [u32], window: usize, apart: usize) {
 /// a brick to either side along the line only the `reach` bits next to the
 /// middle one are looked at.
 #[inline]
-pub(super) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u32) {
+pub(crate) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u32) {
     // The brick's own lines and `reach` more on every side, which the
     // neighbours supply.
     let span = DIM + 2 * reach;

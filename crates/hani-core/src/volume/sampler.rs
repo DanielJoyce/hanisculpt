@@ -54,7 +54,7 @@ pub enum Held<'a, T = f32> {
 impl<'a> Held<'a> {
     /// What `brick` holds, one that is not there among them.
     #[inline]
-    pub(super) fn of(brick: Option<&'a Brick>) -> Self {
+    pub(crate) fn of(brick: Option<&'a Brick>) -> Self {
         match brick {
             None => Held::Uniform(OUTSIDE),
             Some(Brick::Uniform(value)) => Held::Uniform(*value),

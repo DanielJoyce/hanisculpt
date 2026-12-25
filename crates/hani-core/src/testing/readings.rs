@@ -170,6 +170,9 @@ pub fn same_grids(a: &Volume, b: &Volume) -> Result<(), String> {
             return Err(format!("the mask differs in {coord:?}"));
         }
     }
+    if !a.drift.same_as(&b.drift) {
+        return Err("the drift of the paint differs".into());
+    }
     let (one, other) = (a.layer_fields(), b.layer_fields());
     if one.len() != other.len() {
         return Err("one has more layers".into());
