@@ -6080,6 +6080,27 @@ sculpted ball to 1.5 from 117 to 185 and from 4,511 to 3,192.
   about 2.9 times both are up to a voxel or so too thick, their seeds being
   found from values cut short.
 
+### The mask at a vertex, blended (issue 743, 2026-12-24)
+
+A vertex reads the mask from the eight voxels round it, as it reads the paint,
+where it read one of them. Every brick of a ball 300 voxels in radius meshed on
+one thread, 1,658 bricks with a surface and 1.86 million vertices, the median of
+fifteen passes, by a probe that is not kept. `8a59b0fa` and the branch by turns,
+three runs each on the laptop of the first tables, with cargo to itself, load 5
+to 12 as each began. The least and the most of the three medians, ms:
+
+| The ball | Before | After | A brick, after less before |
+|---|---:|---:|---:|
+| With no mask and no paint | 196 to 204 | 194 to 201 | nothing |
+| A third of it masked, with a soft edge | 202 to 215 | 237 to 240 | 18 us |
+| A swell of mask over all of it | 206 to 216 | 266 to 269 | 34 us |
+| Painted in a checker, no mask | 344 to 352 | 330 to 331 | 9 us less |
+
+The last column is arithmetic, of the middle one of the three. A stamp that
+meshes 30 bricks of a masked body takes 0.5 to 1.0 ms more, over all threads
+together (arithmetic). The paint gained because its eight voxels and where the
+vertex is among them are had the quicker way that the mask now shares.
+
 ### A body that goes, and the ones that stay (issue 713, 2026-12-25)
 
 Every brick of every body was marked for the remesh whenever a body left the

@@ -73,6 +73,7 @@ use crate::progress::Steps;
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
+use crate::volume::corners::{corner_weights, corners_at_cells};
 use crate::volume::plan::{Plan, Visit};
 use crate::volume::side_write::{Opened, Recorded, write_bricks};
 use crate::volume::{Altered, Bits, BrickPreview, BrickVerdict, Volume, VolumeStats, voxels};
@@ -416,21 +417,11 @@ impl PaintField {
             out.resize(out.len() + cells.len(), BARE);
             return;
         }
-        let slab = self.slab(coord);
-        let origin = coord.origin();
-        let dim = BRICK_DIM as i32;
         out.reserve(cells.len());
-        for cell in cells {
+        corners_at_cells(&self.bricks, coord, cells, |corners| {
             let mut sum = [0_u32; 3];
             let mut cover = 0_u32;
-            for corner in 0..8 {
-                let at = *cell + IVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
-                let local = at - origin;
-                let [r, g, b, a] = if local.min_element() >= 0 && local.max_element() < dim {
-                    slab.rgba_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
-                } else {
-                    self.at(at)
-                };
+            for [r, g, b, a] in corners {
                 let a = u32::from(a);
                 sum[0] += u32::from(r) * a;
                 sum[1] += u32::from(g) * a;
@@ -439,7 +430,7 @@ impl PaintField {
             }
             if cover == 0 {
                 out.push(BARE);
-                continue;
+                return;
             }
             let colour = |channel: u32| ((channel + cover / 2) / cover) as u8;
             out.push(stored([
@@ -448,7 +439,7 @@ impl PaintField {
                 colour(sum[2]),
                 ((cover + 4) / 8) as u8,
             ]));
-        }
+        });
     }
 
     /// The paint at each of `cells`, blended from the eight voxels at the
@@ -465,10 +456,8 @@ impl PaintField {
     /// the finish's staircase (`paint/finish.rs`). Weighed by where the
     /// vertex is, a ramp laid across the lattice is drawn as a ramp.
     ///
-    /// Two bricks that share a seam vertex work out the same place for it,
-    /// near enough: the cell is the same by construction, and a difference
-    /// in the last bit of a position is a difference in the last bit of a
-    /// weight, never a different paint.
+    /// Two bricks that share a seam vertex work out the same place for it, to
+    /// the bit (`mesh/nets.rs`, `within_cells`), and so the same paint.
     #[debug_ensures(out.len() == old(out.len()) + cells.len(), "one paint for each cell")]
     pub(crate) fn rgba_weighted_at_cells(
         &self,
@@ -484,7 +473,7 @@ impl PaintField {
         }
         out.reserve(cells.len());
         let mut at = within.iter();
-        self.corners_at_cells(coord, cells, |corners| {
+        corners_at_cells(&self.bricks, coord, cells, |corners| {
             let weights = corner_weights(at.next().copied().unwrap_or(Vec3::splat(0.5)));
             let mut sum = [0.0_f32; 3];
             let mut cover = 0.0_f32;
@@ -503,37 +492,6 @@ impl PaintField {
             let colour = |channel: f32| (channel / cover).round().clamp(0.0, 255.0) as u8;
             out.push([colour(sum[0]), colour(sum[1]), colour(sum[2]), coverage]);
         });
-    }
-
-    /// What the field holds at the eight corners of each of `cells`, in
-    /// order, handed to `each` a cell at a time: for a reader that blends
-    /// them its own way (the finish, `paint/finish.rs`). Four noughts each
-    /// for a field with nothing in it.
-    pub(crate) fn corners_at_cells(
-        &self,
-        coord: BrickCoord,
-        cells: &[IVec3],
-        mut each: impl FnMut([Rgba; 8]),
-    ) {
-        if self.bricks.is_empty() {
-            cells.iter().for_each(|_| each([BARE; 8]));
-            return;
-        }
-        let slab = self.slab(coord);
-        let origin = coord.origin();
-        let dim = BRICK_DIM as i32;
-        for cell in cells {
-            each(std::array::from_fn(|corner| {
-                let corner = corner as i32;
-                let at = *cell + IVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
-                let local = at - origin;
-                if local.min_element() >= 0 && local.max_element() < dim {
-                    slab.rgba_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
-                } else {
-                    self.at(at)
-                }
-            }));
-        }
     }
 
     #[debug_ensures(
@@ -662,18 +620,6 @@ impl PaintField {
         self.touch();
         self.bricks.insert(coord, brick);
     }
-}
-
-/// The trilinear weights of a cell's eight corners, in the order
-/// [`PaintField::corners_at_cells`] hands them (x fastest), for a point
-/// `within` the cell, each 0..=1 from its lowest corner. They add to one.
-pub(crate) fn corner_weights(within: Vec3) -> [f32; 8] {
-    let f = within.clamp(Vec3::ZERO, Vec3::ONE);
-    std::array::from_fn(|corner| {
-        let pick =
-            |bit: usize, share: f32| if corner >> bit & 1 == 1 { share } else { 1.0 - share };
-        pick(0, f.x) * pick(1, f.y) * pick(2, f.z)
-    })
 }
 
 pub(crate) fn bricks_between(low: IVec3, high: IVec3) -> impl Iterator<Item = BrickCoord> {
@@ -1865,7 +1811,11 @@ mod tests {
                 let at = Vec3::from_array(mesh.vertices[vertex].position) / volume.voxel_size();
                 let within = (at - cell.as_vec3()).clamp(Vec3::ZERO, Vec3::ONE);
                 volume.paint().rgba_weighted_at_cells(coord, &[*cell], &[within], &mut alone);
-                assert_eq!(*paint, alone[0], "vertex {vertex} of {coord:?}");
+                // Worked out here from the position, which is rounded: a step
+                // of a channel either way.
+                for (drawn, there) in paint.iter().zip(alone[0]) {
+                    assert!(drawn.abs_diff(there) <= 1, "vertex {vertex} of {coord:?}: {paint:?}");
+                }
                 let x = mesh.vertices[vertex].position[0];
                 if x.abs() > 2.0 {
                     assert_eq!(*paint, if x > 0.0 { RED } else { BLUE });

@@ -16,7 +16,7 @@ pub(crate) use kept::KeptScratch;
 // It was the `fast-surface-nets` crate, which is now what this is tested
 // against. See `mesh/nets.rs`.
 mod nets;
-pub(crate) use nets::{NetsBuffer, surface_nets, surface_nets_within};
+pub(crate) use nets::{NetsBuffer, surface_nets, surface_nets_within, within_cells};
 
 /// How far past a changed voxel the mesh drawn for a brick can change, in
 /// voxels: the one home of that distance, which every mark for the remesh
@@ -81,27 +81,30 @@ pub struct BrickMesh {
     /// they straddle a boundary. That happened to about one vertex in a hundred
     /// and left hundreds of holes in an otherwise closed model.
     pub cells: Vec<IVec3>,
-    /// The mask's STORED byte at each vertex's own lattice cell, one per vertex.
+    /// The mask's STORED byte at each vertex, one per vertex, blended over its
+    /// cell's eight corners by where it is in the cell.
     ///
     /// **Stored, with the polarity NOT applied**, because the polarity is
     /// resolved in the shader from a uniform: that is what makes Invert and
     /// Mask All one `u32` write instead of a remesh of the whole body. See
-    /// [`crate::MaskField::byte_at`], whose own documentation names this as one
-    /// of its two legitimate callers.
+    /// [`crate::MaskField::bytes_weighted_at_cells`].
     ///
-    /// Sampled by the vertex's CELL and not by its position, which is what
-    /// makes the tint continuous across a brick seam: two bricks that both emit
-    /// a vertex at a shared seam derive that cell from the same world
-    /// coordinate (see [`BrickMesh::cells`]), so they look up the same voxel
-    /// and get the same byte, bit for bit.
+    /// Until issue 743 it was the byte of one corner, the lowest, which in a
+    /// thin wall at an angle can be past the wall's middle: a wall masked on
+    /// one side was drawn with bare spots there, and spots of mask behind.
+    ///
+    /// **The same byte in every brick that has the vertex**, or the tint would
+    /// step along a seam: the cell is the same (see [`BrickMesh::cells`]), so
+    /// the eight voxels are, and where the vertex is in the cell is worked out
+    /// alike to the bit (`nets::within_cells`).
     ///
     /// **Always the same length as `vertices`**, including for an unmasked
     /// body, where it is a run of zeros. The pool writes it into a vertex
     /// buffer of its own, so a short one would leave the tail of a brick
     /// reading whatever the previous tenant of that slice left behind.
     pub mask: Vec<u8>,
-    /// The paint at each vertex's own lattice cell: sRGB and coverage, one
-    /// for each vertex, read by cell for the reason the mask is. See
+    /// The paint at each vertex: sRGB and coverage, one for each vertex,
+    /// blended as the mask is and by coverage besides. See
     /// [`crate::paint::field`]. A run of zeros for a body with no paint.
     pub paint: Vec<[u8; 4]>,
     /// The finish at each vertex, blended over its cell's eight corners:
@@ -153,8 +156,9 @@ impl BrickMesh {
 pub struct MeshScratch {
     pub(crate) apron: ApronBuffer,
     pub(crate) surface_nets: NetsBuffer,
-    /// Where each vertex is in its cell, each 0..=1, for the paint and the
-    /// finish blended by it ([`crate::paint::field::PaintField::rgba_weighted_at_cells`]).
+    /// Where each vertex is in its cell, each 0..=1, for the mask, the paint
+    /// and the finish blended by it (`volume/corners.rs`). Filled only for a
+    /// body with one of those.
     pub(crate) within: Vec<glam::Vec3>,
 }
 

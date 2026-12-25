@@ -77,6 +77,7 @@ use crate::paint::ball::Rolled;
 use crate::region::FieldRegion;
 use crate::surface;
 use crate::volume::Volume;
+use crate::volume::corners::{CORNERS, corner_weights};
 
 /// The share of the brush's radius that the ball a drybrush or a sponge
 /// reads the shape with is.
@@ -697,13 +698,12 @@ impl Volume {
                     if cell.cmpge(lo - IVec3::ONE).all() && cell.cmple(hi).all() {
                         let within =
                             (world / voxel_size - cell.as_vec3()).clamp(Vec3::ZERO, Vec3::ONE);
-                        let weights = crate::paint::field::corner_weights(within);
+                        let weights = corner_weights(within);
                         for (bit, weight) in weights.into_iter().enumerate() {
-                            let bit = bit as i32;
                             if weight <= 0.0 {
                                 continue;
                             }
-                            let voxel = cell + IVec3::new(bit & 1, (bit >> 1) & 1, (bit >> 2) & 1);
+                            let voxel = cell + CORNERS[bit];
                             let local = (voxel - low).as_uvec3();
                             let slot = crate::brick::apron_index(
                                 local.x as usize,
@@ -735,7 +735,7 @@ impl Volume {
                                 asked[slot] = feet.len() as u32 - 1;
                                 touched.push(slot as u32);
                             }
-                            corners[bit as usize] = (asked[slot], weight);
+                            corners[bit] = (asked[slot], weight);
                         }
                     }
                     seen[index] = vertices.len() as u32;
