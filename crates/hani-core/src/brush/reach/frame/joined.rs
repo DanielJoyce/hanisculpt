@@ -56,12 +56,14 @@ mod tests;
 
 /// How far from a stamp's middle, by a way that stays in what is joined, the
 /// wider move is whole, as a share of the radius. Past [`super::TALL`] more
-/// than the radius, as a way by the cells' edges and corners is up to a
-/// twelfth longer than the line.
-const WHOLE: f32 = 1.5;
+/// than the radius, as the way to a lump's top is along the ground and then
+/// up it, not the line. A cone 30 high under a brush of 20 is 35 from a stamp
+/// 5 beside it, by the way, and 30.4 by the line. At 1.5 here and 1.75 for
+/// [`NONE`], one pass at 0.4 left a needle of it 28.1 high, for 17.8.
+const WHOLE: f32 = 1.75;
 
 /// And from how far it is none.
-const NONE: f32 = 1.75;
+const NONE: f32 = 2.0;
 
 /// The way to a neighbour by a face, an edge and a corner, in tenths of a
 /// cell.

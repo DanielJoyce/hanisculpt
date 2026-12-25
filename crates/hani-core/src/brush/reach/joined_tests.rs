@@ -219,7 +219,7 @@ fn a_gap_under_a_stroked_plate_is_not_filled() {
 /// How many voxels of material are joined to nothing under them, in the box
 /// `half` to each side of the middle that stands on the ground.
 fn loose(volume: &Volume, half: i32) -> usize {
-    let (lo, hi) = (IVec3::new(-half, -4, -half), IVec3::new(half, 24, half));
+    let (lo, hi) = (IVec3::new(-half, -4, -half), IVec3::new(half, 34, half));
     let dims = hi - lo + IVec3::ONE;
     let index = |at: IVec3| {
         let at = at - lo;
@@ -289,6 +289,29 @@ fn a_mushroom_comes_down_whole() {
                 assert!(pass < 4 || high < 2.5, "{what}: {high} high after four passes");
             }
         }
+    }
+}
+
+/// A lump half as tall again as the brush's radius, as far as a stamp under it
+/// reaches, stroked across the ground it is on: it comes down with its top,
+/// and no needle of it is left standing. The way to its top is along the
+/// ground and then up it, so longer than the line for every stamp not right
+/// under it. Carried a quarter of the radius less, it left the top to those,
+/// and one pass a needle 28 high.
+#[test]
+fn a_lump_as_tall_as_the_reach_leaves_no_needle() {
+    let brush = smooth(20.0, 0.4);
+    let mut volume = body(Vec3::new(-46.0, -30.0, -46.0), Vec3::new(46.0, 40.0, 46.0), |at| {
+        ground(at, 40.0).min(rod(at, (Vec3::ZERO, 5.0), (Vec3::Y * 27.0, 3.0)))
+    });
+    let mut scratch = by_frames();
+    for (pass, most) in [22.0, 10.0, 6.0].into_iter().enumerate() {
+        lay(&mut volume, &mut scratch, &brush, 2, line(&brush, -30.0, 60.0), |_, x| {
+            (Vec3::X * x, Vec3::Y)
+        });
+        let (high, loose) = (height(&volume, 0.0, 0.0), loose(&volume, 34));
+        println!("a lump 30 high: pass {}: {high:.2} high, {loose} loose", pass + 1);
+        assert!(high < most && loose == 0, "pass {}: {high} high, {loose} loose", pass + 1);
     }
 }
 

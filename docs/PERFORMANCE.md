@@ -5736,8 +5736,8 @@ voxels by frames of one, and one and a half times `main` at 100 by frames of two
 All were met here, the one at 100 voxels by frames of one by 1.2 ms, of a mean:
 the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. This is
 a smooth ball, and before the read of what is joined, below: with it, and over
-bumps, that limit is not met. A frame of one is still 2.4 to 4.6 times `main`'s, and one of two between a fifth less, at
-128 voxels on twelve threads, and 2.9 times.
+bumps, that limit is not met. A frame of one is still 2.4 to 4.6 times `main`'s, and one
+of two between a fifth less, at 128 voxels on twelve threads, and 2.9 times.
 
 **Where the time goes**, one frame of one stamp of 100 voxels on one thread,
 summed by probes since taken out: 16 ms the stamp's own blend, which `main` has
@@ -5781,8 +5781,17 @@ four times the brush's radius, by their height and width in voxels.
 So the read costs 0.4 to 1.9 ms a frame by the first turns; by the second it is
 between 2.1 less and 3.8 more, which is the machine's. At 100 voxels a frame of
 one stamp is at the limit of 20 ms on the smooth ball and past it over any of the
-bumps, where it was at it or past it without the read too. Up to 60 voxels it is
-met on all of them.
+bumps, where it was at it or past it without the read too. At 60 voxels it is met
+on all of them by one stamp a frame. By two it is at the limit over the bumps 8
+high and 14 wide, with the read and without.
+
+The way was then let run a quarter of the radius further, since a tall lump had
+kept a needle. By turns with the shorter one, on a busier machine (load 5.8 to
+8.6), it costs no more: at 100 voxels by one stamp 30.1 and 24.9 the shorter, 25.2
+and 22.7 the longer. The longer one timed twice more by itself, load 6.1 to 7.5,
+at 100 voxels and one stamp a frame: 21.2 and 22.2 on the smooth ball, 24.7 and
+24.5, 31.0 and 27.8, and 25.3 and 25.9 over the bumps in the table's order. At 60
+voxels and two stamps, 15.5 and 15.7, 19.2 and 24.4, 23.2 and 23.3, 19.4 and 19.1.
 
 The read as first written cost 1 to 3 ms a frame. By timers since taken out, at a
 radius of 100: carrying the way out was 2.9 ms and is 0.85, and reading a cell's
