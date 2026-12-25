@@ -194,7 +194,7 @@ fn paint_written_across_the_cores_counts_each_bricks_box() {
 }
 
 /// Two bricks of field, one of mask and one of paint. They are shared, and
-/// copied by the first write to either body, a brick at a time.
+/// copied by the first write to either body that changes one, a brick at a time.
 #[test]
 fn a_body_copied_whole_copies_each_brick_when_it_is_written() {
     let mut volume = one_brick();
@@ -222,6 +222,8 @@ fn a_body_copied_whole_copies_each_brick_when_it_is_written() {
         volume.begin_stroke();
         solid(&mut volume, (TEN.0 + next, TEN.1 + next));
     });
+    assert_eq!(tally, visited_field(1_000));
+    let ((), tally) = counted(|| volume.edit_voxels(TEN.0 + next, TEN.1 + next, |_, _, _| -1.0));
     assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(1_000) });
 }
 

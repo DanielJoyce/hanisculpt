@@ -44,7 +44,7 @@ use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
 // See `volume/altered.rs`.
 mod altered;
 pub(crate) use altered::Altered;
-use altered::row_at;
+use altered::{Row, row_to_write};
 
 // The bricks of the mask and of a layer of paint, and what is asked of all of
 // them at a move or a release. See `volume/kept.rs`.
@@ -52,6 +52,7 @@ pub(crate) mod kept;
 // The one way the mask and the paint are written, across the cores or not.
 // See `volume/side_write.rs`.
 pub(crate) mod side_write;
+use side_write::{Lifted, Recorded, Writing};
 
 // The doors an edit of the mask goes through. See `volume/mask_edit.rs`.
 mod mask_edit;
@@ -208,39 +209,6 @@ pub fn copies_made_on_this_thread() -> usize {
     COPIES_MADE.with(std::cell::Cell::get)
 }
 
-/// Where the time of a volume's edits went, part by part, for a measurement
-/// that asked for it: see [`Volume::time_edits`]. Added up over every edit
-/// since it was last taken.
-///
-/// The parts are the ones an edit is made of
-/// ([`Volume::edit_voxels_where`]): the plan, each visited brick kept as it
-/// was for the stroke's undo entry, the bricks made dense and written, and
-/// the bricks put back with what did not change rolled back. The counts
-/// are [`PlanStats`]' own, summed.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct EditCost {
-    /// Edits made.
-    pub edits: u32,
-    /// Working out which bricks to visit, and how much of each.
-    pub plan: std::time::Duration,
-    /// Copying each visited brick, as it was, into the stroke's undo record.
-    pub record: std::time::Duration,
-    /// Making the visited bricks dense and writing their voxels.
-    pub write: std::time::Duration,
-    /// Putting the bricks back: what changed marked for the remesh, and a
-    /// brick that did not change put back as it was stored and taken out
-    /// of the undo record again.
-    pub settle: std::time::Duration,
-    /// Bricks the edits' boxes covered, and the bricks they visited.
-    pub bricks_in_box: u64,
-    pub bricks_visited: u64,
-    /// Bricks visited that came out as they went in.
-    pub bricks_unchanged: u64,
-    /// Voxels the edits' boxes covered, and the voxels they visited.
-    pub voxels_in_box: i64,
-    pub voxels_visited: i64,
-}
-
 /// What an edit does to a voxel, and where it can, to a run of them at once.
 ///
 /// Every closure of the shape `edit_voxels_where` takes is one, a voxel at a
@@ -314,16 +282,6 @@ where
     }
 }
 
-/// What the brick at `coord` held before the open stroke, out of the
-/// stroke's record `recorder`: for a brick the record has, which is every
-/// brick an edit is writing. `None` with no stroke open.
-fn held_before(
-    recorder: Option<&FxHashMap<BrickCoord, Option<Brick>>>,
-    coord: BrickCoord,
-) -> Option<Held<'_>> {
-    recorder?.get(&coord).map(|prior| Held::of(prior.as_ref()))
-}
-
 /// The fewest voxels worth offering to [`VoxelEdit::run`].
 const SHORTEST_RUN: i32 = 4;
 
@@ -369,19 +327,14 @@ impl Skips<'_> {
     }
 }
 
-/// One brick lifted out of the map for the duration of an edit.
+/// One brick lifted out of the map for the duration of an edit across the
+/// cores, and what the edit did to it.
 ///
 /// Taking bricks out is what lets the writing phase hold several mutable bricks
 /// at once, and it costs a pointer move each rather than a scan of the volume.
 struct Taken {
-    coord: BrickCoord,
-    brick: Brick,
-    /// Inclusive voxel range of this brick that the edit's box covers.
-    lo: IVec3,
-    hi: IVec3,
-    existed: bool,
-    was_uniform: bool,
-    recorded_now: bool,
+    visit: Visit,
+    lifted: Lifted<Brick>,
     altered: Altered,
 }
 
@@ -401,9 +354,6 @@ struct EditScratch {
     lines_wanted: Vec<BrickCoord>,
     /// Bricks lifted out of the map by the parallel path.
     taken: Vec<Taken>,
-    /// Where the edits' time went, while it is asked for. See
-    /// [`Volume::time_edits`].
-    cost: Option<EditCost>,
 }
 
 /// One brick's protection, resolved once per brick and applied per voxel.
@@ -469,7 +419,128 @@ impl Freedom<'_> {
     }
 }
 
-/// Apply an edit to one brick's voxels, returning whether anything changed.
+/// What an edit works by in every brick it visits.
+struct Pass<'a, F> {
+    edit: &'a F,
+    voxel_size: f32,
+    mask: Option<&'a MaskField>,
+    skips: Skips<'a>,
+    ball: Option<&'a Ball>,
+}
+
+/// A row of a brick that an edit goes over some of.
+#[derive(Clone, Copy)]
+struct Line {
+    /// Where the row begins among the brick's voxels.
+    row: usize,
+    /// Its first voxel, whichever of the row are visited, in the world's
+    /// voxels and in the brick's.
+    start: IVec3,
+    local: IVec3,
+    /// The first and the last voxel visited, along X in the row.
+    from: i32,
+    to: i32,
+    /// Those between them that the edit cannot change, a bit each.
+    rest: u32,
+}
+
+impl Line {
+    /// The voxels visited, first and last.
+    #[inline]
+    fn span(&self) -> (IVec3, IVec3) {
+        (self.start + IVec3::X * self.from, self.start + IVec3::X * self.to)
+    }
+}
+
+/// Apply an edit to the voxels of one brick, and say what of it changed.
+///
+/// **The brick is opened at its first change and not before** ([`Lifted`]):
+/// until then each row is written on a copy of it. A brush's box takes in
+/// bricks that come out as they went in, more of them than change under a wide
+/// one, and each was made dense, or copied for the stroke's record, to find
+/// that out (issue 667).
+fn write_voxels<F: VoxelEdit>(
+    pass: &Pass<'_, F>,
+    visit: &Visit,
+    lifted: &mut Lifted<Brick>,
+    recorder: Option<&Recorded<Brick>>,
+) -> Altered {
+    let (coord, lo, hi) = (visit.coord, visit.lo, visit.hi);
+    let origin = coord.origin();
+    let freedom = Freedom::resolve(pass.mask, coord);
+    let mut settled = [0u32; BRICK_DIM * BRICK_DIM];
+    let detail = matches!(lifted.brick, Brick::Dense(_));
+    let settled = pass.skips.lines(coord, detail, &mut settled).then_some(&settled);
+    let mut visited = tally::Visited::of(Grid::Field);
+    let rows = (lo.z..=hi.z).flat_map(|wz| (lo.y..=hi.y).map(move |wy| (wy, wz)));
+    let lines = rows.filter_map(|(wy, wz)| {
+        let (y, z) = ((wy - origin.y) as usize, (wz - origin.z) as usize);
+        // The voxels of this line the edit cannot change, a bit each.
+        // See `volume/settled.rs`.
+        let rest = settled.map_or(0, |lines| lines[y + z * BRICK_DIM]);
+        if rest == u32::MAX {
+            return None;
+        }
+        // The part of the line that can be in the edit's ball, where it
+        // has one. See `Ball` in `volume/settled.rs`.
+        let (from, to) = match pass.ball {
+            None => (lo.x, hi.x),
+            Some(ball) => ball.span(wy, wz).map(|(from, to)| (lo.x.max(from), hi.x.min(to)))?,
+        };
+        let (from, to) = (from - origin.x, to - origin.x);
+        visited.add(|| (from..=to).filter(|x| (rest >> x) & 1 == 0).count());
+        let start = IVec3::new(origin.x, wy, wz);
+        Some(Line { row: brick_index(0, y, z), start, local: start - origin, from, to, rest })
+    });
+
+    // What the brick held before the open stroke, for an edit that works from
+    // it: as the stroke recorded it, or as it is while the stroke has not
+    // changed it. `None` with no stroke open.
+    let recorded = recorder.map(|recorder| recorder.get(&coord));
+    let mut altered = Altered::NONE;
+
+    // Neither, until something changes. **The edit is called from one place**
+    // for both: from two, its arithmetic was not made part of the loop, and a
+    // map took twice as long (`docs/PERFORMANCE.md`, under issue 667).
+    let mut writing = Writing::AsItWas(lifted);
+    let mut opened_from = None;
+    for line in lines {
+        let mut copy = None;
+        let (values, before) = match &mut writing {
+            Writing::ToWrite(data) => (row_to_write(data, line.row), opened_from),
+            Writing::AsItWas(lifted) => {
+                let held = Held::of(Some(&lifted.brick));
+                let before = recorded.map(|was| was.map_or(held, |was| Held::of(was.as_ref())));
+                (copy.insert(held.row(line.row)), before)
+            }
+        };
+        // Kept as it was, a cache line or two, so that what changed of it
+        // is found where it is known to have changed. Not where the box
+        // so far has this part of the line in it: most lines of a ball,
+        // past its middle.
+        let (from, to) = line.span();
+        let was = if altered.holds(from, to) { None } else { Some(*values) };
+        if write_line(pass, &line, values, freedom, before)
+            && let Some(was) = &was
+        {
+            altered.row(line.start, was, values);
+        }
+        if let Some(values) = copy
+            && !altered.is_none()
+            && let Writing::AsItWas(lifted) =
+                std::mem::replace(&mut writing, Writing::ToWrite(&mut []))
+        {
+            let (data, prior) = lifted.open();
+            *row_to_write(data, line.row) = values;
+            opened_from = recorded.map(|was| Held::of(was.or(prior).and_then(Option::as_ref)));
+            writing = Writing::ToWrite(data);
+        }
+    }
+    altered
+}
+
+/// Apply an edit to one row of a brick, whose voxels are `values`, returning
+/// whether anything changed.
 ///
 /// A generic function rather than a closure, so that the brush's per voxel
 /// maths, which for the resampling brushes is an eight tap trilinear read,
@@ -480,126 +551,77 @@ impl Freedom<'_> {
 /// brick's mask through the `brick_index` the field write already computed, so
 /// a masked voxel costs one extra `u8` load and no address arithmetic.
 #[inline]
-#[allow(clippy::too_many_arguments)]
-fn write_voxels<F>(
-    data: &mut [f32; BRICK_VOXELS],
-    origin: IVec3,
-    lo: IVec3,
-    hi: IVec3,
-    voxel_size: f32,
+fn write_line<F: VoxelEdit>(
+    pass: &Pass<'_, F>,
+    line: &Line,
+    values: &mut Row<f32>,
     freedom: Freedom<'_>,
-    settled: Option<&[u32; BRICK_DIM * BRICK_DIM]>,
-    ball: Option<&Ball>,
     before: Option<Held<'_>>,
-    edit: &F,
-) -> Altered
-where
-    F: VoxelEdit,
-{
+) -> bool {
+    let &Pass { edit, voxel_size, .. } = pass;
+    let &Line { row, start, local, to, rest, .. } = line;
     // Hoisted, so an unmasked body -- and a body whose mask collapsed this
     // brick to a tile -- pays nothing per voxel at all.
     let uniform = freedom.uniform();
-    let mut altered = Altered::NONE;
-    let mut visited = tally::Visited::of(Grid::Field);
-    for wz in lo.z..=hi.z {
-        for wy in lo.y..=hi.y {
-            // The voxels of this line the edit cannot change, a bit each.
-            // See `volume/settled.rs`.
-            let rest = match settled {
-                Some(lines) => {
-                    lines[(wy - origin.y) as usize + (wz - origin.z) as usize * BRICK_DIM]
+    let mut changed = false;
+    let mut x = line.from;
+    while x <= to {
+        // Past every voxel from here that is not to be visited, in
+        // one step and not a voxel at a time: a line of a brick a
+        // solid is being joined to is mostly those.
+        let left = (rest >> x).trailing_ones() as i32;
+        if left != 0 {
+            x += left;
+            continue;
+        }
+        let voxel = start + IVec3::X * x;
+        let at = x as usize;
+        // An edit that works from the field before the stroke is
+        // asked the one way, a voxel at a time where the mask is not
+        // one value. See `VoxelEdit::since`.
+        if F::SINCE {
+            let (run, free) = match uniform {
+                Some(free) => {
+                    let open = (!(rest >> x)).trailing_ones() as i32;
+                    (open.min(to - x + 1), free)
                 }
-                None => 0,
+                None => (1, freedom.at(row + at)),
             };
-            if rest == u32::MAX {
-                continue;
-            }
-            // The part of the line that can be in the edit's ball, where it
-            // has one. See `Ball` in `volume/settled.rs`.
-            let (from, to) = match ball.map(|ball| ball.span(wy, wz)) {
-                None => (lo.x, hi.x),
-                Some(None) => continue,
-                Some(Some((from, to))) => (lo.x.max(from), hi.x.min(to)),
-            };
-            visited.add(|| {
-                let mine = (from..=to).filter(|x| (rest >> (x - origin.x)) & 1 == 0);
-                mine.count()
-            });
-            // Kept as it was, a cache line or two, so that what changed of it
-            // is found where it is known to have changed. Not where the box
-            // so far has this part of the line in it: most lines of a ball,
-            // past its middle.
-            let row = brick_index(0, (wy - origin.y) as usize, (wz - origin.z) as usize);
-            let known = altered.holds(IVec3::new(from, wy, wz), IVec3::new(to, wy, wz));
-            let was = (!known).then(|| *row_at(data, row));
-            let mut changed = false;
-            let mut wx = from;
-            while wx <= to {
-                let across = wx - origin.x;
-                // Past every voxel from here that is not to be visited, in
-                // one step and not a voxel at a time: a line of a brick a
-                // solid is being joined to is mostly those.
-                let left = (rest >> across).trailing_ones() as i32;
-                if left != 0 {
-                    wx += left;
+            let values = &mut values[at..at + run as usize];
+            let local = local + IVec3::X * x;
+            changed |= edit.since(voxel, values, before, local, voxel_size, free);
+            x += run;
+            continue;
+        }
+        // A run of voxels that are all to be visited, under one
+        // freedom, is offered to the edit whole. See `VoxelEdit`.
+        if let Some(free) = uniform {
+            let open = (!(rest >> x)).trailing_ones() as i32;
+            let run = open.min(to - x + 1);
+            if run >= SHORTEST_RUN {
+                let values = &mut values[at..at + run as usize];
+                let (done, did) = edit.run(voxel, values, voxel_size, free);
+                changed |= did;
+                if done > 0 {
+                    x += done as i32;
                     continue;
                 }
-                let voxel = IVec3::new(wx, wy, wz);
-                let index = brick_index(
-                    across as usize,
-                    (wy - origin.y) as usize,
-                    (wz - origin.z) as usize,
-                );
-                // An edit that works from the field before the stroke is
-                // asked the one way, a voxel at a time where the mask is not
-                // one value. See `VoxelEdit::since`.
-                if F::SINCE {
-                    let (run, free) = match uniform {
-                        Some(free) => {
-                            let open = (!(rest >> across)).trailing_ones() as i32;
-                            (open.min(to - wx + 1), free)
-                        }
-                        None => (1, freedom.at(index)),
-                    };
-                    let values = &mut data[index..index + run as usize];
-                    changed |= edit.since(voxel, values, before, voxel - origin, voxel_size, free);
-                    wx += run;
-                    continue;
-                }
-                // A run of voxels that are all to be visited, under one
-                // freedom, is offered to the edit whole. See `VoxelEdit`.
-                if let Some(free) = uniform {
-                    let open = (!(rest >> across)).trailing_ones() as i32;
-                    let run = open.min(to - wx + 1);
-                    if run >= SHORTEST_RUN {
-                        let values = &mut data[index..index + run as usize];
-                        let (done, did) = edit.run(voxel, values, voxel_size, free);
-                        changed |= did;
-                        if done > 0 {
-                            wx += done as i32;
-                            continue;
-                        }
-                    }
-                }
-                let free = match uniform {
-                    Some(free) => free,
-                    None => freedom.at(index),
-                };
-                let position = voxel.as_vec3() * voxel_size;
-                let old = data[index];
-                let new = edit.voxel(voxel, position, old, free).clamp(INSIDE, OUTSIDE);
-                if new != old {
-                    data[index] = new;
-                    changed = true;
-                }
-                wx += 1;
-            }
-            if changed && let Some(was) = &was {
-                altered.row(IVec3::new(origin.x, wy, wz), was, row_at(data, row));
             }
         }
+        let free = match uniform {
+            Some(free) => free,
+            None => freedom.at(row + at),
+        };
+        let position = voxel.as_vec3() * voxel_size;
+        let old = values[at];
+        let new = edit.voxel(voxel, position, old, free).clamp(INSIDE, OUTSIDE);
+        if new != old {
+            values[at] = new;
+            changed = true;
+        }
+        x += 1;
     }
-    altered
+    changed
 }
 
 /// A sparse grid of bricks at a fixed world space voxel size.
@@ -625,7 +647,7 @@ pub struct Volume {
     /// Prior contents of every brick touched since the stroke began, or `None`
     /// when no stroke is in progress. The inner `None` means the brick did not
     /// exist, which undo has to restore just as faithfully as any content.
-    recorder: Option<FxHashMap<BrickCoord, Option<Brick>>>,
+    recorder: Option<Recorded<Brick>>,
     /// The same, for the mask, and a second map rather than a widened first
     /// one.
     ///
@@ -2340,10 +2362,6 @@ impl Volume {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mask = std::mem::take(&mut self.mask);
         let masking = use_mask.then_some(&mask);
-        // The clock is read only for a measurement that asked. See
-        // `Volume::time_edits`.
-        let mut cost = scratch.cost.take();
-        let began = cost.is_some().then(web_time::Instant::now);
         self.plan_visits(v_min, v_max, reach, masking, decide, &mut scratch.plan);
 
         let voxels = scratch.plan.stats.voxels_visited;
@@ -2369,37 +2387,13 @@ impl Volume {
             (None, None) => Skips::None,
         };
 
-        if let (Some(cost), Some(began)) = (cost.as_mut(), began) {
-            cost.edits += 1;
-            cost.plan += began.elapsed();
-            cost.bricks_in_box += scratch.plan.stats.bricks_in_box as u64;
-            cost.bricks_visited += scratch.plan.visits.len() as u64;
-            cost.voxels_in_box += scratch.plan.stats.voxels_in_box;
-            cost.voxels_visited += scratch.plan.stats.voxels_visited;
-        }
-
         let ball = ball.as_ref();
+        let pass = Pass { edit: &edit, voxel_size: self.voxel_size, mask: masking, skips, ball };
         if parallel {
-            self.edit_planned_across_cores(
-                &scratch.plan.visits,
-                &mut scratch.taken,
-                masking,
-                skips,
-                ball,
-                &edit,
-                cost.as_mut(),
-            );
+            self.edit_planned_across_cores(&scratch.plan.visits, &mut scratch.taken, &pass);
         } else {
-            self.edit_planned_on_one_core(
-                &scratch.plan.visits,
-                masking,
-                skips,
-                ball,
-                &edit,
-                cost.as_mut(),
-            );
+            self.edit_planned_on_one_core(&scratch.plan.visits, &pass);
         }
-        scratch.cost = cost;
 
         // The bricks that changed were marked dirty as they were found, each
         // with whichever neighbours' aprons read what it changed. It used to
@@ -2512,74 +2506,28 @@ impl Volume {
     }
 
     /// One brick at a time, resolving and writing each before moving on.
-    ///
-    /// Kept separate from the parallel version rather than sharing its three
-    /// phase shape, because that shape has to lift each brick out of the map and
-    /// put it back, and doing that thousands of times a stroke leaves enough
-    /// deletion markers in the table to cost 20 percent. This path only ever
-    /// looks a brick up.
-    fn edit_planned_on_one_core<F>(
-        &mut self,
-        visits: &[Visit],
-        mask: Option<&MaskField>,
-        skips: Skips<'_>,
-        ball: Option<&Ball>,
-        edit: &F,
-        mut cost: Option<&mut EditCost>,
-    ) where
-        F: VoxelEdit,
-    {
-        let voxel_size = self.voxel_size;
-        let mut lines = [0u32; BRICK_DIM * BRICK_DIM];
+    fn edit_planned_on_one_core<F: VoxelEdit>(&mut self, visits: &[Visit], pass: &Pass<'_, F>) {
         for visit in visits {
             let coord = visit.coord;
-            let origin = coord.origin();
-            let freedom = Freedom::resolve(mask, coord);
-            let detail = matches!(self.bricks.get(&coord), Some(Brick::Dense(_)));
-            let settled = skips.lines(coord, detail, &mut lines).then_some(&lines);
-
-            // The prior contents have to be captured before the brick is
-            // promoted to dense, because that is what destroys them.
-            let began = cost.is_some().then(web_time::Instant::now);
-            let recorded_now = self.record_for_undo(coord);
-            let recorded = began.map(|began| began.elapsed());
-            let existed = self.bricks.contains_key(&coord);
-            let brick = self.bricks.entry(coord).or_insert(Brick::Uniform(OUTSIDE));
-            let was_uniform = matches!(brick, Brick::Uniform(_));
-            let data = brick.open();
-            let before = if F::SINCE { held_before(self.recorder.as_ref(), coord) } else { None };
-
-            let altered = write_voxels(
-                data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, before, edit,
-            );
-            let written = began.map(|began| began.elapsed());
-            if !altered.is_none() {
-                self.field_altered(coord, altered);
-            } else {
-                self.undo_promotion(coord, existed, was_uniform, recorded_now);
-            }
-            if let (Some(cost), Some(began), Some(recorded), Some(written)) =
-                (cost.as_deref_mut(), began, recorded, written)
-            {
-                cost.record += recorded;
-                cost.write += written - recorded;
-                cost.settle += began.elapsed() - written;
-                cost.bricks_unchanged += u64::from(altered.is_none());
-            }
+            let mut lifted = Lifted::out_of(&mut self.bricks, self.recorder.as_ref(), coord);
+            let altered = write_voxels(pass, visit, &mut lifted, self.recorder.as_ref());
+            lifted.put_back(&mut self.bricks, self.recorder.as_mut(), coord);
+            self.field_altered(coord, altered);
         }
     }
 
     /// Lift the planned bricks out of the map, write them across every core,
     /// then put them back.
     ///
-    /// Removing them is what allows several to be held mutably at once, and it
+    /// Lifting them is what allows several to be held mutably at once, and it
     /// costs a pointer move each rather than a scan of the whole volume.
     ///
     /// The promotion to dense happens inside the parallel phase rather than
     /// while the bricks are being lifted out. It is a 128 KB allocation and
     /// memset per brick, and a large brush plans enough of them that doing it
-    /// on one thread was a third of the cost of the whole edit. The copy of a
-    /// brick another body shares is made there too (issue 649).
+    /// on one thread was a third of the cost of the whole edit. The copy for
+    /// the stroke's record is made there too, and that of a brick another body
+    /// shares (issue 649).
     ///
     /// # What makes this safe to run across cores
     ///
@@ -2588,24 +2536,17 @@ impl Volume {
     /// the resampling brushes read is a *copy* taken before the edit rather
     /// than the volume being written. The one precondition that is not
     /// self-evident is that `visits` holds each brick at most once -- a repeat
-    /// would find the second `remove` empty, edit a fresh empty brick, and then
+    /// would lift the tile left in the first one's place, edit that, and then
     /// overwrite the first entry's work on the way back in, losing an edit
     /// silently and only sometimes. `plan_visits` walks a brick range and emits
     /// one visit per brick, so it holds; the assertion below is what keeps it
     /// holding if that ever stops being how visits are produced.
-    #[allow(clippy::too_many_arguments)]
-    fn edit_planned_across_cores<F>(
+    fn edit_planned_across_cores<F: VoxelEdit>(
         &mut self,
         visits: &[Visit],
         taken: &mut Vec<Taken>,
-        mask: Option<&MaskField>,
-        skips: Skips<'_>,
-        ball: Option<&Ball>,
-        edit: &F,
-        cost: Option<&mut EditCost>,
-    ) where
-        F: VoxelEdit,
-    {
+        pass: &Pass<'_, F>,
+    ) {
         debug_assert!(
             visits.windows(2).all(|pair| {
                 let (a, b) = (pair[0].coord.0, pair[1].coord.0);
@@ -2613,88 +2554,27 @@ impl Volume {
             }),
             "visits must be strictly ascending, and so each brick at most once"
         );
-
-        let voxel_size = self.voxel_size;
-
         taken.clear();
-        taken.reserve(visits.len());
-        let timing = cost.is_some();
-        let mut recording = std::time::Duration::ZERO;
-        let began = timing.then(web_time::Instant::now);
-        for visit in visits {
-            let coord = visit.coord;
-            let record_began = timing.then(web_time::Instant::now);
-            let recorded_now = self.record_for_undo(coord);
-            if let Some(record_began) = record_began {
-                recording += record_began.elapsed();
-            }
-            let removed = self.bricks.remove(&coord);
-            let existed = removed.is_some();
-            let brick = removed.unwrap_or(Brick::Uniform(OUTSIDE));
-            let was_uniform = matches!(brick, Brick::Uniform(_));
-
-            taken.push(Taken {
-                coord,
-                brick,
-                lo: visit.lo,
-                hi: visit.hi,
-                existed,
-                was_uniform,
-                recorded_now,
-                altered: Altered::NONE,
-            });
-        }
-
-        let lifted = began.map(|began| began.elapsed());
+        taken.extend(visits.iter().map(|visit| Taken {
+            visit: *visit,
+            lifted: Lifted::out_of(&mut self.bricks, self.recorder.as_ref(), visit.coord),
+            altered: Altered::NONE,
+        }));
 
         // Every brick is now a disjoint piece of memory that this thread owns,
         // and `edit` only reads, so there is nothing to synchronise. The mask
         // is shared and read-only for the whole stroke, so resolving each
         // brick's slab in here rather than while lifting the bricks out costs a
         // map lookup per brick on a worker instead of on this thread. The
-        // stroke's record is as still: every brick that is written went into
-        // it above.
+        // stroke's record is as still: what goes into it goes in below.
         let recorder = self.recorder.as_ref();
-        taken.par_iter_mut().for_each(|entry| {
-            let origin = entry.coord.origin();
-            let freedom = Freedom::resolve(mask, entry.coord);
-            // Found here, on the worker, from what the planner left or what
-            // the edit says of itself. See `Skips`.
-            let mut lines = [0u32; BRICK_DIM * BRICK_DIM];
-            let detail = matches!(entry.brick, Brick::Dense(_));
-            let settled = skips.lines(entry.coord, detail, &mut lines).then_some(&lines);
-            let data = entry.brick.open();
-            let before = if F::SINCE { held_before(recorder, entry.coord) } else { None };
-            entry.altered = write_voxels(
-                data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, before, edit,
-            );
+        taken.par_iter_mut().for_each(|Taken { visit, lifted, altered }| {
+            *altered = write_voxels(pass, visit, lifted, recorder);
         });
-        let written = began.map(|began| began.elapsed());
 
-        let mut unchanged = 0;
-        for entry in taken.drain(..) {
-            self.bricks.insert(entry.coord, entry.brick);
-            if !entry.altered.is_none() {
-                self.field_altered(entry.coord, entry.altered);
-            } else {
-                unchanged += 1;
-                self.undo_promotion(
-                    entry.coord,
-                    entry.existed,
-                    entry.was_uniform,
-                    entry.recorded_now,
-                );
-            }
-        }
-        if let (Some(cost), Some(began), Some(lifted), Some(written)) =
-            (cost, began, lifted, written)
-        {
-            // Lifting a brick out of the map is a pointer moved, and goes
-            // with putting it back.
-            cost.record += recording;
-            cost.write += written - lifted;
-            cost.settle += began.elapsed() - written + (lifted - recording);
-            cost.bricks_unchanged += unchanged;
+        for Taken { visit, lifted, altered } in taken.drain(..) {
+            lifted.put_back(&mut self.bricks, self.recorder.as_mut(), visit.coord);
+            self.field_altered(visit.coord, altered);
         }
     }
 
@@ -2713,56 +2593,6 @@ impl Volume {
     /// [`PlanStats`] for why the brick counts alone mislead.
     pub fn last_plan(&self) -> PlanStats {
         self.scratch.plan.stats
-    }
-
-    /// Keep where the time of this volume's edits goes, or stop keeping it.
-    ///
-    /// **Off unless asked for, and off it reads no clock**: an edit asks
-    /// whether it is on, once, and that is all a stroke pays. On, the clock
-    /// is read a few times an edit and twice a brick, which is nothing
-    /// beside a brick written. For the timings `docs/PERFORMANCE.md` is
-    /// made of, which want a stamp's time by its parts and not as one
-    /// number.
-    pub fn time_edits(&mut self, on: bool) {
-        self.scratch.cost = on.then(EditCost::default);
-    }
-
-    /// What the edits since this was last asked cost, part by part, and the
-    /// count begun again. Nothing unless [`Volume::time_edits`] is on.
-    pub fn take_edit_cost(&mut self) -> EditCost {
-        match self.scratch.cost.as_mut() {
-            Some(cost) => std::mem::take(cost),
-            None => EditCost::default(),
-        }
-    }
-
-    /// Roll back a brick that an edit's box clipped but never actually reached.
-    ///
-    /// A brush box always catches a few of those, and leaving them behind would
-    /// mean a 128 KB allocation and an undo entry for a brick nothing touched.
-    fn undo_promotion(
-        &mut self,
-        coord: BrickCoord,
-        existed: bool,
-        was_uniform: bool,
-        recorded_now: bool,
-    ) {
-        if let Some(recorder) = self.recorder.as_mut().filter(|_| recorded_now) {
-            recorder.remove(&coord);
-        }
-        if !was_uniform {
-            return;
-        }
-        let value = match self.bricks.get(&coord) {
-            Some(Brick::Dense(data)) => data[0],
-            Some(Brick::Uniform(value)) => *value,
-            None => OUTSIDE,
-        };
-        if existed {
-            self.bricks.insert(coord, Brick::Uniform(value));
-        } else {
-            self.bricks.remove(&coord);
-        }
     }
 
     /// Apply `edit` to every voxel whose world position falls inside the
@@ -3740,7 +3570,9 @@ mod tests {
         let mut planned = Plan::default();
         one_core.plan_visits(lo, hi, 0, mask, |_: &BrickPreview| BrickVerdict::Whole, &mut planned);
         let visits = std::mem::take(&mut planned.visits);
-        one_core.edit_planned_on_one_core(&visits, mask, Skips::None, None, &edit, None);
+        let voxel_size = one_core.voxel_size;
+        let pass = Pass { edit: &edit, voxel_size, mask, skips: Skips::None, ball: None };
+        one_core.edit_planned_on_one_core(&visits, &pass);
 
         let mut many_cores = build();
         many_cores.plan_visits(
@@ -3752,16 +3584,7 @@ mod tests {
             &mut planned,
         );
         let visits = std::mem::take(&mut planned.visits);
-        let mut taken = Vec::new();
-        many_cores.edit_planned_across_cores(
-            &visits,
-            &mut taken,
-            mask,
-            Skips::None,
-            None,
-            &edit,
-            None,
-        );
+        many_cores.edit_planned_across_cores(&visits, &mut Vec::new(), &pass);
 
         (one_core, many_cores)
     }
