@@ -444,10 +444,19 @@ mod tests {
         app.write_autosave();
         dab(&mut app, BrushKind::Draw);
         let before = net_of(&app);
-        for how in ["a stroke", "an undo", "work that lands"] {
-            let work = (how == "work that lands").then(|| {
+        // The resample asks for the room it knows it takes, and the Smooth of
+        // the whole body takes none that is known.
+        let smooth = Message::SmoothBody(crate::message::SmoothBodyMessage::Applied);
+        let resample = Message::Resample(2.0 * super::super::VOXEL_SIZE_MM);
+        for (how, lands) in [
+            ("a stroke", None),
+            ("an undo", None),
+            ("a Smooth that lands", Some(smooth)),
+            ("a resample that lands", Some(resample)),
+        ] {
+            let work = lands.map(|message| {
                 let hold = app.long_work.hold_the_next();
-                update(&mut app, Message::Resample(2.0 * super::super::VOXEL_SIZE_MM));
+                update(&mut app, message);
                 assert!(app.long_work.is_running(), "it was not begun: {}", app.status);
                 hold
             });
@@ -533,16 +542,16 @@ mod tests {
         use crate::spacemouse::ButtonAction;
         let (mut app, _directory) = app("puck");
         dab(&mut app, BrushKind::Draw);
-        app.spacemouse.config.buttons = [ButtonAction::Undo, ButtonAction::Redo];
         let charged = hani_core::project::charged(&app.doc);
         with_ceiling(&mut app, charged * 2 - 1);
-        for (button, how) in ["undo", "redo"].into_iter().enumerate() {
+        for how in [ButtonAction::Undo, ButtonAction::Redo, ButtonAction::ToggleSymmetry] {
+            app.spacemouse.config.buttons[0] = how;
             let _held = begun_and_held(&mut app);
             let before = bytes_of(&app);
-            app.spacemouse.simulate_press(button);
+            app.spacemouse.simulate_press(0);
             frame(&mut app);
-            assert!(bytes_of(&app) != before, "{how} changed nothing");
-            assert!(!app.autosave.in_flight(), "{how}: the net went on beside it");
+            assert!(bytes_of(&app) != before, "{how:?} changed nothing");
+            assert!(!app.autosave.in_flight(), "{how:?}: the net went on beside it");
         }
     }
 
@@ -624,7 +633,14 @@ mod tests {
             update(app, Message::BrushKindChanged(BrushKind::Paint));
             update(app, Message::PaintTouchChosen(PaintTouch::Fill));
             update(app, Message::Painting(PaintingMessage::FillLike(255)));
-            press(app);
+            // The press alone: the release after it would ask again.
+            let (button, position) = (PointerButton::Left, centre_of_viewport());
+            let pressed = PointerEvent::Pressed { button, position, size: SIZE };
+            update(app, Message::Pointer(pressed));
+        };
+        let coated: Does = |app| {
+            update(app, Message::BrushKindChanged(BrushKind::Paint));
+            update(app, Message::Painting(PaintingMessage::Coated));
         };
         let resampled: Does = |app| {
             let finer = app.doc.voxel_size() / 2.0;
@@ -639,6 +655,7 @@ mod tests {
         let masked: Does = |app| update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
         for (what, does) in [
             ("a fill of paint", painted),
+            ("a coat of paint", coated),
             ("a finer resample", resampled),
             ("a duplicate", duplicated),
             ("a body added", added),
@@ -739,6 +756,9 @@ mod tests {
                 interval_and_pause_gone_by(&mut app);
                 update(&mut app, Message::Wake);
                 assert!(app.status.starts_with(said), "{how}: {}", app.status);
+                // The reason, and not only that nothing can be written.
+                let exists = app.status.contains("exists");
+                assert_eq!(exists, said != "quiet" && folder.is_file(), "{how}: {}", app.status);
                 waits_for_the_interval(&mut app, how);
             }
             // A save and a net cleared touch nothing that is in the way.
@@ -880,8 +900,8 @@ mod tests {
     /// the beginning, beside one made with no autosave. And, with a dab every
     /// tenth of a second from the beginning on, whether the net was down
     /// within three seconds, and when. And how long one given up is waited
-    /// for, at moments spread over the write. Printed, not asserted; the folder is
-    /// named as there.
+    /// for, at moments spread over the write, and how long giving it up takes
+    /// with nobody waiting. Printed, not asserted; the folder is named as there.
     ///
     /// ```text
     /// HANI_MEASURE_IN=<folder> cargo test --release -p hani-app -- --ignored --nocapture what_an_autosave_costs
@@ -923,7 +943,7 @@ mod tests {
             if let Some(voxel) = finer {
                 crate::app::test_support::resampled_to(&mut app, voxel);
             }
-            let mut spent = [const { Vec::new() }; 8];
+            let mut spent = [const { Vec::new() }; 9];
             for _ in 0..11 {
                 app.last_activity = Instant::now();
                 spent[0].push(timed_frame(&mut app));
@@ -983,6 +1003,8 @@ mod tests {
                 frame(&mut app);
                 std::thread::sleep(whole * part / 11);
                 let began = Instant::now();
+                app.give_up_autosave();
+                spent[8].push(began.elapsed());
                 app.autosave.stop();
                 spent[7].push(began.elapsed());
             }
@@ -996,6 +1018,7 @@ mod tests {
                 "a dab at once after it began",
                 "until it is down, the hand at work",
                 "given up, and waited for",
+                "given up, and not waited for",
             ];
             for (name, mut spent) in named.into_iter().zip(spent) {
                 spent.sort();

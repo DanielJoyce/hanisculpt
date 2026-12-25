@@ -143,12 +143,24 @@ impl Hani {
         }
     }
 
+    /// What the copies being written may come to hold of their own.
+    fn copies_held(&self) -> u64 {
+        self.autosave.copy_held().saturating_add(self.saves.copies_held())
+    }
+
+    /// The room beside the copies being written, for what learns only as it
+    /// goes what it adds: a pour refused by this lays nothing, and is poured
+    /// again once there is room made for it ([`Hani::make_room_to_change`]).
+    pub(super) fn room_beside_the_copies(&self) -> GrowthGuard {
+        self.doc.growth_guard(0, self.ceiling.saturating_sub(self.copies_held()))
+    }
+
     /// Whether the document, `growth` bytes larger, and the copies being
     /// written keep to the ceiling, each copy at its full size. With no copy
     /// there is nothing to make room for: a change is held to the ceiling by
     /// its own door.
     fn has_room_to_change(&self, growth: u64) -> bool {
-        let copies = self.autosave.copy_held().saturating_add(self.saves.copies_held());
+        let copies = self.copies_held();
         let grown = || hani_core::project::charged(&self.doc).saturating_add(growth);
         copies == 0 || grown().saturating_add(copies) <= self.ceiling
     }

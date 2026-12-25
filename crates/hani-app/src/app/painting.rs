@@ -389,10 +389,21 @@ impl Hani {
     /// chosen, so that dragging across several panels
     /// fills each as the pointer reaches it. The drag is one undo entry.
     pub(super) fn pour_colour(&mut self, point: Vec3, direction: BrushDirection) {
+        use hani_core::paint::fill::{Ended, Fill};
         let lines = self.fill_lines();
         let pigment = self.pigment(direction);
         let like = self.painting.fill_like;
-        let filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, lines);
+        // What a fill adds is known once it has run, so it is poured under
+        // the room beside a copy being written, and again if it was only the
+        // copy that it had none for. See `app/ceiling.rs`.
+        let beside = Fill { room: self.room_beside_the_copies(), ..lines };
+        let mut filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, beside);
+        if let Ended::PastTheCeiling(past) = filled.ended {
+            if past.bytes <= self.ceiling {
+                self.make_room_to_change(past.bytes - hani_core::project::charged(&self.doc));
+            }
+            filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, lines);
+        }
         self.say_what_was_filled(filled);
     }
 
