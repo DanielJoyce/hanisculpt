@@ -26,11 +26,15 @@ Extract, the voxel size, the print size) is on the Model tab of Sculpt,
 Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
-Smoothing a whole body and making the voxels finer or coarser are worked out
-while you go on: the status line says how far they are, and **Stop** beside
-it gives them up and leaves the model as it was. Changing the model before
-they are done gives them up too, and the status line says so. In the browser
-they are done at once, and there is no Stop.
+Smoothing a whole body, making the voxels finer or coarser, merging two
+bodies, a cut and a revolve are worked out while you go on, one at a time: the
+status line says how far it is, and **Stop** beside it gives it up and leaves
+the model as it was. Changing the model before it is done gives it up too, and
+the status line says so. A revolve is given up only if the whole model is
+replaced, turned or scaled: its new body comes beside whatever else you did
+meanwhile. A line drawn for a cut or a revolve that is given up is gone; one
+kept up by *Edit* stays while another work has to end first. In the browser
+each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -687,6 +691,12 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   without saving, when you choose to let the work go, leaves no autosave
   of that session. A restart into an update on which you let unsaved work
   go keeps its last autosave, and the next start offers it.
+- If the graphics card stops, as it does when its driver is updated or
+  resets itself, your work is saved aside first. Mostly the window closes
+  and opens again as it was, undo included, and the status line says so.
+  Where it cannot, HaniSculpt starts again, and **File > Recover** brings
+  the work back; if the card had stopped less than a minute after the
+  start, HaniSculpt closes, and you start it yourself. Not in a browser.
 - The copy discarded last is kept as `autosave-discarded.hani`, one
   autosave's size on disk, until the next is discarded, in
   `~/.local/state/hanisculpt` on Linux,
@@ -704,8 +714,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   *saving* until it is down, and the `*` in the title, which marks work in
   no file, goes only then, and stays if you have changed something since.
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
-  the save; if it fails, they do not go ahead. A sculpt that takes more
-  than half the memory ceiling (below) is saved with the window held until
+  the save; if it fails, they do not go ahead. If the disk has not
+  answered within five seconds of your quitting, a card names what is not
+  written, and you can *Keep waiting* or *Close without waiting*; closing
+  leaves the last autosave, if there is one, to be offered at the next start.
+  A sculpt that takes more than half the memory ceiling (below) is saved with the window held until
   the file is down, and a change that would take the sculpt and the copy
   being written past the ceiling waits for the save first.
 - *Open* and *Import* ask about work not saved before you choose a file,

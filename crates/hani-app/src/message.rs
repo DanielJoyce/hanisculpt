@@ -1202,6 +1202,16 @@ pub enum ConfirmChoice {
     Cancel,
 }
 
+/// What the user answered to a close that waits long for a save
+/// (`app/close_waits.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseChoice {
+    /// Close now, whether or not it is ever written.
+    Close,
+    /// Close once it is written.
+    Wait,
+}
+
 /// A finished import, on its way from a background task to the update loop.
 ///
 /// Hand written rather than a `Box` or a plain field, and the reason is not
@@ -1596,6 +1606,10 @@ pub enum Message {
     /// was drawing nothing. Not the user's doing: it passes every guard of
     /// `Hani::update`. See `app/redraw.rs`.
     Wake,
+    /// The graphics device is gone. See `app/lost_card.rs`.
+    CardLost,
+    /// The window is open again, on a new device.
+    CardBack,
     BrushKindChanged(BrushKind),
     BrushRadiusChanged(f32),
     BrushStrengthChanged(f32),
@@ -1884,6 +1898,8 @@ pub enum Message {
     CloseRequested(iced::window::Id),
     /// An answer to the unsaved-work prompt.
     ConfirmAnswered(ConfirmChoice),
+    /// The answer to the card a close raises that waits long for a save.
+    CloseAnswered(CloseChoice),
     /// A path chosen by the Save button *inside* the prompt. Separate from
     /// `SaveChosen` because this one continues to the pending action after a
     /// successful write, and must not after a failed one.

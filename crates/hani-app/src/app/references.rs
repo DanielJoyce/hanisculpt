@@ -34,7 +34,7 @@ pub struct ReferencesState {
     pub editing: Plane,
     /// Each plane's picture as texels, decoded from the document's bytes.
     /// Held so a change of placement does not decode again.
-    decoded: [Option<Arc<ReferencePicture>>; 3],
+    pub(super) decoded: [Option<Arc<ReferencePicture>>; 3],
 }
 
 impl Default for ReferencesState {
@@ -351,14 +351,21 @@ impl Hani {
             if decoded.is_none() {
                 self.references.planes[plane.index()] = None;
             }
-            self.shared.set_reference_picture(plane.index(), decoded.clone());
             self.reference_view.decoded[plane.index()] = decoded;
         }
+        self.send_the_references();
         if !unreadable.is_empty() {
             self.status = format!("could not read the reference {}", unreadable.join(", "));
         }
         self.publish_reference_quads();
         self.refresh_overlay();
+    }
+
+    /// Every plane's picture, to the renderer.
+    pub(super) fn send_the_references(&self) {
+        for (slot, decoded) in self.reference_view.decoded.iter().enumerate() {
+            self.shared.set_reference_picture(slot, decoded.clone());
+        }
     }
 
     /// Where each shown picture is drawn, to the renderer.

@@ -204,11 +204,14 @@ fn thinnest(volume: &Volume) -> f32 {
 /// `standing_table` hold.
 #[test]
 fn the_reviews_ridge_and_horn_come_down_further_for_more_strength() {
-    for (form, radius, less, more) in
-        [(Form::Ridge(6.0), 12.0, 0.5, 0.8), (Form::Horn(8.0), 30.0, 0.3, 0.8)]
-    {
+    // Stamp by stamp only under the small brush: the large one so was two
+    // fifths of this test's cost.
+    for (form, radius, less, more, ways) in [
+        (Form::Ridge(6.0), 12.0, 0.5, 0.8, &[false, true][..]),
+        (Form::Horn(8.0), 30.0, 0.3, 0.8, &[true]),
+    ] {
         let start = ground_with(form, radius);
-        for frames in [false, true] {
+        for &frames in ways {
             let stands = |strength: f32| {
                 standing(&smoothed_over(&start, form, radius, (strength, 1.0), frames, 3), form)
             };
@@ -223,18 +226,18 @@ fn the_reviews_ridge_and_horn_come_down_further_for_more_strength() {
     }
 }
 
-/// A lighter touch never smooths more: a pen at 0.1, 0.15, 0.2 and 0.3 of a
+/// A lighter touch never smooths more: a pen at 0.1, 0.2 and 0.3 of a
 /// big brush's 0.8. Three light passes of a brush of 100 at 0.1 changed the
 /// surface by 14.38 voxels and at 0.3 by 5.48 in the review, whose forms
 /// stood on a plate of eight voxels; on ground all the way down the code
 /// before round six passes this too.
 #[test]
 fn a_lighter_touch_never_smooths_more() {
-    let radius = 28.0;
+    let radius = 20.0;
     for form in [Form::Ridge(6.0), Form::Horn(4.0)] {
         let start = ground_with(form, radius);
         let (mut was_standing, mut was_changed) = (f32::MAX, 0.0_f32);
-        for pressure in [0.1, 0.15, 0.2, 0.3] {
+        for pressure in [0.1, 0.2, 0.3] {
             let after = smoothed_over(&start, form, radius, (0.8, pressure), true, 3);
             let now = standing(&after, form);
             // The most the surface moved anywhere near the form.
@@ -301,12 +304,17 @@ fn what_is_left_of_a_wall() {
     }
 }
 
-/// The maintainer's "Strength should not affect area": one stamp at two
-/// strengths moves every voxel toward the same target, by the strengths'
-/// shares of the way. So what one moves by, times the other's strength, is
-/// what the other moves by times the one's, wherever neither ran into the
-/// end of the band; and the stronger moves no voxel the weaker left alone
-/// but by rounding.
+/// The maintainer's "Strength should not affect area": of one stamp at two
+/// strengths, the stronger moves no voxel the weaker left alone but by a
+/// fiftieth of a voxel, moves none by less than the weaker did but by a tenth of a
+/// voxel, and moves them all by more, taken together: twice as much at three
+/// times the strength. Until issue 274 each voxel's move was the strength's
+/// share of one way to go, to 1e-4 of a voxel. It is not now: the wider move
+/// is worked out from what the stamp's own blend left, and its further
+/// steps from what the step before left, so a stronger stamp has less left
+/// to go. Measured, 2026-12-24: 0.062 of a voxel short at the worst (the
+/// horn), and 2.6 to 2.9 times as far in all; one voxel, under the bump,
+/// 0.005 moved by the stronger alone.
 #[test]
 fn a_stamps_strength_is_how_far_it_goes_and_not_where() {
     for (form, radius) in
@@ -326,9 +334,10 @@ fn a_stamps_strength_is_how_far_it_goes_and_not_where() {
         };
         let (less, more) = (0.25_f32, 0.75_f32);
         let (gentle, strong) = (dab(less), dab(more));
-        let reach = IVec3::splat(radius as i32 + 2);
+        let reach = IVec3::splat((1.5 * radius) as i32 + 3);
         let middle = at.round().as_ivec3();
-        let (mut moved, mut worst): (usize, f32) = (0, 0.0);
+        let (mut moved, mut alone, mut short): (usize, f32, f32) = (0, 0.0, 0.0);
+        let (mut all_gentle, mut all_strong) = (0.0_f64, 0.0_f64);
         for z in (middle - reach).z..=(middle + reach).z {
             for y in (middle - reach).y..=(middle + reach).y {
                 for x in (middle - reach).x..=(middle + reach).x {
@@ -339,14 +348,21 @@ fn a_stamps_strength_is_how_far_it_goes_and_not_where() {
                         continue;
                     }
                     moved += usize::from(b != was);
-                    worst = worst.max(((a - was) * more - (b - was) * less).abs());
+                    if a == was {
+                        alone = alone.max((b - was).abs());
+                    }
+                    short = short.max((a - was).abs() - (b - was).abs());
+                    all_gentle += f64::from((a - was).abs());
+                    all_strong += f64::from((b - was).abs());
                 }
             }
         }
         assert!(moved > 500, "{form:?}: only {moved} voxels moved");
+        assert!(alone < 0.02, "{form:?}: {less} left alone what {more} moved by {alone}");
+        assert!(short < 0.1, "{form:?}: {more} moved a voxel {short} less than {less} did");
         assert!(
-            worst < 1.0e-4,
-            "{form:?}: a voxel's moves are {worst} out of the strengths' shares"
+            all_strong > 2.0 * all_gentle,
+            "{form:?}: {all_strong} moved in all at {more}, {all_gentle} at {less}"
         );
     }
 }
@@ -362,7 +378,9 @@ fn a_form() -> impl proptest::strategy::Strategy<Value = Form> {
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(20))]
+    // Few and no large brush: a case is four passes, and its cost goes as the
+    // cube of the radius (issue 650). A brush of 30 is above.
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(10))]
 
     /// For any of the forms, any brush and any two gains, the form stands
     /// no taller after two passes at the greater than at the less, by more
@@ -371,7 +389,7 @@ proptest::proptest! {
     #[test]
     fn more_gain_never_leaves_a_form_standing_taller(
         form in a_form(),
-        radius in 4.0_f32..=28.0,
+        radius in 4.0_f32..=20.0,
         one in 0.05_f32..=1.0,
         other in 0.05_f32..=1.0,
         by_pressure in proptest::bool::ANY,

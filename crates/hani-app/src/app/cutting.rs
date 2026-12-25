@@ -23,6 +23,7 @@
 //!
 //! [`Sweep`]: hani_core::Sweep
 
+use super::long_work::{Of, Words, made_then_meshed};
 use super::*;
 use crate::app::part_tool::CutDrag;
 use crate::app::sketching::ViewAxes;
@@ -106,6 +107,18 @@ pub(super) enum Refusal {
 /// spent deciding whether to add five words to a sentence, on top of a cut that
 /// costs five.
 const MOST_BRICKS_TO_WALK: usize = 1_200;
+
+/// How much of a cut, in thousandths, is the cutting: the rest is the meshes.
+/// By `what_a_stop_takes` (`app/engine_profile.rs`).
+const CUTTING: u32 = 800;
+
+/// What the status line says of a cut beside its count: what it took of the
+/// body, the mirror it was made through, and how deep.
+struct CutSaid {
+    region: String,
+    mirrored: String,
+    depth: String,
+}
 
 /// Where a closed cut stops, or why it does not.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -658,38 +671,65 @@ impl Hani {
             return;
         }
 
-        let visible = self.drawn_nodes();
-        let outcome = self.doc.clip_cutters(&cutters, &visible);
+        // One cut per arming. A destructive tool that stays live is how a
+        // stray click removes half the model. **This is the call that carries
+        // the one-shot property, not the assignment in the Escape arm.**
+        self.put_cut_down();
+        let cutting = self.doc.cutting(cutters, &self.drawn_nodes());
+        if cutting.misses() {
+            self.status = "the cut missed the model".to_string();
+            return;
+        }
+        let region = region.unwrap_or_else(|| "along the Line".to_string());
+        let how = CutSaid { region, mirrored, depth: depth.words() };
+        let ahead = self.meshing_ahead();
+        let words = Words {
+            doing: "cutting".to_string(),
+            not_done: "not cut".to_string(),
+            stopped: "the cut stopped",
+            changed: "the model changed while it was being cut",
+        };
+        self.begin_long_work(words, Of::Document, move |progress| {
+            let (carving, meshing) = made_then_meshed(ahead, CUTTING);
+            let away = cutting.cut(progress.stretch(carving))?;
+            let away = away.meshed(ahead, progress.stretch(meshing))?;
+            Some(Box::new(move |app: &mut Hani, _| app.put_cut_in_place(away, &how)))
+        });
+    }
+
+    /// Put a finished cut in place, as one undo entry, or say why it took
+    /// nothing.
+    fn put_cut_in_place(&mut self, away: hani_core::CutAway, how: &CutSaid) {
+        let (outcome, taken) = self.doc.take_cut(away);
         if outcome.bricks > 0 {
             let before = self.history.stats();
             if let Some(entry) = outcome.entry {
                 self.history.push(entry);
             }
             self.unsaved = true;
-            let where_ =
-                region.map_or_else(|| " along the Line".to_string(), |region| format!(" {region}"));
-            let how_deep = depth.words();
             let body_count = if outcome.bodies_cut.len() > 1 {
                 format!(" across {} bodies", outcome.bodies_cut.len())
             } else {
                 String::new()
             };
+            let CutSaid { region, mirrored, depth } = how;
             self.status = format!(
-                "cut {} bricks{where_}{body_count}{mirrored}{how_deep}{}",
+                "cut {} bricks {region}{body_count}{mirrored}{depth}{}",
                 outcome.bricks,
                 self.loose_pieces_note(&outcome.bodies_cut)
             );
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.
             self.record_history(before);
+            self.show_what_was_taken(taken);
             self.remesh_dirty();
             self.refresh_overlay();
         } else {
-            // Nothing changed, so nothing is recorded. The three ways to get
+            // Nothing changed, so nothing is recorded. The two ways to get
             // here read very differently to a user, so they are told apart: a
-            // mask that blocked the whole cut, a line that passed over a body
-            // and found only empty space inside its box, and a line that went
-            // nowhere near anything.
+            // mask that blocked the whole cut, and a line that passed over a
+            // body and found only empty space inside its box. One that went
+            // nowhere near anything was said at the press.
             self.status = if outcome.bricks_spared_by_mask > 0 {
                 // **The mask comes first, and it names the body.** Otherwise
                 // a cut that does nothing because of protection painted
@@ -704,19 +744,13 @@ impl Hani {
                     ),
                     many => format!("the mask blocked the cut on {} bodies", many.len()),
                 }
-            } else if outcome.bodies_crossed > 0 {
+            } else {
                 format!(
                     "the cut crossed {} bodies and found nothing to remove",
                     outcome.bodies_crossed
                 )
-            } else {
-                "the cut missed the model".to_string()
             };
         }
-        // One cut per arming. A destructive tool that stays live is how a
-        // stray click removes half the model. **This is the assignment that
-        // carries the one-shot property, not the one in the Escape arm.**
-        self.put_cut_down();
     }
 
     /// The cut put down once it has cut, to the brush: one shot per arming.

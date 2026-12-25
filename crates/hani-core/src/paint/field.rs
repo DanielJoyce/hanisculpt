@@ -70,7 +70,7 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_ind
 use crate::brush::facing::Slope;
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
-use crate::progress::Steps;
+use crate::progress::{Shared, Steps, Told};
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
@@ -529,17 +529,20 @@ impl PaintField {
     /// Each brick is worked out from what both fields hold, across the
     /// cores, and put in place on this thread. One is copied at the first
     /// voxel of it that changes, and what it was is handed over and not
-    /// copied again.
+    /// copied again. Stopped, it changes nothing.
     pub(crate) fn union_from(
         &mut self,
         other: &PaintField,
+        told: Told<'_>,
         admits: impl Fn(BrickCoord) -> Option<Bits> + Sync,
         mut record: impl FnMut(BrickCoord, Option<PaintBrick>),
     ) -> Vec<Altered> {
         let held = &self.bricks;
+        let shared = Shared::of(told, other.bricks.len());
         let merged: Vec<(BrickCoord, PaintBrick, Altered)> = other
             .bricks
             .par_iter()
+            .filter(|_| Shared::takes_the_next(&shared))
             .filter(|(_, theirs)| !matches!(theirs, PaintBrick::Uniform(BARE)))
             .filter_map(|(coord, theirs)| {
                 let held = held.get(coord);
@@ -548,6 +551,9 @@ impl PaintField {
                 Some((*coord, brick, altered))
             })
             .collect();
+        if shared.is_some_and(|shared| !shared.goes_on()) {
+            return Vec::new();
+        }
         let mut changed = Vec::with_capacity(merged.len());
         for (coord, brick, altered) in merged {
             // Dense, whatever it now holds: the end of the stroke collapses.
@@ -760,16 +766,26 @@ impl Volume {
 
     /// Take `other`'s paint wherever `other` has surface: what a merge does
     /// with the paint of the body merged in.
-    pub(crate) fn union_paint_from(&mut self, other: &Volume) {
+    pub(crate) fn union_paint_from(&mut self, other: &Volume, told: Told<'_>) {
         let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let parts = self.paint_parts();
         let recorder = parts.recorder;
         // The other body's stack, put together, into this one's active
         // layer: two stacks of different layers do not line up, and what
         // the other body looks like is what it should bring.
-        let flat = other.flattened_paint();
+        //
+        // Of the steps the most are the putting together, where there is any:
+        // it reads every layer of a brick, and this the one field of them.
+        let (first, then) = match told {
+            Some((steps, of)) if !other.layers().is_plain() => {
+                (Some((steps, of * 3 / 4)), Some((steps, of - of * 3 / 4)))
+            }
+            told => (None, told),
+        };
+        let flat = other.flattened_paint_telling(first);
         let changed = parts.paint.union_from(
             &flat,
+            then,
             |coord| other.material_in(coord),
             |coord, prior| {
                 if let Some(recorder) = recorder.as_mut() {
@@ -1535,7 +1551,7 @@ mod tests {
         let mut dirty = Vec::new();
         same.take_dirty(&mut dirty);
         dirty.clear();
-        same.union_paint_from(&coat);
+        same.union_paint_from(&coat, None);
         same.take_dirty(&mut dirty);
         assert!(!dirty.is_empty(), "paint merged in marked nothing to draw again");
         assert_eq!(same.paint().at(IVec3::new(8, 0, 0)), RED);
@@ -1554,7 +1570,7 @@ mod tests {
         let (painted, bare) = (IVec3::new(8, 0, 0), IVec3::new(2, 7, 3));
         assert_eq!((part.paint().at(painted), part.paint().at(bare)), (BLUE, BARE), "the fixture");
         assert_eq!(same.paint().at(bare), RED, "the fixture");
-        same.union_paint_from(&part);
+        same.union_paint_from(&part, None);
         assert_eq!(same.paint().at(painted), BLUE);
         assert_eq!(same.paint().at(bare), RED, "bare paint merged in as paint");
     }

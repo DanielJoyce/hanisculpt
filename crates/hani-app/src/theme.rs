@@ -381,14 +381,15 @@ pub fn greyed_rail(_theme: &iced::Theme) -> iced::widget::progress_bar::Style {
 /// two equally weighted choices, which is the wrong shape for "save" versus
 /// "lose it".
 pub fn danger_button(
-    _theme: &iced::Theme,
+    theme: &iced::Theme,
     status: iced::widget::button::Status,
 ) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let background = match status {
         Status::Hovered => RAISED,
         Status::Pressed => RAISED_2,
-        Status::Active | Status::Disabled => PANEL_2,
+        Status::Active => PANEL_2,
+        Status::Disabled => return tool_button(theme, status),
     };
     iced::widget::button::Style {
         background: Some(background.into()),

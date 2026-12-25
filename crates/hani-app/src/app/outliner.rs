@@ -5,7 +5,12 @@
 //! the mirror planes a body allows, and the rows' pictures. Moved out of
 //! `app.rs` (issue 189).
 
+use super::long_work::{Of, Words, made_then_meshed};
 use super::*;
+
+/// How much of a merge, in thousandths, is the union: the rest is the meshes.
+/// By `what_a_stop_takes` (`app/engine_profile.rs`).
+const MERGING: u32 = 450;
 
 impl Hani {
     /// Choose the body that edits land on, with everything that has to follow.
@@ -339,9 +344,9 @@ impl Hani {
             }
         };
 
-        // Microseconds and no allocation: two map lookups per brick of the
-        // SOURCE, which is what makes it affordable to ask before the merge
-        // rather than to discover the size afterwards.
+        // It reads the bricks the merge would change, and changes none: some
+        // milliseconds on a large body, asked before the merge rather than to
+        // discover the size afterwards.
         let Some(plan) = self.doc.merge_plan(source) else {
             return;
         };
@@ -361,7 +366,35 @@ impl Hani {
         self.apply_merge(source);
     }
 
-    /// Run the merge and put the renderer back in step with it.
+    /// Work the merge out beside the window (`app/long_work.rs`).
+    pub(super) fn apply_merge(&mut self, source: hani_core::NodeId) {
+        if self.still_at_long_work() {
+            return;
+        }
+        let Some(merging) = self.doc.merging(source) else {
+            return;
+        };
+        let name = |id| self.doc.node(id).map_or_else(String::new, |node| node.name.clone());
+        let (from, into) = (name(source), name(merging.target()));
+        let ahead = self.meshing_ahead();
+        let words = Words {
+            doing: format!("merging {from} into {into}"),
+            not_done: format!("{from} not merged"),
+            stopped: "the merge stopped",
+            changed: "the model changed while it was being merged",
+        };
+        self.begin_long_work(words, Of::Document, move |progress| {
+            let (union, meshing) = made_then_meshed(ahead, MERGING);
+            let merged = merging.merged(progress.stretch(union))?;
+            let merged = merged.meshed(ahead, progress.stretch(meshing))?;
+            Some(Box::new(move |app: &mut Hani, _| {
+                app.put_merged_in_place(source, merged, &from, &into);
+            }))
+        });
+    }
+
+    /// Put a finished merge in place, as one undo entry, and the renderer back
+    /// in step with it.
     ///
     /// The source stops existing, and [`Hani::let_go_of`] is what releases its
     /// meshes; the target has marked what the merge changed of it.
@@ -378,26 +411,33 @@ impl Hani {
     /// swap. Dropping the user's view mode on a merge would be a regression
     /// against solo for no gain, so the rebuild is not called and this
     /// paragraph is why.
-    pub(super) fn apply_merge(&mut self, source: hani_core::NodeId) {
-        let source_name = self.doc.node(source).map_or_else(String::new, |node| node.name.clone());
-        let Some(outcome) = self.doc.merge_down(source) else {
+    fn put_merged_in_place(
+        &mut self,
+        source: hani_core::NodeId,
+        merged: hani_core::Merged,
+        from: &str,
+        into: &str,
+    ) {
+        let Some((outcome, taken)) = self.doc.take_merged(merged) else {
+            self.status = format!("{from} not merged: {into} is not below it any more");
             return;
         };
-        let target_name =
-            self.doc.node(outcome.target).map_or_else(String::new, |node| node.name.clone());
         self.let_go_of([source]);
 
         let before = self.history.stats();
         self.history.push(outcome.entry);
         self.unsaved = true;
         self.status = if outcome.bricks == 0 {
-            format!("merged {source_name} into {target_name}; it was already inside it")
+            format!("merged {from} into {into}; it was already inside it")
         } else {
-            format!("merged {source_name} into {target_name}; {} bricks changed", outcome.bricks)
+            format!("merged {from} into {into}; {} bricks changed", outcome.bricks)
         };
         // After the merge's own line, so an eviction wins the status.
         self.record_history(before);
+        // Before the document is measured, which would make a Dynamic brush
+        // the larger for the body being so.
         self.refresh_model_radius();
+        self.show_what_was_taken(taken);
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -2316,6 +2356,8 @@ mod body_panel_tests {
     use super::*;
     use hani_core::{MAX_BODIES, NodeMeta, PrimitiveKind};
 
+    use crate::app::test_support::{land_what_was_begun, merge_down};
+
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
     }
@@ -2963,7 +3005,7 @@ mod body_panel_tests {
         let upper_bricks = app.doc.volume(upper).expect("a field").brick_count();
         let lower_bricks = app.doc.volume(lower).expect("a field").brick_count();
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
 
         assert_eq!(app.doc.body_count(), 1, "the merge did nothing: {}", app.status);
         assert!(app.doc.node(upper).is_none(), "the source row survived");
@@ -2988,7 +3030,7 @@ mod body_panel_tests {
         let before = app.doc.volume(lower).expect("a field").brick_count();
         let entries = app.history_stats.undo_entries;
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
         assert_eq!(app.history_stats.undo_entries, entries + 1, "a merge is not one entry");
 
         update(&mut app, Message::Undo);
@@ -3011,7 +3053,7 @@ mod body_panel_tests {
         let entries = app.history_stats.undo_entries;
         app.unsaved = false;
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
 
         assert_eq!(app.doc.body_count(), 2, "the bottom body merged into something");
         assert_eq!(app.history_stats.undo_entries, entries, "a refused merge recorded an entry");
@@ -3035,7 +3077,7 @@ mod body_panel_tests {
         let upper = app.doc.nodes()[0].id;
         update(&mut app, Message::BodySelected(upper));
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
 
         assert_eq!(app.doc.body_count(), 2, "a body was merged into a folder");
         assert!(
@@ -3058,7 +3100,7 @@ mod body_panel_tests {
         assert!(plan.bytes() > 0, "the fixture costs nothing, so nothing can be over a threshold");
         app.merge_prompt_bytes = plan.bytes();
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
         let pending = app.pending_merge.as_ref().expect("a large merge did not ask");
         assert_eq!(pending.source, upper);
         assert_eq!(pending.bytes, plan.bytes());
@@ -3073,15 +3115,16 @@ mod body_panel_tests {
         assert!(app.pending_merge.is_none());
 
         // Escape is the other way out, and it means the same harmless thing.
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
         assert!(app.pending_merge.is_some());
         update(&mut app, Message::MenuClosed);
         assert!(app.pending_merge.is_none(), "escape left the merge prompt up");
         assert_eq!(app.doc.body_count(), 2, "escape merged the bodies");
 
         // ...and confirming goes through.
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
         update(&mut app, Message::BodyMergeConfirmed);
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.body_count(), 1, "confirming did not merge");
     }
 
@@ -3093,7 +3136,7 @@ mod body_panel_tests {
         // Whatever the add and the selection queued is not what is measured.
         let _ = app.shared.take_forgotten_for_tests();
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
 
         assert_eq!(
             app.shared.take_forgotten_for_tests(),
@@ -3120,7 +3163,7 @@ mod body_panel_tests {
         update(&mut app, Message::BodySelected(upper));
         assert_eq!(app.solo, Some(lower), "the fixture is not soloing the survivor");
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
 
         assert_eq!(app.doc.body_count(), 1, "the merge did nothing: {}", app.status);
         assert_eq!(app.solo, Some(lower), "the merge dropped solo");
@@ -3138,7 +3181,7 @@ mod body_panel_tests {
         update(&mut app, Message::SoloEntered(upper));
         assert_eq!(app.solo, Some(upper), "the fixture never entered solo");
 
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
 
         assert_eq!(app.doc.body_count(), 1, "the merge did nothing: {}", app.status);
         assert!(app.solo.is_none(), "solo still names a row that was merged away");
@@ -3498,7 +3541,7 @@ mod body_panel_tests {
         let mut doc = Document::from_volume(large);
         let small_id = doc.add_body("Small", small);
         let large_id = doc.nodes()[0].id;
-        app.doc = doc;
+        app.doc = doc.into();
         app.rebuild_everything();
 
         let bytes = |app: &Hani, id| app.doc.volume(id).expect("the body").stats().resident_bytes;
@@ -3579,6 +3622,7 @@ mod body_panel_tests {
             size: iced::Vector::new(800.0, 600.0),
         });
         app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+        land_what_was_begun(&mut app);
 
         assert_eq!(
             app.doc.volume(other).unwrap().sample_world(probe),
@@ -3732,7 +3776,7 @@ mod body_panel_tests {
             ("merge down", |app| {
                 let first = app.doc.nodes()[0].id;
                 update(app, Message::BodySelected(first));
-                update(app, Message::BodyMergedDown);
+                merge_down(app);
             }),
             // The prompt card, which nothing else here builds. A threshold of
             // zero raises it for any merge that has a target at all.
@@ -3740,7 +3784,7 @@ mod body_panel_tests {
                 let first = app.doc.nodes()[0].id;
                 update(app, Message::BodySelected(first));
                 app.merge_prompt_bytes = 0;
-                update(app, Message::BodyMergedDown);
+                merge_down(app);
             }),
             ("cancel the merge prompt", |app| {
                 app.merge_prompt_bytes = hani_core::DEFAULT_RECLAIM_BUDGET;
@@ -4618,7 +4662,7 @@ mod body_panel_tests {
         update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
         let upper = app.doc.nodes()[0].id;
         update(&mut app, Message::BodySelected(upper));
-        update(&mut app, Message::BodyMergedDown);
+        merge_down(&mut app);
         assert_eq!(app.doc.body_count(), 1, "the fixture is not one body: {}", app.status);
         app.unsaved = false;
         app

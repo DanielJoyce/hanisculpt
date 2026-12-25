@@ -692,6 +692,13 @@ impl SharedFrame {
         }
     }
 
+    /// The planes whose picture waits to be sent, for a test to look at.
+    #[cfg(test)]
+    pub fn pictures_waiting_for_tests(&self) -> Vec<(usize, bool)> {
+        let waiting = self.reference_pictures.lock().expect("shared frame poisoned");
+        waiting.iter().map(|(slot, picture)| (*slot, picture.is_some())).collect()
+    }
+
     /// What the renderer will be told about paint, for tests that have to
     /// tell "the toggle arrived" from "the toggle was flipped".
     #[cfg(test)]
@@ -1415,6 +1422,9 @@ impl shader::Primitive for SculptPrimitive {
             return;
         };
 
+        #[cfg(debug_assertions)]
+        crate::card::lose_on_purpose(device);
+
         // The depth attachment has to match the colour attachment, which is the
         // whole window rather than just this widget.
         let size = viewport.physical_size();
@@ -1601,6 +1611,7 @@ pub struct SculptPipeline {
 
 impl shader::Pipeline for SculptPipeline {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        crate::card::watch(device);
         Self {
             renderer: SculptRenderer::new(device, queue, format),
             cube_offset: PixelRect { x: 0, y: 0, width: 0, height: 0 },

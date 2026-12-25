@@ -323,7 +323,10 @@ fn a_rivet_s_far_flank_is_on_the_side_of_the_brush_on_its_near_one() {
 /// stamp of Draw and of Smooth and a drag of Move: every voxel of the far side
 /// holds what it holds with no mask, every one of the near side what it held,
 /// and the near face is drawn where it was however many stamps there are.
-/// Masked through, the far side does not move at all.
+/// Masked through, the far side does not move at all. Smooth's far side is so
+/// to a tenth of a voxel: since issue 274 its wider move reads the slope of
+/// the field its own blend left, and beside the masked side that has stayed
+/// (0.026 off at the most, in the wall of 6, 2026-12-25).
 #[test]
 fn a_masked_side_stays_while_the_other_is_sculpted() {
     for thick in [2.0_f32, 3.0, 6.0, 12.0] {
@@ -362,7 +365,9 @@ fn a_masked_side_stays_while_the_other_is_sculpted() {
                 match masked.mask().at(voxel) {
                     PROTECTED => assert_eq!(held, was, "{what}: the near side at {voxel}"),
                     UNMASKED => {
-                        assert_eq!(held, free, "{what}: the far side at {voxel}");
+                        let most = if kind == BrushKind::Smooth { 0.1 } else { 0.0 };
+                        let off = (held - free).abs();
+                        assert!(off <= most, "{what}: the far side at {voxel} is {off} off");
                         went += usize::from(held != was);
                     }
                     // The rim of the mask, out in the air, short of all.

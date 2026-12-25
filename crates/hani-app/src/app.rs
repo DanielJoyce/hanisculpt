@@ -15,6 +15,8 @@ mod autosave;
 // the save. See `app/writer.rs` and `app/saving.rs`.
 mod saving;
 mod writer;
+// A close that waits for a disk that does not answer.
+mod close_waits;
 // Where the crash net is written, and a refused one kept. See `app/net.rs`.
 mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
@@ -46,6 +48,10 @@ mod layers;
 // The answer that the document may be replaced, kept until there is
 // something to put in its place. See `app/let_go.rs`.
 mod let_go;
+// What is done when the graphics card stops answering. See
+// `app/lost_card.rs`.
+mod lost_card;
+pub(crate) use lost_card::rescue;
 // Racks of paints, and the index they are filled from. See `app/rack.rs`.
 mod rack;
 // The airbrush, and the Paint mode's brush sizes. See `app/airbrush.rs`.
@@ -578,7 +584,10 @@ pub struct Hani {
     /// the dirty set and the meshing all belong to the document from here --
     /// which is what makes "the volume" stop being a thing a call site can mean
     /// by accident.
-    doc: Document,
+    /// Lent, while it is only read, to whoever may have to save it: see
+    /// `app/lost_card.rs`.
+    doc: lost_card::Lendable,
+    lost_card: lost_card::LostCard,
     /// A build worth telling the user about, once the check has answered.
     /// `None` until then, and `None` for ever if there is nothing to say.
     ///
@@ -2166,7 +2175,8 @@ impl Hani {
         // above every other card, and anything raised during construction would
         // be drawn underneath it and be unreachable.
         app.welcome_on_startup = crate::welcome::on_startup();
-        app.welcome = app.welcome_on_startup;
+        // Not over the one start that says where the work is.
+        app.welcome = app.welcome_on_startup && !app.lost_card.ended_the_last_session;
         // The palette, read here for the reason the welcome flag is -- a suite that read
         // the developer's own `filaments.conf` would assert against whatever
         // happens to be loaded in their printer.
@@ -2200,6 +2210,7 @@ impl Hani {
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();
+        app.begin_lending();
         let mut boot = Vec::new();
         // **Asked whether the welcome screen is up or not**, unlike the
         // articles. The user who most needs to hear that their build is stale
@@ -2372,7 +2383,8 @@ impl Hani {
             update_pending_marker: None,
             crash_revert: None,
             crashed_last_session: false,
-            doc,
+            doc: doc.into(),
+            lost_card: lost_card::LostCard::default(),
             camera: OrbitCamera::framing(Vec3::ZERO, ball_mm),
             brush: Brush::default(),
             tablet,
@@ -2637,7 +2649,8 @@ impl Hani {
             // A crash report was pending. Whether that becomes an OFFER to go
             // back is decided in `new`, because it needs `exe`, which is not
             // resolved until then -- see `crashed_last_session`.
-            app.crashed_last_session = true;
+            app.crashed_last_session = crate::crash::blames_the_build(&report);
+            app.lost_card.ended_the_last_session = !app.crashed_last_session;
         }
         app
     }
@@ -2661,7 +2674,10 @@ impl Hani {
         }
     }
 
-    /// Undo and redo both count as changes.
+    /// Undo and redo both count as changes. Whoever asks for one has made
+    /// room for it beside the copies being written (`app/ceiling.rs`): what
+    /// every message passes, or `Hani::run_puck_button`.
+    ///
     ///
     /// Undoing back to exactly the state that was last saved leaves the flag
     /// set, so the prompt on the way out is a false positive. Telling that case
@@ -2670,7 +2686,6 @@ impl Hani {
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
     fn undo(&mut self) {
-        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2688,7 +2703,6 @@ impl Hani {
     }
 
     fn redo(&mut self) {
-        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2808,6 +2822,7 @@ impl Hani {
         // `app/sketch_tube.rs`.
         self.tube_follows_the_sketch();
         self.after_a_message(before);
+        self.lend_the_document();
         task
     }
 
@@ -2848,6 +2863,14 @@ impl Hani {
         }
         if let Message::Wake = message {
             return self.woken();
+        }
+        // Nor is the graphics card's going, and its coming back. See
+        // `app/lost_card.rs`.
+        if let Message::CardLost = message {
+            return self.card_lost();
+        }
+        if let Message::CardBack = message {
+            return self.card_back();
         }
         // How a pen was held, which is no action and passes every guard
         // below. See `app/pen.rs`.
@@ -3038,7 +3061,7 @@ impl Hani {
                 self.pointer_in(event);
             }
             // Taken in `update` before it gets here. See `app/redraw.rs`.
-            Message::Wake => {}
+            Message::Wake | Message::CardLost | Message::CardBack => {}
             Message::Frame => {
                 let elapsed_ms = self.perf.record_frame();
                 // What a row of stamps had no time for in the frames
@@ -3339,7 +3362,7 @@ impl Hani {
                     ),
                 }
             }
-            Message::UpdateInstalled(id, outcome) => {
+            Message::UpdateInstalled(_, outcome) => {
                 self.installing_update = false;
                 match outcome {
                     // What changed while the update was put in place is
@@ -3351,11 +3374,13 @@ impl Hani {
                         // (issue 558). Taking it only for what was let go
                         // waits for the close to ask again (issue 568).
                         if self.document_unsaved() {
-                            // One still being written ends with the process.
-                            self.autosave.writer.settle();
-                            return flushed.chain(iced::window::close(id));
+                            // One still being written ends with the process,
+                            // and a disk that does not answer is not waited
+                            // for without end: the net before it stands.
+                            self.autosave.writer.settle_within(autosave::A_NETS_TIME);
+                            return flushed.chain(lifecycle::close_the_window());
                         }
-                        return flushed.chain(self.close_for_good(id));
+                        return flushed.chain(self.close_for_good());
                     }
                     // The install refused, and this is the one that has never
                     // been read: on Windows the swap completes and the relaunch
@@ -4158,6 +4183,7 @@ impl Hani {
                 if cfg!(target_arch = "wasm32") && !crate::web::window_buttons() => {}
             Message::CloseRequested(id) => return self.guard(PendingAction::Quit(id)),
             Message::ConfirmAnswered(choice) => return self.answer_confirm(choice),
+            Message::CloseAnswered(choice) => return self.close_answered(choice),
             Message::SavedThenContinue(path) => {
                 let Some(path) = path else {
                     // The save dialog was dismissed. That is not an answer to

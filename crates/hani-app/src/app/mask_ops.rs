@@ -2487,6 +2487,7 @@ mod mask_generator_tests {
             size: SIZE,
         });
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+        crate::app::test_support::land_what_was_begun(&mut app);
 
         assert_ne!(digest(&app), field, "a plain cut removed nothing");
         assert!(app.doc.active_volume().mask().is_free(), "a plain cut painted a mask");
