@@ -73,6 +73,7 @@ use crate::progress::Steps;
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
+use crate::volume::kept::KeptBricks;
 use crate::volume::plan::{Plan, Visit};
 use crate::volume::side_write::{Opened, Recorded, write_bricks};
 use crate::volume::{Altered, Bits, BrickPreview, BrickVerdict, Volume, VolumeStats, voxels};
@@ -190,7 +191,7 @@ impl PaintSlab<'_> {
 
 #[derive(Debug, Default, Clone)]
 pub struct PaintField {
-    bricks: FxHashMap<BrickCoord, PaintBrick>,
+    bricks: KeptBricks<PaintBrick>,
     revision: u64,
 }
 
@@ -306,18 +307,7 @@ impl PaintField {
         let local = cell - coord.origin();
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
-        match self.bricks.get_mut(&coord) {
-            // What the voxel holds already is no write: a tile stays one, and
-            // voxels another body shares are not copied.
-            Some(brick) if brick.rgba_at(index) == rgba => {}
-            Some(brick) => brick.open()[index] = rgba,
-            None if rgba == BARE => {}
-            None => {
-                let mut brick = PaintBrick::Uniform(BARE);
-                brick.open()[index] = rgba;
-                self.bricks.insert(coord, brick);
-            }
-        }
+        self.bricks.write(coord, index, rgba);
     }
 
     /// Rewrite the visited bricks, each as `edit` writes it, and say what
@@ -357,7 +347,7 @@ impl PaintField {
                 self.bricks.insert(coord, brick);
             }
             None => {
-                self.bricks.remove(&coord);
+                self.bricks.remove(coord);
             }
         }
     }
@@ -536,19 +526,22 @@ impl PaintField {
         }
     }
 
-    #[debug_ensures(
-        self.bricks.values().all(|brick| *brick != PaintBrick::Uniform(BARE)),
-        "a brick of nothing is no brick"
-    )]
+    /// For the tests: whether what the grid keeps of itself is what reading
+    /// every voxel finds, and how many bricks its next fold looks at.
+    #[cfg(test)]
+    pub(crate) fn is_kept_right(&self) -> bool {
+        self.bricks.is_as_counted_afresh()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_to_fold(&self) -> usize {
+        self.bricks.waiting_to_fold()
+    }
+
+    /// Fold the bricks of one paint into tiles and drop the bare ones:
+    /// [`KeptBricks::fold`].
     pub(crate) fn collapse(&mut self) {
-        self.bricks.retain(|_, brick| match brick.is_collapsible() {
-            Some(BARE) => false,
-            Some(rgba) => {
-                *brick = PaintBrick::Uniform(rgba);
-                true
-            }
-            None => true,
-        });
+        self.bricks.fold();
     }
 
     /// Add this field to the stats as paint a file holds: its bricks and
@@ -577,12 +570,12 @@ impl PaintField {
     }
 
     /// A field made from this one, of `bricks`.
-    fn successor(&self, bricks: FxHashMap<BrickCoord, PaintBrick>) -> PaintField {
-        PaintField { bricks, revision: self.revision + 1 }
+    fn successor(&self, bricks: impl Into<KeptBricks<PaintBrick>>) -> PaintField {
+        PaintField { bricks: bricks.into(), revision: self.revision + 1 }
     }
 
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> PaintField {
-        self.successor(sides::translated(&self.bricks, offset_bricks))
+        self.successor(self.bricks.translated(offset_bricks))
     }
 
     pub(crate) fn rotated(&self, rotation: AxisRotation) -> PaintField {

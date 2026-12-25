@@ -69,9 +69,10 @@
 //! [`Brick`]: crate::Brick
 //! [`Brick::is_collapsible`]: crate::Brick::is_collapsible
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
@@ -79,6 +80,7 @@ use crate::progress::Steps;
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid};
+use crate::volume::kept::KeptBricks;
 use crate::volume::plan::Visit;
 use crate::volume::side_write::{Recorded, write_bricks};
 use crate::volume::{Altered, VolumeStats};
@@ -329,7 +331,7 @@ impl MaskBrick {
 /// up and why it was not the load-bearing half.
 #[derive(Debug, Default)]
 pub struct MaskField {
-    bricks: FxHashMap<BrickCoord, MaskBrick>,
+    bricks: KeptBricks<MaskBrick>,
     /// Resolved at READ, never materialised. This one bool is what makes
     /// Invert and Mask All O(1) in time, memory and undo.
     inverted: bool,
@@ -567,23 +569,7 @@ impl MaskField {
         let local = cell - coord.origin();
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
-        match self.bricks.get_mut(&coord) {
-            // Writing what the voxel already holds must not promote a tile, nor
-            // copy voxels another body shares: a stroke that grazes a fully
-            // protected brick would otherwise turn 0 heap bytes into 32 KB for
-            // no change at all.
-            Some(brick) if brick.byte_at(index) == stored => {}
-            Some(brick) => brick.open()[index] = stored,
-            // An absent brick already stores 0 everywhere, so writing 0 into one
-            // is the difference between a mask that costs nothing and one that
-            // allocates a brick per voxel the brush passed over.
-            None if stored == UNMASKED => {}
-            None => {
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                brick.open()[index] = stored;
-                self.bricks.insert(coord, brick);
-            }
-        }
+        self.bricks.write(coord, index, stored);
     }
 
     /// One brick's stored entry, for the stroke recorder.
@@ -610,7 +596,7 @@ impl MaskField {
         self.touch();
         match brick {
             Some(brick) => self.bricks.insert(coord, brick),
-            None => self.bricks.remove(&coord),
+            None => self.bricks.remove(coord),
         };
     }
 
@@ -676,24 +662,28 @@ impl MaskField {
         altered
     }
 
-    /// Sum of the resolved protection over one brick, in units of one voxel.
-    ///
-    /// `BRICK_VOXELS * 255` is a fully protected brick. Answered without a voxel
-    /// loop for a tile or an absent brick, which after [`MaskField::collapse`]
-    /// is most of them, and that is what makes the overlay card's percentage
-    /// affordable at all.
-    pub(crate) fn protection_sum(&self, coord: BrickCoord) -> u64 {
-        match self.protection_fill(coord) {
-            Some(byte) => byte as u64 * BRICK_VOXELS as u64,
-            None => match self.bricks.get(&coord) {
-                Some(MaskBrick::Dense(data)) => {
-                    data.iter().map(|byte| self.resolve(*byte) as u64).sum()
-                }
-                // `protection_fill` answered `None`, which only a dense brick
-                // does, so this is unreachable -- and answering zero rather
-                // than panicking keeps a percentage out of the crash path.
-                _ => 0,
-            },
+    /// For the tests: whether what the grid keeps of itself is what reading
+    /// every voxel finds, and how many bricks its next fold looks at.
+    #[cfg(test)]
+    pub(crate) fn is_kept_right(&self) -> bool {
+        self.bricks.is_as_counted_afresh()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_to_fold(&self) -> usize {
+        self.bricks.waiting_to_fold()
+    }
+
+    /// The resolved protection of every voxel of `bricks` bricks added up,
+    /// where this mask has no entry outside them. A brick it has no entry for
+    /// stores 0. The sum of what is stored is kept ([`KeptBricks`]), and an
+    /// inversion takes it from the whole.
+    #[debug_requires(bricks >= self.bricks.len(), "every brick with an entry is one of them")]
+    pub(crate) fn protection_sum(&self, bricks: usize) -> u64 {
+        let stored = self.bricks.sum();
+        match self.inverted {
+            false => stored,
+            true => bricks as u64 * BRICK_VOXELS as u64 * u64::from(PROTECTED) - stored,
         }
     }
 
@@ -720,9 +710,8 @@ impl MaskField {
     /// value over solid interior is still read by Blur across the brick boundary
     /// and still decides whether Draw may grow material into that space.
     ///
-    /// Costs a scan of every dense mask brick, which is nothing while the mask
-    /// is empty and is the reason the stroke recorder will narrow this to the
-    /// bricks one stroke actually touched.
+    /// Costs a look at each brick written since the last collapse, by a stroke
+    /// or by any other road, and none at the rest: [`KeptBricks::fold`].
     ///
     /// **Deliberately does NOT [`MaskField::touch`].** Every voxel reads back
     /// exactly what it read back before -- a tile of `b` and a dense brick of
@@ -731,14 +720,7 @@ impl MaskField {
     /// at the end of every single stroke including the ones that changed
     /// nothing.
     pub fn collapse(&mut self) {
-        self.bricks.retain(|_, brick| match brick.is_collapsible() {
-            Some(UNMASKED) => false,
-            Some(byte) => {
-                *brick = MaskBrick::Uniform(byte);
-                true
-            }
-            None => true,
-        });
+        self.bricks.fold();
     }
 
     /// Why `extra` bytes of mask would not fit under the memory ceiling, and
@@ -809,7 +791,7 @@ impl MaskField {
     /// keyed on `(body, revision)` must never see a different mask wearing a
     /// stamp it has already answered for.
     pub fn cleared(&self, inverted: bool) -> MaskField {
-        MaskField { bricks: FxHashMap::default(), inverted, revision: self.revision + 1 }
+        MaskField { bricks: KeptBricks::default(), inverted, revision: self.revision + 1 }
     }
 
     /// A mask holding exactly these bricks, at NORMAL polarity, carrying this
@@ -828,7 +810,7 @@ impl MaskField {
     /// [`MaskField::is_free`] accepts and no overlay card appears for.
     pub(crate) fn generated(&self, bricks: Vec<(BrickCoord, MaskBrick)>) -> MaskField {
         let mut out = MaskField {
-            bricks: FxHashMap::default(),
+            bricks: KeptBricks::default(),
             inverted: false,
             revision: self.revision + 1,
         };
@@ -1062,15 +1044,15 @@ impl MaskField {
     /// The revision is carried forward and not reset, so that a resample or a
     /// rotation cannot hand a body a fresh mask wearing a stamp its cache has
     /// already seen. See the field.
-    fn successor(&self, bricks: FxHashMap<BrickCoord, MaskBrick>) -> MaskField {
-        MaskField { bricks, inverted: self.inverted, revision: self.revision + 1 }
+    fn successor(&self, bricks: impl Into<KeptBricks<MaskBrick>>) -> MaskField {
+        MaskField { bricks: bricks.into(), inverted: self.inverted, revision: self.revision + 1 }
     }
 
     /// A copy, with every brick moved by `offset_bricks`: the mask half of
     /// [`crate::Volume::duplicated`]. Its dense bricks are shared with this
     /// mask until either is written.
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
-        self.successor(sides::translated(&self.bricks, offset_bricks))
+        self.successor(self.bricks.translated(offset_bricks))
     }
 
     /// This mask turned by `rotation`, to the bit.
@@ -1145,7 +1127,7 @@ impl MaskField {
                 }
                 overwritten(coord, self.bricks.get(&coord).cloned());
                 if stored == UNMASKED {
-                    self.bricks.remove(&coord);
+                    self.bricks.remove(coord);
                 } else {
                     self.bricks.insert(coord, MaskBrick::Uniform(stored));
                 }
@@ -1170,10 +1152,12 @@ impl MaskField {
             // An absent target brick stores 0 everywhere, which is what a
             // uniform tile of 0 is, so there is no separate arm for it.
             overwritten(coord, self.bricks.get(&coord).map(MaskBrick::before_a_write));
-            let brick = self.bricks.entry(coord).or_insert(MaskBrick::Uniform(UNMASKED));
+            let lifted = self.bricks.lift(coord);
+            let mut brick = lifted.unwrap_or(MaskBrick::Uniform(UNMASKED));
             for (index, held) in brick.open().iter_mut().enumerate().skip(first) {
                 *held = greater(index, *held);
             }
+            self.bricks.put_back(coord, brick, true);
         }
     }
 
