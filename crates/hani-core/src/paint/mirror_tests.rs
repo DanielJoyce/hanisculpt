@@ -86,8 +86,21 @@ fn stroke(
     symmetry: Symmetry,
     centre: Vec3,
 ) {
+    stroke_by(&mut PaintStroke::new(), volume, radius, lay, stamps, symmetry, centre);
+}
+
+/// [`stroke`] by a `PaintStroke` that may have laid others.
+fn stroke_by(
+    stroke: &mut PaintStroke,
+    volume: &mut Volume,
+    radius: f32,
+    lay: Option<&Lay>,
+    stamps: &[Stamp],
+    symmetry: Symmetry,
+    centre: Vec3,
+) {
     let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
-    let mut stroke = PaintStroke::new();
+    stroke.begin();
     volume.begin_stroke();
     for stamp in stamps {
         match lay {
@@ -194,11 +207,8 @@ static PITTED: LazyLock<Volume> = LazyLock::new(|| {
 /// footprint says (`facing.rs`), and by itself as much as its own.
 #[test]
 fn a_twin_over_another_shape_reads_its_own() {
-    let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
-    let even = Sponge { foam: Foam::Smooth, ..Sponge::default() };
-    let dry = Drybrush { streak: 0.0, ..Drybrush::default() };
-    for catch in [Catch::Raised(dry), Catch::Specks(even)] {
-        let lay = Lay { catch, ..Lay::loaded(red) };
+    for lay in plain_catches() {
+        let catch = lay.catch;
         let stamps = along_y(&PITTED, Vec3::ZERO, 4.0);
         let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
         let images: Vec<Stamp> = stamps.iter().map(|stamp| flip.carry(stamp)).collect();
@@ -218,6 +228,95 @@ fn a_twin_over_another_shape_reads_its_own() {
         }
         assert!(unlike > 100, "{catch:?}: the pit made no difference, {unlike}");
     }
+}
+
+/// The touches with no pattern that read the rolling ball.
+fn plain_catches() -> [Lay; 2] {
+    let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
+    let even = Sponge { foam: Foam::Smooth, ..Sponge::default() };
+    let dry = Drybrush { streak: 0.0, ..Drybrush::default() };
+    [Catch::Raised(dry), Catch::Specks(even)].map(|catch| Lay { catch, ..Lay::loaded(red) })
+}
+
+/// The same where the two sides differ beside the bricks the twin paints and
+/// not in them: the ball reads across the brick's face.
+#[test]
+fn a_twin_reads_its_own_beside_a_shape_that_is_not_the_stamps() {
+    let mut body = rough(VOXEL, Vec3::ZERO, Vec3::X);
+    // Cut away up to the last voxel before the brick that begins at y = 0.
+    let (lo, hi) = (Vec3::new(-6.5, -3.0, 3.5), Vec3::new(-1.0, -VOXEL, 8.0));
+    body.edit_box(lo, hi, |_, _| OUTSIDE);
+    let radius = 3.0;
+    let stamps: Vec<Stamp> = along_y(&body, Vec3::Y * (radius + 2.0 + VOXEL), 4.0);
+    let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
+    let images: Vec<Stamp> = stamps[..1].iter().map(|stamp| flip.carry(stamp)).collect();
+    for lay in plain_catches() {
+        let mut mirrored = body.duplicated(IVec3::ZERO);
+        stroke(&mut mirrored, radius, Some(&lay), &stamps[..1], Symmetry::X, Vec3::ZERO);
+        let mut alone = body.duplicated(IVec3::ZERO);
+        stroke(&mut alone, radius, Some(&lay), &images, Symmetry::OFF, Vec3::ZERO);
+        let mut unlike = 0;
+        for at in voxels().filter(|at| at.x < 0) {
+            let paint = mirrored.paint().at(at);
+            assert!(at.y >= 0 || paint == body.paint().at(at), "painted in the brick cut away");
+            let slope = crate::surface::gradient(|voxel| body.sample_voxel(voxel), at);
+            if slope.normalize_or_zero().z > 0.5 {
+                assert_eq!(paint, alone.paint().at(at), "{:?} at {at}", lay.catch);
+                unlike += usize::from(paint != mirrored.paint().at(at * IVec3::new(-1, 1, 1)));
+            }
+        }
+        assert!(unlike > 20, "{:?}: the cut made no difference, {unlike}", lay.catch);
+    }
+}
+
+/// What was found of one plane is not taken for another: a stroke mirrored
+/// across a plane the model is not alike across, laid after one across a plane
+/// it is, leaves what it leaves by itself. Both twins are over the same place.
+#[test]
+fn a_comparison_is_kept_for_its_own_plane() {
+    let body = rough(VOXEL, Vec3::ZERO, Vec3::X);
+    let y = Symmetry::OFF.with_axis(MirrorAxis::Y, true);
+    let across_x = along_y(&body, Vec3::Y * -3.0, 3.0);
+    let across_y = along_y(&body, Vec3::Y * 3.0, -3.0);
+    for lay in plain_catches() {
+        let (mut after, mut alone) = (body.duplicated(IVec3::ZERO), body.duplicated(IVec3::ZERO));
+        let mut one = PaintStroke::new();
+        stroke_by(&mut one, &mut after, 1.5, Some(&lay), &across_x, Symmetry::X, Vec3::ZERO);
+        stroke(&mut alone, 1.5, Some(&lay), &across_x, Symmetry::X, Vec3::ZERO);
+        stroke_by(&mut one, &mut after, 1.5, Some(&lay), &across_y, y, Vec3::ZERO);
+        stroke(&mut alone, 1.5, Some(&lay), &across_y, y, Vec3::ZERO);
+        for at in voxels() {
+            let (one, other) = (after.paint().at(at), alone.paint().at(at));
+            assert_eq!(one, other, "{:?} at {at}", lay.catch);
+        }
+    }
+}
+
+/// The light stays where it is in the room: a sponge that prefers it leaves
+/// on the far side of the mirror what it leaves by itself under the light's
+/// own image.
+#[test]
+fn a_twin_is_lit_by_the_light_of_the_room() {
+    let body = rough(VOXEL, Vec3::ZERO, Vec3::X);
+    let stamps = along_y(&body, Vec3::ZERO, 4.0);
+    let across = Vec3::new(-1.0, 1.0, 1.0);
+    let light = Vec3::new(0.8, 0.0, 0.6);
+    let lit = |light| {
+        let sponge = Sponge { foam: Foam::Smooth, toward_light: 1.0, light, ..Sponge::default() };
+        let [_, lay] = plain_catches();
+        Lay { catch: Catch::Specks(sponge), ..lay }
+    };
+    let mut mirrored = body.duplicated(IVec3::ZERO);
+    stroke(&mut mirrored, 1.5, Some(&lit(light)), &stamps, Symmetry::X, Vec3::ZERO);
+    let mut alone = body.duplicated(IVec3::ZERO);
+    stroke(&mut alone, 1.5, Some(&lit(light * across)), &stamps, Symmetry::OFF, Vec3::ZERO);
+    let mut unlike = 0;
+    for at in voxels().filter(|at| at.x > 0) {
+        let twin = mirrored.paint().at(at * IVec3::new(-1, 1, 1));
+        assert_eq!(twin, alone.paint().at(at), "the image of {at}");
+        unlike += usize::from(twin != mirrored.paint().at(at));
+    }
+    assert!(unlike > 100, "the light made no difference, {unlike}");
 }
 
 /// A brick is an image only where the field all round it is one, as far as

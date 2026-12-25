@@ -22,6 +22,10 @@
 //! stamp, to the bit, that is what it would have read worked out in a
 //! mirror. Where it is not, the two sides are not the same model, and the
 //! twin reads the ball of its own side as it did.
+//!
+//! So the side that is pressed decides the paint of both. Where the two sides
+//! would read different balls, a stroke on one side and the same stroke on
+//! the other leave different paint, each of them the same on its two sides.
 
 use glam::{IVec3, Mat3, Vec3};
 use rayon::prelude::*;
