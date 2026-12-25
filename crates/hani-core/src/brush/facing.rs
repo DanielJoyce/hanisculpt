@@ -22,8 +22,10 @@
 //! No line is drawn by either: both are ramps in the cosine of the angle.
 
 use contracts::*;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
+use rustc_hash::FxHashMap;
 
+use crate::brick::{BRICK_DIM, Brick, BrickCoord, OUTSIDE};
 use crate::brush::{Flip, Stamp};
 use crate::volume::Volume;
 
@@ -194,6 +196,59 @@ fn takes(slope: Vec3, towards: Vec3) -> f32 {
 #[debug_ensures((0.0..=1.0).contains(&ret), "a share")]
 pub(crate) fn speaks(normal: Vec3, towards: Vec3) -> f32 {
     ((normal.dot(towards) - 0.05) / 0.25).clamp(0.0, 1.0)
+}
+
+/// The slope of the field at one voxel of an edit, not worked
+/// out until [`Slope::read`] asks for it.
+#[derive(Clone, Copy)]
+pub(crate) struct Slope<'a> {
+    bricks: &'a FxHashMap<BrickCoord, Brick>,
+    /// The voxel's own brick, and where in it the voxel is.
+    field: &'a Brick,
+    voxel: IVec3,
+    index: usize,
+}
+
+impl<'a> Slope<'a> {
+    #[inline]
+    pub(crate) fn new(
+        bricks: &'a FxHashMap<BrickCoord, Brick>,
+        field: &'a Brick,
+        voxel: IVec3,
+        index: usize,
+    ) -> Self {
+        Self { bricks, field, voxel, index }
+    }
+
+    /// [`crate::surface::gradient`] at the voxel: out of the voxel's own
+    /// brick where its six neighbours are in it, which is five in six of
+    /// them (arithmetic: 30 cubed of 32 cubed).
+    #[inline]
+    pub fn read(&self) -> Vec3 {
+        if let Brick::Dense(values) = self.field {
+            const ROW: usize = BRICK_DIM;
+            const PLANE: usize = BRICK_DIM * BRICK_DIM;
+            let inner = |at: usize| (1..BRICK_DIM - 1).contains(&(at % BRICK_DIM));
+            let index = self.index;
+            if inner(index) && inner(index / ROW) && inner(index / PLANE) {
+                return Vec3::new(
+                    values[index + 1] - values[index - 1],
+                    values[index + ROW] - values[index - ROW],
+                    values[index + PLANE] - values[index - PLANE],
+                ) * 0.5;
+            }
+        }
+        crate::surface::gradient(
+            |voxel| {
+                let coord = BrickCoord::containing(voxel);
+                self.bricks.get(&coord).map_or(OUTSIDE, |brick| {
+                    let local = voxel - coord.origin();
+                    brick.get(local.x as usize, local.y as usize, local.z as usize)
+                })
+            },
+            self.voxel,
+        )
+    }
 }
 
 #[cfg(test)]
