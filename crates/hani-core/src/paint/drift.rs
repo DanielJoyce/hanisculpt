@@ -39,7 +39,7 @@ use glam::{IVec3, Vec3};
 use super::field::{BARE, PaintBrick, PaintField, PaintRegion, Rgba, can_hold_paint};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord};
 use crate::volume::plan::Visit;
-use crate::volume::side_write::{Recorded, SideBrick};
+use crate::volume::side_write::{GridBrick, Recorded};
 use crate::volume::{Altered, Bits, Held, Near, VolumeStats, worn};
 use rustc_hash::FxHashMap;
 

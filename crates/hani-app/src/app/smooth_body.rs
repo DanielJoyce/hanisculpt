@@ -40,6 +40,7 @@
 
 use glam::IVec3;
 use hani_core::brush::reach::SmoothedAllOver;
+use hani_core::mesh::MeshedAhead;
 use hani_core::{NodeId, Volume};
 use iced::Element;
 
@@ -50,6 +51,10 @@ use crate::message::{Message, SmoothBodyMessage};
 /// The range of the strength, which a setting is clamped to.
 pub(super) const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 
+/// How much of it, in thousandths, is the smoothing: the rest is the meshes.
+/// By `what_a_stop_takes` (`app/engine_profile.rs`).
+const SMOOTHING: u32 = 900;
+
 /// A smoothing, worked out: the body it is of, the copy smoothed, and what
 /// the status line says of it.
 struct Smoothed {
@@ -57,6 +62,8 @@ struct Smoothed {
     name: String,
     strength: f32,
     volume: Volume,
+    /// Its meshes, if they were made ahead.
+    drawn: Option<MeshedAhead>,
     all_over: SmoothedAllOver,
 }
 
@@ -113,6 +120,7 @@ impl Hani {
         }
         let strength = self.smooth_body.strength;
         let mut copy = volume.duplicated(IVec3::ZERO);
+        let ahead = self.meshing_ahead();
         let words = Words {
             doing: format!("smoothing {name}"),
             not_done: format!("{name} not smoothed"),
@@ -125,15 +133,23 @@ impl Hani {
             // writes every brick the surface is in, so that is most of
             // what is meshed: the deep inside and the far outside are not.
             copy.take_dirty(&mut Vec::new());
-            let all_over = copy.smooth_all_over_telling(strength, progress);
-            let smoothed = Smoothed { body, name, strength, volume: copy, all_over };
-            Box::new(move |app, took| app.put_smoothed_in_place(smoothed, took))
+            let smoothing = if ahead.is_some() { 0..SMOOTHING } else { 0..1000 };
+            let all_over = copy.smooth_all_over_telling(strength, progress.stretch(smoothing))?;
+            let drawn = match ahead {
+                Some(cavity) => {
+                    let telling = progress.stretch(SMOOTHING..1000);
+                    Some(MeshedAhead::of(&mut [(body, &mut copy)], cavity, telling)?)
+                }
+                None => None,
+            };
+            let smoothed = Smoothed { body, name, strength, volume: copy, drawn, all_over };
+            Some(Box::new(move |app: &mut Hani, took| app.put_smoothed_in_place(smoothed, took)))
         });
     }
 
     /// Put a finished smoothing in place, as one undo entry.
     fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
-        let Smoothed { body, name, strength, mut volume, all_over } = smoothed;
+        let Smoothed { body, name, strength, mut volume, drawn, all_over } = smoothed;
         let Some(edit) = all_over.edit else {
             self.status = format!("{name} not smoothed: nothing there to smooth");
             return;
@@ -159,7 +175,10 @@ impl Hani {
         if let Some(landed) = self.doc.volume_mut(body) {
             landed.mark_where_it_was(stale);
         }
-        drop(previous);
+        super::cores::drop_beside(previous);
+        if let Some(drawn) = drawn {
+            self.publish_meshed(drawn);
+        }
         let before = self.history.stats();
         self.history.push(hani_core::Entry::new(vec![hani_core::Change::Bricks { body, edit }]));
         self.record_history(before);

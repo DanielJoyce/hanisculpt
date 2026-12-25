@@ -187,6 +187,8 @@ impl Volume {
         let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
         let mut built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
+            // As in `rebuild/sides.rs`: a stopped one does no more.
+            .filter(|_| shared.as_ref().is_none_or(Shared::goes_on))
             .map_init(FieldRegion::new, |region, coord| {
                 self.rebuilt_brick(*coord, placed, region).map(|brick| (*coord, brick))
             })
@@ -196,7 +198,7 @@ impl Volume {
             .collect();
         let short = (held(placed, INSIDE), held(placed, OUTSIDE));
         if short != (INSIDE, OUTSIDE) {
-            ends::put_back(&mut built, short);
+            ends::put_back(&mut built, short, || shared.as_ref().is_none_or(Shared::goes_on));
         }
         for (coord, brick) in built {
             new.insert_brick(coord, brick);

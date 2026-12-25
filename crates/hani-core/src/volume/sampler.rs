@@ -36,6 +36,7 @@
 
 use glam::{IVec3, Vec3};
 
+use super::altered::{Row, row_at};
 use super::{Volume, lerp};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, brick_index};
 use crate::region::floor_parts;
@@ -43,7 +44,7 @@ use crate::region::floor_parts;
 /// What a brick holds, as a read sees it: one value for every voxel (an
 /// absent brick, which reads as [`OUTSIDE`], or a uniform one), or an
 /// array. Of the field if nothing else is said, and the same of a brick of
-/// mask or of paint (`SideBrick::held`).
+/// mask or of paint (`GridBrick::held`).
 #[derive(Clone, Copy)]
 pub enum Held<'a, T = f32> {
     Uniform(T),
@@ -63,6 +64,15 @@ impl<'a> Held<'a> {
 }
 
 impl<T: Copy> Held<'_, T> {
+    /// The row that begins at `index` of the brick's voxels.
+    #[inline]
+    pub(super) fn row(self, index: usize) -> Row<T> {
+        match self {
+            Held::Uniform(value) => [value; BRICK_DIM],
+            Held::Dense(values) => *row_at(values, index),
+        }
+    }
+
     /// The value at a voxel local to the brick.
     #[inline(always)]
     pub fn at(self, local: IVec3) -> T {

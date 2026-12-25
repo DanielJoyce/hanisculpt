@@ -2556,7 +2556,7 @@ impl Hani {
             renaming: None,
             row_drag: None,
         };
-        app.remesh_dirty();
+        app.draw_the_starting_ball();
         // Otherwise the overlay reports a zero byte budget until the first
         // stroke happens to refresh it.
         app.history_stats = app.history.stats();
@@ -2608,7 +2608,7 @@ impl Hani {
         // it (issue 535). Taken rather than read, so it is said once; see
         // `crash::take_pending`.
         if let Some(report) = crate::crash::take_pending(&app.places) {
-            let crashed = "the last session crashed: Help > Report a bug opens an issue for it";
+            let crashed = crate::crash::notice(&report);
             app.status = match net {
                 Some(said) => format!("{crashed}; {said}"),
                 None => crashed.to_string(),
@@ -2629,12 +2629,9 @@ impl Hani {
                 .trim();
             match crate::crash::report_path(&app.places) {
                 Some(path) => {
-                    log::warn!(
-                        "the previous session crashed: {summary} (report in {})",
-                        path.display()
-                    )
+                    log::warn!("{crashed}: {summary} (report in {})", path.display())
                 }
-                None => log::warn!("the previous session crashed: {summary}"),
+                None => log::warn!("{crashed}: {summary}"),
             }
 
             // A crash report was pending. Whether that becomes an OFFER to go
@@ -3175,6 +3172,7 @@ impl Hani {
                 self.shortcuts = true;
             }
             Message::ShortcutsClosed => self.shortcuts = false,
+            Message::LongWorkStopped => self.stop_long_work(),
             // See `app/help.rs`.
             Message::Help(message) => self.help_changed(message),
             Message::About(open) => return self.about_changed(open),

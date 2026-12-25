@@ -66,12 +66,19 @@ impl Hani {
         let (shown, failed) = self.status_line();
         let reading = |words: String| text(words).size(theme::CAPTION_SIZE).color(theme::TEXT_MUTE);
         let bodies = self.doc.body_count();
+        let stop = self.long_work.may_be_stopped().map(|doing| {
+            crate::ui::tip(
+                crate::ui::button_in_a_caption("Stop", Message::LongWorkStopped),
+                format!("Stop {doing}"),
+            )
+        });
         container(
             row![
                 text(shown)
                     .size(theme::CAPTION_SIZE)
                     .color(if failed { theme::ERROR } else { theme::TEXT_DIM })
                     .width(Length::Fill),
+                stop,
                 reading(format!("voxel {:.2} mm", self.doc.voxel_size())),
                 reading(format!("{} triangles", self.shared.stats().triangles)),
                 reading(format!("{bodies} {}", if bodies == 1 { "body" } else { "bodies" })),

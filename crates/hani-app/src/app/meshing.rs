@@ -4,6 +4,8 @@
 //! whole-document rebuild, and what is measured of the document after.
 //! Moved out of `app.rs` (issue 189).
 
+use hani_core::mesh::MeshedAhead;
+
 use super::*;
 
 impl Hani {
@@ -39,8 +41,17 @@ impl Hani {
     /// Anything that removes ONE body while the others stay is a different
     /// problem and has a different answer -- `SharedFrame::forget_body`.
     pub(super) fn rebuild_everything(&mut self) {
+        self.rebuild_everything_from(None);
+    }
+
+    /// [`Hani::rebuild_everything`], with the meshes of the new model if they
+    /// were made before it came (`app/long_work.rs`).
+    pub(super) fn rebuild_everything_from(&mut self, drawn: Option<MeshedAhead>) {
         self.shared.request_pool_reset();
-        self.doc.mark_everything_dirty();
+        match drawn {
+            Some(drawn) => self.publish_meshed(drawn),
+            None => self.doc.mark_everything_dirty(),
+        }
         self.remesh_dirty();
         // Solo cannot survive a whole-document swap, and the reason it is
         // cleared here rather than left to `forget_a_vanished_solo` is that the
@@ -106,6 +117,31 @@ impl Hani {
         self.doc.mark_everything_dirty();
         self.remesh_dirty();
         self.status = "rebuilt the view; the pool is packed again".to_string();
+    }
+
+    /// Hand on the meshes of bodies that were meshed before they came into the
+    /// document. All of them in this frame, so that nothing is drawn half old
+    /// and half new.
+    ///
+    /// Where they are not what would be drawn now, since creases were switched
+    /// or a folder made to combine meanwhile, their bodies are marked instead
+    /// for the remesh that follows.
+    pub(super) fn publish_meshed(&mut self, drawn: MeshedAhead) {
+        let of_now = self.meshing_ahead() == Some(drawn.cavity);
+        let mut last = None;
+        for (body, coord, mesh) in drawn.meshes {
+            if last != Some(body) {
+                last = Some(body);
+                self.thumbs.geometry_changed(body);
+                if !of_now && let Some(volume) = self.doc.volume_mut(body) {
+                    volume.mark_everything_dirty();
+                }
+            }
+            if of_now {
+                self.shared.publish(body, coord, mesh);
+            }
+        }
+        self.measure_document();
     }
 
     /// Tell the renderer that `gone` are no longer in the document, so that

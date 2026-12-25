@@ -214,8 +214,8 @@ impl Hani {
                         .bodies()
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
-            Why::SmoothBody => self.smooth_body.is_running() && !self.long_work_is_held(),
-            Why::LongWork => self.long_work.is_running() && !self.long_work_is_held(),
+            Why::SmoothBody => self.smooth_body.is_running() && self.long_work_wants_frames(),
+            Why::LongWork => self.long_work_wants_frames(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),
         }

@@ -53,8 +53,24 @@ pub(crate) fn start_pool(threads: Option<usize>) {
 /// shares out there is queued behind whatever else is, and behind a resample
 /// one message of a stroke took 2 s (`docs/PERFORMANCE.md`). The relief has
 /// one for the same reason (`hani_core::paint::ball`).
+///
+/// Its threads are named as the work's own is, so that a panic on one is
+/// reported as what it is (`crash.rs`).
 pub(super) fn pool_beside_the_window() -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    rayon::ThreadPoolBuilder::new().num_threads(rayon::current_num_threads()).build()
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(rayon::current_num_threads())
+        .thread_name(|_| crate::crash::OUTLIVED.to_string())
+        .build()
+}
+
+/// Drop `what` on a thread of its own: bodies are as long to let go of as they
+/// are large, and nothing waits for it. Here, in a browser, or where there is
+/// no thread to be had.
+pub(super) fn drop_beside(what: impl Send + 'static) {
+    if !super::in_browser::BROWSER {
+        // One that could not be started has dropped it here.
+        let _ = std::thread::Builder::new().name("letting go".to_string()).spawn(|| drop(what));
+    }
 }
 
 /// One choice in the list: a count, or `None` for one a thread.

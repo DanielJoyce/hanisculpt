@@ -59,10 +59,12 @@ from typing import NamedTuple
 # tests cost"). The engine's was not measured there: 321 s is worked out
 # from one job on an EPYC 9V74 by that model's factor. A runner has been 34 in
 # a hundred slower than its factor, which makes 430 of it, and the cap is that
-# with some room over. Every binary named here must have run. One that is not
-# named is held to OTHERS.
+# with some room over. The application's is by the same rule, over some 650 s:
+# the 794 to 813 s of four jobs on REFERENCE, less the fifth that its starts no
+# longer mesh (issue 631), which is arithmetic too. Every binary named here must
+# have run. One that is not named is held to OTHERS.
 CAPS = {
-    "hanisculpt": 1200,
+    "hanisculpt": 900,
     "hani_core": 455,
     "offscreen": 122,
     "hostile_meshes": 24,
