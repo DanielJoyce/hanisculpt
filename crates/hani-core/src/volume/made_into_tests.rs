@@ -26,6 +26,7 @@ fn settings(volume: &Volume) -> Vec<(&'static str, u32)> {
         pooling,
         pooling_reach,
         voxel_size: _,
+        drift: _,
         bricks: _,
         mask: _,
         paint: _,

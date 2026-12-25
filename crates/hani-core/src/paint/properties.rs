@@ -388,7 +388,7 @@ fn catch() -> impl Strategy<Value = Catch> {
 
 proptest! {
     // Each case paints a ball several times over: fewer of them.
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(ProptestConfig::with_cases(16))]
 
     /// A stroke is a layer over the path it took: the same paint whichever
     /// way the path is walked, and walked there and back again in one

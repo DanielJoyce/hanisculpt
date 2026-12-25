@@ -56,14 +56,18 @@ from typing import NamedTuple
 
 # The one place for the numbers. Seconds of processor time on REFERENCE, a
 # fifth over what was measured there (docs/PERFORMANCE.md, "A cap on what the
-# tests cost"). The engine's was not measured there: 321 s is worked out
-# from one job on an EPYC 9V74 by that model's factor. A runner has been 34 in
-# a hundred slower than its factor, which makes 430 of it, and the cap is that
-# with some room over. Every binary named here must have run. One that is not
-# named is held to OTHERS.
+# tests cost"). The engine's was not measured there: its tests are about 340 s
+# by their instructions, and some 35 more are left for the new Smooth of pull
+# request 712, whose tests come under this cap: 375, and a fifth over that is
+# 450. A runner has been 34 in a hundred slower than its factor. That is 456 of
+# the 340, and with the 35 added a runner more than 20 in a hundred slower goes
+# over. The application's is with room for the 34, over some 650 s: the 794 to
+# 813 s of four jobs on REFERENCE, less the fifth that its starts no longer mesh
+# (issue 631), which is arithmetic too. Every binary named here must have run.
+# One that is not named is held to OTHERS.
 CAPS = {
-    "hanisculpt": 1200,
-    "hani_core": 455,
+    "hanisculpt": 900,
+    "hani_core": 450,
     "offscreen": 122,
     "hostile_meshes": 24,
 }
