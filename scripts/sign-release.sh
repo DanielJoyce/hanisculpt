@@ -12,8 +12,8 @@
 # digest being taken from `gh release view --json assets`: what is signed is
 # what is published. By hand, that also means a runner or a token that uploaded
 # a backdoored payload cannot have it signed on the word of an API. In CI the
-# runner is the signer, and what stands against that is the attestation checked
-# below and the standby, which revokes the live key.
+# runner is the signer and makes the attestation too, so neither check stands
+# against it: only the standby does, afterwards, by revoking the live key.
 #
 # **Nothing is published that a copy would refuse.** A copy trusts the keys
 # compiled into `crates/hani-app/src/update.rs` and no others, and it refuses in
@@ -264,7 +264,7 @@ for slug in linux-x86_64 windows-x86_64 macos-arm64; do
     # Provenance, checked before the bytes are blessed. This is the independent
     # trust root a locally-held signing key cannot provide: it says the payload
     # came out of our workflow in our repository, not merely that someone with
-    # push access uploaded it.
+    # push access uploaded it, and that `main` is what it was built from.
     #
     # `actions/attest-build-provenance` landed on release.yml's publish job on
     # 2026-08-30, with `id-token: write` and `attestations: write`, attesting
@@ -282,6 +282,7 @@ for slug in linux-x86_64 windows-x86_64 macos-arm64; do
         echo "verifying provenance of $name"
         gh attestation verify "$file" --repo "$REPO" \
             --signer-workflow "$REPO/.github/workflows/release.yml" \
+            --source-ref refs/heads/main \
             || die "provenance check failed for $name -- refusing to sign it"
     fi
 

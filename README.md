@@ -164,11 +164,14 @@ without a menu of every combination.
 | **macOS** (Apple silicon) | [HaniSculpt-macOS-arm64.zip](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip) |
 | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
-Those links always point at the newest build, which is rebuilt from `main` on
-every change. The app updates itself after that: each build is signed with this
-project's own key, which the app holds the public half of. A copy from before
-2026-12-25 trusts other keys and is never offered an update: download it once
-more. If you would rather see the whole
+Those links always point at the newest build of each platform. The Linux one is
+rebuilt from `main` on every change to the code, the Windows and macOS ones only
+now and then. The app updates itself after that: each build is signed with this
+project's own key, which the app holds the public half of. A copy built before
+that key was in the app is never offered an update. On Linux, one downloaded
+before 26 December 2026 may be such a copy: download it once more. The Windows
+and macOS packages of 30 November 2026 are such copies, and have to be
+downloaded again once newer ones are there. If you would rather see the whole
 release, it is
 [here](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta): the
 files named `update-…` there are what the built-in updater fetches, and you

@@ -49,6 +49,7 @@ on:
       - '!scripts/lock-log.sh'
       - '!scripts/seed-target.sh'
       - '!scripts/test-cargo-serial.sh'
+      - '!scripts/test-sign-release.sh'
       - '!scripts/test_cost.py'
       - '!scripts/test_cost_test.py'
       - '!scripts/trees.sh'
@@ -719,6 +720,7 @@ jobs:
           chmod 600 "$key"
           trap 'shred -u "$key" 2>/dev/null || rm -f "$key"' EXIT
           printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          unset MINISIGN_SECRET_KEY
 
           # **Epoch 0 only, and that is the whole reason this is survivable.**
           # The standby at epoch 1 is deliberately NOT here: it is the recovery
@@ -730,8 +732,8 @@ jobs:
           # What CI signing gives up, said once so it is not rediscovered: run by
           # hand, the script downloads and hashes payloads so a compromised
           # runner cannot get a backdoored build signed. Here the runner IS the
-          # signer, so that protection is gone and provenance attestation plus
-          # the epoch rotation are what remain.
+          # signer, and makes the attestation too, so that protection is gone and
+          # the epoch rotation, after the fact, is what remains.
           HANI_RELEASE_REPO="$R" ./scripts/sign-release.sh \
             "${HANI_BUILD:?}" \
             --requires-reinstall 0 \

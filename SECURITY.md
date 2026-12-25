@@ -153,35 +153,43 @@ refuses the old epoch from then on.
 
 ### What a leaked signing key can and cannot do
 
-Someone holding the private key can **sign** a manifest. They cannot **serve**
-it. The download location is a GitHub release they cannot write to, and the URL
-prefix is compiled into the binary: the manifest supplies a *filename*, never
-a URL, and a name containing `/`, `\`, `..` or anything outside
-`[A-Za-z0-9._-]` is rejected. Two independent things have to fail.
+Someone holding the private key and nothing else can **sign** a manifest. They
+cannot **serve** it. The download location is a GitHub release they cannot write
+to, and the URL prefix is compiled into the binary: the manifest supplies a
+*filename*, never a URL, and a name containing `/`, `\`, `..` or anything
+outside `[A-Za-z0-9._-]` is rejected. If they get a copy to read their manifest
+all the same, the worst outcome is a **downgrade to one of our own previously
+published builds**, because every digest in it still has to match a file on our
+release.
 
-Even if both do, the worst available outcome is a **downgrade to one of our own
-previously published builds**, because every digest in a manifest they sign
-still has to match bytes we published. It is not arbitrary code execution. That
-bound is the reason the design is shaped this way, and it costs nothing.
+Someone who has the key **and** can write to the release can publish any program
+and have every copy install it. In CI the two are together: the release workflow
+signs each build it publishes, with the live key and its passphrase held as two
+secrets of one environment, so a compromised runner is that someone. Nothing
+prevents it beforehand. What ends it is the standby, which is never in CI and
+whose first manifest revokes the live key.
 
-The live key is in CI: the release workflow signs each build it publishes, with
-the key and its passphrase held as two secrets of one environment. So a
-compromised runner could sign what it built, and could publish it too. What
-stands against that is the build provenance attestation, which the signing
-script checks before it signs, and the standby, which is never in CI and whose
-first manifest revokes the live key. The script also downloads each payload and
-hashes it itself rather than reading digests back from the GitHub API, and it
-checks its own signature against the key compiled into the client before
-anything is uploaded.
+The signing script checks each payload's build provenance attestation before it
+signs. That catches a payload put on the release by some other road than the
+release workflow. It is no defence against the runner, which makes the
+attestation itself, and no copy looks at one. The script also downloads each
+payload and hashes it itself rather than reading digests back from the GitHub
+API, and it checks its own signature against the key compiled into the client
+before anything is uploaded.
 
 ### Stopping a bad build
 
 Four mechanisms, in the order they should be reached for:
 
-1. **Delete `latest.conf` from the release.** No key, no command line, no
-   build: a browser and thirty seconds. Clients get a 404 and fall silent.
-   This is the emergency stop, it is the only one a co-maintainer can perform,
-   and it is the only one available when I am unreachable.
+1. **Delete `latest.conf.minisig2` from the release, and leave `latest.conf`.**
+   No key, no command line, no build: a browser and thirty seconds. Clients get
+   a 404 for the signature and fall silent. Leave `latest.conf`: the next
+   manifest counts on from the number in it, and without it the count starts
+   again at 1, which every updated copy refuses in silence. The stop lasts until
+   the next build is signed, at the next merge that changes code, unless the key
+   is taken away too (4). This is the emergency stop, it is the only one a
+   co-maintainer can perform, and it is the only one available when I am
+   unreachable.
 2. **Publish the next manifest naming the last good build.** Everyone walks
    backwards. This works only because payloads are stamped with their build
    ordinal and five sets of them are retained.
