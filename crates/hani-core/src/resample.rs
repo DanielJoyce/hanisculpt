@@ -118,12 +118,13 @@ impl Volume {
     /// The work that remains runs across every core.
     pub fn resampled(&self, voxel_size: f32) -> Volume {
         let progress = Progress::default();
-        self.resampled_telling(voxel_size, &Steps::new(&progress, self.resample_steps()))
+        self.resampled_telling(voxel_size, &Steps::new(progress.whole(), self.resample_steps()))
+            .expect("nobody stopped it")
     }
 
     /// [`Volume::resampled`], telling `steps` the body's
-    /// [`Volume::resample_steps`] as it goes.
-    pub(crate) fn resampled_telling(&self, voxel_size: f32, steps: &Steps) -> Volume {
+    /// [`Volume::resample_steps`] as it goes. `None` if it was stopped.
+    pub(crate) fn resampled_telling(&self, voxel_size: f32, steps: &Steps) -> Option<Volume> {
         assert!(voxel_size > 0.0, "voxel size must be positive");
         let _visiting = tally::during(Part::Visiting(Grid::Field));
 
@@ -148,7 +149,7 @@ impl Volume {
         }
         let Some((world_min, world_max)) = self.world_bounds() else {
             steps.step(weights.field);
-            return resampled;
+            return steps.goes_on().then_some(resampled);
         };
 
         let placed = Resized { from: self.voxel_size(), to: voxel_size };
@@ -158,7 +159,7 @@ impl Volume {
             &placed,
             Some((steps, weights.field)),
         );
-        resampled
+        steps.goes_on().then_some(resampled)
     }
 }
 
@@ -227,7 +228,7 @@ mod tests {
         // Counted against a million, a part that tells too much shows as well.
         let told = |work: &dyn Fn(&Steps)| {
             let progress = Progress::default();
-            let steps = Steps::new(&progress, 1_000_000);
+            let steps = Steps::new(progress.whole(), 1_000_000);
             work(&steps);
             steps.done()
         };
@@ -244,6 +245,31 @@ mod tests {
         empty.mask_mut_unrecorded().write(IVec3::ZERO, 200);
         let all = told(&|steps| drop(empty.resampled_telling(0.5, steps)));
         assert_eq!(all, Weights::of(&empty).total(), "a body with no field");
+    }
+
+    /// A stop is heard in every part, at whatever point it comes: the body is
+    /// not made, and no more is done than the pieces that were in hand. Each
+    /// part begun after the stop does none of its own.
+    #[test]
+    fn a_stop_is_heard_in_every_part_of_a_resample() {
+        let body = with_a_mask_and_two_layers();
+        let weights = Weights::of(&body);
+        for at in [1, 100, 200, 300, 450, 600, 700, 800, 900, 990] {
+            let progress = Progress::that_stops_at(at);
+            let steps = Steps::new(progress.whole(), weights.total());
+            assert!(body.resampled_telling(0.5, &steps).is_none(), "stopped at {at}");
+            let done = steps.done() * 1000 / weights.total();
+            assert!(done < at as usize + 60, "stopped at {at}, and went on to {done}");
+        }
+        let stopped = Progress::default();
+        stopped.stop();
+        let steps = Steps::new(stopped.whole(), weights.total());
+        drop(body.mask().resampled(1.0, 0.5, Some((&steps, weights.mask))));
+        drop(body.paint().resampled(1.0, 0.5, Some((&steps, weights.paint))));
+        let placed = Resized { from: 1.0, to: 0.5 };
+        let bounds = body.world_bounds().expect("a ball");
+        body.rebuild_into(&mut Volume::new(0.5), bounds, &placed, Some((&steps, weights.field)));
+        assert_eq!(steps.done(), 0, "a part went on after the stop");
     }
 
     /// The detail button rebuilds the field on a new lattice, and the mask has

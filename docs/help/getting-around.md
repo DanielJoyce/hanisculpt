@@ -26,6 +26,12 @@ Extract, the voxel size, the print size) is on the Model tab of Sculpt,
 Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
+Smoothing a whole body and making the voxels finer or coarser are worked out
+while you go on: the status line says how far they are, and **Stop** beside
+it gives them up and leaves the model as it was. Changing the model before
+they are done gives them up too, and the status line says so. In the browser
+they are done at once, and there is no Stop.
+
 Rest the pointer on a button to see what it does.
 
 ## The window

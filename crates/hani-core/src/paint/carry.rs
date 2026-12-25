@@ -60,6 +60,17 @@ impl Volume {
     /// band since the open stroke began and hold none. See the module
     /// documentation. The number of voxels given paint, over every layer.
     pub fn carry_paint_onto_new_surface(&mut self, lo: IVec3, hi: IVec3) -> usize {
+        self.carry_paint_while(lo, hi, || true)
+    }
+
+    /// That, of a body that nobody wants once `goes_on` is false: it is asked
+    /// at each brick, and what is not carried by then is not.
+    pub(crate) fn carry_paint_while(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        goes_on: impl Fn() -> bool,
+    ) -> usize {
         let fields = self.layer_fields();
         if fields.iter().all(|field| field.is_empty()) {
             return 0;
@@ -69,9 +80,10 @@ impl Volume {
         // carried twice in one pass.
         let found: Vec<Carried> =
             bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                .take_while(|_| goes_on())
                 .flat_map(|coord| self.carried_into(coord, lo, hi, &fields))
                 .collect();
-        if found.is_empty() {
+        if found.is_empty() || !goes_on() {
             return 0;
         }
         self.edit_each_layer(|volume, layer| {
@@ -260,6 +272,27 @@ mod tests {
         for x in [0.5_f32, 1.0, 2.0, 3.5] {
             assert_eq!(volume.paint().at(on_top(x, 0.0, 4.0)), BARE, "at x = {x}");
         }
+        let _ = volume.end_stroke();
+    }
+
+    /// Told at the third brick that nobody wants the body, it looks at no
+    /// fourth, and writes nothing.
+    #[test]
+    fn a_carry_that_is_stopped_asks_at_each_brick() {
+        let mut volume = slab(0.0);
+        let (lo, hi) = (IVec3::splat(-24), IVec3::splat(24));
+        volume.edit_paint(lo, hi, |_, _, _, _| RED);
+        volume.begin_stroke();
+        raise(&mut volume, 4.0, 4.0);
+        let asked = std::cell::Cell::new(0);
+        let goes_on = || {
+            asked.set(asked.get() + 1);
+            asked.get() < 3
+        };
+        assert_eq!(volume.carry_paint_while(lo, hi, goes_on), 0);
+        // Once more before it would write, if it found any.
+        assert!((3..=4).contains(&asked.get()), "asked {} times", asked.get());
+        assert!(volume.carry_paint_onto_new_surface(lo, hi) > 0, "the fixture carries none");
         let _ = volume.end_stroke();
     }
 

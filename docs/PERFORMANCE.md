@@ -113,6 +113,9 @@ share. `app/engine_profile.rs`, over the counters of `hani_core::testing::tally`
 The third is of strokes made while a resample, or a Smooth of the whole body,
 runs beside the window: how long all their messages take, and the longest. Run
 it, alone, after a change to `app/long_work.rs` or to what such a work does.
+Since issue 679 the first stroke ends the work, so it says what beginning a
+stroke beside one costs, and no longer what a whole one does. How long a
+work goes on after it is told to stop is `what_a_stop_takes`, run as those are.
 
 ### A field made anew
 
@@ -4862,7 +4865,8 @@ of `what_the_operations_count` are of every thread and still have it.
 
 - **The frame that lands it, 266.1 ms:** 172.2 is meshing every brick of every
   body and 66.7 scanning. It was in the 3,099 before. Meshing on the worker, or
-  over several frames, would take most of it, and is not done.
+  over several frames, would take most of it, and is not done. (Done since: "A
+  long work that stops, and lands in a frame", below.)
 - **The copy at the press, 17.1 ms** of copying here, which is new. A probe of
   `Document::snapshot` on this model (taken out again; load 4.90) gave 15.3 to
   18.3 ms, and 0.66 to 0.77 for the field alone, whose bricks are shared. At
@@ -5904,3 +5908,52 @@ a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
 
 The sum of every bit is the same in every row. Not timed: a bend, and the whole
 of letting go of the gizmo in the application.
+
+### A long work that stops, and lands in a frame (issue 679, 2026-12-25)
+
+**The landing.** The frame that put a resample in place meshed every body,
+asked each for the bounds of its surface and for how much of it its mask covers,
+and let the old bodies go. The worker makes the meshes now, and asks the two
+questions, whose answers the body keeps until it is written
+(`hani-core/src/volume/kept.rs`); the old bodies are let go on a thread of
+their own. `what_the_operations_take`, release, before and after by turns and
+three times over, load 1.4 to 3.1 on a cloud container of four threads (Xeon,
+2.1 GHz):
+
+| A resample to half the voxel, ms | Before | After |
+|---|---:|---:|
+| The longest message | 319.1, 322.3, 318.1 | 4.7, 2.7, 4.9 |
+| The whole, from the press to the frame that lands it | 585.8, 554.0, 545.2 | 600.0, 550.3, 600.7 |
+
+The bounds are a scan of every dense brick, for the line of advice under the
+voxel size: before the worker asked for them the longest message was 29 and
+47 ms.
+
+**The stop.** A work asks between one piece and the next whether it is still
+wanted. `what_a_stop_takes`, the same machine, three runs, a stop at each tenth
+of the way and the longest of the nine:
+
+| The work | Whole, ms | From the stop to the worker's end, ms, at most |
+|---|---:|---:|
+| A resample to half the voxel | 623, 647, 613 | 50, 53, 44 |
+| A resample to twice the voxel | 218, 214, 200 | 10, 17, 6 |
+| A Smooth of the whole body | 4,278, 4,433, 4,290 | 54, 146, 75 |
+
+The Smooth's paint carried onto the new surface was 183 ms in one piece that did
+not ask, which is taken to be the 146; it asks at each brick now, in the third
+run. Nothing waits for the worker's end: the next work may begin at the stop.
+
+**Strokes beside one.** `what_strokes_take_beside_long_work`, by turns, twice.
+The work ends at the first stroke, where it ran on under all six:
+
+| Beside the strokes, ms | All, before | All, after | Longest, before | Longest, after |
+|---|---:|---:|---:|---:|
+| Nothing | 127.4, 123.7 | 120.4, 128.6 | 6.3, 6.0 | 5.6, 6.7 |
+| A resample to half the voxel | 286.6, 252.2 | 127.7, 124.0 | 23.0, 12.4 | 17.2, 5.7 |
+| A Smooth of the whole body | 185.1, 178.2 | 121.1, 135.6 | 10.2, 8.8 | 5.7, 7.5 |
+
+**Memory.** The meshes made ahead are 299 MB for a body of 1,367 MB, summed from
+their lengths; the window made as many at once before. What the ceiling is asked
+before a resample is what the new bodies come to, and not that the old ones are
+held until they are in place: a quarter of the new at half the voxel, by
+arithmetic. It was so before.

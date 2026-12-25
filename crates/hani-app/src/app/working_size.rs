@@ -21,6 +21,11 @@ const RESIN_XY_MM: f32 = 0.035;
 /// bound for resin.
 const FDM_LINE_MM: f32 = 0.4;
 
+/// How much of a resample, in thousandths, is the bodies rebuilt: the rest is
+/// their meshes. Half and half within a tenth, going finer; by
+/// `what_a_stop_takes` (`app/engine_profile.rs`).
+const REBUILDING: u32 = 500;
+
 impl Hani {
     /// The voxel size a request actually lands on.
     pub(super) fn clamped_voxel_size(requested: f32) -> f32 {
@@ -58,6 +63,7 @@ impl Hani {
         }
 
         let copy = self.doc.snapshot();
+        let ahead = self.meshing_ahead();
         let words = Words {
             doing: format!("resampling to {voxel_size:.3} mm"),
             not_done: "not resampled".to_string(),
@@ -65,11 +71,18 @@ impl Hani {
             changed: "the model changed while it was being resampled",
         };
         self.begin_long_work(words, Of::Document, move |progress| {
-            let resampled = copy.resampled(voxel_size, progress);
+            let rebuilding = if ahead.is_some() { 0..REBUILDING } else { 0..1000 };
+            let resampled = copy.resampled(voxel_size, progress.stretch(rebuilding))?;
             // Here and not in the frame that lands it, which would hold the
             // window for it.
             drop(copy);
-            Box::new(move |app, took| app.put_resampled_in_place(resampled, capped, took))
+            let resampled = match ahead {
+                Some(cavity) => resampled.meshed(cavity, progress.stretch(REBUILDING..1000))?,
+                None => resampled,
+            };
+            Some(Box::new(move |app: &mut Hani, took| {
+                app.put_resampled_in_place(resampled, capped, took);
+            }))
         });
     }
 
@@ -88,14 +101,16 @@ impl Hani {
         // Every body at once, because they share the lattice: the old bricks
         // have to be cleared out of the renderer's pool, and after a resample
         // their coordinates mean something different, so they are marked in the
-        // new volume to remesh to nothing.
-        self.doc.take_resampled(resampled);
+        // new volume to remesh to nothing. The pool is emptied below, which
+        // does the same for bodies already meshed.
+        let hani_core::Taken { drawn, replaced } = self.doc.take_resampled(resampled);
+        super::cores::drop_beside(replaced);
         self.unsaved = true;
         // History refers to bricks of a volume that no longer exists, and at a
         // different resolution, so keeping it would splice nonsense back in.
         self.history.clear();
         self.history_stats = self.history.stats();
-        self.rebuild_everything();
+        self.rebuild_everything_from(drawn);
         self.refresh_detail_advice();
 
         let voxel_size = self.doc.voxel_size();

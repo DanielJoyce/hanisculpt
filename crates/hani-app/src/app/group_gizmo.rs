@@ -38,6 +38,13 @@ pub(super) struct GroupGizmo {
     baked: Option<Similarity>,
 }
 
+impl GroupGizmo {
+    /// Whether it has bodies to put back as they were.
+    pub(super) fn holds_bodies(&self) -> bool {
+        !self.bases.is_empty()
+    }
+}
+
 impl Hani {
     /// A row was pressed in the list: a folder is taken in hand, a body
     /// puts it down.

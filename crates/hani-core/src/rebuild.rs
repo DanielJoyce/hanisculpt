@@ -183,6 +183,8 @@ impl Volume {
         let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
         let built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
+            // As in `rebuild/sides.rs`: a stopped one does no more.
+            .filter(|_| shared.as_ref().is_none_or(Shared::goes_on))
             .map_init(FieldRegion::new, |region, coord| {
                 self.rebuilt_brick(*coord, placed, region).map(|brick| (*coord, brick))
             })

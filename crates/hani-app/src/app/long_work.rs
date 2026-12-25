@@ -14,17 +14,23 @@
 //! 2. Copies what it works on, and hands [`Hani::begin_long_work`] its words,
 //!    what the copy is of ([`Of`]), and the work as a closure over the copy.
 //!    The closure says how far it is ([`Progress`]) and gives a [`Landing`]:
-//!    what is to be done to the application with what it made. The landing is
-//!    told how long the work took, which is without what it waited after.
+//!    what is to be done to the application with what it made, or `None` if it
+//!    was stopped. The landing is told how long the work took, which is
+//!    without what it waited after. Whatever of it can be done in the closure
+//!    is: the bodies are meshed there ([`Hani::meshing_ahead`]), so that the
+//!    window only hands the meshes on, all in the one frame, and no picture is
+//!    half of the old body and half of the new.
 //!
 //! The rest is here. Each frame ([`Hani::long_work_frame`]) writes how far it
 //! is on the status line, for as long as nothing else has been said there, and
 //! when it is done runs the landing, on the window's thread, unless one of
 //! these:
 //!
-//! - **What it was made from has changed** ([`Witness`]): it is thrown away
-//!   and the status line says so. Never laid over what came after its press.
-//! - **The worker stopped** without an answer, which a panic in it is: the
+//! - **What it was made from has changed** ([`Witness`]): it is ended and the
+//!   status line says so, in the first frame after the change and not when it
+//!   would have been done. Never laid over what came after its press.
+//! - **A person stopped it** ([`Hani::stop_long_work`]).
+//! - **The worker died** without an answer, which a panic in it is: the
 //!   status line says so, and the document is as it was.
 //! - **What it made has to wait** ([`Hani::long_work_is_held`]), and is judged
 //!   when that is over: while a body is in the hand
@@ -34,13 +40,21 @@
 //!   workbench has the document aside (`app/workbench.rs`). A work on the
 //!   piece on the bench is of what is there, and does not wait for it.
 //!
+//! One that is ended is told so by its [`Progress`], which it asks between one
+//! piece and the next, and nothing waits for it to have heard: the next may be
+//! begun at once.
+//!
+//! **One waits for the workbench out of the way** ([`LongWork::put_by`]), so
+//! that a work on the piece may be begun meanwhile. There is no second to put
+//! by, as every work begun on the bench is of the piece; and until the one put
+//! by has landed or been judged, none is begun on the document, which would
+//! change it under it.
+//!
 //! Nothing else waits for it. A document may be opened, begun or saved while
 //! it runs, and the window closed: a save writes the document as it is and
-//! not the one being made, another document is a change and so throws the
-//! work away at its end, and a close leaves the thread to the end of the
-//! process. From the workbench each of them leaves the bench first, and is
-//! then the same. A work that will be thrown away is not stopped: it runs to
-//! its end, and another is refused until then.
+//! not the one being made, another document is a change and so ends the work,
+//! and a close leaves the thread to the end of the process. From the workbench
+//! each of them leaves the bench first, and is then the same.
 //!
 //! # A pool of its own
 //!
@@ -86,11 +100,12 @@ struct Done {
 
 impl Done {
     /// Do `work`, on whichever thread this is, and time it there: its answer
-    /// may have to wait for as long as a person likes.
-    fn of(work: impl FnOnce(&Progress) -> Landing, progress: &Progress) -> Self {
+    /// may have to wait for as long as a person likes. `None` if it was
+    /// stopped.
+    fn of(work: impl FnOnce(&Progress) -> Option<Landing>, progress: &Progress) -> Option<Self> {
         let started = Instant::now();
-        let landing = work(progress);
-        Self { landing, took: started.elapsed() }
+        let landing = work(progress)?;
+        Some(Self { landing, took: started.elapsed() })
     }
 }
 
@@ -100,7 +115,7 @@ pub(super) struct Words {
     pub doing: String,
     /// What did not come of it, before the colon: "Body 1 not smoothed".
     pub not_done: String,
-    /// Why, when the worker stopped without an answer.
+    /// Why, when the worker died without an answer.
     pub stopped: &'static str,
     /// Why, when what it was made from has changed.
     pub changed: &'static str,
@@ -207,6 +222,9 @@ impl Ticket {
 /// The one long work there may be.
 pub(super) struct LongWork {
     running: Option<Running>,
+    /// One of the document that is done while the workbench has the document
+    /// aside. See the module documentation.
+    put_by: Option<Running>,
     /// Whether it is handed to a thread: not in the browser, which has
     /// none, nor in a test that asks for that.
     pub(super) threads: bool,
@@ -222,6 +240,7 @@ impl Default for LongWork {
     fn default() -> Self {
         Self {
             running: None,
+            put_by: None,
             threads: !BROWSER,
             #[cfg(test)]
             held: None,
@@ -232,10 +251,15 @@ impl Default for LongWork {
 }
 
 impl LongWork {
-    /// Whether one runs, or is done and not landed: a reason for frames
-    /// (`app/redraw.rs`).
+    /// Whether one runs, or is done and neither landed nor put by.
     pub(super) fn is_running(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// What is being done, while it is not done: what may be stopped.
+    pub(super) fn may_be_stopped(&self) -> Option<&str> {
+        let running = self.running.as_ref()?;
+        matches!(running.answer, Answer::Coming(_)).then_some(running.words.doing.as_str())
     }
 
     /// The pool for a work about to begin, if there are threads for one.
@@ -253,7 +277,11 @@ impl Hani {
     /// if so says which on the status line: asked before what another would
     /// cost.
     pub(super) fn still_at_long_work(&mut self) -> bool {
-        let Some(running) = &self.long_work.running else {
+        // As the next frame would, so that a press before it is not refused
+        // for a work that is over.
+        self.hear_from_long_work();
+        let put_by = self.long_work.put_by.as_ref().filter(|_| !self.on_the_bench());
+        let Some(running) = self.long_work.running.as_ref().or(put_by) else {
             return false;
         };
         let doing = &running.words.doing;
@@ -264,6 +292,14 @@ impl Hani {
         true
     }
 
+    /// Whether a work's bodies are to be meshed by the work, and if so whether
+    /// with creases: what [`Hani::publish_meshed`] takes. Not in a document
+    /// with a combining folder, whose result is meshed from what the outline
+    /// says when they land.
+    pub(super) fn meshing_ahead(&self) -> Option<bool> {
+        (!self.doc.has_booleans()).then_some(self.show_cavity)
+    }
+
     /// Do `work` beside the window, on what is copied into it from `of` as it
     /// is now, and say so on the status line. `None` if its threads could not
     /// be started, which the status line says too.
@@ -272,7 +308,7 @@ impl Hani {
         &mut self,
         words: Words,
         of: Of,
-        work: impl FnOnce(&Progress) -> Landing + Send + 'static,
+        work: impl FnOnce(&Progress) -> Option<Landing> + Send + 'static,
     ) -> Option<Ticket> {
         let began_with = Witness::of(self, of);
         let progress = Arc::new(Progress::default());
@@ -290,10 +326,16 @@ impl Hani {
                     if let Some(held) = held {
                         held.worked();
                     }
-                    // The window may have closed; nothing then waits for it.
-                    let _ = send.send(done);
+                    // The window may have closed, or ended the work: nothing
+                    // then waits for it, and it is dropped here.
+                    if let Some(done) = done {
+                        let _ = send.send(done);
+                    }
                 };
-                std::thread::Builder::new().name("long work".to_string()).spawn(worker).ok()
+                std::thread::Builder::new()
+                    .name(crate::crash::OUTLIVED.to_string())
+                    .spawn(worker)
+                    .ok()
             });
             if begun.is_none() {
                 self.status = format!("{}: no thread could be started for it", words.not_done);
@@ -301,7 +343,7 @@ impl Hani {
             }
             Answer::Coming(answer)
         } else {
-            Answer::Here(Some(Done::of(work, &progress)))
+            Answer::Here(Done::of(work, &progress))
         };
         let said = words.doing.clone();
         self.status.clone_from(&said);
@@ -323,72 +365,137 @@ impl Hani {
     /// Whether a work is done and has to wait before it is judged: see the
     /// module documentation. It asks for no frames meanwhile
     /// (`app/redraw.rs`), since what it waits for ends by a message. One that
-    /// stopped without an answer has nothing to wait with, and is said at once.
-    pub(super) fn long_work_is_held(&self) -> bool {
+    /// died without an answer has nothing to wait with, and is said at once.
+    fn long_work_is_held(&self) -> bool {
         let Some(running) = &self.long_work.running else {
-            return false;
+            return self.on_the_bench() || self.modal_open() || self.has_a_body_in_hand();
         };
-        let aside = self.on_the_bench() && !running.of_the_piece;
         matches!(running.answer, Answer::Here(Some(_)))
-            && (aside || self.modal_open() || self.has_a_body_in_hand())
+            && (self.is_aside(running) || self.modal_open() || self.has_a_body_in_hand())
+    }
+
+    /// Whether the document a work is of is behind the workbench.
+    fn is_aside(&self, running: &Running) -> bool {
+        self.on_the_bench() && !running.of_the_piece
+    }
+
+    /// Whether a frame has something to do for a long work: a reason for
+    /// frames (`app/redraw.rs`).
+    pub(super) fn long_work_wants_frames(&self) -> bool {
+        (self.long_work.running.is_some() || self.long_work.put_by.is_some())
+            && !self.long_work_is_held()
+    }
+
+    /// Why a work can never land, if it cannot.
+    fn why_it_is_lost(&self, running: &Running) -> Option<&'static str> {
+        if running.of_the_piece && !self.on_the_bench() {
+            return Some("it was of the piece on the workbench");
+        }
+        if self.is_aside(running) {
+            return None;
+        }
+        // Escape puts back the very bodies a gizmo took up: not judged while
+        // there is anything to wait for yet.
+        let may_come_back = self.gizmo_base.is_some() || self.group_gizmo.holds_bodies();
+        let waits = matches!(running.answer, Answer::Coming(_))
+            || self.modal_open()
+            || self.has_a_body_in_hand();
+        if may_come_back && waits {
+            return None;
+        }
+        (Witness::of(self, running.of) != running.began_with).then_some(running.words.changed)
+    }
+
+    /// Take the answer if it has come, end the work if it can never land, and
+    /// put it by if it is done and the document is aside.
+    fn hear_from_long_work(&mut self) {
+        if let Some(running) = &mut self.long_work.running
+            && let Answer::Coming(answer) = &running.answer
+        {
+            match answer.try_recv() {
+                Ok(done) => running.answer = Answer::Here(Some(done)),
+                Err(TryRecvError::Disconnected) => running.answer = Answer::Here(None),
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        let Some(running) = self.long_work.running.take() else {
+            return;
+        };
+        if matches!(running.answer, Answer::Here(None)) {
+            let why = running.words.stopped;
+            self.end_long_work(running, why);
+        } else if let Some(why) = self.why_it_is_lost(&running) {
+            self.end_long_work(running, why);
+        } else if self.is_aside(&running) && matches!(running.answer, Answer::Here(_)) {
+            debug_assert!(self.long_work.put_by.is_none(), "two works of the document");
+            self.long_work.put_by = Some(running);
+        } else {
+            self.long_work.running = Some(running);
+        }
+    }
+
+    /// Stop the work under way, asked for by a person. Nothing if it was done
+    /// first.
+    pub(super) fn stop_long_work(&mut self) {
+        if self.long_work.may_be_stopped().is_some()
+            && let Some(running) = self.long_work.running.take()
+        {
+            self.end_long_work(running, "stopped");
+        }
+    }
+
+    /// Have a work that will not land end, and say why.
+    ///
+    /// Work that is lost is said over a tool's prompt, as what an action says
+    /// is (`app/said.rs`): how far it was is not. What the action that ended it
+    /// has just said stays, before it.
+    fn end_long_work(&mut self, running: Running, why: &str) {
+        running.progress.stop();
+        let lost = format!("{}: {why}", running.words.not_done);
+        let words = if self.status == running.said || self.status.is_empty() {
+            lost
+        } else {
+            format!("{}; {lost}", self.status)
+        };
+        self.say(words);
+        // What it made may have come a moment ago.
+        cores::drop_beside(running);
     }
 
     /// Once a frame: say how far the work is, or put what it made in place.
     pub(super) fn long_work_frame(&mut self) {
-        let Some(running) = &mut self.long_work.running else {
-            return;
-        };
-        if let Answer::Coming(answer) = &running.answer {
-            match answer.try_recv() {
-                Ok(done) => running.answer = Answer::Here(Some(done)),
-                Err(TryRecvError::Disconnected) => running.answer = Answer::Here(None),
-                // The window asks for frames while it runs (`app/redraw.rs`).
-                Err(TryRecvError::Empty) => {
-                    // Only over its own last line: what anything else said
-                    // since, that a save failed for one, stays.
-                    if self.status == running.said {
-                        let percent = running.progress.thousandths() / 10;
-                        running.said = format!("{} {percent}%", running.words.doing);
-                        self.status.clone_from(&running.said);
-                    }
-                    return;
-                }
-            }
+        self.hear_from_long_work();
+        if self.long_work.running.is_none() && !self.on_the_bench() {
+            self.long_work.running = self.long_work.put_by.take();
+            // Judged by the document that is back, whatever it waits for yet.
+            self.hear_from_long_work();
         }
         if self.long_work_is_held() {
             return;
         }
-        let Some(Running {
-            words,
-            of,
-            began_with,
-            of_the_piece,
-            answer: Answer::Here(done),
-            ticket,
-            ..
-        }) = self.long_work.running.take()
+        let Some(running) = &mut self.long_work.running else {
+            return;
+        };
+        if let Answer::Coming(_) = running.answer {
+            // The window asks for frames while it runs (`app/redraw.rs`).
+            // Only over its own last line: what anything else said since, that
+            // a save failed for one, stays.
+            if self.status == running.said {
+                let percent = running.progress.thousandths() / 10;
+                running.said = format!("{} {percent}%", running.words.doing);
+                self.status.clone_from(&running.said);
+            }
+            return;
+        }
+        let Some(Running { answer: Answer::Here(Some(done)), ticket, .. }) =
+            self.long_work.running.take()
         else {
             return;
         };
         drop(ticket);
-        // Work that is lost is said over a tool's prompt, as what an action
-        // says is (`app/said.rs`): how far it was is not, and what a landing
-        // says is the landing's own to decide.
-        let Some(Done { landing, took }) = done else {
-            self.say(format!("{}: {}", words.not_done, words.stopped));
-            return;
-        };
-        if of_the_piece && !self.on_the_bench() {
-            self.say(format!("{}: it was of the piece on the workbench", words.not_done));
-            return;
-        }
-        if Witness::of(self, of) != began_with {
-            self.say(format!("{}: {}", words.not_done, words.changed));
-            return;
-        }
         // It changes the document, on a frame no message warned of.
         self.give_up_a_crowded_autosave();
-        landing(self, took);
+        (done.landing)(self, done.took);
     }
 }
 
@@ -450,6 +557,11 @@ impl LongWork {
         let (worked, done) = mpsc::channel();
         self.held = Some(Held { go: held, done: worked });
         Hold { go, done }
+    }
+
+    /// How far the work is, held by its worker too until that has ended.
+    pub(super) fn watched(&self) -> Option<Arc<Progress>> {
+        self.running.as_ref().map(|running| Arc::clone(&running.progress))
     }
 
     /// Wait until the work's thread has answered or ended, by its channel and

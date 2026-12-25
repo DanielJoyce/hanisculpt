@@ -32,6 +32,9 @@ pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 // The voxels of a brick with detail in it that an edit cannot change. See
 // `volume/settled.rs`.
 mod settled;
+
+mod kept;
+use kept::Kept;
 pub use settled::Settled;
 
 // Which bricks of a box an edit opens, for the field, the mask and the paint
@@ -641,6 +644,11 @@ pub struct Volume {
     /// The form at coarser scales, kept for paint that reads the shape. See
     /// `paint/ball.rs`. Derived: never saved, never in an undo entry.
     relief: crate::paint::ball::ReliefCache,
+    /// The last [`Volume::mask_fill`], by the counts of the field and the mask.
+    fill: Kept<(u64, u64), f32>,
+    /// The last [`Volume::surface_bounds`], by the field's count and the voxel
+    /// size.
+    surface: Kept<(u64, f32), Option<(Vec3, Vec3)>>,
     /// Counts every write to the field, so that what is derived from the
     /// field can tell it is stale.
     field_generation: u64,
@@ -708,6 +716,8 @@ impl Volume {
             pooling: crate::paint::occlusion::POOLING,
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
             relief: crate::paint::ball::ReliefCache::default(),
+            fill: Kept::default(),
+            surface: Kept::default(),
             field_generation: first_generation(),
             strokes_begun: 0,
             field_touched: FxHashMap::default(),
@@ -1421,6 +1431,8 @@ impl Volume {
             strokes_begun: _,
             // Derived from the field, and made again when asked for.
             relief: _,
+            fill: _,
+            surface: _,
             field_generation: _,
             field_touched: _,
             scratch: _,
@@ -3173,7 +3185,17 @@ impl Volume {
     /// not affordable per frame. That is what
     /// [`crate::mask::MaskField::revision`] is for: the caller caches this and
     /// asks the revision whether the cache is still good.
+    ///
+    /// The last answer is kept: see `volume/kept.rs`.
     pub fn mask_fill(&self) -> f32 {
+        let of = (self.field_generation, self.mask.revision());
+        self.fill.or_scan(of, || self.worked_out_mask_fill())
+    }
+
+    fn worked_out_mask_fill(&self) -> f32 {
+        if self.mask.is_free() {
+            return 0.0;
+        }
         let _scanning = tally::during(Part::Scanning);
         let mut bricks = 0u64;
         let mut sum = 0u64;
@@ -3459,11 +3481,14 @@ impl Volume {
     /// someone how big their print will be, which is what this is for.
     ///
     /// Costs a scan of every dense brick, so it is a user-action operation and
-    /// must not be called per frame.
+    /// must not be called per frame. The last answer is kept: see
+    /// `volume/kept.rs`.
     pub fn surface_bounds(&self) -> Option<(Vec3, Vec3)> {
         // A uniform tile is entirely interior or entirely empty, so it holds
         // no surface and contributes no bound of its own.
-        self.bounds_where(false, |value| value.abs() < NARROW_BAND)
+        self.surface.or_scan((self.field_generation, self.voxel_size), || {
+            self.bounds_where(false, |value| value.abs() < NARROW_BAND)
+        })
     }
 
     /// World space bounds of everything that is not the empty outside: the

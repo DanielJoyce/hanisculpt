@@ -44,6 +44,15 @@ use std::fmt::Write;
 /// recovers from, not something the user set. See [`crate::paths::state_file`].
 const CRASH_FILE: &str = "last-crash.txt";
 
+/// The name of the threads of a long work (`app/long_work.rs`), and of those
+/// of its pool. A panic on one ends the work and not the application, which
+/// goes on and says so; the report is written all the same, and says which.
+pub const OUTLIVED: &str = "long work";
+
+/// The first line of a report, by what the panic ended.
+const CRASHED: &str = "HaniSculpt crashed.";
+const WORK_STOPPED: &str = "HaniSculpt went on, but a long work in it stopped.";
+
 /// How much of a report is kept.
 ///
 /// A deep recursion produces a backtrace measured in megabytes, and the point
@@ -73,7 +82,11 @@ fn write_report(info: &std::panic::PanicHookInfo<'_>) {
         .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
         .unwrap_or("(a panic payload that was neither &str nor String)");
     let where_ = info.location().map(|at| (at.file().to_string(), at.line()));
-    let text = compose(payload, where_.as_ref().map(|(f, l)| (f.as_str(), *l)));
+    let text = compose(
+        std::thread::current().name(),
+        payload,
+        where_.as_ref().map(|(f, l)| (f.as_str(), *l)),
+    );
     if let Some(path) = report_path(&crate::paths::Places::of_user()) {
         let _ = put(&path, &text);
     }
@@ -87,9 +100,12 @@ fn write_report(info: &std::panic::PanicHookInfo<'_>) {
 /// failing assertion during that window would be swallowed by this hook instead
 /// of printing. Testing the composition directly costs nothing and cannot mask
 /// a real failure.
-fn compose(payload: &str, at: Option<(&str, u32)>) -> String {
+///
+/// `thread` is the name of the one that panicked.
+fn compose(thread: Option<&str>, payload: &str, at: Option<(&str, u32)>) -> String {
     let mut text = String::with_capacity(4096);
-    text.push_str("HaniSculpt crashed.\n\n");
+    text.push_str(if thread == Some(OUTLIVED) { WORK_STOPPED } else { CRASHED });
+    text.push_str("\n\n");
     let _ = writeln!(text, "version: {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(text, "target:  {}", std::env::consts::ARCH);
     let _ = writeln!(text, "os:      {}", std::env::consts::OS);
@@ -146,6 +162,16 @@ pub fn take_pending(places: &crate::paths::Places) -> Option<String> {
     take_from(&report_path(places)?)
 }
 
+/// What the next launch says of `report`, which is no crash if the session
+/// went on.
+pub fn notice(report: &str) -> &'static str {
+    if report.starts_with(WORK_STOPPED) {
+        "a long work stopped in the last session: Help > Report a bug opens an issue for it"
+    } else {
+        "the last session crashed: Help > Report a bug opens an issue for it"
+    }
+}
+
 /// Where a crash report would be written in `places`, for the message that
 /// mentions it.
 pub fn report_path(places: &crate::paths::Places) -> Option<std::path::PathBuf> {
@@ -183,10 +209,12 @@ mod tests {
     #[test]
     fn a_report_carries_the_panic_and_no_home_directory() {
         let text = compose(
+            Some("main"),
             "the field went missing at /home/somebody/Models/secret.hani",
             Some(("crates/hani-app/src/volume.rs", 42)),
         );
 
+        assert!(text.starts_with(CRASHED) && notice(&text).contains("crashed"), "{text}");
         assert!(text.contains("the field went missing"), "the message is missing: {text}");
         assert!(text.contains("volume.rs:42"), "the panic location is missing: {text}");
         assert!(text.contains("backtrace:"), "no backtrace was captured");
@@ -194,6 +222,15 @@ mod tests {
             !text.contains("somebody"),
             "the report carries an unredacted home directory: {text}"
         );
+    }
+
+    /// A long work that panicked took nothing with it, and neither its report
+    /// nor the next launch says that the session crashed.
+    #[test]
+    fn a_long_work_that_stopped_is_not_called_a_crash() {
+        let text = compose(Some(OUTLIVED), "index out of bounds", None);
+        assert!(!text.contains("crashed") && text.contains("index out of bounds"), "{text}");
+        assert!(notice(&text).starts_with("a long work stopped"), "{}", notice(&text));
     }
 
     /// An empty or whitespace-only file is not a crash.

@@ -352,3 +352,27 @@ fn sculpting_through_a_mask_this_brush_painted_leaves_the_field_alone() {
         );
     }
 }
+
+/// How much the mask covers is kept until the mask or the field is written,
+/// and then is what it would be worked out as.
+#[test]
+fn the_kept_fill_follows_every_write() {
+    let mut volume = Volume::new(1.0);
+    volume.seed_sphere(Vec3::ZERO, 20.0);
+    let afresh = |volume: &Volume| volume.duplicated(glam::IVec3::ZERO).mask_fill();
+    let mut before = volume.mask_fill();
+    let writes: [(&str, fn(&mut Volume)); 3] = [
+        ("the mask", |volume| {
+            volume.mask_mut_unrecorded().write(glam::IVec3::new(20, 0, 0), 200);
+        }),
+        ("its polarity", |volume| drop(volume.flip_mask_polarity())),
+        ("the field", |volume| volume.seed_sphere(Vec3::new(60.0, 0.0, 0.0), 20.0)),
+    ];
+    for (what, write) in writes {
+        write(&mut volume);
+        let now = volume.mask_fill();
+        assert_eq!(now, afresh(&volume), "{what}");
+        assert!(now != before || what == "the field", "{what} changed nothing");
+        before = now;
+    }
+}

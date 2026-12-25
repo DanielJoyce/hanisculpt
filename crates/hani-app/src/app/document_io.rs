@@ -970,13 +970,16 @@ mod export_tests {
 
         let old_coords: Vec<BrickCoord> = app.doc.active_volume().brick_coords().collect();
         let finer = app.doc.voxel_size() / 2.0;
+        app.shared.drain_pending_for_tests(|_, _, _| ());
         crate::app::test_support::resampled_to(&mut app, finer);
 
         assert!(
             !app.history.can_undo(),
             "history refers to bricks at the old resolution and must be dropped"
         );
-        assert!(app.perf.dirty_bricks > old_coords.len(), "the whole model has to be remeshed");
+        let mut meshed = 0;
+        app.shared.drain_pending_for_tests(|_, _, _| meshed += 1);
+        assert!(meshed > old_coords.len(), "the whole model has to be remeshed");
     }
 
     #[test]

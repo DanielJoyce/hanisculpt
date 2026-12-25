@@ -60,8 +60,8 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch};
-use crate::progress::{Progress, Steps};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, MeshedAhead};
+use crate::progress::{Progress, Steps, Stretch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
@@ -410,6 +410,26 @@ impl Node {
 pub struct Resampled {
     voxel_size: f32,
     bodies: Vec<(NodeId, Volume)>,
+    drawn: Option<MeshedAhead>,
+}
+
+impl Resampled {
+    /// The same with every brick meshed, for a renderer that is emptied when
+    /// they are taken. `None` if it was stopped.
+    pub fn meshed(mut self, cavity: bool, telling: Stretch<'_>) -> Option<Self> {
+        let mut bodies: Vec<_> = self.bodies.iter_mut().map(|(id, volume)| (*id, volume)).collect();
+        self.drawn = Some(MeshedAhead::of(&mut bodies, cavity, telling)?);
+        Some(self)
+    }
+}
+
+/// What [`Document::take_resampled`] leaves to be seen to.
+pub struct Taken {
+    /// The meshes of the bodies taken, if they were made ahead. Their bricks
+    /// are then not marked, nor those of the bodies they replace.
+    pub drawn: Option<MeshedAhead>,
+    /// The bodies replaced. As long to drop as they are large.
+    pub replaced: Vec<Volume>,
 }
 
 /// Every body in the sculpt, in display order, on one lattice.
@@ -1648,26 +1668,26 @@ impl Document {
     /// halves of it, [`Document::resampled`] on another thread and then
     /// [`Document::take_resampled`].
     pub fn resample(&mut self, voxel_size: f32) {
-        let resampled = self.resampled(voxel_size, &Progress::default());
-        self.take_resampled(resampled);
+        let progress = Progress::default();
+        let resampled = self.resampled(voxel_size, progress.whole()).expect("nobody stopped it");
+        drop(self.take_resampled(resampled));
     }
 
     /// Every body rebuilt at a different voxel size, this document left as it
-    /// is, saying in `progress` how far through it is.
+    /// is, saying in `telling` how far through it is. `None` if it was
+    /// stopped.
     #[contracts::debug_requires(voxel_size > 0.0)]
-    #[contracts::debug_ensures(progress.thousandths() == 1000 || self.body_count() == 0)]
-    pub fn resampled(&self, voxel_size: f32, progress: &Progress) -> Resampled {
+    #[contracts::debug_ensures(telling.is_over() || self.body_count() == 0)]
+    pub fn resampled(&self, voxel_size: f32, telling: Stretch<'_>) -> Option<Resampled> {
         let steps = Steps::new(
-            progress,
+            telling,
             self.bodies().map(|(_, volume)| volume.resample_steps()).sum::<usize>(),
         );
-        Resampled {
-            voxel_size,
-            bodies: self
-                .bodies()
-                .map(|(id, volume)| (id, volume.resampled_telling(voxel_size, &steps)))
-                .collect(),
-        }
+        let bodies = self
+            .bodies()
+            .map(|(id, volume)| Some((id, volume.resampled_telling(voxel_size, &steps)?)))
+            .collect::<Option<_>>()?;
+        Some(Resampled { voxel_size, bodies, drawn: None })
     }
 
     /// Put bodies rebuilt from this document's own in their places, and the
@@ -1675,7 +1695,8 @@ impl Document {
     ///
     /// The outgoing bricks are marked dirty in the *incoming* volume, because
     /// after a resample their coordinates mean something else: without that the
-    /// renderer keeps drawing slices nothing will ever overwrite.
+    /// renderer keeps drawing slices nothing will ever overwrite. Not so of
+    /// bodies already meshed ([`Resampled::meshed`]), whose renderer is emptied.
     ///
     /// What a body is beside its volume (its name, its eye, its place in the
     /// outline) is left as it is now, and so is which of its layers paint goes
@@ -1685,15 +1706,19 @@ impl Document {
         "resampled from other bodies than these"
     )]
     #[contracts::debug_ensures(self.lattice_agrees())]
-    pub fn take_resampled(&mut self, resampled: Resampled) {
-        let Resampled { voxel_size, bodies } = resampled;
+    pub fn take_resampled(&mut self, resampled: Resampled) -> Taken {
+        let Resampled { voxel_size, bodies, drawn } = resampled;
+        let mut replaced = Vec::with_capacity(bodies.len());
         for (data, (_, mut volume)) in self.bodies_data_mut().zip(bodies) {
-            volume.mark_where_it_was(data.volume.brick_coords());
+            if drawn.is_none() {
+                volume.mark_where_it_was(data.volume.brick_coords());
+            }
             volume.set_active_layer(data.volume.layers().active());
-            data.volume = volume;
+            replaced.push(std::mem::replace(&mut data.volume, volume));
             data.recompute_bounds();
         }
         self.voxel_size = voxel_size;
+        Taken { drawn, replaced }
     }
 
     /// Turn **every** body by a multiple of a quarter turn, about the lattice
@@ -2612,12 +2637,12 @@ mod tests {
         let (mut doc, second) = document();
         let before = in_a_file(&doc);
         let progress = Progress::default();
-        let resampled = doc.snapshot().resampled(0.25, &progress);
+        let resampled = doc.snapshot().resampled(0.25, progress.whole()).expect("not stopped");
         assert_eq!(progress.thousandths(), 1000);
         assert!(in_a_file(&doc) == before, "the document moved before they were taken");
         meanwhile(&mut doc, second);
         let old: Vec<BrickCoord> = doc.active_volume().brick_coords().collect();
-        doc.take_resampled(resampled);
+        drop(doc.take_resampled(resampled));
         let mut marked = Vec::new();
         doc.active_volume_mut().take_dirty(&mut marked);
         assert!(

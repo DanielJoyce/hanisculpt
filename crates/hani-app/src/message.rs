@@ -1714,6 +1714,8 @@ pub enum Message {
     /// Help, Keyboard shortcuts: every key and held modifier, on a card.
     ShortcutsOpened,
     ShortcutsClosed,
+    /// The Stop beside the progress of a long work. See `app/long_work.rs`.
+    LongWorkStopped,
     /// Help: opened, a page, a search, a link in a page, closed. See
     /// `app/help.rs`.
     Help(HelpMessage),

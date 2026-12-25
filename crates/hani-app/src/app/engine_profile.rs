@@ -17,6 +17,7 @@
 //! under them is the machine's to say.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::Vector;
@@ -649,6 +650,48 @@ fn what_strokes_take_beside_long_work() {
             spent.longest_was,
             if ran { "yes" } else { "no" },
         );
+    }
+}
+
+/// How long a long work goes on after it is told to stop, at each tenth of its
+/// way: from the stop to its worker's end, which is when what it holds is let
+/// go. And how far it says it is at each tenth of its time, which is what its
+/// parts are weighed by. Run alone, on a machine with nothing else to do:
+///
+/// ```text
+/// cargo test --release -p hani-app -- --ignored --nocapture what_a_stop_takes
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_a_stop_takes() {
+    println!("| The work | Whole, ms | Says, % at each tenth of it | A stop at each, ms |");
+    println!("|---|---|---|---|");
+    for (name, voxel, press) in [
+        ("A resample to half the voxel", 2.0 * FINE, Message::Resample(FINE)),
+        ("A resample to twice the voxel", FINE, Message::Resample(2.0 * FINE)),
+        ("A Smooth of the whole body", FINE, Message::SmoothBody(SmoothBodyMessage::Applied)),
+    ] {
+        let mut app = model(voxel, true);
+        let begun = Instant::now();
+        update(&mut app, press.clone());
+        app.long_work.wait_for_the_answer();
+        let whole = begun.elapsed();
+        update(&mut app, Message::LongWorkStopped);
+        let mut app = model(voxel, true);
+        let (mut says, mut took) = (Vec::new(), Vec::new());
+        for tenth in 1..10 {
+            update(&mut app, press.clone());
+            let progress = app.long_work.watched().expect("it runs");
+            std::thread::sleep(whole * tenth / 10);
+            says.push(progress.thousandths() / 10);
+            let asked = Instant::now();
+            update(&mut app, Message::LongWorkStopped);
+            while Arc::strong_count(&progress) > 1 {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            took.push((ms(asked.elapsed()) * 10.0).round() / 10.0);
+        }
+        println!("| {name} | {:.0} | {says:?} | {took:?} |", ms(whole));
     }
 }
 
