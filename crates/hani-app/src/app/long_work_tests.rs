@@ -587,14 +587,12 @@ fn a_file_opened_while_it_runs_is_left_alone() {
 /// nothing unsaved it closes at the press.
 #[test]
 fn a_close_does_not_wait_for_it() {
-    use iced_runtime::futures::futures::StreamExt;
     let mut app = two_bodies();
     let _hold = resampling(&mut app);
     app.unsaved = false;
     let task = app.update(Message::CloseRequested(iced::window::Id::unique()));
     assert!(app.confirm.is_none(), "it asked");
-    let mut actions = iced_runtime::task::into_stream(task).expect("a task");
-    let closed = std::iter::from_fn(|| pollster::block_on(actions.next())).any(|action| {
+    let closed = answers_of(task).into_iter().any(|action| {
         matches!(action, iced_runtime::Action::Window(iced_runtime::window::Action::Close(_)))
     });
     assert!(closed, "the window stayed");
@@ -621,7 +619,7 @@ fn it_shares_its_work_out_on_a_pool_of_its_own() {
         Box::new(|_, _| ())
     });
     assert!(begun.is_some(), "{}", app.status);
-    let theirs = theirs.recv().expect("the work was done");
+    let theirs = waited_for("the work", move || theirs.recv()).expect("the work was done");
     settle_long_work(&mut app);
     let windows = workers();
     assert!(theirs.is_disjoint(&windows), "it is on the window's threads");

@@ -336,6 +336,62 @@ mod tests {
         assert!(volume.lay_mask_region(&region, RegionOp::Add).is_none(), "laid twice");
     }
 
+    /// A brick of one value under a brick of one value of region, which is
+    /// what most of a region is and what no ball above is wide enough to
+    /// have. What each voxel comes to is worked out by hand, under either
+    /// polarity, and one entry puts it back.
+    #[test]
+    fn a_tile_laid_on_a_tile_is_laid_and_put_back() {
+        // Painted 120, on its face to a free brick; the free one's side of
+        // that face; and the middle of a brick painted 11 a way off.
+        let places = [IVec3::splat(16), IVec3::new(31, 16, 16), IVec3::new(32, 16, 16)];
+        let places = [places[0], places[1], places[2], IVec3::new(144, 16, 16)];
+        let painted = [(0, 120), (4, 11)];
+        let mut region = MaskField::default();
+        for (x, laid) in [(0, PROTECTED), (1, 100), (4, 200)] {
+            region.restore_brick(BrickCoord::new(x, 0, 0), Some(MaskBrick::Uniform(laid)));
+        }
+        for inverted in [false, true] {
+            for (op, want) in [
+                (RegionOp::Add, [255, 255, 100, 200]),
+                (RegionOp::Erase, [0, 0, 0, 11]),
+                // Of the 27 round a voxel on the face, 18 are on its own
+                // side: 80, and 40 of which 100 parts in 255 are 15.7.
+                (RegionOp::Soften, [120, 80, 16, 11]),
+            ] {
+                let mut volume = Volume::new(VOXEL);
+                let mask = volume.mask_mut_unrecorded();
+                mask.set_inverted(inverted);
+                // Every brick a blur reads, as an inverted mask is
+                // protected where nothing is stored.
+                for index in 0..7 * 3 * 3 {
+                    let at = IVec3::new(index % 7, index / 7 % 3, index / 21) - IVec3::ONE;
+                    let here = painted.iter().find(|(x, _)| at == IVec3::X * *x);
+                    let stored = mask.resolve(here.map_or(UNMASKED, |(_, paint)| *paint));
+                    let brick = (stored != UNMASKED).then_some(MaskBrick::Uniform(stored));
+                    mask.restore_brick(BrickCoord(at), brick);
+                }
+                let read = |volume: &Volume| places.map(|at| volume.mask().at(at));
+                let was = read(&volume);
+                let mut drawn_again = Vec::new();
+                volume.take_dirty(&mut drawn_again);
+                drawn_again.clear();
+                let edit = volume.lay_mask_region(&region, op).expect("changed nothing");
+                assert_eq!(read(&volume), want, "{op:?}, inverted {inverted}");
+                volume.take_dirty(&mut drawn_again);
+                for (index, at) in places.into_iter().enumerate() {
+                    assert!(
+                        was[index] == want[index]
+                            || drawn_again.contains(&BrickCoord::containing(at)),
+                        "{op:?}, inverted {inverted}: {at} changed and is not drawn again"
+                    );
+                }
+                volume.apply_edit(edit);
+                assert_eq!(read(&volume), [120, 120, 0, 11], "{op:?}, inverted {inverted}, undone");
+            }
+        }
+    }
+
     proptest! {
         /// For any painted value, any plane and any of the three, every
         /// voxel is what [`RegionOp::lay`] makes of it, under either

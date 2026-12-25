@@ -245,11 +245,13 @@ impl Hani {
     /// returns no task), so there is nothing to hand on; the assertion says
     /// so, for the day one does.
     pub(super) fn put_document(&mut self, doc: Document) {
+        // Nobody wants a crash net of what goes. See `app/autosave.rs`.
+        self.give_up_autosave();
         let (_, paid) = self.replace_document(|_| doc);
         // An answer that let the document go was about the one that went.
         self.let_go = None;
-        // And so was the name it is kept under.
-        self.shelf.kept = None;
+        // And so was what it is kept as, and a question about its name.
+        self.shelf.another_document();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
     }
 

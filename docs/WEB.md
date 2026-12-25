@@ -170,7 +170,16 @@ is critical too."* Both are there.
   name out, that store is what has it: refused, the sculpt is unsaved.
 - **A kept sculpt goes by its name, which is not a path**
   (`ShelfState::kept`). A slash in it is part of it: "1/2" is "1/2" in the
-  title, in the card, at the next *Save* and at a deletion.
+  title, in the card, at the next *Save* and at a deletion. Spaces at its
+  ends and `.hani` are taken off; `a` and `A` are two names.
+- **A name that is taken is asked about** (issue 696). A save goes unasked
+  only over the kept sculpt this one was opened from or last kept as; a file
+  opened from the computer is kept as nothing yet, and one whose copy was
+  deleted no longer is. Under any other name the browser is told to write
+  only if the name is free, and looks in the same transaction as it writes,
+  so another tab cannot come between. If it is taken, a card asks: *Replace*,
+  or *Cancel*, which goes back to the name and drops what waited for the
+  save.
 - **Leaving the page** with work not saved makes the browser ask first.
 
 Seen in headless Chromium on 2026-11-26, the site from
@@ -181,6 +190,11 @@ bytes, "watertight"), that `.hani` opened through *Open…* and that STL
 imported through *Import and replace…* (542,556 triangles, 5.6 s on one
 core), and the browser asking before the page was left after a stroke and
 not before it.
+
+Seen in headless Chromium on 2026-12-24, a build of the dev profile: a
+sculpt saved under the name of another, the question, Escape back to the
+name with the other's bytes as they were, and *Replace*. The question fits a
+window of 480 and of 320 pixels with a name of 120 letters and no space.
 
 ## The window's buttons, and a page in a webview
 

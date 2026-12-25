@@ -37,16 +37,17 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use contracts::debug_requires;
-use hani_core::ProjectState;
+#[cfg(test)]
 use hani_core::project::Outline;
 
+use super::shelf::IfTaken;
 #[cfg(test)]
 use super::writer::reads_back_as;
-use super::writer::{Unsaved, nobody_answered, write_checked};
+use super::writer::{Copied, Unsaved, Writing, nobody_answered};
 use super::*;
 use crate::files::{Links, Replacement};
 use crate::message::ShelfMessage;
+use crate::web::NotStored;
 
 /// Whether a message lets the document go or puts another in its place, and
 /// so waits until the saves under way are answered.
@@ -108,17 +109,9 @@ impl SaveTo {
 /// What a save writes, and who writes it.
 enum What {
     /// A copy of the document, by the writing thread.
-    File(Box<AtThePress>),
+    File { path: PathBuf, copied: Box<Copied> },
     /// The bytes of a `.hani` file, by the browser.
-    Browser { name: String, bytes: Vec<u8> },
-}
-
-/// The document as it was at the press, and the file it goes to.
-struct AtThePress {
-    path: PathBuf,
-    doc: Document,
-    state: ProjectState,
-    ceiling: u64,
+    Browser { name: String, bytes: Vec<u8>, if_taken: IfTaken },
 }
 
 /// A save asked for and not begun.
@@ -156,6 +149,10 @@ pub(super) struct Saves {
     /// The saves of this run that failed, and what the status line says of
     /// each. One saved to the same file since is taken out.
     failed: Vec<(SaveTo, String)>,
+    /// Whether the last store begun may write over another sculpt, which
+    /// the browser is told and nothing else shows, for a test to look at.
+    #[cfg(test)]
+    pub(super) writes_over: Option<bool>,
 }
 
 impl Saves {
@@ -200,20 +197,6 @@ fn save_part(path: &Path) -> Result<Replacement, Unsaved> {
     Replacement::begin(path, Links::Follow).map_err(Unsaved::written)
 }
 
-/// Write `doc` to `part` and put it in place of its file, whole or not at
-/// all, on whatever thread this is called on.
-fn write_project(
-    part: Result<Replacement, Unsaved>,
-    doc: &Document,
-    state: &ProjectState,
-    ceiling: u64,
-) -> Result<(), Unsaved> {
-    write_checked(part?, &Outline::of(doc), |out| {
-        hani_core::project::write_under(out, doc, state, ceiling)
-            .map_err(|error| Unsaved::Written(refused_project::words(&error)))
-    })
-}
-
 impl Hani {
     /// The file a plain Save goes to: the one the last save under way is
     /// going to, or the one the document is in. A browser's Save goes by
@@ -227,21 +210,21 @@ impl Hani {
     /// being written. What it comes to is said when it is known
     /// ([`Hani::save_answered`]).
     ///
-    /// An autosave whose pieces are still being made has been given up by
-    /// the message that asked for this ([`Hani::give_up_autosave`]): the
-    /// save waits for its writer, which would wait for the pieces.
-    #[debug_requires(!self.autosave.in_flight())]
+    /// An autosave under way is given up and not waited for here: the save's
+    /// thread waits until it has stopped, and takes the net away once the
+    /// save is down.
+    ///
+    /// Where the memory ceiling has no room for a copy the save is waited
+    /// for, on the thread that draws. Nothing changes the document in that
+    /// time, so its copy shares every brick to the end and takes no memory
+    /// of its own. A window that went on drawing would need every road that
+    /// changes the document to wait for the save.
     pub(super) fn begin_save(&mut self, path: PathBuf) -> Task<Message> {
-        if !self.has_room_for_a_copy() {
-            return self.save_in_place(path);
-        }
-        let copy = AtThePress {
-            path: path.clone(),
-            doc: self.doc.snapshot(),
-            state: self.project_state(),
-            ceiling: self.ceiling,
-        };
-        self.queue_a_save(SaveTo::File(path), What::File(Box::new(copy)))
+        self.give_up_autosave();
+        let room = self.has_room_for_a_copy();
+        let copied = Box::new(self.copied());
+        let answered = self.queue_a_save(SaveTo::File(path.clone()), What::File { path, copied });
+        if room { answered } else { self.settle_saves() }
     }
 
     /// Have the browser keep `bytes`, which are the document as it is now,
@@ -251,10 +234,11 @@ impl Hani {
         &mut self,
         name: String,
         bytes: Vec<u8>,
+        if_taken: IfTaken,
         go_on: bool,
     ) -> Task<Message> {
         self.saves.go_on |= go_on;
-        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes })
+        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes, if_taken })
     }
 
     /// Put a save of the document as it is now after those under way.
@@ -264,10 +248,21 @@ impl Hani {
             && let Some(earlier) = self.saves.waiting.remove(at)
         {
             save.was_unsaved |= earlier.was_unsaved;
+            // What was answered of the name was answered of the later one.
+            if let What::Browser { if_taken: IfTaken::Replace, .. } = earlier.what
+                && let What::Browser { if_taken, .. } = &mut save.what
+            {
+                *if_taken = IfTaken::Replace;
+            }
         }
         self.status = save.to.saving_words();
         self.saves.waiting.push_back(save);
         self.start_the_next_save()
+    }
+
+    /// The document as it is now, for a file to be written from.
+    pub(super) fn copied(&self) -> Copied {
+        Copied { doc: self.doc.snapshot(), state: self.project_state(), ceiling: self.ceiling }
     }
 
     /// The unsaved-work prompt answered with Save: what it asked about is
@@ -284,26 +279,11 @@ impl Hani {
     /// Whether the memory ceiling has room for one more copy of the document
     /// beside it and the copies being written, each counted at its full size.
     /// That is what one comes to if every brick is changed while it is written;
-    /// one that is not changed shares its bricks and takes much less (issue
-    /// 661).
-    fn has_room_for_a_copy(&self) -> bool {
+    /// one that is not changed shares its bricks and takes much less.
+    pub(super) fn has_room_for_a_copy(&self) -> bool {
         let copies = 1 + self.saves.waiting.len() as u64 + u64::from(self.saves.under_way());
         let charged = hani_core::project::charged(&self.doc);
         charged.saturating_mul(1 + copies) <= self.ceiling
-    }
-
-    /// Save with no copy made, on the thread that draws: for a document past
-    /// half the memory ceiling, where a copy could go past the ceiling.
-    fn save_in_place(&mut self, path: PathBuf) -> Task<Message> {
-        self.take_every_answer();
-        self.autosave.settle();
-        let was_unsaved = self.take_the_changes();
-        let saved = write_project(save_part(&path), &self.doc, &self.project_state(), self.ceiling);
-        if saved.is_ok() {
-            self.clear_autosave();
-        }
-        self.save_answered(&SaveTo::File(path), was_unsaved, saved);
-        self.after_the_saves()
     }
 
     /// Hand the next save waiting to whoever writes it, if none is written.
@@ -315,46 +295,47 @@ impl Hani {
             return Task::none();
         };
         let Save { to, what, was_unsaved } = save;
-        let copy = match what {
-            What::File(copy) => copy,
-            What::Browser { name, bytes } => {
+        let (path, copied) = match what {
+            What::File { path, copied } => (path, copied),
+            What::Browser { name, bytes, if_taken } => {
+                // Asked now and not at the press: a save before this one may
+                // have made the name the document's own.
+                let over = if_taken == IfTaken::Replace || self.shelf.is_kept_as(&name);
+                #[cfg(test)]
+                {
+                    self.saves.writes_over = Some(over);
+                }
                 self.saves.running = Some(Running { to, was_unsaved, answer: Answer::Browser });
                 let kept = name.clone();
-                return Task::perform(crate::web::store(name, bytes), move |result| {
+                return Task::perform(crate::web::store(name, bytes, over), move |result| {
                     Message::Shelf(ShelfMessage::Saved { name: kept.clone(), result })
                 });
             }
         };
         let (answer_out, answer) = channel();
-        let (nudge, nudged) = iced::futures::channel::oneshot::channel::<()>();
         self.saves.running = Some(Running { to, was_unsaved, answer: Answer::Thread(answer) });
         // The net this session writes, and never one that stands, offered and
         // not dealt with (issue 558).
         let net = self.net.written().map(Path::to_path_buf);
         // Begun here, as an autosave's is, and refused by the same answer.
-        let part = save_part(&copy.path);
-        let started = self.autosave.writer.start("save", move || {
-            let saved = write_project(part, &copy.doc, &copy.state, copy.ceiling);
+        let part = save_part(&path);
+        let writing = Writing::of(*copied);
+        // With no thread the answer's other end is gone, which is taken for a
+        // save that failed, by the same road.
+        self.autosave.writer.start("save", move || {
+            let saved = writing.write(part);
             // The work is in a file the person chose, so the net has nothing
             // left to protect, and one left would only offer to bring back
             // something older. Here and not with the answer: no autosave
-            // begins while a save is under way, and a large file is not
-            // removed at no cost.
+            // begins while a save is under way, one given up for this save is
+            // over, and a large file is not removed at no cost.
             if saved.is_ok()
                 && let Some(net) = net
             {
                 std::fs::remove_file(net).ok();
             }
             let _ = answer_out.send(saved);
-            let _ = nudge.send(());
-            // `copy` is let go here and not by the drawing thread.
-        });
-        // With no thread the answer's other end is gone, which is taken for a
-        // save that failed, by the same road.
-        if let Err(error) = started {
-            log::error!("could not start the thread a save is written on: {error}");
-        }
-        Task::perform(nudged, |_| Message::SaveAnswered)
+        })
     }
 
     /// A save may have been answered: take the answer if there is one.
@@ -375,13 +356,27 @@ impl Hani {
     pub(super) fn stored_in_browser(
         &mut self,
         name: String,
-        result: Result<(), String>,
+        result: Result<(), NotStored>,
     ) -> Task<Message> {
-        let to = SaveTo::Browser(name);
-        if self.saves.running.as_ref().is_none_or(|running| running.to != to) {
+        let to = SaveTo::Browser(name.clone());
+        let Some(running) = self.saves.running.as_mut().filter(|running| running.to == to) else {
             return Task::none();
-        }
-        self.take_the_answer(result.map_err(Unsaved::Written))
+        };
+        let saved = result.map_err(|why| match why {
+            NotStored::Refused(why) => Unsaved::Written(why),
+            NotStored::Taken => {
+                // Another save to the name would be told the same: the one
+                // question is about both.
+                self.saves.waiting.retain(|save| {
+                    let same = save.to == to;
+                    running.was_unsaved |= same && save.was_unsaved;
+                    !same
+                });
+                self.shelf.ask_about(name, self.saves.go_on && self.confirm.is_some());
+                Unsaved::Written("another sculpt has that name".to_string())
+            }
+        });
+        self.take_the_answer(saved)
     }
 
     /// The browser is asked to delete what it keeps as `name`. If that is
@@ -393,9 +388,11 @@ impl Hani {
         let of_that_name = |to: &SaveTo| matches!(to, SaveTo::Browser(to) if to == name);
         let under_way = self.saves.running.as_mut();
         let stored_there = under_way.as_ref().is_some_and(|running| of_that_name(&running.to));
-        if !stored_there && self.shelf.kept.as_deref() != Some(name) {
+        if !stored_there && !self.shelf.is_kept_as(name) {
             return;
         }
+        // Whatever has the name after this is another sculpt.
+        self.shelf.deleted(name, true);
         if let Some(running) = under_way.filter(|running| !of_that_name(&running.to)) {
             running.was_unsaved = true;
         } else if let Some(next) = self.saves.waiting.front_mut() {
@@ -466,7 +463,7 @@ impl Hani {
                 // The recent list is of files; the shelf lists these.
                 SaveTo::Browser(name) => {
                     *file = None;
-                    self.shelf.kept = Some(name.clone());
+                    self.shelf.kept_as(name.clone());
                 }
             }
             self.autosave.next_failure_is_news();
@@ -540,7 +537,6 @@ impl Hani {
     /// Save, and wait for it: what a test of anything but the waiting wants.
     #[cfg(test)]
     pub(super) fn save_project(&mut self, path: &Path) {
-        self.give_up_autosave();
         let _ = self.begin_save(path.to_path_buf());
         let _ = self.settle_saves();
     }

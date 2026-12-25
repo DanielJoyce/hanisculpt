@@ -7,6 +7,7 @@
 
 use super::*;
 use iced::Vector;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
 /// there is nothing to hand it to and dropping it is correct, but it must
@@ -27,6 +28,40 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
 }
 
+/// How long a test waits for another thread before it says that nothing will
+/// come. No test passes by it: it is long beside anything waited for, and is
+/// there so that a thread that never answers fails a test by name, where it
+/// would hold the run for ever.
+const NOTHING_WILL_COME: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Do `wait`, which waits for another thread, and hand back what it came to;
+/// or fail, naming `what` was waited for, if it does not end.
+#[track_caller]
+pub(super) fn waited_for<T: Send + 'static>(
+    what: &str,
+    wait: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (say, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || say.send(wait()));
+    match said.recv_timeout(NOTHING_WILL_COME) {
+        Ok(came) => came,
+        Err(RecvTimeoutError::Timeout) => panic!("{what}: nothing in {NOTHING_WILL_COME:?}"),
+        Err(RecvTimeoutError::Disconnected) => panic!("{what}: the wait for it panicked"),
+    }
+}
+
+/// Everything `task` answers with, to its end, as the window's runtime would
+/// have it.
+#[track_caller]
+pub(super) fn answers_of(task: Task<Message>) -> Vec<iced_runtime::Action<Message>> {
+    use iced_runtime::futures::futures::StreamExt;
+    let Some(answers) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    waited_for("a task's answers", move || pollster::block_on(answers.collect()))
+}
+
 /// The Detail control pressed for `voxel_size`, and its answer in place.
 pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
     update(app, Message::Resample(voxel_size));
@@ -34,16 +69,63 @@ pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
     assert_eq!(app.doc.voxel_size(), voxel_size, "the resample was not taken: {}", app.status);
 }
 
+/// The starting ball, painted all over: the smaller document of the
+/// measurements of a save, of syncing and of an autosave.
+pub(super) fn painted_all_over() -> Hani {
+    let mut app = app();
+    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
+    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
+    app
+}
+
+/// The autosave's interval, and the pause after the last action, are over.
+pub(super) fn interval_and_pause_gone_by(app: &mut Hani) {
+    let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(600);
+    app.last_autosave = long_ago;
+    app.last_activity = long_ago;
+}
+
 /// Let the autosave's interval and the pause after the last action go by,
-/// and send the frames a write takes, as a window idle that long would.
+/// and hear what the write came to, as a window idle that long would.
 pub(super) fn wait_out_the_interval(app: &mut Hani) {
-    app.last_autosave = std::time::Instant::now() - std::time::Duration::from_secs(600);
-    app.last_activity = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    interval_and_pause_gone_by(app);
     update(app, Message::Wake);
-    while app.autosave.in_flight() {
-        update(app, Message::Wake);
+    app.autosave.writer.settle_or_fail();
+    update(app, Message::SaveAnswered);
+}
+
+/// The writing thread, kept busy until this is dropped, so that a save or an
+/// autosave begun meanwhile stays under way for as long as a test wants it to.
+pub(super) struct HeldBack {
+    _until: std::sync::mpsc::Sender<()>,
+}
+
+impl HeldBack {
+    pub(super) fn of(app: &Hani) -> Self {
+        let (until, let_go) = std::sync::mpsc::channel::<()>();
+        let _ = app.autosave.writer.start("held back", move || {
+            let _ = let_go.recv();
+        });
+        Self { _until: until }
     }
-    app.autosave.settle();
+}
+
+/// Keep the writing thread busy for a moment, so that what has to wait for it
+/// can be seen to have waited: whether the moment is over. It is long beside
+/// what a caller that does not wait does before it looks, and no test passes
+/// or fails by its length.
+pub(super) fn a_moment_at_the_writer(app: &Hani) -> std::sync::Arc<AtomicBool> {
+    let over = std::sync::Arc::new(AtomicBool::new(false));
+    let at_the_end = over.clone();
+    let _ = app.autosave.writer.start("a moment", move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        at_the_end.store(true, Ordering::Release);
+    });
+    over
 }
 
 pub(super) const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
