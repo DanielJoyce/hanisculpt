@@ -110,6 +110,8 @@ so it need not be alone. The second is times by cause, on the thread that
 draws, and does. **Run the first before making one operation quicker**, to see
 whether others pay for the same thing, and both after a change to a door they
 share. `app/engine_profile.rs`, over the counters of `hani_core::testing::tally`.
+On a machine with a graphics card the second also puts the meshes in a renderer's
+buffers, and its last six columns say what that took.
 The third is of strokes made while a resample, or a Smooth of the whole body,
 runs beside the window: how long all their messages take, and the longest. Run
 it, alone, after a change to `app/long_work.rs` or to what such a work does.
@@ -130,7 +132,8 @@ same field.
 `cargo bench -p hani-core --bench budget` times stamps and the remesh on one
 fixture against budgets set on upstream's machine, and exits non-zero over
 budget, which on this machine it does. `cargo bench -p hani-gpu` times the
-sculpt pass on a generated ball.
+sculpt pass on a generated ball, and with `--bench uploads` what putting a frame's
+meshes in the pool's buffers takes, beside other ways of doing it.
 
 On 2026-12-15 (issue 190) the budget's Paint rows and its painted fixture
 changed what they time: they laid a filament slot, which nothing in the
@@ -5811,6 +5814,120 @@ in a hundred more voxels of it than of the bare one (arithmetic). On balls
 worked with 240 dabs of a brush the review of pull request 692 counted 1 voxel
 more than `main` in 1,200 to 8,600. What it costs in memory while it runs is
 128 KB a brick the fill comes to (arithmetic).
+
+### One upload a frame (2026-12-24, issue 723)
+
+The renderer put a block's mesh in its buffers by three `Queue::write_buffer`s,
+and `wgpu` makes, maps and destroys a staging buffer for each. The pool now packs
+its meshes into mapped parts of 2 MiB, sends a part when it is full or when
+something is about to be drawn, and maps it again when the card is done with it
+(`hani-gpu`'s `staging.rs`). No caller changed.
+
+**The machine of this section has a graphics card**: a laptop with an i7-10850H
+(12 threads) and a GeForce GTX 1650 Ti Max-Q, Vulkan, driver 620.70.06. Other
+work was on it, so the load is given with each table.
+
+**Where the time went**, by `cargo bench -p hani-gpu --bench uploads`, before the
+change, load 2.4 to 5, the middle of 21 runs (7 for the whole ball), in ms on the
+thread / until the card is done. The blocks are what strokes of Draw dirty on the
+30 mm ball at a 0.0625 mm voxel, and then the whole ball:
+
+| | 64 blocks, 2.5 MB | 293 blocks, 10.2 MB | 681 blocks, 22.2 MB | The ball, 276 MB |
+|---|---:|---:|---:|---:|
+| `upload_brick`, as it was | 0.58 / 1.34 | 2.62 / 5.10 | 5.43 / 10.24 | 67.9 / 126.4 |
+| of it: packing the bytes | 0.18 | 1.05 | 2.57 | 36.6 |
+| the writes and the submit | 0.28 / 1.03 | 1.26 / 3.78 | 2.74 / 7.51 | 36.4 / 94.9 |
+| the writes with no byte copied | 0.15 | 0.51 | 1.15 | 15.2 |
+| One new staging buffer | 2.34 / 3.89 | 7.34 / 12.23 | 14.0 / 23.5 | |
+| One kept staging buffer | 0.32 / 0.96 | 1.33 / 3.52 | 2.77 / 7.40 | |
+| The same, filled across the cores | 0.25 / 0.91 | 1.05 / 3.29 | 2.23 / 6.86 | |
+| Kept parts of 4 MB (`StagingBelt`) | 0.30 / 0.92 | 1.30 / 2.58 | 2.94 / 5.00 | 39.7 / 55.3 |
+
+So the calls were a fifth of the thread's time at 293 blocks and the bytes most of
+the rest, copied twice: once into the pool's own vector and once into `wgpu`'s
+staging. Three things follow. The staging must be **kept**: a new mapped buffer is
+nearly three times slower than what there was, since it is filled with zeros first. It
+must be in **parts**, or the card waits for the last byte before it copies the
+first. And the cores save a fifth of what is left, which was not taken: it is
+0.3 ms at 293 blocks, and the parts would have to be planned before they are
+filled.
+
+**The size of a part**, load 4 to 9, two runs of each by turns, `upload_brick`
+before its packing was made quicker as well:
+
+| | 293 blocks | The ball |
+|---|---:|---:|
+| `write_buffer`, as it was | 2.64 / 5.48, 3.17 / 6.06 | 93.2 / 155.2, 90.7 / 158.4 |
+| 8 of 1 MiB | 2.59 / 2.83, 2.02 / 2.51 | 61.8 / 62.0, 61.6 / 61.8 |
+| 16 of 1 MiB | 2.03 / 2.47, 1.98 / 2.26 | 61.4 / 61.6, 62.2 / 62.4 |
+| **4 of 2 MiB** | 2.19 / 2.83, 1.98 / 2.47 | 59.6 / 60.0, 58.0 / 58.5 |
+| 8 of 2 MiB | 2.20 / 2.74, 2.23 / 2.74 | 59.1 / 59.5, 60.5 / 60.9 |
+| 16 of 2 MiB | 2.23 / 2.75, 2.22 / 2.68 | 58.7 / 59.1, 66.9 / 67.2 |
+| 4 of 4 MiB | 2.18 / 3.15, 2.18 / 3.33 | 58.2 / 59.2, 59.0 / 60.0 |
+| 8 of 4 MiB | 2.22 / 3.30, 2.21 / 3.41 | 58.8 / 59.7, 60.0 / 60.7 |
+| 4 of 8 MiB | 2.16 / 4.23, 3.00 / 4.92 | 57.7 / 59.7, 58.2 / 59.8 |
+
+More parts than four buy nothing, and larger ones only make the card begin later.
+
+**Before and after**, `main` at 55b7a740 and this, two runs of each by turns, load
+2.6 to 5.7 at the beginning of each, in ms on the thread / until the card is done:
+
+| `upload_brick` | Before | After |
+|---|---:|---:|
+| 64 blocks | 0.65 / 1.51, 0.69 / 1.61, 0.68 / 1.44 | 0.46 / 1.10, 0.40 / 0.96, 0.40 / 0.98 |
+| 293 blocks | 3.18 / 5.51, 2.58 / 5.40 | 1.70 / 2.82, 1.41 / 2.39 |
+| 681 blocks | 5.52 / 10.38, 5.94 / 11.32 | 3.65 / 4.87, 3.60 / 4.79 |
+| The ball | 79.2 / 137.3, 75.7 / 143.3 | 54.4 / 55.6, 54.1 / 55.3 |
+| The ball, the pool new and to grow | 95.0 / 153.7, 83.0 / 147.9 | 64.4 / 65.6, 66.8 / 68.1 |
+
+The row of 64 is of three more runs of each, load 6.2 to 8.5: the first two pairs
+disagreed (0.58 / 1.30 then 0.63 / 1.26, and 0.68 / 1.60 then 0.34 / 0.92), the
+first with something beside it that slowed the rows next to it as well.
+
+**The operations**, by `what_the_operations_take`, which now has a renderer on the
+card and columns for it, in the same turns (load 2.6 to 12 at the beginning). ms
+over the whole operation, on the thread / until the card is done:
+
+| | Blocks | MB | Before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 462 | 21 | 6.3 / 13.3, 6.5 / 13.8 | 4.1 / 9.1, 4.2 / 9.7 |
+| Draw, largest | 681 | 28 | 7.8 / 16.0, 7.8 / 16.2 | 5.5 / 9.3, 5.3 / 9.4 |
+| Smooth, largest | 620 | 25 | 6.7 / 13.4, 6.8 / 13.7 | 4.7 / 8.7, 4.7 / 8.6 |
+| Move, largest, over a mask | 3,932 | 116 | 31.2 / 64.0, 30.4 / 63.8 | 21.5 / 36.8, 21.7 / 38.0 |
+| Move, largest, no mask | 3,307 | 120 | 31.7 / 64.2, 31.3 / 64.2 | 21.9 / 36.2, 22.0 / 35.2 |
+| Paint, 3 mm | 425 | 19 | 5.5 / 12.1, 5.5 / 12.0 | 3.5 / 8.6, 3.6 / 8.3 |
+| A ball set down, 240 px | 42,521 | 437 | 122.3 / 230.1, 123.0 / 229.8 | 96.7 / 99.1, 98.2 / 100.1 |
+| A map set down, at its largest | 1,376 | 70 | 17.8 / 35.2, 18.0 / 35.7 | 12.3 / 17.5, 12.9 / 17.4 |
+| A straight cut | 5,485 | 93 | 23.9 / 44.2, 24.1 / 45.1 | 17.8 / 18.5, 16.5 / 17.6 |
+| A drawn cut, a loop | 2,100 | 68 | 17.1 / 33.4, 17.5 / 34.1 | 13.0 / 14.6, 12.8 / 14.3 |
+| A revolve | 4,960 | 91 | 23.2 / 45.6, 23.7 / 46.0 | 17.4 / 18.7, 17.5 / 18.9 |
+| A merge of two bodies | 23,293 | 306 | 101.4 / 177.3, 101.5 / 176.8 | 69.6 / 70.5, 70.9 / 71.7 |
+| A resample to half the voxel | 23,293 | 276 | 149.2 / 260.7, 151.9 / 262.2 | 55.1 / 56.4, 55.0 / 56.3 |
+| An undo of the wide Smooth | 159 | 6 | 1.9 / 3.4, 1.8 / 3.4 | 1.1 / 1.8, 1.1 / 1.8 |
+
+The upload is outside the other columns, as it is outside the message in the
+application. "Blocks" are meshes made, those with no surface left among them. The
+merge is of before issue 713, since which it meshes 21,587 blocks, 275 MB, and
+their upload is 54.7 / 55.9 (one run, load 7.4). Of the rows that issue added, the
+longest is the ring cut's: 140.5 / 143.8 for 293 MB, where its undo, with as
+much, takes 62.4 / 63.8. The card had gone to sleep in the 3 s the cut computes:
+kept awake, it takes 62.3 / 63.6, and the undo after 3 s of sleep 143.2 / 146.2
+(the review of pull request 735, one run each).
+
+**Memory.** Kept between frames: the parts, made as they are needed, 8 MiB at most
+(arithmetic). In flight before: every byte of the frame a second time, so 276 MB
+for the ball (from reading `wgpu`: a staging buffer lives until its submission is
+done), and none between frames.
+
+**What is left is the bytes.** Packing alone is 1.0 of the 1.4 to 1.7 ms at 293
+blocks, and 36 of 54 for the ball: 24 bytes of position and normal, 12 of the mask,
+the paint and the finish, and 4 an index. Issue 57 (smaller vertices) is the mend
+for that.
+
+Not done: the browser keeps `write_buffer`, a call a run as before. There `wgpu`
+copies a mapped range into the program's memory and out again, and a thread may
+not wait for the card (read, not run). A frame that uploads more than the four
+parts hold waits on this thread for the card to give one back.
 
 ## One table of sections (issue 436, 2026-12-17)
 

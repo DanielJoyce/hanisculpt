@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What is in the pool's buffers, read back, against the meshes that were
+//! put there (issue 723).
+
+use proptest::prelude::*;
+use rustc_hash::FxHashMap;
+
+use super::*;
+use crate::staging::Road;
+use crate::testing::device_or_skip;
+
+/// Room in one pair of the small pools here. Eight pairs of it are run out of
+/// by about thirty of the larger meshes.
+const VERTICES: u64 = GRANULARITY * 8;
+const INDICES: u64 = GRANULARITY * 24;
+
+/// A part that holds one or two of the meshes here, and not the largest.
+const PART: u64 = 48 << 10;
+
+/// One thing that happens to a pool.
+#[derive(Debug, Clone)]
+enum Step {
+    /// A mesh of so many vertices and triangles, its bytes told apart from
+    /// every other's by `seed`. `signals` gives it a cavity, paint and a
+    /// finish.
+    Put {
+        key: SlotKey,
+        vertices: usize,
+        triangles: usize,
+        seed: u32,
+        signals: bool,
+    },
+    /// The surface leaves the block.
+    Empty(SlotKey),
+    Forget(NodeId),
+    Reset,
+    /// The end of a frame.
+    Draw,
+}
+
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    let key = || {
+        (0..3_u32, 0..14_i32)
+            .prop_map(|(body, x)| SlotKey { body: NodeId(body), coord: BrickCoord::new(x, 0, 0) })
+    };
+    let step = prop_oneof![
+        24 => (key(), 3..1100_usize, 1..1500_usize, any::<u32>(), any::<bool>()).prop_map(
+            |(key, vertices, triangles, seed, signals)| {
+                Step::Put { key, vertices, triangles, seed, signals }
+            }
+        ),
+        4 => key().prop_map(Step::Empty),
+        1 => (0..3_u32).prop_map(|body| Step::Forget(NodeId(body))),
+        1 => Just(Step::Reset),
+        3 => Just(Step::Draw),
+    ];
+    prop::collection::vec(step, 1..90)
+}
+
+fn mesh_of(vertices: usize, triangles: usize, seed: u32, signals: bool) -> BrickMesh {
+    let number = |at: usize| (at as u32 ^ seed).wrapping_mul(0x9E37_79B9);
+    let four = |at: usize| number(at).to_le_bytes();
+    let with = |count: usize| if signals { count } else { 0 };
+    BrickMesh {
+        vertices: (0..vertices)
+            .map(|at| Vertex {
+                position: [0, 1, 2].map(|axis| number(at * 6 + axis) as f32),
+                normal: [3, 4, 5].map(|axis| number(at * 6 + axis) as f32),
+            })
+            .collect(),
+        indices: (0..triangles * 3).map(|at| number(at) % vertices as u32).collect(),
+        cells: Vec::new(),
+        mask: (0..vertices).map(|at| four(at)[0]).collect(),
+        cavity: (0..with(vertices)).map(|at| four(at)[1]).collect(),
+        paint: (0..with(vertices)).map(|at| four(at + 7)).collect(),
+        finish: (0..with(vertices)).map(|at| four(at + 11)).collect(),
+    }
+}
+
+/// Every byte of a buffer of the pool.
+fn read(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Vec<u8> {
+    let copy = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("read back"),
+        size: buffer.size(),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, buffer.size());
+    queue.submit([encoder.finish()]);
+    copy.map_async(wgpu::MapMode::Read, .., |mapped| mapped.expect("the copy maps"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("the device answers");
+    copy.get_mapped_range(..).to_vec()
+}
+
+/// The pool holds the blocks of `expected` and no other, and the card has
+/// their meshes to the bit.
+fn holds(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pool: &MeshPool,
+    expected: &FxHashMap<SlotKey, BrickMesh>,
+) {
+    pool.send_uploads();
+    assert_eq!(pool.stats().bricks, expected.len(), "the blocks that are held");
+    let pairs: Vec<[Vec<u8>; 3]> = pool
+        .buffers
+        .iter()
+        .map(|pair| {
+            [&pair.vertices, &pair.indices, &pair.attributes]
+                .map(|buffer| read(device, queue, buffer))
+        })
+        .collect();
+    for (&key, mesh) in expected {
+        let (pair, slot) = pool.find(key).expect("the block has a slot");
+        let [vertices, indices, attributes] = &pairs[pair as usize];
+        let first = slot.vertices.offset as usize;
+
+        let these: &[u8] = bytemuck::cast_slice(&mesh.vertices);
+        assert!(vertices[first * 24..].starts_with(these), "the vertices of {key:?}");
+
+        let start = slot.indices.offset as usize * 4;
+        assert_eq!(slot.index_count as usize, mesh.indices.len());
+        for (at, index) in mesh.indices.iter().enumerate() {
+            let there = &indices[start + at * 4..][..4];
+            let there = u32::from_le_bytes(there.try_into().expect("four bytes"));
+            assert_eq!(there, index + first as u32, "index {at} of {key:?}");
+        }
+
+        for at in 0..mesh.vertices.len() {
+            let there = &attributes[(first + at) * 12..][..12];
+            let or_none = |bytes: &[[u8; 4]]| bytes.get(at).copied().unwrap_or([0; 4]);
+            let cavity = mesh.cavity.get(at).copied().unwrap_or(0);
+            assert_eq!(there[..4], [mesh.mask[at], 0, cavity, 0], "vertex {at} of {key:?}");
+            assert_eq!(there[4..8], or_none(&mesh.paint), "the paint of {at} of {key:?}");
+            assert_eq!(there[8..], or_none(&mesh.finish), "the finish of {at} of {key:?}");
+        }
+    }
+}
+
+fn pool_by(device: &wgpu::Device, road: Road, parts: usize) -> MeshPool {
+    let mut pool = MeshPool::with_capacities(device, VERTICES, INDICES);
+    pool.staging = Staging::with(road, PART, parts);
+    pool
+}
+
+/// Whatever is added, changed, emptied and forgotten, in one frame or in
+/// several, with the pool growing and running out of room in between: what is
+/// on the card is the newest mesh of each block that was not refused. By the
+/// parts and by the browser's road.
+#[test]
+fn the_card_has_the_newest_mesh_of_every_block() {
+    let Some(gpu) = device_or_skip("bytes of the pool") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let config = ProptestConfig { cases: 64, ..ProptestConfig::default() };
+    proptest!(config, |(steps in steps())| {
+        for road in [Road::Parts, Road::Writes] {
+            let mut pool = pool_by(device, road, 2);
+            let mut expected = FxHashMap::default();
+            for step in &steps {
+                match *step {
+                    Step::Put { key, vertices, triangles, seed, signals } => {
+                        let mesh = mesh_of(vertices, triangles, seed, signals);
+                        let refused = pool.stats().overflowed;
+                        pool.upload(device, queue, key, &mesh);
+                        if pool.stats().overflowed == refused {
+                            expected.insert(key, mesh);
+                        }
+                    }
+                    Step::Empty(key) => {
+                        pool.upload(device, queue, key, &BrickMesh::default());
+                        expected.remove(&key);
+                    }
+                    Step::Forget(body) => {
+                        pool.forget_body(body);
+                        expected.retain(|key, _| key.body != body);
+                    }
+                    Step::Reset => {
+                        pool.reset();
+                        expected.clear();
+                    }
+                    Step::Draw => pool.send_uploads(),
+                }
+            }
+            holds(device, queue, &pool, &expected);
+        }
+    });
+}
+
+/// A block larger than a part goes by itself, after what was put before it
+/// and before what is put after it. Here all three are one block, and take
+/// the same room.
+#[test]
+fn a_block_too_large_for_a_part_keeps_its_turn() {
+    let Some(gpu) = device_or_skip("large block of the pool") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let key = SlotKey { body: NodeId(1), coord: BrickCoord::new(0, 0, 0) };
+    let large = mesh_of(1100, 1500, 1, true);
+    const { assert!(1100 * 36 + 1500 * 12 > PART) };
+    let mut pool = pool_by(device, Road::Parts, 2);
+    pool.upload(device, queue, key, &large);
+    for small_last in [false, true] {
+        pool.upload(device, queue, key, &mesh_of(200, 100, 2, true));
+        let mut last = mesh_of(1100, 1500, 3, true);
+        pool.upload(device, queue, key, &last);
+        if small_last {
+            last = mesh_of(300, 200, 4, true);
+            pool.upload(device, queue, key, &last);
+        }
+        holds(device, queue, &pool, &FxHashMap::from_iter([(key, last)]));
+    }
+}
+
+/// However much is uploaded in one frame, the staging held is the parts. With
+/// one part and not two: a part comes back in the poll that a submission
+/// makes, so of two the older is often back before the bound is asked, and of
+/// one it never is.
+#[test]
+fn a_whole_body_goes_through_the_parts_there_are() {
+    let Some(gpu) = device_or_skip("parts of the pool") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let mut pool = pool_by(device, Road::Parts, 1);
+    let mut expected = FxHashMap::default();
+    for turn in 0..10 {
+        for x in 0..12 {
+            let key = SlotKey { body: NodeId(1), coord: BrickCoord::new(x, 0, 0) };
+            let mesh = mesh_of(700, 900, (turn * 100 + x) as u32, true);
+            pool.upload(device, queue, key, &mesh);
+            expected.insert(key, mesh);
+        }
+    }
+    assert_eq!(pool.stats().overflowed, 0);
+    assert_eq!(pool.staging.parts_made(), 1);
+    holds(device, queue, &pool, &expected);
+}
