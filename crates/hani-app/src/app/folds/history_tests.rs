@@ -415,7 +415,9 @@ proptest! {
         shuts in prop::collection::vec(any::<bool>(), Workspace::ALL.len() * 3),
         laters in prop::collection::vec(later(), 1..16),
     ) {
-        let mut app = app();
+        // What the panels do hangs on no size: a tenth of the bricks.
+        let mut app = super::super::test_support::with_ball(10.0);
+        app.welcome = false;
         for add in adds {
             match add {
                 Add::Body(now) => {

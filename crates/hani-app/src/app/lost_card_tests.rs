@@ -204,7 +204,7 @@ fn an_older_autosave_does_not_land_after() {
     assert!(net_of(&app).expect("a net") == saved_as(&app), "the older autosave stands");
 
     app.hear_the_autosave();
-    a_moment_at_the_writer(&app);
+    busy_until_waited_for(&app);
     begins_one_and_goes_on(&mut app);
     let _turn = hani_gpu::testing::turn();
     update(&mut app, Message::CardLost);

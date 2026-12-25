@@ -189,7 +189,6 @@ impl<T: Copy> Voxels<T> {
 
     /// Whether these are the very same voxels as `other`'s and not a copy:
     /// then they are equal, and nothing need be read to know it.
-    #[cfg(test)]
     pub(crate) fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -259,6 +258,18 @@ pub enum Brick {
 }
 
 impl Brick {
+    /// Whether two bricks are the very same one, an absent one being nothing
+    /// but air: the same voxels and not a copy ([`Voxels::shares`]), or the
+    /// same one value. What may be no although the two hold the same.
+    pub(crate) fn is_the_very(one: Option<&Brick>, other: Option<&Brick>) -> bool {
+        const AIR: Brick = Brick::Uniform(OUTSIDE);
+        match (one.unwrap_or(&AIR), other.unwrap_or(&AIR)) {
+            (Brick::Dense(one), Brick::Dense(other)) => one.shares(other),
+            (Brick::Uniform(one), Brick::Uniform(other)) => one == other,
+            _ => false,
+        }
+    }
+
     /// A dense brick with every voxel set to `value`: what every dense brick
     /// begins as, to be filled in through [`Brick::make_dense`].
     pub fn dense_filled(value: f32) -> Self {

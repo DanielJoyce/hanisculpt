@@ -607,7 +607,7 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
         let at_the_press = digest(&it.app);
         // Room for the copies, and for a second body with none of them.
         with_ceiling(&mut it.app, before * (1 + saves) + before / 2);
-        let over = a_moment_at_the_writer(&it.app);
+        let waited_for = busy_until_waited_for(&it.app);
         it.save_to(&path);
         if saves == 2 {
             it.save_to(&second);
@@ -615,10 +615,10 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
         let id = iced::window::Id::unique();
         it.send(Message::CloseRequested(id));
         assert!(it.app.saves.under_way(), "with room for the copies it was waited for");
-        assert!(!over.load(Ordering::Acquire), "the fixture was too slow to show anything");
+        assert!(!waited_for.load(Ordering::Acquire), "the close waited for the save");
 
         it.send(Message::BodyDuplicated);
-        assert!(over.load(Ordering::Acquire), "the copy was made beside the save's");
+        assert!(waited_for.load(Ordering::Acquire), "the copy was made beside the save's");
         assert!(charged(&it.app) > before, "the change was not made: {}", it.app.status);
         assert!(!it.app.saves.under_way());
         assert_eq!(in_file(&path), at_the_press, "the save was given up");
@@ -646,7 +646,7 @@ fn a_hover_waits_for_no_save_and_a_stroke_does() {
             press(&mut it.app, position);
             assert!(it.app.drag.is_some(), "the fixture needs a stroke");
         }
-        let _over = a_moment_at_the_writer(&it.app);
+        busy_until_waited_for(&it.app);
         // Not by its message, which would end the stroke.
         let saved = it.app.begin_save(it.path.clone());
         it.tasks.push_back(saved);
@@ -661,6 +661,7 @@ fn a_hover_waits_for_no_save_and_a_stroke_does() {
         // and what waits for it takes the answer.
         assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited");
         release(&mut it.app);
+        it.app.autosave.writer.settle_or_fail();
         it.run();
         assert!(it.path.is_file(), "{what}: {}", it.app.status);
     }

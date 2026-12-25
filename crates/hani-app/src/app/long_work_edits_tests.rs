@@ -374,7 +374,7 @@ fn a_revolve_is_asked_room_for_beside_a_save() {
         let (mut app, hold) = Work::Revolve.begun();
         let folder = Scratch::new("revolved-beside-a-save");
         let charged = charged(&app);
-        let _over = a_moment_at_the_writer(&app);
+        let _over = busy_until_waited_for(&app);
         drop(app.begin_save(folder.join("held.hani")));
         with_ceiling(&mut app, charged * if has_room { 20 } else { 2 });
         app.make_room_to_change(0);

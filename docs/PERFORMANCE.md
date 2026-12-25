@@ -2710,14 +2710,14 @@ cargo test --release -p hani-app -- --ignored --nocapture --test-threads=1 what_
 frame at a time: at 0.25 mm and at 0.0625 mm (4610 dense bricks), at the
 brush's own size (1 mm) and at four times it, two moves to a frame and
 twenty-four; and *Stitches* beside it. For the frames that laid a stamp it
-prints the time in the picks, the copy of the field, the plan, the undo
+printed the time in the picks, the copy of the field, the plan, the undo
 record, the writing, the remesh and the frame whole, how many stamps the
 busiest frame laid, the longest frame, how many frames laid a stamp and
-meshed none, and what the edits visited. It had two clocks of its own for
-that, of an edit's parts and of the copies. Since 2026-12-25 it reads the
-clock of `what_the_operations_take` (`tally.rs`) in their place: copying,
-visiting and scanning. The plan and the undo record are no longer told apart
-there, nor how many bricks an edit visited.
+meshed none, and what the edits visited, by two clocks of its own, of an
+edit's parts and of the copies. Since 2026-12-25 it reads the clock of
+`what_the_operations_take` (`tally.rs`) in their place, and prints copying,
+visiting, scanning and the rest of the edit where it had the copy, the plan,
+the undo record, the writing and what the edits visited.
 
 **Measured** in release on the maintainer's i7-10850H (12 threads).
 "Before" is `fb60a0f` with the instrument added and nothing else, one run,
@@ -4920,8 +4920,9 @@ cost the same.
   (Done since, in the same section.)
 - **A shape set down has the whole body meshed again while it is held, as a
   boolean's result, and again when it is baked:** 43,355 bricks marked on a body
-  of 4,610, and 11,534 drawn differently. (The bake's marks are nearly all clears: see
-  the last section under issue 667.)
+  of 4,610, and 11,534 drawn differently. (The bake's marks are nearly all clears, and the
+  body's own meshes are handed on to the result since: see the last two
+  sections under issue 667.)
 - **69 to 92 in a hundred of the bricks a brush, a cut or a set-down marks come
   out the same,** and it matters little to the time, since meshing one is quick.
 
@@ -6153,8 +6154,41 @@ for that.
 
 Not done: the browser keeps `write_buffer`, a call a run as before. There `wgpu`
 copies a mapped range into the program's memory and out again, and a thread may
-not wait for the card (read, not run). A frame that uploads more than the four
-parts hold waits on this thread for the card to give one back.
+not wait for the card (read, not run).
+
+**No wait for the card** (2026-12-25, issue 739). As first built, a frame of more
+than the four parts hold waited on this thread for the card to give one back,
+which a card that had slept took long to do: the ring cut's 140.5 ms above. By the
+bytes of each frame of `what_the_operations_take`, which no machine changes, the
+largest frame of a stroke, of paint or of a Move is 2.2 to 5.3 MiB of the 8, and
+every operation on a whole body is one frame of 65 to 384 (the ticket has them
+all). Now
+a block that finds no part back goes by `write_buffer`, as every block did
+before, and the parts are taken up again as they come back.
+
+Measured with `benches/uploads.rs` on a GTX 1650 Ti (Vulkan), the machine alone,
+one run of each: the whole ball, 21,654 blocks and 275.6 MB, in ms on the drawing
+thread, with the spread, and then until the card is done. The second row leaves
+the card alone for 3 s before each run:
+
+| Row | Before, with the wait | After |
+|---|---|---|
+| upload_brick | 54.23 (53.97 to 54.56), 55.40 | 53.19 (52.77 to 53.49), 57.63 |
+| upload_brick, the card asleep | 135.25 (133.64 to 138.26), 138.60 | 88.60 (69.73 to 93.61), 150.39 |
+| 293 blocks, 10.2 MB | 1.75, 2.65 | 1.69, 2.55 |
+| 681 blocks, 22.2 MB | 3.64, 4.88 | 3.67, 4.95 |
+
+So with the card awake it is level, and with the card asleep the thread is held
+89 ms where it was 135. The card is then done 12 ms later than before, which
+nothing on this thread waits for. The cuts and the other operations were not
+timed again.
+
+```
+HANI_CARGO_ALONE=1 scripts/cargo-serial.sh bench -p hani-gpu --bench uploads
+```
+
+While the card sleeps, the bytes that do not go in the parts are held by `wgpu` a
+second time until it is done, as all of them were before the parts (from reading).
 
 ### Paint that follows a small Move, and what it costs (2026-12-25, issue 503)
 
@@ -6732,6 +6766,84 @@ All as on 173e4732. A displacement map was not among them.
 places, for the rows before the first change and for those after. A map's
 visiting went from 212 to 252 ms to 400 to 421 (three runs), most likely since
 its arithmetic was no longer made part of the loop. One call mended it.
+
+### A folder's result is drawn with the meshes its rows have (issue 667, 2026-12-25)
+
+A combining folder's result is drawn in place of its rows, and was meshed
+whole when it came to be: for a shape first set down, the whole body again.
+Since the section above, the result holds a row's own bricks where that row
+alone reaches. A mesh reads its brick and the 26 round it, so where all 27 are
+the very same bricks, the mesh is the same mesh.
+
+**Counted first**, on b006fd55, by a probe that is not kept: the bricks of
+results that were meshed and have a surface, and how many of them are a row's
+own with the same neighbours. A ball set down on the model of
+`what_the_operations_take`, bare, and one body put in a folder:
+
+| Operation | Of results, with a mesh | A row's own |
+|---|---:|---:|
+| A ball set down | 4,892 | 3,941 |
+| The set-down undone (a cancel) | 0 | |
+| The bake | 0 | |
+| A folder made: Add | 7,056 | 7,032 |
+| A folder made: Cut | 2,164 | 2,164 |
+| A folder made: Keep | 0 | |
+| Combining turned on, or an ungroup undone | 2,164 | 2,164 |
+| Combining turned off, or a folder ungrouped | 0 | |
+| A folder's eye opened | 2,164 | 2,164 |
+
+A redo of the set-down and an undo of the bake are as the set-down. A cancel
+marks 18,622 bricks and all are clears, 4 ms. The bake meshes 962 bricks, all
+of bodies, and by identity none is handed on: it writes them anew, though the
+folder drew the same. That is left, at 47 ms.
+
+**What is done.** `Document::take_handed_on` (`handed_on.rs`) takes such bricks
+out of what is to be meshed, by which brick it is and never by its values. A
+mesh is made of more than the field, so a brick is handed on only from a row
+that is shown and added, whose mask stores nothing in the 27, and which shows
+no finish; paint and creases come out the same from both. The renderer keeps
+one mesh for the two (`MeshPool::hand_on`), and uploads nothing.
+
+`what_the_operations_take`, release, three runs of each by turns, on a cloud
+container of 4 processors at a load of 2.3 to 3.0, in ms, before (b006fd55) and
+after. The model has a mask over part of it, so the second pair is the same
+model with none:
+
+| A ball set down, 240 px | Before | After |
+|---|---|---|
+| Whole | 956, 941, 957 | 813, 906, 817 |
+| Meshing | 420, 423, 435 | 288, 346, 307 |
+| Upload | 292, 290, 298 | 213, 226, 202 |
+| Handed on, blocks | 0 | 1,953 |
+| **No mask:** whole | 873, 970, 887 | 678, 706, 630 |
+| Meshing | 369, 407, 380 | 163, 171, 137 |
+| Upload | 296, 302, 289 | 106, 102, 107 |
+| Uploaded, MB | 438 | 181 |
+| Handed on, blocks | 0 | 4,373 |
+
+The upload is lavapipe's, which is this machine's processor.
+
+**A stroke on a row of a combining folder** is a row of the table now (*Draw,
+3 mm, on a row of a folder*), since the section above changed what the folder's
+result holds and did not time one. In ms, whole, three runs of each: before
+that section (dd4cc5ef) 152, 145, 150; after it (b006fd55) 142, 147, 144. So it
+got no dearer. In a second three by turns, b006fd55 against this: 147, 150, 116
+and 146, 128, 127, which is level within what the runs differ by. 82 of its 924
+blocks are handed on: a stroke's own bricks are near the other row here. It
+costs more than the same stroke on a body in no folder (102 to 107 ms on
+b006fd55) since the result is folded, meshed and uploaded besides the row.
+
+**Found on the way, and mended:** with *Creases* on, a combining folder's
+result had no mesh at all, so a folder, or a body with a shape set down on it,
+went from the screen; and the result's paint was blended by equal weights where
+a body's is weighed by where the vertex is, since issue 743, so the two were
+drawn a little differently.
+
+**Not done.** A masked brick is meshed for the result as before, since a result
+shows no mask, and so is every brick of a row with a varnish, since it shows no
+finish. The bake's 962 bricks. A row that cuts or keeps, whose mesh is drawn
+see-through in its own right. And the graphics card's own time was not
+measured: there is no card here.
 
 ### A Move ends with its paint whole (issue 754, 2026-12-25)
 

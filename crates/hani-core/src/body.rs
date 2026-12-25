@@ -1649,7 +1649,7 @@ impl Document {
             Some(volume) => volume.mesh_brick(coord, scratch, out),
             // A boolean group's result, painted from its rows. See
             // `result_paint.rs`.
-            None => self.mesh_result(body, coord, scratch, out),
+            None => self.mesh_result(body, coord, false, scratch, out),
         }
     }
 
@@ -1751,12 +1751,15 @@ impl Document {
         }
     }
 
-    /// Every body's payload, for the operations that rewrite a whole field.
+    /// Every body's payload, for the operations that rewrite a whole field:
+    /// what combining folders show of the bodies as they were is built again.
+    /// All that rewrite every body come by here, so none need remember it.
     ///
     /// Private, and it hands out the cache as well as the volume, which is what
     /// makes "rewrote the field and left a box around where it used to be"
     /// impossible to do by halves from inside this module.
     fn bodies_data_mut(&mut self) -> impl Iterator<Item = &mut BodyData> {
+        self.booleans.outdate();
         self.nodes.iter_mut().filter_map(|node| node.body.as_deref_mut())
     }
 
