@@ -65,8 +65,7 @@ impl Hani {
                     return;
                 }
                 self.camera.set_lens(lens);
-                self.publish_camera();
-                self.refresh_overlay();
+                self.look_through_the_lens();
                 // Owed, and written when the number is let go or entered
                 // (`LensMessage::Kept`): dragged, this is sent once a whole
                 // degree, 81 at most from end to end.
@@ -99,10 +98,20 @@ impl Hani {
         }
         self.end_a_drag_through_the_lens();
         self.camera.set_lens(self.camera.lens().orthographic(orthographic));
-        self.publish_camera();
-        self.refresh_overlay();
+        self.look_through_the_lens();
         self.settings.set(&PERSPECTIVE, !orthographic);
         self.keep_settings();
+    }
+
+    /// The camera has another lens. What is under a pointer that has not
+    /// moved is not what was, away from the target, and the brush's ring
+    /// and the next turn of the wheel go by it.
+    fn look_through_the_lens(&mut self) {
+        self.publish_camera();
+        if let Some(at) = self.cursor {
+            self.refresh_hover(at);
+        }
+        self.refresh_overlay();
     }
 
     /// The View menu's lens: the switch, and the field of view in degrees,
