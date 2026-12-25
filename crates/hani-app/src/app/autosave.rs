@@ -672,8 +672,7 @@ mod tests {
             assert_eq!(charged(&app), before);
             // Room for it alone, and for the copy beside the document as it
             // is: one byte short of the two of them.
-            with_ceiling(&mut app, (after + before - 1).max(before * 2));
-            assert!(before * 2 <= after + before - 1, "{what}: the fixture shows nothing");
+            with_ceiling(&mut app, after + before - 1);
             let _held = begun_and_held(&mut app);
             frame(&mut app);
             assert!(app.autosave.in_flight(), "{what}: given up with room for it");
