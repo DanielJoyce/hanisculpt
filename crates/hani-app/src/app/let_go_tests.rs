@@ -24,16 +24,19 @@ use crate::message::{AddMessage, PointerButton, PointerEvent};
 use crate::viewport::DrawnForTests;
 
 /// Everything of the document meshed afresh, each brick of a folder's result
-/// too, and none handed on from a row ([`hani_core::HandedOn`]).
-fn meshed_whole(app: &mut Hani) -> DrawnForTests {
+/// too, and none handed on from a row ([`hani_core::HandedOn`]). Of a copy,
+/// whose results are built from nothing: those of the document itself may be
+/// what is wrong.
+fn meshed_whole(app: &Hani) -> DrawnForTests {
+    let mut doc = app.doc.snapshot();
     let mut work = Vec::new();
-    app.doc.mark_everything_dirty();
-    app.doc.take_dirty(&mut work);
+    doc.mark_everything_dirty();
+    doc.take_dirty(&mut work);
     let mut meshes = vec![hani_core::BrickMesh::default(); work.len()];
     if app.show_cavity {
-        app.doc.mesh_dirty_with_cavity(&work, &mut meshes);
+        doc.mesh_dirty_with_cavity(&work, &mut meshes);
     } else {
-        app.doc.mesh_dirty(&work, &mut meshes);
+        doc.mesh_dirty(&work, &mut meshes);
     }
     let drawn = work.into_iter().zip(&meshes).filter(|(_, mesh)| !mesh.is_empty());
     drawn.map(|(brick, mesh)| (brick, hani_core::testing::mesh_bytes(mesh))).collect()
@@ -259,6 +262,15 @@ enum Step {
     Move(f32),
     Turn(f32),
     Creases,
+    /// The whole model at this many times the voxel, up to twice the voxel it
+    /// began with and down to half.
+    Resample(f32),
+    /// The working size, this many times the body in hand's. Not among the
+    /// steps of the property: an undo after it puts a body back at the old
+    /// voxel size (issue 769).
+    Resize(f32),
+    /// The whole model a quarter turn over.
+    Over,
     Undo,
     Redo,
 }
@@ -317,6 +329,26 @@ fn take(app: &mut Hani, step: Step) {
         Step::Move(pixels) => with_the_gizmo(app, |app| drag_the_x_arrow(app, pixels)),
         Step::Turn(degrees) => with_the_gizmo(app, |app| turn_a_ring(app, degrees.to_radians())),
         Step::Creases => update(app, Message::ShowCavityToggled),
+        Step::Resample(times) => {
+            let voxel_size = app.doc.voxel_size() * times;
+            if (0.12..1.1).contains(&voxel_size) {
+                update(app, Message::Resample(voxel_size));
+                land_what_was_begun(app);
+            }
+        }
+        Step::Resize(times) => {
+            let bounds = app.doc.active_volume().surface_bounds();
+            if let Some((low, high)) = bounds {
+                let longest = (high - low).max_element() * times;
+                update(app, Message::WorkingSizeTyped(longest.to_string()));
+                update(app, Message::WorkingSizeCommitted);
+            }
+        }
+        Step::Over => {
+            use hani_core::{AxisRotation, Facing};
+            app.orient(AxisRotation::taking(Facing::Front, Facing::Up));
+            app.publish_visibility();
+        }
         Step::Undo => update(app, Message::Undo),
         Step::Redo => update(app, Message::Redo),
     }
@@ -407,7 +439,7 @@ fn a_shape_set_down_is_drawn_with_the_meshes_the_body_has() {
         assert!(handed_on > made && handed_on < had, "{handed_on} handed on, {made} made: {had}");
 
         // Drawn again from the start, since the queue was read above.
-        screen.0 = meshed_whole(&mut app);
+        screen.0 = meshed_whole(&app);
         take(&mut app, Step::Select(0));
         take(&mut app, Step::Undo);
         screen.draws(&mut app, "the undo");
@@ -468,9 +500,31 @@ fn any_step() -> impl Strategy<Value = Step> {
         1 => prop::sample::select(vec![-60.0, 25.0, 90.0]).prop_map(Step::Move),
         1 => prop::sample::select(vec![20.0, 90.0]).prop_map(Step::Turn),
         1 => Just(Step::Creases),
+        2 => prop::sample::select(vec![0.5, 2.0]).prop_map(Step::Resample),
+        1 => Just(Step::Over),
         5 => Just(Step::Undo),
         3 => Just(Step::Redo),
     ]
+}
+
+/// A shape set down on the ball and not joined yet, and then the whole model
+/// rewritten: what the folder shows is of the model as it is, where the two
+/// meet too.
+#[test]
+fn a_folder_is_drawn_as_it_is_when_the_whole_model_is_rewritten() {
+    let ways = [Step::Resample(0.5), Step::Resample(2.0), Step::Resize(1.5), Step::Over];
+    for way in ways {
+        for creases in [false, true] {
+            let (mut app, _) = ball(creases);
+            take(&mut app, Step::SetDown);
+            assert!(app.doc.has_booleans(), "nothing combines: {}", app.status);
+            let mut screen = Screen::of(&mut app);
+            let before = meshed_whole(&app);
+            take(&mut app, way);
+            assert!(meshed_whole(&app) != before, "{way:?} did nothing: {}", app.status);
+            screen.draws(&mut app, &format!("{way:?}, creases {creases}"));
+        }
+    }
 }
 
 proptest! {
