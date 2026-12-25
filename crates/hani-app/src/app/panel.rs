@@ -284,7 +284,11 @@ impl Hani {
         if self.about_open {
             return stack![body, self.about_card(), self.resize_frame()].into();
         }
-        // The sculpts a browser keeps. See `app/shelf.rs`.
+        // The sculpts a browser keeps, and over them the question about a
+        // name that is taken. See `app/shelf.rs`.
+        if let Some(card) = self.taken_card() {
+            return stack![body, card, self.resize_frame()].into();
+        }
         if self.shelf.open {
             return stack![body, self.shelf_card(), self.resize_frame()].into();
         }
@@ -544,67 +548,32 @@ impl Hani {
     /// `overlay_card`: at 0.82 alpha over the translucent debug overlay neither
     /// was readable.
     fn confirm_card(&self, pending: &super::PendingAction) -> Element<'_, Message> {
-        // The three styles are all plain `fn`s of the same shape, so the
-        // parameter is spelled out rather than left to inference -- otherwise
-        // the first call fixes the closure to one specific function's type and
-        // the other two stop compiling.
-        type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let answer =
-            |label: &'static str, what: &'static str, choice: ConfirmChoice, style: ButtonStyle| {
-                crate::ui::tip(
-                    button(text(label).size(theme::TEXT_SIZE))
-                        .padding(Padding {
-                            top: theme::S2,
-                            bottom: theme::S2,
-                            left: theme::S5,
-                            right: theme::S5,
-                        })
-                        .style(style)
-                        .on_press(Message::ConfirmAnswered(choice)),
-                    what,
-                )
-            };
-
-        let card = container(
-            column![
-                text("Unsaved changes").size(theme::TEXT_SIZE).color(theme::TEXT),
-                // Names the document and the action, because "are you sure?" on
-                // its own does not say what is about to be lost.
-                text(format!(
-                    "{} will discard the changes to {}.",
-                    pending.describe(),
-                    self.document_name()
-                ))
-                .size(theme::TEXT_SIZE_SMALL)
-                .color(theme::TEXT_DIM),
-                row![
-                    answer(
-                        "Save",
-                        "Save the sculpt, then go on",
-                        ConfirmChoice::Save,
-                        theme::tool_button_active
-                    ),
-                    answer(
-                        "Discard",
-                        "Go on and lose the changes",
-                        ConfirmChoice::Discard,
-                        theme::danger_button
-                    ),
-                    answer(
-                        "Cancel",
-                        "Stay with the sculpt as it is",
-                        ConfirmChoice::Cancel,
-                        theme::tool_button
-                    ),
-                ]
-                .spacing(theme::S3),
-            ]
-            .spacing(theme::S4),
+        question_card(
+            "Unsaved changes",
+            // Names the document and the action, because "are you sure?" on
+            // its own does not say what is about to be lost.
+            format!("{} will discard the changes to {}.", pending.describe(), self.document_name()),
+            [
+                Reply {
+                    label: "Save",
+                    what: "Save the sculpt, then go on",
+                    sends: Message::ConfirmAnswered(ConfirmChoice::Save),
+                    style: theme::tool_button_active,
+                },
+                Reply {
+                    label: "Discard",
+                    what: "Go on and lose the changes",
+                    sends: Message::ConfirmAnswered(ConfirmChoice::Discard),
+                    style: theme::danger_button,
+                },
+                Reply {
+                    label: "Cancel",
+                    what: "Stay with the sculpt as it is",
+                    sends: Message::ConfirmAnswered(ConfirmChoice::Cancel),
+                    style: theme::tool_button,
+                },
+            ],
         )
-        .padding(theme::S5)
-        .style(theme::menu_card);
-
-        modal_layer(card)
     }
 
     /// The welcome screen.
@@ -3667,6 +3636,52 @@ fn shorten(text: &str) -> String {
     }
     let tail: String = text.chars().skip(count - (MAX_CHARS - 1)).collect();
     format!("…{tail}")
+}
+
+/// One answer to a [`question_card`]: its button, and what it sends.
+pub(super) struct Reply {
+    pub(super) label: &'static str,
+    pub(super) what: &'static str,
+    pub(super) sends: Message,
+    pub(super) style: fn(&iced::Theme, button::Status) -> button::Style,
+}
+
+/// A question about work that would be lost, over everything: the
+/// unsaved-work prompt, and a name another kept sculpt has.
+pub(super) fn question_card<'a, const REPLIES: usize>(
+    heading: &'static str,
+    asks: String,
+    replies: [Reply; REPLIES],
+) -> Element<'a, Message> {
+    let replies = replies.into_iter().map(|reply| {
+        crate::ui::tip(
+            button(text(reply.label).size(theme::TEXT_SIZE))
+                .padding(Padding {
+                    top: theme::S2,
+                    bottom: theme::S2,
+                    left: theme::S5,
+                    right: theme::S5,
+                })
+                .style(reply.style)
+                .on_press(reply.sends),
+            reply.what,
+        )
+    });
+    let card = container(
+        column![
+            text(heading).size(theme::TEXT_SIZE).color(theme::TEXT),
+            // A name with no space in it can be wider than the window.
+            text(asks)
+                .size(theme::TEXT_SIZE_SMALL)
+                .color(theme::TEXT_DIM)
+                .wrapping(text::Wrapping::WordOrGlyph),
+            iced::widget::Row::with_children(replies).spacing(theme::S3),
+        ]
+        .spacing(theme::S4),
+    )
+    .padding(theme::S5)
+    .style(theme::menu_card);
+    modal_layer(card)
 }
 
 /// Centre a modal card on a layer that dims the application and swallows the

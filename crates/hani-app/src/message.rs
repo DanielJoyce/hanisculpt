@@ -168,15 +168,19 @@ pub enum ShelfMessage {
     SaveHere,
     Saved {
         name: String,
-        result: Result<(), String>,
+        result: Result<crate::web::Stamp, crate::web::NotStored>,
     },
+    /// The name was taken: write over the sculpt that has it.
+    ReplaceTaken,
+    /// The name was taken: back to the name, and nothing is written.
+    NameAgain,
     /// Open a kept sculpt, asking first if there is work to lose.
     Open(String),
     /// A kept sculpt to the computer.
     Download(String),
     Fetched {
         name: String,
-        result: Result<Option<std::sync::Arc<Vec<u8>>>, String>,
+        result: Result<Option<crate::web::Found>, String>,
         then: AfterFetch,
     },
     /// Asked once, which arms it; asked again, which carries it out.
@@ -192,7 +196,11 @@ pub enum ShelfMessage {
 /// What a kept sculpt was fetched for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterFetch {
-    Open,
+    /// With how often the name had changed in the store when it was asked
+    /// for (`ShelfState::changes`).
+    Open {
+        changes: u64,
+    },
     Download,
 }
 

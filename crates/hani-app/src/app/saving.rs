@@ -40,12 +40,14 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 #[cfg(test)]
 use hani_core::project::Outline;
 
+use super::shelf::IfTaken;
 #[cfg(test)]
 use super::writer::reads_back_as;
 use super::writer::{Copied, Unsaved, Writing, nobody_answered};
 use super::*;
 use crate::files::{Links, Replacement};
 use crate::message::ShelfMessage;
+use crate::web::{NotStored, Stamp};
 
 /// Whether a message lets the document go or puts another in its place, and
 /// so waits until the saves under way are answered.
@@ -83,6 +85,10 @@ impl SaveTo {
         format!("saving {}…", self.shown())
     }
 
+    fn waiting_words(&self) -> String {
+        format!("waiting for {} to be saved", self.shown())
+    }
+
     fn saved_words(&self) -> String {
         match self {
             SaveTo::File(_) => format!("saved {}", self.shown()),
@@ -109,7 +115,7 @@ enum What {
     /// A copy of the document, by the writing thread.
     File { path: PathBuf, copied: Box<Copied> },
     /// The bytes of a `.hani` file, by the browser.
-    Browser { name: String, bytes: Vec<u8> },
+    Browser { name: String, bytes: Vec<u8>, if_taken: IfTaken },
 }
 
 /// A save asked for and not begun.
@@ -147,6 +153,10 @@ pub(super) struct Saves {
     /// The saves of this run that failed, and what the status line says of
     /// each. One saved to the same file since is taken out.
     failed: Vec<(SaveTo, String)>,
+    /// What the last store begun may write over, which the browser is told
+    /// and nothing else shows, for a test to look at.
+    #[cfg(test)]
+    pub(super) over: Option<(String, crate::web::Over)>,
 }
 
 impl Saves {
@@ -228,10 +238,11 @@ impl Hani {
         &mut self,
         name: String,
         bytes: Vec<u8>,
+        if_taken: IfTaken,
         go_on: bool,
     ) -> Task<Message> {
         self.saves.go_on |= go_on;
-        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes })
+        self.queue_a_save(SaveTo::Browser(name.clone()), What::Browser { name, bytes, if_taken })
     }
 
     /// Put a save of the document as it is now after those under way.
@@ -241,6 +252,12 @@ impl Hani {
             && let Some(earlier) = self.saves.waiting.remove(at)
         {
             save.was_unsaved |= earlier.was_unsaved;
+            // What was answered of the name was answered of the later one.
+            if let What::Browser { if_taken: IfTaken::Replace, .. } = earlier.what
+                && let What::Browser { if_taken, .. } = &mut save.what
+            {
+                *if_taken = IfTaken::Replace;
+            }
         }
         self.status = save.to.saving_words();
         self.saves.waiting.push_back(save);
@@ -284,10 +301,17 @@ impl Hani {
         let Save { to, what, was_unsaved } = save;
         let (path, copied) = match what {
             What::File { path, copied } => (path, copied),
-            What::Browser { name, bytes } => {
+            What::Browser { name, bytes, if_taken } => {
+                // Asked now and not at the press: a save before this one may
+                // have made the name the document's own.
+                let over = self.shelf.over(&name, if_taken);
+                #[cfg(test)]
+                {
+                    self.saves.over = Some((name.clone(), over));
+                }
                 self.saves.running = Some(Running { to, was_unsaved, answer: Answer::Browser });
                 let kept = name.clone();
-                return Task::perform(crate::web::store(name, bytes), move |result| {
+                return Task::perform(crate::web::store(name, bytes, over), move |result| {
                     Message::Shelf(ShelfMessage::Saved { name: kept.clone(), result })
                 });
             }
@@ -336,13 +360,31 @@ impl Hani {
     pub(super) fn stored_in_browser(
         &mut self,
         name: String,
-        result: Result<(), String>,
+        result: Result<Stamp, NotStored>,
     ) -> Task<Message> {
-        let to = SaveTo::Browser(name);
-        if self.saves.running.as_ref().is_none_or(|running| running.to != to) {
+        let to = SaveTo::Browser(name.clone());
+        let Some(running) = self.saves.running.as_mut().filter(|running| running.to == to) else {
             return Task::none();
-        }
-        self.take_the_answer(result.map_err(Unsaved::Written))
+        };
+        let saved = match result {
+            Ok(stamp) => {
+                self.shelf.stored_as(name, stamp);
+                Ok(())
+            }
+            Err(NotStored::Refused(why)) => Err(Unsaved::Written(why)),
+            Err(NotStored::Taken) => {
+                // Another save to the name would be told the same: the one
+                // question is about both.
+                self.saves.waiting.retain(|save| {
+                    let same = save.to == to;
+                    running.was_unsaved |= same && save.was_unsaved;
+                    !same
+                });
+                self.shelf.ask_about(name);
+                Err(Unsaved::Written("another sculpt has that name".to_string()))
+            }
+        };
+        self.take_the_answer(saved)
     }
 
     /// The browser is asked to delete what it keeps as `name`. If that is
@@ -354,7 +396,7 @@ impl Hani {
         let of_that_name = |to: &SaveTo| matches!(to, SaveTo::Browser(to) if to == name);
         let under_way = self.saves.running.as_mut();
         let stored_there = under_way.as_ref().is_some_and(|running| of_that_name(&running.to));
-        if !stored_there && self.shelf.kept.as_deref() != Some(name) {
+        if !stored_there && !self.shelf.is_kept_as(name) {
             return;
         }
         if let Some(running) = under_way.filter(|running| !of_that_name(&running.to)) {
@@ -424,11 +466,9 @@ impl Hani {
                     *file = Some(path.clone());
                     self.recent.record(path);
                 }
-                // The recent list is of files; the shelf lists these.
-                SaveTo::Browser(name) => {
-                    *file = None;
-                    self.shelf.kept = Some(name.clone());
-                }
+                // The recent list is of files; the shelf lists these, and
+                // has noted it.
+                SaveTo::Browser(_) => *file = None,
             }
             self.autosave.next_failure_is_news();
             if self.saves.waiting.is_empty() {
@@ -436,17 +476,31 @@ impl Hani {
             }
         }
         if let Some(next) = self.saves.waiting.front() {
-            said.push(next.to.saving_words());
+            let waits = !self.saves.held.is_empty();
+            said.push(if waits { next.to.waiting_words() } else { next.to.saving_words() });
         }
         said.extend(self.saves.failed.iter().map(|(_, why)| why.clone()));
         self.status = said.join("; ");
     }
 
-    /// With every save answered, what waited for them. If one failed nothing
-    /// goes on: the status line says why, and what was asked for is asked for
-    /// again by whoever wants it with that known.
-    fn after_the_saves(&mut self) -> Task<Message> {
-        if self.saves.under_way() {
+    /// The save was given up: neither what the prompt asked about nor what
+    /// was held is done, now or after another save that is still out. The end
+    /// of an update is not dropped, for the reason [`Hani::after_the_saves`]
+    /// gives; no browser has one.
+    pub(super) fn drop_what_goes_on(&mut self) -> Task<Message> {
+        self.saves.held.retain(|message| matches!(message, Message::UpdateInstalled(..)));
+        if std::mem::take(&mut self.saves.go_on) {
+            return self.answer_confirm(ConfirmChoice::Cancel);
+        }
+        Task::none()
+    }
+
+    /// With every save answered, and any question about its name, what waited
+    /// for them. If one failed nothing goes on: the status line says why, and
+    /// what was asked for is asked for again by whoever wants it with that
+    /// known.
+    pub(super) fn after_the_saves(&mut self) -> Task<Message> {
+        if self.saves.under_way() || self.shelf.asks() {
             return Task::none();
         }
         let go_on = std::mem::take(&mut self.saves.go_on);
@@ -483,7 +537,11 @@ impl Hani {
     /// Keep `message` until the saves under way are answered, if it is one
     /// that waits for them; it is given back otherwise.
     pub(super) fn held_for_a_save(&mut self, message: Message) -> Option<Message> {
-        if self.saves.under_way() && waits_for_a_save(&message) {
+        if (self.saves.under_way() || self.shelf.asks()) && waits_for_a_save(&message) {
+            // The save may take long, or never be answered.
+            if let Some(to) = self.saves.last_to() {
+                self.status = to.waiting_words();
+            }
             self.saves.held.push(message);
             return None;
         }

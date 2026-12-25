@@ -551,7 +551,7 @@ impl Message {
             // file chosen, a mesh read, a sculpt a browser kept.
             Message::OpenChosen(_)
             | Message::ImportLoaded(_)
-            | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open, .. }) => Class {
+            | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -772,7 +772,9 @@ impl Message {
             },
             Message::Export(_)
             | Message::FitTestRequested
-            | Message::Shelf(ShelfMessage::SaveHere) => ABOUT_THE_DOCUMENT,
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::ReplaceTaken) => {
+                ABOUT_THE_DOCUMENT
+            }
             Message::ResetSphere
             | Message::WindowClose
             | Message::CloseRequested(_)
@@ -800,6 +802,7 @@ impl Message {
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
+                | ShelfMessage::NameAgain
                 | ShelfMessage::Download(_)
                 | ShelfMessage::Delete(_),
             ) => ACTION,

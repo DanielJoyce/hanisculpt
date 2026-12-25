@@ -98,7 +98,7 @@ impl PendingAction {
             | PendingAction::Open
             | PendingAction::OpenRecent(_)
             | PendingAction::OpenStored(_)
-            | PendingAction::OpenFetched(..)
+            | PendingAction::OpenFetched { .. }
             | PendingAction::RecoverAutosave
             | PendingAction::Import
             | PendingAction::ImportRead(_) => false,
@@ -250,8 +250,8 @@ impl Hani {
         let (_, paid) = self.replace_document(|_| doc);
         // An answer that let the document go was about the one that went.
         self.let_go = None;
-        // And so was the name it is kept under.
-        self.shelf.kept = None;
+        // And so was what it is kept as, and a question about its name.
+        self.shelf.another_document();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
     }
 

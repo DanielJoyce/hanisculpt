@@ -23,7 +23,7 @@ directory."*
 | [`gpu.md`](gpu.md) | `crates/hani-gpu/`, `viewport.rs`, meshing |
 | [`tests.md`](tests.md) | `tests/`, `benches/`, `*_tests.rs`, the shared test helpers, regression seeds |
 | [`tooling.md`](tooling.md) | `scripts/`, `.github/`, `.claude/` |
-| [`docs.md`](docs.md) | `docs/`, the README, the CHANGELOG |
+| [`docs.md`](docs.md) | `docs/`, the README, the changelog |
 
 ## How a guide reaches a reader
 

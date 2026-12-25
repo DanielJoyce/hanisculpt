@@ -41,6 +41,8 @@ on:
       # of it is in a build.
       - '!.claude/**'
       - '!scripts/cargo-serial.sh'
+      - '!scripts/changelog.py'
+      - '!scripts/changelog_test.py'
       - '!scripts/gate.sh'
       - '!scripts/gate_reach.py'
       - '!scripts/gate_reach_test.py'
@@ -75,9 +77,10 @@ env:
   # A warning fails the build, as it does in CI.
   RUSTFLAGS: -D warnings
   # **The build ordinal, and the only thing in this file that orders releases.**
-  # `CARGO_PKG_VERSION` is frozen at 0.0.1 and a git SHA has no order, so this
-  # is what the updater compares. `BASE` is the literal 1000, chosen on
-  # 2026-08-30 against a `run_number` of 4, so the first stamped build is 1005.
+  # The version in Cargo.toml is the same for every build made between two
+  # releases, and a git SHA has no order, so this is what the updater compares.
+  # `BASE` is the literal 1000, chosen on 2026-08-30 against a `run_number` of
+  # 4, so the first stamped build is 1005.
   #
   # **`github.run_number` restarts at 1 if this workflow file is renamed or
   # recreated.** If that ever happens, bump the literal to the next multiple of
@@ -276,10 +279,16 @@ jobs:
         run: |
           set -euo pipefail
           APP="stage/HaniSculpt.app"
+          # What the executable says of itself, so that no version is written
+          # here. macOS wants three numbers and no more, so `-beta` goes; the
+          # build is the second number in Finder's "0.1.0 (1160)".
+          version=$(target/release/hanisculpt --version | sed -n 's/^version = //p')
+          version=${version%-beta}
+          grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/hanisculpt "$APP/Contents/MacOS/HaniSculpt"
           chmod +x "$APP/Contents/MacOS/HaniSculpt"
-          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -289,8 +298,8 @@ jobs:
             <key>CFBundleIdentifier</key><string>com.tinkeratlas.hanisculpt</string>
             <key>CFBundleExecutable</key><string>HaniSculpt</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>${version}</string>
+            <key>CFBundleVersion</key><string>${HANI_BUILD:?}</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
@@ -481,25 +490,15 @@ jobs:
           Help > Report a bug sends straight from the app, anonymously unless you
           have signed in.
           NOTES
-          # The changelog's own Unreleased section, so a user who downloads
-          # twice can tell what changed. Section 1 is Unreleased; when it is
-          # EMPTY -- which happens on the build carrying a release cut, since
-          # the cut is its own commit -- fall back to section 2, the newest
-          # named version. Without that fallback the cut would replace real
-          # notes with none, on a tag that is rewritten every build.
-          if [ -f CHANGELOG.md ]; then
-            section() { awk -v want="$1" '/^## /{n++} n==want && !/^## /' CHANGELOG.md | sed -e '/./,$!d'; }
-            section 1 > changes.md
-            if [ ! -s changes.md ]; then
-              echo "Unreleased is empty (a release was just cut) -- using the newest named section"
-              section 2 > changes.md
-            fi
-            if [ -s changes.md ]; then
-              printf '\n## What changed\n\n' >> notes.md
-              cat changes.md >> notes.md
-            fi
+          # What is new, so a user who downloads twice can tell what changed:
+          # a line for each entry of changelog.d/, which is what no named
+          # release has, and never more than GitHub takes (issues 720, 727).
+          python3 scripts/changelog.py notes > changes.md
+          if [ -s changes.md ]; then
+            printf '\n## What changed\n\n' >> notes.md
+            cat changes.md >> notes.md
           else
-            echo "WARNING: no CHANGELOG.md, publishing boilerplate notes only"
+            echo "WARNING: the changelog is empty, publishing boilerplate notes only"
           fi
 
           printf '\n---\nBuilt from `%s`.\n' "$SHA" >> notes.md

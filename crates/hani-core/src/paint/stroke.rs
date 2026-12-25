@@ -56,10 +56,14 @@ use rustc_hash::FxHashMap;
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
+use crate::paint::facing::{self, Side, on_its_side};
 use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 
+use crate::paint::ball::field_read_within;
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
+use crate::paint::far_field::Region;
+use crate::paint::mirror::{Alike, Asks};
 use crate::paint::{Finish, linear, srgb};
 use crate::surface;
 use crate::volume::Volume;
@@ -309,6 +313,9 @@ pub struct PaintStroke {
     /// The last stamp of this stroke: the brush is swept from there to the
     /// next.
     last: Option<End>,
+    /// Where the model is its own mirror image: of the field and not of the
+    /// stroke, so the next stroke has it as well.
+    alike: Alike,
     scratch: CatchScratch,
 }
 
@@ -340,6 +347,8 @@ struct Sweep {
     /// nothing for a stamp that has not moved.
     per_length: f32,
     axis: Vec3,
+    /// The side of the model it is on ([`on_its_side`]).
+    side: Side,
     radius: f32,
 }
 
@@ -354,8 +363,8 @@ impl Sweep {
     fn between(one: End, other: End, radius: f32) -> Self {
         let key = |end: End| end.at.abs().to_array();
         let (first, second) = if key(other) < key(one) { (other, one) } else { (one, other) };
-        let axis = (first.facing.normalize_or_zero() + second.facing.normalize_or_zero())
-            .normalize_or_zero();
+        let axis = facing::between(first.facing, second.facing);
+        let side = first.side.and(second.side);
         let path = second.at - first.at;
         let along = path - axis * path.dot(axis);
         let length_squared = along.length_squared();
@@ -368,7 +377,7 @@ impl Sweep {
         } else {
             (pressed.0.max(pressed.1), pressed.0.max(pressed.1))
         };
-        Self { from: first.at, to: second.at, pressed, along, per_length, axis, radius }
+        Self { from: first.at, to: second.at, pressed, along, per_length, axis, side, radius }
     }
 
     /// Whether any voxel of the brick at `coord` can be within reach.
@@ -395,19 +404,20 @@ impl Sweep {
         nearest.distance_squared(middle) <= reach * reach
     }
 
-    /// The box of the world the sweep can reach.
-    fn bounds(&self) -> (Vec3, Vec3) {
+    /// The box of voxels the sweep can reach.
+    fn bounds(&self, volume: &Volume) -> (IVec3, IVec3) {
         let extent = Vec3::splat(self.radius);
-        (self.from.min(self.to) - extent, self.from.max(self.to) + extent)
+        volume.voxel_bounds(self.from.min(self.to) - extent, self.from.max(self.to) + extent)
     }
 
     /// The bricks the sweep can reach, each with the box of its voxels
-    /// that is inside [`Sweep::bounds`]. A brick it cannot reach is passed
-    /// over: the corners of the box round a stamp are most of it.
-    fn bricks(self, volume: &Volume) -> impl Iterator<Item = (BrickCoord, IVec3, IVec3)> + use<> {
-        let voxel_size = volume.voxel_size();
-        let (low, high) = self.bounds();
-        let (lo, hi) = volume.voxel_bounds(low, high);
+    /// that is inside the box from `lo` to `hi`. A brick it cannot reach is
+    /// passed over: the corners of the box round a stamp are most of it.
+    fn bricks(
+        self,
+        voxel_size: f32,
+        (lo, hi): (IVec3, IVec3),
+    ) -> impl Iterator<Item = (BrickCoord, IVec3, IVec3)> + use<> {
         bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).filter_map(
             move |coord| {
                 if !self.may_reach_brick(coord, voxel_size) {
@@ -446,52 +456,92 @@ impl Sweep {
     }
 }
 
-/// What one stamp set down by itself, the first of a stroke, reaches at a
-/// world position, 0..=1, before the mask, the pattern and what the surface
-/// catches: the brush's falloff across the surface times how hard it is
-/// pressed, as [`PaintStroke::stamp_symmetric`] lays it, from the same
-/// sweep. A stamp set down by itself deposits nothing beyond that (its
-/// sweep has no length), so a full touch times this is what it leaves,
-/// before the pigment's opacity. The catch preview asks it
-/// (`paint/catch.rs`, issue 240).
-pub(crate) fn dab_reach(brush: &Brush, stamp: &Stamp) -> impl Fn(Vec3) -> f32 + Sync + use<> {
-    let here = End::of(stamp);
-    let sweep = Sweep::between(here, here, brush.radius);
-    let falloff = brush.falloff;
-    move |position| {
-        let (across, pressed) = sweep.reach(position);
-        falloff.weight(across) * pressed
+/// One stamp set down by itself, the first of a stroke, as
+/// [`PaintStroke::stamp_symmetric`] lays it, from the same sweep. A stamp set
+/// down by itself deposits nothing beyond that (its sweep has no length), so
+/// a full touch times [`Pressed::lays`] is what it leaves, before the mask,
+/// the pattern, what the surface catches and the pigment's opacity. The catch
+/// preview asks it (`paint/catch.rs`, issue 240), and Smooth
+/// (`paint/smooth.rs`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pressed {
+    sweep: Sweep,
+    falloff: crate::brush::FalloffCurve,
+}
+
+impl Pressed {
+    pub fn new(brush: &Brush, stamp: &Stamp) -> Self {
+        let here = End::of(stamp);
+        Self { sweep: Sweep::between(here, here, brush.radius), falloff: brush.falloff }
+    }
+
+    /// How far the brush reaches a world position, 0..=1, whichever way the
+    /// surface there faces: the brush's falloff across the surface times how
+    /// hard it is pressed.
+    #[inline]
+    pub fn reach(&self, position: Vec3) -> f32 {
+        let (across, pressed) = self.sweep.reach(position);
+        self.falloff.weight(across) * pressed
+    }
+
+    /// What of a full touch goes on the voxel at `position`, 0..=1: the
+    /// reach, and none of it on a surface turned away from the stamp. The
+    /// `slope` of the field is asked for only within reach.
+    #[inline]
+    pub fn lays(&self, position: Vec3, slope: impl FnOnce() -> Vec3) -> f32 {
+        let reach = self.reach(position);
+        if reach <= 0.0 { 0.0 } else { reach * self.sweep.side.takes(slope()) }
     }
 }
 
-/// The bricks [`dab_reach`] can be more than nought in, each with the box
+/// The box of voxels one stamp set down by itself lies in.
+pub(super) fn dab_box(volume: &Volume, brush: &Brush, asks: &Asks) -> (IVec3, IVec3) {
+    let here = End::of(&asks.stamp);
+    asks.covers(Sweep::between(here, here, brush.radius).bounds(volume))
+}
+
+/// The bricks [`Pressed::reach`] can be more than nought in, each with the box
 /// of its voxels that is under the brush.
 pub(super) fn dab_bricks(
     volume: &Volume,
     brush: &Brush,
     stamp: &Stamp,
+    asks: &Asks,
 ) -> Vec<(BrickCoord, IVec3, IVec3)> {
     let here = End::of(stamp);
-    Sweep::between(here, here, brush.radius).bricks(volume).collect()
+    let within = dab_box(volume, brush, asks);
+    Sweep::between(here, here, brush.radius).bricks(volume.voxel_size(), within).collect()
 }
 
-/// One end of a sweep: where a stamp was, which way the surface faced
-/// there, and how hard the pen was pressed.
+/// One end of a sweep: where a stamp was, which way the brush faced there,
+/// which way the side of the model it was on did, and how hard the pen was
+/// pressed.
 #[derive(Debug, Clone, Copy)]
 struct End {
     at: Vec3,
     facing: Vec3,
+    side: Side,
     pressure: f32,
 }
 
 impl End {
     fn of(stamp: &Stamp) -> Self {
-        Self { at: stamp.centre, facing: stamp.normal, pressure: stamp.pressure }
+        Self {
+            at: stamp.centre,
+            facing: stamp.normal,
+            side: stamp.surface,
+            pressure: stamp.pressure,
+        }
     }
 
     /// The end as a twin's copy sees it.
     fn flipped(self, flip: Flip) -> Self {
-        Self { at: flip.point(self.at), facing: flip.direction(self.facing), ..self }
+        Self {
+            at: flip.point(self.at),
+            facing: flip.direction(self.facing),
+            side: self.side.turned(flip),
+            ..self
+        }
     }
 }
 
@@ -555,8 +605,7 @@ impl PaintStroke {
         let voxel = volume.voxel_size();
         let ready_over = |from: End, stamp: &Stamp| {
             let sweep = Sweep::between(from, End::of(stamp), radius);
-            let (low, high) = sweep.bounds();
-            let (lo, hi) = volume.voxel_bounds(low, high);
+            let (lo, hi) = sweep.bounds(volume);
             volume.relief_ready(ball, lo.as_vec3() * voxel, hi.as_vec3() * voxel)
         };
         // Every box asked for, so that all of them are worked out together.
@@ -570,9 +619,10 @@ impl PaintStroke {
 
     /// One stamp and its mirrors.
     ///
-    /// A mirrored twin asks what it catches at the point its voxel is the
-    /// mirror image of, so that the speckle on one side of the plane is the
-    /// reflection of the speckle on the other.
+    /// A mirrored twin asks what the stamp asks, at the point its voxel is
+    /// the mirror image of, so that the paint on one side of the plane is the
+    /// reflection of the paint on the other, speckle and all, and to the bit
+    /// where the model is (`paint/mirror.rs`).
     #[debug_requires(
         volume.is_recording(),
         "a stroke of paint is laid inside an undo stroke: that is where what was there is kept"
@@ -586,14 +636,15 @@ impl PaintStroke {
         symmetry: Symmetry,
         centre: Vec3,
     ) {
+        let stamp = &on_its_side(volume, stamp, brush.radius);
         let here = End::of(stamp);
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
         for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
             // Where a twin is swept from is the mirror image of where the
             // stamp is.
-            let from = if index == 0 { from } else { from.flipped(flip) };
-            let mirror = Mirror { of: stamp, flip, from };
+            let twin_from = if index == 0 { from } else { from.flipped(flip) };
+            let mirror = Mirror { of: stamp, of_from: from, flip, from: twin_from };
             self.stamp_flipped(volume, brush, &twin, mirror, lay);
         }
         self.last = Some(here);
@@ -601,6 +652,10 @@ impl PaintStroke {
 
     /// `stamp` is where the paint goes. `mirror` says which stamp it is the
     /// mirror image of, and where it is swept from.
+    ///
+    /// Of a twin whose copy takes voxels to voxels, everything is asked as
+    /// the stamp it is the image of asks it, at the voxel's own image
+    /// (`paint/mirror.rs`).
     #[debug_requires(brush.radius.is_finite(), "a brush has a size")]
     #[debug_ensures(
         self.coverage.len() >= old(self.coverage.len()),
@@ -618,7 +673,13 @@ impl PaintStroke {
         if radius <= 0.0 || lay.pigment.opacity <= 0.0 {
             return;
         }
-        let Mirror { of: source, flip, from } = mirror;
+        let Mirror { of: source, of_from, flip, from } = mirror;
+        let voxel_size = volume.voxel_size();
+        // Where the paint goes, before what is asked.
+        let place = Sweep::between(from, End::of(stamp), radius);
+        let asks = Asks::of(source, stamp, flip, voxel_size);
+        let (stamp, from) =
+            if asks.flip.is_some() { (&asks.stamp, of_from) } else { (stamp, from) };
         // The path here from the last stamp, and the brush set down here
         // as well, square to the surface where it is: on a curved surface
         // the path's own axis is a compromise between its two ends, and
@@ -629,7 +690,7 @@ impl PaintStroke {
         let sweep = Sweep::between(from, here, radius);
         // A stamp that has not moved or turned is swept from itself, and
         // the sweep is the brush set down already.
-        let moved = from.at != here.at || from.facing != here.facing;
+        let moved = from.at != here.at || from.facing != here.facing || from.side != here.side;
         let dab = moved.then(|| Sweep::between(here, here, radius));
         // What this stamp deposits on a voxel the sweep reaches fully, in
         // coats: the distance moved across the surface over what one
@@ -638,10 +699,10 @@ impl PaintStroke {
         let moved_across =
             if sweep.per_length > 0.0 { sweep.per_length.recip().sqrt() } else { 0.0 };
         let per_reach = moved_across / (2.0 * radius * falloff_mean(brush.falloff)) * COAT as f32;
-        let Self { coverage, scratch, .. } = self;
-        let voxel_size = volume.voxel_size();
-        let (low, high) = sweep.bounds();
-        let (lo, hi) = volume.voxel_bounds(low, high);
+        let Self { coverage, scratch, alike, .. } = self;
+        // The box the stamp asked of lies in, and the one the paint goes in.
+        let asked = sweep.bounds(volume);
+        let (lo, hi) = asks.covers(asked);
 
         // What the surface is like under the stamp, for a brush that asks:
         // the rolling ball (`paint/ball.rs`), as large as the brush's share
@@ -652,12 +713,34 @@ impl PaintStroke {
             Catch::All => None,
             Catch::Raised(_) | Catch::Specks(_) => Some(ball_for(volume.voxel_size(), radius)),
         };
+        let places: Vec<(BrickCoord, IVec3, IVec3)> = place.bricks(voxel_size, (lo, hi)).collect();
+        // Of a twin, the bricks round which the model is the image of the
+        // model it is carried from: there it reads the ball the stamp read.
+        let images = match (ball, asks.flip) {
+            (Some(ball), Some(flip)) => {
+                let within = field_read_within(voxel_size, ball) / voxel_size + NARROW_BAND + 2.0;
+                let bricks: Vec<BrickCoord> = places.iter().map(|place| place.0).collect();
+                alike.round(volume, flip, &bricks, within.ceil() as i32)
+            }
+            _ => vec![false; places.len()],
+        };
         let relief = ball.map(|ball| {
             let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
             volume.snapshot(lo - reach, hi + reach, &mut scratch.region);
             // Worked out under the stamp and no further: see `paint/ball.rs`.
-            let voxel = volume.voxel_size();
-            (ball, volume.relief_near(ball, lo.as_vec3() * voxel, hi.as_vec3() * voxel))
+            let over = |lo: IVec3, hi: IVec3| Region {
+                lo: lo.as_vec3() * voxel_size,
+                hi: hi.as_vec3() * voxel_size,
+            };
+            let mut read = Vec::with_capacity(2);
+            if images.iter().any(|image| !image) {
+                read.push(over(lo, hi));
+            }
+            if images.iter().any(|image| *image) {
+                // The very box the stamp itself read.
+                read.push(over(asked.0, asked.1));
+            }
+            (ball, volume.relief_over(ball, &read))
         });
         let region = &scratch.region;
 
@@ -674,23 +757,38 @@ impl PaintStroke {
         // stamp and put back after it, the bricks written across every
         // core (`Volume::edit_paint_bricks`). A brick's coverage is
         // only made when the stamp has something to lay in it.
-        let mut visits: Vec<Visit<Option<Cover>>> = sweep
-            .bricks(volume)
-            .map(|(coord, lo, hi)| Visit { coord, lo, hi, state: coverage.remove(&coord) })
+        let mut visits: Vec<Visit<(Option<Cover>, bool)>> = places
+            .into_iter()
+            .zip(images)
+            .map(|((coord, lo, hi), image)| {
+                let state = (coverage.remove(&coord), image);
+                Visit { coord, lo, hi, state }
+            })
             .collect();
-        volume.edit_paint_bricks(
+        volume.edit_paint_by_slope(
             &mut visits,
-            |cover, voxel, index, position, held, before, protection| {
+            |(cover, image), voxel, index, position, held, before, protection, slope| {
                 let free = free(protection);
+                let position = asks.position(voxel, position, voxel_size);
                 let (across, pressed) = sweep.reach(position);
-                let swept = falloff.weight(across) * pressed * free;
-                let mut reach = swept;
-                if let Some(dab) = &dab {
+                let mut swept = falloff.weight(across) * pressed * free;
+                let mut dabbed = dab.as_ref().map_or(0.0, |dab| {
                     let (across, pressed) = dab.reach(position);
-                    reach = reach.max(falloff.weight(across) * pressed * free);
-                }
+                    falloff.weight(across) * pressed * free
+                });
                 // Outside the brush, or wholly protected. Only for speed:
                 // nothing would be laid here further down either.
+                if swept.max(dabbed) <= 0.0 {
+                    return held;
+                }
+                // Nothing on a surface turned away from the brush, the path
+                // and the stamp at its end each asked by its own way.
+                let slope = asks.slope(slope.read());
+                swept *= sweep.side.takes(slope);
+                if let Some(dab) = &dab {
+                    dabbed *= dab.side.takes(slope);
+                }
+                let reach = swept.max(dabbed);
                 if reach <= 0.0 {
                     return held;
                 }
@@ -700,12 +798,25 @@ impl PaintStroke {
                 if let Some((ball, relief)) = &relief {
                     // One step down the gradient to the surface this voxel
                     // is paint for.
-                    let foot = surface::foot(|at| region.get(at), voxel)
-                        .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
+                    let (voxel, foot) = match &asks.flip {
+                        None => (voxel, surface::foot(|at| region.get(at), voxel)),
+                        Some(flip) => {
+                            let from = flip.source(voxel);
+                            (from, surface::foot(|at| region.get(flip.image(at)), from))
+                        }
+                    };
+                    let foot =
+                        foot.unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
                     let normal = foot.normal;
-                    let rolled = relief.rolled(foot.at * voxel_size, *ball);
                     let world = position + (foot.at - voxel.as_vec3()) * voxel_size;
-                    let in_source = flip.source_of(world);
+                    // The ball where it is read, the pattern on the stamp's
+                    // side, and the light in the room, which no mirror turns.
+                    let (rolled_at, in_source, in_room) = match &asks.flip {
+                        None => (foot.at, flip.source_of(world), normal),
+                        Some(flip) if *image => (foot.at, world, flip.direction(normal)),
+                        Some(flip) => (flip.point(foot.at), world, flip.direction(normal)),
+                    };
+                    let rolled = relief.rolled(rolled_at * voxel_size, *ball);
                     thinned *= match lay.catch {
                         Catch::All => 1.0,
                         Catch::Raised(dry) => {
@@ -716,7 +827,7 @@ impl PaintStroke {
                         Catch::Specks(sponge) => sponge.amount(
                             raised(rolled),
                             shut(rolled),
-                            normal.dot(sponge.light),
+                            in_room.dot(sponge.light),
                             Frame::speck(in_source, sponge, lay.seed),
                         ),
                     };
@@ -745,7 +856,7 @@ impl PaintStroke {
             },
         );
         for visit in visits {
-            if let Some(cover) = visit.state {
+            if let Some(cover) = visit.state.0 {
                 coverage.insert(visit.coord, cover);
             }
         }
@@ -753,11 +864,13 @@ impl PaintStroke {
 }
 
 /// Which stamp a stamp is the mirror image of, through which flip, and
-/// where it is swept from: the last stamp's place and facing, mirrored the
-/// same way. A stamp that is nobody's twin is its own, through no flip.
+/// where the two are swept from: the last stamp's place and facing, and that
+/// mirrored the same way. A stamp that is nobody's twin is its own, through
+/// no flip.
 #[derive(Debug, Clone, Copy)]
 struct Mirror<'a> {
     of: &'a Stamp,
+    of_from: End,
     flip: Flip,
     from: End,
 }
@@ -1499,18 +1612,11 @@ mod tests {
         );
         let here = near(&volume, ON_EDGE, 7.0);
         let painted = here.iter().filter(|(_, _, paint)| *paint != BARE).count();
-        let (mut matched, mut differed) = (0, 0);
-        for (voxel, _, paint) in &here {
+        assert!(painted > 20, "{painted}");
+        for (voxel, _, paint) in here {
             let twin = IVec3::new(-voxel.x, voxel.y, voxel.z);
-            matched += usize::from(volume.paint().at(twin) == *paint && *paint != BARE);
-            differed += usize::from(volume.paint().at(twin) != *paint);
+            assert_eq!(volume.paint().at(twin), paint, "{voxel} and its twin {twin}");
         }
-        // To a fifth: a voxel near the catch's line can fall the other side
-        // of it from its twin, where a flood settled a tie by order. Round
-        // two measured 674 of 722 with one flood a closing and 551 of 662
-        // with two (the convexity's own ball's as well); not done.
-        assert!(painted > 20 && matched * 5 >= painted * 4, "{matched} of {painted}");
-        assert!(differed * 5 <= painted, "{differed} voxels differ from their twins");
 
         // With the symmetry off, the other side is bare.
         let mut alone = cube();
@@ -1856,8 +1962,9 @@ mod tests {
                     let twins = old_stamps(symmetry, Vec3::ZERO, stamp);
                     let take = if of == 0 { twins.len() } else { of };
                     for (index, (flip, twin)) in twins[..take].iter().enumerate() {
-                        let from = if index == 0 { from } else { from.flipped(*flip) };
-                        let mirror = Mirror { of: stamp, flip: *flip, from };
+                        let twin_from = if index == 0 { from } else { from.flipped(*flip) };
+                        let mirror =
+                            Mirror { of: stamp, of_from: from, flip: *flip, from: twin_from };
                         stroke.stamp_flipped(volume, &wide, twin, mirror, &speckled);
                     }
                     stroke.last = Some(here);
@@ -1905,7 +2012,7 @@ mod timing {
     #[test]
     #[ignore = "a measurement, not a claim: run by hand, in release"]
     fn what_a_stamp_of_paint_costs() {
-        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0)] {
+        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
             let mut volume = Volume::new(voxel);
             volume.seed_sphere(Vec3::ZERO, 30.0);
             let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };

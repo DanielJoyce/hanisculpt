@@ -19,6 +19,7 @@ pub mod decal;
 #[cfg(test)]
 mod decal_slot_tests;
 pub mod decal_slots;
+pub(crate) mod facing;
 pub(crate) mod far_field;
 pub mod field;
 pub mod file;
@@ -34,6 +35,9 @@ mod layer_tests;
 pub mod layers;
 #[cfg(test)]
 mod mask_share_tests;
+mod mirror;
+#[cfg(test)]
+mod mirror_tests;
 pub mod occlusion;
 #[cfg(test)]
 mod properties;
