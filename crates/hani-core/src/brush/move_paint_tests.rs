@@ -14,11 +14,13 @@ use crate::testing::same_grids;
 const TOP: f32 = 40.0;
 const RADIUS: f32 = 20.0;
 
-/// A flat top at `TOP`, each voxel by it painted with its own place.
+/// A flat top at `TOP`, each voxel by it painted with its own place. It ends
+/// farther down than any brush here reaches: a Move over a cut end brings up
+/// clay that never had paint.
 fn plain() -> Volume {
     let mut volume = Volume::new(1.0);
     let (lo, hi) = (IVec3::new(0, 24, 0), IVec3::new(127, 63, 95));
-    volume.edit_voxels(lo, hi, |_, at, _| (at.y - TOP).clamp(-3.0, 3.0));
+    volume.edit_voxels(lo.with_y(0), hi, |_, at, _| (at.y - TOP).clamp(-3.0, 3.0));
     volume.edit_paint(lo, hi, |voxel, _, _, _| painted(voxel));
     volume
 }
@@ -46,6 +48,7 @@ fn move_by(volume: &mut Volume, from: Vec3, steps: impl IntoIterator<Item = Vec3
         stroke.drag_to(BrushScratch::new().settle(volume), at + step, 1.0);
         done.push((at, stroke.applied()));
         at += stroke.applied();
+        stroke.carry_paint(BrushScratch::new().settle(volume));
         stroke.end();
         volume.end_stroke();
     }
@@ -251,5 +254,97 @@ fn drift_is_let_go_where_the_paint_is_laid_anew_or_taken_off() {
         volume.edit_paint(IVec3::new(0, 24, 0), IVec3::new(127, 63, 95), |_, _, _, _| laid);
         volume.end_stroke();
         assert!(volume.drift.same_as(&Default::default()), "{steps:?} leaves some under {laid:?}");
+    }
+}
+
+/// The voxels in the band where a brush over the middle reaches, and what each
+/// is painted. Not one that is in it by a rounding alone, as solid clay warped
+/// can be: it has no surface near it to take paint from.
+fn band(volume: &Volume) -> Vec<(IVec3, f32, Rgba)> {
+    let cells =
+        (40..=88).flat_map(|x| (10..=70).flat_map(move |y| (24..=72).map(move |z| (x, y, z))));
+    cells
+        .map(IVec3::from)
+        .map(|at| (at, volume.sample_voxel(at).abs(), volume.paint().at(at)))
+        .filter(|(_, distance, _)| *distance < 2.99)
+        .collect()
+}
+
+const MIDDLE: Vec3 = Vec3::new(64.0, TOP, 48.0);
+
+/// What a Move brings into the band has paint, on a body painted all over: of
+/// one gesture, in every layer, with a mask and its mirror in reach too. And
+/// the undo puts it all back.
+#[test]
+fn a_move_leaves_no_clay_at_the_edge_of_the_band() {
+    let step = Vec3::new(3.3, 5.2, 2.1);
+    for (what, masked, symmetry) in [
+        ("by itself", false, Symmetry::OFF),
+        ("over a mask", true, Symmetry::OFF),
+        ("beside its mirror", false, Symmetry::OFF.with_axis(MirrorAxis::X, true)),
+    ] {
+        let mut volume = plain();
+        let (lo, hi) = (IVec3::new(0, 24, 0), IVec3::new(127, 63, 95));
+        volume.add_layer("over", Default::default()).expect("room for a layer");
+        // In a stroke, whose end folds what is one value.
+        volume.begin_stroke();
+        volume.edit_paint(lo, hi, |voxel, _, _, _| painted(voxel));
+        if masked {
+            volume.edit_mask(lo, hi, |voxel, _, _| ((voxel.x - 44).clamp(0, 40) * 6) as u8);
+        }
+        volume.end_stroke();
+        let before = volume.duplicated(IVec3::ZERO);
+        volume.begin_stroke();
+        let mut stroke = MoveStroke::new();
+        let mut scratch = BrushScratch::new();
+        let centre = MIDDLE + Vec3::X * 8.0;
+        stroke.begin(scratch.settle(&mut volume), &brush(), MIDDLE, symmetry, centre);
+        stroke.drag_to(scratch.settle(&mut volume), MIDDLE + step, 1.0);
+        let carried = stroke.carry_paint(scratch.settle(&mut volume));
+        stroke.end();
+        let edit = volume.end_stroke().expect("it moved");
+        assert!(carried > 500, "{what}: {carried}");
+        for (index, layer) in volume.layer_fields().into_iter().enumerate() {
+            let bare = band(&volume).iter().filter(|(at, ..)| layer.at(*at) == BARE).count();
+            assert_eq!(bare, 0, "{what}, layer {index}");
+        }
+        volume.apply_edit(edit);
+        assert_eq!(same_grids(&volume, &before), Ok(()), "{what}, undone");
+    }
+}
+
+/// Fifty large moves over one place leave no clay in its paint (issue 754),
+/// and where the paint ends it still ends where its material went: a voxel
+/// from its edge, no more than one in fifty is on the wrong side.
+#[test]
+fn many_large_moves_leave_the_paint_whole_and_its_edge_where_it_was() {
+    // Eight voxels each, every way in turn.
+    let steps = (0..50).map(|n| n as f32).map(|n| {
+        let (turn, up) = (n * 2.4, ((n * 0.618).fract() * 2.0 - 1.0) * 0.9);
+        Vec3::new(turn.cos() * (1.0 - up * up).sqrt(), up, turn.sin() * (1.0 - up * up).sqrt())
+    });
+    let edge = 63.5;
+    for ends in [false, true] {
+        let mut volume = plain();
+        if ends {
+            let (lo, hi) = (IVec3::new(64, 24, 0), IVec3::new(127, 63, 95));
+            volume.edit_paint(lo, hi, |_, _, _, _| BARE);
+        }
+        let mut gestures = Vec::new();
+        for step in steps.clone() {
+            gestures.extend(move_by(&mut volume, MIDDLE, [step * 8.0]));
+        }
+        let (mut wrong, mut judged) = (0, 0);
+        for (at, distance, paint) in band(&volume) {
+            let from = came_from(&gestures, at.as_vec3());
+            if distance > 0.75 || (ends && (from.x - edge).abs() < 1.0) {
+                continue;
+            }
+            judged += 1;
+            wrong += usize::from((paint != BARE) != (!ends || from.x < edge));
+        }
+        assert!(judged > 2500, "{judged}");
+        let most = if ends { judged / 50 } else { 0 };
+        assert!(wrong <= most, "the paint ends: {ends}, {wrong} of {judged} are wrong");
     }
 }

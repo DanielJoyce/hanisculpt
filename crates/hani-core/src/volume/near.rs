@@ -188,11 +188,26 @@ impl Volume {
         if !self.changed_by_stroke(coord) {
             return None;
         }
+        let mut found = self.band_of(coord, lo, hi)?;
+        let was = Held::of(self.brick_before(coord));
+        let was_one = of_one(was, PaintField::paintable);
+        let mut any = 0;
+        for (line, bits) in found.iter_mut().enumerate() {
+            if *bits != 0 {
+                *bits &= !row_of(was, line, in_band, was_one);
+                any |= *bits;
+            }
+        }
+        (any != 0).then_some(found)
+    }
+
+    /// The voxels of a brick, in the box `lo..=hi`, that are in the band.
+    /// `None` where there are none, as in a brick that holds one value.
+    pub(crate) fn band_of(&self, coord: BrickCoord, lo: IVec3, hi: IVec3) -> Option<Bits> {
         let now @ Some(Brick::Dense(_)) = self.bricks.get(&coord) else {
             return None;
         };
-        let (now, was) = (Held::of(now), Held::of(self.brick_before(coord)));
-        let was_one = of_one(was, PaintField::paintable);
+        let now = Held::of(now);
         let from = (lo - coord.origin()).max(IVec3::ZERO).as_usizevec3();
         let to = hi.min(coord.max_voxel()) - coord.origin();
         if to.cmplt(from.as_ivec3()).any() {
@@ -205,11 +220,8 @@ impl Volume {
         for z in from.z..=to.z {
             for y in from.y..=to.y {
                 let line = y + z * DIM;
-                let bits = row_of(now, line, in_band, false) & along;
-                if bits != 0 {
-                    found[line] = bits & !row_of(was, line, in_band, was_one);
-                    any |= found[line];
-                }
+                found[line] = row_of(now, line, in_band, false) & along;
+                any |= found[line];
             }
         }
         (any != 0).then_some(found)
