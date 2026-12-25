@@ -3079,6 +3079,12 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
+                // What undo holds, packed behind the window. The counters the
+                // readout shows go down with it.
+                if self.history.is_packing() {
+                    self.history.go_on_packing();
+                    self.history_stats = self.history.stats();
+                }
                 // Work on the document done on its own thread, put in
                 // place. See `app/long_work.rs`.
                 self.long_work_frame();

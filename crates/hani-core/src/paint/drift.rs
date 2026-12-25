@@ -37,7 +37,7 @@
 use glam::{IVec3, Vec3};
 
 use super::field::{BARE, PaintBrick, PaintField, PaintRegion, Rgba, can_hold_paint};
-use crate::brick::{BRICK_DIM, Brick, BrickCoord};
+use crate::brick::{BRICK_DIM, Block, Brick, BrickCoord};
 use crate::volume::plan::Visit;
 use crate::volume::side_write::{GridBrick, Recorded};
 use crate::volume::{Altered, Bits, Held, Near, VolumeStats, worn};
@@ -78,8 +78,9 @@ fn read(kept: Rgba) -> Vec3 {
     IVec3::new(step(0), step(10), step(20)).as_vec3() / STEPS
 }
 
-/// The prior drift of a set of bricks: what an undo entry holds.
-pub(crate) type PriorDrifts = Vec<(BrickCoord, Option<PaintBrick>)>;
+/// The prior drift of a set of bricks, as the live bricks: what an undo entry
+/// keeps packed.
+pub(crate) type DriftsBefore = Vec<(BrickCoord, Option<PaintBrick>)>;
 
 /// The drift of a body's paint, and the open stroke's record of it.
 #[derive(Debug, Default)]
@@ -121,7 +122,7 @@ impl Drift {
     /// by some name for it, and `now` what a brick of a layer holds now.
     pub(crate) fn forget_round<'a, L: Copy>(
         &mut self,
-        priors: &[(L, BrickCoord, Option<PaintBrick>)],
+        priors: &[((L, BrickCoord), Option<PaintBrick>)],
         now: impl Fn(L, BrickCoord) -> Option<&'a PaintBrick>,
         field: &FxHashMap<BrickCoord, Brick>,
     ) {
@@ -129,7 +130,7 @@ impl Drift {
             return;
         }
         let mut painted: FxHashMap<BrickCoord, Box<Bits>> = FxHashMap::default();
-        for (layer, coord, was) in priors {
+        for ((layer, coord), was) in priors {
             let bits = painted.entry(*coord).or_insert_with(|| Box::new([0; _]));
             differing(was.as_ref(), now(*layer, *coord), bits);
         }
@@ -158,13 +159,13 @@ impl Drift {
         });
     }
 
-    pub(crate) fn end_stroke(&mut self) -> PriorDrifts {
+    pub(crate) fn end_stroke(&mut self) -> DriftsBefore {
         self.held.collapse();
         self.recorder.take().unwrap_or_default().into_iter().collect()
     }
 
     /// Put `priors` back, and hand out what was there.
-    pub(crate) fn put_back(&mut self, priors: PriorDrifts) -> PriorDrifts {
+    pub(crate) fn put_back(&mut self, priors: DriftsBefore) -> DriftsBefore {
         let swap = |(coord, brick)| {
             let was = self.held.brick(coord).cloned();
             self.held.restore_brick(coord, brick);

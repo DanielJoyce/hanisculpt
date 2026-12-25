@@ -61,12 +61,11 @@ from typing import NamedTuple
 # request 712, whose tests come under this cap: 375, and a fifth over that is
 # 450. A runner has been 34 in a hundred slower than its factor. That is 456 of
 # the 340, and with the 35 added a runner more than 20 in a hundred slower goes
-# over. The application's is with room for the 34, over some 650 s: the 794 to
-# 813 s of four jobs on REFERENCE, less the fifth that its starts no longer mesh
-# (issue 631), which is arithmetic too. Every binary named here must have run.
-# One that is not named is held to OTHERS.
+# over. The application's is with room for the 34, over the 581 s of one job on
+# REFERENCE, of pull request 771 (issue 631). Every binary named here must have
+# run. One that is not named is held to OTHERS.
 CAPS = {
-    "hanisculpt": 900,
+    "hanisculpt": 800,
     "hani_core": 450,
     "offscreen": 122,
     "hostile_meshes": 24,

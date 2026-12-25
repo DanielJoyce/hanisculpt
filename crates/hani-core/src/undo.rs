@@ -9,7 +9,7 @@
 //!
 //! History is capped by a memory budget rather than a number of entries,
 //! because entries vary by three orders of magnitude: a dab on one brick costs
-//! 128 KB and a long sweep across a model can cost hundreds of megabytes. A
+//! some 20 KB and a long sweep across a model can cost tens of megabytes. A
 //! count based cap would either throw away useful history or blow the memory
 //! ceiling, depending on how the user happened to be working.
 //!
@@ -51,6 +51,10 @@
 //! no `forget_body`, and no pruning in the middle of the stack. It also
 //! constrains the byte policy: **eviction must stay a prefix or a suffix drop.**
 //!
+//! A resample and a turn of the whole model clear it. A new working size does
+//! not: no voxel changes, and what is held is resized with the document
+//! ([`Document::rescale`]).
+//!
 //! # Two counters, one deque
 //!
 //! A stroke and a deleted body are both bytes, and one number cannot answer
@@ -75,19 +79,23 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::body::{Document, Node, NodeId, NodeMeta};
-use crate::brick::{Brick, BrickCoord, StoredBrick};
+use crate::brick::{Block, Brick, BrickCoord, Packs, Stored};
 use crate::mask::{MaskBrick, MaskField};
-use crate::paint::drift::PriorDrifts;
-use crate::paint::field::PaintBrick;
+use crate::paint::field::Rgba;
+use crate::paint::layers::LayerId;
 use crate::volume::Volume;
 
-/// Bricks below which encoding a stroke's priors stays on one thread.
+mod packing;
+
+use packing::{Away, Sides};
+
+/// Bricks below which packing a stroke's priors stays on one thread.
 ///
-/// A dab touches a handful of bricks and encoding them is microseconds, where
+/// A dab touches a handful of bricks and packing them is microseconds, where
 /// spinning up a fan-out for them costs more than it saves. Lower than
-/// `PARALLEL_MESH_THRESHOLD` because an encode is a much bigger unit of work
+/// `PARALLEL_MESH_THRESHOLD` because packing one is a much bigger unit of work
 /// than a mesh, so the crossover comes sooner.
-const PARALLEL_ENCODE_THRESHOLD: usize = 8;
+const PARALLEL_PACK_THRESHOLD: usize = 8;
 
 /// Default ceiling on the brick snapshots undo history holds.
 ///
@@ -130,10 +138,11 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 /// # Four lists, not one, and the mask's is usually the empty one
 ///
 /// A gesture can change the field, the mask, the paint, or the mask's
-/// polarity, and one entry has to put back whatever it changed. They are kept apart rather than
-/// folded into a single "brick" list because they cost two orders of magnitude
-/// differently: a field brick is 131,104 B against a mask brick's 32,800, and
-/// **a sculpt stroke through a mask records ZERO mask bytes** -- the mask is
+/// polarity, and one entry has to put back whatever it changed. Each brick of
+/// each is kept as a file has it ([`Stored`]), all but the field's once the
+/// history has got to them ([`packing`]). They are kept apart rather
+/// than folded into a single "brick" list because their values are not of one
+/// type, and **a sculpt stroke through a mask records ZERO mask bytes** -- the mask is
 /// read-only for the whole of one, so there is nothing of it to put back. That
 /// is the property the storage decision in [`crate::mask`] was made for, and
 /// `a_sculpt_stroke_through_a_mask_records_no_mask_bytes` is what holds it.
@@ -147,39 +156,66 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 /// touches no field brick and a field stroke touches no paint brick, so each
 /// records only its own kind and pays only its own weight. The two
 /// exceptions record both halves: a Move carries the paint with the
-/// material, and a merge takes the incoming body's paint.
+/// material, and a merge takes the incoming body's paint. How far the paint
+/// has drifted from its material goes with the paint, in a list of its own.
 #[derive(Debug, Default)]
 pub struct StrokeEdit {
     bricks: PriorBricks,
-    masks: PriorMasks,
-    /// The prior paint of each brick whose paint changed. Beside the other
-    /// two and not among `from_parts`' arguments: see
-    /// [`StrokeEdit::with_paints`].
-    paints: PriorPaints,
-    /// The prior drift of each brick whose drift changed
-    /// ([`crate::paint::drift`]), on the same terms.
-    drifts: PriorDrifts,
+    /// The mask's, the paint's and the paint's drift, which are packed later
+    /// than the field's.
+    sides: Sides,
     polarity: Option<bool>,
-    bytes: usize,
+    /// What the field's bricks weigh. The sides know their own.
+    field_bytes: usize,
 }
 
 /// The prior paint of a set of bricks, each with the layer it is of. See
 /// [`crate::paint::layers`].
-type PriorPaints = Vec<(crate::paint::layers::LayerId, BrickCoord, Option<PaintBrick>)>;
+type PriorPaints = Vec<((LayerId, BrickCoord), Option<Stored<Rgba>>)>;
 
-/// The prior contents of a set of field bricks, run length encoded. `None` is
-/// a brick that did not exist, which undo puts back by removing it again.
+/// The prior drift of a set of bricks, which is kept as a paint is. See
+/// [`crate::paint::drift`].
+type PriorDrifts = Vec<(BrickCoord, Option<Stored<Rgba>>)>;
+
+/// The prior contents of a set of field bricks. `None` is a brick that did
+/// not exist, which undo puts back by removing it again.
+type PriorBricks = Vec<(BrickCoord, Option<Stored>)>;
+
+/// The same for mask bricks.
+type PriorMasks = Vec<(BrickCoord, Option<Stored<u8>>)>;
+
+/// `work` done to each brick of a list, in the order they came: packed for
+/// history, or unpacked from it.
 ///
-/// [`StoredBrick`] rather than [`Brick`] because a narrow band field is 86.8%
-/// saturated and encodes 4.39x smaller -- see that type for the measurement.
-/// The budget below is unchanged and now holds four times as many strokes.
-type PriorBricks = Vec<(BrickCoord, Option<StoredBrick>)>;
+/// Across every core from [`PARALLEL_PACK_THRESHOLD`], since a wide cut
+/// records hundreds and each packs from itself alone.
+fn each<At: Send, From: Send, To: Send>(
+    bricks: impl IntoIterator<Item = (At, Option<From>)>,
+    work: impl Fn(From) -> To + Sync,
+) -> Vec<(At, Option<To>)> {
+    let work = |(at, brick): (At, Option<From>)| (at, brick.map(&work));
+    let bricks: Vec<(At, Option<From>)> = bricks.into_iter().collect();
+    if bricks.len() < PARALLEL_PACK_THRESHOLD {
+        bricks.into_iter().map(work).collect()
+    } else {
+        bricks.into_par_iter().map(work).collect()
+    }
+}
 
-/// The same for mask bricks. Named alongside [`PriorBricks`] rather than
-/// written out: the two differ by one word deep inside a nested generic, and
-/// swapping them is a mistake the type system would catch and a reader would
-/// not.
-type PriorMasks = Vec<(BrickCoord, Option<MaskBrick>)>;
+/// Bricks as a stroke's record has them, each with where it is, their voxels
+/// shared: what a mask or a paint enters history as.
+pub(crate) fn loose<At, B: Block>(
+    recorded: impl IntoIterator<Item = (At, Option<B>)>,
+) -> Vec<(At, Option<Stored<B::Value>>)> {
+    recorded.into_iter().map(|(at, brick)| (at, brick.as_ref().map(Stored::loose))).collect()
+}
+
+/// The live bricks of a list out of history.
+pub(crate) fn unpacked<At: Send, B: Block + Send>(
+    kept: Vec<(At, Option<Stored<B::Value>>)>,
+) -> Vec<(At, Option<B>)> {
+    each(kept, |brick| brick.brick())
+}
 
 impl StrokeEdit {
     pub(crate) fn from_recording(
@@ -190,34 +226,10 @@ impl StrokeEdit {
         if bricks.is_empty() && masks.is_empty() && polarity.is_none() {
             return None;
         }
-        // Encoded here, at the one place a stroke's priors enter history, so
-        // no caller has to remember to and no path can store a raw brick.
-        //
-        // **Across every core, because this is a third of what a cut costs.**
-        // Measured on the budget harness: a plane through the middle of the
-        // fixture spends 2.95 ms in `Volume::clip` and 3.7 ms encoding what it
-        // recorded -- 275 bricks of run-length encoding, a branch and a
-        // bit-compare per voxel over nine million voxels. It is not part of the
-        // cut and nobody had ever timed it separately from one.
-        //
-        // Every brick encodes independently: `StoredBrick::encode` reads one
-        // `&Brick` and returns, touching nothing shared. The map is drained
-        // into a `Vec` first because `FxHashMap`'s iterator is not a parallel
-        // one -- and collecting a Vec back out of `into_par_iter` PRESERVES
-        // ORDER, so the encoded list is exactly the list the serial form
-        // produced from the same map. Undo does not depend on that order, but
-        // silently changing it would be a change nobody asked for.
-        let raw: Vec<(BrickCoord, Option<Brick>)> = bricks.into_iter().collect();
-        let encoded: PriorBricks = if raw.len() < PARALLEL_ENCODE_THRESHOLD {
-            raw.into_iter()
-                .map(|(coord, brick)| (coord, brick.as_ref().map(StoredBrick::encode)))
-                .collect()
-        } else {
-            raw.into_par_iter()
-                .map(|(coord, brick)| (coord, brick.as_ref().map(StoredBrick::encode)))
-                .collect()
-        };
-        Some(Self::from_parts(encoded, masks.into_iter().collect(), polarity))
+        // The field packed here, at the one place a stroke's priors enter
+        // history, so no caller has to remember to.
+        let bricks = each(bricks, |brick| Stored::of(&brick));
+        Some(Self::from_parts(bricks, loose(masks), polarity))
     }
 
     /// An entry that puts back field bricks and nothing else.
@@ -236,9 +248,8 @@ impl StrokeEdit {
         masks: PriorMasks,
         polarity: Option<bool>,
     ) -> Self {
-        let bytes = bricks.iter().map(|(_, brick)| prior_bytes(brick.as_ref())).sum::<usize>()
-            + masks.iter().map(|(_, brick)| mask_prior_bytes(brick.as_ref())).sum::<usize>();
-        Self { bricks, masks, paints: Vec::new(), drifts: Vec::new(), polarity, bytes }
+        let field_bytes = bricks.iter().map(prior_bytes).sum();
+        Self { bricks, sides: Sides::new(masks, Vec::new(), Vec::new()), polarity, field_bytes }
     }
 
     /// This edit, holding the prior paint of the bricks whose paint changed
@@ -248,49 +259,29 @@ impl StrokeEdit {
     /// [`StrokeEdit::from_parts`], so that the code that has nothing to do
     /// with paint is left as it was.
     pub(crate) fn with_paints(mut self, paints: PriorPaints) -> Self {
-        self.bytes += paints
-            .iter()
-            .map(|(_, _, brick)| {
-                size_of::<(u32, BrickCoord, Option<PaintBrick>)>()
-                    + brick.as_ref().map_or(0, PaintBrick::heap_bytes)
-            })
-            .sum::<usize>();
-        self.paints = paints;
+        let Sides { masks, drifts, .. } = self.sides;
+        self.sides = Sides::new(masks, paints, drifts);
         self
-    }
-
-    /// Take the prior paint out, leaving the rest for
-    /// [`StrokeEdit::into_parts`].
-    pub(crate) fn take_paints(&mut self) -> PriorPaints {
-        std::mem::take(&mut self.paints)
     }
 
     /// This edit, holding the prior drift of the paint as well.
     pub(crate) fn with_drifts(mut self, drifts: PriorDrifts) -> Self {
-        self.bytes += drifts
-            .iter()
-            .map(|(_, brick)| {
-                size_of::<(BrickCoord, Option<PaintBrick>)>()
-                    + brick.as_ref().map_or(0, PaintBrick::heap_bytes)
-            })
-            .sum::<usize>();
-        self.drifts = drifts;
+        let Sides { masks, paints, .. } = self.sides;
+        self.sides = Sides::new(masks, paints, drifts);
         self
-    }
-
-    /// Take the prior drift out, as [`StrokeEdit::take_paints`] the paint.
-    pub(crate) fn take_drifts(&mut self) -> PriorDrifts {
-        std::mem::take(&mut self.drifts)
     }
 
     /// How many bricks' paint this edit holds.
     #[inline]
     pub fn paint_len(&self) -> usize {
-        self.paints.len()
+        self.sides.paints.len()
     }
 
-    pub(crate) fn into_parts(self) -> (PriorBricks, PriorMasks, Option<bool>) {
-        (self.bricks, self.masks, self.polarity)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (PriorBricks, PriorMasks, PriorPaints, PriorDrifts, Option<bool>) {
+        let Sides { masks, paints, drifts, .. } = self.sides;
+        (self.bricks, masks, paints, drifts, self.polarity)
     }
 
     /// Bricks this entry restores.
@@ -302,21 +293,22 @@ impl StrokeEdit {
     /// Mask bricks this entry restores.
     #[inline]
     pub fn mask_len(&self) -> usize {
-        self.masks.len()
+        self.sides.masks.len()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.bricks.is_empty()
-            && self.masks.is_empty()
-            && self.paints.is_empty()
+            && self.sides.masks.is_empty()
+            && self.sides.paints.is_empty()
             && self.polarity.is_none()
     }
 
-    /// Memory this entry holds, which is what the budget counts.
+    /// Memory this entry holds, which is what the budget counts. Less once
+    /// the history has packed it ([`History::go_on_packing`]).
     #[inline]
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.field_bytes + self.sides.bytes
     }
 }
 
@@ -332,25 +324,12 @@ impl StrokeEdit {
 /// exact. Two copies of this formula would drift and nothing would say so.
 #[inline]
 pub(crate) fn predicted_prior_bytes(prior: Option<&Brick>) -> usize {
-    size_of::<(BrickCoord, Option<StoredBrick>)>() + prior.map_or(0, Brick::encoded_bytes)
+    size_of::<(BrickCoord, Option<Stored>)>() + prior.map_or(0, Stored::predicted_bytes)
 }
 
-pub(crate) fn prior_bytes(prior: Option<&StoredBrick>) -> usize {
-    size_of::<(BrickCoord, Option<StoredBrick>)>() + prior.map_or(0, StoredBrick::heap_bytes)
-}
-
-/// What one mask brick's prior contents cost the stroke budget.
-///
-/// The mask twin of [`prior_bytes`], and the numbers are the whole point of
-/// keeping the two lists apart: 32 + 32,768 = **32,800 B** for a dense mask
-/// brick against a field brick's 32 + 131,072 = 131,104. A mask stroke is a
-/// quarter the undo weight of a sculpt stroke over the same bricks, and
-/// `a_mask_entry_is_a_quarter_the_weight_of_a_sculpt_entry` pins both figures
-/// rather than the ratio -- a ratio would pass on a mask brick that collapsed
-/// to a tile, which costs nothing at all.
-#[inline]
-pub(crate) fn mask_prior_bytes(prior: Option<&MaskBrick>) -> usize {
-    size_of::<(BrickCoord, Option<MaskBrick>)>() + prior.map_or(0, MaskBrick::heap_bytes)
+/// The same of a brick already in the entry, of any of its lists.
+pub(crate) fn prior_bytes<At, T: Packs>(prior: &(At, Option<Stored<T>>)) -> usize {
+    size_of_val(prior) + prior.1.as_ref().map_or(0, Stored::heap_bytes)
 }
 
 /// What removing one node costs the reclaim allowance.
@@ -627,6 +606,29 @@ impl Change {
         }
     }
 
+    /// The change in a document made `factor` times its size: what it holds
+    /// in millimetres. A brick, a mask and a layer of paint are by voxel, and
+    /// their distances in voxels.
+    ///
+    /// Every change by name, so that a new one is asked what it holds.
+    fn rescale(&mut self, factor: f32) {
+        match self {
+            Change::NodeRemoved { node, .. } => node.rescale(factor),
+            Change::WholeVolume { volume, .. } => volume.rescale(factor),
+            Change::SymmetryFrame { frame, .. } => *frame = frame.rescaled(factor),
+            Change::Symmetry { symmetry, .. } => *symmetry = symmetry.rescaled(factor),
+            Change::Bricks { .. }
+            | Change::NodeAdded { .. }
+            | Change::WholeMask { .. }
+            | Change::Outline { .. }
+            | Change::Boolean { .. }
+            | Change::Layers { .. }
+            | Change::LayersAdded { .. }
+            | Change::LayerSettings { .. }
+            | Change::LayersTaken { .. } => {}
+        }
+    }
+
     /// The node this change is about.
     ///
     /// For an outline change that is the first row it actually moved or
@@ -718,6 +720,9 @@ fn same_ids(before: &[NodeMeta], after: &[NodeMeta]) -> bool {
 /// One gesture: everything it changed, across every body it touched.
 pub struct Entry {
     changes: Vec<Change>,
+    /// Which it is of those the history has taken in, by which the packing
+    /// thread's answer finds it ([`packing`]). Nought until then.
+    serial: u64,
     stroke_bytes: usize,
     reclaim_bytes: usize,
 }
@@ -736,7 +741,7 @@ impl Entry {
     pub fn new(changes: Vec<Change>) -> Self {
         let stroke_bytes = changes.iter().map(Change::stroke_bytes).sum();
         let reclaim_bytes = changes.iter().map(Change::reclaim_bytes).sum();
-        Self { changes, stroke_bytes, reclaim_bytes }
+        Self { changes, serial: 0, stroke_bytes, reclaim_bytes }
     }
 
     /// The common case: one stroke, on one body.
@@ -912,6 +917,10 @@ pub struct History {
     /// The same, of the entries that changed what a body is made of. See
     /// [`History::content_revision`].
     content_revision: u64,
+    /// The entry whose mask and paint are being packed, if one is, and how
+    /// many entries have been taken in. See [`packing`].
+    packing: Option<Away>,
+    entries: u64,
     /// See [`History::times_cleared`].
     times_cleared: u64,
 }
@@ -972,6 +981,8 @@ impl History {
             dropped_bodies: 0,
             revision: 0,
             content_revision: 0,
+            packing: None,
+            entries: 0,
             times_cleared: 0,
         }
     }
@@ -981,16 +992,22 @@ impl History {
     /// Doing anything new invalidates the redo stack, which is the universal
     /// convention and the only one that cannot produce a history that never
     /// happened.
-    pub fn push(&mut self, entry: Entry) {
+    pub fn push(&mut self, mut entry: Entry) {
         if entry.is_empty() {
             return;
         }
+        entry.serial = self.next_serial();
         self.bytes += entry.stroke_bytes;
         self.reclaim_bytes += entry.reclaim_bytes;
         self.count(entry.is_of_content());
         self.undo.push_back(entry);
         self.clear_redo();
         self.trim();
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.entries += 1;
+        self.entries
     }
 
     /// Drop the entries furthest from where the user is standing, while EITHER
@@ -1142,12 +1159,24 @@ impl History {
         // this entry's LAST one, which is not what "the body undo touched"
         // means to anything asking.
         let touched = entry.first_node().expect("an entry always holds at least one change");
-        let inverse = entry.apply(doc);
+        let mut inverse = entry.apply(doc);
+        inverse.serial = self.next_serial();
         self.bytes += inverse.stroke_bytes;
         self.reclaim_bytes += inverse.reclaim_bytes;
         keep(self, inverse);
         self.trim();
         UndoOutcome::Applied(touched)
+    }
+
+    /// What it holds, to undo and to redo, at `factor` times its size: called
+    /// by [`Document::rescale`], and by nothing else. What is held is kept on
+    /// the document's lattice, as the bodies in it are.
+    pub(crate) fn rescale(&mut self, factor: f32) {
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            for change in &mut entry.changes {
+                change.rescale(factor);
+            }
+        }
     }
 
     pub fn clear(&mut self) {
@@ -1192,6 +1221,8 @@ impl Default for History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::MaskBrick;
+    use crate::paint::field::PaintBrick;
     use crate::volume::Volume;
     use crate::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
     use glam::Vec3;
@@ -1199,12 +1230,12 @@ mod tests {
 
     /// A brick no encoder can shrink, for the budget and eviction fixtures.
     ///
-    /// **Not `dense_filled`.** A brick of one repeated value is one run and six
-    /// bytes now, so a fixture built from those puts nothing against the budget
+    /// **Not `dense_filled`.** A brick of one repeated value packs to a few
+    /// dozen bytes, so a fixture built from those puts nothing against the budget
     /// and the eviction it is checking never happens -- the test passes by
     /// proving history is empty. Every voxel different is the worst case the
-    /// `Dense` fallback exists for, which is also the weight these budgets were
-    /// written against: 131,104 bytes an entry.
+    /// `Whole` form exists for, which is also the weight these budgets were
+    /// written against: 131,112 bytes an entry.
     fn incompressible_brick() -> Brick {
         let mut brick = Brick::dense_filled(0.0);
         for (index, slot) in brick.make_dense().iter_mut().enumerate() {
@@ -1998,96 +2029,57 @@ mod tests {
 
     // --- the mask half of an entry -------------------------------------------
 
-    /// A mask entry weighs a quarter of an UNCOMPRESSED sculpt entry, **to the
-    /// byte**, and a sculpt entry no longer weighs that.
-    ///
-    /// Both numbers rather than the ratio between them, and that is not
-    /// pedantry: a ratio passes on a mask brick that collapsed to a tile, which
-    /// costs no heap at all, and it passes on an entry that recorded no mask
-    /// bricks. 32 + 32,768 is the arithmetic the whole "+25% storage" argument
-    /// for eight bits rests on, and it is checked here because this is where
-    /// the undo budget reads it.
-    ///
-    /// The field half is now the ENCODED size. A brick of one repeated value
-    /// is one run -- six bytes -- which is the best case and shows the encoder
-    /// is actually running; the average on real geometry is 4.39x, not 21,845x.
-    /// `an_encoded_brick_restores_bit_for_bit` is what pins correctness; this
-    /// pins that the budget is charged the encoded figure and not the raw one.
+    /// An entry weighs, **to the byte**, what it holds: a row for each brick,
+    /// and the brick as it is kept. The budget is charged that, and not the
+    /// live brick's voxels.
     #[test]
-    fn a_mask_entry_is_a_quarter_the_weight_of_an_unencoded_sculpt_entry() {
-        let dense = MaskBrick::dense_filled(200);
-        assert_eq!(mask_prior_bytes(Some(&dense)), 32_800);
-        assert_eq!(mask_prior_bytes(Some(&MaskBrick::Uniform(200))), 32);
-        assert_eq!(mask_prior_bytes(None), 32);
+    fn an_entry_is_charged_the_bytes_it_holds() {
+        const ROW: usize = 40;
+        let mut coords = (0..).map(|at| BrickCoord::new(at, 0, 0));
+        let mut at = || coords.next().expect("there are enough");
+        // A ball's bricks, which pack; voxels all different, which do not; a
+        // tile; and a brick that was not there.
+        let mut ball = Volume::new(1.0);
+        ball.seed_sphere(Vec3::ZERO, 20.0);
+        let shell = ball.brick(BrickCoord::new(0, 0, 0)).expect("a brick of its surface");
+        let field =
+            [Some(shell.clone()), Some(incompressible_brick()), Some(Brick::Uniform(3.0)), None];
+        let mut patch = MaskBrick::dense_filled(200);
+        patch.make_dense()[77] = 5;
+        let masks = [Some(patch), Some(MaskBrick::Uniform(9)), None];
+        let mut coat = PaintBrick::dense_filled([1, 2, 3, 255]);
+        coat.make_dense()[77] = [0; 4];
+        let paints = [Some(coat), None];
 
-        let field = Brick::dense_filled(0.0);
-        // What it used to cost, and what the predictor must no longer quote.
-        assert_eq!(size_of::<(BrickCoord, Option<Brick>)>() + field.heap_bytes(), 131_104);
-        // One value throughout is one run.
-        assert_eq!(field.encoded_bytes(), 6);
-        // 40 and not 32: a `StoredBrick` carries a boxed slice, which is a fat
-        // pointer, so the tuple that holds one is a word wider than the tuple
-        // that held a `Brick`. Eight bytes an entry against 131,072 saved.
-        assert_eq!(size_of::<(BrickCoord, Option<StoredBrick>)>(), 40);
-        assert_eq!(prior_bytes(Some(&StoredBrick::encode(&field))), 40 + 6);
-        assert_eq!(predicted_prior_bytes(Some(&field)), 40 + 6);
-    }
+        let edit = StrokeEdit::from_parts(
+            each(field.map(|brick| (at(), brick)), |brick| Stored::of(&brick)),
+            loose(masks.map(|brick| (at(), brick))),
+            None,
+        )
+        .with_paints(loose(paints.map(|brick| ((LayerId::default(), at()), brick))));
 
-    /// **The encoding is lossless, bit for bit, or undo silently corrupts.**
-    ///
-    /// Bits and not values: `-0.0 == 0.0` compares equal and reads back
-    /// differently, and two NaNs with different payloads are different voxels
-    /// to anything that stores them. A run table that merged either would give
-    /// back a brick that looks right in a debugger and is not what was there.
-    #[test]
-    fn an_encoded_brick_restores_bit_for_bit() {
-        let mut original = Brick::dense_filled(crate::OUTSIDE);
-        let values = original.make_dense();
-        // A shell of varying distance in a saturated field, which is the shape
-        // every real brick has.
-        for (index, slot) in values.iter_mut().enumerate().take(4096).skip(1000) {
-            *slot = (index as f32 * 0.001).sin() * crate::NARROW_BAND;
-        }
-        values[9000] = -0.0;
-        values[9001] = 0.0;
-        values[9002] = f32::NAN;
-        for slot in values.iter_mut().take(30_000).skip(20_000) {
-            *slot = crate::INSIDE;
-        }
-        let values = *values;
-
-        let encoded = StoredBrick::encode(&original);
-        assert_eq!(encoded.heap_bytes(), original.encoded_bytes(), "predictor disagrees");
-        assert!(
-            encoded.heap_bytes() < original.heap_bytes(),
-            "a shell in a saturated field did not shrink: {} against {}",
-            encoded.heap_bytes(),
-            original.heap_bytes()
-        );
-
-        let Brick::Dense(restored) = encoded.decode() else {
-            panic!("a dense brick decoded to a tile");
+        assert_eq!(size_of_val(&edit.bricks[0]), ROW);
+        assert_eq!(size_of_val(&edit.sides.masks[0]), ROW);
+        assert_eq!(size_of_val(&edit.sides.paints[0]), ROW);
+        let held = |stored: &Stored| match stored {
+            Stored::Uniform(_) => 0,
+            Stored::Packed(packed) => packed.len(),
+            Stored::Whole(voxels) => size_of_val(&voxels[..]),
         };
-        for index in 0..crate::BRICK_VOXELS {
-            assert_eq!(
-                restored[index].to_bits(),
-                values[index].to_bits(),
-                "voxel {index} came back different"
-            );
-        }
-    }
-
-    /// A tile costs nothing encoded, exactly as it costs nothing live.
-    #[test]
-    fn a_uniform_brick_encodes_to_no_heap_at_all() {
-        let tile = Brick::Uniform(crate::INSIDE);
-        let encoded = StoredBrick::encode(&tile);
-        assert_eq!(encoded.heap_bytes(), 0);
-        assert_eq!(tile.encoded_bytes(), 0);
-        match encoded.decode() {
-            Brick::Uniform(value) => assert_eq!(value, crate::INSIDE),
-            Brick::Dense(_) => panic!("a tile decoded to a dense brick"),
-        }
+        let bricks: usize =
+            edit.bricks.iter().filter_map(|(_, brick)| brick.as_ref()).map(held).sum();
+        assert!(bricks > 131_072 && bricks < 131_072 + 131_072 / 4, "{bricks} bytes of field");
+        // The mask and the paint as they lie, and then packed: three runs
+        // each, a length, and one byte or four.
+        assert_eq!(edit.bytes(), 9 * ROW + bricks + 32_768 + 131_072);
+        let runs = |value: usize| 4 + 3 * (2 + value);
+        assert_eq!(edit.packed().bytes(), 9 * ROW + bricks + runs(1) + runs(4));
+        // What a merge quotes before it runs is what the entry then costs.
+        let quoted: usize = [Some(shell), Some(&incompressible_brick()), None]
+            .map(predicted_prior_bytes)
+            .iter()
+            .sum();
+        assert_eq!(quoted, 3 * ROW + bricks);
     }
 
     /// **A sculpt stroke records ZERO mask bytes**, and that is what the whole
@@ -2389,6 +2381,74 @@ mod tests {
             entry.reclaim_bytes() >= resident,
             "the reclaim allowance is not counting the {resident} bytes it is holding"
         );
+    }
+
+    /// A new working size changes the voxel size and no voxel, and undo and
+    /// redo go on over it: whatever they put back is on the document's
+    /// lattice, its bounds and its symmetry's frame where the model has them
+    /// now. Resized between several of each, against the same document gone
+    /// through the same steps and resized after them (issue 769).
+    #[test]
+    fn what_undo_and_redo_put_back_is_at_the_size_the_document_is_now() {
+        fn told(doc: &Document) -> Vec<String> {
+            doc.bodies()
+                .map(|(id, volume)| {
+                    assert_eq!(volume.voxel_size(), doc.voxel_size(), "{id:?} is off the lattice");
+                    let bounds = doc.node(id).expect("a row").bounds();
+                    assert_eq!(bounds, volume.world_bounds(), "{id:?}: the bounds held");
+                    let symmetry = doc.symmetry(id);
+                    let on_lattice = symmetry.frame().origin / doc.voxel_size();
+                    format!(
+                        "{id:?} {:?} {on_lattice:.3?}",
+                        volume.surface_bounds().map(|(a, b)| {
+                            ((a / doc.voxel_size()).round(), (b / doc.voxel_size()).round())
+                        })
+                    )
+                })
+                .collect()
+        }
+        let frame = |x: f32| crate::SymmetryFrame {
+            origin: Vec3::new(x, 0.5, -1.0),
+            rotation: glam::Quat::IDENTITY,
+        };
+        let made = || {
+            let mut doc = Document::new(0.5);
+            let first = doc.active();
+            doc.active_volume_mut().seed_sphere(Vec3::ZERO, 6.0);
+            let mut other = Volume::new(0.5);
+            other.seed_sphere(Vec3::new(20.0, 0.0, 0.0), 4.0);
+            let second = doc.add_body("Body 2", other);
+            doc.set_active(first);
+            let mut history = History::new(DEFAULT_HISTORY_BUDGET);
+            // The first moved, its frame with it, then its frame twice more
+            // and its planes; then the second deleted.
+            let moved = doc.volume(first).expect("a body").shifted(glam::IVec3::new(9, 0, 0));
+            let was = doc.replace_volume(first, moved).expect("a body");
+            let mut changes = vec![Change::WholeVolume { body: first, volume: Box::new(was) }];
+            changes.extend(doc.set_symmetry_frame(first, frame(4.5)));
+            history.push(Entry::new(changes));
+            history
+                .push(Entry::new(doc.set_symmetry_frame(first, frame(2.0)).into_iter().collect()));
+            let planes = crate::Symmetry::OFF.with_axis(crate::MirrorAxis::X, true);
+            history
+                .push(Entry::new(doc.set_symmetry_settings(first, planes).into_iter().collect()));
+            let at = doc.index_of(second).expect("a row");
+            let node = doc.remove(at);
+            history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+            (doc, history)
+        };
+        let (mut doc, mut history) = made();
+        let (mut plain, mut unscaled) = made();
+        let steps = [true, true, true, true, false, false, false, false, true, true, true, true];
+        for (step, back) in steps.into_iter().enumerate() {
+            // Not powers of two, so that a second way to the size would show.
+            doc.rescale([0.7, 1.3, 0.9][step % 3], &mut history);
+            for (doc, history) in [(&mut doc, &mut history), (&mut plain, &mut unscaled)] {
+                let done = if back { undo(history, doc) } else { redo(history, doc) };
+                assert!(matches!(done, UndoOutcome::Applied(_)), "step {step}: {done:?}");
+            }
+            assert_eq!(told(&doc), told(&plain), "step {step}");
+        }
     }
 
     /// Undoing a bake has to give the field back bit for bit, because a bake is

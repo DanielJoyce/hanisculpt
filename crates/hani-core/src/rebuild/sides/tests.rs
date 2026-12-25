@@ -7,7 +7,7 @@ use glam::{Quat, Vec3};
 use proptest::prelude::*;
 
 use super::*;
-use crate::brick::BRICK_VOXELS;
+use crate::brick::{BRICK_VOXELS, Block};
 use crate::mask::MaskBrick;
 use crate::orientation::Facing;
 use crate::paint::field::PaintBrick;
