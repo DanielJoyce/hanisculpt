@@ -199,6 +199,31 @@ impl Hani {
         };
 
         let target = self.view_plane_point(pixel, grab);
+        // The next move of this frame lays the whole drag anew, so this one
+        // would never be seen, unless it uses the lock up.
+        if self.batching && !self.move_stroke.would_reach_the_limit(target, pressure) {
+            self.move_owed = Some((target, pressure));
+            return;
+        }
+        self.move_owed = None;
+        self.lay_the_drag(grab, target, pressure);
+        self.perf.edit_ms = started.elapsed().as_secs_f32() * 1000.0;
+        self.remesh_dirty();
+        self.hover = Some(grab);
+        self.refresh_overlay();
+    }
+
+    /// Lay the drag that a move of this frame left to a later one, if none
+    /// came: what follows a move may refuse the rest of them.
+    fn lay_the_drag_owed(&mut self) {
+        if let (Some((target, pressure)), Some(grab)) = (self.move_owed.take(), self.move_grab) {
+            self.lay_the_drag(grab, target, pressure);
+            self.remesh_dirty();
+        }
+    }
+
+    /// Warp what is locked to `target`, and lock again if that used it up.
+    fn lay_the_drag(&mut self, grab: Vec3, target: Vec3, pressure: f32) {
         let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
         self.move_stroke.drag_to(volume, target, pressure);
 
@@ -219,6 +244,7 @@ impl Hani {
         // first time it is touched and not again, so a chain of locks is still
         // one undo entry.
         if self.move_stroke.is_at_the_limit() {
+            let brush = self.effective_brush();
             self.carry_paint_after_a_lock();
             let carried = grab + self.move_stroke.applied();
             let symmetry = self.framed_symmetry();
@@ -235,10 +261,6 @@ impl Hani {
         self.perf.stamps = 1;
         self.count_stamps();
         self.perf.pressure = pressure;
-        self.perf.edit_ms = started.elapsed().as_secs_f32() * 1000.0;
-        self.remesh_dirty();
-        self.hover = Some(grab);
-        self.refresh_overlay();
     }
 
     /// What a left press means while the sculpt tool is live.
@@ -615,7 +637,7 @@ impl Hani {
         {
             // A locked copy of the field is only good while nothing else writes
             // over it, and this is about to.
-            self.move_stroke.end();
+            self.move_stroke.end(self.doc.active_volume_mut());
             self.move_grab = None;
 
             // Not for a brush that levels to a plane: `app/pen_strokes.rs`.
@@ -807,6 +829,7 @@ impl Hani {
     /// ended before it. And a stamp of any other brush ends the frame before
     /// it writes (`Brush::stamp`).
     pub(super) fn end_the_frame(&mut self) {
+        self.lay_the_drag_owed();
         if self.brush_scratch.frame_open() {
             self.brush_scratch.finish_frame(self.doc.active_volume_mut());
         }
@@ -816,13 +839,14 @@ impl Hani {
     fn end_the_stroke(&mut self) {
         self.stroke.end();
         self.mask_stroke = None;
+        self.lay_the_drag_owed();
         if self.move_stroke.is_active() && self.carry_paint_after_a_lock() {
             self.remesh_dirty();
         }
         // Releases the locked field. One gesture is one lock, so a new drag
         // starts from the surface as it now stands rather than re-warping the
         // last one's copy.
-        self.move_stroke.end();
+        self.move_stroke.end(self.doc.active_volume_mut());
         self.move_grab = None;
         let body = self.doc.active();
         // A decal dragged out is laid as the button comes up, and its new

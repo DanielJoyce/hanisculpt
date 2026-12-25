@@ -768,7 +768,7 @@ fn every_brush_leaves_a_visible_mark() {
                     let to = at + Vec3::Y * pulled as f32;
                     drag.drag_to(brush_scratch.settle(&mut volume), to, 1.0);
                 }
-                drag.end();
+                drag.end(&mut volume);
                 continue;
             }
             for _ in 0..4 {

@@ -95,6 +95,7 @@ mod kind;
 #[cfg(test)]
 mod kind_tests;
 // Move: one gesture, not stamps.
+mod locked_fills;
 mod move_stroke;
 // The classic path: one stamp of one of the six brushes.
 mod classic;

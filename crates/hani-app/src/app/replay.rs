@@ -823,6 +823,62 @@ mod tests {
         );
     }
 
+    /// A Move lays its whole drag anew at each move, so of the moves of one
+    /// frame only the last is laid, and any that uses its lock up, from which
+    /// the next is taken. What it leaves is what a move a frame does.
+    #[test]
+    fn a_move_lays_the_last_drag_of_a_frame() {
+        // Out and round, in steps far under what a lock can be dragged.
+        let points: Vec<_> = (0..=48)
+            .map(|step| (step as f32, (step as f32 * 0.13).sin()))
+            .map(|(step, across)| [SIZE[0] / 2.0 + step * 1.5, SIZE[1] / 2.0 + across * 30.0])
+            .collect();
+        let dragged = |per_frame| {
+            let mut app = app();
+            drop(app.update(Message::BrushKindChanged(BrushKind::Move)));
+            drop(app.update(Message::BrushRadiusChanged(6.0)));
+            let frames = app.replay_now(Recording::drag(&points, SIZE, per_frame));
+            (app, frames.iter().map(|frame| frame.stamps).sum::<u32>())
+        };
+        let (one_a_frame, each) = dragged(1);
+        let (four_a_frame, fewer) = dragged(4);
+        let (differing, near) = fields_differ(&one_a_frame, &four_a_frame);
+        assert!(near > 1000, "the points compared miss the surface");
+        assert_eq!(differing, 0, "moves taken together left a different field");
+        assert!(fewer * 2 < each, "{fewer} drags laid for four moves a frame, {each} for one");
+        let (untouched, _) = fields_differ(&one_a_frame, &app());
+        assert!(untouched > 100, "the drag moved nothing");
+        assert_eq!(four_a_frame.history_stats.undo_entries, 1);
+    }
+
+    /// A drag left to a later move of its frame is laid at the frame's end
+    /// when no later one is taken, and at the stroke's when that is first.
+    #[test]
+    fn a_drag_left_to_a_later_move_is_not_lost() {
+        let on = |x: f32| PointerEvent::from(Pointed::Moved { at: [x, 300.0], size: SIZE });
+        let button = PointerButton::Left;
+        let moved = |left: bool| {
+            let mut app = app();
+            drop(app.update(Message::BrushKindChanged(BrushKind::Move)));
+            drop(app.update(Message::BrushRadiusChanged(6.0)));
+            app.on_pointer(on(400.0));
+            app.on_pointer(Pointed::Pressed { button, at: [400.0, 300.0], size: SIZE }.into());
+            app.batching = left;
+            app.on_pointer(on(412.0));
+            app.batching = false;
+            app
+        };
+        let laid = moved(false);
+        assert!(fields_differ(&laid, &app()).0 > 100, "the drag moved nothing");
+        let mut left = moved(true);
+        assert!(fields_differ(&left, &laid).0 > 100, "the fixture: it was laid at once");
+        left.end_the_frame();
+        assert_eq!(fields_differ(&left, &laid).0, 0, "the frame's end lost a drag");
+        let mut left = moved(true);
+        left.on_pointer(PointerEvent::Released { button });
+        assert_eq!(fields_differ(&left, &laid).0, 0, "the stroke's end lost a drag");
+    }
+
     /// Moves that are waiting for a frame come before whatever arrives
     /// next: a release with no frame since the press ends the stroke those
     /// moves drew, and does not lose them.
@@ -979,12 +1035,16 @@ mod tests {
     fn feather_a_mask(volume: &mut hani_core::Volume) {
         let voxel = volume.voxel_size();
         let coords: Vec<_> = volume.brick_coords().collect();
+        // In a stroke, whose end adds the mask up: outside one the mask's card
+        // would read all of it at every event.
+        volume.begin_stroke();
         for coord in coords {
             volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
                 let across = (cell.as_vec3() * voxel).dot(Vec3::ONE) * 0.02;
                 ((0.5 + 0.45 * across.sin()) * f32::from(u8::MAX)) as u8
             });
         }
+        volume.end_stroke();
     }
 
     /// One frame of a stroke played a step at a time, with what the engine's

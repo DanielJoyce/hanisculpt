@@ -50,7 +50,7 @@ use glam::{IVec3, Mat3, Vec2, Vec3};
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
 use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
-use crate::volume::{BrickPreview, BrickVerdict, Volume};
+use crate::volume::{BrickPreview, BrickVerdict, Held, Volume};
 
 mod lifted;
 mod relief;
@@ -806,7 +806,7 @@ impl Join {
         let blocks =
             (solid.steady() && !plain).then(|| Blocks::of(solid, voxel_size, reach, lo, hi));
         let blocks = blocks.as_ref();
-        let leave = |coord: BrickCoord, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
+        let leave = |coord: BrickCoord, _: Held<'_>, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
             let Some(blocks) = blocks else {
                 return;
             };

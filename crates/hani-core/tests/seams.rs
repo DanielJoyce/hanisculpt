@@ -168,7 +168,7 @@ fn sculpting_keeps_the_surface_closed() {
                     Vec3::ZERO,
                 );
                 drag.drag_to(BrushScratch::new().settle(&mut volume), centre + Vec3::Y, 1.0);
-                drag.end();
+                drag.end(&mut volume);
                 continue;
             }
             let normal = volume.gradient_world(centre);

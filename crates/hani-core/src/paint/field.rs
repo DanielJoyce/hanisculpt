@@ -77,8 +77,10 @@ use crate::tally::{self, Grid, Part};
 use crate::volume::corners::{corner_weights, corners_at_cells};
 use crate::volume::kept::KeptBricks;
 use crate::volume::plan::{Plan, Visit};
-use crate::volume::side_write::{Opened, Recorded, write_bricks};
-use crate::volume::{Altered, Bits, BrickPreview, BrickVerdict, Volume, VolumeStats, voxels};
+use crate::volume::side_write::{GridBrick, Opened, Recorded, write_bricks};
+use crate::volume::{
+    Altered, Bits, BrickPreview, BrickVerdict, Held, Leave, Volume, VolumeStats, voxels,
+};
 use glam::{IVec3, Vec3};
 
 /// One voxel's paint: sRGB red, green and blue, and coverage.
@@ -336,6 +338,11 @@ impl PaintField {
             Some(PaintBrick::Uniform(rgba)) => Some(*rgba),
             Some(PaintBrick::Dense(_)) => None,
         }
+    }
+
+    /// What the brick at `coord` holds, one that is not there among them.
+    pub(crate) fn held(&self, coord: BrickCoord) -> Held<'_, Rgba> {
+        self.bricks.get(&coord).map_or(Held::Uniform(BARE), GridBrick::held)
     }
 
     pub(crate) fn brick(&self, coord: BrickCoord) -> Option<&PaintBrick> {
@@ -640,6 +647,20 @@ impl Volume {
         decide: impl Fn(&BrickPreview<Rgba>) -> BrickVerdict,
         edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba + Sync,
     ) {
+        self.edit_paint_leaving(lo, hi, decide, None, edit);
+    }
+
+    /// [`Volume::edit_paint_where`], for an edit that can say for itself which
+    /// voxels of a brick it would leave as they are, as
+    /// [`Volume::edit_voxels_leaving`] is of the field.
+    pub(crate) fn edit_paint_leaving(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        decide: impl Fn(&BrickPreview<Rgba>) -> BrickVerdict,
+        leave: Option<&Leave<'_, Rgba>>,
+        edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba + Sync,
+    ) {
         let every = crate::volume::shortcuts_off();
         let mut plan = Plan::default();
         plan.make(
@@ -658,9 +679,13 @@ impl Volume {
                 }
             },
         );
-        self.edit_paint_bricks(&mut plan.visits, |(), voxel, _, position, held, _, protection| {
-            edit(voxel, position, held, protection)
-        });
+        self.write_paint(
+            &mut plan.visits,
+            leave,
+            |(), voxel, _, position, held, _, protection, _| {
+                edit(voxel, position, held, protection)
+            },
+        );
     }
 
     /// Edit the paint of the bricks of `visits`, each at most once, over the
@@ -703,6 +728,15 @@ impl Volume {
         visits: &mut [Visit<T>],
         edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8, Slope<'_>) -> Rgba + Sync,
     ) {
+        self.write_paint(visits, None, edit);
+    }
+
+    fn write_paint<T: Send>(
+        &mut self,
+        visits: &mut [Visit<T>],
+        leave: Option<&Leave<'_, Rgba>>,
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8, Slope<'_>) -> Rgba + Sync,
+    ) {
         let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let PaintParts { bricks, mask, paint, recorder } = self.paint_parts();
@@ -712,7 +746,8 @@ impl Volume {
                 return Altered::NONE;
             };
             let slab = mask.slab(*coord);
-            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
+            let left = brick.left(*coord, leave);
+            brick.each_voxel_but(&left, *coord, *lo, *hi, |brick, voxel, index| {
                 if let Brick::Dense(values) = field
                     && !PaintField::paintable(values[index])
                 {
@@ -1606,7 +1641,7 @@ mod tests {
             Vec3::ZERO,
         );
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-        stroke.end();
+        stroke.end(&mut volume);
         for (cell, paint) in before {
             assert_eq!(volume.paint().at(cell), paint, "protected paint moved at {cell}");
         }
@@ -1628,7 +1663,7 @@ mod tests {
         let mut stroke = MoveStroke::new();
         stroke.begin(BrushScratch::new().settle(&mut volume), &wide, at, Symmetry::OFF, Vec3::ZERO);
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 12.0, 1.0);
-        stroke.end();
+        stroke.end(&mut volume);
 
         let (mut judged, mut furthest) = (0, 0.0_f32);
         for x in 12..36 {
@@ -1690,7 +1725,7 @@ mod tests {
             Vec3::ZERO,
         );
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-        stroke.end();
+        stroke.end(&mut volume);
         let edit = volume.end_stroke().expect("the move changed the body");
 
         let arrived: Vec<IVec3> = bare_before

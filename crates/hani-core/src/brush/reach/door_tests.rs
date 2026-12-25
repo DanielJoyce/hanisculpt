@@ -93,7 +93,7 @@ fn a_move_among_smooth_ends_the_frame_first() {
         let mut drag = MoveStroke::new();
         drag.begin(scratch.settle(volume), &mover, point, Symmetry::OFF, centre);
         drag.drag_to(scratch.settle(volume), point + normal.any_orthonormal_vector() * 3.0, 1.0);
-        drag.end();
+        drag.end(volume);
     });
 }
 

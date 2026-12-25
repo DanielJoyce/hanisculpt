@@ -91,7 +91,7 @@ fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volum
     let mut scratch = BrushScratch::new();
     stroke.begin(scratch.settle(&mut volume), brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
     volume.end_stroke();
     volume.take_dirty(&mut Vec::new());
     volume
@@ -114,7 +114,7 @@ fn moved(
             let to = at + *drag;
             stroke.drag_to_where(BrushScratch::new().settle(&mut volume), to, 1.0, skipping);
         }
-        stroke.end();
+        stroke.end(&mut volume);
         volume.end_stroke()
     });
     let copy = |volume: &Volume| volume.duplicated(IVec3::ZERO);
@@ -310,7 +310,8 @@ fn a_move_far_from_the_mask_and_the_paint_visits_neither() {
 
 /// Paint that has drifted by more than a voxel is taken from further than the
 /// warp reads, over a border between bricks: the bare brick by it is opened as
-/// far in as that.
+/// far in as that. And the bare block by it is written, where the warp alone
+/// reads no further than the block's own side of the border.
 #[test]
 fn a_brick_beside_paint_that_has_drifted_is_opened() {
     let mut start = Volume::new(1.0);
@@ -327,8 +328,52 @@ fn a_brick_beside_paint_that_has_drifted_is_opened() {
     let at = CENTRE + Vec3::new(16.0, 25.4, 0.0);
     let brush = Brush { kind: BrushKind::Move, radius: 40.0, strength: 0.9, ..Brush::default() };
     let off = (Symmetry::OFF, Vec3::ZERO);
-    let ([moved, ..], _) = moved(&start, (&brush, at), off, &[Vec3::Z * 3.0], Skipping::On);
-    let near = |x: i32| (60..86).any(|y| moved.paint().at(IVec3::new(x, y, 48)) != [0; 4]);
-    assert!(near(62), "the paint did not come over the border");
-    both_ways(&start, (&brush, at), off, &[Vec3::Z * 3.0]).expect("the same");
+    for (drag, reached) in [(Vec3::Z * 3.0, 62), (Vec3::new(0.5, 0.0, 3.0), 63)] {
+        let ([moved, ..], _) = moved(&start, (&brush, at), off, &[drag], Skipping::On);
+        let near = |x: i32| (60..86).any(|y| moved.paint().at(IVec3::new(x, y, 48)) != [0; 4]);
+        assert!(near(reached), "the paint did not come over the border by {drag}");
+        both_ways(&start, (&brush, at), off, &[drag]).expect("the same");
+    }
+}
+
+/// A block that a Move fills from the other side of the mask's edge is written,
+/// however the mask is stored: turned over, what is protected is held as free
+/// is, the other way up.
+#[test]
+fn a_block_filled_from_past_the_masks_edge_is_written() {
+    for inverted in [false, true] {
+        let mut start = Volume::new(1.0);
+        start.seed_sphere(CENTRE, RADIUS);
+        if inverted {
+            start.flip_mask_polarity();
+        }
+        let held = |x: i32| if x < 64 { PROTECTED } else { 0 };
+        start.edit_mask(IVec3::splat(0), IVec3::splat(127), |voxel, _, _| held(voxel.x));
+        let brush = Brush { kind: BrushKind::Move, radius: 40.0, ..Brush::default() };
+        let brush = Brush { strength: 1.0, ..brush };
+        let at = Vec3::new(68.0, 70.0, 48.0);
+        let off = (Symmetry::OFF, Vec3::ZERO);
+        let ([moved, ..], _) = moved(&start, (&brush, at), off, &[Vec3::X * 20.0], Skipping::On);
+        let block = |x: i32| moved.mask().at(IVec3::new(x, 70, 48));
+        assert_eq!((block(64), block(67)), (PROTECTED, PROTECTED), "the edge did not move");
+        both_ways(&start, (&brush, at), off, &[Vec3::X * 20.0]).expect("the same");
+    }
+}
+
+/// Of the bricks the surface passes through, a Move works out the voxels by
+/// the surface and not the rest: most of a brick is one end of the band, comes
+/// from the same, and stays it.
+#[test]
+fn a_move_passes_over_the_blocks_it_cannot_change() {
+    let mut start = Volume::new(1.0);
+    start.seed_sphere(IVec3::splat(96).as_vec3(), 60.0);
+    let brush = Brush { kind: BrushKind::Move, radius: 30.0, strength: 1.0, ..Brush::default() };
+    let at = Vec3::new(96.0, 156.0, 96.0);
+    let off = (Symmetry::OFF, Vec3::ZERO);
+    let [some, all] =
+        both_ways(&start, (&brush, at), off, &[Vec3::Y * 4.0, Vec3::Y * 7.0]).expect("the same");
+    let (some, all) = (some.visited_in(Grid::Field), all.visited_in(Grid::Field));
+    // The band is six voxels thick, and the blocks and the drag widen it.
+    let by_the_surface = 2 * 61 * 61 * 24;
+    assert!(some > 0 && some < by_the_surface, "{some} voxels of {all}");
 }

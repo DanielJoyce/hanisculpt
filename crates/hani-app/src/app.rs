@@ -689,6 +689,9 @@ pub struct Hani {
     /// this point, so the surface follows the cursor across the screen rather
     /// than crawling around the form. See `view_plane_point`.
     move_grab: Option<Vec3>,
+    /// Where a Move was dragged to, and how hard, by a move of this frame that
+    /// was left to a later one. See `Hani::move_to`.
+    move_owed: Option<(Vec3, f32)>,
     /// The field Move locked when the current gesture began, if the current
     /// gesture is a Move. Kept here rather than rebuilt per event, because
     /// holding it across the whole gesture is the entire point of the brush.
@@ -2408,6 +2411,7 @@ impl Hani {
             ))),
 
             move_grab: None,
+            move_owed: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
             sketch: sketching::Sketching::default(),

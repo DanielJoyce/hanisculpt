@@ -200,25 +200,47 @@ mod tests {
         assert_eq!(shown, painted, "the pulled material at {at} shows {shown:?}");
     }
 
+    /// The voxels of the body in the band that show clay. In it by more than a
+    /// rounding, as solid clay warped can be.
+    fn bare(app: &Hani) -> usize {
+        let in_band = |distance: f32| distance.abs() < NARROW_BAND - 0.01;
+        let volume = app.doc.active_volume();
+        let paint = volume.display_paint();
+        let cells = volume.brick_coords().flat_map(|coord| {
+            (0..hani_core::BRICK_VOXELS as i32).map(move |index| {
+                let side = hani_core::BRICK_DIM as i32;
+                let (x, rest) = (index % side, index / side);
+                coord.origin() + glam::IVec3::new(x, rest % side, rest / side)
+            })
+        });
+        cells.filter(|at| in_band(volume.sample_voxel(*at)) && paint.at(*at)[3] == 0).count()
+    }
+
+    /// A drag that waits for a later move of its frame, when the stroke ends
+    /// first, is laid before paint is carried and the lock let go: it leaves
+    /// no clay in the band either.
+    #[test]
+    fn a_drag_laid_as_the_stroke_ends_leaves_no_clay() {
+        let (mut app, ..) = coated();
+        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+        update(&mut app, Message::BrushRadiusChanged(4.0));
+        let (button, size) = (PointerButton::Left, SIZE);
+        let from = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
+        app.on_pointer(PointerEvent::Pressed { button, position: from, size });
+        app.batching = true;
+        app.on_pointer(PointerEvent::Moved { position: from + Vector::new(12.0, 0.0), size });
+        app.batching = false;
+        assert!(app.move_owed.is_some(), "the drag was laid at once");
+        app.on_pointer(PointerEvent::Released { button });
+        assert_eq!(app.history.stats().undo_entries, 2, "the coat and the drag");
+        assert_eq!(bare(&app), 0);
+    }
+
     /// A coated ball pulled out by the Move brush, through several locks, has
     /// no clay anywhere in its band when the button is up, in what is drawn
     /// and in one undo entry.
     #[test]
     fn a_long_move_leaves_no_clay_in_the_band() {
-        // In it by more than a rounding, as solid clay warped can be.
-        let in_band = |distance: f32| distance.abs() < NARROW_BAND - 0.01;
-        let bare = |app: &Hani| {
-            let volume = app.doc.active_volume();
-            let paint = volume.display_paint();
-            let cells = volume.brick_coords().flat_map(|coord| {
-                (0..hani_core::BRICK_VOXELS as i32).map(move |index| {
-                    let side = hani_core::BRICK_DIM as i32;
-                    let (x, rest) = (index % side, index / side);
-                    coord.origin() + glam::IVec3::new(x, rest % side, rest / side)
-                })
-            });
-            cells.filter(|at| in_band(volume.sample_voxel(*at)) && paint.at(*at)[3] == 0).count()
-        };
         let (mut app, ..) = coated();
         assert_eq!(bare(&app), 0, "the fixture");
         update(&mut app, Message::BrushKindChanged(BrushKind::Move));
