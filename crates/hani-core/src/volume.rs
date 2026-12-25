@@ -65,7 +65,7 @@ mod mask_edit;
 mod near;
 pub(crate) use near::{Near, voxels};
 pub(crate) use settled::{
-    Around, Bits, Lines, NO_BITS, above_nought, in_band as line_in_band, settled_lines,
+    Around, Bits, Lines, NO_BITS, above_nought, in_band as line_in_band, settled_lines, worn,
 };
 
 // Reading the field between its voxels with the brick it is in kept. See
@@ -2877,7 +2877,13 @@ impl Volume {
             .map(|(coord, brick)| (active, coord, brick))
             .collect();
         paints.extend(self.layers.take_records());
-        let drifts = self.drift.end_stroke();
+        // Paint that anything but a Move laid has not drifted.
+        let mut drift = std::mem::take(&mut self.drift);
+        let fields = self.layer_fields();
+        let now = |layer, coord| fields[self.layers.index_of(layer)?].brick(coord);
+        drift.forget_round(&paints, now, &self.bricks);
+        let drifts = drift.end_stroke();
+        self.drift = drift;
         let recorder = self.recorder.take()?;
         let masks = self.mask_recorder.take().unwrap_or_default();
         // The stroke is over: what reads the relief reads it fresh again.

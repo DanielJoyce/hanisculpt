@@ -8,7 +8,7 @@
 use glam::{IVec3, Vec3};
 
 use super::*;
-use crate::paint::field::Rgba;
+use crate::paint::field::{BARE, Rgba};
 use crate::testing::same_grids;
 
 const TOP: f32 = 40.0;
@@ -155,4 +155,101 @@ fn a_move_away_from_the_paint_leaves_nothing_over() {
     assert!(!volume.paint().is_empty());
     move_by(&mut volume, Vec3::new(90.0, TOP, 48.0), [Vec3::new(4.3, 2.2, 0.0)]);
     assert!(volume.drift.same_as(&plain().drift));
+}
+
+const LINE: Rgba = [0, 0, 0, 255];
+
+/// Paint laid after a Move goes with the next as it would on a body that was
+/// never moved, whatever the clay under it was stretched by: a line one voxel
+/// wide is not looked for where the paint under it had drifted to. By one
+/// stroke in the active layer, and by one in a layer over it.
+#[test]
+fn paint_laid_after_a_move_goes_with_the_next() {
+    let from = Vec3::new(45.0, TOP, 48.0);
+    let mut start = plain();
+    move_by(&mut start, from, [Vec3::X * 9.0; 4]);
+    let (lo, hi) = (IVec3::new(0, 24, 0), IVec3::new(127, 63, 95));
+    for (what, over, wanted) in [
+        ("lines", false, (|at: IVec3| at.x % 6 == 0) as fn(IVec3) -> bool),
+        ("lines in a layer over it", true, |at: IVec3| at.x % 6 == 0),
+        ("all of it", false, |_| true),
+    ] {
+        let mut volume = start.duplicated(IVec3::ZERO);
+        if over {
+            volume.add_layer("over", Default::default()).expect("room for a layer");
+        }
+        let before = volume.duplicated(IVec3::ZERO);
+        volume.begin_stroke();
+        volume.edit_paint(lo, hi, |at, _, held, _| if wanted(at) { LINE } else { held });
+        let edit = volume.end_stroke().expect("it was painted");
+        let mut unmoved = volume.duplicated(IVec3::ZERO);
+        unmoved.drift = Default::default();
+        if what == "all of it" {
+            assert!(volume.drift.same_as(&unmoved.drift), "no drift is left, and no brick of it");
+        }
+        for body in [&mut volume, &mut unmoved] {
+            move_by(body, Vec3::new(75.0, TOP, 48.0), [Vec3::X]);
+        }
+        let mut lines = 0;
+        for voxel in (40..100).flat_map(|x| (30..80).map(move |z| (x, z))) {
+            for y in 37..44 {
+                let at = IVec3::new(voxel.0, y, voxel.1);
+                let [here, there] = [&volume, &unmoved].map(|body| body.paint().at(at) == LINE);
+                assert_eq!(here, there, "{what}, at {at}");
+                lines += usize::from(here);
+            }
+        }
+        assert!(lines > 1000, "{what}: {lines}");
+
+        // And what the painting put back is what undo brings.
+        let mut painted = before.duplicated(IVec3::ZERO);
+        painted.begin_stroke();
+        painted.edit_paint(lo, hi, |at, _, held, _| if wanted(at) { LINE } else { held });
+        painted.end_stroke();
+        painted.apply_edit(edit);
+        assert_eq!(same_grids(&painted, &before), Ok(()), "{what}, undone");
+    }
+}
+
+/// What is left over at a voxel is where its paint belongs: the place that the
+/// warp brings the middle of the voxel the paint came from to.
+#[test]
+fn what_is_left_over_is_where_the_paint_belongs() {
+    let mut volume = plain();
+    let step = Vec3::new(4.3, 0.0, 2.6);
+    let gestures = move_by(&mut volume, Vec3::new(45.0, TOP, 48.0), [step]);
+    let (lo, hi) = (IVec3::new(27, 39, 30), IVec3::new(63, 41, 66));
+    let mut held = Default::default();
+    volume.drift.lock(lo, hi, &mut held);
+    let (mut most, mut seen) = (0.0_f32, 0);
+    for voxel in (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, 40, z))) {
+        let [x, y, z, _] = volume.paint().at(voxel);
+        let came = Vec3::new(f32::from(x), f32::from(y), f32::from(z));
+        let belongs = voxel.as_vec3() + held.at(voxel);
+        if came != voxel.as_vec3() {
+            most = most.max(came_from(&gestures, belongs).distance(came));
+            seen += 1;
+        }
+    }
+    assert!(seen > 500, "{seen} voxels moved");
+    assert!(most < 0.1, "one is {most} from where it belongs");
+}
+
+/// Painting over a part that was moved lets its drift go, and so does taking
+/// the paint off. That is so of clay drawn out and pushed back as well, whose
+/// drift is in part where there is no surface now, farther from any paint
+/// than a lookup goes.
+#[test]
+fn drift_is_let_go_where_the_paint_is_laid_anew_or_taken_off() {
+    let along = [Vec3::X * 9.3, Vec3::Z * 4.4];
+    let out_and_back = [Vec3::Y * 9.3, Vec3::Y * -9.6];
+    for (steps, laid) in [(along, LINE), (along, BARE), (out_and_back, LINE)] {
+        let mut volume = plain();
+        move_by(&mut volume, Vec3::new(45.0, TOP, 48.0), steps);
+        assert!(!volume.drift.same_as(&Default::default()), "there is drift to let go");
+        volume.begin_stroke();
+        volume.edit_paint(IVec3::new(0, 24, 0), IVec3::new(127, 63, 95), |_, _, _, _| laid);
+        volume.end_stroke();
+        assert!(volume.drift.same_as(&Default::default()), "{steps:?} leaves some under {laid:?}");
+    }
 }

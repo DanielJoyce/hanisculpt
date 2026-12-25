@@ -5969,6 +5969,10 @@ change does not touch (visiting the field, 686 to 796 over the mask), which is
 the machine. The drift is read at a lock alone, so working it out once, where a
 lock or a gesture ends, would take most of this away. It is not done.
 
+Any other stroke that changes paint puts the drift back to none round it, at its
+end. With the whole top of a moved body painted (128 by 96 voxels), that end took
+1.2 to 2.3 ms in all, load 1 to 2; a body with no drift does none of it.
+
 `what_a_stroke_costs` has two rows more, a Move without a mask and over one.
 With its sizes changed for one run, on the ball at a quarter of its voxel, not
 painted, two pointer events a frame, the edit of a frame in ms, median, load 2.5

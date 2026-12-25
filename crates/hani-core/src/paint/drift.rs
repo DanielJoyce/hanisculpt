@@ -15,9 +15,16 @@
 //! copy however many moves there were, but where the material was squeezed and
 //! stretched again: paint squeezed off the grid is lost.
 //!
-//! **One for the whole stack of layers,** which a Move carries alike. No
-//! paint tool knows of it: what one lays at a voxel is taken to have drifted
-//! as what was there had, which is out by no more than that one copy.
+//! **One for the whole stack of layers,** which a Move carries alike.
+//!
+//! **It is of the paint that drifted and of no other.** What any other stroke
+//! lays belongs where it is laid. So where a stroke that is no Move changed
+//! the paint of any layer, its end puts the drift back to none, there and as
+//! far round it as a lookup goes ([`Drift::forget_round`]): a voxel by a new
+//! line would otherwise still say that its paint is found where the line now
+//! is. Found from the stroke's own record of the paint, so that no tool has to
+//! know of it. Paint left alone in that margin stays where it is seen, and is
+//! out by what it was out by before.
 //!
 //! **Beside the document, not in it.** It is undone and redone with the
 //! stroke that wrote it, and a duplicate has it. No file does, and a body
@@ -30,10 +37,10 @@
 use glam::{IVec3, Vec3};
 
 use super::field::{BARE, PaintBrick, PaintField, PaintRegion, Rgba, can_hold_paint};
-use crate::brick::{Brick, BrickCoord};
+use crate::brick::{BRICK_DIM, Brick, BrickCoord};
 use crate::volume::plan::Visit;
-use crate::volume::side_write::Recorded;
-use crate::volume::{Altered, VolumeStats};
+use crate::volume::side_write::{Recorded, SideBrick};
+use crate::volume::{Altered, Bits, Held, Near, VolumeStats, worn};
 use rustc_hash::FxHashMap;
 
 /// How far from the nearest voxel, along each axis, the one whose paint is
@@ -79,6 +86,22 @@ pub(crate) type PriorDrifts = Vec<(BrickCoord, Option<PaintBrick>)>;
 pub(crate) struct Drift {
     held: PaintField,
     recorder: Option<Recorded<PaintBrick>>,
+    /// Whether the open stroke is a Move that carried paint.
+    carried: bool,
+}
+
+/// OR into `out` the voxels at which two bricks of paint differ, one that is
+/// not there being bare.
+fn differing(was: Option<&PaintBrick>, is: Option<&PaintBrick>, out: &mut Bits) {
+    let bare = PaintBrick::tile(BARE);
+    let (was, is) = (was.unwrap_or(&bare).held(), is.unwrap_or(&bare).held());
+    for (line, bits) in out.iter_mut().enumerate() {
+        let start = IVec3::new(0, (line % BRICK_DIM) as i32, (line / BRICK_DIM) as i32);
+        for x in 0..BRICK_DIM as i32 {
+            let at = start + IVec3::X * x;
+            *bits |= u32::from(was.at(at) != is.at(at)) << x;
+        }
+    }
 }
 
 impl Drift {
@@ -90,6 +113,49 @@ impl Drift {
 
     pub(crate) fn begin_stroke(&mut self) {
         self.recorder = Some(FxHashMap::default());
+        self.carried = false;
+    }
+
+    /// Put the drift back to none round what the open stroke painted, unless
+    /// it is a Move. `priors` is the stroke's record of the paint, each layer
+    /// by some name for it, and `now` what a brick of a layer holds now.
+    pub(crate) fn forget_round<'a, L: Copy>(
+        &mut self,
+        priors: &[(L, BrickCoord, Option<PaintBrick>)],
+        now: impl Fn(L, BrickCoord) -> Option<&'a PaintBrick>,
+        field: &FxHashMap<BrickCoord, Brick>,
+    ) {
+        if self.carried || self.held.is_empty() {
+            return;
+        }
+        let mut painted: FxHashMap<BrickCoord, Box<Bits>> = FxHashMap::default();
+        for (layer, coord, was) in priors {
+            let bits = painted.entry(*coord).or_insert_with(|| Box::new([0; _]));
+            differing(was.as_ref(), now(*layer, *coord), bits);
+        }
+        let near = |coord| Near::round(coord, |coord| painted.get(&coord));
+        let mut visits: Vec<Visit> = self
+            .held
+            .bricks()
+            .keys()
+            .filter(|coord| near(**coord).any(|bits| bits.is_some()))
+            .map(|&coord| Visit { coord, lo: coord.origin(), hi: coord.max_voxel(), state: () })
+            .collect();
+        self.held.edit_bricks(&mut self.recorder, &mut visits, |visit, brick| {
+            let near = near(visit.coord);
+            let mut clear = [0; _];
+            worn(STRAY as usize, &mut clear, |brick, line| {
+                near.all()[brick].map_or(u32::MAX, |bits| !bits[line])
+            });
+            // Where no paint can lie there is none that drifted.
+            let field = Held::of(field.get(&visit.coord));
+            brick.each_voxel(visit.coord, visit.lo, visit.hi, |brick, voxel, index| {
+                let kept = clear[index / BRICK_DIM] >> (index % BRICK_DIM) & 1 != 0;
+                if !kept || !PaintField::paintable(field.at(voxel - visit.coord.origin())) {
+                    brick.put(index, BARE);
+                }
+            })
+        });
     }
 
     pub(crate) fn end_stroke(&mut self) -> PriorDrifts {
@@ -108,7 +174,7 @@ impl Drift {
     }
 
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> Drift {
-        Drift { held: self.held.translated(offset_bricks), recorder: None }
+        Drift { held: self.held.translated(offset_bricks), recorder: None, carried: false }
     }
 
     pub(crate) fn add_to_stats(&self, stats: &mut VolumeStats) {
@@ -132,6 +198,7 @@ impl Drift {
         visits: &mut [Visit<()>],
         edit: impl Fn(IVec3) -> Option<Vec3> + Sync,
     ) {
+        self.carried = true;
         self.held.edit_bricks(&mut self.recorder, visits, |visit, brick| {
             let Some(field) = field.get(&visit.coord).filter(|field| can_hold_paint(field)) else {
                 return Altered::NONE;
