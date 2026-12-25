@@ -479,7 +479,7 @@ pub fn lifted(volume: &Volume, lift: Lift) -> Volume {
             slot_of.get(&BrickCoord(coord.0 + beside)).is_some_and(|slot| holds[*slot])
         })
     };
-    let mut made = Volume::new(volume.voxel_size());
+    let mut made = volume.made_into(volume.voxel_size());
     for (built, kept) in built.into_iter().zip(&kept) {
         if !part_of_it(built.coord) {
             continue;
