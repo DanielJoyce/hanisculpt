@@ -296,6 +296,29 @@ fn the_writer_charges_what_the_reader_does_and_refuses_where_it_would() {
     }
 }
 
+/// A body's only layer is charged to the section it is written in: a locked one
+/// goes with the layers, though it is seen as a plain one is, and one that says
+/// nothing of its own goes as paint.
+#[test]
+fn a_lone_layer_is_charged_where_it_is_written() {
+    for (locked, section) in [(false, Section::Paint), (true, Section::Layers)] {
+        let mut doc = small_doc();
+        let volume = doc.volume_mut(doc.active()).expect("a body");
+        volume.edit_paint(IVec3::splat(-20), IVec3::splat(20), |_, _, _, _| [200, 30, 20, 255]);
+        let meta = volume.layers().metas().remove(0);
+        volume.set_layer_meta(0, LayerMeta { locked, ..meta });
+        let limit = bodies_of(&doc) - 1;
+        match refuse_bytes(&doc, limit) {
+            Err(ProjectError::TooMuchData { at, .. }) => {
+                assert_eq!(at, Charged::Section(section), "locked: {locked}");
+            }
+            other => panic!("locked: {locked}: expected a refusal, got {other:?}"),
+        }
+        let bytes = written(&doc, &ProjectState::default());
+        assert_refused_at(read_under(&bytes, limit), section, limit);
+    }
+}
+
 /// A painted sculpt still opens under the real ceiling and comes back as
 /// it was written.
 #[test]

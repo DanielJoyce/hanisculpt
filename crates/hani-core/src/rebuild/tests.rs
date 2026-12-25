@@ -62,8 +62,71 @@ fn slowly(
 
 fn resampled_slowly(old: &Volume, voxel_size: f32) -> Volume {
     let Some(bounds) = old.world_bounds() else { return Volume::new(voxel_size) };
+    let new = rescaled_slowly(old, voxel_size, bounds);
+    let short = OUTSIDE * (old.voxel_size() / voxel_size);
+    if short < OUTSIDE { with_ends_put_back(&new, short) } else { new }
+}
+
+/// A resample with every value rescaled, the ends of the band with the rest.
+fn rescaled_slowly(old: &Volume, voxel_size: f32, bounds: (Vec3, Vec3)) -> Volume {
     let rescale = old.voxel_size() / voxel_size;
     slowly(old, voxel_size, bounds, |low, high| (low, high), |at| at, |read| read * rescale)
+}
+
+/// The same field, but that a voxel at `short` of an end or past it, and
+/// nothing within three of it that is not at the same end, is at the end.
+/// Every voxel of a box round the field is held as which end it is at, and
+/// that is worn away along each axis in turn.
+fn with_ends_put_back(new: &Volume, short: f32) -> Volume {
+    const FAR: i32 = 3;
+    let mut coords: Vec<BrickCoord> = new.brick_coords().collect();
+    coords.sort();
+    let Some(first) = coords.iter().map(|coord| coord.0).reduce(IVec3::min) else {
+        return Volume::new(new.voxel_size());
+    };
+    let last = coords.iter().map(|coord| coord.0).reduce(IVec3::max).unwrap();
+    // A brick of nothing on every side, so that no window reaches out.
+    let low = BrickCoord(first - IVec3::ONE).origin();
+    let size = (BrickCoord(last + IVec3::ONE).max_voxel() - low + IVec3::ONE).as_usizevec3();
+    let steps = [1, size.x, size.x * size.y];
+    let index_of = |voxel: IVec3| {
+        let at = (voxel - low).as_usizevec3();
+        at.x + at.y * steps[1] + at.z * steps[2]
+    };
+    let mut at_end = vec![1i8; size.x * size.y * size.z];
+    for &coord in &coords {
+        for index in 0..BRICK_VOXELS {
+            let (x, y, z) = (index % BRICK_DIM, index / BRICK_DIM % BRICK_DIM, index / PLANE);
+            let voxel = voxel_of(coord.origin(), x, y, z);
+            let value = new.sample_voxel(voxel);
+            at_end[index_of(voxel)] = i8::from(value >= short) - i8::from(value <= -short);
+        }
+    }
+    for step in steps {
+        let was = at_end.clone();
+        let margin = FAR as usize * step;
+        for at in margin..at_end.len() - margin {
+            let alike = (0..=2 * FAR as usize).all(|by| was[at - margin + by * step] == was[at]);
+            at_end[at] = if alike { was[at] } else { 0 };
+        }
+    }
+    let mut put_back = Volume::new(new.voxel_size());
+    for coord in coords {
+        let mut brick = Brick::dense_filled(OUTSIDE);
+        for (index, out) in brick.make_dense().iter_mut().enumerate() {
+            let (x, y, z) = (index % BRICK_DIM, index / BRICK_DIM % BRICK_DIM, index / PLANE);
+            let voxel = voxel_of(coord.origin(), x, y, z);
+            *out = match at_end[index_of(voxel)] {
+                -1 => INSIDE,
+                1 => OUTSIDE,
+                _ => new.sample_voxel(voxel),
+            };
+        }
+        if let Some(brick) = settled(brick) {
+            put_back.insert_brick(coord, brick);
+        }
+    }
+    put_back
 }
 
 fn warped_slowly(old: &Volume, by: Similarity) -> Volume {
@@ -270,24 +333,129 @@ fn a_voxel_that_came_from_nowhere_is_not_filled_with_its_box() {
     }
 }
 
-/// Coarser, an end of the band is rescaled to less than an end, and a brick of
-/// nothing but that is stored as the voxels it has always been.
+/// A ball with walls and slots a coarser lattice holds badly or not at all, 1
+/// to 4 voxels of 0.25 mm through, and `rippled` as strongly as is asked. With
+/// ripples it is steeper than a distance, as a sculpted body is.
+fn thin_walled(rippled: f32) -> Volume {
+    let mut body = ball_at(0.25, Vec3::ZERO, 44.0);
+    body.edit_box(Vec3::splat(-13.0), Vec3::splat(13.0), |at, value| {
+        let slot = |middle: f32, half: f32| (half - (at.x - middle).abs()) / 0.25;
+        let ripple = (at * 3.0).to_array().iter().map(|at| at.sin()).product::<f32>() * rippled;
+        (value + ripple).max(slot(2.0, 0.4)).max(slot(3.2, 0.5)).max(slot(-5.0, 0.13))
+    });
+    body
+}
+
+/// Putting the ends back is seen by nothing that draws: every brick's mesh is
+/// to the bit what it is with every value rescaled and left, its normals, its
+/// crease shading, its paint and its mask; and so is the shape a film pools by.
 #[test]
-fn an_end_that_is_not_one_any_more_fills_the_brick() {
-    let mut old = Volume::new(0.5);
-    // Solid as far as the middle brick is read from, and one voxel past that,
-    // in the far corner, that is not: without it nothing would be asked.
-    let mut brick = Brick::dense_filled(INSIDE);
-    brick.make_dense()[BRICK_VOXELS - 1] = 0.0;
-    for index in 0..8 {
-        let coord = BrickCoord::new(index & 1, index >> 1 & 1, index >> 2);
-        let solid = Brick::Uniform(INSIDE);
-        old.insert_brick(coord, if index == 7 { brick.clone() } else { solid });
+fn what_is_drawn_of_a_coarser_body_is_what_the_rescaled_field_draws() {
+    let (body, walls) = (ball(0.25, 40.0), thin_walled(1.0));
+    let dressed = |mut volume: Volume| {
+        let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        for coord in coords {
+            let (lo, hi) = (coord.origin(), coord.max_voxel());
+            volume.edit_paint(lo, hi, |cell, _, _, _| {
+                [cell.x as u8, cell.y as u8, cell.z as u8, u8::MAX]
+            });
+            volume.edit_mask(lo, hi, |cell, _, _| (cell.x * 8).clamp(0, 255) as u8);
+        }
+        volume
+    };
+    for (what, old) in [("a ball", &body), ("thin walls", &walls)] {
+        for ratio in [1.11, 1.5, 2.0, 2.9, 4.0, 6.0] {
+            let to = old.voxel_size() * ratio;
+            let what = format!("{what}, ratio {ratio}");
+            let left = rescaled_slowly(old, to, old.world_bounds().expect("a body"));
+            let new = old.resampled(to);
+            assert!(
+                crate::testing::voxels_that_differ(&left, &new).0 > 0,
+                "{what}: no end was put back"
+            );
+            let (left, new) = (dressed(left), dressed(new));
+            let (was, is) = (crate::testing::meshes(&left), crate::testing::meshes(&new));
+            let differ = crate::testing::bricks_drawn_differently(&was, &is);
+            assert!(differ.is_empty(), "{what}: drawn differently: {differ:?}");
+        }
     }
-    let solid = old.resampled(1.0 / 1.9);
-    let middle = Volume::brick(&solid, BrickCoord::new(0, 0, 0)).expect("the solid is there");
-    let Brick::Dense(values) = middle else { panic!("stored as one value") };
-    assert_eq!(values[0], INSIDE * (0.5 / (1.0 / 1.9)));
+    let to = 0.375;
+    let left = rescaled_slowly(&walls, to, walls.world_bounds().expect("a body"));
+    let new = walls.resampled(to);
+    for step in 0..40 {
+        let from = Vec3::new(20.0, step as f32 * 0.4 - 8.0, 1.0);
+        let hit = crate::raycast::raycast(&new, from, Vec3::NEG_X, 60.0).expect("the body");
+        let cell = (hit.position / to).round().as_ivec3();
+        assert_eq!(new.crease_at(cell).to_bits(), left.crease_at(cell).to_bits(), "{cell}");
+    }
+}
+
+/// An end put back says there is no surface nearer than the end of the band,
+/// and there is none: a ray may step that far. Asked along rays, at every
+/// tenth of a voxel, of the same field with every value left as rescaled.
+///
+/// Not asked as where a ray lands: its shortest step is a quarter of a voxel,
+/// so whether it finds a wall it clips by less than that is where its steps
+/// happen to fall, whichever field it goes through (met here: a wall clipped
+/// 0.005 of a voxel deep).
+#[test]
+fn an_end_put_back_has_no_surface_nearer_than_it_says() {
+    let old = thin_walled(0.0);
+    let bounds = old.world_bounds().expect("a body");
+    for ratio in [1.11, 1.5, 2.0, 2.9, 4.0] {
+        let to = old.voxel_size() * ratio;
+        let (left, new) = (rescaled_slowly(&old, to, bounds), old.resampled(to));
+        let mut put_back = 0;
+        for way in 0..300 {
+            let from = Vec3::new(14.0, way as f32 * 0.086 - 13.0, way as f32 * 0.042 - 7.0);
+            let along = Vec3::new(-1.0, 0.01 * (way % 7) as f32, 0.02).normalize();
+            let read: Vec<(f32, f32)> = (0..(28.0 / (0.1 * to)) as usize)
+                .map(|step| from + along * (step as f32 * 0.1 * to))
+                .map(|at| (left.sample_world(at), new.sample_world(at)))
+                .collect();
+            for (step, (was, is)) in read.iter().enumerate() {
+                if is == was {
+                    continue;
+                }
+                put_back += 1;
+                let nearest = read[step..]
+                    .iter()
+                    .position(|(ahead, _)| (*ahead > 0.0) != (*was > 0.0))
+                    .map_or(f32::INFINITY, |steps| steps as f32 * 0.1);
+                assert!(
+                    nearest >= is.abs() - 0.1,
+                    "ratio {ratio}, ray {way}: {is} where the surface is {nearest} voxels on"
+                );
+            }
+        }
+        assert!(put_back > 1000, "ratio {ratio}: {put_back} reads were of an end put back");
+    }
+}
+
+/// The inside of a body made coarser is held as one value a brick, as the
+/// inside of the body it was made from is, and what is outside it is not held:
+/// a full brick has a voxel in it that is near the surface.
+#[test]
+fn a_coarser_body_does_not_fill_its_inside() {
+    let body = ball_at(0.5, Vec3::ZERO, 100.0);
+    for ratio in [1.11, 1.5, 2.0] {
+        let new = body.resampled(0.5 * ratio);
+        let radius = 100.0 / ratio;
+        // The end of the band, how far from it an end is left short, along
+        // the longest way across a voxel, and one for the rounding.
+        let near = NARROW_BAND / ratio + ends::CLEAR as f32 * 3.0_f32.sqrt() + 1.0;
+        for coord in new.brick_coords() {
+            let (lo, hi) = (coord.origin().as_vec3(), coord.max_voxel().as_vec3());
+            let least = Vec3::ZERO.clamp(lo, hi).length();
+            let most = lo.abs().max(hi.abs()).length();
+            if matches!(new.brick(coord), Some(Brick::Dense(_))) {
+                assert!(
+                    least < radius + near && most > radius - near,
+                    "ratio {ratio}: {coord:?} is full, and from {least} to {most} of {radius}"
+                );
+            }
+        }
+    }
 }
 
 pub(super) fn placement() -> impl Strategy<Value = Similarity> {
@@ -326,6 +494,28 @@ proptest! {
         let old = torn(seed);
         let to = old.voxel_size() * ratio;
         assert_same(&old.resampled(to), &resampled_slowly(&old, to), "resampled");
+    }
+
+    /// No brick of a body made coarser is held in full to say one value over
+    /// and over: whatever the field holds, none that came from an end does.
+    #[test]
+    fn a_coarser_field_holds_no_full_brick_of_one_value(
+        seed in any::<u64>(), ratio in float_in(1.001..=4.5),
+    ) {
+        let ball = ball_at(0.5, Vec3::splat((seed % 32) as f32), 20.0 + (seed % 50) as f32);
+        for (old, what) in [(ball, "a ball"), (torn(seed), "a torn body")] {
+            let new = old.resampled(old.voxel_size() * ratio);
+            for coord in new.brick_coords() {
+                let Some(Brick::Dense(values)) = new.brick(coord) else { continue };
+                let one = values.iter().all(|value| *value == values[0]);
+                // A torn body has bricks of one value in the band, which stay
+                // as they are stored everywhere: about to be written.
+                prop_assert!(
+                    !one || values[0].abs() < OUTSIDE / ratio * 0.999,
+                    "{what}: {coord:?} is {} throughout", values[0]
+                );
+            }
+        }
     }
 
     #[test]

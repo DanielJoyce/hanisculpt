@@ -35,8 +35,9 @@
 //! smaller and smaller boxes of it.
 //!
 //! What an end *becomes* is the map's to say. Coarsening, a resample
-//! rescales it to less than an end, and the brick is stored as the 32,768
-//! copies of that value it has always been.
+//! rescales it to less than an end, and nothing would take that for solid or
+//! for empty. So it is put back at the end wherever nothing drawn reads it,
+//! once all the bricks are made ([`ends`]).
 //!
 //! # What is read, a row at a time
 //!
@@ -48,7 +49,8 @@
 //! # To the bit
 //!
 //! What is stored, brick for brick and bit for bit, is what reading every
-//! voxel of every brick stores. The tests hold it to that loop, written out.
+//! voxel of every brick stores, the ends put back. The tests hold it to that
+//! loop, written out.
 
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
@@ -64,6 +66,8 @@ use crate::volume::Volume;
 
 // The mask and the paint, which are not blended. See `rebuild/sides.rs`.
 pub(crate) mod sides;
+// Where coarsening leaves the ends of the band. See `rebuild/ends.rs`.
+mod ends;
 
 /// Samples above which a new brick reads through the volume rather than
 /// gathering the old field first.
@@ -181,7 +185,7 @@ impl Volume {
         }
 
         let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
-        let built: Vec<(BrickCoord, Brick)> = coords
+        let mut built: Vec<(BrickCoord, Brick)> = coords
             .par_iter()
             .map_init(FieldRegion::new, |region, coord| {
                 self.rebuilt_brick(*coord, placed, region).map(|brick| (*coord, brick))
@@ -190,6 +194,10 @@ impl Volume {
             .inspect(|_| shared.iter().for_each(Shared::piece_done))
             .flatten()
             .collect();
+        let short = (held(placed, INSIDE), held(placed, OUTSIDE));
+        if short != (INSIDE, OUTSIDE) {
+            ends::put_back(&mut built, short);
+        }
         for (coord, brick) in built {
             new.insert_brick(coord, brick);
         }
@@ -242,13 +250,22 @@ impl Volume {
 
         let (lo, hi) = placed.reads(origin, end);
         if let Some(value) = self.one_end_in(lo, hi) {
-            let value = held(placed, value);
-            return if value == OUTSIDE {
-                None
-            } else if value == INSIDE {
-                Some(Brick::Uniform(INSIDE))
-            } else {
-                Some(Brick::dense_filled(value))
+            let becomes = held(placed, value);
+            // An end that falls short is an end again where all round the
+            // brick is at it too. `ends` would find the same of its voxels:
+            // it is asked here to spare most of the inside that, where it
+            // does.
+            let clear = IVec3::splat(ends::CLEAR);
+            let spares = becomes.abs() > ends::WORTH_ASKING;
+            let is_end = becomes == value
+                || spares && {
+                    let (lo, hi) = placed.reads(origin - clear, end + clear);
+                    self.one_end_in(lo, hi) == Some(value)
+                };
+            return match is_end {
+                true if value == OUTSIDE => None,
+                true => Some(Brick::Uniform(INSIDE)),
+                false => Some(Brick::dense_filled(becomes)),
             };
         }
 

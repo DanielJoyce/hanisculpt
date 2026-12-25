@@ -18,7 +18,9 @@
 //! paint, so that what is timed is the field; the same one painted all over
 //! and half masked, the rows that begin "painted"; and one of 3 mm painted and
 //! masked the same way, "small". And a taper of a plate half a voxel thick
-//! (issue 682). Each row is the least and the median of the
+//! (issue 682). The rows that begin "coarser" take the first ball, and the same
+//! one sculpted, to a larger voxel, and smooth what came of it (issue 681).
+//! Each row is the least and the median of the
 //! runs, and beside them the processor time a run took over every thread
 //! (Linux only, from the kernel's count of hundredths of a second). It uses
 //! the public interface alone, so the same file times the tree before a
@@ -38,7 +40,7 @@ use hani_core::orientation::{AxisRotation, Facing};
 use hani_core::paint::field::PaintRegion;
 use hani_core::pyramid::FormPyramid;
 use hani_core::region::FieldRegion;
-use hani_core::{Similarity, Volume};
+use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, Similarity, Stamp, Volume};
 
 /// Every bit of `value` into `sum`.
 fn fold(sum: &mut u64, value: u32) {
@@ -186,8 +188,46 @@ fn main() {
 
     rows("small: ", &painted(3.0));
 
+    coarser("coarser: the ball", &bare);
+    coarser("coarser: sculpted", &sculpted());
+
     distances("distances after ", &bare);
     distances("small: distances after ", &ball(3.0));
+}
+
+/// A body to a larger voxel, and the whole of what that made smoothed once: a
+/// pass over every brick it holds in detail (issue 681).
+fn coarser(which: &str, body: &Volume) {
+    for ratio in [1.11, 1.5, 2.0] {
+        let to = body.voxel_size() * ratio;
+        row(&format!("{which}, to {ratio} times"), || body.resampled(to));
+        row_of(
+            &format!("{which}, to {ratio} times, then smoothed"),
+            || body.resampled(to),
+            |mut coarse: Volume| {
+                coarse.smooth_all_over(0.5);
+                coarse
+            },
+        );
+    }
+}
+
+/// The ball with rings of Draw and of Crease laid round it.
+fn sculpted() -> Volume {
+    let mut body = ball(30.0);
+    let mut scratch = BrushScratch::new();
+    for ring in 0..5 {
+        let up = (ring as f32 - 2.0) * 0.45;
+        let kind = if ring % 2 == 0 { BrushKind::Draw } else { BrushKind::Pinch };
+        let brush = Brush { kind, radius: 3.0, strength: 0.8, ..Brush::default() };
+        for step in 0..60 {
+            let turn = step as f32 / 60.0 * std::f32::consts::TAU;
+            let normal = Vec3::new(turn.cos() * up.cos(), up.sin(), turn.sin() * up.cos());
+            let stamp = Stamp::new(normal * 30.0, normal, BrushDirection::Add);
+            brush.apply(&mut body, &stamp, &mut scratch);
+        }
+    }
+    body
 }
 
 /// What the application does after each of these, and nothing of making them.
