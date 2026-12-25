@@ -908,6 +908,20 @@ fn what_was_put_by_is_not_lost_to_a_press_before_it_lands() {
     assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
 }
 
+/// A work that a change has ended bars no other, though no frame has come to
+/// say that it is over.
+#[test]
+fn a_work_that_is_over_refuses_nothing_before_the_frame_that_says_so() {
+    let mut app = two_bodies();
+    let _held = resampling(&mut app);
+    update(&mut app, Message::MaskAllApplied);
+    assert!(app.long_work.is_running(), "a frame has come: {}", app.status);
+    update(&mut app, Message::Resample(1.0));
+    assert_eq!(app.status, "resampling to 1.000 mm");
+    settle_long_work(&mut app);
+    assert_eq!(app.doc.voxel_size(), 1.0, "{}", app.status);
+}
+
 /// Stop, on either: the document is as it was, the status line says so, what
 /// was copied is let go, and the next may be begun with the first worker still
 /// at its last piece. A stop that comes when the work is over does nothing.
@@ -1055,18 +1069,19 @@ fn a_gizmo_put_back_has_changed_nothing() {
 /// meshed to there and then.
 #[test]
 fn meshes_made_ahead_are_not_drawn_where_they_are_no_longer_right() {
-    let grouped = |app: &mut Hani| {
-        update(app, Message::BodyGrouped);
+    let combined = |app: &mut Hani| {
         let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect("a folder").id;
         update(app, Message::Boolean(super::super::BooleanMessage::Combine(folder)));
         assert!(app.doc.has_booleans(), "{}", app.status);
     };
     let creases = |app: &mut Hani| update(app, Message::ShowCavityToggled);
     type Change<'a> = &'a dyn Fn(&mut Hani);
-    let changes: [(&str, Change<'_>); 2] = [("creases", &creases), ("a folder", &grouped)];
+    let changes: [(&str, Change<'_>); 2] = [("creases", &creases), ("a folder", &combined)];
     for (what, change) in changes {
         for message in both() {
             let mut app = two_bodies();
+            // A folder made while it runs would end a resample.
+            update(&mut app, Message::BodyGrouped);
             let hold = app.long_work.hold_the_next();
             update(&mut app, message.clone());
             hold.let_it_work();
@@ -1077,6 +1092,7 @@ fn meshes_made_ahead_are_not_drawn_where_they_are_no_longer_right() {
                 // The history is what a Smooth adds its entry to.
                 continue;
             }
+            assert!(!app.status.contains("not "), "{what}, {message:?}: {}", app.status);
             let mut now = was;
             if app.shared.take_pool_reset_for_tests() {
                 now.clear();
