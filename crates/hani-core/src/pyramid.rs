@@ -167,7 +167,7 @@ impl Volume {
     /// Cost is proportional to the surface. Solid interior stays one value per
     /// brick and empty space stays absent.
     pub fn coarsened(&self) -> Volume {
-        let mut coarse = Volume::new(self.voxel_size() * 2.0);
+        let mut coarse = self.made_into(self.voxel_size() * 2.0);
         let dim = BRICK_DIM as i32;
 
         // Which coarse bricks can hold any of the coarse band, and which are

@@ -28,7 +28,8 @@
 //!
 //! Distances deeper than the band come from [`crate::reach`], spread twice:
 //! once from the masked surface and once from the rest. Near the surface,
-//! inside the band, `s` is the stored field itself, which is exact.
+//! inside the band, `s` is the stored field itself, which is exact, unless the
+//! reach finds the surface further off than it says ([`stored_is_true`]).
 //!
 //! A voxel is masked at half protection or more ([`crate::mask::masked`]),
 //! so a feathered mask's edge is the middle of its feather.
@@ -124,6 +125,20 @@ impl std::fmt::Display for ExtractError {
     }
 }
 
+/// How much further off than the stored value says, in voxels, the reach may
+/// find the surface for the value to be believed. More than the reach is out
+/// by in a body whose field is a distance and which has no inner corners: its
+/// plates are the same to the bit with this asked and without.
+const MOST_SHORT: f32 = 0.5;
+
+/// Whether `stored` is the distance to the surface, where the reach makes it
+/// `far`. Not past the band, and not near its end in a body made coarser, where
+/// the old end is kept as a value short of the new (issue 681): 2 at 1.5 times
+/// the voxel, however far in it is.
+fn stored_is_true(stored: f32, far: f32) -> bool {
+    stored.abs() < NARROW_BAND - 0.5 && far - stored.abs() < MOST_SHORT
+}
+
 impl Volume {
     /// The masked part of this body's surface thickened into a new body.
     /// This body is not changed.
@@ -199,11 +214,9 @@ impl Volume {
                             let to_rest = near_rest.distance(voxel).unwrap_or(f32::INFINITY);
                             let stored = self.sample_voxel(voxel);
                             // Exact within the band, the reach beyond it.
-                            let s = if stored.abs() < NARROW_BAND - 0.5 {
-                                stored
-                            } else {
-                                to_masked.min(to_rest).copysign(stored)
-                            };
+                            let far = to_masked.min(to_rest);
+                            let is_true = stored_is_true(stored, far);
+                            let s = if is_true { stored } else { far.copysign(stored) };
                             let slab = (s - outer).max(inner - s);
                             // Half the difference of the two distances: nought
                             // where they are equal, the wall square to the
@@ -218,9 +231,8 @@ impl Volume {
                             let to_rest = to_rest.min(limit);
                             let lateral = (to_masked - to_rest) * 0.5;
                             let front = s - outer;
-                            exact[brick_index(x, y, z)] = stored.abs() < NARROW_BAND - 0.5
-                                && front >= inner - s
-                                && front >= lateral;
+                            exact[brick_index(x, y, z)] =
+                                is_true && front >= inner - s && front >= lateral;
                             data[brick_index(x, y, z)] =
                                 slab.max(lateral).max(thin).clamp(INSIDE, OUTSIDE);
                         }
@@ -230,7 +242,7 @@ impl Volume {
             })
             .collect();
 
-        let mut out = Volume::new(voxel_size);
+        let mut out = self.made_into(voxel_size);
         let mut exact: FxHashMap<BrickCoord, Vec<bool>> = FxHashMap::default();
         for (coord, brick, kept) in built {
             out.insert_brick(coord, brick);
@@ -563,6 +575,66 @@ mod tests {
         assert!(!solid(&plate, -Vec3::Y * 10.0), "the unmasked side is not extracted");
         assert!(!solid(&plate, Vec3::X * 10.0), "the equator is unmasked");
         assert!(solid(&volume, Vec3::Y * 9.0), "the body is left as it was");
+    }
+
+    /// Where the faces of a plate round a ball of `radius` stand along `way`,
+    /// nearest the middle first.
+    fn faces_along(plate: &Volume, way: Vec3, radius: f32) -> Vec<f32> {
+        let step = plate.voxel_size() * 0.02;
+        let ats = |at: i32| radius * 0.6 + at as f32 * step;
+        let last = (radius * 0.8 / step) as i32;
+        (1..=last)
+            .filter(|at| solid(plate, way * ats(*at)) != solid(plate, way * ats(*at - 1)))
+            .map(ats)
+            .collect()
+    }
+
+    /// A few ways up from the middle, none near the equator.
+    fn ways_up() -> impl Iterator<Item = Vec3> {
+        (0..60).map(|at| {
+            let (up, turn) = (0.4 + at as f32 * 0.0095, at as f32 * 2.4);
+            let out = (1.0 - up * up).sqrt();
+            Vec3::new(out * turn.cos(), up, out * turn.sin())
+        })
+    }
+
+    /// A plate of a body made coarser is as thick as was asked. It was 2.4 and
+    /// 2.8 mm for 1.5: the old end of the band, 2 voxels on one lattice and 1.5
+    /// on the other, was taken for the distance however far off the surface was
+    /// (issue 681).
+    #[test]
+    fn a_plate_of_a_body_made_coarser_is_as_thick_as_asked() {
+        for times in [1.0, 1.11, 1.5, 2.0] {
+            let mut ball = Volume::new(0.125);
+            ball.seed_sphere(Vec3::ZERO, 12.0);
+            let mut coarse = ball.resampled(0.125 * times);
+            mask_where(&mut coarse, |world| world.y > 0.0);
+            let how =
+                Extraction { thickness_mm: 1.5, inward: 0.5, offset_mm: 0.0, feathered: false };
+            let plate = coarse.extracted(how).expect("extracted");
+            for way in ways_up() {
+                let faces = faces_along(&plate, way, 12.0);
+                let [low, high] = faces[..] else { panic!("{times} times, {way}: {faces:?}") };
+                let out = (high - low - 1.5).abs();
+                assert!(out < 0.5 * coarse.voxel_size(), "{times} times, {way}: {faces:?}");
+            }
+        }
+    }
+
+    /// The front of a plate that stands off the body inside the band is where
+    /// the stored field puts it, to a hundredth of a millimetre, and not where
+    /// the reach does.
+    #[test]
+    fn a_plate_two_voxels_off_has_its_front_where_the_field_puts_it() {
+        let how = Extraction { thickness_mm: 2.0, inward: 1.0, offset_mm: 0.5, feathered: false };
+        let plate = capped_ball().extracted(how).expect("extracted");
+        let mut worst = 0.0_f32;
+        for way in ways_up().filter(|way| way.y > 0.75) {
+            let faces = faces_along(&plate, way, 10.0);
+            let [_, front] = faces[..] else { panic!("{way}: {faces:?}") };
+            worst = worst.max((front - 10.5).abs());
+        }
+        assert!(worst < 0.01, "the front is {worst} mm out");
     }
 
     #[test]

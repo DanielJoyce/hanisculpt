@@ -52,7 +52,7 @@ impl Volume {
     /// different voxels. See the module documentation for why that is possible
     /// and what it does not preserve.
     pub fn rotated(&self, rotation: AxisRotation) -> Volume {
-        let mut rotated = Volume::new(self.voxel_size());
+        let mut rotated = self.made_into(self.voxel_size());
 
         // Which destination axis each source axis feeds, and whether the index
         // runs backwards along it. Resolved once for the whole volume rather

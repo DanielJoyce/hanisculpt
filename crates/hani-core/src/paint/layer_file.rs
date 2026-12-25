@@ -49,8 +49,9 @@ pub(crate) fn encode(bodies: &[Option<LayerState>]) -> Option<Vec<u8>> {
     encode_while(bodies, Wanted::ALWAYS).expect("nobody gives them up")
 }
 
-/// The section for these bodies' stacks, `None` for a plain one, or `None`
-/// when every body is plain. Given up as the paint's is
+/// The section for these bodies' stacks, each `None` for a body whose one
+/// layer says nothing of its own ([`super::layers::Layers::is_implicit`]), or
+/// `None` when every body's is. Given up as the paint's is
 /// ([`super::file::encode_while`]).
 pub(crate) fn encode_while(
     bodies: &[Option<LayerState>],
@@ -96,8 +97,8 @@ pub(crate) fn encode_while(
     Ok(Some(out))
 }
 
-/// Read a section back into a stack, or `None` for a plain one, for each of
-/// `bodies` bodies.
+/// Read a section back into a stack for each of `bodies` bodies, or `None` for
+/// one that had only the layer every body has.
 ///
 /// Each layer's paint is charged to `charge` brick by brick as it is read
 /// ([`super::file::decode`]), and then the most each stack can be put

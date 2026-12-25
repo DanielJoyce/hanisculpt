@@ -475,7 +475,7 @@ impl Volume {
             })
             .collect();
 
-        let mut out = Volume::new(voxel_size);
+        let mut out = self.made_into(voxel_size);
         let mut wanted = Vec::new();
         for (coord, brick) in built {
             if matches!(brick, Brick::Dense(_)) {

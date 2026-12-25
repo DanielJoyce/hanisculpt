@@ -99,7 +99,7 @@ open names its ticket, here and under "What the open stages still need".
 | A preset keeps its changes | **Done**, 2026-12-12, issue 372 | no mark on a changed preset; the lights are still written half a second after the last change (since issue 425, 2026-12-16, a close writes them as well) |
 | A layer's row chooses it | **Done**, 2026-12-12, issue 375 | a double press on a row does not begin a rename as a body's does (the second press lands in the active row's field only when it is on the name); the rows give no sign under the pointer but the pointer's hand; macOS and Windows were not run |
 | The dock's width, dragged | **Done**, 2026-12-12, issue 377 | the application does not know its window's width, so a window narrower than the dock and the rail gives the viewport nothing (the handle is still there to drag back); no narrower than 276, which the blocks were laid out for; the rail on the left is not dragged; a browser does not keep the width; the handle has no tip and no key; macOS and Windows were not run |
-| Performance | **Under way**, since 2026-11-24: [`PERFORMANCE.md`](PERFORMANCE.md); the common operations profiled side by side, 2026-12-23, issue 667, and the first of what it put in order: a merge's paint, and the paint a stroke carries, visit only the voxels that matter; the mask's and the paint's edits are planned and run across the cores; a field resampled, turned, scaled, shifted or deformed works out only what has surface in it; and the mask and the paint of a body resampled, turned, scaled or shifted, only what is not all one value; and the distances put back after one of these work out only the voxels that can still move, across the cores (issue 687); a body that leaves or moves no longer has the others meshed again (issue 713) | Its tickets, in `PERFORMANCE.md` and issue 62; the engine work the profile puts in order, issue 667 |
+| Performance | **Under way**, since 2026-11-24: [`PERFORMANCE.md`](PERFORMANCE.md); the common operations profiled side by side, 2026-12-23, issue 667, and the first of what it put in order: a merge's paint, and the paint a stroke carries, visit only the voxels that matter; the mask's and the paint's edits are planned and run across the cores; a field resampled, turned, scaled, shifted or deformed works out only what has surface in it; and the mask and the paint of a body resampled, turned, scaled or shifted, only what is not all one value; and the distances put back after one of these work out only the voxels that can still move, across the cores (issue 687); and a body made coarser holds its inside as one value a brick again (issue 681); a body that leaves or moves no longer has the others meshed again (issue 713); and a frame's meshes go to the graphics card in one upload, a large batch in about half the time until it has them (issue 723) | Its tickets, in `PERFORMANCE.md` and issue 62; the engine work the profile puts in order, issue 667 |
 | The sketch | **Done**, 2026-12-14, issues 385 to 390; a cable along it (stage K6), 2026-12-20, issue 571; a closed shape shades the surface seen that its cut takes, issue 399 (section 5.4); a stroke along a line is laid over the frames after Apply, 2026-12-23, issue 414: [`SKETCH.md`](SKETCH.md) | Each stage's own, in `SKETCH.md` |
 | The view's projection | **Built**, 2026-12-15, issue 416; what is left, issue 420 | the brush, the gizmo, the ring cut and the decal take the camera's sight lines and sizes but no test drives them orthographic; at the zoom floor a point far down a pick ray is drawn up to about 3 px off its pixel, made by unprojecting through the inverse of the whole matrix (`OrbitCamera::ray`), as on main; the shortcut is not in the keys table, which binds brushes only; a browser keeps neither setting; not seen on a screen; macOS and Windows were not run |
 | A number entered is kept, and a close keeps what is owed | **Done**, 2026-12-16, issues 425 and 374 | the pen's Pressure, Curve and Tilt (issue 268); a replay that quits does not flush; the puck's settings that fail to write say so only in the log |
@@ -146,10 +146,13 @@ open names its ticket, here and under "What the open stages still need".
   WebGPU only.
 - **Performance** (`PERFORMANCE.md`, issue 62) and **test time**
   (issues 199, 195): their tickets.
-- **Signing and distribution** (issue 181): no key is configured to sign
-  the update manifest in CI, so every build is published unsigned and no
-  installed copy is offered an update; the keys the application trusts
-  are the upstream author's. The packages are not signed by Apple or
+- **Signing and distribution** (issue 181): the application trusts the
+  maintainer's two keys since 2026-12-25, and `scripts/sign-release.sh`
+  signs with the live one and publishes nothing the application would
+  refuse. The release workflow has that key, so every build from this one
+  on is signed; a copy from before it is never offered one. Not done:
+  the standby's copies tried, and one update watched on a desktop. The
+  packages are not signed by Apple or
   Microsoft; what was weighed is the Microsoft Store (MSIX), SignPath's
   free signing for open source, and Apple's developer programme at 99 USD
   a year, and nothing is chosen.
