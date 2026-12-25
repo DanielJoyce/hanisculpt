@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A close that waits for a save, on a disk that does not answer (issue
+//! 747).
+//!
+//! What closes the window waits for the saves under way
+//! ([`Hani::held_for_a_save`]), and a save is never given up. A disk that
+//! never answers, a network folder that is gone say, then left no way out
+//! but ending the application from outside. So once a close has waited
+//! [`PATIENCE`], a card names what is not written and offers to close
+//! without it. The window's timer raises it (`Hani::next_due`,
+//! [`Hani::woken`]), and the save's answer takes it away: the close then goes
+//! on as it would have.
+//!
+//! *Keep waiting* puts the card away until the window is asked to close
+//! again. *Close without waiting* asks nothing more, waits for no thread and
+//! touches no autosave: the crash net of before the save stands, and the
+//! next start offers it. If the disk answers before the process is gone, the
+//! file is written all the same.
+
+use std::time::Duration;
+
+use iced::window::Id;
+use iced::{Element, Task};
+use web_time::Instant;
+
+use super::panel::{Reply, question_card};
+use super::{Hani, saving};
+use crate::message::{CloseChoice, ConfirmChoice, Message};
+use crate::theme;
+
+/// How long a close waits for the disk before it asks, or, where nothing
+/// anybody wants is still to be written, before it goes on.
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
+
+/// How far a close that waits for a save has come.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CloseWaits {
+    /// None waits.
+    #[default]
+    Not,
+    Since(Instant),
+    /// It has waited long, and the card is up.
+    Offered,
+    /// The card was answered with *Keep waiting*.
+    AsTold,
+}
+
+impl Hani {
+    /// The window that is to close once the saves under way are answered,
+    /// asked for by itself or by the answer to the unsaved-work prompt.
+    fn window_waiting_to_close(&self) -> Option<Id> {
+        if !self.saves.under_way() {
+            return None;
+        }
+        let prompted = || self.confirm.as_ref().and_then(super::PendingAction::closes);
+        let held = self.saves.held().iter().find_map(|message| match message {
+            Message::CloseRequested(id)
+            | Message::UpdateInstallRequested(id)
+            | Message::UpdateInstalled(id, _) => Some(*id),
+            Message::ConfirmAnswered(ConfirmChoice::Discard) => prompted(),
+            _ => None,
+        });
+        held.or_else(|| self.saves.go_on().then(prompted).flatten())
+    }
+
+    /// Something was asked for that waits for the saves. If it closes the
+    /// window its wait begins; asked again after a long one, the card is up
+    /// at once.
+    pub(super) fn note_a_close_that_waits(&mut self) {
+        if self.window_waiting_to_close().is_none() {
+            return;
+        }
+        self.saves.close = match self.saves.close {
+            CloseWaits::Not => CloseWaits::Since(Instant::now()),
+            CloseWaits::Since(since) if since.elapsed() < PATIENCE => CloseWaits::Since(since),
+            _ => CloseWaits::Offered,
+        };
+    }
+
+    /// When a close will have waited long, for the window's timer.
+    pub(super) fn close_offered_at(&self) -> Option<Instant> {
+        match self.saves.close {
+            CloseWaits::Since(since) => self.window_waiting_to_close().map(|_| since + PATIENCE),
+            _ => None,
+        }
+    }
+
+    /// Put the card up if a close has waited long at `now`.
+    pub(super) fn offer_to_close(&mut self, now: Instant) {
+        if self.close_offered_at().is_some_and(|due| due <= now) {
+            self.saves.close = CloseWaits::Offered;
+        }
+    }
+
+    /// Whether the card is up.
+    pub(super) fn offers_to_close(&self) -> bool {
+        self.saves.close == CloseWaits::Offered && self.window_waiting_to_close().is_some()
+    }
+
+    /// Escape: keep waiting, if the card is up.
+    pub(super) fn close_offer_escaped(&mut self) -> bool {
+        let up = self.offers_to_close();
+        if up {
+            self.saves.close = CloseWaits::AsTold;
+        }
+        up
+    }
+
+    /// The card, answered.
+    pub(super) fn close_answered(&mut self, choice: CloseChoice) -> Task<Message> {
+        let Some(id) = self.window_waiting_to_close() else {
+            return Task::none();
+        };
+        match choice {
+            CloseChoice::Wait => {
+                self.saves.close = CloseWaits::AsTold;
+                Task::none()
+            }
+            CloseChoice::Close => {
+                log::warn!("closed with {} not written", self.saves.not_written());
+                // Nobody hears of the saves any more, nor waits for them:
+                // what the flush ends may ask for room beside their copies.
+                self.saves = saving::Saves::default();
+                self.confirm = None;
+                let flushed = self.flush_settings();
+                if cfg!(target_arch = "wasm32") {
+                    self.leave_to_the_host();
+                    return flushed;
+                }
+                flushed.chain(iced::window::close(id))
+            }
+        }
+    }
+
+    pub(super) fn close_offer_card(&self) -> Option<Element<'_, Message>> {
+        self.offers_to_close().then(|| {
+            question_card(
+                "Still saving",
+                format!(
+                    "Not written yet: {}. Closing now may lose that work.",
+                    self.saves.not_written()
+                ),
+                [
+                    Reply {
+                        label: "Keep waiting",
+                        what: "Close once it is written",
+                        sends: Message::CloseAnswered(CloseChoice::Wait),
+                        style: theme::tool_button_active,
+                    },
+                    Reply {
+                        label: "Close without waiting",
+                        what: "Close now, written or not",
+                        sends: Message::CloseAnswered(CloseChoice::Close),
+                        style: theme::danger_button,
+                    },
+                ],
+            )
+        })
+    }
+}

@@ -267,6 +267,10 @@ impl Hani {
         if let Some(over) = self.snip_overlay().or_else(|| self.snip_card()) {
             return stack![body, over, self.resize_frame()].into();
         }
+        // A close that waits long for a save. See `app/close_waits.rs`.
+        if let Some(card) = self.close_offer_card() {
+            return stack![body, card, self.resize_frame()].into();
+        }
         if self.welcome {
             return stack![body, self.welcome_card(), self.resize_frame()].into();
         }
