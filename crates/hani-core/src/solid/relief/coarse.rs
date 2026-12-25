@@ -486,7 +486,7 @@ mod tests {
     use glam::Mat3;
     use proptest::prelude::*;
 
-    use super::super::leaning_tests::{MIDDLE, bumps, flat, held_out};
+    use super::super::leaning_tests::{MIDDLE, bumps, flat, held_out, slab};
     use super::super::{BuiltInMap, LEVELS, Relief, VectorMap};
     use super::*;
     use crate::MaskOp;
@@ -664,6 +664,35 @@ mod tests {
         Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");
         every_voxel(&mut plain, &stamp);
         assert_same_bits(&volume, &plain, "held out past the plate");
+    }
+
+    /// The blocks hold to the threshold the voxels do ([`LEANS`]): a mushroom
+    /// whose cap goes past all four edges is, on a flat and over the end of a
+    /// slab, what it is with every voxel asked. A block passed over when it
+    /// leans out by up to a quarter of a voxel, where a voxel counts from a
+    /// thousandth, is seen here (issue 707).
+    #[test]
+    fn the_blocks_hold_to_the_threshold_of_the_voxels() {
+        let stud = BuiltInMap::Stud.map();
+        let map = VectorMap::from_fn(65, |u, v| {
+            // The stud's cap goes 0.56 out from its middle, and here 1.34.
+            let (at, moved) = (Vec3::new(u, v, 0.0), stud.sample(u, v));
+            let wider = 1.0 + 1.4 * (moved.z / 0.42).clamp(0.0, 1.0);
+            (at + moved) * Vec3::new(wider, wider, 1.2) - at
+        });
+        let relief = Relief::at(&map, &LEVELS[..2]).expect("a shape");
+        assert!(relief.lean > 0.2, "the cap leans out by {}", relief.lean);
+        for body in [flat, || slab(0, 80)] {
+            let (mut volume, mut plain) = (body(), body());
+            volume.begin_stroke();
+            plain.begin_stroke();
+            let heights = Heights::under(&volume, &relief, MIDDLE, Mat3::IDENTITY, 32.0);
+            let stamp = Draped::on(&relief, &heights, MIDDLE, Mat3::IDENTITY, 32.0, 1.0, false)
+                .expect("a stamp");
+            Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");
+            every_voxel(&mut plain, &stamp);
+            assert_same_bits(&volume, &plain, "a mushroom wider than its square");
+        }
     }
 
     /// The blocks a stamp asks are those near what it does, and not its box:

@@ -1505,10 +1505,10 @@ mod tests {
             for index in 0..side * side * side {
                 let cell =
                     glam::IVec3::new(index % side, index / side % side, index / (side * side));
-                volume.mask_mut().write(origin + cell, level);
+                volume.mask_mut_unrecorded().write(origin + cell, level);
             }
         }
-        volume.mask_mut().collapse();
+        volume.mask_mut_unrecorded().collapse();
         volume.take_dirty(&mut Vec::new());
         (volume, middle, ball)
     }
@@ -1827,7 +1827,7 @@ mod tests {
 
         // Everything protected: the stamp changes nothing at all.
         let mut masked = ball();
-        masked.mask_mut().set_inverted(true);
+        masked.mask_mut_unrecorded().set_inverted(true);
         let untouched = masked.duplicated(IVec3::ZERO);
         compound.apply(&mut masked, &stamp, None, &mut BrushScratch::new());
         assert_same_field(&masked, &untouched, "a crease cut through full protection");

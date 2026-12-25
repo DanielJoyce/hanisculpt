@@ -245,6 +245,8 @@ impl Hani {
     /// returns no task), so there is nothing to hand on; the assertion says
     /// so, for the day one does.
     pub(super) fn put_document(&mut self, doc: Document) {
+        // Nobody wants a crash net of what goes. See `app/autosave.rs`.
+        self.give_up_autosave();
         let (_, paid) = self.replace_document(|_| doc);
         // An answer that let the document go was about the one that went.
         self.let_go = None;

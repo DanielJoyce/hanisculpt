@@ -125,9 +125,7 @@ impl Hani {
             };
             let stale: Vec<hani_core::BrickCoord> = previous.brick_coords().collect();
             if let Some(landed) = self.doc.volume_mut(source) {
-                for coord in stale {
-                    landed.mark_dirty(coord);
-                }
+                landed.mark_where_it_was(stale);
             }
             self.thumbs.geometry_changed(source);
             before.push(Change::WholeVolume { body: source, volume: Box::new(previous) });

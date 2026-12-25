@@ -1193,6 +1193,29 @@ mod tests {
         masked.begin_stroke();
         Join::new().add(&mut masked, &knob(8.0), How::ADD);
         assert!(masked.end_stroke().is_none(), "a solid was joined under the mask");
+
+        // Under a mask of part, by the part it lets through: 155 in 255 of
+        // the way from what was there to the solid's own distance, deep in the
+        // solid as much as by its surface, added to nothing and cut out of a
+        // block, which is the same with the sign turned.
+        for (cut, sign) in [(false, 1.0), (true, -1.0)] {
+            let mut part = Volume::new(1.0);
+            let (lo, hi) = (IVec3::splat(28), IVec3::splat(100));
+            if cut {
+                part.edit_voxels(lo, hi, |_, _, _| INSIDE);
+            }
+            part.edit_mask(lo, hi, |_, _, _| 100);
+            part.begin_stroke();
+            Join::new().add(&mut part, &knob(14.0), How { cut, blend: 0.0 });
+            for (across, solid) in [(0.0, -3.0), (13.0, -1.0), (14.0, 0.0), (15.0, 1.0)] {
+                let holds = part.sample_world(CENTRE + Vec3::Y * RADIUS + Vec3::X * across);
+                let want = sign * (3.0 - (3.0 - solid) * 155.0 / 255.0);
+                assert!(
+                    (holds - want).abs() < 1e-4,
+                    "cut {cut}, {across} voxels from the middle: {holds} for {want}"
+                );
+            }
+        }
     }
 
     /// A soft join eases the corner where the solid meets the body and

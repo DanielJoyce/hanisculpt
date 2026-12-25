@@ -14,7 +14,7 @@ use crate::body::Document;
 use crate::brush::{MirrorAxis, Symmetry, SymmetryFrame};
 use crate::generate::feathered;
 use crate::outline::EDGES_READ;
-use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
+use crate::testing::{Marks, assert_same_field, meshes};
 use crate::undo::{History, UndoOutcome};
 
 /// A frame turned by three angles, with its origin where asked.
@@ -1052,7 +1052,7 @@ fn a_mask_through_a_sweep_spares_exactly_what_it_protects() {
     assert!(after.sample_world(Vec3::new(-8.0, -8.0, 0.0)) > 0.0, "the unmasked corner was spared");
 
     let mut all = ball(voxel, Vec3::ZERO, 20.0);
-    all.mask_mut().set_inverted(true);
+    all.mask_mut_unrecorded().set_inverted(true);
     let counts = all.clip_sweep(&column);
     assert_eq!(counts.changed, 0, "Mask All let the cut through");
     assert!(counts.spared_by_mask > 0, "Mask All reported nothing spared");
@@ -1086,30 +1086,26 @@ fn undo_restores_the_field_exactly() {
 
 /// A cut marks every brick it leaves drawn differently, and so does its undo:
 /// the ones it goes through, the ones it drops and the ones beside them that
-/// read across.
+/// read across. Neither marks one that reads nothing it changed.
 #[test]
 fn a_cut_and_its_undo_mark_what_they_draw_differently() {
     for (what, sweep) in sweeps() {
         let mut doc = Document::from_volume(ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0));
         let id = doc.active();
         let visible = vec![true; doc.nodes().len()];
-        let mut marked = Vec::new();
-        doc.volume_mut(id).unwrap().take_dirty(&mut marked);
         let whole = meshes(doc.volume(id).unwrap());
+        let mut marks = Marks::of(doc.volume_mut(id).unwrap());
 
         let entry = doc.clip_cutters(&[Cutter::Sweep(sweep)], &visible).entry.unwrap();
-        doc.volume_mut(id).unwrap().take_dirty(&mut marked);
-        let cut = meshes(doc.volume(id).unwrap());
-        assert!(whole != cut, "{what}: nothing was cut");
-        assert_marked_where_drawn_differently(&whole, &cut, &marked, what);
+        let (_, differently) = marks.hold(doc.volume_mut(id).unwrap(), what);
+        assert!(differently > 0, "{what}: nothing was cut");
 
         let mut history = History::new(256 * 1024 * 1024);
         history.push(entry);
         assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
-        doc.volume_mut(id).unwrap().take_dirty(&mut marked);
+        marks.hold(doc.volume_mut(id).unwrap(), what);
         let undone = meshes(doc.volume(id).unwrap());
         assert!(undone == whole, "{what}: undo did not put it back");
-        assert_marked_where_drawn_differently(&cut, &undone, &marked, what);
     }
 }
 

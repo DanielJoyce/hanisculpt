@@ -696,7 +696,7 @@ fn an_empty_volume_draws_nothing() {
 
     let mut volume = Volume::new(VOXEL_SIZE);
     // Touch a brick without putting a surface in it.
-    volume.mark_dirty(BrickCoord(IVec3::ZERO));
+    volume.mark_where_it_was([BrickCoord(IVec3::ZERO)]);
     upload_dirty(&mut renderer, &harness.device, &harness.queue, &mut volume);
 
     let (lit, _) = coverage(&harness.frame(&renderer));

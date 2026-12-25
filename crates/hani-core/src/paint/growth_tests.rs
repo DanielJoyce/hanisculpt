@@ -38,7 +38,7 @@ fn a_brick_wholly_under_the_mask_is_not_counted() {
     let open = the_coat_s_bricks(&volume);
     assert!(open > 0, "a coat over the open surface was counted nothing");
 
-    volume.mask_mut().set_inverted(true);
+    volume.mask_mut_unrecorded().set_inverted(true);
     assert!(volume.mask().protects_everything(), "this is not Mask All");
     assert_eq!(the_coat_s_bricks(&volume), 0, "a coat under Mask All was counted");
     volume.add_layer("Coat", super::layers::Blend::Normal).expect("room");
@@ -104,7 +104,7 @@ fn what_the_ceiling_asks_cost() {
         let mut masked = crate::volume::Volume::new(voxel);
         masked.seed_sphere(Vec3::ZERO, 30.0);
         masked.base_coat([200, 20, 20]);
-        masked.mask_mut().set_inverted(true);
+        masked.mask_mut_unrecorded().set_inverted(true);
         let (masked_coat, n4) = each(|| {
             let bricks: Vec<BrickCoord> = masked.paintable_bricks().collect();
             std::hint::black_box(masked.paint_growth(&PaintChange::Laid(bricks)));

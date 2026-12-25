@@ -189,6 +189,7 @@ impl<T: Copy> Voxels<T> {
 
     /// Whether these are the very same voxels as `other`'s and not a copy:
     /// then they are equal, and nothing need be read to know it.
+    #[cfg(test)]
     pub(crate) fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }

@@ -285,6 +285,10 @@ fn two_stores_are_one_after_the_other() {
         let work = browser.work();
         browser.store("Two");
         assert_eq!(browser.it.app.saves.waiting(), 1, "both were handed over at once");
+        // The answer is a message, so waiting for it here would never end, and
+        // does not lose it.
+        drop(browser.it.app.settle_saves());
+        assert!(browser.it.app.saves.under_way(), "{case}: a store was dropped for the wait");
         browser.it.send(Message::NewSculpt);
         // Not its turn, so nobody's answer.
         browser.answer("Two", Ok(()));

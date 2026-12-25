@@ -79,9 +79,9 @@ use crate::progress::Steps;
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid};
-use crate::volume::VolumeStats;
 use crate::volume::plan::Visit;
 use crate::volume::side_write::{Recorded, write_bricks};
+use crate::volume::{Altered, VolumeStats};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
@@ -323,7 +323,7 @@ impl MaskBrick {
 ///
 /// See the module documentation for where this lives and why. Reachable only
 /// THROUGH the volume that owns it, via [`crate::Volume::mask`] and
-/// [`crate::Volume::mask_mut`]: no expression can hand the mesher, the
+/// [`crate::Volume::mask_mut_unrecorded`]: no expression can hand the mesher, the
 /// serialiser or the brush the wrong body's. Those two accessors are `pub`
 /// rather than `pub(crate)` -- see their own documentation for what that gave
 /// up and why it was not the load-bearing half.
@@ -651,7 +651,7 @@ impl MaskField {
     }
 
     /// Rewrite the protection of the visited bricks, each over the box its
-    /// visit gives, and say which changed: how every edit of a box of the mask
+    /// visit gives, and say what changed: how every edit of a box of the mask
     /// is written. See [`crate::volume`]'s `edit_mask_bricks`.
     pub(crate) fn edit_bricks<T: Send>(
         &mut self,
@@ -659,21 +659,21 @@ impl MaskField {
         visits: &mut [Visit<T>],
         voxel_size: f32,
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
-    ) -> Vec<bool> {
+    ) -> Vec<Altered> {
         let inverted = self.inverted;
-        let changed = write_bricks(&mut self.bricks, recorder, visits, |visit, brick| {
+        let altered = write_bricks(&mut self.bricks, recorder, visits, |visit, brick| {
             let Visit { coord, lo, hi, state } = visit;
             brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
                 let protection = resolved(brick.held(index), inverted);
                 let position = voxel.as_vec3() * voxel_size;
                 let next = edit(state, voxel, index, position, protection);
                 brick.put(index, resolved(next, inverted));
-            });
+            })
         });
-        if changed.contains(&true) {
+        if altered.iter().any(|altered| !altered.is_none()) {
             self.touch();
         }
-        changed
+        altered
     }
 
     /// Sum of the resolved protection over one brick, in units of one voxel.

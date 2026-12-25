@@ -684,6 +684,14 @@ mod tests {
             stats.dense_bricks,
             volume.stats().dense_bricks
         );
+        // A coarse brick with nothing but solid under it and no surface near.
+        // Bricks alone, eight solid ones: with the surface a body has it
+        // would be 56 more, and the ball above has no such brick.
+        let mut deep = Volume::new(1.0);
+        for at in (0..8).map(|at| IVec3::new(at & 1, at >> 1 & 1, at >> 2)) {
+            deep.insert_brick(BrickCoord(at), Brick::Uniform(INSIDE));
+        }
+        assert_eq!(deep.coarsened().sample_voxel(IVec3::splat(16)), INSIDE, "the deep is empty");
     }
 
     #[test]
