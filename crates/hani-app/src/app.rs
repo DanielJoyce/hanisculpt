@@ -3283,8 +3283,8 @@ impl Hani {
                 // page rather than handing them something that will not work.
                 if offer.requires_reinstall || offer.payload.is_none() {
                     self.status = format!(
-                        "build {} needs a full download -- {}",
-                        offer.build,
+                        "{} needs a full download -- {}",
+                        offer.name(),
                         crate::links::RELEASE_PAGE
                     );
                     return Task::none();
@@ -3308,7 +3308,7 @@ impl Hani {
                     return Task::none();
                 };
                 self.downloading_update = true;
-                self.status = format!("downloading build {}…", offer.build);
+                self.status = format!("downloading {}…", offer.name());
                 return Task::perform(
                     async move { crate::update::download(&offer, &into).map_err(|why| why.to_string()) },
                     Message::UpdateDownloaded,

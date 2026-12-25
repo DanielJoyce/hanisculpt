@@ -162,6 +162,12 @@ rule "so has the next" signs 1006 live 10060 0
 rule "a rollback names the older build at a higher seq" signs 1005 live 10061 0
 rule "the next build has its own number after a rollback" signs 1007 live 10070 0
 rule "a run that is run again takes the next number" signs 1007 live 10071 0
+rule "with no version given the manifest has none" lacks "version = "
+keep
+rule "a version that is given is in the manifest" signs 1007 live 10072 0 --version 0.2.0-beta
+rule "as it was given" grep -qx "version = 0.2.0-beta" "$live"
+rule "a version that is none is refused" refuses "must be a version" 1007 live 0 --version "two words"
+again
 rule "a key of another epoch is refused" refuses "not the secret half" 1007 live 1
 rule "a key update.rs does not trust is refused" refuses "not the secret half" 1007 standby 0
 rule "an epoch update.rs does not have is refused" refuses "found no one key" 1007 live 7

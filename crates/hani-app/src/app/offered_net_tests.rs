@@ -432,6 +432,7 @@ fn restart(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
     app.downloaded_update = Some(scratch.join("staged"));
     app.offer = Some(crate::update::Offer {
         build: 2,
+        version: None,
         running: 1,
         known_bad: false,
         requires_reinstall: false,
