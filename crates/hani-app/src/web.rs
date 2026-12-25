@@ -66,19 +66,31 @@ pub async fn stored() -> Result<Vec<Stored>, String> {
     Err(NOT_HERE.to_string())
 }
 
-/// Keep a sculpt's bytes in the browser under `name`, over any of that name.
-pub async fn store(name: String, bytes: Vec<u8>) -> Result<(), String> {
+/// Why a browser did not keep a sculpt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotStored {
+    /// Another is kept under that name, and was not to be written over.
+    Taken,
+    /// It would not, in its own words.
+    Refused(String),
+}
+
+/// Keep a sculpt's bytes in the browser under `name`: with `over`, over any
+/// of that name, and otherwise only if there is none, which is looked at in
+/// the write itself, so that nothing can take the name between.
+pub async fn store(name: String, bytes: Vec<u8>, over: bool) -> Result<(), NotStored> {
     #[cfg(target_arch = "wasm32")]
     {
-        wasm_bindgen_futures::JsFuture::from(glue::hani_store_put(&name, &bytes))
-            .await
-            .map(drop)
-            .map_err(said)
+        let answer =
+            wasm_bindgen_futures::JsFuture::from(glue::hani_store_put(&name, &bytes, over))
+                .await
+                .map_err(|error| NotStored::Refused(said(error)))?;
+        if answer.as_string().as_deref() == Some("taken") { Err(NotStored::Taken) } else { Ok(()) }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        drop((name, bytes));
-        Err(NOT_HERE.to_string())
+        drop((name, bytes, over));
+        Err(NotStored::Refused(NOT_HERE.to_string()))
     }
 }
 
@@ -243,11 +255,16 @@ function within(mode, work) {
     t.onabort = () => { db.close(); failed(t.error || new Error("the browser stopped the save")); };
   }));
 }
-export function hani_store_put(name, bytes) {
+export function hani_store_put(name, bytes, over) {
   const copy = bytes.slice();
-  return within("readwrite", (t) => {
-    t.objectStore("about").put({ name, saved: Date.now(), size: copy.length });
-    t.objectStore("bytes").put(copy, name);
+  return within("readwrite", (t, answer) => {
+    const put = () => {
+      t.objectStore("about").put({ name, saved: Date.now(), size: copy.length });
+      t.objectStore("bytes").put(copy, name);
+    };
+    if (over) { put(); return; }
+    const asked = t.objectStore("about").getKey(name);
+    asked.onsuccess = () => { if (asked.result === undefined) { put(); } else { answer("taken"); } };
   });
 }
 export function hani_store_get(name) {
@@ -312,7 +329,7 @@ export function hani_warn_on_leaving(warn) {
 }
 "#)]
     extern "C" {
-        pub fn hani_store_put(name: &str, bytes: &[u8]) -> js_sys::Promise;
+        pub fn hani_store_put(name: &str, bytes: &[u8], over: bool) -> js_sys::Promise;
         pub fn hani_store_get(name: &str) -> js_sys::Promise;
         pub fn hani_store_delete(name: &str) -> js_sys::Promise;
         pub fn hani_store_list() -> js_sys::Promise;

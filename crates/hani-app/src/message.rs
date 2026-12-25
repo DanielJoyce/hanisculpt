@@ -168,8 +168,12 @@ pub enum ShelfMessage {
     SaveHere,
     Saved {
         name: String,
-        result: Result<(), String>,
+        result: Result<(), crate::web::NotStored>,
     },
+    /// The name was taken: write over the sculpt that has it.
+    ReplaceTaken,
+    /// The name was taken: back to the name, and nothing is written.
+    NameAgain,
     /// Open a kept sculpt, asking first if there is work to lose.
     Open(String),
     /// A kept sculpt to the computer.
