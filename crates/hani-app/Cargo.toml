@@ -100,16 +100,18 @@ env_logger.workspace = true
 # as X11, so a paste works in either session.
 arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
 # The updater's signature check, and the only new crate the updater costs.
-# ZERO transitive dependencies -- Ed25519 and Blake2b are implemented inline in
-# about 2.5k lines, MIT. Version pinned exactly rather than caret-bounded:
-# cargo has no release-age gate the way npm and bun do on this machine, so the
-# lockfile diff for this one gets read by hand.
+# MIT, one package and ZERO dependencies: SLH-DSA-SHA2-128s, which is what the
+# keys in `src/update.rs` are, with the SHA-256 it is built on, and the Ed25519
+# and Blake2b of the older format, all in 3,841 lines with its tests (counted in
+# 0.3.2). 0.2 knew the older format alone (issue 181). Version pinned exactly
+# rather than caret-bounded: cargo has no release-age gate, so the lockfile diff
+# for this one gets read by hand.
 #
-# `ed25519-dalek` was the alternative and is rejected: it gives a bare
-# primitive, so the container format, the key-id check and the prehash would
-# all have to be reinvented here, badly, in the one code path whose output gets
-# made executable.
-minisign-verify = "=0.2.5"
+# A crate of the bare primitive (`slh-dsa`, `ed25519-dalek`) is rejected: the
+# container format, the key-id check and what of the comment is signed would all
+# have to be reinvented here, badly, in the one code path whose output gets made
+# executable.
+minisign-verify = "=0.3.2"
 # No HTTP library: the printer is asked over a socket of our own and the
 # updater runs the system's `curl` (`src/net.rs`). `ureq`, rustls and its
 # root certificates went on 2026-11-27 with the TinkerAtlas bug report, its

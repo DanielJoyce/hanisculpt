@@ -12,3 +12,7 @@
 # The whole directory rather than `*.obj`, so a golden added later is covered
 # by default instead of by remembering.
 crates/hani-core/tests/fixtures/** -text
+
+# The updater's signed fixtures, for the same reason: a signature is over the
+# bytes, and a line end git changed would make every one of them false.
+crates/hani-app/src/update/signed/** -text

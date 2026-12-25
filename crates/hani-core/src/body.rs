@@ -136,11 +136,10 @@ struct BodyData {
 /// - the stats are summed by [`Document::totals`], which walks the brick maps
 ///   exactly as the single-volume code it replaced did, and a cache with one
 ///   writer and one reader would buy nothing but a way for the two to disagree;
-/// - the tight surface box comes from [`Volume::surface_bounds`], which scans
-///   every dense brick and whose own documentation forbids calling it per
-///   frame. Held here it would have to be refreshed on every remesh, which is
-///   to say on every pointer event of every stroke: a full-model scan per
-///   event. Its callers -- the mirror-straddle refusal, the resize readout --
+/// - the tight surface box comes from [`Volume::surface_bounds`], which reads
+///   the outermost bricks and is not for each frame. Held here it would have to
+///   be refreshed on every remesh, which is to say on every pointer event of
+///   every stroke. Its callers -- the mirror-straddle refusal, the resize readout --
 ///   are user actions and pay for it there;
 /// - the radius is [`Volume::content_radius`] over the box below.
 ///

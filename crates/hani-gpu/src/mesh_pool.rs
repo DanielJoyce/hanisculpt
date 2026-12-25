@@ -3,13 +3,13 @@
 //! A shared vertex and index buffer that bricks own slices of.
 //!
 //! Each brick's mesh lives in a suballocation of one large buffer, so a remesh
-//! writes into that slice instead of creating a buffer. Nothing here allocates
-//! GPU memory after startup: the two big buffers are made once and the
-//! suballocator hands out and reclaims ranges inside them.
+//! writes into that slice instead of creating a buffer. The big buffers are made
+//! once each, and the suballocator hands out and reclaims ranges inside them. How
+//! the bytes get there is `crate::staging`'s.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use glam::Vec3;
+use glam::{Vec3, Vec3A};
 pub use hani_core::NodeId;
 use hani_core::{BrickCoord, BrickMesh, Vertex};
 use rustc_hash::FxHashMap;
@@ -17,6 +17,8 @@ use rustc_hash::FxHashMap;
 use crate::frustum::Frustum;
 // The hierarchy's Explode: per-body view offsets. See `crate::spread`.
 use crate::spread::Spread;
+// How a block's bytes get to the card. See `crate::staging`.
+use crate::staging::{Load, Staging};
 
 /// Vertices ONE buffer of the pool holds. At 24 bytes each this is 264 MB.
 ///
@@ -50,7 +52,7 @@ pub const INDEX_CAPACITY: u64 = 66_000_000;
 /// **And four more for the body's paint**: a colour and a coverage, as
 /// `hani_core::paint::field` stores them. A second `Unorm8x4` in the same
 /// buffer and not a fourth buffer, because the two are written by the one
-/// upload from the one staging vector and can never be out of step.
+/// upload from the one mesh and can never be out of step.
 ///
 /// **And four more for the finish** (2026-11-28): how metal, how much of
 /// that flakes, how much under a varnish's clear coat and how rough the
@@ -265,6 +267,14 @@ impl BlockAllocator {
     }
 }
 
+/// What every buffer of the pool is for besides the draw. The tests read them
+/// back.
+const WRITTEN: wgpu::BufferUsages = if cfg!(test) {
+    wgpu::BufferUsages::COPY_DST.union(wgpu::BufferUsages::COPY_SRC)
+} else {
+    wgpu::BufferUsages::COPY_DST
+};
+
 /// One vertex buffer and its index buffer, with the allocators over them.
 ///
 /// Three buffers rather than two since the mask landed. The attributes are
@@ -293,19 +303,19 @@ impl BufferPair {
             vertices: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("hani brick vertices"),
                 size: vertices * size_of::<Vertex>() as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::VERTEX | WRITTEN,
                 mapped_at_creation: false,
             }),
             indices: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("hani brick indices"),
                 size: indices * size_of::<u32>() as u64,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::INDEX | WRITTEN,
                 mapped_at_creation: false,
             }),
             attributes: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("hani brick attributes"),
                 size: vertices * ATTRIBUTE_BYTES,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::VERTEX | WRITTEN,
                 mapped_at_creation: false,
             }),
             vertex_allocator: BlockAllocator::new(vertices, index),
@@ -330,14 +340,15 @@ struct Slot {
 
 /// Bounds of a set of vertices, or `None` if there are none.
 fn bounds(vertices: &[Vertex]) -> Option<(Vec3, Vec3)> {
-    let mut minimum = Vec3::splat(f32::INFINITY);
-    let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+    // `Vec3A` is one register: this runs over every vertex uploaded.
+    let mut minimum = Vec3A::splat(f32::INFINITY);
+    let mut maximum = Vec3A::splat(f32::NEG_INFINITY);
     for vertex in vertices {
-        let position = Vec3::from_array(vertex.position);
+        let position = Vec3A::from_array(vertex.position);
         minimum = minimum.min(position);
         maximum = maximum.max(position);
     }
-    (vertices.is_empty()).then_some(()).map_or(Some((minimum, maximum)), |_| None)
+    (!vertices.is_empty()).then(|| (minimum.into(), maximum.into()))
 }
 
 /// What the pool is currently holding, for the debug overlay.
@@ -481,23 +492,10 @@ pub struct MeshPool {
     drawn: AtomicUsize,
     culled: AtomicUsize,
     skipped_as_hidden: AtomicUsize,
-    /// One brick's attributes, widened from one byte per vertex to four, on
-    /// their way to the GPU.
-    ///
-    /// **Kept here so that `upload` allocates nothing**, which it must not: it
-    /// runs inside `prepare`, on the frame path. `BrickMesh::mask` is one byte
-    /// per vertex -- `hani-core` has no business knowing what the other three
-    /// are for -- and the buffer is four, so the widening has to happen
-    /// somewhere; it happens once into a vector that keeps its capacity, which
-    /// after the first few bricks is every brick.
-    staging: Vec<[u8; ATTRIBUTE_BYTES as usize]>,
-    /// One brick's indices, made ABSOLUTE on their way to the GPU: each one has
-    /// the brick's vertex block offset added, so `draw` passes a base vertex of
-    /// zero. Why absolute and not a base vertex is not written down anywhere
-    /// in this file; what it costs is that an index has to hold a position in
-    /// the whole pool and so cannot be 16 bits (issue 57 of the fork). Kept
-    /// for the reason `staging` is.
-    index_staging: Vec<u32>,
+    /// The uploaded meshes on their way to the GPU. Kept here so that
+    /// `upload` allocates nothing once it is warm, which it must not: it runs
+    /// inside `prepare`, on the frame path.
+    staging: Staging,
     /// How far each body is drawn from where it is; see `crate::spread`.
     pub(crate) spread: Spread,
 }
@@ -533,8 +531,7 @@ impl MeshPool {
             drawn: AtomicUsize::new(0),
             culled: AtomicUsize::new(0),
             skipped_as_hidden: AtomicUsize::new(0),
-            staging: Vec::new(),
-            index_staging: Vec::new(),
+            staging: Staging::new(),
             spread: Spread::new(device),
         }
     }
@@ -652,6 +649,9 @@ impl MeshPool {
     /// reason.** They used to be decremented at the top, before anything could
     /// fail, so a refused upload left them counting a slot that was still live
     /// and still on screen.
+    ///
+    /// The bytes are on the card before the next draw of this pool, which
+    /// sends them: see `crate::staging`.
     pub fn upload(
         &mut self,
         device: &wgpu::Device,
@@ -737,60 +737,20 @@ impl MeshPool {
             mesh.paint.is_empty() || mesh.paint.len() == mesh.vertices.len(),
             "paint must be four bytes per vertex or absent entirely"
         );
-        // Widened into the kept buffer before anything else is borrowed, so
-        // that the three writes below can share `&self`. See `staging`.
-        self.staging.clear();
-        // Byte 0 the mask, byte 2 the cavity, bytes 1 and 3 spare: the
-        // layout `ATTRIBUTE_BYTES` reserved. Zipped rather than a second pass:
-        // `upload` runs inside `prepare` on the frame path, and `staging` is a
-        // kept buffer precisely so this allocates nothing.
-        //
-        // A mesh made without the cavity signal has an empty run and uploads
-        // zeros, which is `hani_core::signals::CAVITY_ABSENT` and draws flat.
-        //
-        // Bytes 4 to 7 the paint, as it is stored: sRGB and a coverage. A
-        // mesh with none uploads zeros, which is bare and draws as clay.
-        //
-        // Bytes 8 to 11 the finish, as amounts (`paint/finish.rs`). A mesh
-        // with none uploads zeros, which is no finish.
-        self.staging.extend(
-            mesh.mask
-                .iter()
-                .zip(mesh.cavity.iter().chain(std::iter::repeat(&0)))
-                .zip(mesh.paint.iter().chain(std::iter::repeat(&[0; 4])))
-                .zip(mesh.finish.iter().chain(std::iter::repeat(&[0; 4])))
-                .map(|(((mask, cavity), paint), finish)| {
-                    let [r, g, b, a] = *paint;
-                    let [metal, flake, coat, rough] = *finish;
-                    [*mask, 0, *cavity, 0, r, g, b, a, metal, flake, coat, rough]
-                }),
-        );
-
         let pair = &self.buffers[slot.vertices.buffer as usize];
-        queue.write_buffer(
-            &pair.vertices,
-            slot.vertices.offset * size_of::<Vertex>() as u64,
-            bytemuck::cast_slice(&mesh.vertices),
-        );
-        // Absolute, not brick-local: the block offset is added here rather than
-        // handed to the draw as a base vertex. A pool pair holds at most
-        // `VERTEX_CAPACITY` vertices, so the sum stays far inside a `u32`.
-        let base = slot.vertices.offset as u32;
-        self.index_staging.clear();
-        self.index_staging.extend(mesh.indices.iter().map(|index| index + base));
-        queue.write_buffer(
-            &pair.indices,
-            slot.indices.offset * size_of::<u32>() as u64,
-            bytemuck::cast_slice(&self.index_staging),
-        );
-        // The same block offset as the vertices, in the same order: the
-        // attribute buffer is suballocated by the vertex allocator and has none
-        // of its own.
-        queue.write_buffer(
-            &pair.attributes,
-            slot.vertices.offset * ATTRIBUTE_BYTES,
-            bytemuck::cast_slice(&self.staging),
-        );
+        let load = Load {
+            mesh,
+            vertices: (&pair.vertices, slot.vertices.offset * size_of::<Vertex>() as u64),
+            indices: (&pair.indices, slot.indices.offset * size_of::<u32>() as u64),
+            // The same block offset as the vertices, in the same order: the
+            // attribute buffer is suballocated by the vertex allocator and has
+            // none of its own.
+            attributes: (&pair.attributes, slot.vertices.offset * ATTRIBUTE_BYTES),
+            // A pool pair holds at most `VERTEX_CAPACITY` vertices, so an
+            // index with this added stays far inside a `u32`.
+            base: slot.vertices.offset as u32,
+        };
+        self.staging.put(device, queue, &load);
 
         self.triangles += mesh.indices.len() / 3;
         self.vertices += mesh.vertices.len();
@@ -807,6 +767,12 @@ impl MeshPool {
         );
     }
 
+    /// Submits the uploads that are still waiting. A draw does it by itself:
+    /// this is for whoever reads or times the pool without one.
+    pub fn send_uploads(&self) {
+        self.staging.send();
+    }
+
     /// Hand a slot's space back to the pair it came from.
     fn release(&mut self, slot: Slot) {
         let pair = &mut self.buffers[slot.vertices.buffer as usize];
@@ -817,7 +783,7 @@ impl MeshPool {
     /// Record one indexed draw per visible brick.
     ///
     /// Indices were made absolute when the brick was uploaded (see
-    /// `index_staging`), so every draw's base vertex is zero. Bricks outside
+    /// `crate::staging::Load`), so every draw's base vertex is zero. Bricks outside
     /// the frustum are skipped: at M2 scale a model is
     /// several thousand bricks and most of them are off screen at any moment, so
     /// not drawing those is the cheapest saving available.
@@ -845,6 +811,7 @@ impl MeshPool {
         frustum: &Frustum,
         polarity: MaskPolarity<'_>,
     ) {
+        self.send_uploads();
         self.drawn.store(0, Ordering::Relaxed);
         self.culled.store(0, Ordering::Relaxed);
         self.skipped_as_hidden.store(0, Ordering::Relaxed);
@@ -1095,6 +1062,7 @@ impl MeshPool {
     /// thumbnail pass that skipped hidden bodies would leave a blank square
     /// where the muting is the cue.
     pub fn draw_body(&self, pass: &mut wgpu::RenderPass<'_>, body: NodeId) {
+        self.send_uploads();
         // Entry 0 of the spread, which is zero: a thumbnail is never exploded.
         pass.set_vertex_buffer(2, self.spread.buffer().slice(..));
         for index in 0..self.buffers.len() as u16 {
@@ -1160,6 +1128,10 @@ impl MeshPool {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "uploads_tests.rs"]
+mod uploads_tests;
 
 #[cfg(test)]
 mod tests {

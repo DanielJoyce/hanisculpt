@@ -32,9 +32,6 @@ pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 // The voxels of a brick with detail in it that an edit cannot change. See
 // `volume/settled.rs`.
 mod settled;
-
-mod kept;
-use kept::Kept;
 pub use settled::Settled;
 
 // Which bricks of a box an edit opens, for the field, the mask and the paint
@@ -49,6 +46,9 @@ mod altered;
 pub(crate) use altered::Altered;
 use altered::row_at;
 
+// The bricks of the mask and of a layer of paint, and what is asked of all of
+// them at a move or a release. See `volume/kept.rs`.
+pub(crate) mod kept;
 // The one way the mask and the paint are written, across the cores or not.
 // See `volume/side_write.rs`.
 pub(crate) mod side_write;
@@ -98,6 +98,11 @@ mod scan_tests;
 // `volume/shared_tests.rs`.
 #[cfg(test)]
 mod shared_tests;
+
+// What a mask and a layer keep of themselves is what a fresh count finds. See
+// `volume/kept_tests.rs`.
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 
@@ -651,11 +656,6 @@ pub struct Volume {
     /// The form at coarser scales, kept for paint that reads the shape. See
     /// `paint/ball.rs`. Derived: never saved, never in an undo entry.
     relief: crate::paint::ball::ReliefCache,
-    /// The last [`Volume::mask_fill`], by the counts of the field and the mask.
-    fill: Kept<(u64, u64), f32>,
-    /// The last [`Volume::surface_bounds`], by the field's count and the voxel
-    /// size.
-    surface: Kept<(u64, f32), Option<(Vec3, Vec3)>>,
     /// Counts every write to the field, so that what is derived from the
     /// field can tell it is stale.
     field_generation: u64,
@@ -723,8 +723,6 @@ impl Volume {
             pooling: crate::paint::occlusion::POOLING,
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
             relief: crate::paint::ball::ReliefCache::default(),
-            fill: Kept::default(),
-            surface: Kept::default(),
             field_generation: first_generation(),
             strokes_begun: 0,
             field_touched: FxHashMap::default(),
@@ -766,8 +764,6 @@ impl Volume {
             strokes_begun: _,
             // Derived from the field, and made again when asked for.
             relief: _,
-            fill: _,
-            surface: _,
             field_generation: _,
             field_touched: _,
             scratch: _,
@@ -3203,39 +3199,17 @@ impl Volume {
     /// empty space -- exactly what stops Draw growing material there -- out of
     /// the number entirely.
     ///
-    /// Costs a 32 KB scan per DENSE mask brick and nothing at all per tile or
-    /// per unmasked brick, so it is affordable at the end of a gesture and is
-    /// not affordable per frame. That is what
-    /// [`crate::mask::MaskField::revision`] is for: the caller caches this and
-    /// asks the revision whether the cache is still good.
-    ///
-    /// The last answer is kept: see `volume/kept.rs`.
+    /// Reads the bricks of the mask written since the last release and no
+    /// other: the mask keeps what the rest add up to (`volume/kept.rs`). The
+    /// overlay card asks it at every move of a stroke that changes the mask.
     pub fn mask_fill(&self) -> f32 {
-        let of = (self.field_generation, self.mask.revision());
-        self.fill.or_scan(of, || self.worked_out_mask_fill())
-    }
-
-    fn worked_out_mask_fill(&self) -> f32 {
-        if self.mask.is_free() {
-            return 0.0;
-        }
         let _scanning = tally::during(Part::Scanning);
-        let mut bricks = 0u64;
-        let mut sum = 0u64;
-        for coord in self.bricks.keys().copied() {
-            bricks += 1;
-            sum += self.mask.protection_sum(coord);
-        }
-        for coord in self.mask.brick_coords() {
-            if self.bricks.contains_key(&coord) {
-                continue;
-            }
-            bricks += 1;
-            sum += self.mask.protection_sum(coord);
-        }
+        let beside = self.mask.brick_coords().filter(|coord| !self.bricks.contains_key(coord));
+        let bricks = self.bricks.len() + beside.count();
         if bricks == 0 {
             return 0.0;
         }
+        let sum = self.mask.protection_sum(bricks);
         sum as f32 / (bricks as f32 * BRICK_VOXELS as f32 * PROTECTED as f32)
     }
 
@@ -3359,10 +3333,11 @@ impl Volume {
     /// exist yet and the wrong one was the one with the obvious name.
     ///
     /// **`surface_bounds` was refused for this**, though it would be tighter.
-    /// It scans every dense brick and its own documentation says it is a
-    /// user-action operation that must not run per frame -- and this figure is
-    /// refreshed on every remesh, which is to say on every pointer event of
-    /// every stroke.
+    /// It reads the outermost bricks, which is about a millisecond on a large
+    /// ball and not for each frame, and saves nothing on a plate a brick or two
+    /// thick, where every brick is outermost: some 20 ms at 3,872 dense bricks
+    /// (measured in the review of pull request 731). And this figure is refreshed on every
+    /// remesh, which is to say on every pointer event of every stroke.
     ///
     /// `None` when the volume is empty, which is the caller's cue to fall back
     /// rather than divide by zero.
@@ -3503,19 +3478,16 @@ impl Volume {
     /// 0.25 mm voxel. That is fine for framing a camera and useless for telling
     /// someone how big their print will be, which is what this is for.
     ///
-    /// Costs a scan of every dense brick, so it is a user-action operation and
-    /// must not be called per frame. The last answer is kept: see
-    /// `volume/kept.rs`.
+    /// Reads the outermost dense bricks on each side, and goes over the list of
+    /// the rest, so it can be asked at the end of a stroke; not each frame.
     pub fn surface_bounds(&self) -> Option<(Vec3, Vec3)> {
         // A uniform tile is entirely interior or entirely empty, so it holds
         // no surface and contributes no bound of its own.
-        self.surface.or_scan((self.field_generation, self.voxel_size), || {
-            self.bounds_where(false, |value| value.abs() < NARROW_BAND)
-        })
+        self.bounds_where(false, |value| value.abs() < NARROW_BAND)
     }
 
     /// World space bounds of everything that is not the empty outside: the
-    /// surface's, and any solid there is with no band round it. A scan, as
+    /// surface's, and any solid there is with no band round it. Read as
     /// [`Volume::surface_bounds`] is.
     pub(crate) fn material_bounds(&self) -> Option<(Vec3, Vec3)> {
         self.bounds_where(true, |value| value < OUTSIDE)
@@ -3523,23 +3495,80 @@ impl Volume {
 
     /// World space bounds of the voxels `holds` is true of, those of the
     /// bricks of one value among them where `uniform` says so.
+    ///
+    /// From the outside in: on each side of each axis a layer of bricks at a
+    /// time, up to the first layer that holds such a voxel, since none farther
+    /// in can be beyond it. A brick is read at most once, and one that lies in
+    /// the box found so far is not read.
     fn bounds_where(
         &self,
         uniform: bool,
         holds: impl Fn(f32) -> bool + Copy + Sync,
     ) -> Option<(Vec3, Vec3)> {
-        let coords: Vec<BrickCoord> = self.brick_coords().collect();
-        let found = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let (lo, hi) = match self.brick(*coord)? {
-                    Brick::Dense(data) => bounds_in(data, holds)?,
-                    Brick::Uniform(value) => (uniform && holds(*value))
-                        .then_some((IVec3::ZERO, IVec3::splat(BRICK_DIM as i32 - 1)))?,
-                };
-                Some((coord.origin() + lo, coord.origin() + hi))
+        let mut bricks: Vec<(BrickCoord, &Brick, bool)> = (self.bricks.iter())
+            .filter(|(_, brick)| match brick {
+                Brick::Dense(_) => true,
+                Brick::Uniform(value) => uniform && holds(*value),
             })
-            .reduce_with(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+            .map(|(coord, brick)| (*coord, brick, false))
+            .collect();
+        const ACROSS_FROM: usize = 24;
+        let last = IVec3::splat(BRICK_DIM as i32 - 1);
+        let mut found: Option<(IVec3, IVec3)> = None;
+        for (axis, from_low) in (0..3).flat_map(|axis| [(axis, true), (axis, false)]) {
+            let depth = |coord: BrickCoord| if from_low { coord.0[axis] } else { -coord.0[axis] };
+            bricks.sort_unstable_by_key(|(coord, ..)| depth(*coord));
+            for layer in bricks.chunk_by_mut(|a, b| depth(a.0) == depth(b.0)) {
+                let origin = layer[0].0.origin()[axis];
+                // The box reaches this layer already, or past it.
+                let reached = found.is_some_and(|(lo, hi)| match from_low {
+                    true => lo[axis] <= origin,
+                    false => hi[axis] >= origin + last[axis],
+                });
+                if reached {
+                    break;
+                }
+                let to_read: Vec<(BrickCoord, &Brick)> = (layer.iter_mut())
+                    .filter(|(coord, _, read)| {
+                        let origin = coord.origin();
+                        !*read
+                            && !found.is_some_and(|(lo, hi)| {
+                                lo.cmple(origin).all() && hi.cmpge(origin + last).all()
+                            })
+                    })
+                    .map(|(coord, brick, read)| {
+                        *read = true;
+                        (*coord, *brick)
+                    })
+                    .collect();
+                let reads = |(coord, brick): &(BrickCoord, &Brick)| {
+                    let (lo, hi) = match brick {
+                        Brick::Dense(data) => bounds_in(data, holds)?,
+                        Brick::Uniform(_) => (IVec3::ZERO, last),
+                    };
+                    Some((coord.origin() + lo, coord.origin() + hi))
+                };
+                let wider = |a: (IVec3, IVec3), b: (IVec3, IVec3)| (a.0.min(b.0), a.1.max(b.1));
+                // A few are read sooner than the other cores wake.
+                let widened = if to_read.len() < ACROSS_FROM {
+                    to_read.iter().filter_map(reads).reduce(wider)
+                } else {
+                    to_read.par_iter().filter_map(reads).reduce_with(wider)
+                };
+                found = match (found, widened) {
+                    (Some(a), Some(b)) => Some(wider(a, b)),
+                    (a, b) => a.or(b),
+                };
+                // One of this layer's voxels is as far out as any can be.
+                let ends_here = found.is_some_and(|(lo, hi)| match from_low {
+                    true => lo[axis] <= origin + last[axis],
+                    false => hi[axis] >= origin,
+                });
+                if ends_here {
+                    break;
+                }
+            }
+        }
         found.map(|(lo, hi)| (self.voxel_position(lo), self.voxel_position(hi)))
     }
 

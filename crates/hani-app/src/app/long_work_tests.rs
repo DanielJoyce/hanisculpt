@@ -205,6 +205,48 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
     }
 }
 
+/// What a body keeps of its mask and its paint, so as not to read them all at
+/// every move (`hani_core`'s `volume/kept.rs`), is right in one that is set
+/// down from beside the window: the card says what it says of the same body
+/// read from a file, and a stroke of each folds what it kept, where the
+/// engine's contract counts it afresh.
+#[test]
+fn what_a_body_keeps_of_its_mask_and_paint_is_right_when_it_lands() {
+    let folder = Scratch::new("long-work-kept");
+    let path = folder.join("landed.hani");
+    let fills = |app: &Hani| -> Vec<f32> {
+        app.doc.bodies().map(|(_, volume)| volume.mask_fill()).collect()
+    };
+    for message in both() {
+        let mut app = two_bodies();
+        app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+        app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+        update(&mut app, message.clone());
+        settle_long_work(&mut app);
+        assert!(!app.status.contains("not "), "{}", app.status);
+        app.save_project(&path);
+        let mut read = with_ball(5.0);
+        read.open_project(&path);
+        assert!(fills(&app).iter().all(|fill| *fill > 0.0), "{message:?}: no mask, so no test");
+        assert_eq!(fills(&app), fills(&read), "{message:?}");
+
+        for body in [app.doc.active(), another(&app)] {
+            // The two are in one place: alone, a press is this one's.
+            update(&mut app, Message::BodySelected(body));
+            update(&mut app, Message::SoloEntered(body));
+            update(&mut app, Message::ToolChanged(Tool::Mask));
+            stroke(&mut app, -30.0);
+            update(&mut app, Message::ToolChanged(Tool::Sculpt));
+            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+            update(&mut app, Message::Painting(PaintingMessage::Colour([10, 200, 30])));
+            stroke(&mut app, -30.0);
+        }
+        app.save_project(&path);
+        read.open_project(&path);
+        assert_eq!(fills(&app), fills(&read), "{message:?}, after a stroke of each");
+    }
+}
+
 /// A change to anything the resample was made from, while it runs, ends it in
 /// the next frame, with the worker still at it: the document is as the change
 /// left it, the status line says so, and another may be begun at once.

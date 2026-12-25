@@ -27,10 +27,6 @@ pub struct MeshedAhead {
 impl MeshedAhead {
     /// Mesh what is marked in `bodies` and take the marks off, saying in
     /// `telling` how far it is. `None` if it was stopped.
-    ///
-    /// What else is asked of a new body when it is first shown, how large its
-    /// surface is and how much of it its mask covers, is worked out here too
-    /// and kept by the body (`volume/kept.rs`).
     #[contracts::debug_ensures(ret.is_none() || telling.is_over())]
     pub fn of(
         bodies: &mut [(NodeId, &mut Volume)],
@@ -41,8 +37,6 @@ impl MeshedAhead {
         let mut marked = Vec::new();
         for (at, (_, volume)) in bodies.iter_mut().enumerate() {
             volume.drain_dirty(|coord| marked.push((at, coord)));
-            volume.mask_fill();
-            volume.surface_bounds();
         }
         let bodies: Vec<(NodeId, &Volume)> =
             bodies.iter().map(|(body, volume)| (*body, &**volume)).collect();

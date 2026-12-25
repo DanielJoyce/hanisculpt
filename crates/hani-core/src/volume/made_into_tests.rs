@@ -37,8 +37,6 @@ fn settings(volume: &Volume) -> Vec<(&'static str, u32)> {
         paint_recorder: _,
         mask_polarity: _,
         relief: _,
-        fill: _,
-        surface: _,
         field_generation: _,
         strokes_begun: _,
         field_touched: _,
