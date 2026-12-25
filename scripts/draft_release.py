@@ -10,10 +10,17 @@
 For the workflow alone: GitHub says there which repository, branch and commit
 it is (GITHUB_REPOSITORY, GITHUB_REF, GITHUB_SHA), and `gh` has a token.
 
-**A commit may be released** when its version is one the branch may have, the
-changelog has no fault, a summary for it and no entry left over, CI passed on this very commit on
-this branch, which is where it runs on all three platforms, and the version is
-not out: no tag and no published release of that name.
+**A commit may be released** when it is the last of its branch, its version is
+one the branch may have, the changelog has no fault, a summary for it and no
+entry left over, its workflows are those of `main`, CI passed on this very
+commit on this branch, which is where it runs on all three platforms, and the
+version is not out: no tag and no published release of that name.
+
+**The workflows,** because GitHub's reference for making a release says that a
+commit which adds or modifies a file of `.github/workflows/` relative to the
+default branch needs a token that may change workflows, a draft no less, and
+that the token of a workflow never may. Asked before the build, and not found
+out after it.
 
 **The release is a draft,** seen by those who may write to the repository.
 The tag is made when the maintainer presses Publish, and not here.
@@ -22,9 +29,10 @@ The tag is made when the maintainer presses Publish, and not here.
 rolling beta is the business of another job of the workflow, which runs on
 `main` alone.
 
-A draft of the same version is taken away first, so that a draft always has
-the packages of one run and its text is what the changelog says. A change to
-the text is made in CHANGELOG.md, and not on GitHub.
+A draft of the same version is taken away once the new one is made, so that a
+draft always has the packages of one run and its text is what the changelog
+says, and one that cannot be made costs nothing that was there. A change to the
+text is made in CHANGELOG.md, and not on GitHub.
 """
 
 import json
@@ -37,6 +45,7 @@ sys.dont_write_bytecode = True
 import changelog
 
 BRANCHES = "refs/heads/"
+WORKFLOWS = ".github/workflows"
 # The packages, by the names that `release.yml` gives them.
 PACKAGES = {
     "HaniSculpt-Windows-x86_64.zip": "**Windows** (64-bit)",
@@ -58,6 +67,15 @@ def gh(*arguments: str) -> str:
     return done.stdout
 
 
+def asked(path: str, kind: type):
+    """GitHub's answer, which is to be of that kind: `{}` or `null` is not
+    "there is none"."""
+    answer = json.loads(gh("api", path))
+    if not isinstance(answer, kind):
+        raise Refused(f"GitHub's answer to {path} is no {kind.__name__}")
+    return answer
+
+
 def release_version(root: str, branch: str) -> str:
     """The version this branch releases. Only a release branch has one."""
     version = changelog.version_of(root)
@@ -73,12 +91,8 @@ def release_version(root: str, branch: str) -> str:
 def ci_fault(repository: str, branch: str, commit: str) -> str | None:
     """CI's last run of this commit on this branch. A run for a pull request
     is not asked: it leaves Windows and macOS out."""
-    asked = f"repos/{repository}/actions/workflows/ci.yml/runs?head_sha={commit}&branch={branch}&per_page=100"
-    runs = [
-        run
-        for run in json.loads(gh("api", asked))["workflow_runs"]
-        if run["event"] in ("push", "workflow_dispatch")
-    ]
+    path = f"repos/{repository}/actions/workflows/ci.yml/runs?head_sha={commit}&branch={branch}&per_page=100"
+    runs = [run for run in asked(path, dict)["workflow_runs"] if run["event"] in ("push", "workflow_dispatch")]
     if not runs:
         return f"CI has not run on {commit} on {branch}"
     last = max(runs, key=lambda run: run["run_number"])
@@ -89,21 +103,49 @@ def ci_fault(repository: str, branch: str, commit: str) -> str | None:
     return None
 
 
+def commit_fault(repository: str, branch: str, commit: str) -> str | None:
+    """An old run that is started again has its old commit."""
+    last = asked(f"repos/{repository}/git/ref/heads/{branch}", dict)["object"]["sha"]
+    if last != commit:
+        return f"{commit} is not the last commit of {branch}, which is {last}"
+    ours, theirs = (
+        {file["path"]: file["sha"] for file in asked(f"repos/{repository}/contents/{WORKFLOWS}?ref={at}", list)}
+        for at in (commit, "main")
+    )
+    if other := sorted(path for path in ours | theirs if ours.get(path) != theirs.get(path)):
+        return (
+            f"{', '.join(other)} is not as on main, and GitHub makes no release of such a commit for a workflow: "
+            f"bring {WORKFLOWS} of {branch} up to date with main's"
+        )
+    return None
+
+
 def releases_named(repository: str, tag: str) -> list:
     """The releases of that name, drafts too where the token may see them."""
     found, page = [], 1
-    while there := json.loads(gh("api", f"repos/{repository}/releases?per_page=100&page={page}")):
+    while there := asked(f"repos/{repository}/releases?per_page=100&page={page}", list):
         found += [release for release in there if release["tag_name"] == tag]
         page += 1
     return found
 
 
 def drafts_to_replace(repository: str, tag: str) -> list:
-    tags = json.loads(gh("api", f"repos/{repository}/git/matching-refs/tags/{tag}"))
+    tags = asked(f"repos/{repository}/git/matching-refs/tags/{tag}", list)
     there = releases_named(repository, tag)
     if any(ref["ref"] == f"refs/tags/{tag}" for ref in tags) or any(not it["draft"] for it in there):
         raise Refused(f"{tag} is out already: a mend has the next number")
     return [release["id"] for release in there]
+
+
+def take_away(repository: str, tag: str, draft: int) -> None:
+    """By its number, and asked for again just before: the maintainer may have
+    published it since."""
+    path = f"repos/{repository}/releases/{draft}"
+    now = asked(path, dict)
+    if not now["draft"] or now["tag_name"] != tag:
+        raise Refused(f"the draft of {tag} that was there has been published or renamed: it is left, beside the new draft")
+    gh("api", "-X", "DELETE", path)
+    print(f"draft_release: took away the draft of {tag} that was there before")
 
 
 def page(root: str, repository: str, version: str, commit: str) -> str:
@@ -135,7 +177,7 @@ def main(root: str, arguments: list) -> int:
         version = release_version(root, branch)
         tag = f"v{version}"
         text = page(root, repository, version, commit)
-        if wrong := ci_fault(repository, branch, commit):
+        if wrong := commit_fault(repository, branch, commit) or ci_fault(repository, branch, commit):
             raise Refused(wrong)
         drafts = drafts_to_replace(repository, tag)
         if folder is None:
@@ -144,9 +186,6 @@ def main(root: str, arguments: list) -> int:
         packages = [os.path.join(folder, name) for name in PACKAGES]
         if missing := [path for path in packages if not os.path.isfile(path)]:
             raise Refused(f"not every platform was packaged: no {', '.join(missing)}")
-        for draft in drafts:
-            gh("api", "-X", "DELETE", f"repos/{repository}/releases/{draft}")
-            print(f"draft_release: took away the draft of {tag} that was there")
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md") as notes:
             notes.write(text)
             notes.flush()
@@ -155,8 +194,13 @@ def main(root: str, arguments: list) -> int:
                 *("--title", f"HaniSculpt {version}", "--notes-file", notes.name, *packages),
             )
         print(f"draft_release: a draft of {tag}, for the maintainer to publish: {said.strip()}")
+        for draft in drafts:
+            take_away(repository, tag, draft)
     except (Refused, ValueError) as refused:
         print(f"::error::{refused}")
+        return 1
+    except (KeyError, TypeError) as odd:
+        print(f"::error::an answer of GitHub's is not as it was: {odd!r}")
         return 1
     return 0
 

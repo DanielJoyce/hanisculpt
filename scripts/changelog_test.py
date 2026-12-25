@@ -140,8 +140,20 @@ class AChangelog(unittest.TestCase):
         self.write(changelog.LOG, TOP + OLD.replace("What is good in it.\n\n**New**\n- Old.\n", quoting))
         self.assertEqual(self.run_it("notes", "0.1.7"), (0, quoting, ""))
 
+    def test_a_version_has_one_section(self):
+        self.write(changelog.LOG, TOP + OLD + OLD)
+        status, _, said = self.run_it("check")
+        self.assertEqual((status, "two sections 0.1.7" in said), (1, True), said)
+
+    def test_only_an_end_of_line_ends_a_line(self):
+        for odd in "\f\v\x1c\x85\u2028":
+            self.write(changelog.LOG, f"{TOP}\n## 0.1.8 (2026-12-25)\n\nOne{odd}two{odd}three.\n{OLD}")
+            self.assertEqual(self.run_it("check")[0], 0)
+            self.assertEqual(self.run_it("notes", "0.1.8")[1], f"One{odd}two{odd}three.\n")
+            self.assertEqual([name for name, _ in changelog.releases(self.root)], ["0.1.8", "0.1.7"])
+
     def test_a_heading_that_would_cut_a_summary_short_is_a_fault(self):
-        for heading in ("### New", "## New", "## ", "## 0.1.8", "## v0.1.8 (2026-12-25)"):
+        for heading in ("### New", "## New", "## ", "## 0.1.8", "## v0.1.8 (2026-12-25)", "## 0.1.8 (2026-99-99)"):
             self.write(changelog.LOG, TOP + OLD.replace("**New**", heading))
             status, _, said = self.run_it("check")
             self.assertEqual((status, f"`{heading}`" in said), (1, True), said)

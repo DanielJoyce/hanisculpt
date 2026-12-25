@@ -30,7 +30,8 @@ name: Release
 # updater defect.
 #
 # `paths` skips the run entirely rather than producing a skipped one, so
-# `run_number` does not advance and the build ordinals stay gapless. A push
+# `run_number` does not advance for it. The ordinals have gaps all the same: a
+# release branch's run and a refused one each use a number (issue 728). A push
 # touching code AND documentation still releases: one changed file that is let
 # through is enough, which is the behaviour we want. A release with no
 # code change at all is still one `workflow_dispatch` away.
@@ -431,8 +432,9 @@ jobs:
     # **The signing key lives here, scoped to an environment.** An environment
     # keeps the secret out of every other job and workflow in the repository and
     # gives the release its own audit trail, which a bare repo secret does not.
-    # Add a branch protection rule on it limiting deployments to `main`; this
-    # workflow has no tag trigger, so there is nothing else to reach it.
+    # It is limited to `main` in the repository's settings since 2026-12-25: a
+    # run started by hand is of the `release.yml` of its own branch, and an old
+    # one has a `publish` that goes on from any branch.
     environment: release
     permissions:
       contents: write
@@ -729,9 +731,15 @@ jobs:
           if [ -z "${live_build:-}" ]; then
             echo "::warning::no signed manifest is published yet, so no client will see build ${HANI_BUILD} unless the signing step below succeeds."
           elif [ "${live_build}" != "${HANI_BUILD}" ]; then
-            behind=$(( HANI_BUILD - live_build ))
+            # Of the builds that were published, and not of the numbers: a run
+            # that published nothing uses one too. At most the sets that stood
+            # before the sweep.
+            behind=0
+            for ordinal in "${ordinals[@]}"; do
+              if [ "$ordinal" -gt "$live_build" ]; then behind=$((behind + 1)); fi
+            done
             if [ "$behind" -gt 1 ]; then
-              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} builds behind, so signing has been failing. Check the step below."
+              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} published builds behind, so signing has been failing. Check the step below."
             else
               echo "the signed manifest names build ${live_build}; the signing step below should take it to ${HANI_BUILD}"
             fi

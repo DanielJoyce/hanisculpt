@@ -51,7 +51,7 @@ UNRELEASED = "## Unreleased"
 A_NAME = re.compile(r"([0-9]+)((?:-[a-z0-9]+)*)\.md")
 # What an entry begins with, here and in a release's section.
 A_HEADING = re.compile(r"### (Added|Changed|Fixed|Removed|Older files): \S.*")
-A_RELEASE = re.compile(r"## (\d+\.\d+\.\d+) \(\d{4}-\d\d-\d\d\)")
+A_RELEASE = re.compile(r"## (\d+\.\d+\.\d+) \((\d{4}-\d\d-\d\d)\)")
 OLDER_FILES = "### Older files: "
 IN_FULL = "https://github.com/DanielJoyce/hanisculpt/tree/main/changelog.d"
 # The most characters of the beta's notes. GitHub refuses a release's text that
@@ -111,7 +111,8 @@ def fault_of(name: str, text: str) -> str | None:
 def cut(text: str, mark: str) -> list:
     """A text cut before each heading that begins with `mark`: what stands
     before the first, and then a part for each."""
-    lines = text.splitlines(keepends=True)
+    # As `headings` counts them: `splitlines` ends a line at a form feed too.
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
     at = [0, *(at for at, line in headings(text) if line.startswith(mark)), len(lines)]
     return ["".join(lines[a:b]) for a, b in zip(at, at[1:])]
 
@@ -139,13 +140,18 @@ def faults(root: str) -> list:
     if not there or there[0] != (UNRELEASED, THE_LINE):
         found.append(f"{LOG} is to begin with `{UNRELEASED}`, and under it only: {THE_LINE}")
     for heading, text in there[1:]:
-        if not A_RELEASE.fullmatch(heading):
+        named = A_RELEASE.fullmatch(heading)
+        if not named or not a_day(named[2]):
             found.append(f"{LOG} has a heading `{heading}`, which is not `## 0.N.P (YYYY-MM-DD)`")
         for _, line in headings(text):
             # It would end the summary that it was written in.
             if line.startswith("### ") and not A_HEADING.fullmatch(line):
                 found.append(f"{LOG} has a heading `{line}`, which no entry has: a summary has none, but `**New**`")
+    seen = set()
     for version, text in releases(root):
+        if version in seen:
+            found.append(f"{LOG} has two sections {version}")
+        seen.add(version)
         if not text:
             found.append(f"{LOG} has no summary under {version}, before its first entry")
     return found

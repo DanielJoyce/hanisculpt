@@ -25,6 +25,7 @@ HERE = {"GITHUB_REPOSITORY": "someone/sculpt", "GITHUB_SHA": COMMIT, "GITHUB_REF
 LOG = f"# Changelog\n\n{changelog.UNRELEASED}\n\n{changelog.THE_LINE}\n\n## 0.1.0 (2026-12-26)\n\nClay.\n\n### Added: it\n\nText.\n"
 GREEN = {"event": "push", "status": "completed", "conclusion": "success", "run_number": 7, "html_url": "a-run"}
 DRAFT = {"id": 41, "tag_name": "v0.1.0", "draft": True}
+WORKFLOWS = [{"path": ".github/workflows/ci.yml", "sha": "c1"}, {"path": ".github/workflows/release.yml", "sha": "r1"}]
 BETA = {"id": 1, "tag_name": "beta", "draft": False}
 
 
@@ -39,6 +40,10 @@ class ADraft(unittest.TestCase):
             self.write(f"dist/{name}", name)
         self.write("dist/payload/update-1200-linux-x86_64", "")
         self.runs, self.tags, self.releases = [GREEN], [], [BETA]
+        self.last, self.ours, self.mains = COMMIT, WORKFLOWS, WORKFLOWS
+        # A release that is asked for by its number, where it is not what it was.
+        self.since = {}
+        self.odd = {}
         self.fails, self.asked, self.notes = "", [], None
 
     def write(self, path, text):
@@ -54,7 +59,20 @@ class ADraft(unittest.TestCase):
         said = ""
         if self.fails and self.fails in what:
             return subprocess.CompletedProcess(command, 1, "")
-        if "ci.yml/runs" in what:
+        for part, answer in self.odd.items():
+            if part in what:
+                return subprocess.CompletedProcess(command, 0, json.dumps(answer))
+        if "/git/ref/heads/" in what:
+            self.assertTrue(what.endswith("/git/ref/heads/release/0.1"), what)
+            said = json.dumps({"object": {"sha": self.last}})
+        elif "/contents/.github/workflows?ref=" in what:
+            at = what.partition("?ref=")[2]
+            said = json.dumps({COMMIT: self.ours, "main": self.mains}[at])
+        elif command[2].startswith("repos/someone/sculpt/releases/"):
+            number = int(command[2].rpartition("/")[2])
+            there = {it["id"]: it for it in self.releases} | self.since
+            said = json.dumps(there[number])
+        elif "ci.yml/runs" in what:
             self.assertIn(f"head_sha={COMMIT}&branch=release/0.1&", what)
             said = json.dumps({"workflow_runs": self.runs})
         elif "matching-refs" in what:
@@ -112,9 +130,38 @@ class ADraft(unittest.TestCase):
         # On the second page, behind a release of another name.
         self.releases = [BETA, {"id": 2, "tag_name": "v0.1.1", "draft": True}] + [BETA] * 100 + [DRAFT]
         self.assertEqual(self.make()[0], 0)
-        taken, made = self.writes()
-        self.assertEqual(taken, ["api", "-X", "DELETE", "repos/someone/sculpt/releases/41"])
+        made, taken = self.writes()
         self.assertEqual(made[1], "create")
+        self.assertEqual(taken, ["api", "-X", "DELETE", "repos/someone/sculpt/releases/41"])
+
+    def test_a_draft_that_cannot_be_made_costs_none_that_was_there(self):
+        self.releases, self.fails = [DRAFT], "release create"
+        self.assertEqual(self.make()[0], 1)
+        self.assertEqual([it[:2] for it in self.writes()], [["release", "create"]])
+
+    def test_a_draft_published_meanwhile_is_left(self):
+        for now in ({"draft": False}, {"tag_name": "v0.1.1"}):
+            self.releases, self.since = [DRAFT], {41: DRAFT | now}
+            status, said = self.make()
+            self.assertEqual((status, [it[1] for it in self.writes()]), (1, ["create"]), said)
+            self.assertIn("has been published or renamed", said)
+
+    def test_only_the_last_commit_of_the_branch_is_released(self):
+        self.last = "b" * 40
+        self.refused("is not the last commit of release/0.1")
+
+    def test_the_workflows_are_those_of_main(self):
+        changed = [WORKFLOWS[0], WORKFLOWS[1] | {"sha": "r2"}]
+        for ours, mains in ((changed, WORKFLOWS), (WORKFLOWS, changed), (WORKFLOWS, WORKFLOWS[:1]), (WORKFLOWS[:1], WORKFLOWS)):
+            self.ours, self.mains = ours, mains
+            self.refused("::error::.github/workflows/release.yml is not as on main")
+
+    def test_another_shape_of_answer_is_no_there_is_none(self):
+        for part in ("releases?", "matching-refs", "/contents/", "ci.yml/runs", "/git/ref/heads/"):
+            for answer in ({}, None, "", [None]):
+                with self.subTest(part=part, answer=answer):
+                    self.odd = {part: answer}
+                    self.refused("::error::")
 
     def test_a_version_that_is_out_is_refused(self):
         self.tags = ["v0.1.0"]
@@ -138,14 +185,14 @@ class ADraft(unittest.TestCase):
         self.assertEqual(self.run_it("check")[0], 0)
 
     def test_a_question_that_failed_is_no_yes(self):
-        for asked in ("ci.yml/runs", "matching-refs", "releases?"):
+        for asked in ("ci.yml/runs", "matching-refs", "releases?", "/git/ref/heads/", "/contents/"):
             self.fails = asked
             self.refused("failed")
 
-    def test_a_draft_that_could_not_be_taken_away_leaves_no_second(self):
+    def test_a_draft_that_could_not_be_taken_away_is_said(self):
         self.releases, self.fails = [DRAFT], "DELETE"
-        self.assertEqual(self.make()[0], 1)
-        self.assertEqual(len(self.writes()), 1)
+        status, said = self.make()
+        self.assertEqual((status, "failed" in said), (1, True), said)
 
     def test_a_missing_platform_is_refused_before_a_draft_is_touched(self):
         self.releases = [DRAFT]
@@ -172,34 +219,97 @@ class ADraft(unittest.TestCase):
         self.refused("7.md")
 
 
+READS = "\n      contents: read"
+WRITES = "\n      contents: write"
+CI = "\n      actions: read"
+# What each job may do, whole. A job that is added is to be thought about here.
+MAY = {
+    "plan": READS + CI,
+    "build": READS,
+    "draft": WRITES + CI,
+    "publish": WRITES + "\n      id-token: write\n      attestations: write",
+}
+
+
 class TheWorkflow(unittest.TestCase):
     """release.yml read as text: there is no reader of YAML to count on."""
 
     def setUp(self):
-        path = os.path.join(changelog.ROOT, ".github", "workflows", "release.yml")
-        lines = [line for line in changelog.read(path).splitlines() if not line.lstrip().startswith("#")]
-        parts = re.split(r"^  (\w+):$", "\n".join(lines).split("\njobs:\n")[1], flags=re.M)
-        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+        self.text = changelog.read(os.path.join(changelog.ROOT, ".github", "workflows", "release.yml"))
+
+    def parts(self, text):
+        """What stands before the jobs, and each job by its name: whatever
+        stands two in is one, however it is written."""
+        lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        head, jobs = "\n".join(lines).split("\njobs:\n")
+        parts = re.split(r"^  (\S.*)$", jobs, flags=re.M)
+        self.assertEqual(parts[1::2], [f"{name}:" for name in MAY])
+        return head, dict(zip(MAY, parts[2::2]))
+
+    def no_road_to_the_beta(self, text):
+        head, jobs = self.parts(text)
+        self.assertNotIn("permissions", head)
+        self.assertIn("\nconcurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n", head)
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                self.assertEqual(re.findall(r"permissions.*(?:\n {5,}.*)*", job), [f"permissions:{MAY[name]}"])
+                if name != "publish":
+                    self.assertNotRegex(job, r"\bgh |sign-release|environment|MINISIGN|\n  \S")
+        releasing = "startsWith(github.ref, 'refs/heads/release/')"
+        for name, condition in (("publish", "always() && github.ref == 'refs/heads/main'"), ("draft", releasing)):
+            self.assertEqual(re.findall(r"\n    if: (.*)", jobs[name]), [condition])
+        self.assertEqual(re.findall(r" run: (.*)", jobs["draft"]), ["python3 scripts/draft_release.py make dist"])
+        self.assertTrue(
+            jobs["plan"].rstrip().endswith(
+                f"\n        if: {releasing}\n        env:\n          GH_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}\n"
+                "        run: python3 scripts/draft_release.py check"
+            )
+        )
 
     def test_the_beta_is_reached_on_main_alone(self):
-        # A job that is added is to be thought about here.
-        self.assertEqual(list(self.jobs), ["plan", "build", "draft", "publish"])
-        self.assertIn("\n    if: always() && github.ref == 'refs/heads/main'\n", self.jobs["publish"])
-        for name, job in self.jobs.items():
-            with self.subTest(job=name):
-                self.assertEqual("contents: write" in job, name in ("draft", "publish"))
-                if name != "publish":
-                    self.assertNotRegex(job, r"\bgh |sign-release|environment:|MINISIGN")
-        self.assertIn("\n    if: startsWith(github.ref, 'refs/heads/release/')\n", self.jobs["draft"])
-        self.assertEqual(re.findall(r" run: (.*)", self.jobs["draft"]), ["python3 scripts/draft_release.py make dist"])
+        self.no_road_to_the_beta(self.text)
         with open(draft_release.__file__, encoding="utf-8") as file:
             code = file.read().split('"""', 2)[2]
         self.assertNotIn("beta", code)
 
+    def test_a_road_to_the_beta_is_seen(self):
+        """What the test above is to catch, put into the workflow by hand: the
+        first five were walked past until the review of #736."""
+        self.assertTrue(self.passes(self.text))
+        sweep = (
+            "\n  {}:\n    if: always()\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n"
+            "    environment: release\n    steps:\n      - run: gh release delete beta --yes\n"
+        )
+        check = "        run: python3 scripts/draft_release.py check\n"
+        for what, was, now in (
+            ("a job with a hyphen", None, sweep.format("beta-sweep")),
+            ("all of it at the head", "\njobs:\n", "\npermissions: write-all\n\njobs:\n"),
+            ("all of it for a job", "    permissions:\n      contents: read\n    steps:", "    permissions: write-all\n    steps:"),
+            ("one group for all", "group: release-${{ github.ref }}", "group: release"),
+            ("a commit not asked about", check, ""),
+            ("a job", None, sweep.format("sweep")),
+            ("a job in quotes", None, sweep.format('"sweep"')),
+            ("one permission more", "      actions: read\n", "      actions: read\n      packages: write\n"),
+            ("the beta from any branch", " && github.ref == 'refs/heads/main'", ""),
+            ("another line in the draft", "make dist\n", "make dist\n      - run: gh release delete beta --yes\n"),
+        ):
+            with self.subTest(what=what):
+                self.assertTrue(was is None or was in self.text, f"{was!r} is no longer there")
+                changed = self.text + now if was is None else self.text.replace(was, now, 1)
+                self.assertFalse(self.passes(changed))
+
+    def passes(self, text):
+        try:
+            # Not `self`, which would write the failure down as its own.
+            TheWorkflow().no_road_to_the_beta(text)
+        except AssertionError:
+            return False
+        return True
+
     def test_what_is_packaged_on_each_branch(self):
         """The step itself, run."""
-        step = self.jobs["plan"].split("- id: pick\n")[1].split("run: |\n")[1]
-        script = textwrap.dedent(step.split("\n\n")[0])
+        step = self.parts(self.text)[1]["plan"].split("- id: pick\n")[1].split("run: |\n")[1]
+        script = textwrap.dedent(step.split("\n      - ")[0])
         three = list(draft_release.PACKAGES)
         linux = ["HaniSculpt-Linux-x86_64.tar.gz"]
         for ref, every, wanted in (
