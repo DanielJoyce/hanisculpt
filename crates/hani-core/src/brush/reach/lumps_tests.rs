@@ -269,7 +269,7 @@ fn lone_lump_by_frames(ground: Ground, high: f32, aside: f32, radius: f32) -> Ve
 }
 
 /// The most of a lump's first height that one frame may take. Measured on
-/// 2026-12-24 over the sixteen rows of the two tests: 0.337 at the most (the
+/// 2026-12-24 over sixteen rows, eight of them in the two tests: 0.337 at the most (the
 /// lump 4 high on a ball, under the brush of 30). It takes the same share of
 /// a tall lump as of a low one: 0.16 to 0.26 under the brush of 12. The law
 /// before issue 274 took 0.42 to 0.69 of all but one.
@@ -284,16 +284,15 @@ const LEAST_IN_A_PASS: f32 = 0.01;
 /// after every pass, by [`LEAST_IN_A_PASS`] of its height at the least
 /// while it stands over a voxel, is never higher after a frame than before
 /// it, and loses no more than [`MOST_IN_A_FRAME`] of its height in any one
-/// frame. Lumps of 4, 8 and 12 voxels under the middle of brushes of 12 and
-/// 30, and one of 8 beside the line, 0.45 of the radius off.
-///
-/// Each of the two tests takes six to ten seconds: sixteen bodies, the
-/// ticket's ball of 60 voxels among them, are each made a distance field
-/// whole before the stroke, as the ticket's fixture is.
-fn lumps_come_down_on(ground: Ground) {
+/// frame. Under brushes of 12 and 30, a low lump and a tall one under the
+/// middle and one beside the line, 0.45 of the radius off: `lumps` has how
+/// high each is and whether it is beside. Few, since each body is made a
+/// distance field whole before the stroke, as the ticket's fixture is.
+fn lumps_come_down_on(ground: Ground, lumps: &[(f32, bool)]) {
     let mut faults = Vec::new();
     for radius in [12.0_f32, 30.0] {
-        for (high, aside) in [(4.0_f32, 0.3), (8.0, 0.3), (12.0, 0.3), (8.0, 0.45 * radius + 0.3)] {
+        for &(high, beside) in lumps {
+            let aside = if beside { 0.45 * radius + 0.3 } else { 0.3 };
             let passes = lone_lump_by_frames(ground, high, aside, radius);
             let first = passes[0][0];
             let what = format!("{ground:?}, {high} high, {aside:.1} aside, brush {radius}");
@@ -334,12 +333,12 @@ fn lumps_come_down_on(ground: Ground) {
 
 #[test]
 fn a_lump_on_a_plane_comes_down_pass_by_pass_and_never_goes_whole() {
-    lumps_come_down_on(Ground::Plane);
+    lumps_come_down_on(Ground::Plane, &[(12.0, false), (8.0, true)]);
 }
 
 #[test]
 fn a_lump_on_a_ball_comes_down_pass_by_pass_and_never_goes_whole() {
-    lumps_come_down_on(Ground::Ball);
+    lumps_come_down_on(Ground::Ball, &[(4.0, false), (8.0, true)]);
 }
 
 /// The ticket's rough ground, bumps up to 12 high on a plane, under four

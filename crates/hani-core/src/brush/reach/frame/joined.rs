@@ -22,14 +22,25 @@
 //! and the air under it, round its rim. What the wider move leaves alone
 //! still has a stamp's own blend, inside its ball, as before issue 274.
 //!
+//! And the way has to be near the line, [`DIRECT`]: up a lump it is, and round
+//! by a wall to the shelf it holds it is not, however near the wall. Judged by
+//! its length alone, a shelf 8 thick and 20 up with its wall 8 from the stroke
+//! was gone after one pass of a brush of 30 (the second review). What stands
+//! right under the stroke has its way up along the line, whatever it holds: a
+//! thin post there is taken for a lump, and wears the shelf over it. With half
+//! the slack ([`ROUND`]) most such shelves were kept, and lumps were not brought
+//! down: a horn of 20 under a brush of 12 at 0.4 was 17.7 high after a pass,
+//! for 12.2.
+//!
 //! A piece of material with only air round it, and no wider than the brush's
 //! radius ([`SCRAP`]), counts as joined. It is joined to nothing, and is moved
 //! all the same: what a stroke leaves loose is mostly its own doing. A brush
 //! of 12 at 0.8 cuts a mushroom's stem of 5 by the blends in its ball,
 //! whichever the wider move, and the cap of some 300 voxels was left in the
 //! air for good, in 8 of 16 strokes tried with no such rule and before issue
-//! 274 too. With it none is. A wider loose piece is left to the stamps' own
-//! blends.
+//! 274 too. With it none is. (Since the way has to be near the line as well,
+//! none is left in twenty such strokes without it either; it stands for what a
+//! stroke finds loose.) A wider loose piece is left to the stamps' own blends.
 //!
 //! It is read from the copy, so from the field before the frame, and between
 //! its cells, so it does not jump from a voxel to the next.
@@ -65,6 +76,14 @@ const WHOLE: f32 = 1.75;
 /// And from how far it is none.
 const NONE: f32 = 2.0;
 
+/// How many times as long as the line from the nearest stamp's middle the way
+/// may be, past [`ROUND`], for the move to be whole. By the cells it is up to
+/// a twelfth longer on open ground.
+const DIRECT: f32 = 1.1;
+
+/// And from how many times it is none.
+const ROUND_ABOUT: f32 = 1.25;
+
 /// The way to a neighbour by a face, an edge and a corner, in tenths of a
 /// cell.
 const STEPS: [u32; 3] = [10, 14, 17];
@@ -73,7 +92,7 @@ const STEPS: [u32; 3] = [10, 14, 17];
 const BY_STEP: [Range<usize>; 3] = [0..6, 6..18, 18..26];
 
 /// How much longer than the line a way over open ground may come out, in
-/// tenths of a cell, beside a tenth of it: for the cell it begins at and the
+/// tenths of a cell, beside a share of it: for the cell it begins at and the
 /// one it ends at.
 const ROUND: u32 = 20;
 
@@ -206,6 +225,8 @@ impl Cells<'_> {
 pub(in crate::brush::reach) struct Joined {
     /// How much of the wider move a surface has, a number a cell.
     share: Vec<[f32; 1]>,
+    /// How much of it each cell has by its own way, whatever is beside it.
+    own: Vec<f32>,
     /// How far each cell is from the nearest stamp's middle, in tenths of a
     /// cell, through what is joined.
     far: Vec<u32>,
@@ -226,11 +247,21 @@ impl Joined {
     ) -> &[[f32; 1]] {
         self.carry(cells, stamps.clone(), radius);
         let tenths = 10.0 * radius / cells.step;
-        let whole = |far: u32| -> f32 {
+        let middles = stamps.clone();
+        let own = |far: u32, cell: IVec3| -> f32 {
             if far >= LOOKED_AT {
                 return 0.0;
             }
-            ((NONE * tenths - far as f32) / ((NONE - WHOLE) * tenths)).clamp(0.0, 1.0)
+            let near = (NONE * tenths - far as f32) / ((NONE - WHOLE) * tenths);
+            if near <= 0.0 || far <= ROUND {
+                return near.clamp(0.0, 1.0);
+            }
+            let at = cells.origin + cell.as_vec3() * cells.step;
+            let line = middles.clone().map(|middle| middle.distance_squared(at));
+            let line = 10.0 * line.fold(f32::INFINITY, f32::min).sqrt() / cells.step;
+            let over = ROUND_ABOUT * line - (far - ROUND) as f32;
+            let direct = over / ((ROUND_ABOUT - DIRECT) * line).max(1.0);
+            near.min(1.0) * direct.clamp(0.0, 1.0)
         };
         // Whether any surface a stamp reaches has less than the whole.
         let mut less = false;
@@ -240,8 +271,8 @@ impl Joined {
                 // Near the end of the reach the way by the cells is longer
                 // than the line on any ground, and that takes nothing away
                 // that is worth reading for.
-                let straight = (11.0 * off / cells.step) as u32 + ROUND;
-                if less || self.far[at] <= straight || whole(self.far[at]) >= 1.0 {
+                let straight = (10.0 * DIRECT * off / cells.step) as u32 + ROUND;
+                if less || self.far[at] <= straight || own(self.far[at], cell) >= 1.0 {
                     return;
                 }
                 let solid = cells.solid[at];
@@ -257,14 +288,16 @@ impl Joined {
         self.join_scraps(cells, radius);
         // A surface is between a cell of material and one of air: a cell has
         // the less of its own and of the nearest of the other's.
+        self.own.clear();
+        self.own.extend((0..cells.solid.len()).map(|at| own(self.far[at], cells.cell(at))));
         self.share.clear();
         self.share.extend((0..cells.solid.len()).map(|at| {
-            let mut share = whole(self.far[at]);
+            let mut share = self.own[at];
             let (mut step, mut met) = (0, share == 0.0);
             while step < STEPS.len() && !met {
                 cells.around(at, cells.cell(at), step, |beside| {
                     if cells.solid[beside] != cells.solid[at] {
-                        share = share.min(whole(self.far[beside]));
+                        share = share.min(self.own[beside]);
                         met = true;
                     }
                 });

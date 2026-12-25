@@ -5882,6 +5882,14 @@ a cell, and now has a table of them; the other looked round every cell, and now
 only round those with a share to lose, and no further than the first neighbour
 over the surface. Both to the same fields.
 
+The way has since had to be near the straight line as well, so that a shelf is
+kept however near its wall is to the stroke. That costs nothing the clock shows:
+without it / with it, by turns, three times, at 100 voxels and one stamp a frame,
+35.1, 34.9 and 24.9 / 35.3, 35.2 and 22.6 on the smooth ball, and 42.6, 40.9 and
+30.3 / 41.6, 31.7 and 30.8 over the bumps 8 high and 14 wide. The machine
+was busy with other work (load 6.8 to 11.2), so only the difference is to be read
+from these.
+
 - **Not done.** The way carried out beside the stamp's own blend, as the sweeps
   are, which would take the read off a frame of one stamp.
 - **Not done.** A first stamp made whole inside the edit, which is what keeps
