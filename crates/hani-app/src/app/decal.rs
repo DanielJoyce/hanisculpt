@@ -395,11 +395,11 @@ impl Hani {
                 return;
             };
             let (_, along) = self.ray_through(pixel);
-            let across = |offset: Vec2| {
-                let (_, ray) = self.ray_through(pixel + offset);
-                (ray - along * ray.dot(along)).normalize_or_zero()
-            };
-            let (right, up) = (across(Vec2::new(10.0, 0.0)), across(Vec2::new(0.0, -10.0)));
+            // The screen's own, square to the sight line. Not the way the
+            // sight lines beside this one lean from it: orthographic, they
+            // lean nowhere, and what is left is rounding (issue 786).
+            let square = |axis: glam::Vec3| (axis - along * axis.dot(along)).normalize_or_zero();
+            let (right, up) = (square(self.camera.right()), square(self.camera.up()));
             // A stamp is in the colour in hand, on a decal layer of its own;
             // with a varnish in hand on its Varnish layer, the varnish's
             // finish in the picture's shape on that layer: a gloss stencil
@@ -741,7 +741,7 @@ mod tests {
     use crate::app::decal_slots::SlotPaint;
     use crate::app::layers::Metal;
     use crate::app::test_support::covered_voxels;
-    use crate::message::{PointerButton, PointerEvent};
+    use crate::message::{LensMessage, PointerButton, PointerEvent};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -793,6 +793,50 @@ mod tests {
         );
         dab(&mut app, Vector { x: CENTRE.x + 2.0, y: CENTRE.y });
         assert_eq!(app.doc.active_volume().layers().len(), 2, "a second dab made another layer");
+    }
+
+    /// Dragged out in either view, from any side and any way, the picture's
+    /// right edge is under the pointer and its middle where it was pressed:
+    /// it is as large and as turned as it was pulled, and not mirrored
+    /// (issue 786).
+    #[test]
+    fn the_edge_of_a_decal_is_under_the_pointer_in_either_view() {
+        let pressed = Vec2::new(CENTRE.x, CENTRE.y);
+        for perspective in [true, false] {
+            for (yaw, pitch) in [(0.0, 0.0), (0.6, 0.3), (1.9, -0.4), (-2.5, 1.2)] {
+                for pull in [Vec2::new(60.0, 0.0), Vec2::new(-30.0, 45.0)] {
+                    let mut app = app();
+                    update(&mut app, Message::Lens(LensMessage::Perspective(perspective)));
+                    app.camera.orbit_radians(Vec2::new(yaw, pitch));
+                    let to = CENTRE + Vector::new(pull.x, pull.y);
+                    let button = PointerButton::Left;
+                    let press = PointerEvent::Pressed { button, position: CENTRE, size: SIZE };
+                    update(&mut app, Message::Pointer(press));
+                    update(
+                        &mut app,
+                        Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }),
+                    );
+                    update(&mut app, Message::Frame);
+                    let dab = app.painting.decal.gesture.as_ref().expect("a decal in hand").dab;
+                    let picture = &app.painting.decal.held().picture;
+                    let seen = |uv: Vec2| {
+                        let at = dab.on_plane(picture, uv).extend(1.0);
+                        let clip = app.camera.view_projection(SIZE.x / SIZE.y) * at;
+                        let ndc = clip.truncate() / clip.w;
+                        Vec2::new((ndc.x + 1.0) * SIZE.x, (1.0 - ndc.y) * SIZE.y) * 0.5
+                    };
+                    let way = format!("perspective {perspective}, from {yaw} {pitch}, by {pull}");
+                    let middle = seen(Vec2::splat(0.5));
+                    assert!(middle.distance(pressed) < 1.0, "{way}: its middle is at {middle}");
+                    // Its right edge, and its top a quarter turn on from it.
+                    let edge = seen(Vec2::new(1.0, 0.5)) - pressed;
+                    assert!(edge.distance(pull) < 1.0, "{way}: its right edge is {edge} away");
+                    let top = seen(Vec2::new(0.5, 0.0)) - pressed;
+                    let turned = Vec2::new(pull.y, -pull.x);
+                    assert!(top.distance(turned) < 1.0, "{way}: its top is {top} away");
+                }
+            }
+        }
     }
 
     /// The pictures that come with the application are drawn once a run, and
