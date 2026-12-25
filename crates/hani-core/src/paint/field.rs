@@ -66,13 +66,16 @@ use contracts::{debug_ensures, debug_requires};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, Voxels, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_index};
+use crate::brush::facing::Slope;
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::progress::Steps;
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
+use crate::volume::corners::{corner_weights, corners_at_cells};
+use crate::volume::kept::KeptBricks;
 use crate::volume::plan::{Plan, Visit};
 use crate::volume::side_write::{Opened, Recorded, write_bricks};
 use crate::volume::{Altered, Bits, BrickPreview, BrickVerdict, Volume, VolumeStats, voxels};
@@ -190,7 +193,7 @@ impl PaintSlab<'_> {
 
 #[derive(Debug, Default, Clone)]
 pub struct PaintField {
-    bricks: FxHashMap<BrickCoord, PaintBrick>,
+    bricks: KeptBricks<PaintBrick>,
     revision: u64,
 }
 
@@ -306,18 +309,7 @@ impl PaintField {
         let local = cell - coord.origin();
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
-        match self.bricks.get_mut(&coord) {
-            // What the voxel holds already is no write: a tile stays one, and
-            // voxels another body shares are not copied.
-            Some(brick) if brick.rgba_at(index) == rgba => {}
-            Some(brick) => brick.open()[index] = rgba,
-            None if rgba == BARE => {}
-            None => {
-                let mut brick = PaintBrick::Uniform(BARE);
-                brick.open()[index] = rgba;
-                self.bricks.insert(coord, brick);
-            }
-        }
+        self.bricks.write(coord, index, rgba);
     }
 
     /// Rewrite the visited bricks, each as `edit` writes it, and say what
@@ -357,7 +349,7 @@ impl PaintField {
                 self.bricks.insert(coord, brick);
             }
             None => {
-                self.bricks.remove(&coord);
+                self.bricks.remove(coord);
             }
         }
     }
@@ -416,21 +408,11 @@ impl PaintField {
             out.resize(out.len() + cells.len(), BARE);
             return;
         }
-        let slab = self.slab(coord);
-        let origin = coord.origin();
-        let dim = BRICK_DIM as i32;
         out.reserve(cells.len());
-        for cell in cells {
+        corners_at_cells(&self.bricks, coord, cells, |corners| {
             let mut sum = [0_u32; 3];
             let mut cover = 0_u32;
-            for corner in 0..8 {
-                let at = *cell + IVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
-                let local = at - origin;
-                let [r, g, b, a] = if local.min_element() >= 0 && local.max_element() < dim {
-                    slab.rgba_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
-                } else {
-                    self.at(at)
-                };
+            for [r, g, b, a] in corners {
                 let a = u32::from(a);
                 sum[0] += u32::from(r) * a;
                 sum[1] += u32::from(g) * a;
@@ -439,7 +421,7 @@ impl PaintField {
             }
             if cover == 0 {
                 out.push(BARE);
-                continue;
+                return;
             }
             let colour = |channel: u32| ((channel + cover / 2) / cover) as u8;
             out.push(stored([
@@ -448,7 +430,7 @@ impl PaintField {
                 colour(sum[2]),
                 ((cover + 4) / 8) as u8,
             ]));
-        }
+        });
     }
 
     /// The paint at each of `cells`, blended from the eight voxels at the
@@ -465,10 +447,8 @@ impl PaintField {
     /// the finish's staircase (`paint/finish.rs`). Weighed by where the
     /// vertex is, a ramp laid across the lattice is drawn as a ramp.
     ///
-    /// Two bricks that share a seam vertex work out the same place for it,
-    /// near enough: the cell is the same by construction, and a difference
-    /// in the last bit of a position is a difference in the last bit of a
-    /// weight, never a different paint.
+    /// Two bricks that share a seam vertex work out the same place for it, to
+    /// the bit (`mesh/nets.rs`, `within_cells`), and so the same paint.
     #[debug_ensures(out.len() == old(out.len()) + cells.len(), "one paint for each cell")]
     pub(crate) fn rgba_weighted_at_cells(
         &self,
@@ -484,7 +464,7 @@ impl PaintField {
         }
         out.reserve(cells.len());
         let mut at = within.iter();
-        self.corners_at_cells(coord, cells, |corners| {
+        corners_at_cells(&self.bricks, coord, cells, |corners| {
             let weights = corner_weights(at.next().copied().unwrap_or(Vec3::splat(0.5)));
             let mut sum = [0.0_f32; 3];
             let mut cover = 0.0_f32;
@@ -505,50 +485,22 @@ impl PaintField {
         });
     }
 
-    /// What the field holds at the eight corners of each of `cells`, in
-    /// order, handed to `each` a cell at a time: for a reader that blends
-    /// them its own way (the finish, `paint/finish.rs`). Four noughts each
-    /// for a field with nothing in it.
-    pub(crate) fn corners_at_cells(
-        &self,
-        coord: BrickCoord,
-        cells: &[IVec3],
-        mut each: impl FnMut([Rgba; 8]),
-    ) {
-        if self.bricks.is_empty() {
-            cells.iter().for_each(|_| each([BARE; 8]));
-            return;
-        }
-        let slab = self.slab(coord);
-        let origin = coord.origin();
-        let dim = BRICK_DIM as i32;
-        for cell in cells {
-            each(std::array::from_fn(|corner| {
-                let corner = corner as i32;
-                let at = *cell + IVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
-                let local = at - origin;
-                if local.min_element() >= 0 && local.max_element() < dim {
-                    slab.rgba_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
-                } else {
-                    self.at(at)
-                }
-            }));
-        }
+    /// For the tests: whether what the grid keeps of itself is what reading
+    /// every voxel finds, and how many bricks its next fold looks at.
+    #[cfg(test)]
+    pub(crate) fn is_kept_right(&self) -> bool {
+        self.bricks.is_as_counted_afresh()
     }
 
-    #[debug_ensures(
-        self.bricks.values().all(|brick| *brick != PaintBrick::Uniform(BARE)),
-        "a brick of nothing is no brick"
-    )]
+    #[cfg(test)]
+    pub(crate) fn waiting_to_fold(&self) -> usize {
+        self.bricks.waiting_to_fold()
+    }
+
+    /// Fold the bricks of one paint into tiles and drop the bare ones:
+    /// [`KeptBricks::fold`].
     pub(crate) fn collapse(&mut self) {
-        self.bricks.retain(|_, brick| match brick.is_collapsible() {
-            Some(BARE) => false,
-            Some(rgba) => {
-                *brick = PaintBrick::Uniform(rgba);
-                true
-            }
-            None => true,
-        });
+        self.bricks.fold();
     }
 
     /// Add this field to the stats as paint a file holds: its bricks and
@@ -577,12 +529,12 @@ impl PaintField {
     }
 
     /// A field made from this one, of `bricks`.
-    fn successor(&self, bricks: FxHashMap<BrickCoord, PaintBrick>) -> PaintField {
-        PaintField { bricks, revision: self.revision + 1 }
+    fn successor(&self, bricks: impl Into<KeptBricks<PaintBrick>>) -> PaintField {
+        PaintField { bricks: bricks.into(), revision: self.revision + 1 }
     }
 
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> PaintField {
-        self.successor(sides::translated(&self.bricks, offset_bricks))
+        self.successor(self.bricks.translated(offset_bricks))
     }
 
     pub(crate) fn rotated(&self, rotation: AxisRotation) -> PaintField {
@@ -664,18 +616,6 @@ impl PaintField {
     }
 }
 
-/// The trilinear weights of a cell's eight corners, in the order
-/// [`PaintField::corners_at_cells`] hands them (x fastest), for a point
-/// `within` the cell, each 0..=1 from its lowest corner. They add to one.
-pub(crate) fn corner_weights(within: Vec3) -> [f32; 8] {
-    let f = within.clamp(Vec3::ZERO, Vec3::ONE);
-    std::array::from_fn(|corner| {
-        let pick =
-            |bit: usize, share: f32| if corner >> bit & 1 == 1 { share } else { 1.0 - share };
-        pick(0, f.x) * pick(1, f.y) * pick(2, f.z)
-    })
-}
-
 pub(crate) fn bricks_between(low: IVec3, high: IVec3) -> impl Iterator<Item = BrickCoord> {
     (low.z..=high.z).flat_map(move |z| {
         (low.y..=high.y).flat_map(move |y| (low.x..=high.x).map(move |x| BrickCoord::new(x, y, z)))
@@ -689,49 +629,6 @@ pub(crate) struct PaintParts<'a> {
     pub mask: &'a MaskField,
     pub paint: &'a mut PaintField,
     pub recorder: &'a mut Option<Recorded<PaintBrick>>,
-}
-
-/// The slope of the field at one voxel of an edit of the paint, not worked
-/// out until [`Slope::read`] asks for it.
-#[derive(Clone, Copy)]
-pub(crate) struct Slope<'a> {
-    bricks: &'a FxHashMap<BrickCoord, Brick>,
-    /// The voxel's own brick, and where in it the voxel is.
-    field: &'a Brick,
-    voxel: IVec3,
-    index: usize,
-}
-
-impl Slope<'_> {
-    /// [`crate::surface::gradient`] at the voxel: out of the voxel's own
-    /// brick where its six neighbours are in it, which is five in six of
-    /// them (arithmetic: 30 cubed of 32 cubed).
-    #[inline]
-    pub fn read(&self) -> Vec3 {
-        if let Brick::Dense(values) = self.field {
-            const ROW: usize = BRICK_DIM;
-            const PLANE: usize = BRICK_DIM * BRICK_DIM;
-            let inner = |at: usize| (1..BRICK_DIM - 1).contains(&(at % BRICK_DIM));
-            let index = self.index;
-            if inner(index) && inner(index / ROW) && inner(index / PLANE) {
-                return Vec3::new(
-                    values[index + 1] - values[index - 1],
-                    values[index + ROW] - values[index - ROW],
-                    values[index + PLANE] - values[index - PLANE],
-                ) * 0.5;
-            }
-        }
-        crate::surface::gradient(
-            |voxel| {
-                let coord = BrickCoord::containing(voxel);
-                self.bricks.get(&coord).map_or(OUTSIDE, |brick| {
-                    let local = voxel - coord.origin();
-                    brick.get(local.x as usize, local.y as usize, local.z as usize)
-                })
-            },
-            self.voxel,
-        )
-    }
 }
 
 /// Whether a brick of the field has a voxel that can hold paint, or may: one
@@ -865,7 +762,7 @@ impl Volume {
                 let (held, before) = (brick.held(index), brick.before(index));
                 let protection = mask.resolve(slab.byte_at(index));
                 let position = voxel.as_vec3() * voxel_size;
-                let slope = Slope { bricks, field, voxel, index };
+                let slope = Slope::new(bricks, field, voxel, index);
                 let next = edit(state, voxel, index, position, held, before, protection, slope);
                 brick.put(index, stored(next));
             })
@@ -1865,7 +1762,11 @@ mod tests {
                 let at = Vec3::from_array(mesh.vertices[vertex].position) / volume.voxel_size();
                 let within = (at - cell.as_vec3()).clamp(Vec3::ZERO, Vec3::ONE);
                 volume.paint().rgba_weighted_at_cells(coord, &[*cell], &[within], &mut alone);
-                assert_eq!(*paint, alone[0], "vertex {vertex} of {coord:?}");
+                // Worked out here from the position, which is rounded: a step
+                // of a channel either way.
+                for (drawn, there) in paint.iter().zip(alone[0]) {
+                    assert!(drawn.abs_diff(there) <= 1, "vertex {vertex} of {coord:?}: {paint:?}");
+                }
                 let x = mesh.vertices[vertex].position[0];
                 if x.abs() > 2.0 {
                     assert_eq!(*paint, if x > 0.0 { RED } else { BLUE });

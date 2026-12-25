@@ -136,6 +136,7 @@ impl Hani {
             return;
         }
 
+        self.make_room_to_change(bytes as u64);
         let volume = hani_core::primitive::build(kind, self.doc.voxel_size(), centre, half);
         let id = self.doc.add_body(kind.label(), volume);
         let at = self.doc.node_count() - 1;
@@ -236,6 +237,7 @@ impl Hani {
         // offset is measured in bricks at all: anything finer would be a
         // resample of the field rather than a copy of it.
         let copy = source.duplicated(glam::IVec3::ZERO);
+        self.make_room_to_change(bytes as u64);
         let copy_name = hani_core::name_that_fits(&format!("{name} copy")).to_string();
         // Directly below the row it came from and at the same depth, which is
         // where the user is looking and inside whatever folder the source sits
@@ -1254,8 +1256,8 @@ impl Hani {
     ///
     /// # What it costs, and when it is allowed to run
     ///
-    /// [`Volume::surface_bounds`] scans every dense brick and its own
-    /// documentation forbids calling it per frame, so this asks only at a user
+    /// [`Volume::surface_bounds`] reads the body's outermost bricks and is not
+    /// for each frame, so this asks only at a user
     /// action and only while a mirror is actually enabled: the `is_off` check
     /// is what keeps the common case free. The two call sites are enabling an
     /// axis and choosing a different body, which are the two ways the pairing
@@ -1263,9 +1265,9 @@ impl Hani {
     ///
     /// **The residual, said out loud:** sculpting a body across the plane while
     /// the axis is off does not turn it back on by itself. The user toggles the
-    /// axis and it is re-measured. Re-measuring per stroke would put a
-    /// full-model scan on every button release, which is the thing the cache in
-    /// `hani-core` refuses to hold for exactly this reason.
+    /// axis and it is re-measured. Re-measuring at each
+    /// release was refused when it read the whole model, which it no longer
+    /// does (issue 667).
     pub(super) fn refuse_mirrors_the_body_does_not_straddle(&mut self, verb: &str) {
         if self.symmetry_settings().is_off() {
             return;

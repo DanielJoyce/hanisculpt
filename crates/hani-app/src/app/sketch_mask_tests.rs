@@ -19,8 +19,9 @@
 //! * The mirror's twin masked; the shapes in Paint as in Sculpt.
 
 use super::sketch_cut_tests::{
-    Drawn, any_closed_loop, any_open_line, any_way_of_drawing, c_drawn, dense, down_the_ball_at,
-    facing_point_at, judged, on_the_cube, pixels, under_the_surface_seen, v,
+    Drawn, any_closed_loop, any_open_line, any_way_of_drawing, c_drawn, closed_loop_cut_as_shaded,
+    dense, down_the_ball_at, facing_point_at, judged, on_the_cube, pixels, under_the_surface_seen,
+    v,
 };
 use super::test_support::*;
 use super::*;
@@ -105,6 +106,10 @@ struct Agreement {
     shaded: usize,
     stray: usize,
     plain: usize,
+    /// Those the line surely shades (`sketch_cut_tests::surely_shaded`),
+    /// judged or not, and how many of them the layer shaded.
+    surely: usize,
+    of_surely: usize,
 }
 
 /// `path` drawn with the mask and released, in `app` as it is: how what was
@@ -133,8 +138,13 @@ fn shaded_and_masked_of(
         .flatten()
         .map(|(sweep, _)| sweep);
     let feathered = (HALFSPACE_FEATHER_VOXELS + 1.0) * app.doc.voxel_size();
+    let surely = super::sketch_cut_tests::surely_shaded(&app, &shown, path, how.flip, points);
     release(&mut app);
-    let mut agreement = Agreement::default();
+    let mut agreement = Agreement {
+        surely: surely.len(),
+        of_surely: surely.iter().filter(|(_, pixel)| shown.shades(*pixel)).count(),
+        ..Agreement::default()
+    };
     for (at, pixel) in points {
         if !judged(&shown, *pixel)
             || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= feathered)
@@ -226,7 +236,6 @@ pub(super) fn masked_as_shaded_in(
     if !closed || how.alike_at_every_depth() {
         points.extend(on_the_shell(&app));
     }
-    let to_shade = super::sketch_cut_tests::surely_shaded(path, closed, how.flip, &points);
     let (agreement, app) = shaded_and_masked_of(app, path, &points, how);
     prop_assert_eq!(
         agreement.bare,
@@ -248,12 +257,13 @@ pub(super) fn masked_as_shaded_in(
     // Agreeing is not enough: a layer that shades nothing agrees with a
     // mask that masks nothing. Where the line, worked on the screen,
     // surely shades the shell, the layer shaded it and the mask took it.
-    if to_shade >= super::sketch_cut_tests::ENOUGH_TO_SHADE {
+    if agreement.surely >= super::sketch_cut_tests::ENOUGH_TO_SHADE {
         prop_assert!(
-            agreement.shaded > 0 && app.unsaved,
+            super::sketch_cut_tests::shaded_as_worked(agreement.surely, agreement.of_surely)
+                && app.unsaved,
             "{}: {} points to shade, and shaded {:?}, unsaved {} ({})",
             case,
-            to_shade,
+            agreement.surely,
             agreement,
             app.unsaved,
             app.status
@@ -271,6 +281,18 @@ fn the_review_s_closed_u_is_masked_as_shaded() {
     for how in Drawn::every() {
         masked_as_shaded("the review's U", &path, true, how).unwrap();
     }
+}
+
+/// The triangle CI drew at the edge of the ball (issue 746): its prism goes
+/// past most of what is seen inside it on the glass, 78 points of the
+/// surface, and neither the layer nor the mask nor the cut takes those.
+#[test]
+fn a_triangle_whose_prism_goes_past_the_ball_is_taken_as_shaded() {
+    let corners = [v(530.47, 40.0), v(684.12, 40.0), v(712.53, 512.07), v(530.47, 40.0)];
+    let path = dense(&corners);
+    let how = Drawn { flip: false, through: false, orthographic: false };
+    masked_as_shaded("the triangle", &path, true, how).unwrap();
+    closed_loop_cut_as_shaded("the triangle", &path, how).unwrap();
 }
 
 /// **The loops issue 399 was found with are masked as they are shaded**,
@@ -737,6 +759,64 @@ fn the_mask_s_flip_is_not_kept_and_through_greys_as_the_cut_s() {
     assert!(!app.sketch.mask_flip, "Flip outlived the mask");
 }
 
+// --- the brush's Through --------------------------------------------------
+
+/// A wall 2 mm thick across the view, with the mask's brush in hand, and
+/// the middle of its near face and of its far one.
+fn before_a_wall() -> (Hani, Vec3, Vec3) {
+    let mut app = mask_straight_on(None);
+    let near = (app.camera.eye() - app.camera.target).normalize();
+    let volume = app.doc.active_volume_mut();
+    let voxel = volume.voxel_size();
+    *volume = hani_core::Volume::new(voxel);
+    volume.edit_box(Vec3::splat(-20.0), Vec3::splat(20.0), |at, _| {
+        let half = Vec3::splat(18.0) - near.abs() * 17.0;
+        ((at.abs() - half).max_element() / voxel).clamp(hani_core::INSIDE, hani_core::OUTSIDE)
+    });
+    volume.mark_everything_dirty();
+    app.rebuild_everything();
+    (app, near, -near)
+}
+
+/// **The brush's Through**: on, as it comes, a stroke masks both sides of a
+/// wall; off, the one it is pressed on; and Ctrl takes it off one side of a
+/// wall masked through. A stroke has what it was pressed with, whatever the
+/// toggle is put to before it is let go, and is one entry to undo.
+#[test]
+fn the_brush_s_through_masks_both_sides_and_off_only_the_one_pressed_on() {
+    let through = |on| Message::Sketch(SketchMessage::MaskBrushThrough(on));
+    let middle = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
+    let path = [middle, middle + Vector::new(12.0, 0.0), middle + Vector::new(24.0, 0.0)];
+    let held = |app: &Hani, near, far| (protection(app, near), protection(app, far));
+    for on in [true, false] {
+        let (mut app, near, far) = before_a_wall();
+        update(&mut app, through(on));
+        let entries = app.history_stats.undo_entries;
+        drawn(&mut app, &path[..2]);
+        update(&mut app, through(!on));
+        app.on_pointer(PointerEvent::Moved { position: path[2], size: SIZE });
+        release(&mut app);
+        let (front, back) = held(&app, near, far);
+        assert!(front > 200, "Through {on}: {front} in front");
+        assert_eq!(back > 0, on, "Through {on}: {back} behind");
+        assert_eq!(app.history_stats.undo_entries, entries + 1);
+        app.undo();
+        assert_eq!(held(&app, near, far), (0, 0), "undone");
+    }
+
+    let (mut app, near, far) = before_a_wall();
+    drawn(&mut app, &path);
+    release(&mut app);
+    let (_, behind) = held(&app, near, far);
+    update(&mut app, through(false));
+    app.control = true;
+    drawn(&mut app, &path);
+    release(&mut app);
+    let (front, back) = held(&app, near, far);
+    assert!(front < 60, "{front} in front, lowered");
+    assert!(behind > 0 && back == behind, "{behind} behind, and then {back}");
+}
+
 // --- kept -----------------------------------------------------------------
 
 /// **The mask's settings are kept and read back**, nonsense reads as the
@@ -792,12 +872,13 @@ fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
 }
 
 /// **The mask's bar**: Brush and the four shapes on its strip, each with a
-/// tip; with a shape, Edit, Flip and Through; with Brush, none of them.
+/// tip; with a shape, Edit, Flip and Through; with Brush, its own Through.
 #[test]
 fn the_mask_s_bar_has_its_strip_and_with_a_shape_edit_flip_and_through() {
     let app = mask_armed(None);
     let tips = tips_of(|| app.sketch_bar());
-    assert_eq!(tips.len(), 1 + Shape::ALL.len(), "the strip alone with Brush: {tips:?}");
+    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 1, "the strip and Through: {tips:?}");
+    assert!(tips.last().is_some_and(|tip| tip.contains("thin part")), "{tips:?}");
     let app = mask_armed(Some(Shape::Curve));
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), 1 + Shape::ALL.len() + 3, "Edit, Flip and Through: {tips:?}");

@@ -175,6 +175,7 @@ walk! {
     Message::PreferencesClosed => Message::PreferencesClosed,
     Message::ShortcutsOpened => Message::ShortcutsOpened,
     Message::ShortcutsClosed => Message::ShortcutsClosed,
+    Message::LongWorkStopped => Message::LongWorkStopped,
     Message::Help(_) => Message::Help(HelpMessage::Opened),
     Message::About(_) => Message::About(true),
     Message::Boolean(_) => Message::Boolean(BooleanMessage::SoftDone),

@@ -77,6 +77,7 @@ ROWS = [
     ),
     (("*.md", "changelog.d/", "LICENSE", "docs/", ".claude/"), (), "documents and the agents' tools"),
     (("scripts/changelog.py", "scripts/changelog_test.py"), (), "the changelog's script, with a step of its own"),
+    (("scripts/draft_release.py", "scripts/draft_release_test.py"), (), "a release's draft, with a step of its own"),
     (("scripts/test_cost.py", "scripts/test_cost_test.py"), (), "CI's caps on test time, with a step of their own"),
     (("docs/help/",), ("hani-app",), "the Help pages are compiled in"),
     (("assets/",), ("hani-app",), "fonts, marks and the paint index are compiled in"),

@@ -54,9 +54,9 @@ use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
+use crate::brush::facing::{self, Side, on_its_side};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
-use crate::paint::facing::{self, Side, on_its_side};
 use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 

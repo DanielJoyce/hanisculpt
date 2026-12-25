@@ -41,7 +41,9 @@
 
 use glam::{IVec3, Vec3};
 
+use crate::brick::BrickCoord;
 use crate::export::ExportMesh;
+use crate::paint::field::bricks_between;
 use crate::volume::Volume;
 
 /// How much of the bottom of a model is the bed's to hold up: one first
@@ -125,18 +127,30 @@ impl Volume {
     /// and near enough to it gives the same answer: a mutant that read the
     /// next layer up survived the tests, and was right to.)
     ///
-    /// The cost is `surface_bounds`' own, a scan of every dense brick, and
-    /// one layer of lookups on top: a user-action cost, not a frame's.
+    /// The cost is `surface_bounds`' own and one layer of voxels on top: one
+    /// for the end of a stroke, not a frame's.
     pub fn lowest_point(&self) -> Option<f32> {
         let (low, high) = self.surface_bounds()?;
         let size = self.voxel_size();
         let cell = |world: f32| (world / size).round() as i32;
         let layer = cell(low.y);
-        let nearest = (cell(low.x)..=cell(high.x))
-            .flat_map(|x| (cell(low.z)..=cell(high.z)).map(move |z| IVec3::new(x, layer, z)))
-            // A voxel far from any surface reads as far outside, which is
-            // never the least of a layer that holds a voxel near one.
-            .map(|voxel| self.sample_voxel(voxel))
+        // A voxel far from any surface reads as far outside, which is never the
+        // least of a layer that holds a voxel near one. So a brick that is not
+        // there, which reads so all over, is not looked for.
+        let (from, to) = (
+            IVec3::new(cell(low.x), layer, cell(low.z)),
+            IVec3::new(cell(high.x), layer, cell(high.z)),
+        );
+        let nearest = bricks_between(BrickCoord::containing(from).0, BrickCoord::containing(to).0)
+            .filter_map(|coord| Some((coord, self.brick(coord)?)))
+            .map(|(coord, brick)| {
+                let (from, to) = (from.max(coord.origin()), to.min(coord.max_voxel()));
+                (from.x..=to.x)
+                    .flat_map(|x| (from.z..=to.z).map(move |z| IVec3::new(x, layer, z)))
+                    .map(|voxel| (voxel - coord.origin()).as_usizevec3())
+                    .map(|local| brick.get(local.x, local.y, local.z))
+                    .fold(f32::INFINITY, f32::min)
+            })
             .reduce(f32::min)?;
         Some(layer as f32 * size + nearest * size)
     }

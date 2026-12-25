@@ -12,8 +12,9 @@
 use super::test_support::{app, app_of_its_own, app_over, update};
 use super::*;
 use crate::camera::Lens;
-use crate::message::{CoresMessage, DockWidthMessage, LensMessage, ScaleMessage};
+use crate::message::{CoresMessage, DockWidthMessage, LensMessage, ScaleMessage, SketchMessage};
 use crate::settings::{DOCK_WIDTH, FIELD_OF_VIEW, INTERFACE_SCALE, PERSPECTIVE, WORKER_THREADS};
+use hani_core::mask_stroke::MaskReach;
 
 fn close(app: &mut Hani) {
     update(app, Message::CloseRequested(iced::window::Id::unique()));
@@ -26,9 +27,9 @@ fn settings_file(app: &Hani) -> std::path::PathBuf {
 
 /// What a person does to each control, as the messages it sends: one
 /// worker thread, the interface a quarter larger, the dock 100 wider, the
-/// lens at 30.5 degrees and orthographic. The last of each is the one that
-/// writes.
-fn changes() -> [Vec<Message>; 4] {
+/// lens at 30.5 degrees and orthographic, and the mask's brush on one side.
+/// The last of each is the one that writes.
+fn changes() -> [Vec<Message>; 5] {
     [
         vec![Message::Cores(CoresMessage::Chosen(ThreadsChoice(Some(1))))],
         vec![Message::Scale(ScaleMessage::Previewed(1.25)), Message::Scale(ScaleMessage::Applied)],
@@ -43,6 +44,7 @@ fn changes() -> [Vec<Message>; 4] {
             Message::Lens(LensMessage::Kept),
             Message::Lens(LensMessage::Perspective(false)),
         ],
+        vec![Message::Sketch(SketchMessage::MaskBrushThrough(false))],
     ]
 }
 
@@ -53,6 +55,7 @@ fn assert_changed(app: &Hani) {
     assert_eq!(app.interface_scale(), 1.25);
     assert_eq!(app.dock_width(), DOCK_WIDTH.default() + 100.0);
     assert_eq!(app.camera.lens(), Lens::of_degrees(30.5).orthographic(true));
+    assert_eq!(app.mask_reach(), MaskReach::OneSide);
 }
 
 /// A fresh folder shows each setting's default, and an application opened
@@ -67,11 +70,12 @@ fn a_fresh_folder_shows_the_defaults_and_is_written_nothing() {
     assert_eq!(app.camera.lens(), Lens::default());
     assert_eq!(app.settings.get(&FIELD_OF_VIEW), 45.0);
     assert!(app.settings.get(&PERSPECTIVE));
+    assert_eq!(app.mask_reach(), MaskReach::Through);
     close(&mut app);
     assert!(!settings_file(&app).exists(), "a file was written with nothing changed");
 }
 
-/// Each of the four controls changes its setting; all are kept in the one
+/// Each of the controls changes its setting; all are kept in the one
 /// file, none over another; and the application started again over the
 /// same folders draws with them.
 #[test]
@@ -84,7 +88,7 @@ fn every_control_changes_its_setting_and_the_next_start_has_them_all() {
     assert_eq!(
         std::fs::read_to_string(settings_file(&app)).expect("the settings were written"),
         "format = 1\ncores.threads = 1\ninterface.scale = 1.25\ndock.width = 376\n\
-         view.field_of_view = 30.5\nview.perspective = false\n"
+         view.field_of_view = 30.5\nview.perspective = false\nmask.through = false\n"
     );
     let places = app.places.clone();
     drop(app);
@@ -153,7 +157,7 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
 #[test]
 fn a_keep_that_succeeds_takes_the_refusal_off_the_status_line() {
     let refusal = "settings not kept: settings.conf is from a newer version";
-    let [_, _, dock, lens] = changes();
+    let [_, _, dock, lens, _] = changes();
     // Refused, then mended by its owner, then the lens kept: nothing stale.
     let (mut app, file) = app_finding(b"format = 2\n");
     for message in dock.clone() {

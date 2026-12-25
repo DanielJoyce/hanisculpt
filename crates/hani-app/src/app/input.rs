@@ -7,7 +7,6 @@
 use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
 use super::*;
-use contracts::debug_requires;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
@@ -50,15 +49,15 @@ impl Hani {
 
     /// Handle the moves kept since the last frame. See [`Hani::pointer_in`].
     ///
-    /// A crash net may have begun since they were kept (`Hani::woken` handles
-    /// no moves), and past half the memory ceiling it lets its copy go before
-    /// them. Asked here, whatever has them handled: a frame, the answer of a
-    /// write, a button of the pen.
+    /// Each asks for room beside a copy being written for itself
+    /// ([`Hani::on_pointer`]): a crash net may have begun since they were kept
+    /// (`Hani::woken` handles no moves), and what has them handled may be a
+    /// message that changes nothing, the answer of a write for one. A move
+    /// with nothing held asks for none ([`Hani::only_hovers`]).
     pub(super) fn handle_moves(&mut self) {
         if self.moves.is_empty() {
             return;
         }
-        self.give_up_a_crowded_autosave();
         let mut moves = std::mem::take(&mut self.moves);
         self.note_a_stroke();
         let last = moves.len() - 1;
@@ -119,7 +118,7 @@ impl Hani {
         if let DragKind::Masking(op) = kind {
             // At the press and not at its first stamp, which a press off the
             // model has none of.
-            self.mask_stroke = Some(MaskStroke::new(op));
+            self.mask_stroke = Some(MaskStroke::new(op).reaching(self.mask_reach()));
             self.mask_to(position, true);
         }
         self.phases.leave(timed);
@@ -139,11 +138,11 @@ impl Hani {
         // person's deed, so what a number owes is paid first, as a
         // message's deed pays it (`app/flush.rs`); and what a row of stamps
         // still owes is laid before an undo sees it (`app/rows.rs`). Before
-        // either a crowded crash net lets its copy go: asked here and not as
-        // the frame begins, since a press comes from another thread and may
-        // come between.
+        // either there is room made beside a copy being written: asked here
+        // and not as the frame begins, since a press comes from another thread
+        // and may come between.
         if action != ButtonAction::None {
-            self.give_up_a_crowded_autosave();
+            self.make_room_to_change(0);
             self.pay_what_is_owed_for_a_button();
             self.finish_owed_rows();
         }
@@ -457,8 +456,25 @@ impl Hani {
         }
     }
 
-    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
+    /// Whether `event` is a move of the pointer with no stroke and no other
+    /// drag under way, or of a pen over the screen that comes as a finger not
+    /// down. It lights and points, and changes nothing of the document, so it
+    /// does not wait for a save to be down (issue 702).
+    pub(super) fn only_hovers(&self, event: &PointerEvent) -> bool {
+        let nothing_down = match event {
+            PointerEvent::Moved { .. } => true,
+            PointerEvent::Touch { phase: crate::message::TouchPhase::Moved, .. } => {
+                !self.touches.any()
+            }
+            _ => false,
+        };
+        nothing_down && self.drag.is_none()
+    }
+
     pub(super) fn on_pointer(&mut self, event: PointerEvent) {
+        if !self.only_hovers(&event) {
+            self.make_room_to_change(0);
+        }
         // Fingers become the mouse's events, or the view's: `app/touch.rs`.
         if let PointerEvent::Touch { finger, phase, position, size } = event {
             self.touched(finger, phase, Vec2::new(position.x, position.y), size);

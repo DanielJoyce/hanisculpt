@@ -221,8 +221,8 @@ impl Hani {
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
             Why::Packing => self.history.is_packing(),
-            Why::SmoothBody => self.smooth_body.is_running() && !self.long_work_is_held(),
-            Why::LongWork => self.long_work.is_running() && !self.long_work_is_held(),
+            Why::SmoothBody => self.smooth_body.is_running() && self.long_work_wants_frames(),
+            Why::LongWork => self.long_work_wants_frames(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
             Why::Replay => self.replay.wants_frames(),
         }
@@ -240,8 +240,8 @@ impl Hani {
 
     /// Whether the frame about to be handled may change the document by
     /// itself: what is under way goes on in it, and no message says so. For
-    /// a crash net past half the memory ceiling, which has to let its copy go
-    /// first (`Hani::give_up_a_crowded_autosave`).
+    /// the room that is made first beside a copy being written
+    /// (`Hani::make_room_to_change`).
     pub(super) fn a_frame_may_change_the_document(&self) -> bool {
         Why::ALL.into_iter().any(|why| match why {
             Why::Gesture | Why::Rows | Why::Touch | Why::Airbrush | Why::Replay => {

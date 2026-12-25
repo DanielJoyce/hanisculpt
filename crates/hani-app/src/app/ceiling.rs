@@ -37,6 +37,19 @@
 //! the document past by what it lays, and Save then says so; issue 557
 //! holds the guard a stamp at a time.
 //!
+//! # The copies being written
+//!
+//! A save and the autosave are written from a copy of the document, which
+//! shares its bricks until one is changed. So before a change what the
+//! document has come to, what the change adds where that is known, and the
+//! copies are held to the ceiling together ([`Hani::make_room_to_change`],
+//! issue 702): past it the autosave is given up, and if that is not enough
+//! the change waits for the saves. It waits and is not refused: most of what
+//! changes the document asks for no room, and has no words to be refused
+//! with. What a change adds is known, and said, for paint, a body added,
+//! copied or set down, a resample, a gizmo's bake and a whole mask; what any
+//! other adds is seen by the next one.
+//!
 //! # A ceiling set under the document in hand
 //!
 //! Nothing is lost: the document stays as it is. What would add to it and
@@ -110,6 +123,48 @@ impl Hani {
         self.doc.growth_guard(0, self.ceiling)
     }
 
+    /// The document is about to change, and to grow by about `growth` bytes
+    /// where that is known. Where the memory ceiling has no room for that
+    /// beside the copies being written, the autosave is given up, and then
+    /// every save is waited for, which is never given up.
+    ///
+    /// The autosave's thread may be some moments yet at the copy it was told
+    /// to leave, and is not waited for: what is changed in that time is there
+    /// twice.
+    pub(super) fn make_room_to_change(&mut self, growth: u64) {
+        if self.has_room_to_change(growth) {
+            return;
+        }
+        if self.autosave.copy_held() > 0 {
+            self.give_up_autosave();
+        }
+        if !self.has_room_to_change(growth) {
+            self.take_every_answer();
+        }
+    }
+
+    /// What the copies being written may come to hold of their own.
+    fn copies_held(&self) -> u64 {
+        self.autosave.copy_held().saturating_add(self.saves.copies_held())
+    }
+
+    /// The room beside the copies being written, for what learns only as it
+    /// goes what it adds: a pour refused by this lays nothing, and is poured
+    /// again once there is room made for it ([`Hani::make_room_to_change`]).
+    pub(super) fn room_beside_the_copies(&self) -> GrowthGuard {
+        self.doc.growth_guard(0, self.ceiling.saturating_sub(self.copies_held()))
+    }
+
+    /// Whether the document, `growth` bytes larger, and the copies being
+    /// written keep to the ceiling, each copy at its full size. With no copy
+    /// there is nothing to make room for: a change is held to the ceiling by
+    /// its own door.
+    fn has_room_to_change(&self, growth: u64) -> bool {
+        let copies = self.copies_held();
+        let grown = || hani_core::project::charged(&self.doc).saturating_add(growth);
+        copies == 0 || grown().saturating_add(copies) <= self.ceiling
+    }
+
     /// Whether `change` to the active body's paint is refused at the
     /// ceiling, saying so on the status line when it is. `what` is what
     /// "no room for" is finished by.
@@ -120,7 +175,10 @@ impl Hani {
                 self.status = past_words(what, past);
                 true
             }
-            None => false,
+            None => {
+                self.make_room_to_change(growth);
+                false
+            }
         }
     }
 

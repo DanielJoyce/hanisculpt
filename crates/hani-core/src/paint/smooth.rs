@@ -17,7 +17,7 @@
 //! 2. Each voxel under the brush goes some of the way to that mean: by the
 //!    brush's reach, its strength and pressure ([`crate::brush::gain`]), its
 //!    pattern, and what the mask leaves free, and not at all where the
-//!    surface is turned away from the stamp (`paint/facing.rs`).
+//!    surface is turned away from the stamp (`brush/facing.rs`).
 //!
 //! So a stamp never adds a colour the brush was not over, stamps converge
 //! on the mean and do not overshoot it, and a layer of one paint, or of
@@ -44,12 +44,12 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Finish;
-use super::facing::{on_its_side, speaks};
 use super::field::{PaintField, PaintSlab, Rgba, stored};
 use super::layers::Blend;
 use super::mirror::Asks;
 use super::stroke::{Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
+use crate::brush::facing::{on_its_side, speaks};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
 use crate::volume::Volume;

@@ -204,6 +204,9 @@ fn gathered<B: SideBrick>(
     let shared = told.map(|(steps, of)| Shared::new(steps, of, wanted.len()));
     let built: Vec<(BrickCoord, B)> = wanted
         .par_iter()
+        // A stopped one goes through the rest with nothing done, and what it
+        // has is thrown away by whoever asked.
+        .filter(|_| shared.as_ref().is_none_or(Shared::goes_on))
         .map(|coord| make(*coord).map(|brick| (*coord, brick)))
         // One passed over is done as well.
         .inspect(|_| shared.iter().for_each(Shared::piece_done))

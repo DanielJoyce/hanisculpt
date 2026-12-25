@@ -13,7 +13,7 @@ use crate::brick::{
     NARROW_BAND, OUTSIDE, Stored, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
@@ -46,9 +46,16 @@ mod altered;
 pub(crate) use altered::Altered;
 use altered::row_at;
 
+// The bricks of the mask and of a layer of paint, and what is asked of all of
+// them at a move or a release. See `volume/kept.rs`.
+pub(crate) mod kept;
 // The one way the mask and the paint are written, across the cores or not.
 // See `volume/side_write.rs`.
 pub(crate) mod side_write;
+
+// How a vertex reads the mask, the paint and the finish round it. See
+// `volume/corners.rs`.
+pub(crate) mod corners;
 
 // The doors an edit of the mask goes through. See `volume/mask_edit.rs`.
 mod mask_edit;
@@ -82,6 +89,10 @@ mod marks_tests;
 #[cfg(test)]
 mod mask_edit_tests;
 
+// The mask is drawn where it is held. See `volume/mask_drawn_tests.rs`.
+#[cfg(test)]
+mod mask_drawn_tests;
+
 // A body made from another keeps what was set on it. See
 // `volume/made_into_tests.rs`.
 #[cfg(test)]
@@ -96,6 +107,11 @@ mod scan_tests;
 // `volume/shared_tests.rs`.
 #[cfg(test)]
 mod shared_tests;
+
+// What a mask and a layer keep of themselves is what a fresh count finds. See
+// `volume/kept_tests.rs`.
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 
@@ -825,6 +841,13 @@ impl Volume {
         &mut self.paint
     }
 
+    /// The slope of the field at `voxel`, which is at `index` of its brick,
+    /// `field`.
+    #[inline]
+    pub(crate) fn slope_in(&self, field: &Brick, voxel: IVec3, index: usize) -> Vec3 {
+        crate::brush::facing::Slope::new(&self.bricks, field, voxel, index).read()
+    }
+
     /// What an edit of the paint needs of a volume, borrowed apart: the
     /// field's bricks to say which voxels are surface, the mask, the paint,
     /// and the open stroke's record of it. For `paint/field.rs`, which is
@@ -1350,7 +1373,7 @@ impl Volume {
     /// **It marks NOTHING dirty, and that is the payoff of resolving polarity
     /// in the shader rather than baking it into the mesh.** The vertex
     /// attribute carries the STORED byte -- see
-    /// [`crate::MaskField::bytes_at_cells`] -- and `Uniforms::mask_inverted`
+    /// [`crate::MaskField::bytes_weighted_at_cells`] -- and `Uniforms::mask_inverted`
     /// resolves it per draw, so an Invert is one word written to the GPU
     /// instead of a whole-body remesh: 71 ms on the reference dragon and
     /// roughly 475 ms at the brick count the mesh pool is sized for.
@@ -1642,10 +1665,12 @@ impl Volume {
     /// **It also fills [`BrickMesh::mask`], and that is the whole reason the
     /// mask lives inside the volume** rather than beside it: this function
     /// takes only `&self`, so there is no expression that could hand one body's
-    /// mesher another body's mask. The apron is not widened to carry it -- the
-    /// lookup is by world cell, which is an exact identity for a vertex and is
-    /// shared by both bricks either side of a seam, so there is no halo to
-    /// gather and no step at a brick boundary. See [`crate::mask`].
+    /// mesher another body's mask. The apron does not carry it: the eight
+    /// voxels round a vertex are looked up by where they are in the world, so
+    /// both bricks either side of a seam read the same eight and there is no
+    /// step there. They are in the apron's box, no further out than the field
+    /// is read, so what an edit marks for the remesh covers them
+    /// ([`crate::mesh::MESH_REACH`]). See `volume/corners.rs`.
     pub fn mesh_brick(&self, coord: BrickCoord, scratch: &mut MeshScratch, out: &mut BrickMesh) {
         if self.neighbourhood_has_no_surface(coord) {
             out.clear();
@@ -1666,7 +1691,18 @@ impl Volume {
             return;
         }
         mesh_apron(&scratch.apron, coord, self.voxel_size, &mut scratch.surface_nets, out);
-        self.mask.bytes_at_cells(coord, &out.cells, &mut out.mask);
+        if out.vertices.is_empty() {
+            return;
+        }
+        let finishing = self.layers.has_varnish() && !self.layers.finish().is_empty();
+        let painted = !self.display_paint().is_empty();
+        // Where each vertex is in its cell, which a body with no mask and no
+        // paint has no use for.
+        scratch.within.clear();
+        if painted || finishing || !self.mask.stores_nothing() {
+            within_cells(scratch.apron.samples(), &scratch.surface_nets, &mut scratch.within);
+        }
+        self.mask.bytes_weighted_at_cells(coord, &out.cells, &scratch.within, &mut out.mask);
         // The paint, free for a body with none.
         // The stack put together, which for one plain layer is that layer.
         // See `paint/layers.rs`.
@@ -1674,16 +1710,9 @@ impl Volume {
         // the cell, so a boundary between two paints is a blend and not a
         // staircase of triangles, and a soft edge is drawn where it was
         // laid. See `PaintField::rgba_weighted_at_cells`.
-        let finishing = self.layers.has_varnish() && !self.layers.finish().is_empty();
-        if self.display_paint().is_empty() && !finishing {
+        if !painted && !finishing {
             out.paint.resize(out.vertices.len(), crate::paint::field::BARE);
         } else {
-            let voxel_size = self.voxel_size;
-            scratch.within.clear();
-            scratch.within.extend(out.vertices.iter().zip(&out.cells).map(|(vertex, cell)| {
-                (Vec3::from_array(vertex.position) / voxel_size - cell.as_vec3())
-                    .clamp(Vec3::ZERO, Vec3::ONE)
-            }));
             self.display_paint().rgba_weighted_at_cells(
                 coord,
                 &out.cells,
@@ -3190,29 +3219,17 @@ impl Volume {
     /// empty space -- exactly what stops Draw growing material there -- out of
     /// the number entirely.
     ///
-    /// Costs a 32 KB scan per DENSE mask brick and nothing at all per tile or
-    /// per unmasked brick, so it is affordable at the end of a gesture and is
-    /// not affordable per frame. That is what
-    /// [`crate::mask::MaskField::revision`] is for: the caller caches this and
-    /// asks the revision whether the cache is still good.
+    /// Reads the bricks of the mask written since the last release and no
+    /// other: the mask keeps what the rest add up to (`volume/kept.rs`). The
+    /// overlay card asks it at every move of a stroke that changes the mask.
     pub fn mask_fill(&self) -> f32 {
         let _scanning = tally::during(Part::Scanning);
-        let mut bricks = 0u64;
-        let mut sum = 0u64;
-        for coord in self.bricks.keys().copied() {
-            bricks += 1;
-            sum += self.mask.protection_sum(coord);
-        }
-        for coord in self.mask.brick_coords() {
-            if self.bricks.contains_key(&coord) {
-                continue;
-            }
-            bricks += 1;
-            sum += self.mask.protection_sum(coord);
-        }
+        let beside = self.mask.brick_coords().filter(|coord| !self.bricks.contains_key(coord));
+        let bricks = self.bricks.len() + beside.count();
         if bricks == 0 {
             return 0.0;
         }
+        let sum = self.mask.protection_sum(bricks);
         sum as f32 / (bricks as f32 * BRICK_VOXELS as f32 * PROTECTED as f32)
     }
 
@@ -3336,10 +3353,11 @@ impl Volume {
     /// exist yet and the wrong one was the one with the obvious name.
     ///
     /// **`surface_bounds` was refused for this**, though it would be tighter.
-    /// It scans every dense brick and its own documentation says it is a
-    /// user-action operation that must not run per frame -- and this figure is
-    /// refreshed on every remesh, which is to say on every pointer event of
-    /// every stroke.
+    /// It reads the outermost bricks, which is about a millisecond on a large
+    /// ball and not for each frame, and saves nothing on a plate a brick or two
+    /// thick, where every brick is outermost: some 20 ms at 3,872 dense bricks
+    /// (measured in the review of pull request 731). And this figure is refreshed on every
+    /// remesh, which is to say on every pointer event of every stroke.
     ///
     /// `None` when the volume is empty, which is the caller's cue to fall back
     /// rather than divide by zero.
@@ -3480,8 +3498,8 @@ impl Volume {
     /// 0.25 mm voxel. That is fine for framing a camera and useless for telling
     /// someone how big their print will be, which is what this is for.
     ///
-    /// Costs a scan of every dense brick, so it is a user-action operation and
-    /// must not be called per frame.
+    /// Reads the outermost dense bricks on each side, and goes over the list of
+    /// the rest, so it can be asked at the end of a stroke; not each frame.
     pub fn surface_bounds(&self) -> Option<(Vec3, Vec3)> {
         // A uniform tile is entirely interior or entirely empty, so it holds
         // no surface and contributes no bound of its own.
@@ -3489,7 +3507,7 @@ impl Volume {
     }
 
     /// World space bounds of everything that is not the empty outside: the
-    /// surface's, and any solid there is with no band round it. A scan, as
+    /// surface's, and any solid there is with no band round it. Read as
     /// [`Volume::surface_bounds`] is.
     pub(crate) fn material_bounds(&self) -> Option<(Vec3, Vec3)> {
         self.bounds_where(true, |value| value < OUTSIDE)
@@ -3497,23 +3515,80 @@ impl Volume {
 
     /// World space bounds of the voxels `holds` is true of, those of the
     /// bricks of one value among them where `uniform` says so.
+    ///
+    /// From the outside in: on each side of each axis a layer of bricks at a
+    /// time, up to the first layer that holds such a voxel, since none farther
+    /// in can be beyond it. A brick is read at most once, and one that lies in
+    /// the box found so far is not read.
     fn bounds_where(
         &self,
         uniform: bool,
         holds: impl Fn(f32) -> bool + Copy + Sync,
     ) -> Option<(Vec3, Vec3)> {
-        let coords: Vec<BrickCoord> = self.brick_coords().collect();
-        let found = coords
-            .par_iter()
-            .filter_map(|coord| {
-                let (lo, hi) = match self.brick(*coord)? {
-                    Brick::Dense(data) => bounds_in(data, holds)?,
-                    Brick::Uniform(value) => (uniform && holds(*value))
-                        .then_some((IVec3::ZERO, IVec3::splat(BRICK_DIM as i32 - 1)))?,
-                };
-                Some((coord.origin() + lo, coord.origin() + hi))
+        let mut bricks: Vec<(BrickCoord, &Brick, bool)> = (self.bricks.iter())
+            .filter(|(_, brick)| match brick {
+                Brick::Dense(_) => true,
+                Brick::Uniform(value) => uniform && holds(*value),
             })
-            .reduce_with(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+            .map(|(coord, brick)| (*coord, brick, false))
+            .collect();
+        const ACROSS_FROM: usize = 24;
+        let last = IVec3::splat(BRICK_DIM as i32 - 1);
+        let mut found: Option<(IVec3, IVec3)> = None;
+        for (axis, from_low) in (0..3).flat_map(|axis| [(axis, true), (axis, false)]) {
+            let depth = |coord: BrickCoord| if from_low { coord.0[axis] } else { -coord.0[axis] };
+            bricks.sort_unstable_by_key(|(coord, ..)| depth(*coord));
+            for layer in bricks.chunk_by_mut(|a, b| depth(a.0) == depth(b.0)) {
+                let origin = layer[0].0.origin()[axis];
+                // The box reaches this layer already, or past it.
+                let reached = found.is_some_and(|(lo, hi)| match from_low {
+                    true => lo[axis] <= origin,
+                    false => hi[axis] >= origin + last[axis],
+                });
+                if reached {
+                    break;
+                }
+                let to_read: Vec<(BrickCoord, &Brick)> = (layer.iter_mut())
+                    .filter(|(coord, _, read)| {
+                        let origin = coord.origin();
+                        !*read
+                            && !found.is_some_and(|(lo, hi)| {
+                                lo.cmple(origin).all() && hi.cmpge(origin + last).all()
+                            })
+                    })
+                    .map(|(coord, brick, read)| {
+                        *read = true;
+                        (*coord, *brick)
+                    })
+                    .collect();
+                let reads = |(coord, brick): &(BrickCoord, &Brick)| {
+                    let (lo, hi) = match brick {
+                        Brick::Dense(data) => bounds_in(data, holds)?,
+                        Brick::Uniform(_) => (IVec3::ZERO, last),
+                    };
+                    Some((coord.origin() + lo, coord.origin() + hi))
+                };
+                let wider = |a: (IVec3, IVec3), b: (IVec3, IVec3)| (a.0.min(b.0), a.1.max(b.1));
+                // A few are read sooner than the other cores wake.
+                let widened = if to_read.len() < ACROSS_FROM {
+                    to_read.iter().filter_map(reads).reduce(wider)
+                } else {
+                    to_read.par_iter().filter_map(reads).reduce_with(wider)
+                };
+                found = match (found, widened) {
+                    (Some(a), Some(b)) => Some(wider(a, b)),
+                    (a, b) => a.or(b),
+                };
+                // One of this layer's voxels is as far out as any can be.
+                let ends_here = found.is_some_and(|(lo, hi)| match from_low {
+                    true => lo[axis] <= origin + last[axis],
+                    false => hi[axis] >= origin,
+                });
+                if ends_here {
+                    break;
+                }
+            }
+        }
         found.map(|(lo, hi)| (self.voxel_position(lo), self.voxel_position(hi)))
     }
 
@@ -4018,15 +4093,16 @@ mod tests {
         }
     }
 
-    /// One mask byte per vertex, taken from that vertex's own lattice cell.
+    /// One mask byte per vertex, blended from the eight voxels round it by how
+    /// near each is.
     ///
-    /// The attribute is what the viewport tints with, so a mesher that sampled
-    /// the wrong cell -- or sampled the brick's origin, or the position rather
-    /// than the cell -- would put the tint somewhere other than the protection
+    /// The attribute is what the viewport tints with, so a mesher that read
+    /// the wrong voxels would put the tint somewhere other than the protection
     /// it is reporting, and every gesture downstream would still behave
-    /// correctly. Nothing else in the workspace can see that.
+    /// correctly. That two bricks agree at a seam is
+    /// `volume/mask_drawn_tests.rs`'s to hold.
     #[test]
-    fn every_vertex_carries_the_stored_mask_byte_of_its_own_lattice_cell() {
+    fn every_vertex_carries_the_stored_mask_round_it() {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(Vec3::ZERO, 20.0);
         // Half the ball, so the meshed bricks straddle the mask's own edge.
@@ -4039,65 +4115,32 @@ mod tests {
 
         let mut protected = 0;
         let mut free = 0;
+        let mut mixed = 0;
         for coord in &coords {
             volume.mesh_brick(*coord, &mut scratch, &mut mesh);
             assert_eq!(mesh.mask.len(), mesh.vertices.len(), "brick {coord:?} is a byte short");
-            for (cell, byte) in mesh.cells.iter().zip(&mesh.mask) {
-                assert_eq!(
-                    *byte,
-                    volume.mask().byte_at(*cell),
-                    "brick {coord:?} sampled the wrong cell for {cell:?}"
+            for ((vertex, cell), byte) in mesh.vertices.iter().zip(&mesh.cells).zip(&mesh.mask) {
+                // The eight voxels of its cell, each by how near it is.
+                let near = Vec3::ONE - (Vec3::from_array(vertex.position) - cell.as_vec3());
+                let mut blend = 0.0;
+                for corner in 0..8 {
+                    let corner = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2 & 1);
+                    let weight = (corner.as_vec3() - near).abs().element_product();
+                    blend += weight * f32::from(volume.mask().byte_at(*cell + corner));
+                }
+                assert!(
+                    (f32::from(*byte) - blend).abs() < 0.51,
+                    "brick {coord:?} drew {byte} at {cell:?} where {blend} is held"
                 );
                 match *byte {
                     PROTECTED => protected += 1,
                     UNMASKED => free += 1,
-                    _ => {}
+                    _ => mixed += 1,
                 }
             }
         }
         assert!(protected > 0 && free > 0, "the fixture masked all or none of the surface");
-    }
-
-    /// **The tint is continuous across a brick seam**, and this is that claim at
-    /// the byte where the pixels can only agree or disagree with it.
-    ///
-    /// Two bricks that both emit a vertex at a shared seam derive its cell from
-    /// the same world coordinate, so they look up the same voxel. Sampling by
-    /// POSITION instead would split the pair -- the two bricks compute the same
-    /// seam vertex at different intermediate magnitudes and the results differ
-    /// in the last bits -- and the visible result is a hard line of mismatched
-    /// tint every 32 voxels.
-    #[test]
-    fn two_bricks_agree_about_the_mask_at_every_seam_cell_they_share() {
-        let mut volume = Volume::new(1.0);
-        volume.seed_sphere(Vec3::ZERO, 40.0);
-        // A gradient rather than a block, so a wrong cell by one voxel is a
-        // wrong byte rather than the same byte from the same flat region.
-        volume.edit_mask(IVec3::splat(-50), IVec3::splat(50), |cell, _, _| {
-            (cell.x.rem_euclid(255)) as u8
-        });
-
-        let mut scratch = MeshScratch::new();
-        let mut here = BrickMesh::default();
-        let mut next = BrickMesh::default();
-
-        let mut shared = 0;
-        for x in -1..=0 {
-            let coord = BrickCoord::new(x, 0, 0);
-            volume.mesh_brick(coord, &mut scratch, &mut here);
-            volume.mesh_brick(BrickCoord::new(x + 1, 0, 0), &mut scratch, &mut next);
-
-            let held: FxHashMap<IVec3, u8> =
-                here.cells.iter().copied().zip(here.mask.iter().copied()).collect();
-            for (cell, byte) in next.cells.iter().zip(&next.mask) {
-                let Some(other) = held.get(cell) else {
-                    continue;
-                };
-                assert_eq!(other, byte, "the two bricks disagree about cell {cell:?}");
-                shared += 1;
-            }
-        }
-        assert!(shared > 0, "the fixture found no seam vertex at all, so it proved nothing");
+        assert!(mixed > 0, "no vertex was between the two");
     }
 
     /// The STORED byte and never the resolved one, which is what makes Invert a

@@ -17,6 +17,7 @@
 //! under them is the machine's to say.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::Vector;
@@ -24,6 +25,8 @@ use iced::Vector;
 use hani_core::solid::{BuiltInMap, Form};
 use hani_core::testing::{Changed, Kept, digest_of, mesh_bytes, tally};
 use hani_core::{BrickCoord, NodeId};
+use hani_gpu::testing::TestDevice;
+use hani_gpu::{SculptRenderer, SlotKey};
 
 use super::adding::Insert;
 use super::cut_tests::take_up_part_with_a_line;
@@ -155,12 +158,86 @@ struct Spending {
     /// Which message was the longest, and what it spent.
     longest_was: String,
     longest_parts: tally::Spent,
+    uploaded: Uploaded,
+}
+
+/// What putting the meshes in the renderer's buffers came to.
+#[derive(Default)]
+struct Uploaded {
+    /// Packing them and sending them, on this thread.
+    on_the_thread: Duration,
+    /// From the first write until the card had them all.
+    until_done: Duration,
+    /// The most a message's meshes took on this thread.
+    longest: Duration,
+    blocks: u64,
+    with_a_surface: u64,
+    /// The most blocks one message meshed.
+    most: u64,
+    bytes: u64,
+}
+
+/// A renderer on this machine's graphics card, which has the whole model
+/// before an operation is timed, as the window's has.
+struct Card {
+    // Before the device, to be dropped first (`TestDevice`).
+    renderer: SculptRenderer,
+    device: TestDevice,
+}
+
+impl Card {
+    fn new() -> Option<Self> {
+        let device = hani_gpu::testing::device_or_skip("upload column of the profile")?;
+        let renderer = SculptRenderer::new(
+            device.device(),
+            device.queue(),
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        );
+        Some(Card { renderer, device })
+    }
+
+    /// Every mesh the application has made since this was last asked, put
+    /// where the renderer draws it from by the door the viewport uses, after
+    /// the bodies that have left, as `SharedFrame::apply` has it.
+    fn takes(&mut self, app: &Hani) -> Uploaded {
+        let (device, queue) = (self.device.device(), self.device.queue());
+        if app.shared.take_pool_reset_for_tests() {
+            self.renderer.reset_pool();
+        }
+        let mut gone = app.shared.take_forgotten_for_tests();
+        gone.extend(app.shared.take_released_for_tests());
+        for body in gone {
+            self.renderer.forget_body(body);
+        }
+        let mut uploaded = Uploaded::default();
+        let began = Instant::now();
+        app.shared.drain_pending_for_tests(|body, coord, mesh| {
+            self.renderer.upload_brick(device, queue, SlotKey { body, coord }, mesh);
+            uploaded.blocks += 1;
+            uploaded.with_a_surface += u64::from(!mesh.is_empty());
+            uploaded.bytes += (mesh.vertices.len() * 36 + mesh.indices.len() * 4) as u64;
+        });
+        if uploaded.blocks == 0 {
+            return uploaded;
+        }
+        self.renderer.send_uploads();
+        queue.submit([]);
+        uploaded.on_the_thread = began.elapsed();
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("the device answers");
+        uploaded.until_done = began.elapsed();
+        uploaded.longest = uploaded.on_the_thread;
+        uploaded.most = uploaded.blocks;
+        uploaded
+    }
 }
 
 /// Sends an operation's messages and reads what each one did.
 struct Meter {
     /// Kept when the operation is counted, and `None` when it is timed.
     before: Option<Before>,
+    /// Where the meshes go when the operation is timed, on a machine with a
+    /// graphics card.
+    card: Option<Card>,
     spending: Spending,
 }
 
@@ -172,13 +249,25 @@ impl Meter {
     fn counting(app: &Hani) -> Self {
         let before = Some(Before::of(app));
         tally::taken();
-        Meter { before, spending: Spending::default() }
+        Meter { before, card: None, spending: Spending::default() }
     }
 
     fn timing(app: &Hani) -> Self {
         app.shared.drain_pending_for_tests(|_, _, _| {});
         tally::spent();
-        Meter { before: None, spending: Spending::default() }
+        Meter { before: None, card: None, spending: Spending::default() }
+    }
+
+    /// [`Meter::timing`], with the meshes put on the graphics card besides.
+    /// That is outside the clock of the messages, as it is in the
+    /// application, where the viewport's `prepare` does it.
+    fn timing_with_uploads(app: &mut Hani) -> Self {
+        let mut card = Card::new();
+        meshed_whole(app);
+        if let Some(card) = &mut card {
+            card.takes(app);
+        }
+        Meter { card, ..Meter::timing(app) }
     }
 
     fn say(&mut self, app: &mut Hani, message: Message) {
@@ -221,6 +310,18 @@ impl Meter {
     }
 
     fn reads(&mut self, app: &Hani) {
+        if let Some(card) = &mut self.card {
+            let took = card.takes(app);
+            let all = &mut self.spending.uploaded;
+            all.on_the_thread += took.on_the_thread;
+            all.until_done += took.until_done;
+            all.longest = all.longest.max(took.longest);
+            all.blocks += took.blocks;
+            all.with_a_surface += took.with_a_surface;
+            all.most = all.most.max(took.most);
+            all.bytes += took.bytes;
+            return;
+        }
         let Some(before) = &mut self.before else {
             app.shared.drain_pending_for_tests(|_, _, _| {});
             return;
@@ -547,7 +648,7 @@ fn operations() -> Vec<Operation> {
 /// Does `work` before the counting starts, and has every mesh of what it left
 /// drawn, so that they are there to be compared with.
 fn unread(app: &mut Hani, work: fn(&mut Hani, &mut Meter)) {
-    let mut unread = Meter { before: None, spending: Spending::default() };
+    let mut unread = Meter { before: None, card: None, spending: Spending::default() };
     work(app, &mut unread);
     meshed_whole(app);
 }
@@ -652,10 +753,10 @@ fn saves(app: &mut Hani, meter: &mut Meter) {
 }
 
 impl Operation {
-    fn played(&self, meter: fn(&Hani) -> Meter) -> Spending {
+    fn played(&self, meter: fn(&mut Hani) -> Meter) -> Spending {
         let mut app = model(self.voxel, self.masked);
         (self.ready)(&mut app);
-        let mut meter = meter(&app);
+        let mut meter = meter(&mut app);
         meter.spending.model = app.doc.totals();
         (self.does)(&mut app, &mut meter);
         if let Some(before) = &mut meter.before {
@@ -695,7 +796,7 @@ fn what_the_operations_count() {
          | Drawn by no body before | Copied, MB | Written, MB |\n|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
-        let spent = operation.played(Meter::counting);
+        let spent = operation.played(|app| Meter::counting(app));
         let written = if spent.file_bytes > 0 { spent.file_bytes } else { spent.changed.bytes() };
         println!(
             "| {} | {} | {:.2} | {:.2} | {} | {} | {} | {:.1} | {:.1} |",
@@ -737,14 +838,16 @@ fn what_the_operations_take() {
     tally::clock(true);
     println!(
         "| Operation | Whole, ms | Copying | Visiting the field | the mask | the paint | Scanning \
-         | Meshing | The rest | Longest message |\n|---|---|---|---|---|---|---|---|---|---|"
+         | Meshing | The rest | Longest message | Upload | until done | Blocks | with a surface \
+         | most at once | MB |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
-        let spent = operation.played(Meter::timing);
+        let spent = operation.played(Meter::timing_with_uploads);
         let parts = spent.parts;
         let [field, mask, paint] = parts.visiting;
         println!(
-            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
+            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} \
+             | {:.1} | {:.1} | {} | {} | {} | {:.1} |",
             operation.name,
             ms(spent.whole),
             ms(parts.copying),
@@ -755,6 +858,12 @@ fn what_the_operations_take() {
             ms(parts.meshing),
             ms(rest_of(spent.whole, &parts)),
             ms(spent.longest),
+            ms(spent.uploaded.on_the_thread),
+            ms(spent.uploaded.until_done),
+            spent.uploaded.blocks,
+            spent.uploaded.with_a_surface,
+            spent.uploaded.most,
+            millions(spent.uploaded.bytes),
         );
         let longest = &spent.longest_parts;
         eprintln!(
@@ -813,6 +922,48 @@ fn what_strokes_take_beside_long_work() {
             spent.longest_was,
             if ran { "yes" } else { "no" },
         );
+    }
+}
+
+/// How long a long work goes on after it is told to stop, at each tenth of its
+/// way: from the stop to its worker's end, which is when what it holds is let
+/// go. And how far it says it is at each tenth of its time, which is what its
+/// parts are weighed by. Run alone, on a machine with nothing else to do:
+///
+/// ```text
+/// cargo test --release -p hani-app -- --ignored --nocapture what_a_stop_takes
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_a_stop_takes() {
+    println!("| The work | Whole, ms | Says, % at each tenth of it | A stop at each, ms |");
+    println!("|---|---|---|---|");
+    for (name, voxel, press) in [
+        ("A resample to half the voxel", 2.0 * FINE, Message::Resample(FINE)),
+        ("A resample to twice the voxel", FINE, Message::Resample(2.0 * FINE)),
+        ("A Smooth of the whole body", FINE, Message::SmoothBody(SmoothBodyMessage::Applied)),
+    ] {
+        let mut app = model(voxel, true);
+        let begun = Instant::now();
+        update(&mut app, press.clone());
+        app.long_work.wait_for_the_answer();
+        let whole = begun.elapsed();
+        update(&mut app, Message::LongWorkStopped);
+        let mut app = model(voxel, true);
+        let (mut says, mut took) = (Vec::new(), Vec::new());
+        for tenth in 1..10 {
+            update(&mut app, press.clone());
+            let progress = app.long_work.watched().expect("it runs");
+            std::thread::sleep(whole * tenth / 10);
+            says.push(progress.thousandths() / 10);
+            let asked = Instant::now();
+            update(&mut app, Message::LongWorkStopped);
+            while Arc::strong_count(&progress) > 1 {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            took.push((ms(asked.elapsed()) * 10.0).round() / 10.0);
+        }
+        println!("| {name} | {:.0} | {says:?} | {took:?} |", ms(whole));
     }
 }
 

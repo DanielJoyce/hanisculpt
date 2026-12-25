@@ -745,7 +745,7 @@ real one, and then painted over or washed like anything else.
 (A ninth touch, **Smooth**, which blends the paint that is there and lays
 none, came with issue 575 on 2026-12-22, `paint/smooth.rs`; the touches
 are three rows of three since. Since issue 648 a stamp of any touch lays
-nothing on a surface turned away from it, `paint/facing.rs`: turned away
+nothing on a surface turned away from it, `brush/facing.rs`: turned away
 both from the surface at the point it is pressed on and from the surface
 under the whole brush, as seen from that side. Where a pen points has no
 say in it.)

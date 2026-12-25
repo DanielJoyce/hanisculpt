@@ -522,13 +522,10 @@ impl SculptRenderer {
     ///
     /// wgpu's adapter belongs to iced here, so the exact GPU name is not
     /// reachable; what is reachable is what the pipeline was built against,
-    /// which is still the first thing a bug report needs.
+    /// which is still the first thing a bug report needs. No version: this
+    /// crate's own is the application's, and wgpu does not say its own.
     pub fn adapter_summary(&self) -> String {
-        format!(
-            "wgpu {}, {} target",
-            env!("CARGO_PKG_VERSION"),
-            if self.srgb_target { "sRGB" } else { "linear" }
-        )
+        format!("wgpu, {} target", if self.srgb_target { "sRGB" } else { "linear" })
     }
 
     /// Whether the target format encodes sRGB itself, which the shader needs to
@@ -559,6 +556,13 @@ impl SculptRenderer {
         mesh: &BrickMesh,
     ) {
         self.pool.upload(device, queue, key, mesh);
+    }
+
+    /// Submits the uploads that are still waiting. [`Self::render`] and
+    /// [`Self::render_thumbnail`] do it by themselves: this is for an
+    /// instrument that times the uploads and draws nothing.
+    pub fn send_uploads(&self) {
+        self.pool.send_uploads();
     }
 
     /// Drop every brick one body owns and give its pool space back.

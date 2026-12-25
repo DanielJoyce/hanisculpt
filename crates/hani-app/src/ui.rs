@@ -200,6 +200,18 @@ pub fn button_secondary<'a>(
         .on_press_maybe(on_press)
 }
 
+/// A button in a line of captions, no higher than the words beside it, so that
+/// the line does not move when it comes and goes.
+pub fn button_in_a_caption<'a>(
+    label: impl text::IntoFragment<'a>,
+    on_press: Message,
+) -> iced::widget::Button<'a, Message> {
+    button(text(label).size(theme::CAPTION_SIZE))
+        .padding(iced::Padding::ZERO.horizontal(theme::S3))
+        .style(theme::tool_button)
+        .on_press(on_press)
+}
+
 /// The Close of a card or a page that opens over another (Help, About,
 /// the shortcuts, Preferences, the browser's shelf): one wording for all,
 /// true wherever each was opened from.

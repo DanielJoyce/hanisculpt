@@ -110,6 +110,10 @@ pub(super) struct Agreement {
     shaded: usize,
     lost: usize,
     plain: usize,
+    /// Those the line surely shades ([`surely_shaded`]), judged or not, and
+    /// how many of them the layer shaded.
+    surely: usize,
+    of_surely: usize,
 }
 
 /// `path` drawn with the cut and released, in `app` as it is: what was
@@ -141,9 +145,15 @@ pub(super) fn shaded_and_cut_of(
         .flatten()
         .map(|(sweep, _)| sweep);
     let near = NEAR_THE_WALL_VOXELS * app.doc.voxel_size();
+    let flip = app.sketch_flip(super::part_tool::CutDrag::Carve);
+    let surely = surely_shaded(&app, &shown, path, flip, points);
     release(&mut app);
     let volume = app.doc.active_volume();
-    let mut agreement = Agreement::default();
+    let mut agreement = Agreement {
+        surely: surely.len(),
+        of_surely: surely.iter().filter(|(_, pixel)| shown.shades(*pixel)).count(),
+        ..Agreement::default()
+    };
     for (at, pixel) in points {
         // A point is judged only clear of every edge of the region: the
         // surface between what goes and what stays runs along the edges,
@@ -445,61 +455,108 @@ pub(super) fn pixels(path: &[Vector]) -> Vec<Vec2> {
 /// application makes of it are apart.
 const SURELY_INSIDE_PX: f32 = 3.0 * JUDGE_MARGIN_PX;
 
-/// How many of `points` the line `path` would shade, worked straight on the
-/// screen and not through the camera: an open line's region with
-/// `sketch::through_ends`, a `closed` one's inside, or with `flip` its
-/// outside; those in it more than [`SURELY_INSIDE_PX`] from its edges.
-/// What the layer shades is worked through the camera's picture, so a
-/// picture that put every pixel in one place would shade nothing where
-/// this says there is something to shade.
+/// Those of `points` the line `path`, drawn in `app` as `shown` and not yet
+/// released, would shade, each with its pixel, worked straight on the screen
+/// and not through the camera's picture: an open line's region with
+/// `sketch::through_ends`, a closed one's inside, or with `flip` its
+/// outside; those in it more than [`SURELY_INSIDE_PX`] from its edges. What
+/// the layer shades is worked through the camera's picture, so a picture
+/// that put every pixel in one place would shade nothing where this says
+/// there is something to shade.
+///
+/// A closed loop takes a prism along the view and not what is inside it on
+/// the glass, so a point is looked for in it where the prism has it:
+/// [`on_the_anchor_s_plane`].
 ///
 /// Nothing to shade for a closed loop the release takes for a click, asked
 /// as the release asks it ([`takes_for_a_click`]): one that encloses
 /// nothing.
 pub(super) fn surely_shaded(
+    app: &Hani,
+    shown: &SketchDrawing,
     path: &[Vector],
-    closed: bool,
     flip: bool,
     points: &[(Vec3, Vec2)],
-) -> usize {
+) -> Vec<(Vec3, Vec2)> {
     let line = pixels(path);
-    let (outline, outside) = if closed {
-        if takes_for_a_click(&line) {
-            return 0;
+    let (outline, outside) = if shown.closed {
+        if takes_for_a_click(app) {
+            return Vec::new();
         }
         (line, flip)
     } else {
         let reach = crate::sketch::least_reach(&line, Vec2::new(SIZE.x, SIZE.y));
         let Some(region) = crate::sketch::through_ends(&line, reach, flip) else {
-            return 0;
+            return Vec::new();
         };
         (region, false)
+    };
+    let looked_for: Vec<Vec2> = if shown.closed {
+        on_the_anchor_s_plane(app, &shown.line, points)
+    } else {
+        points.iter().map(|(_, pixel)| *pixel).collect()
     };
     let outlines = [outline];
     points
         .iter()
+        .zip(looked_for)
         .filter(|(_, pixel)| {
             hani_core::outline::contains(&outlines[0], *pixel) != outside
                 && distance_to_edges(&outlines, *pixel) > SURELY_INSIDE_PX
         })
-        .count()
+        .map(|(point, _)| *point)
+        .collect()
 }
 
-/// Whether the release takes the Freehand loop `path`, closed, for a click,
-/// and refuses it: the line it makes of it spans less than
-/// `CLICK_SLOP_PX`, the question `Sketcher::finished` asks. A loop that
+/// The pixel at which each of `points` would be seen if it were moved along
+/// the view to the depth the closed loop `line` is anchored at: inside the
+/// loop there, the prism has it, whatever its own pixel is. The same pixel
+/// orthographic; in perspective, further from the middle of the view the
+/// further the point is behind the anchor. By the edge of the ball the two
+/// are far apart: a triangle drawn on CI had 78 points of the surface seen
+/// well inside it on the glass, and its prism went past most of them (issue
+/// 746).
+fn on_the_anchor_s_plane(app: &Hani, line: &[Vec2], points: &[(Vec3, Vec2)]) -> Vec<Vec2> {
+    let axes = app.view_axes().expect("a view to draw in");
+    let anchor = app.sketch_anchor(&axes, line);
+    let middle = Vec2::new(SIZE.x, SIZE.y) * 0.5;
+    points
+        .iter()
+        .map(|(at, pixel)| {
+            let depth = (*at - axes.eye).dot(axes.forward);
+            let further = if axes.orthographic { 1.0 } else { depth / anchor };
+            middle + (*pixel - middle) * further
+        })
+        .collect()
+}
+
+/// Whether the release will take the Freehand loop drawn in `app` for a
+/// click, and refuse it: the sketch as the release will take it spans less
+/// than `CLICK_SLOP_PX`, the question `Sketcher::finished` asks. A loop that
 /// strays no more than `sketch::FIT_PX` (3 px) from a line out and back is
 /// fitted as that line, whose out and back `sketch::cleaned` takes away,
 /// leaving one point: it encloses nothing, and shades and takes nothing
-/// (issue 563).
-fn takes_for_a_click(path: &[Vec2]) -> bool {
-    let knots = crate::sketch::fitted(path, true);
-    !crate::sketch::Sketch { shape: Shape::Freehand, knots, closed: true }.spans(CLICK_SLOP_PX)
+/// (issue 563). Asked of the sketch and not of the path drawn, of which the
+/// application keeps the points `sketch::PATH_SPACING_PX` apart alone: for a
+/// loop as thin as that, which points they are decides it (issue 746).
+fn takes_for_a_click(app: &Hani) -> bool {
+    let picture = app.sketch.sketcher.picture().expect("nothing is being drawn");
+    !picture.sketch.spans(CLICK_SLOP_PX)
 }
 
 /// Fewer points than this surely shaded and a case is not asked to have
 /// shaded anything: a sliver of the ball at the edge of a region.
 pub(super) const ENOUGH_TO_SHADE: usize = 20;
+
+/// Whether the layer shaded what the line, worked on the screen, surely
+/// shades: nine in ten of those points. Not every one, as a point by the
+/// edge of the ball may be on a side of the layer's grid with no surface at
+/// its other end: of 1,349 closed loops drawn at random the worst missed one
+/// of 170 (measured). Some of them would not be enough: worked on the glass
+/// alone, 5 of the 78 of issue 746 are shaded.
+pub(super) fn shaded_as_worked(surely: usize, of_surely: usize) -> bool {
+    10 * of_surely >= 9 * surely
+}
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
@@ -553,10 +610,9 @@ fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> T
     prop_assume!(!on_the_cube(first));
     let mut app = cut_armed(Shape::Freehand);
     update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
-    let to_shade = surely_shaded(path, false, false, &inside_the_ball(&app));
     let (shown, agreement, app) = shaded_and_cut(app, path);
     prop_assert!(!shown.closed, "{}: the line closed", case);
-    cut_as_shaded(&format!("{case} ortho {orthographic}"), to_shade, &agreement, &app)
+    cut_as_shaded(&format!("{case} ortho {orthographic}"), &agreement, &app)
 }
 
 /// How a closed loop is drawn by the closed-loop tests: Flip, Through and
@@ -665,10 +721,9 @@ pub(super) fn closed_loop_cut_as_shaded_in(
     how: Drawn,
 ) -> TestCaseResult {
     let points = judged_for_a_closed_loop(&app, how);
-    let to_shade = surely_shaded(path, true, how.flip, &points);
     let (shown, agreement, app) = shaded_and_cut_of(app, path, &points);
     prop_assert!(shown.closed, "{}: the loop did not close", case);
-    cut_as_shaded(&format!("{case} {how:?}"), to_shade, &agreement, &app)
+    cut_as_shaded(&format!("{case} {how:?}"), &agreement, &app)
 }
 
 /// The cut armed as [`the_shading_is_the_cut_for_any_closed_loop`] draws:
@@ -689,7 +744,7 @@ pub(super) fn armed_as(app: &mut Hani, how: Drawn) {
 /// Whether a cut agreed with its shading: no point shaded and left, none
 /// not shaded and gone, and something shaded and cut where the line,
 /// worked on the screen, has `to_shade` points to shade.
-fn cut_as_shaded(case: &str, to_shade: usize, agreement: &Agreement, app: &Hani) -> TestCaseResult {
+fn cut_as_shaded(case: &str, agreement: &Agreement, app: &Hani) -> TestCaseResult {
     prop_assert_eq!(
         agreement.left,
         0,
@@ -709,12 +764,12 @@ fn cut_as_shaded(case: &str, to_shade: usize, agreement: &Agreement, app: &Hani)
     // Agreeing is not enough: a layer that shades nothing agrees with a
     // cut that takes nothing. Where the line, worked on the screen,
     // surely shades the ball, the layer shaded it and the cut took it.
-    if to_shade >= ENOUGH_TO_SHADE {
+    if agreement.surely >= ENOUGH_TO_SHADE {
         prop_assert!(
-            agreement.shaded > 0 && app.unsaved,
+            shaded_as_worked(agreement.surely, agreement.of_surely) && app.unsaved,
             "{}: {} points to shade, and shaded {:?}, unsaved {} ({})",
             case,
-            to_shade,
+            agreement.surely,
             agreement,
             app.unsaved,
             app.status

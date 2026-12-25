@@ -69,6 +69,7 @@
 //! [`Brick`]: crate::Brick
 //! [`Brick::is_collapsible`]: crate::Brick::is_collapsible
 
+use contracts::{debug_ensures, debug_requires};
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -79,12 +80,16 @@ use crate::progress::Steps;
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid};
+use crate::volume::corners::{corner_weights, corners_at_cells};
+use crate::volume::kept::KeptBricks;
 use crate::volume::plan::Visit;
 use crate::volume::side_write::{Recorded, write_bricks};
 use crate::volume::{Altered, VolumeStats};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
+// Which voxels a stamp takes that stays on its side. See `mask/one_side.rs`.
+mod one_side;
 // A mask stroke that ends in the brush's own falloff. See `mask/stroke.rs`.
 pub mod stroke;
 
@@ -329,7 +334,7 @@ impl MaskBrick {
 /// up and why it was not the load-bearing half.
 #[derive(Debug, Default)]
 pub struct MaskField {
-    bricks: FxHashMap<BrickCoord, MaskBrick>,
+    bricks: KeptBricks<MaskBrick>,
     /// Resolved at READ, never materialised. This one bool is what makes
     /// Invert and Mask All O(1) in time, memory and undo.
     inverted: bool,
@@ -434,6 +439,13 @@ impl MaskField {
         self.bricks.is_empty() && !self.inverted
     }
 
+    /// Whether no byte is stored, whatever the polarity: every vertex is
+    /// drawn with a stored zero, and nothing need be read for it.
+    #[inline]
+    pub(crate) fn stores_nothing(&self) -> bool {
+        self.bricks.is_empty()
+    }
+
     /// How many times this mask has changed. See the field's own documentation.
     #[inline]
     pub fn revision(&self) -> u64 {
@@ -498,10 +510,8 @@ impl MaskField {
 
     /// The STORED byte, polarity NOT applied.
     ///
-    /// Private to the serialiser and the mesh-attribute writer -- the only two
-    /// callers that legitimately want it, because the file and the vertex
-    /// buffer both carry the polarity separately. Everything else reads
-    /// [`MaskField::at`].
+    /// For what carries the polarity beside the bytes, as the file and the
+    /// vertex buffer do. Everything else reads [`MaskField::at`].
     pub(crate) fn byte_at(&self, cell: IVec3) -> u8 {
         let coord = BrickCoord::containing(cell);
         let local = cell - coord.origin();
@@ -515,41 +525,47 @@ impl MaskField {
     }
 
     /// Append the STORED byte at each of `cells`, which mostly belong to
-    /// `coord`.
-    ///
-    /// The mesh-attribute writer's call, and a method here rather than a loop
-    /// over [`MaskField::byte_at`] at the call site because of what it costs:
-    /// one brick meshes to around 1100 vertices, and a map lookup each is a
-    /// per-vertex hash on the remesh path that a stroke has 8 ms for. Every
-    /// vertex of a brick comes from that brick or from the one-voxel border
-    /// around it -- [`crate::BrickMesh::cells`] is derived from the apron -- so
-    /// the lookup hoists for the great majority of them and only the border
-    /// falls back.
+    /// `coord`, blended from the eight voxels at the corners of the cell by
+    /// where the vertex is in it, `within`: what a vertex is tinted by, read
+    /// as its paint is ([`corners_at_cells`]).
     ///
     /// **Stored bytes, polarity NOT applied**, for the reason
     /// [`MaskField::byte_at`] gives: the vertex buffer carries the polarity
-    /// separately, as a uniform the shader resolves.
-    pub(crate) fn bytes_at_cells(&self, coord: BrickCoord, cells: &[IVec3], out: &mut Vec<u8>) {
-        if self.bricks.is_empty() {
+    /// separately, as a uniform the shader resolves. The blend may come before
+    /// it because the weights add to one: what is left of 255 after a blend is
+    /// the blend of what is left of 255 at each corner. So an inverted mask's
+    /// border is drawn where the mask's own is, and an Invert is still no
+    /// remesh.
+    #[debug_ensures(out.len() == old(out.len()) + cells.len(), "one byte for each cell")]
+    pub(crate) fn bytes_weighted_at_cells(
+        &self,
+        coord: BrickCoord,
+        cells: &[IVec3],
+        within: &[Vec3],
+        out: &mut Vec<u8>,
+    ) {
+        if self.stores_nothing() {
             // Whatever the polarity: an inverted mask with an empty map is
             // stored zeros that the shader inverts, not stored 255s.
             out.resize(out.len() + cells.len(), UNMASKED);
             return;
         }
 
-        let slab = self.slab(coord);
-        let origin = coord.origin();
-        let dim = BRICK_DIM as i32;
+        debug_assert_eq!(cells.len(), within.len(), "a place in its cell for each cell");
         out.reserve(cells.len());
-        for cell in cells {
-            let local = *cell - origin;
-            let byte = if local.min_element() >= 0 && local.max_element() < dim {
-                slab.byte_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
-            } else {
-                self.byte_at(*cell)
-            };
-            out.push(byte);
-        }
+        let mut at = within.iter();
+        corners_at_cells(&self.bricks, coord, cells, |held| {
+            let within = at.next().copied().unwrap_or(Vec3::splat(0.5));
+            // Most of a masked body is far from the mask's edge, and has
+            // nothing to blend.
+            if held == [held[0]; 8] {
+                out.push(held[0]);
+                return;
+            }
+            let weights = corner_weights(within);
+            let blend: f32 = held.iter().zip(weights).map(|(b, w)| f32::from(*b) * w).sum();
+            out.push((blend + 0.5) as u8);
+        });
     }
 
     /// Write a protection value, polarity applied.
@@ -567,23 +583,7 @@ impl MaskField {
         let local = cell - coord.origin();
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
-        match self.bricks.get_mut(&coord) {
-            // Writing what the voxel already holds must not promote a tile, nor
-            // copy voxels another body shares: a stroke that grazes a fully
-            // protected brick would otherwise turn 0 heap bytes into 32 KB for
-            // no change at all.
-            Some(brick) if brick.byte_at(index) == stored => {}
-            Some(brick) => brick.open()[index] = stored,
-            // An absent brick already stores 0 everywhere, so writing 0 into one
-            // is the difference between a mask that costs nothing and one that
-            // allocates a brick per voxel the brush passed over.
-            None if stored == UNMASKED => {}
-            None => {
-                let mut brick = MaskBrick::dense_filled(UNMASKED);
-                brick.open()[index] = stored;
-                self.bricks.insert(coord, brick);
-            }
-        }
+        self.bricks.write(coord, index, stored);
     }
 
     /// One brick's stored entry, for the stroke recorder.
@@ -610,7 +610,7 @@ impl MaskField {
         self.touch();
         match brick {
             Some(brick) => self.bricks.insert(coord, brick),
-            None => self.bricks.remove(&coord),
+            None => self.bricks.remove(coord),
         };
     }
 
@@ -676,24 +676,33 @@ impl MaskField {
         altered
     }
 
-    /// Sum of the resolved protection over one brick, in units of one voxel.
-    ///
-    /// `BRICK_VOXELS * 255` is a fully protected brick. Answered without a voxel
-    /// loop for a tile or an absent brick, which after [`MaskField::collapse`]
-    /// is most of them, and that is what makes the overlay card's percentage
-    /// affordable at all.
-    pub(crate) fn protection_sum(&self, coord: BrickCoord) -> u64 {
-        match self.protection_fill(coord) {
-            Some(byte) => byte as u64 * BRICK_VOXELS as u64,
-            None => match self.bricks.get(&coord) {
-                Some(MaskBrick::Dense(data)) => {
-                    data.iter().map(|byte| self.resolve(*byte) as u64).sum()
-                }
-                // `protection_fill` answered `None`, which only a dense brick
-                // does, so this is unreachable -- and answering zero rather
-                // than panicking keeps a percentage out of the crash path.
-                _ => 0,
-            },
+    /// For the tests: whether what the grid keeps of itself is what reading
+    /// every voxel finds, and how many bricks its next fold looks at.
+    #[cfg(test)]
+    pub(crate) fn is_kept_right(&self) -> bool {
+        self.bricks.is_as_counted_afresh()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_to_add_up(&self) -> usize {
+        self.bricks.waiting_to_add_up()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_to_fold(&self) -> usize {
+        self.bricks.waiting_to_fold()
+    }
+
+    /// The resolved protection of every voxel of `bricks` bricks added up,
+    /// where this mask has no entry outside them. A brick it has no entry for
+    /// stores 0. The sum of what is stored is kept ([`KeptBricks`]), and an
+    /// inversion takes it from the whole.
+    #[debug_requires(bricks >= self.bricks.len(), "every brick with an entry is one of them")]
+    pub(crate) fn protection_sum(&self, bricks: usize) -> u64 {
+        let stored = self.bricks.sum();
+        match self.inverted {
+            false => stored,
+            true => bricks as u64 * BRICK_VOXELS as u64 * u64::from(PROTECTED) - stored,
         }
     }
 
@@ -720,9 +729,8 @@ impl MaskField {
     /// value over solid interior is still read by Blur across the brick boundary
     /// and still decides whether Draw may grow material into that space.
     ///
-    /// Costs a scan of every dense mask brick, which is nothing while the mask
-    /// is empty and is the reason the stroke recorder will narrow this to the
-    /// bricks one stroke actually touched.
+    /// Costs a look at each brick written since the last collapse, by a stroke
+    /// or by any other road, and none at the rest: [`KeptBricks::fold`].
     ///
     /// **Deliberately does NOT [`MaskField::touch`].** Every voxel reads back
     /// exactly what it read back before -- a tile of `b` and a dense brick of
@@ -731,14 +739,7 @@ impl MaskField {
     /// at the end of every single stroke including the ones that changed
     /// nothing.
     pub fn collapse(&mut self) {
-        self.bricks.retain(|_, brick| match brick.is_collapsible() {
-            Some(UNMASKED) => false,
-            Some(byte) => {
-                *brick = MaskBrick::Uniform(byte);
-                true
-            }
-            None => true,
-        });
+        self.bricks.fold();
     }
 
     /// Why `extra` bytes of mask would not fit under the memory ceiling, and
@@ -809,7 +810,7 @@ impl MaskField {
     /// keyed on `(body, revision)` must never see a different mask wearing a
     /// stamp it has already answered for.
     pub fn cleared(&self, inverted: bool) -> MaskField {
-        MaskField { bricks: FxHashMap::default(), inverted, revision: self.revision + 1 }
+        MaskField { bricks: KeptBricks::default(), inverted, revision: self.revision + 1 }
     }
 
     /// A mask holding exactly these bricks, at NORMAL polarity, carrying this
@@ -827,19 +828,22 @@ impl MaskField {
     /// stored, so a recipe that finds nothing produces a mask that
     /// [`MaskField::is_free`] accepts and no overlay card appears for.
     pub(crate) fn generated(&self, bricks: Vec<(BrickCoord, MaskBrick)>) -> MaskField {
-        let mut out = MaskField {
-            bricks: FxHashMap::default(),
-            inverted: false,
-            revision: self.revision + 1,
+        let says_something = |(_, brick): &(BrickCoord, MaskBrick)| {
+            !matches!(brick.is_collapsible(), Some(UNMASKED))
         };
-        out.bricks.reserve(bricks.len());
-        for (coord, brick) in bricks {
-            if matches!(brick.is_collapsible(), Some(UNMASKED)) {
-                continue;
-            }
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.made_whole(false, bricks.into_iter().filter(says_something))
+    }
+
+    /// A mask of `bricks`, carrying this one's lineage. The grid is made whole
+    /// and not a brick at a time, so that it is added up once, here, and not
+    /// at every move of the next stroke ([`KeptBricks`]).
+    fn made_whole(
+        &self,
+        inverted: bool,
+        bricks: impl Iterator<Item = (BrickCoord, MaskBrick)>,
+    ) -> MaskField {
+        let bricks = bricks.collect::<FxHashMap<_, _>>().into();
+        MaskField { bricks, inverted, revision: self.revision + 1 }
     }
 
     /// Bytes this mask holds, on the same basis [`MaskField::add_to_stats`]
@@ -881,12 +885,11 @@ impl MaskField {
     /// brick resolves to [`PROTECTED`] rather than to nothing.
     pub fn filtered(&self, filter: MaskFilter, amount: f32) -> MaskField {
         let amount = amount.clamp(0.0, 1.0);
-        let mut out = self.cleared(self.inverted);
         // An empty map is a constant field under either polarity -- stored 0
         // everywhere, resolving to 0 or to 255 -- and all four filters are the
         // identity on a constant. Nothing to walk and nothing to allocate.
         if self.bricks.is_empty() {
-            return out;
+            return self.cleared(self.inverted);
         }
 
         let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
@@ -919,11 +922,7 @@ impl MaskField {
             .flatten()
             .collect();
 
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.made_whole(self.inverted, built.into_iter())
     }
 
     /// One destination brick of [`MaskField::filtered`], or `None` when it comes
@@ -1062,15 +1061,15 @@ impl MaskField {
     /// The revision is carried forward and not reset, so that a resample or a
     /// rotation cannot hand a body a fresh mask wearing a stamp its cache has
     /// already seen. See the field.
-    fn successor(&self, bricks: FxHashMap<BrickCoord, MaskBrick>) -> MaskField {
-        MaskField { bricks, inverted: self.inverted, revision: self.revision + 1 }
+    fn successor(&self, bricks: impl Into<KeptBricks<MaskBrick>>) -> MaskField {
+        MaskField { bricks: bricks.into(), inverted: self.inverted, revision: self.revision + 1 }
     }
 
     /// A copy, with every brick moved by `offset_bricks`: the mask half of
     /// [`crate::Volume::duplicated`]. Its dense bricks are shared with this
     /// mask until either is written.
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> MaskField {
-        self.successor(sides::translated(&self.bricks, offset_bricks))
+        self.successor(self.bricks.translated(offset_bricks))
     }
 
     /// This mask turned by `rotation`, to the bit.
@@ -1145,7 +1144,7 @@ impl MaskField {
                 }
                 overwritten(coord, self.bricks.get(&coord).cloned());
                 if stored == UNMASKED {
-                    self.bricks.remove(&coord);
+                    self.bricks.remove(coord);
                 } else {
                     self.bricks.insert(coord, MaskBrick::Uniform(stored));
                 }
@@ -1170,10 +1169,12 @@ impl MaskField {
             // An absent target brick stores 0 everywhere, which is what a
             // uniform tile of 0 is, so there is no separate arm for it.
             overwritten(coord, self.bricks.get(&coord).map(MaskBrick::before_a_write));
-            let brick = self.bricks.entry(coord).or_insert(MaskBrick::Uniform(UNMASKED));
+            let lifted = self.bricks.lift(coord);
+            let mut brick = lifted.unwrap_or(MaskBrick::Uniform(UNMASKED));
             for (index, held) in brick.open().iter_mut().enumerate().skip(first) {
                 *held = greater(index, *held);
             }
+            self.bricks.put_back(coord, brick, true);
         }
     }
 
@@ -1522,20 +1523,22 @@ mod tests {
         assert!(!into.inverted(), "the target's polarity is not the source's to change");
     }
 
-    /// The mesh-attribute writer's hoisted lookup must answer exactly what the
-    /// per-cell one does, including for the border cells it does not hoist.
+    /// A vertex at a corner of its cell is drawn with the byte of the voxel
+    /// there, whichever corner, in the brick and over its border.
     ///
-    /// A vertex of a brick can come from the one-voxel border around it, and
-    /// those fall off the fast path. Getting the bounds test wrong by one is a
-    /// wrong byte on exactly the vertices that sit on a brick seam, which is
+    /// The corners of most cells are looked up at once, and those of the cells
+    /// along the brick's faces one at a time. Getting the bounds test wrong by
+    /// one is a wrong byte on exactly the vertices at a brick's seam, which is
     /// the one place a wrong byte is visible as a hard line.
     #[test]
-    fn the_hoisted_lookup_agrees_with_the_per_cell_one_inside_the_brick_and_over_its_border() {
+    fn a_vertex_at_a_corner_reads_that_voxel_inside_the_brick_and_over_its_border() {
         let mut mask = MaskField::default();
         let dim = BRICK_DIM as i32;
-        // Values in three neighbouring bricks, so the border really differs.
-        for (at, value) in [(cell(0, 0, 0), 40), (cell(dim, 5, 5), 120), (cell(-1, 5, 5), 200)] {
-            mask.write(at, value);
+        // Every voxel unlike the ones round it, in the brick and past it.
+        for index in 0..(dim + 3).pow(3) {
+            let at =
+                cell(index % (dim + 3), index / (dim + 3) % (dim + 3), index / (dim + 3).pow(2));
+            mask.write(at - 1, (1 + (at.x * 7 + at.y * 31 + at.z * 113) % 251) as u8);
         }
 
         let coord = BrickCoord::new(0, 0, 0);
@@ -1548,17 +1551,18 @@ mod tests {
             cell(-1, 5, 5),
             cell(dim, 5, 5),
             cell(5, -1, 5),
-            cell(5, 5, dim),
+            cell(5, 5, dim - 1),
+            cell(-1, -1, -1),
         ];
 
-        let mut out = Vec::new();
-        mask.bytes_at_cells(coord, &cells, &mut out);
-        let expected: Vec<u8> = cells.iter().map(|at| mask.byte_at(*at)).collect();
-        assert_eq!(out, expected);
-        assert!(
-            out.contains(&200) && out.contains(&120),
-            "the fixture's border values are missing"
-        );
+        for corner in crate::volume::corners::CORNERS {
+            let mut out = Vec::new();
+            let within = vec![corner.as_vec3(); cells.len()];
+            mask.bytes_weighted_at_cells(coord, &cells, &within, &mut out);
+            let expected: Vec<u8> = cells.iter().map(|at| mask.byte_at(*at + corner)).collect();
+            assert_eq!(out, expected, "corner {corner}");
+            assert!(!out.contains(&UNMASKED), "corner {corner}: the fixture has a gap");
+        }
     }
 
     /// An empty map is a run of zeros whatever the polarity, because the
@@ -1569,7 +1573,8 @@ mod tests {
         mask.set_inverted(true);
         let cells = vec![cell(0, 0, 0), cell(9, 9, 9)];
         let mut out = Vec::new();
-        mask.bytes_at_cells(BrickCoord::new(0, 0, 0), &cells, &mut out);
+        let within = [Vec3::splat(0.5); 2];
+        mask.bytes_weighted_at_cells(BrickCoord::new(0, 0, 0), &cells, &within, &mut out);
         assert_eq!(out, vec![UNMASKED, UNMASKED]);
         assert_eq!(mask.at(cell(0, 0, 0)), PROTECTED, "the fixture is not really inverted");
     }

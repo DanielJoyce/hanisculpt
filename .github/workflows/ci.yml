@@ -64,6 +64,11 @@ jobs:
       - name: The changelog's entries
         run: python3 scripts/changelog_test.py
 
+      # The gate's `draft` step is the same command: what a release branch may
+      # publish, and that no road there reaches the beta (issue 728).
+      - name: The draft of a release
+        run: python3 scripts/draft_release_test.py
+
       # The version being made on `main`, a release's on `release/0.N`
       # (issue 728). A pull request is asked for the branch it goes into. Not
       # in the gate, which cannot know that branch; its `changelog` step has

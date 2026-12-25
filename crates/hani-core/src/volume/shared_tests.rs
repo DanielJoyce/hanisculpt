@@ -32,7 +32,7 @@ const ON_IT: IVec3 = IVec3::splat(BRICK_DIM as i32 / 4);
 /// each, so that an edit across the middle has more than one to share out
 /// among the workers. The same to the bit each time it is made, and sharing
 /// nothing with the last.
-fn ball() -> Volume {
+pub(super) fn ball() -> Volume {
     let mut volume = Volume::new(1.0);
     volume.seed_sphere(Vec3::ZERO, 14.0);
     let speckle = |voxel: IVec3| (voxel.element_sum() & 0x3f) as u8;
@@ -98,7 +98,7 @@ fn colour(volume: &mut Volume, lo: IVec3, hi: IVec3, by: u8) {
 
 /// One thing done to one body.
 #[derive(Debug, Clone)]
-enum Act {
+pub(super) enum Act {
     /// An edit outside a stroke.
     Push(IVec3, IVec3, f32),
     /// The mask and the paint, outside a stroke.
@@ -120,17 +120,17 @@ enum Act {
 }
 
 /// A body and the strokes made on it.
-struct Sculpted {
-    body: Volume,
-    last: Option<StrokeEdit>,
+pub(super) struct Sculpted {
+    pub(super) body: Volume,
+    pub(super) last: Option<StrokeEdit>,
 }
 
 impl Sculpted {
-    fn of(body: Volume) -> Self {
+    pub(super) fn of(body: Volume) -> Self {
         Self { body, last: None }
     }
 
-    fn act(&mut self, act: &Act, other: &Volume) {
+    pub(super) fn act(&mut self, act: &Act, other: &Volume) {
         let body = &mut self.body;
         match *act {
             Act::Push(lo, hi, by) => push(body, lo, hi, by),
@@ -169,7 +169,7 @@ impl Sculpted {
     }
 }
 
-fn an_act() -> impl Strategy<Value = Act> {
+pub(super) fn an_act() -> impl Strategy<Value = Act> {
     let corner = || (-24..20i32, -24..20i32, -24..20i32).prop_map(IVec3::from);
     let size = || (0..16i32, 0..16i32, 0..16i32).prop_map(IVec3::from);
     let by = || prop_oneof![Just(-1.5f32), Just(0.75f32), Just(8.0f32)];
