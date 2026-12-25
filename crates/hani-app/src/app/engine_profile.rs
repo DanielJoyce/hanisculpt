@@ -32,8 +32,8 @@ use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
 use crate::message::{
-    AddMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent, RevolveMessage,
-    RingMessage, SketchMessage, SmoothBodyMessage,
+    AddMessage, MeasureMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent,
+    RevolveMessage, RingMessage, SketchMessage, SmoothBodyMessage,
 };
 use crate::sketch::Shape;
 
@@ -494,11 +494,11 @@ fn operations() -> Vec<Operation> {
         ),
         on("A split along the mask", |_| {}, splits_by_the_mask),
         on("An undo of the split along the mask", |app| unread(app, splits_by_the_mask), undoes),
-        on("A part, with keys", take_up_part_with_a_line, parts),
+        on("A part, with keys", part_taken_up, parts),
         on(
             "An undo of the part",
             |app| {
-                take_up_part_with_a_line(app);
+                part_taken_up(app);
                 unread(app, parts);
             },
             undoes,
@@ -604,6 +604,14 @@ fn splits(app: &mut Hani, meter: &mut Meter) {
 fn splits_by_the_mask(app: &mut Hani, meter: &mut Meter) {
     meter.say(app, Message::BodySplitMasked);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+}
+
+/// Part, set to Line. A body of this size is refused the gizmo, and Measure,
+/// which Transform takes up in its place, is left armed over Part (issue 721).
+fn part_taken_up(app: &mut Hani) {
+    take_up_part_with_a_line(app);
+    update(app, Message::Measure(MeasureMessage::Armed(false)));
+    assert!(app.tool == Tool::Part && !app.measure.armed, "{}", app.status);
 }
 
 fn parts(app: &mut Hani, meter: &mut Meter) {
