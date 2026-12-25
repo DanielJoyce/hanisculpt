@@ -26,6 +26,47 @@ before it, see the
 
 An entry goes in a file of its own, `changelog.d/<ticket>.md`: a `### ` heading and its text.
 
+## 0.1.1 (2026-12-25)
+
+Mends for 0.1.0, most of them for working with *Perspective* off (the key **O**), where some tools did not do what the screen showed. Nothing new is in it. What comes next is in the beta.
+
+**Older files:** projects saved in 0.1.0 open here, and what is saved here opens in 0.1.0.
+
+**Fixed**
+
+- With Perspective off, a decal or a stamp is laid as it is drawn while you drag it. It was tilted, and laid askew.
+- With Perspective off, the airbrush sprays the size you set at any zoom, and the floor, reference pictures and the gizmo's rings are drawn whole.
+- The brush's ring stays under the pointer when you switch Perspective or change the field of view.
+- Gizmo rings that are seen edge on no longer take a press and do nothing.
+
+**Know before you start**
+
+- Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand. Neither Microsoft nor Apple has signed it: Windows warns you, and macOS says it is damaged, which it is not. [What to do about each](https://github.com/DanielJoyce/hanisculpt#what-works-on-which-platform).
+- **This version is offered every beta that follows,** until releases have updates of their own. *Check for updates* in the Help menu turns that off.
+- **The betas have a new project file:** they do not open a project saved here, and this version does not open one saved in them. Finish or export what you have before you take one.
+
+### Fixed: decals with *Perspective* off
+
+A decal or a stamp of the *Decal* touch went on flipped, skewed or squashed
+to a line when *Perspective* was off in the View menu. It now goes on as it is
+dragged, in either view.
+
+### Fixed: gizmo rings that did nothing
+
+A ring of the gizmo seen edge on, as from a face of the navigation cube, could be pressed and did not turn, and covered the handles behind it. It is not shown from there, and those handles can be reached.
+
+### Fixed: the brush's ring after the view changes
+
+Switching Perspective or changing the field of view leaves the brush's ring under the pointer. It stayed behind until the pointer moved.
+
+### Fixed: the floor and reference pictures cut off with Perspective off
+
+With Perspective off, parts of the floor, of a reference picture and of the gizmo's rings could be missing. They are drawn whole.
+
+### Fixed: the airbrush with Perspective off
+
+With Perspective off, the airbrush's spot is the size you set, at any zoom. It was drawn narrower or wider than the brush's ring as you zoomed.
+
 ## 0.1.0 (2026-12-25)
 
 The first named release of HaniSculpt: a free, open-source sculpting and painting application for people who print what they make. It works in solid material, so a sculpt has no shell to tear, and a cut closes itself.
