@@ -131,6 +131,8 @@ pub(super) struct Copied {
 pub(super) struct Writing(Arc<OnItsWay>);
 
 struct OnItsWay {
+    /// What the document copied is charged against the memory ceiling.
+    charged: u64,
     /// The copy, until it is encoded or given up. Locked for as long as the
     /// thread that writes reads it.
     copy: Mutex<Option<Copied>>,
@@ -139,28 +141,28 @@ struct OnItsWay {
 
 impl Writing {
     pub(super) fn of(copied: Copied) -> Self {
+        let charged = hani_core::project::charged(&copied.doc);
         let copy = Mutex::new(Some(copied));
-        Self(Arc::new(OnItsWay { copy, given_up: AtomicBool::new(false) }))
+        Self(Arc::new(OnItsWay { charged, copy, given_up: AtomicBool::new(false) }))
     }
 
     /// Nobody wants the file any more. The thread that writes it looks at
     /// this every megabyte and every painted brick, and once more before the
     /// file is put in its place; it lets the copy go and takes its part away.
-    /// This waits for none of it.
+    /// This waits for none of it, nor for the disk the thread may be waiting
+    /// for. A copy the thread has not come to is let go here.
     pub(super) fn give_up(&self) {
         self.0.given_up.store(true, Ordering::Release);
+        match self.0.copy.try_lock() {
+            Ok(mut copy) => drop(copy.take()),
+            Err(TryLockError::Poisoned(copy)) => drop(copy.into_inner().take()),
+            // The thread is at it, and looks at the word above.
+            Err(TryLockError::WouldBlock) => {}
+        }
     }
 
     pub(super) fn given_up(&self) -> bool {
         self.0.given_up.load(Ordering::Acquire)
-    }
-
-    /// Let the copy go, waiting until the thread that writes has left it:
-    /// after this nothing shares the document's bricks on this write's
-    /// account. For one given up, or the wait is for all of the encoding.
-    pub(super) fn let_go(&self) {
-        debug_assert!(self.given_up(), "waiting for a write nobody gave up");
-        drop(self.0.copy.lock().unwrap_or_else(PoisonError::into_inner).take());
     }
 
     /// Whether the copy still shares the document's bricks: it waits for the
@@ -172,6 +174,12 @@ impl Writing {
             Err(TryLockError::WouldBlock) => true,
             Err(TryLockError::Poisoned(copy)) => copy.into_inner().is_some(),
         }
+    }
+
+    /// What the copy may come to hold of its own, as every brick it shares is
+    /// changed: what it is charged while it is there, and nothing after.
+    pub(super) fn copy_held(&self) -> u64 {
+        if self.holds_a_copy() { self.0.charged } else { 0 }
     }
 
     /// Write the document to `part`, read it back against the outline of what
@@ -272,7 +280,7 @@ pub(super) fn reads_back_as(reader: &mut impl Read, meant: &Outline) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::waited_for;
+    use crate::app::test_support::{StuckDisk, waited_for};
 
     /// Writes are done in the order they were begun, each when the one before
     /// it is over, one that panicked too, and settling waits for them all.
@@ -355,49 +363,26 @@ mod tests {
         }
     }
 
-    /// Letting a copy go waits until the thread that encodes it has left it,
-    /// and one taken before that thread began is not written.
+    /// Giving a write up waits for nobody: a copy its thread is reading goes
+    /// when the thread leaves it, and one it has not come to goes at once.
     #[test]
-    fn letting_the_copy_go_waits_for_the_thread_that_reads_it() {
-        /// Says that it was come to, and goes on once `writing` is given up
-        /// and some time after, which is when it is last seen reading.
-        struct Slow {
-            writing: Writing,
-            come_to: std::sync::mpsc::Sender<()>,
-            left: Arc<AtomicBool>,
-        }
-        impl Write for Slow {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                let _ = self.come_to.send(());
-                while !self.writing.given_up() {
-                    std::thread::yield_now();
-                }
-                // Long enough that one that did not wait would be seen.
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                self.left.store(true, Ordering::Release);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
+    fn a_write_given_up_is_not_waited_for() {
         let writing = Writing::of(copied());
-        let left = Arc::new(AtomicBool::new(false));
-        let (come_to, came) = channel();
-        let mut slow = Slow { writing: writing.clone(), come_to, left: Arc::clone(&left) };
+        let (mut slow, stuck) = StuckDisk::new();
         let encoding = writing.clone();
         let thread = std::thread::spawn(move || encoding.encode(&mut slow).map(|_| ()));
-        waited_for("the first bytes", move || came.recv()).unwrap();
+        let stuck = stuck.reached();
+        let giving_up = writing.clone();
+        waited_for("giving it up", move || giving_up.give_up());
         assert!(writing.holds_a_copy(), "it is being read, and counts as let go");
-        writing.give_up();
-        writing.let_go();
-        assert!(left.load(Ordering::Acquire), "the copy was still being read");
+        drop(stuck);
         assert!(matches!(thread.join().unwrap(), Err(Unsaved::GivenUp)));
+        assert!(!writing.holds_a_copy(), "its thread kept the copy");
+        assert_eq!(writing.copy_held(), 0);
 
         let early = Writing::of(copied());
+        assert_eq!(early.copy_held(), hani_core::project::charged(&copied().doc));
         early.give_up();
-        early.let_go();
         assert!(!early.holds_a_copy(), "nobody had begun with it, and it was kept");
     }
 }

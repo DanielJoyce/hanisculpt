@@ -1278,6 +1278,7 @@ impl Hani {
             (Some(at), Some(node)) => (at + 1, node.depth()),
             _ => (self.doc.node_count(), 0),
         };
+        self.make_room_to_change(made.stats().resident_bytes as u64);
         let id = self.doc.insert_body(at, depth, name.clone(), made);
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);

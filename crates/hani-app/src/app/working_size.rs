@@ -89,6 +89,8 @@ impl Hani {
         // have to be cleared out of the renderer's pool, and after a resample
         // their coordinates mean something different, so they are marked in the
         // new volume to remesh to nothing.
+        let now = self.doc.totals().resident_bytes;
+        self.make_room_to_change(resampled.resident_bytes().saturating_sub(now) as u64);
         self.doc.take_resampled(resampled);
         self.unsaved = true;
         // History refers to bricks of a volume that no longer exists, and at a

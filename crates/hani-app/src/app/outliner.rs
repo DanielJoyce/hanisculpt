@@ -136,6 +136,7 @@ impl Hani {
             return;
         }
 
+        self.make_room_to_change(bytes as u64);
         let volume = hani_core::primitive::build(kind, self.doc.voxel_size(), centre, half);
         let id = self.doc.add_body(kind.label(), volume);
         let at = self.doc.node_count() - 1;
@@ -236,6 +237,7 @@ impl Hani {
         // offset is measured in bricks at all: anything finer would be a
         // resample of the field rather than a copy of it.
         let copy = source.duplicated(glam::IVec3::ZERO);
+        self.make_room_to_change(bytes as u64);
         let copy_name = hani_core::name_that_fits(&format!("{name} copy")).to_string();
         // Directly below the row it came from and at the same depth, which is
         // where the user is looking and inside whatever folder the source sits
