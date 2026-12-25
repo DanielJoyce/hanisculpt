@@ -17,9 +17,8 @@
 //!   for each brick, sorted by coordinate:
 //!     i32 x 3             the brick's coordinate
 //!     u8                  0: one paint throughout, then its 4 bytes
-//!                         1: runs, then u32 run count and that many runs
+//!                         1: runs, as `brick/runs.rs` packs them
 //!                         2: every voxel, then 131,072 bytes
-//!     a run is u16 length (never 0) and the 4 bytes it repeats
 //! ```
 //!
 //! All little endian. Bricks are sorted so that writing one document twice
@@ -29,10 +28,9 @@
 //! **Runs, and not a general compressor.** A painted brick is mostly bare:
 //! only the voxels of the surface hold anything, and a base coat is one
 //! value over all of those. Runs take the common case down by a factor of
-//! ten or more with a decoder that is a dozen lines and cannot be made to
-//! write more than a brick, which matters for bytes that come from a file.
-//! A brick that runs would make BIGGER (a gradient over every voxel) is
-//! written whole.
+//! ten or more. A brick that runs would make BIGGER (a gradient over every
+//! voxel) is written whole. Undo history holds a brick in the same forms
+//! (`brick/stored.rs`).
 //!
 //! # Reading is strict
 //!
@@ -42,15 +40,11 @@
 use contracts::debug_ensures;
 use glam::IVec3;
 
-use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
-use crate::brick::{BRICK_VOXELS, BrickCoord};
+use super::field::{PaintBrick, PaintField, stored};
+use crate::brick::{BrickCoord, Kind, Malformed, Stored, read_stored};
 use crate::io::project::ProjectError;
 use crate::io::project::charge::{BrickOf, Charge, OverCeiling, Refused};
 use crate::io::project::streams::Wanted;
-
-const UNIFORM: u8 = 0;
-const RUNS: u8 = 1;
-const WHOLE: u8 = 2;
 
 /// Why a section could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,39 +88,6 @@ impl std::fmt::Display for PaintFileError {
     }
 }
 
-/// A brick's voxels as runs of equal paint, or `None` when that would be
-/// no smaller than writing them all.
-#[debug_ensures(
-    ret.as_ref().is_none_or(|runs| runs.len() < BRICK_VOXELS * 4),
-    "runs are written only where they are the smaller"
-)]
-fn runs_of(data: &[Rgba; BRICK_VOXELS]) -> Option<Vec<u8>> {
-    let whole = BRICK_VOXELS * 4;
-    let mut out: Vec<u8> = Vec::new();
-    let mut count = 0_u32;
-    let mut at = 0;
-    while at < BRICK_VOXELS {
-        let value = data[at];
-        let mut length = 1;
-        // A run cannot outgrow its length: a brick is 32,768 voxels and a
-        // length counts to 65,535.
-        while at + length < BRICK_VOXELS && data[at + length] == value {
-            length += 1;
-        }
-        out.extend_from_slice(&(length as u16).to_le_bytes());
-        out.extend_from_slice(&value);
-        count += 1;
-        at += length;
-        if out.len() + 4 >= whole {
-            return None;
-        }
-    }
-    let mut framed = Vec::with_capacity(out.len() + 4);
-    framed.extend_from_slice(&count.to_le_bytes());
-    framed.extend_from_slice(&out);
-    Some(framed)
-}
-
 /// [`encode_while`] of paint nobody gives up.
 #[cfg(test)]
 pub(crate) fn encode<'a>(bodies: impl Iterator<Item = &'a PaintField> + Clone) -> Option<Vec<u8>> {
@@ -155,25 +116,23 @@ pub(crate) fn encode_while<'a>(
             for component in coord.0.to_array() {
                 out.extend_from_slice(&component.to_le_bytes());
             }
-            match &paint.bricks()[&coord] {
-                PaintBrick::Uniform(rgba) => {
-                    out.push(UNIFORM);
-                    out.extend_from_slice(rgba);
-                }
-                PaintBrick::Dense(data) => match runs_of(data) {
-                    Some(runs) => {
-                        out.push(RUNS);
-                        out.extend_from_slice(&runs);
-                    }
-                    None => {
-                        out.push(WHOLE);
-                        out.extend_from_slice(data.as_flattened());
-                    }
-                },
-            }
+            Stored::of(&paint.bricks()[&coord]).write(&mut out);
         }
     }
     Ok(Some(out))
+}
+
+impl From<Malformed> for PaintFileError {
+    fn from(Malformed: Malformed) -> PaintFileError {
+        PaintFileError::BadRuns
+    }
+}
+
+impl From<std::io::Error> for PaintFileError {
+    /// Bytes in memory give no other error than their end.
+    fn from(_: std::io::Error) -> PaintFileError {
+        PaintFileError::Truncated
+    }
 }
 
 impl From<OverCeiling> for PaintFileError {
@@ -210,69 +169,34 @@ pub(crate) fn decode(
     charge: &mut Charge,
 ) -> Result<Vec<PaintField>, PaintFileError> {
     let mut rest = bytes;
-    let mut take = |count: usize| -> Result<&[u8], PaintFileError> {
-        if rest.len() < count {
-            return Err(PaintFileError::Truncated);
-        }
-        let (head, tail) = rest.split_at(count);
-        rest = tail;
-        Ok(head)
-    };
-    let word = |bytes: &[u8]| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let rgba = |bytes: &[u8]| stored([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    fn take<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N], PaintFileError> {
+        let (head, tail) = rest.split_first_chunk().ok_or(PaintFileError::Truncated)?;
+        *rest = tail;
+        Ok(*head)
+    }
 
-    let claimed = word(take(4)?);
+    let claimed = u32::from_le_bytes(take(&mut rest)?);
     if claimed as usize != bodies {
         return Err(PaintFileError::Bodies { section: claimed, document: bodies });
     }
     let mut fields = Vec::with_capacity(bodies);
+    let mut scratch = Vec::new();
     for _ in 0..bodies {
         let mut field = PaintField::default();
-        let bricks = word(take(4)?);
+        let bricks = u32::from_le_bytes(take(&mut rest)?);
         charge.could_hold(BrickOf::Paint, u64::from(bricks))?;
         for _ in 0..bricks {
-            let at = take(12)?;
-            let component = |index: usize| {
-                i32::from_le_bytes([at[index], at[index + 1], at[index + 2], at[index + 3]])
-            };
-            let coord = BrickCoord(IVec3::new(component(0), component(4), component(8)));
+            let mut component = || take(&mut rest).map(i32::from_le_bytes);
+            let coord = BrickCoord(IVec3::new(component()?, component()?, component()?));
             if !coord.within_reach() {
                 return Err(PaintFileError::OutOfReach);
             }
-            let kind = take(1)?[0];
-            charge.bricks(BrickOf::Paint, kind != UNIFORM, 1)?;
-            let brick = match kind {
-                UNIFORM => PaintBrick::Uniform(rgba(take(4)?)),
-                RUNS => {
-                    let runs = word(take(4)?);
-                    let mut brick = PaintBrick::dense_filled(BARE);
-                    let data = brick.make_dense();
-                    let mut at = 0;
-                    for _ in 0..runs {
-                        let run = take(6)?;
-                        let length = usize::from(u16::from_le_bytes([run[0], run[1]]));
-                        if length == 0 || at + length > BRICK_VOXELS {
-                            return Err(PaintFileError::BadRuns);
-                        }
-                        data[at..at + length].fill(rgba(&run[2..]));
-                        at += length;
-                    }
-                    if at != BRICK_VOXELS {
-                        return Err(PaintFileError::BadRuns);
-                    }
-                    brick
-                }
-                WHOLE => {
-                    let raw = take(BRICK_VOXELS * 4)?;
-                    let mut brick = PaintBrick::dense_filled(BARE);
-                    for (voxel, bytes) in brick.make_dense().iter_mut().zip(raw.as_chunks::<4>().0)
-                    {
-                        *voxel = stored(*bytes);
-                    }
-                    brick
-                }
-                other => return Err(PaintFileError::UnknownKind(other)),
-            };
+            let [tag] = take(&mut rest)?;
+            let kind = Kind::of(tag).ok_or(PaintFileError::UnknownKind(tag))?;
+            charge.bricks(BrickOf::Paint, kind != Kind::Uniform, 1)?;
+            let admit = |paint| Ok(stored(paint));
+            let brick: PaintBrick =
+                read_stored::<_, PaintFileError>(kind, &mut rest, &mut scratch, admit)?;
             field.insert(coord, brick);
         }
         // A brick of one value written as runs or whole, or a brick of
@@ -289,6 +213,12 @@ pub(crate) fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brick::BRICK_VOXELS;
+    use crate::paint::field::BARE;
+
+    const UNIFORM: u8 = Kind::Uniform as u8;
+    const RUNS: u8 = Kind::Packed as u8;
+    const WHOLE: u8 = Kind::Whole as u8;
 
     /// The section read under the document's ceiling, which no test here
     /// comes near: the charge has tests of its own in the project's.
@@ -394,24 +324,20 @@ mod tests {
         assert!(encode(std::iter::empty()).is_none());
     }
 
-    /// A brick written as runs is the brick, whatever its runs are: one
-    /// value, which is one run since a length counts further than a brick
-    /// is long, and a change at the very first voxel and the very last.
+    /// A brick written as runs is the brick, with a change at the very first
+    /// voxel and the very last, and one that runs would make larger is
+    /// written whole.
     #[test]
     fn runs_hold_a_brick_exactly() {
         let mut brick = PaintBrick::dense_filled([9, 8, 7, 6]);
         let data = brick.make_dense();
-        // One value over 32,768 voxels is one run: a length counts to 65,535.
-        let runs = runs_of(data).expect("one value is one run");
-        assert_eq!(runs.len(), 4 + 6);
         data[BRICK_VOXELS - 1] = [1, 1, 1, 1];
         data[0] = [2, 2, 2, 2];
-        let runs = runs_of(data).expect("three runs");
-        assert_eq!(u32::from_le_bytes(runs[..4].try_into().expect("four")), 3);
 
         let mut field = PaintField::default();
         field.insert(BrickCoord::new(-3, 0, 7), brick.clone());
         let section = encode(std::iter::once(&field)).expect("paint");
+        assert_eq!(section.len(), 4 + 4 + 13 + 4 + 3 * 6, "three runs");
         let back = decode(&section, 1).expect("a section just written");
         assert_eq!(back[0].brick(BrickCoord::new(-3, 0, 7)), Some(&brick));
 
@@ -420,7 +346,6 @@ mod tests {
         for (index, voxel) in brick.make_dense().iter_mut().enumerate() {
             *voxel = [(index & 255) as u8, ((index >> 8) & 255) as u8, 3, 255];
         }
-        assert!(runs_of(brick.make_dense()).is_none());
         let mut field = PaintField::default();
         field.insert(BrickCoord::new(0, 0, 0), brick.clone());
         let section = encode(std::iter::once(&field)).expect("paint");

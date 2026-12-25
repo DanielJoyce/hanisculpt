@@ -1129,12 +1129,12 @@ impl Layers {
 
     /// Close the stroke's record on every layer but the active one, and
     /// hand out what each held, by the layer's id.
-    pub(crate) fn take_records(&mut self) -> Vec<(LayerId, BrickCoord, Option<PaintBrick>)> {
+    pub(crate) fn take_records(&mut self) -> Vec<((LayerId, BrickCoord), Option<PaintBrick>)> {
         let mut out = Vec::new();
         for (index, recorder) in self.recorders.iter_mut().enumerate() {
             if let Some(record) = recorder.take() {
                 let id = self.metas[index].id;
-                out.extend(record.into_iter().map(|(coord, brick)| (id, coord, brick)));
+                out.extend(record.into_iter().map(|(coord, brick)| ((id, coord), brick)));
             }
         }
         out

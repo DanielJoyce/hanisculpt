@@ -1083,7 +1083,7 @@ mod tests {
         assert!(plan.bricks > 0, "the fixture merges nothing");
         assert_eq!(
             plan.stroke_bytes,
-            plan.bricks * prior_bytes(None),
+            plan.bricks * prior_bytes::<f32>(None),
             "a disjoint merge recorded brick CONTENTS over {} bricks",
             plan.bricks
         );
@@ -1175,7 +1175,7 @@ mod tests {
             // A recorded brick with no contents is one map entry; anything more
             // is a real prior array. So this says "the priors are dense" without
             // reaching into the entry.
-            let pointers_only = plan.bricks * prior_bytes(None);
+            let pointers_only = plan.bricks * prior_bytes::<f32>(None);
             assert_eq!(
                 outcome.entry.stroke_bytes() > pointers_only,
                 offset == TOGETHER,

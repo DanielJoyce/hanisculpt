@@ -3,8 +3,8 @@
 //! The bodies' streams on their way out: each body's bricks and then its
 //! mask, in the order of the node table.
 //!
-//! A dense brick goes out as one copy of its bytes where the machine is
-//! little endian, which is what the format is.
+//! A brick goes out in the smallest of the forms it can be kept in
+//! ([`Stored`]), which is how undo history holds it too.
 //!
 //! What is written goes out in chunks of about [`CHUNK`], and before each
 //! one the writer asks whether the file is still wanted ([`Wanted`]): the
@@ -13,11 +13,9 @@
 
 use std::io::Write;
 
-use super::{
-    BrickCoord, Document, MASK_FLAG_INVERTED, MaskBrick, ProjectError, Result, TAG_DENSE,
-    TAG_MASK_DENSE, TAG_MASK_UNIFORM, TAG_UNIFORM, Volume,
-};
-use crate::brick::Brick;
+use super::{BrickCoord, Document, MASK_FLAG_INVERTED, ProjectError, Result, Volume};
+use crate::brick::{OUTSIDE, Stored};
+use crate::mask::UNMASKED;
 
 /// About how many bytes go out between two looks at whether they are still
 /// wanted. A disk of 100 MB a second takes 10 ms for as much (arithmetic).
@@ -92,61 +90,26 @@ fn open(out: &mut Vec<u8>, volume: &Volume, stream: Stream) -> Result<Vec<BrickC
     Ok(coords)
 }
 
-/// One record: where the brick is, what kind it is, and its values.
+/// One record: where the brick is, which form it is in, and its values.
 fn record(out: &mut Vec<u8>, volume: &Volume, stream: Stream, coord: BrickCoord) {
-    for component in coord.0.to_array() {
-        out.extend_from_slice(&component.to_le_bytes());
-    }
+    out.extend_from_slice(bytemuck::bytes_of(&coord.0.to_array()));
+    // The coordinates are the map's own keys, so none is absent. What an
+    // absent brick reads as, so that the count would still hold.
     match stream {
-        Stream::Bricks => match volume.brick(coord) {
-            Some(Brick::Dense(values)) => {
-                out.push(TAG_DENSE);
-                distances(out, values.as_slice());
-            }
-            Some(Brick::Uniform(value)) => {
-                out.push(TAG_UNIFORM);
-                out.extend_from_slice(&value.to_le_bytes());
-            }
-            // The coordinates are the map's own keys, so none is absent. What
-            // an absent brick reads as, so that the count would still hold.
-            None => {
-                out.push(TAG_UNIFORM);
-                out.extend_from_slice(&crate::brick::OUTSIDE.to_le_bytes());
-            }
-        },
-        Stream::Mask => match volume.mask().brick(coord) {
-            // One byte a voxel, so there is no byte order to be careful of.
-            Some(MaskBrick::Dense(values)) => {
-                out.push(TAG_MASK_DENSE);
-                out.extend_from_slice(values.as_slice());
-            }
-            Some(MaskBrick::Uniform(value)) => out.extend_from_slice(&[TAG_MASK_UNIFORM, *value]),
-            None => out.extend_from_slice(&[TAG_MASK_UNIFORM, 0]),
-        },
-    }
-}
-
-/// A dense brick's values, little endian: the file's order whatever the
-/// machine's.
-fn distances(out: &mut Vec<u8>, values: &[f32]) {
-    if cfg!(target_endian = "little") {
-        out.extend_from_slice(bytemuck::cast_slice(values));
-    } else {
-        out.reserve(values.len() * 4);
-        for value in values {
-            out.extend_from_slice(&value.to_le_bytes());
+        Stream::Bricks => {
+            volume.brick(coord).map_or(Stored::Uniform(OUTSIDE), Stored::of).write(out);
+        }
+        Stream::Mask => {
+            volume.mask().brick(coord).map_or(Stored::Uniform(UNMASKED), Stored::of).write(out);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        MAX_DOCUMENT_BYTES, MaskField, ProjectState, read, sections, write, write_f32, write_head,
-        write_u64, write_while,
-    };
+    use super::super::{MAX_DOCUMENT_BYTES, ProjectState, read, write, write_while};
     use super::*;
-    use crate::brick::BRICK_DIM;
+    use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick};
     use crate::brush::{MirrorAxis, Symmetry};
     use crate::combine::{BoolOp, BoolState};
     use crate::paint::layers::Blend;
@@ -217,107 +180,70 @@ mod tests {
         (doc, state)
     }
 
-    /// The whole file by the encoder there was before this one: a body's
-    /// streams one after another, and a dense brick a value at a time. Kept
-    /// here as what [`write`] is held to.
+    /// The whole file.
     fn whole(doc: &Document, state: &ProjectState) -> Vec<u8> {
         let mut out = Vec::new();
-        write_head(&mut out, doc, state).unwrap();
-        for (_, volume) in doc.bodies() {
-            bricks_by_value(&mut out, volume).unwrap();
-            mask_whole(&mut out, volume.mask()).unwrap();
-        }
-        sections::write(&mut out, doc, state, Wanted::ALWAYS).unwrap();
+        write(&mut out, doc, state).expect("a document that can be written");
         out
     }
 
-    fn bricks_by_value(out: &mut impl Write, volume: &Volume) -> Result<()> {
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-        let pairs: Vec<(BrickCoord, &Brick)> = coords
-            .into_iter()
-            .filter_map(|coord| volume.brick(coord).map(|brick| (coord, brick)))
-            .collect();
-
-        write_u64(out, pairs.len() as u64)?;
-        for (coord, brick) in pairs {
-            for component in coord.0.to_array() {
-                out.write_all(&component.to_le_bytes())?;
-            }
-            match brick {
-                Brick::Uniform(value) => {
-                    out.write_all(&[TAG_UNIFORM])?;
-                    write_f32(out, *value)?;
-                }
-                Brick::Dense(values) => {
-                    out.write_all(&[TAG_DENSE])?;
-                    // One value at a time rather than a cast of the whole array:
-                    // little endian has to be explicit, or a file written on one
-                    // architecture is silently wrong on another.
-                    for value in values.iter() {
-                        write_f32(out, *value)?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn mask_whole(out: &mut impl Write, mask: &MaskField) -> Result<()> {
-        let mut flags = 0u8;
-        if mask.inverted() {
-            flags |= MASK_FLAG_INVERTED;
-        }
-        out.write_all(&[flags])?;
-
-        let mut coords: Vec<BrickCoord> = mask.brick_coords().collect();
-        coords.sort_unstable();
-        let pairs: Vec<(BrickCoord, &MaskBrick)> = coords
-            .into_iter()
-            .filter_map(|coord| mask.brick(coord).map(|brick| (coord, brick)))
-            .collect();
-
-        write_u64(out, pairs.len() as u64)?;
-        for (coord, brick) in pairs {
-            for component in coord.0.to_array() {
-                out.write_all(&component.to_le_bytes())?;
-            }
-            match brick {
-                MaskBrick::Uniform(value) => out.write_all(&[TAG_MASK_UNIFORM, *value])?,
-                MaskBrick::Dense(values) => {
-                    // One byte per voxel, so unlike the field there is no
-                    // endianness to be explicit about and the array goes out whole.
-                    out.write_all(&[TAG_MASK_DENSE])?;
-                    out.write_all(values.as_slice())?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// A dense brick's values are in the file little endian, value by value,
-    /// which is what the reader takes them as.
+    /// A record of each form, by hand: where the brick is, its tag, and one
+    /// value, the block packed or every value, all little endian; and a
+    /// stream's heading before them.
     #[test]
-    fn a_dense_brick_goes_out_value_by_value_little_endian() {
-        let values = [1.5f32, -3.0, 0.25, f32::MIN_POSITIVE];
+    fn a_record_is_where_the_brick_is_its_tag_and_its_values() {
+        let mut volume = Volume::new(0.5);
+        let values = |of: fn(usize) -> f32| {
+            let mut brick = Brick::dense_filled(0.0);
+            for (at, value) in brick.make_dense().iter_mut().enumerate() {
+                *value = of(at);
+            }
+            brick
+        };
+        volume.insert_brick(BrickCoord::new(2, 0, -1), Brick::Uniform(-3.0));
+        // Outside but for one voxel of the first line.
+        volume.insert_brick(BrickCoord::new(0, 0, 0), values(|at| if at == 4 { 1.5 } else { 3.0 }));
+        volume.insert_brick(BrickCoord::new(0, 1, 0), values(|at| at as f32 / 65536.0));
+        let mut wanted = Vec::new();
+        for (coord, tag) in [([2i32, 0, -1], 0u8), ([0, 0, 0], 1), ([0, 1, 0], 2)] {
+            coord.iter().for_each(|at| wanted.extend(at.to_le_bytes()));
+            wanted.push(tag);
+            match tag {
+                0 => wanted.extend((-3.0f32).to_le_bytes()),
+                1 => {
+                    // Two lines with heads of their own, then 1,022 again of
+                    // the second, 15 groups of 64 and 62: 21 bytes of heads, one
+                    // distance.
+                    wanted.extend([21, 0, 1, 0]);
+                    let head = |start: u16, length: u16| start | length << 6 | 3 << 12;
+                    wanted.push(2 << 6 | 1);
+                    wanted.extend(head(4, 1).to_le_bytes());
+                    wanted.extend((32u16 | 1 << 12).to_le_bytes());
+                    wanted.extend([63; 15]);
+                    wanted.push(61);
+                    wanted.extend(1.5f32.to_le_bytes());
+                }
+                _ => (0..BRICK_VOXELS as u32)
+                    .for_each(|at| wanted.extend((at as f32 / 65536.0).to_le_bytes())),
+            }
+        }
         let mut out = Vec::new();
-        distances(&mut out, &values);
-        let by_value: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
-        assert_eq!(out, by_value);
+        let coords = open(&mut out, &volume, Stream::Bricks).expect("writing to memory");
+        assert_eq!(out, 3u64.to_le_bytes(), "a count of the records");
+        out.clear();
+        coords.into_iter().for_each(|coord| record(&mut out, &volume, Stream::Bricks, coord));
+        assert_eq!(out.len(), wanted.len());
+        let apart = out.iter().zip(&wanted).position(|(is, was)| is != was);
+        assert_eq!(apart, None, "the first byte that is not as worked out by hand");
     }
 
-    /// Every set of the sections: what is written is the bytes the old
-    /// encoder wrote, and those read back to the bit: what is read is written
-    /// again as the same file.
+    /// Every set of the sections reads back to the bit, and what is read is
+    /// written again as the same file.
     #[test]
-    fn every_set_of_sections_is_the_whole_and_reads_back_to_the_bit() {
+    fn every_set_of_sections_reads_back_to_the_bit() {
         for sections in 0u8..32 {
             let (doc, state) = document_with(sections);
             let bytes = whole(&doc, &state);
-            let mut written = Vec::new();
-            write(&mut written, &doc, &state).expect("a document that can be written");
-            assert!(written == bytes, "sections {sections:#07b}: not the bytes it was");
-
             let (back, back_state) = read(&mut bytes.as_slice()).expect("a file just written");
             assert_eq!(back_state, state, "sections {sections:#07b}: the state read back differs");
             for ((_, written), (_, read)) in doc.bodies().zip(back.bodies()) {
@@ -325,8 +251,7 @@ mod tests {
             }
             let masked = back.bodies().nth(1).expect("the second body").1.mask();
             assert_eq!(masked.brick_coords().count(), 2, "the mask's two bricks came back");
-            let mut again = Vec::new();
-            write(&mut again, &back, &back_state).expect("a document just read");
+            let again = whole(&back, &back_state);
             assert!(again == bytes, "sections {sections:#07b} did not read back to the bit");
         }
     }
@@ -359,7 +284,7 @@ mod tests {
         };
         let (ended, all, written) = looks(usize::MAX);
         ended.expect("nobody gave it up");
-        let record = 13 + 4 * crate::brick::BRICK_VOXELS;
+        let record = 13 + 4 * BRICK_VOXELS;
         // From nothing written, or what goes out before the first look of all
         // would not be counted.
         let outs = [&[0], &all[..], &[written]].concat();
@@ -409,8 +334,7 @@ mod tests {
             doc.add_body("a later one", Volume::new(0.5));
             assert!(whole(&doc, &state) != bytes, "the change is in the document's file");
 
-            let mut written = Vec::new();
-            write(&mut written, &snapshot, &state).expect("a snapshot that can be written");
+            let written = whole(&snapshot, &state);
             assert!(
                 written == bytes,
                 "sections {sections:#07b}: the snapshot is not the document it was taken of"

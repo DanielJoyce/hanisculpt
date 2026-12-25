@@ -8,8 +8,8 @@
 //! put together into. The reader charges each brick to a [`Charge`] before it
 //! is allocated, so the bricks a file makes the reader hold are at most the
 //! ceiling, whatever its bytes claim (what else a read holds while it reads
-//! is said at [`Charge::bricks`]). A run-length paint brick is
-//! 23 bytes in a file and 131,072 in memory: a ceiling on a section's length
+//! is said at [`Charge::bricks`]). A packed brick is a
+//! few dozen bytes in a file and 131,072 in memory: a ceiling on a section's length
 //! bounds its bytes, not what they expand to, which is why this is counted
 //! in memory and not in bytes read (issue 529).
 //!
@@ -137,7 +137,8 @@ impl Charge {
     /// bricks. A dense brick written whole is as many bytes in its section
     /// as in memory, and the section is grown by doubling as it is read, so
     /// for those the bound is about three times the section's share, by
-    /// arithmetic and not measured.
+    /// arithmetic and not measured. A packed brick is read to one buffer
+    /// that a whole grid uses again, never longer than a dense brick.
     ///
     /// The reader charges one brick at a time, before it allocates it; the
     /// writer charges a census row at a time. The total is the same either

@@ -247,7 +247,7 @@ fn line_of(line: &[f32; DIM], read: impl Fn(&[f32; 4]) -> u32) -> u32 {
 
 /// Which voxels of one line hold each end of the band.
 #[inline]
-pub(super) fn ends(line: &[f32; DIM]) -> (u32, u32) {
+pub(crate) fn ends(line: &[f32; DIM]) -> (u32, u32) {
     (
         line_of(line, |voxels| four(voxels, Is::Equal, INSIDE)),
         line_of(line, |voxels| four(voxels, Is::Equal, OUTSIDE)),

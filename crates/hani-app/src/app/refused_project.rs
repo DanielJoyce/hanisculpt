@@ -21,9 +21,6 @@ pub(crate) fn words(error: &ProjectError) -> String {
             "made by an older build; this build cannot open it".into()
         }
         ProjectError::NewerFile { .. } => "made by a newer build; this build cannot open it".into(),
-        ProjectError::FieldVersion { found, wanted } => {
-            format!("its field is written as version {found}, and this build reads {wanted}")
-        }
         ProjectError::LatticeMismatch { field, found, expected } => format!(
             "it was written with {field} of {found}, and this build uses {expected}; \
              loading it would misread every value"
@@ -66,6 +63,7 @@ pub(crate) fn words(error: &ProjectError) -> String {
         ProjectError::ReservedMaskFlags { found } => {
             format!("a mask sets a reserved flag bit: {found:#010b}")
         }
+        ProjectError::MalformedBrick => "it holds a packed brick that does not unpack".into(),
         ProjectError::NonFiniteValue => "it holds a distance that is not a finite number".into(),
         ProjectError::OutsideTheBand { found } => {
             format!("it holds a distance of {found}, outside the narrow band")

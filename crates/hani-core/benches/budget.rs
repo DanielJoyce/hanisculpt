@@ -844,15 +844,15 @@ struct CutMeasurement {
     /// Of those, how many meshed to no triangles at all.
     empty: usize,
     /// Heap the recorder held at the moment the cut finished, before the
-    /// run-length encoding that `end_stroke` does. See
+    /// packing that `end_stroke` does. See
     /// [`Volume::recorder_bytes`].
     recorder_bytes: usize,
-    /// What the undo entry costs once encoded, which is what the history budget
+    /// What the undo entry costs once packed, which is what the history budget
     /// actually charges -- printed beside the peak precisely because the two
     /// differ by a factor nobody had written down.
     entry_bytes: usize,
     clip: Duration,
-    /// Turning the recorder's raw bricks into a run-length-encoded entry.
+    /// Turning the recorder's raw bricks into a packed entry.
     ///
     /// Separated from the clip because it is not obviously part of it, and it
     /// turned out to be most of what `Document::clip` costs.

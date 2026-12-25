@@ -10,14 +10,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::apron::ApronBuffer;
 use crate::brick::{
     APRON_DIM, APRON_HALO, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE,
-    NARROW_BAND, OUTSIDE, StoredBrick, apron_index, brick_index,
+    NARROW_BAND, OUTSIDE, Stored, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
-use crate::undo::StrokeEdit;
+use crate::undo::{StrokeEdit, packed};
 
 /// Below this many bricks in ONE call, the thread hand off costs more than the
 /// meshing saves.
@@ -57,7 +57,7 @@ mod mask_edit;
 // `volume/near.rs`.
 mod near;
 pub(crate) use near::{Near, voxels};
-pub(crate) use settled::{Bits, NO_BITS, above_nought, in_band as line_in_band};
+pub(crate) use settled::{Bits, NO_BITS, above_nought, ends as line_ends, in_band as line_in_band};
 
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.
@@ -2804,7 +2804,7 @@ impl Volume {
             .take()
             .unwrap_or_default()
             .into_iter()
-            .map(|(coord, brick)| (active, coord, brick))
+            .map(|(coord, brick)| ((active, coord), brick))
             .collect();
         paints.extend(self.layers.take_records());
         let recorder = self.recorder.take()?;
@@ -2812,10 +2812,9 @@ impl Volume {
         // The stroke is over: what reads the relief reads it fresh again.
         // See `paint/ball.rs`.
         self.refresh_relief();
-        let edit = {
-            let _copying = tally::during(Part::Copying);
-            StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take())
-        };
+        let _copying = tally::during(Part::Copying);
+        let edit = StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take());
+        let paints = packed(paints);
         // A stroke that changed paint and nothing else is still a stroke.
         match edit {
             Some(edit) => Some(edit.with_paints(paints)),
@@ -2846,7 +2845,7 @@ impl Volume {
     /// Heap bytes the open stroke recorder is holding, or zero when none is.
     ///
     /// **This is the transient peak, and it is not the number history budgets
-    /// against.** [`crate::StrokeEdit`] run-length encodes what it is given, so
+    /// against.** [`crate::StrokeEdit`] packs what it is given, so
     /// [`crate::StrokeEdit::bytes`] reports what the entry costs once it is
     /// pushed; between [`Volume::begin_stroke`] and [`Volume::end_stroke`] the
     /// recorder holds every captured brick as it found it, at 128 KB each for a
@@ -2902,7 +2901,7 @@ impl Volume {
         // is baked into the vertices at mesh time.
         let paints = edit.take_paints();
         let mut paint_inverse = Vec::with_capacity(paints.len());
-        for (layer, coord, brick) in paints {
+        for ((layer, coord), brick) in paints {
             // Into the layer it was recorded on, wherever that is in the
             // stack now. One deleted since was put back by its own undo
             // first, being later in the history.
@@ -2910,23 +2909,22 @@ impl Volume {
                 continue;
             };
             let previous = field.brick(coord).cloned();
-            field.restore_brick(coord, brick);
+            field.restore_brick(coord, brick.map(|brick| brick.brick()));
             let altered = Altered::of_side(coord, previous.as_ref(), field.brick(coord));
-            paint_inverse.push((layer, coord, previous));
+            paint_inverse.push(((layer, coord), previous.as_ref().map(Stored::of)));
             self.mark_altered(altered);
         }
         let (bricks, masks, polarity) = edit.into_parts();
         let mut inverse = Vec::with_capacity(bricks.len());
         for (coord, brick) in bricks {
-            // Decoded on the way in and re-encoded on the way out. The live
-            // map only ever holds a real `Brick`; history only ever holds a
-            // `StoredBrick`. One pass over a brick each way, against a memcpy
-            // of the same brick before -- and a quarter of the bytes kept.
+            // Unpacked on the way in and packed on the way out: the live map
+            // only ever holds a real `Brick`, and history only ever a
+            // `Stored` one.
             let previous = match brick {
-                Some(brick) => self.bricks.insert(coord, brick.decode()),
+                Some(brick) => self.bricks.insert(coord, brick.brick()),
                 None => self.bricks.remove(&coord),
             };
-            inverse.push((coord, previous.as_ref().map(StoredBrick::encode)));
+            inverse.push((coord, previous.as_ref().map(Stored::of)));
             let altered = Altered::of_field(coord, previous.as_ref(), self.brick(coord));
             self.field_altered(coord, altered);
         }
@@ -2934,9 +2932,9 @@ impl Volume {
         let mut mask_inverse = Vec::with_capacity(masks.len());
         for (coord, brick) in masks {
             let previous = self.mask.brick(coord).cloned();
-            self.mask.restore_brick(coord, brick);
+            self.mask.restore_brick(coord, brick.map(|brick| brick.brick()));
             let altered = Altered::of_side(coord, previous.as_ref(), self.mask.brick(coord));
-            mask_inverse.push((coord, previous));
+            mask_inverse.push((coord, previous.as_ref().map(Stored::of)));
             self.mark_altered(altered);
         }
 
