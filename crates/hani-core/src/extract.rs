@@ -49,6 +49,7 @@ use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, b
 use crate::reach::{Reach, limit_for, surface_seeds};
 use crate::shell::{settled, voxel_of};
 use crate::volume::Volume;
+use crate::volume::corners::{CORNERS, corner_weights};
 use contracts::debug_requires;
 
 /// Feathered, any protection at all puts a voxel in the plate's footprint,
@@ -67,11 +68,7 @@ impl Volume {
         let f = point - base;
         let corner = base.as_ivec3();
         let mut sum = 0.0;
-        for index in 0..8_i32 {
-            let step = glam::IVec3::new(index & 1, (index >> 1) & 1, (index >> 2) & 1);
-            let weight = (if step.x == 1 { f.x } else { 1.0 - f.x })
-                * (if step.y == 1 { f.y } else { 1.0 - f.y })
-                * (if step.z == 1 { f.z } else { 1.0 - f.z });
+        for (step, weight) in CORNERS.into_iter().zip(corner_weights(f)) {
             sum += weight * f32::from(self.mask().at(corner + step));
         }
         sum / 255.0
