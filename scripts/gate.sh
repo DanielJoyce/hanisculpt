@@ -12,7 +12,7 @@
 #                                   only those whose name holds a NAME, with
 #                                   nothing built that has none of them
 #
-# Steps: dashes guides reach cost changelog fmt clippy wasm core gpu app release
+# Steps: dashes guides reach cost changelog draft fmt clippy wasm core gpu app release
 #
 # The gate before a merge is CI, green on the commit that is merged. Before a
 # pull request and on a further commit it is `--tests`, with the modules
@@ -39,7 +39,7 @@
 # HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
 # Other worktrees build and test beside it in the other places. A test
 # step that begins with nothing beside it is not held to a share. The dashes,
-# guides, reach, cost, changelog and fmt steps build nothing and take none, so
+# guides, reach, cost, changelog, draft and fmt steps build nothing and take none, so
 # `scripts/gate.sh dashes guides reach fmt` never waits behind another
 # worktree's build.
 # Each step's output is kept in a folder printed at the start
@@ -101,6 +101,8 @@
 # holds the tests' processor time to its caps. The changelog step is the test
 # of `scripts/changelog.py`, and its check of the entries in `changelog.d/`
 # (issue 720): that a change a user can see has one is for its author to say.
+# The draft step is the test of `scripts/draft_release.py`, and that nothing in
+# `release.yml` lets a release branch reach the beta (issue 728).
 
 set -uo pipefail
 
@@ -115,7 +117,7 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # `gate_reach.py` reads these two lines. The first are the steps that build
 # nothing: they take no place, and every gate but one of named steps runs them.
-free_steps="dashes guides reach cost changelog fmt"
+free_steps="dashes guides reach cost changelog draft fmt"
 build_steps="clippy wasm core gpu app release"
 all_steps="$free_steps $build_steps"
 # With --tests, the options that build only the binaries of a crate with a
@@ -386,6 +388,7 @@ for step in $steps; do
         reach) run reach python3 scripts/gate_reach_test.py ;;
         cost) run cost python3 scripts/test_cost_test.py ;;
         changelog) run changelog python3 scripts/changelog_test.py ;;
+        draft) run draft python3 scripts/draft_release_test.py ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;

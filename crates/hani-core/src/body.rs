@@ -411,6 +411,13 @@ pub struct Resampled {
     bodies: Vec<(NodeId, Volume)>,
 }
 
+impl Resampled {
+    /// What the bodies hold, by the measure of [`Document::totals`].
+    pub fn resident_bytes(&self) -> usize {
+        self.bodies.iter().map(|(_, volume)| volume.stats().resident_bytes).sum()
+    }
+}
+
 /// Every body in the sculpt, in display order, on one lattice.
 ///
 /// There is always at least one body. Deleting the last one is refused, which
