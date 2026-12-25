@@ -304,10 +304,10 @@ The autosave was one call on the thread that draws. Upstream's own figure was
 1.55 GB/s: 100 ms for a 159 MB model and about 430 ms for a 671 MB one, every
 two minutes.
 
-It is now encoded a piece of about 4 MB between two frames and written by
-another thread (`app/autosave.rs`, `hani-core/src/io/project/pieces.rs`). A
-write in pieces is given up the moment the document is wanted, and begun again
-at the next pause.
+It was then encoded a piece of about 4 MB between two frames and written by
+another thread, given up the moment the document was wanted, and begun again
+at the next pause. That lasted until 2026-12-24: it is written from a copy now,
+and work goes on beside it ("The autosave from a copy of the document", below).
 
 `what_an_autosave_costs`, a 327 MB document:
 
@@ -2258,9 +2258,10 @@ finger down, a camera flight, Explode's parts travelling, the airbrush
 held, the SpaceMouse pushed or a press of it not yet taken, the pen read
 from the kernel in range with Preferences up (its readout there), a
 body's picture to ask for or not yet drawn, the shape being read for
-paint on other threads, the crash net being written, a replay or a
-recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
-for every frame, as it did when every refresh was one.
+paint on other threads, a replay or a recording. (The crash net being
+written was one until 2026-12-24, issue 661: its own thread writes it now
+and says when it is down.) **A recording (`HANI_RECORD`) never idles**: it
+keeps a line for every frame, as it did when every refresh was one.
 
 What is kept for later is on a timer of the application's own, since
 iced's `time::every` is not there under the `thread-pool` feature: one
@@ -2391,8 +2392,8 @@ comparisons and a lock a body), which the replay's phases do not see.
    body's picture in the list after a stroke (it comes a moment after);
    a lighting slider moved and let go (kept in `lighting.conf` half a
    second later); the crash net (`autosave.hani` in the state directory
-   written two minutes after a change with the window idle; minimised, it
-   is begun and its pieces wait for the window to be shown).
+   written two minutes after a change with the window idle, minimised or
+   not).
 
 ### A sampler that keeps its brick (2026-11-30, issue 54)
 
@@ -3482,7 +3483,8 @@ The file is down 56.89 ms after the press for the small one (61.91 at the
 worst) and 463.52 ms for the large (609.82). A copy could take the
 document's own memory again while it is written, so a document over half the
 memory ceiling is saved as before, in one call on the drawing thread. (With
-all the bricks shared it takes only what is changed meanwhile: issue 661.)
+all the bricks shared it takes only what is changed meanwhile. Such a save goes
+by the same road since 2026-12-24, and the window waits for it: issue 661.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -4352,8 +4354,9 @@ while it is shared and never too little.
 Not done: the mask and the paint, still copied whole, which is what a press of
 Save on a painted sculpt now costs; the autosave, which could write a copy on a
 thread of its own; and the save of a document past half the memory ceiling,
-which still holds the window (all issue 661). The first was done on 2026-12-24:
-"The mask and the paint shared between copies", below.
+which still holds the window (all issue 661). The first two were done on
+2026-12-24: "The mask and the paint shared between copies" and "The autosave
+from a copy of the document", below.
 
 ### A stroke laid over the frames after it (2026-12-23, issues 414 and 290)
 
@@ -5546,9 +5549,77 @@ voxel were read by turns in either, which is why they rest before each run.
 holds it, so no figure on screen and no ceiling has changed. It is too much while
 it is shared and never too little.
 
-Not done: the autosave, which could write a copy on a thread of its own, and the
-save of a document past half the memory ceiling, which still holds the window
-(both are issue 661).
+Not done: the autosave, which could write a copy on a thread of its own (done
+the same day, the next section), and the save of a document past half the memory
+ceiling, which still holds the window.
+
+### The autosave from a copy of the document (2026-12-24, issue 661)
+
+The autosave was encoded a piece a frame from the document, and given up at the
+first thing done to it. It is now written from a copy taken when it begins, on
+the thread a save is written on and by the same code (`app/writer.rs`), and what
+is done after that does not stop it.
+
+`what_an_autosave_costs`, release, the i7-10850H laptop, the machine to itself,
+two runs a side, the median and the worst of 11 in ms. The load was 6.7 falling
+to 2.5 (a build before it) and 3.1 to 2.9 before, 8.7 to 7.0 and 7.0 to 5.3
+after:
+
+| The starting ball, painted all over, 42,547,884 bytes | Before | After |
+|---|---:|---:|
+| The frame that begins it | 0.65 (1.55), 0.76 (1.73) | 0.32 (1.31), 0.51 (0.91) |
+| The longest frame until it is down | 11.4 (12.7), 11.5 (12.9) | **0.04 (0.06), 0.05 (0.05)** |
+| Until it is down, the hand still | 219 (220), 220 (220) | 67 (68), 84 (102) |
+| Until it is down, a dab every tenth of a second, of 5 | never in 3 s, five of five in both | **38 (38), 72 (83)** |
+| A dab at once after it began | 3.36 (4.12), 2.68 (2.92) | 2.12 (2.67), 2.38 (2.75) |
+| A dab with no autosave | 2.93 (3.88), 2.42 (2.66) | 1.92 (2.56), 2.08 (2.25) |
+
+| That ball at a third of the voxel, 350,766,026 bytes | Before | After |
+|---|---:|---:|
+| The frame that begins it | 1.27 (4.78), 1.27 (3.59) | 2.51 (3.05), 3.57 (8.67) |
+| The longest frame until it is down | 49.0 (66.4), 64.1 (71.9) | **0.02 (0.06), 0.06 (0.07)** |
+| Until it is down, the hand still | 1580 (1601), 1574 (1590) | 288 (304), 505 (542) |
+| Until it is down, a dab every tenth of a second, of 5 | never in 3 s, five of five in both | **474 (477), 472 (512)** |
+| A dab at once after it began | 7.30 (12.7), 7.07 (13.0) | 7.75 (9.87), 7.88 (11.9) |
+| A dab with no autosave | 6.88 (11.5), 6.73 (22.9) | 6.61 (7.47), 6.63 (22.2) |
+
+So the drawing thread is held for the copy, 2.5 to 3.6 ms on the large body, and
+for nothing after it. The first dab after the copy finds its bricks shared and
+copies them: 1.1 and 1.3 ms more than one with no autosave, where before it was
+0.4 and 0.3 more. In the second run after, the disk took nearly twice as long as
+in the first, for a save measured with it too.
+
+**What a shorter pause of the hand would cost** is those two, a frame that is
+2.5 to 3.6 ms longer (8.7 at the worst) and a first dab about 1 ms longer, and
+no more of the disk, since the interval and not the pause says how often the
+file is written. The pause was not changed.
+
+**A write given up** has to stop soon, since a save and the closing window wait
+for its thread. The thread looks at a flag at each megabyte and each painted
+brick. That was not enough: the sync at a file's end cannot be stopped, so the
+part is now synced every 16 MB. The wait, at 11 moments spread over a write, and
+what the same does to a save, which is written by the same code
+(`what_a_save_holds`), load 8.7 to 4.3:
+
+| | Synced at the end | Every 16 MB |
+|---|---:|---:|
+| Given up and waited for, 42.5 MB | 0.01 (11.9) | 0.47 (7.14), 2.12 (16.2) |
+| Given up and waited for, 350.8 MB | 86.0 (223) | **7.04 (18.0), 1.97 (14.3)** |
+| A save until it is down, 42.5 MB | 28.0 (49.5) | 30.7 (51.5), 54.8 (63.0) |
+| A save until it is down, 350.8 MB | 227 (231) | 252 (261), 475 (492) |
+
+The save's second figure is of the run in which the disk was slow. By the first
+it takes about 25 ms longer on the large body, on the thread that writes and
+not the one that draws.
+
+**The save of a document past half the memory ceiling** goes by the same road,
+and the window waits for it, as it did. It was not measured.
+
+Not done: that wait. To let the window live on, every road that changes the
+document would have to wait for the save, or the ceiling to allow for what is
+changed meanwhile. And a stroke taken back while a copy made in its middle
+shares its bricks still copies each once more than it need (item 3 of issue
+661).
 
 ### An edit marks what it changed (2026-12-24, issues 508 and 664)
 

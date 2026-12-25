@@ -90,6 +90,9 @@ pub(crate) fn words(error: &ProjectError) -> String {
             format!("its {} cannot be read", section_words(*section))
         }
         ProjectError::Truncated => "the file ends part way through".into(),
+        // Taken for what it is, and not said, by who gave it up
+        // (`app/saving.rs`).
+        ProjectError::GivenUp => "it was given up".into(),
     }
 }
 

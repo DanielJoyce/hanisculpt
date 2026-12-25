@@ -453,8 +453,9 @@ fn restart(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
 
 /// A restart on which the work was let go keeps the last autosave of it:
 /// the net stands after the install, and the next start offers it, with
-/// its Recover and its Discard. Taking it only for what was let go waits
-/// for the close to ask again (issue 568).
+/// its Recover and its Discard. One still being written as the install ends
+/// is waited for, or the process would end before it. Taking it only for what
+/// was let go waits for the close to ask again (issue 568).
 #[test]
 fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     let scratch = Scratch::new("offered-restart");
@@ -462,8 +463,15 @@ fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     let mut app = app_over(places.clone());
     stroke_and_autosave(&mut app);
     let net = app.net.written().expect("the session writes").to_path_buf();
-    let bytes = std::fs::read(&net).expect("the session wrote no net");
     let id = restart(&mut app, &scratch);
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    let mut bytes = Vec::new();
+    hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).unwrap();
+    a_moment_at_the_writer(&app);
+    interval_and_pause_gone_by(&mut app);
+    update(&mut app, Message::Wake);
+    assert!(app.autosave.in_flight(), "no autosave was begun: {}", app.status);
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
 
     assert_file_holds(&net, &bytes, "the restart took the net away");
