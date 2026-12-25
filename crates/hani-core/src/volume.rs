@@ -1704,6 +1704,12 @@ impl Volume {
 
     // ----------------------------------------------------------------- meshing
 
+    /// Whether a varnish or a metal is laid anywhere on it and shown, so that
+    /// its meshes carry a finish.
+    pub(crate) fn shows_a_finish(&self) -> bool {
+        self.layers.has_varnish() && !self.layers.finish().is_empty()
+    }
+
     /// Mesh one brick into `out`, in world space.
     ///
     /// This is the only public path from voxels to triangles, and it gathers
@@ -1742,7 +1748,7 @@ impl Volume {
         if out.vertices.is_empty() {
             return;
         }
-        let finishing = self.layers.has_varnish() && !self.layers.finish().is_empty();
+        let finishing = self.shows_a_finish();
         let painted = !self.display_paint().is_empty();
         // Where each vertex is in its cell, which a body with no mask and no
         // paint has no use for.

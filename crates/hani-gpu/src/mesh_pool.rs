@@ -338,6 +338,13 @@ struct Slot {
     maximum: Vec3,
 }
 
+impl Slot {
+    /// Where its mesh is, which no other mesh is at while this one is held.
+    fn place(&self) -> (u16, u64) {
+        (self.vertices.buffer, self.vertices.offset)
+    }
+}
+
 /// Bounds of a set of vertices, or `None` if there are none.
 fn bounds(vertices: &[Vertex]) -> Option<(Vec3, Vec3)> {
     // `Vec3A` is one register: this runs over every vertex uploaded.
@@ -446,6 +453,10 @@ pub struct MeshPool {
     /// [`MeshPool::with_capacities`].
     vertex_capacity: u64,
     index_capacity: u64,
+    /// How many slots hold a mesh besides the first, by where its vertices
+    /// are: the pair and the offset. Nothing for one that a slot has to
+    /// itself, which is nearly every one. See [`MeshPool::hand_on`].
+    shared: FxHashMap<(u16, u64), u32>,
     triangles: usize,
     vertices: usize,
     overflowed: usize,
@@ -517,6 +528,7 @@ impl MeshPool {
         Self {
             buffers: vec![BufferPair::new(device, 0, vertices, indices)],
             buckets: FxHashMap::default(),
+            shared: FxHashMap::default(),
             vertex_capacity: vertices,
             index_capacity: indices,
             triangles: 0,
@@ -621,8 +633,48 @@ impl MeshPool {
                 self.buckets.remove(&(pair, key.body));
             }
         }
+        self.let_go(slot);
+    }
+
+    /// One slot fewer holds a mesh: the last gives its space back to the pair
+    /// it came from, and takes the mesh off the counters.
+    fn let_go(&mut self, slot: Slot) {
+        if let Some(others) = self.shared.get_mut(&slot.place()) {
+            *others -= 1;
+            if *others == 0 {
+                self.shared.remove(&slot.place());
+            }
+            return;
+        }
         self.release(slot);
         self.uncount(slot);
+    }
+
+    /// Draw the brick `to` with the mesh that `from` has: the same place in the
+    /// buffers, with nothing uploaded and no space taken. Nothing, if `from`
+    /// has none.
+    ///
+    /// The two are apart from then on. Another mesh for either goes somewhere
+    /// else, and the space is given back when neither is drawn from it.
+    ///
+    /// **A brick the pool refused has none to hand on.** It was counted, and
+    /// where room is made all of the document is offered again, the brick it
+    /// was handed on to with it.
+    pub fn hand_on(&mut self, from: SlotKey, to: SlotKey) {
+        let given = self.find(from);
+        let had = self.find(to);
+        if let (Some((_, given)), Some((_, had))) = (given, had)
+            && given.place() == had.place()
+        {
+            return;
+        }
+        if let Some((pair, had)) = had {
+            self.forget(pair, to, had);
+        }
+        if let Some((pair, given)) = given {
+            *self.shared.entry(given.place()).or_default() += 1;
+            self.buckets.entry((pair, to.body)).or_default().insert(to.coord, given);
+        }
     }
 
     /// Take a slot's mesh off the triangle and vertex counters.
@@ -674,8 +726,11 @@ impl MeshPool {
 
         // Keep the existing slices when the new mesh still fits them, which is
         // the common case during a stroke and avoids touching the free lists.
+        // Not those another brick is drawn from too: it keeps what it had.
         let fits = existing.filter(|(_, slot)| {
-            slot.vertices.capacity >= need_vertices && slot.indices.capacity >= need_indices
+            !self.shared.contains_key(&slot.place())
+                && slot.vertices.capacity >= need_vertices
+                && slot.indices.capacity >= need_indices
         });
 
         let slot = match fits {
@@ -968,8 +1023,7 @@ impl MeshPool {
                 continue;
             };
             for slot in bucket.into_values() {
-                self.release(slot);
-                self.uncount(slot);
+                self.let_go(slot);
                 forgotten += 1;
             }
         }
@@ -1099,6 +1153,7 @@ impl MeshPool {
     /// the GPU any more. `Volume::mark_everything_dirty` is the partner.
     pub fn reset(&mut self) {
         self.buckets.clear();
+        self.shared.clear();
         for pair in &mut self.buffers {
             pair.vertex_allocator.reset();
             pair.index_allocator.reset();

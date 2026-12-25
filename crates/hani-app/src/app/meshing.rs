@@ -232,6 +232,9 @@ impl Hani {
 
         let started = Instant::now();
         let timed = self.phases.enter(phases::Phase::Remesh);
+        // What a folder shows where only one of its rows reaches is drawn with
+        // that row's mesh. The rest is made here.
+        let handed_on = self.doc.take_handed_on(&mut self.dirty);
         let count = self.dirty.len();
         self.phases.count(|frame| frame.meshed += count as u32);
         while self.mesh_buffers.len() < count {
@@ -250,6 +253,11 @@ impl Hani {
         }
         for ((body, coord), mesh) in self.dirty.iter().zip(self.mesh_buffers.drain(..count)) {
             self.shared.publish(*body, *coord, mesh);
+        }
+        // After the meshes: a row's own may be one of them.
+        self.phases.count(|frame| frame.handed_on += handed_on.len() as u32);
+        for brick in handed_on {
+            self.shared.hand_on(brick);
         }
         self.perf.remesh_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.phases.leave(timed);

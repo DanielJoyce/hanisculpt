@@ -33,6 +33,8 @@ enum Step {
     },
     /// The surface leaves the block.
     Empty(SlotKey),
+    /// The second is drawn with what the first has, or with nothing.
+    HandOn(SlotKey, SlotKey),
     Forget(NodeId),
     Reset,
     /// The end of a frame.
@@ -51,6 +53,9 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
             }
         ),
         4 => key().prop_map(Step::Empty),
+        8 => (key(), 0..3_u32).prop_map(|(from, body)| {
+            Step::HandOn(from, SlotKey { body: NodeId(body), ..from })
+        }),
         1 => (0..3_u32).prop_map(|body| Step::Forget(NodeId(body))),
         1 => Just(Step::Reset),
         3 => Just(Step::Draw),
@@ -174,6 +179,13 @@ fn the_card_has_the_newest_mesh_of_every_block() {
                         pool.upload(device, queue, key, &BrickMesh::default());
                         expected.remove(&key);
                     }
+                    Step::HandOn(from, to) => {
+                        pool.hand_on(from, to);
+                        match expected.get(&from).cloned() {
+                            Some(mesh) => drop(expected.insert(to, mesh)),
+                            None => drop(expected.remove(&to)),
+                        }
+                    }
                     Step::Forget(body) => {
                         pool.forget_body(body);
                         expected.retain(|key, _| key.body != body);
@@ -186,8 +198,59 @@ fn the_card_has_the_newest_mesh_of_every_block() {
                 }
             }
             holds(device, queue, &pool, &expected);
+
+            // A block at a time, and not by a body or a reset, which start a
+            // pair that is empty over.
+            for key in expected.into_keys() {
+                pool.upload(device, queue, key, &BrickMesh::default());
+            }
+            let left = pool.stats();
+            let room = (left.vertices_reserved, left.indices_reserved);
+            prop_assert_eq!((left.bricks, left.triangles, left.vertices, room), (0, 0, 0, (0, 0)));
         }
     });
+}
+
+/// A mesh handed on takes no room and is uploaded once; and either of the two
+/// blocks may change or go, and the other is drawn as it was.
+#[test]
+fn a_mesh_handed_on_is_uploaded_once_and_each_block_keeps_its_own() {
+    let Some(gpu) = device_or_skip("mesh handed on") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let [row, folder] =
+        [1, 2].map(|body| SlotKey { body: NodeId(body), coord: BrickCoord::new(0, 0, 0) });
+    let (mesh, other) = (mesh_of(200, 100, 1, true), mesh_of(200, 100, 2, true));
+    for (first, second) in [(row, folder), (folder, row)] {
+        let mut pool = pool_by(device, Road::Parts, 2);
+        pool.upload(device, queue, row, &mesh);
+        let alone = pool.stats();
+        for _ in 0..2 {
+            pool.hand_on(row, folder);
+            let both = pool.stats();
+            assert_eq!((both.bricks, both.triangles), (2, alone.triangles));
+            assert_eq!(both.vertices_reserved, alone.vertices_reserved);
+        }
+        holds(
+            device,
+            queue,
+            &pool,
+            &FxHashMap::from_iter([(row, mesh.clone()), (folder, mesh.clone())]),
+        );
+
+        // As small as the one there, which it would be written over.
+        pool.upload(device, queue, first, &other);
+        holds(
+            device,
+            queue,
+            &pool,
+            &FxHashMap::from_iter([(first, other.clone()), (second, mesh.clone())]),
+        );
+        pool.forget_body(first.body);
+        holds(device, queue, &pool, &FxHashMap::from_iter([(second, mesh.clone())]));
+        assert_eq!(pool.stats().vertices_reserved, alone.vertices_reserved);
+    }
 }
 
 /// A block larger than a part goes by itself, after what was put before it

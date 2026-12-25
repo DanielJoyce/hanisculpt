@@ -21,12 +21,12 @@
 //! What `body.rs` holds for this: the mesher's lookup hands a result here
 //! (`mesh_one`).
 
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 use crate::body::{Document, NodeId};
 use crate::brick::BrickCoord;
 use crate::combine::BoolOp;
-use crate::mesh::{BrickMesh, MeshScratch};
+use crate::mesh::{BrickMesh, MeshScratch, within_cells};
 use crate::paint::field::Rgba;
 
 /// What a row paints at each cell, and whether it has material there.
@@ -52,11 +52,13 @@ impl RowPaint {
 }
 
 impl Document {
-    /// Mesh one brick of a combining folder's result, painted from its rows.
+    /// Mesh one brick of a combining folder's result, painted from its rows,
+    /// with its cavity bytes if creases are shown.
     pub(crate) fn mesh_result(
         &self,
         folder: NodeId,
         coord: BrickCoord,
+        cavity: bool,
         scratch: &mut MeshScratch,
         out: &mut BrickMesh,
     ) {
@@ -64,24 +66,40 @@ impl Document {
             out.clear();
             return;
         };
-        result.mesh_brick(coord, scratch, out);
-        if out.vertices.is_empty() {
+        result.mesh_drawn(coord, cavity, scratch, out);
+        if out.vertices.is_empty() || !self.has_paint_under(folder) {
             return;
         }
-        out.paint = self.row_paint(folder, coord, &out.cells).rgba;
+        within_cells(scratch.apron.samples(), &scratch.surface_nets, &mut scratch.within);
+        out.paint = self.row_paint(folder, coord, &out.cells, &scratch.within).rgba;
         debug_assert_eq!(out.paint.len(), out.vertices.len());
     }
 
-    /// What a row paints at each of `cells`: a body its own paint, a
-    /// combining folder the fold of its rows', a plain folder the union of
-    /// its shown children's.
-    fn row_paint(&self, id: NodeId, coord: BrickCoord, cells: &[IVec3]) -> RowPaint {
+    /// Whether any body in a folder is painted.
+    fn has_paint_under(&self, folder: NodeId) -> bool {
+        self.subtree_of(folder).is_some_and(|range| {
+            let mut bodies = self.nodes()[range].iter().filter_map(|node| node.volume());
+            bodies.any(|volume| !volume.display_paint().is_empty())
+        })
+    }
+
+    /// What a row paints at each of `cells`, a vertex being `within` each: a
+    /// body its own paint, as it is drawn by itself
+    /// ([`crate::Volume::mesh_brick`]), a combining folder the fold of its
+    /// rows', a plain folder the union of its shown children's.
+    fn row_paint(
+        &self,
+        id: NodeId,
+        coord: BrickCoord,
+        cells: &[IVec3],
+        within: &[Vec3],
+    ) -> RowPaint {
         let Some(node) = self.node(id) else {
             return RowPaint::bare(cells.len());
         };
         if let Some(volume) = node.volume() {
             let mut rgba = Vec::with_capacity(cells.len());
-            volume.display_paint().rgba_blended_at_cells(coord, cells, &mut rgba);
+            volume.display_paint().rgba_weighted_at_cells(coord, cells, within, &mut rgba);
             let material = cells.iter().map(|cell| volume.has_material_at(*cell)).collect();
             return RowPaint { rgba, material };
         }
@@ -98,8 +116,8 @@ impl Document {
         for (index, (row, op)) in rows.into_iter().enumerate() {
             match (index, op) {
                 // The base: its paint, all of it.
-                (0, _) => painted = self.row_paint(row, coord, cells),
-                (_, BoolOp::Add) => painted.add(self.row_paint(row, coord, cells)),
+                (0, _) => painted = self.row_paint(row, coord, cells, within),
+                (_, BoolOp::Add) => painted.add(self.row_paint(row, coord, cells, within)),
                 // A cut or kept face is bare: what was painted stays where
                 // the base still is.
                 (_, BoolOp::Cut | BoolOp::Keep) => {}
@@ -111,8 +129,6 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3;
-
     use super::*;
     use crate::combine::BoolState;
     use crate::volume::Volume;
@@ -177,7 +193,9 @@ mod tests {
         let coords: Vec<BrickCoord> =
             doc.boolean_result(folder).expect("a result").brick_coords().collect();
         let live = |at| {
-            nearest(&coords, at, |coord, scratch, out| doc.mesh_result(folder, coord, scratch, out))
+            nearest(&coords, at, |coord, scratch, out| {
+                doc.mesh_result(folder, coord, false, scratch, out)
+            })
         };
         let top = Vec3::new(0.0, 6.0, 0.0);
         let far = Vec3::new(10.0, 0.0, 0.0);

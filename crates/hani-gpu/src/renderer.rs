@@ -558,6 +558,12 @@ impl SculptRenderer {
         self.pool.upload(device, queue, key, mesh);
     }
 
+    /// Draw the brick `to` with the mesh that `from` has, with nothing uploaded.
+    /// See [`MeshPool::hand_on`].
+    pub fn hand_on_brick(&mut self, from: SlotKey, to: SlotKey) {
+        self.pool.hand_on(from, to);
+    }
+
     /// Submits the uploads that are still waiting. [`Self::render`] and
     /// [`Self::render_thumbnail`] do it by themselves: this is for an
     /// instrument that times the uploads and draws nothing.
