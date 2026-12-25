@@ -53,6 +53,7 @@ CASES = [
     ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
     (["scripts/test_cost.py", "scripts/test_cost_test.py"], FREE),
     (["changelog.d/720.md", "scripts/changelog.py", "scripts/changelog_test.py"], FREE),
+    (["scripts/draft_release.py", "scripts/draft_release_test.py"], FREE),
     # Read by the application from outside its crate.
     (["docs/help/paints.md"], APP),
     (["docs/help/paints.md", "README.md"], APP),
@@ -566,6 +567,7 @@ class TheGate(ARepository):
         self.write("scripts/gate_reach_test.py", "")
         self.write("scripts/test_cost_test.py", "")
         self.write("scripts/changelog_test.py", "")
+        self.write("scripts/draft_release_test.py", "")
         self.write(".gitignore", "target\n")
         self.main_is(self.commit("the gate"))
 

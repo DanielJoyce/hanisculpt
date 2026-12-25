@@ -135,6 +135,19 @@ class AChangelog(unittest.TestCase):
         self.assertEqual(self.run_it("notes", "0.1.8"), (0, text, ""))
         self.assertEqual([name for name, _ in changelog.releases(self.root)], ["0.1.8", "0.1.7"])
 
+        # The block quotes the very heading that comes after it.
+        quoting = "Before.\n\n```\n### Added: old\n```\n"
+        self.write(changelog.LOG, TOP + OLD.replace("What is good in it.\n\n**New**\n- Old.\n", quoting))
+        self.assertEqual(self.run_it("notes", "0.1.7"), (0, quoting, ""))
+
+    def test_a_heading_that_would_cut_a_summary_short_is_a_fault(self):
+        for heading in ("### New", "## New", "## ", "## 0.1.8", "## v0.1.8 (2026-12-25)"):
+            self.write(changelog.LOG, TOP + OLD.replace("**New**", heading))
+            status, _, said = self.run_it("check")
+            self.assertEqual((status, f"`{heading}`" in said), (1, True), said)
+            # It keeps no build of the beta back.
+            self.assertEqual(self.run_it("notes"), (0, "Nothing since 0.1.7.\n", ""), heading)
+
     def test_a_version_is_the_one_its_branch_may_have(self):
         for version, branch, may in (
             ("0.2.0-beta", "main", True),
@@ -176,7 +189,7 @@ class AChangelog(unittest.TestCase):
     def test_a_well_made_entry_has_no_fault(self):
         for text in (
             entry("it"),
-            "### The first public build\n\nIt is out.\n\n#### Added\n\n- A thing.\n",
+            "### Added: the first public build\n\nIt is out.\n\n#### Added\n\n- A thing.\n",
             "### Added: a command\n\n```\n# not a heading\n```\n",
         ):
             self.assertIsNone(changelog.fault_of("720.md", text), text)
@@ -188,6 +201,8 @@ class AChangelog(unittest.TestCase):
             ("", "begin with a heading"),
             ("Fixed: it\n\nText.\n", "begin with a heading"),
             ("## Fixed: it\n\nText.\n", "begin with a heading"),
+            ("### Older file: it\n\nText.\n", "begin with a heading"),
+            ("### It\n\nText.\n", "begin with a heading"),
             ("### Fixed: it\n", "text under its heading"),
             ("### Fixed: it\nText.\n", "text under its heading"),
             (entry("it") + "\n" + entry("that"), "second heading"),

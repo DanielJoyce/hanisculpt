@@ -49,12 +49,15 @@ CARGO = "Cargo.toml"
 UNRELEASED = "## Unreleased"
 
 A_NAME = re.compile(r"([0-9]+)((?:-[a-z0-9]+)*)\.md")
+# What an entry begins with, here and in a release's section.
+A_HEADING = re.compile(r"### (Added|Changed|Fixed|Removed|Older files): \S.*")
+A_RELEASE = re.compile(r"## (\d+\.\d+\.\d+) \(\d{4}-\d\d-\d\d\)")
 OLDER_FILES = "### Older files: "
 IN_FULL = "https://github.com/DanielJoyce/hanisculpt/tree/main/changelog.d"
 # The most characters of the beta's notes. GitHub refuses a release's text that
 # is too long, and with it the build. Its reference names no limit; other tools
-# cut at 125,000 characters. The page's own text, in release.yml, is about
-# 5,000 (issue 727).
+# cut at 125,000 characters. The page's own text, in release.yml, is
+# some 3,300 (issue 727).
 MOST = 100_000
 # What stands under `## Unreleased`: where an entry goes, and no entry.
 THE_LINE = "An entry goes in a file of its own, `changelog.d/<ticket>.md`: a `### ` heading and its text."
@@ -78,14 +81,15 @@ def names(root: str) -> list:
 
 
 def headings(text: str) -> list:
-    """The headings of a text, less what looks like one in a code block."""
+    """The headings of a text and the lines they are on, less what looks like
+    one in a code block."""
     found = []
     fenced = False
-    for line in text.split("\n"):
+    for at, line in enumerate(text.split("\n")):
         if line.lstrip().startswith("```"):
             fenced = not fenced
         elif not fenced and re.match(r"#{1,6} ", line):
-            found.append(line)
+            found.append((at, line))
     return found
 
 
@@ -93,11 +97,11 @@ def fault_of(name: str, text: str) -> str | None:
     if not A_NAME.fullmatch(name):
         return "is not named <ticket>.md, or <ticket>-<words>.md in small letters"
     first, _, rest = text.partition("\n")
-    if not re.match(r"### \S", first):
-        return "does not begin with a heading, `### Fixed: what it was`"
+    if not A_HEADING.fullmatch(first):
+        return "does not begin with a heading, `### Fixed: what it was` (or Added, Changed, Removed, Older files)"
     if not rest.startswith("\n") or not rest.strip():
         return "has no blank line and text under its heading"
-    if any(not line.startswith("####") for line in headings(rest)):
+    if any(not line.startswith("####") for _, line in headings(rest)):
         return "has a second heading: another entry is another file"
     if "\r" in text or not text.endswith("\n") or text.endswith("\n\n"):
         return "does not end with one plain end of line, or has a carriage return"
@@ -107,14 +111,9 @@ def fault_of(name: str, text: str) -> str | None:
 def cut(text: str, mark: str) -> list:
     """A text cut before each heading that begins with `mark`: what stands
     before the first, and then a part for each."""
-    parts = [""]
-    marks = [line for line in headings(text) if line.startswith(mark)]
-    for line in text.splitlines(keepends=True):
-        if marks and line.rstrip("\n") == marks[0]:
-            marks.pop(0)
-            parts.append("")
-        parts[-1] += line
-    return parts
+    lines = text.splitlines(keepends=True)
+    at = [0, *(at for at, line in headings(text) if line.startswith(mark)), len(lines)]
+    return ["".join(lines[a:b]) for a, b in zip(at, at[1:])]
 
 
 def sections(log: str) -> list:
@@ -125,12 +124,8 @@ def sections(log: str) -> list:
 
 def releases(root: str) -> list:
     """The named releases, newest first: the version, and its summary."""
-    there = sections(read(os.path.join(root, LOG)))
-    return [
-        (heading.split()[1], cut(text, "### ")[0].strip("\n"))
-        for heading, text in there
-        if heading != UNRELEASED
-    ]
+    there = [(A_RELEASE.fullmatch(heading), text) for heading, text in sections(read(os.path.join(root, LOG)))]
+    return [(named[1], cut(text, "### ")[0].strip("\n")) for named, text in there if named]
 
 
 def faults(root: str) -> list:
@@ -143,6 +138,13 @@ def faults(root: str) -> list:
     there = sections(read(os.path.join(root, LOG)))
     if not there or there[0] != (UNRELEASED, THE_LINE):
         found.append(f"{LOG} is to begin with `{UNRELEASED}`, and under it only: {THE_LINE}")
+    for heading, text in there[1:]:
+        if not A_RELEASE.fullmatch(heading):
+            found.append(f"{LOG} has a heading `{heading}`, which is not `## 0.N.P (YYYY-MM-DD)`")
+        for _, line in headings(text):
+            # It would end the summary that it was written in.
+            if line.startswith("### ") and not A_HEADING.fullmatch(line):
+                found.append(f"{LOG} has a heading `{line}`, which no entry has: a summary has none, but `**New**`")
     for version, text in releases(root):
         if not text:
             found.append(f"{LOG} has no summary under {version}, before its first entry")
