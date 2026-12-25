@@ -9,9 +9,16 @@
 //! copy costs its map and not its 40 MB of voxels (issue 649). A user would
 //! have 16 ms for it at New sculpt, and up to 40 MB held for as long as the
 //! application runs that no figure counts, so there it is not kept.
+//!
+//! **They keep its meshes too,** and each start hands copies of them on. A
+//! start that meshed the whole ball took 41 ms of processor time and takes 5
+//! with the kept ones, and a run of the suite has some 4,600 of them (measured
+//! in the dev profile, on four threads; issue 631).
 
 use glam::Vec3;
 use hani_core::Volume;
+
+use super::Hani;
 
 /// A ball about the origin, every brick of it to be meshed.
 pub(super) fn ball(voxel_size: f32, radius_mm: f32) -> Volume {
@@ -20,6 +27,19 @@ pub(super) fn ball(voxel_size: f32, radius_mm: f32) -> Volume {
         return copy;
     }
     seeded(voxel_size, radius_mm)
+}
+
+impl Hani {
+    /// Hand the renderer the ball the application opens with, which nobody
+    /// has written yet.
+    pub(super) fn draw_the_starting_ball(&mut self) {
+        #[cfg(test)]
+        if let Some(drawn) = tests::meshes_of_the_kept(self) {
+            self.doc.take_dirty(&mut self.dirty);
+            self.publish_meshed(drawn);
+        }
+        self.remesh_dirty();
+    }
 }
 
 fn seeded(voxel_size: f32, radius_mm: f32) -> Volume {
@@ -36,6 +56,8 @@ mod tests {
     use std::sync::OnceLock;
 
     use glam::IVec3;
+    use hani_core::mesh::MeshedAhead;
+    use hani_core::progress::Progress;
     use hani_core::testing::assert_same_field;
 
     use super::super::{MODEL_RADIUS_MM, VOXEL_SIZE_MM};
@@ -45,8 +67,28 @@ mod tests {
     /// a body of its own that nothing can write: every caller has a copy.
     pub(super) fn copy_of_the_kept(voxel_size: f32, radius_mm: f32) -> Option<Volume> {
         static USUAL: OnceLock<Volume> = OnceLock::new();
-        ((voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM))
+        is_the_usual(voxel_size, radius_mm)
             .then(|| USUAL.get_or_init(|| seeded(voxel_size, radius_mm)).duplicated(IVec3::ZERO))
+    }
+
+    fn is_the_usual(voxel_size: f32, radius_mm: f32) -> bool {
+        (voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM)
+    }
+
+    /// A copy of each mesh of the usual ball, if that is what `app` opened
+    /// with, as its body's.
+    pub(super) fn meshes_of_the_kept(app: &Hani) -> Option<MeshedAhead> {
+        static USUAL: OnceLock<MeshedAhead> = OnceLock::new();
+        let (voxel_size, body) = (app.doc.voxel_size(), app.doc.active());
+        is_the_usual(voxel_size, app.model_radius).then(|| {
+            let kept = USUAL.get_or_init(|| {
+                let mut ball = seeded(voxel_size, MODEL_RADIUS_MM);
+                MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
+                    .expect("nobody stops it")
+            });
+            let meshes = kept.meshes.iter().map(|(_, coord, mesh)| (body, *coord, mesh.clone()));
+            MeshedAhead { cavity: kept.cavity, meshes: meshes.collect() }
+        })
     }
 
     /// Two starts are two bodies. A stroke on the first is not in the second,
@@ -76,5 +118,32 @@ mod tests {
         let kept = dirty(ball(VOXEL_SIZE_MM, MODEL_RADIUS_MM));
         assert!(!kept.is_empty());
         assert_eq!(kept, dirty(seeded(VOXEL_SIZE_MM, MODEL_RADIUS_MM)));
+    }
+
+    /// A start that is handed the kept meshes is to its renderer, its
+    /// document and its figures a start that meshed the ball: the same
+    /// meshes of the same bricks, and nothing left to mesh. In no order: a
+    /// body gives its marked bricks in none.
+    #[test]
+    fn a_start_with_the_kept_meshes_is_one_that_meshed_the_ball() {
+        let drawn = |app: &mut Hani| {
+            let mut queued = Vec::new();
+            app.shared.drain_pending_for_tests(|body, coord, mesh| {
+                queued.push((body, coord, hani_core::testing::mesh_bytes(mesh)));
+            });
+            queued.sort_by_key(|(_, coord, _)| coord.0.to_array());
+            queued
+        };
+        let mut app = super::super::test_support::app();
+        let kept = drawn(&mut app);
+        let (totals, radius) = (app.doc_stats, app.model_radius);
+        app.remesh_dirty();
+        assert!(drawn(&mut app).is_empty(), "something was left to mesh");
+
+        app.doc.mark_everything_dirty();
+        app.remesh_dirty();
+        assert!(!kept.is_empty() && kept == drawn(&mut app), "the kept meshes are not the ball's");
+        assert_eq!(format!("{totals:?}"), format!("{:?}", app.doc_stats));
+        assert_eq!(radius, app.model_radius);
     }
 }

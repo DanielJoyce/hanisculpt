@@ -19,7 +19,7 @@ use crate::paint::field::{PaintBrick, tone};
 use crate::paint::layers::Blend;
 use crate::testing::tally::counted;
 use crate::testing::{assert_same_bits, same_grids};
-use crate::volume::Volume;
+use crate::volume::{BrickPreview, BrickVerdict, Held, Volume, VoxelEdit};
 
 /// The box round the whole ball.
 const ALL: (IVec3, IVec3) = (IVec3::splat(-20), IVec3::splat(20));
@@ -253,14 +253,19 @@ fn a_copy_takes_its_own_voxels_of_the_bricks_it_writes() {
 }
 
 /// An edit that goes over bricks and leaves every voxel as it was copies
-/// nothing, by any of the doors to the mask and the paint, in a stroke and
-/// out of one: the copy is still its source's voxels.
+/// nothing, by any of the doors to the field, the mask and the paint, in a
+/// stroke and out of one: the copy is still its source's voxels.
 #[test]
 fn what_an_edit_leaves_as_it_was_is_still_shared() {
     let source = ball();
     let before = places(&source);
     type Door = fn(&mut Volume, &Volume);
-    let doors: [(&str, Door); 5] = [
+    let doors: [(&str, Door); 8] = [
+        ("the field's edit", |copy, _| copy.edit_voxels(ALL.0, ALL.1, |_, _, held| held)),
+        ("a voxel of the field", |copy, _| copy.edit_voxels(ON_IT, ON_IT, |_, _, held| held)),
+        ("the field's edit from before the stroke", |copy, _| {
+            from_before(copy, ALL.0, ALL.1, |_, _| 0.0);
+        }),
         ("the mask's edit", |copy, _| copy.edit_mask(ALL.0, ALL.1, |_, _, held| held)),
         ("the paint's edit", |copy, _| copy.edit_paint(ALL.0, ALL.1, |_, _, held, _| held)),
         ("a voxel of the mask", |copy, _| {
@@ -289,6 +294,115 @@ fn what_an_edit_leaves_as_it_was_is_still_shared() {
             assert_eq!(tally.copied_bytes, 0, "{door}, in a stroke: {stroke}");
             assert!(record.is_none(), "{door} left an undo entry");
         }
+    }
+}
+
+/// An edit of the field that works from what each voxel held before the
+/// stroke, moving it by what `by` answers of the voxel and of that.
+struct FromBefore<F>(F);
+
+impl<F: Fn(IVec3, f32) -> f32 + Sync> VoxelEdit for FromBefore<F> {
+    const SINCE: bool = true;
+
+    fn voxel(&self, _: IVec3, _: Vec3, value: f32, _: f32) -> f32 {
+        value
+    }
+
+    fn since(
+        &self,
+        first: IVec3,
+        values: &mut [f32],
+        before: Option<Held<'_>>,
+        local: IVec3,
+        _voxel_size: f32,
+        _free: f32,
+    ) -> bool {
+        let mut changed = false;
+        for (step, value) in (0..).map(|x| IVec3::X * x).zip(values) {
+            let was = before.map_or(*value, |before| before.at(local + step));
+            let new = was + (self.0)(first + step, was);
+            changed |= new != *value;
+            *value = new;
+        }
+        changed
+    }
+}
+
+fn from_before(volume: &mut Volume, lo: IVec3, hi: IVec3, by: impl Fn(IVec3, f32) -> f32 + Sync) {
+    let whole = |_: &BrickPreview| BrickVerdict::Whole;
+    volume.edit_voxels_since(lo, hi, false, whole, |_, _| {}, FromBefore(by));
+}
+
+/// Of the bricks an edit of the field goes over, the ones it changes are made
+/// dense and copied, and no other: not a dense one, nor a tile, nor one that
+/// is not there. On one core and across them, in a stroke and out of one.
+#[test]
+fn an_edit_opens_the_bricks_it_changes_and_no_other() {
+    let source = ball();
+    let before = places(&source);
+    let stored = source.stats();
+    // The one voxel changed, the last of its brick, and round it a box in
+    // eight bricks; or that, and all there is with a brick of nothing about it.
+    let changed = IVec3::splat(-1);
+    let round = [(IVec3::splat(-2), IVec3::splat(1)), (ALL.0 - IVec3::ONE, ALL.1 + IVec3::ONE)];
+    for (lo, hi) in round {
+        for stroke in [false, true] {
+            let mut copy = source.duplicated(IVec3::ZERO);
+            if stroke {
+                copy.begin_stroke();
+            }
+            let ((), tally) = counted(|| {
+                copy.edit_voxels(
+                    lo,
+                    hi,
+                    |voxel, _, held| {
+                        if voxel == changed { held + 0.25 } else { held }
+                    },
+                );
+            });
+            // What the stroke's end packs for undo is not the edit's.
+            let record = if stroke { copy.end_stroke() } else { None };
+            let what = format!("{lo} to {hi}, in a stroke: {stroke}");
+            let now = places(&copy);
+            let moved: Vec<_> =
+                before.iter().zip(&now).filter(|(was, is)| was != is).map(|(was, _)| was).collect();
+            assert_eq!(now.len(), before.len(), "{what}: a brick made dense");
+            assert_eq!(moved.len(), 1, "{what}");
+            assert_eq!(
+                (moved[0].0, moved[0].1),
+                (FIELD, BrickCoord::containing(changed)),
+                "{what}"
+            );
+            assert_eq!(copy.stats(), stored, "{what}: bricks left behind");
+            assert_eq!(tally.copied_bytes, (OF_THE_FIELD / 8) as u64, "{what}");
+            assert_eq!(record.map(|record| record.len()), stroke.then_some(1), "{what}");
+        }
+    }
+}
+
+/// An edit is told what a voxel held before the stroke in the rows of a brick
+/// it goes to before the first that changes, in those after it, and in a
+/// brick an edit before it in the stroke has changed: so one made twice
+/// leaves what it leaves made once.
+#[test]
+fn an_edit_from_before_the_stroke_is_told_so_wherever_a_brick_first_changes() {
+    let source = ball();
+    let halfway = |voxel: IVec3, _| if voxel.z >= 5 { -0.25 } else { 0.0 };
+    for (lo, hi) in [ALL, (IVec3::ZERO, IVec3::splat(12))] {
+        let told_right = |voxel: IVec3, was: f32| {
+            assert_eq!(was, source.sample_voxel(voxel), "of {voxel}");
+            halfway(voxel, was)
+        };
+        let mut body = source.duplicated(IVec3::ZERO);
+        body.begin_stroke();
+        from_before(&mut body, lo, hi, told_right);
+        let once = body.duplicated(IVec3::ZERO);
+        from_before(&mut body, lo, hi, told_right);
+        assert_same_bits(&body, &once, "made twice");
+        let record = body.end_stroke().expect("a stroke");
+        assert_ne!(places(&body), places(&source), "nothing changed");
+        body.apply_edit(record);
+        assert_same_bits(&body, &source, "undone");
     }
 }
 

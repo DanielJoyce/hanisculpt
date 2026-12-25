@@ -13,14 +13,16 @@
 //!
 //! It is given up ([`Hani::give_up_autosave`]) where nobody wants it any
 //! more: a save is asked for, the document is let go, the window closes. The
-//! thread looks at the word for it often enough that none of them waits for
-//! more than a few milliseconds and the disk, no part is left, and the net
-//! before it stays.
+//! thread looks at the word for it at every megabyte it writes, no part is
+//! left, and the net before it stays. The thread that draws waits for none of
+//! that, which on a slow disk may take a second and more (issue 702); only
+//! what needs the file does ([`Autosave::stop`], and a save's own thread).
 //!
-//! **Past half the memory ceiling** it is given up as well when the document
-//! may be about to change ([`Hani::give_up_a_crowded_autosave`]), and waited
-//! for until it has let its copy go: a brick changed while a copy shares it
-//! is a second brick, and the ceiling has no room for them all.
+//! **Where the memory ceiling has no room** for the document and the copy it
+//! is given up as well, before the document changes: a brick changed while a
+//! copy shares it is a second brick. That is asked at every change, of what
+//! the document has come to since (`Hani::make_room_to_change`, in
+//! `app/ceiling.rs`).
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -40,15 +42,14 @@ struct UnderWay {
     /// Where the writing thread says what it came to
     /// ([`Hani::hear_the_autosave`]).
     answer: Receiver<Result<(), Unsaved>>,
-    /// Whether the memory ceiling had no room for a second copy of the
-    /// document when it began ([`Hani::give_up_a_crowded_autosave`]).
-    crowded: bool,
 }
 
 /// The autosave's state between messages.
 #[derive(Default)]
 pub(super) struct Autosave {
     under_way: Option<UnderWay>,
+    /// The last one given up, whose thread may still be reading its copy.
+    given_up: Option<Writing>,
     /// The thread that writes, a save's as well as the net's, so that the
     /// two are never written at one time.
     pub(super) writer: Writer,
@@ -75,13 +76,19 @@ impl Autosave {
         self.under_way.is_some()
     }
 
-    /// Whether one is under way that a change to the document gives up first
-    /// ([`Hani::give_up_a_crowded_autosave`]): not once it is all encoded and
-    /// its copy let go, with only the disk and the reading back to wait for.
-    pub(super) fn is_crowded(&self) -> bool {
-        self.under_way
-            .as_ref()
-            .is_some_and(|under_way| under_way.crowded && under_way.writing.holds_a_copy())
+    /// What the copy of one under way may come to hold of its own
+    /// ([`Writing::copy_held`]): nothing once it is all encoded, with only the
+    /// disk and the reading back to wait for.
+    pub(super) fn copy_held(&self) -> u64 {
+        self.under_way.as_ref().map_or(0, |under_way| under_way.writing.copy_held())
+    }
+
+    /// Whether the thread is still reading the copy of one given up, on a
+    /// slow disk for some while. No other is begun until it has left it, or
+    /// there would be two copies beside the document. Its end is told
+    /// ([`Message::SaveAnswered`]), and what is due is asked again then.
+    pub(super) fn still_letting_go(&self) -> bool {
+        self.given_up.as_ref().is_some_and(Writing::holds_a_copy)
     }
 
     /// Give a write in flight up, and hear no more of it: one that fails
@@ -92,9 +99,7 @@ impl Autosave {
         if let Some(under_way) = self.under_way.take() {
             log::debug!("an autosave was given up");
             under_way.writing.give_up();
-            if under_way.crowded {
-                under_way.writing.let_go();
-            }
+            self.given_up = Some(under_way.writing);
         }
     }
 
@@ -130,39 +135,48 @@ impl Hani {
     /// given up is no autosave, and is tried again at the next pause.
     #[debug_requires(!self.saves.under_way() && !self.autosave.in_flight())]
     pub(super) fn begin_autosave(&mut self) -> Task<Message> {
-        let Some(path) = self.net.written().map(Path::to_path_buf) else {
+        let Some(path) = self.net.tried().map(Path::to_path_buf) else {
             return Task::none();
         };
+        // Before the net is looked at: a folder that is gone, or is a file,
+        // is no net refused.
+        let folder = path.parent().unwrap_or(Path::new(""));
+        if let Err(error) = std::fs::create_dir_all(folder) {
+            self.autosave_failed(&format!("{}: {error}", crate::files::shown_path(folder)));
+            return Task::none();
+        }
         // Not over a net this build refuses, whoever put it there since the
         // start settled it (issue 535): it is settled again, and the write
-        // goes where that says an interval later (`AUTOSAVE_INTERVAL`).
-        if let super::net::Found::Refused(_) = super::net::look(&path) {
+        // goes where that says an interval later (`AUTOSAVE_INTERVAL`). So is
+        // one that had nowhere to go the last time.
+        let refused = matches!(super::net::look(&path), super::net::Found::Refused(_));
+        if refused || self.net.written().is_none() {
             // One given up may be just landing there.
             self.autosave.writer.settle();
-            if let Some(folder) = path.parent() {
-                let settled = super::net::settle(
-                    folder,
-                    Some(&path),
-                    super::net::look,
-                    crate::files::set_aside,
-                );
+            let settled =
+                super::net::settle(folder, Some(&path), super::net::look, crate::files::set_aside);
+            if refused {
                 log::warn!(
                     "the autosave found a net it refuses at {}{}",
                     path.display(),
                     settled.said_after_refusal()
                 );
-                self.net = settled.net;
             }
-            // So that it is not looked at again on every frame after this.
-            self.last_autosave = Instant::now();
-            return Task::none();
+            self.net = settled.net;
+            if self.net.written().is_none() {
+                let folder = crate::files::shown_path(folder);
+                self.autosave_failed(&format!("nothing can be written in {folder}"));
+                return Task::none();
+            }
+            if refused {
+                // So that it is not looked at again on every frame after this.
+                self.last_autosave = Instant::now();
+                return Task::none();
+            }
         }
-        if let Some(parent) = path.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            self.autosave_failed(&error);
+        let Some(path) = self.net.written().map(Path::to_path_buf) else {
             return Task::none();
-        }
+        };
         let part = match net_part(&path) {
             Ok(part) => part,
             Err(error) => {
@@ -170,10 +184,9 @@ impl Hani {
                 return Task::none();
             }
         };
-        let crowded = !self.has_room_for_a_copy();
         let writing = Writing::of(self.copied());
         let (answer_out, answer) = channel();
-        self.autosave.under_way = Some(UnderWay { writing: writing.clone(), answer, crowded });
+        self.autosave.under_way = Some(UnderWay { writing: writing.clone(), answer });
         self.autosave.writer.start("autosave", move || {
             let began = Instant::now();
             let written = writing.write(Ok(part));
@@ -217,11 +230,14 @@ impl Hani {
     /// so the net goes stale while they work and nothing else they can see
     /// says so. It is said again only once the document has been in a file
     /// since ([`Autosave::next_failure_is_news`]); between, the log has it.
+    /// Nor is it said over the failure of a save they asked for, which stands
+    /// until something they do is said in its place (issue 702): then it is
+    /// kept for the next time it fails.
     fn autosave_failed(&mut self, why: &dyn std::fmt::Display) {
-        let net = self.net.written().unwrap_or(Path::new("nowhere"));
+        let net = self.net.tried().unwrap_or(Path::new("nowhere"));
         log::warn!("could not autosave to {}: {why}", net.display());
         self.last_autosave = Instant::now();
-        if !self.autosave.failure_said {
+        if !self.autosave.failure_said && !self.saves.say_a_failure_in(&self.status) {
             self.autosave.failure_said = true;
             self.status = format!("could not autosave: {why}");
         }
@@ -238,23 +254,16 @@ impl Hani {
         }
     }
 
-    /// The document is about to change: give up a write in flight whose copy
-    /// the memory ceiling has no room for beside that. It is waited for until
-    /// it has let the copy go, so that the change copies no brick.
-    pub(super) fn give_up_a_crowded_autosave(&mut self) {
-        if self.autosave.is_crowded() {
-            self.give_up_autosave();
-        }
-    }
-
     /// Whether `message` may change the document: any may but the answer of a
-    /// write and the frame, and a frame by what is under way
+    /// write, a pointer that only moves ([`Hani::only_hovers`]) and the frame,
+    /// and a frame by what is under way
     /// ([`Hani::a_frame_may_change_the_document`]). The moves of the pointer
     /// kept for the frame say so for themselves (`Hani::handle_moves`).
     pub(super) fn may_change_the_document(&self, message: &Message) -> bool {
         match message {
             Message::Frame => self.a_frame_may_change_the_document(),
             Message::SaveAnswered => false,
+            Message::Pointer(event) => !self.only_hovers(event),
             _ => true,
         }
     }
@@ -293,8 +302,9 @@ mod tests {
     use super::*;
     use crate::app::Tool;
     use crate::app::test_support::{
-        HeldBack, Scratch, a_moment_at_the_writer, centre_of_viewport, interval_and_pause_gone_by,
-        painted_all_over, update, waited_for, with_ceiling, wrote_a_net,
+        HeldBack, Scratch, StuckDisk, a_moment_at_the_writer, centre_of_viewport,
+        interval_and_pause_gone_by, painted_all_over, update, waited_for, with_ceiling,
+        wrote_a_net,
     };
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
@@ -429,18 +439,26 @@ mod tests {
     /// Past half the memory ceiling the net lets its copy go before the
     /// document changes, by a message or by a frame that lands work done
     /// beside the window; and the next pause writes it. A frame that changes
-    /// nothing leaves it be. (That it is before the change and not after is in
-    /// the contracts of `undo`, `redo` and `on_pointer`.)
+    /// nothing leaves it be.
     #[test]
     fn past_half_the_ceiling_a_change_gives_the_net_up_first() {
         let (mut app, _directory) = app("crowded");
         app.write_autosave();
         dab(&mut app, BrushKind::Draw);
         let before = net_of(&app);
-        for how in ["a stroke", "an undo", "work that lands"] {
-            let work = (how == "work that lands").then(|| {
+        // The resample asks for the room it knows it takes, and the Smooth of
+        // the whole body takes none that is known.
+        let smooth = Message::SmoothBody(crate::message::SmoothBodyMessage::Applied);
+        let resample = Message::Resample(2.0 * super::super::VOXEL_SIZE_MM);
+        for (how, lands) in [
+            ("a stroke", None),
+            ("an undo", None),
+            ("a Smooth that lands", Some(smooth)),
+            ("a resample that lands", Some(resample)),
+        ] {
+            let work = lands.map(|message| {
                 let hold = app.long_work.hold_the_next();
-                update(&mut app, Message::Resample(2.0 * super::super::VOXEL_SIZE_MM));
+                update(&mut app, message);
                 assert!(app.long_work.is_running(), "it was not begun: {}", app.status);
                 hold
             });
@@ -488,12 +506,11 @@ mod tests {
     }
 
     /// A move of the pointer kept for the frame, and past half the ceiling a
-    /// net begun by the clock before that frame comes: whichever message has
-    /// the move handled gives the net up first, the two of the pen's buttons
-    /// that end before anything else is done among them. (By the contract of
-    /// `on_pointer`, which the move would break.)
+    /// net begun by the clock before that frame comes: the move only hovers,
+    /// since none is begun with a drag under way, and whichever message has it
+    /// handled leaves the net to go on.
     #[test]
-    fn past_half_the_ceiling_a_move_kept_gives_up_a_net_begun_since() {
+    fn past_half_the_ceiling_a_hover_leaves_a_net_begun_since() {
         let (mut app, _directory) = app("kept-move");
         let charged = hani_core::project::charged(&app.doc);
         with_ceiling(&mut app, charged * 2 - 1);
@@ -509,40 +526,40 @@ mod tests {
             let position = centre_of_viewport();
             update(&mut app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
             assert!(!app.moves.is_empty(), "the fixture needs a move kept");
-            let _held = HeldBack::of(&app);
+            let held = HeldBack::of(&app);
             update(&mut app, Message::Wake);
             assert!(app.autosave.in_flight(), "the clock began none");
             assert!(!app.moves.is_empty(), "the clock handled the move");
             update(&mut app, next.clone());
             assert!(app.moves.is_empty(), "{next:?} did not handle the move");
-            assert!(!app.autosave.in_flight(), "{next:?}: the net went on beside the move");
+            assert!(app.autosave.in_flight(), "{next:?}: a hover gave the net up");
+            ended(&mut app, held);
         }
     }
 
     /// A button of the SpaceMouse is taken in the middle of a frame, from the
     /// thread that reads it, and past half the ceiling gives the net up before
-    /// what it does. (By the contracts of `undo` and `redo`.)
+    /// what it does.
     #[test]
     fn past_half_the_ceiling_a_button_of_the_puck_gives_the_net_up_first() {
         use crate::spacemouse::ButtonAction;
         let (mut app, _directory) = app("puck");
         dab(&mut app, BrushKind::Draw);
-        app.spacemouse.config.buttons = [ButtonAction::Undo, ButtonAction::Redo];
         let charged = hani_core::project::charged(&app.doc);
         with_ceiling(&mut app, charged * 2 - 1);
-        for (button, how) in ["undo", "redo"].into_iter().enumerate() {
+        for how in [ButtonAction::Undo, ButtonAction::Redo, ButtonAction::ToggleSymmetry] {
+            app.spacemouse.config.buttons[0] = how;
             let _held = begun_and_held(&mut app);
             let before = bytes_of(&app);
-            app.spacemouse.simulate_press(button);
+            app.spacemouse.simulate_press(0);
             frame(&mut app);
-            assert!(bytes_of(&app) != before, "{how} changed nothing");
-            assert!(!app.autosave.in_flight(), "{how}: the net went on beside it");
+            assert!(bytes_of(&app) != before, "{how:?} changed nothing");
+            assert!(!app.autosave.in_flight(), "{how:?}: the net went on beside it");
         }
     }
 
     /// No net is begun while a replay is played: the frame that would begin it
-    /// plays the replay's next events after it. (By the contract of
-    /// `on_pointer`, past half the ceiling.) The next pause has it.
+    /// plays the replay's next events after it. The next pause has it.
     #[test]
     fn no_net_is_begun_while_a_replay_plays() {
         let (mut app, _directory) = app("replay");
@@ -575,12 +592,14 @@ mod tests {
         let (mut app, _directory) = app("encoded");
         let as_it_began = bytes_of(&app);
         let part = net_part(app.net.written().expect("the tests' crash net")).unwrap();
+        let charged = hani_core::project::charged(&app.doc);
+        with_ceiling(&mut app, charged * 2 - 1);
         // As `begin_autosave` has it, and held where it is all encoded.
         let writing = Writing::of(app.copied());
         let (answer_out, answer) = channel();
-        let under_way = UnderWay { writing: writing.clone(), answer, crowded: true };
+        let under_way = UnderWay { writing: writing.clone(), answer };
         app.autosave.under_way = Some(under_way);
-        assert!(app.autosave.is_crowded(), "the copy is there, and nobody has read it");
+        assert!(app.autosave.copy_held() > 0, "the copy is there, and nobody has read it");
         let (encoded, is_encoded) = channel();
         let (let_go, held) = channel::<()>();
         let _ = app.autosave.writer.start("autosave", move || {
@@ -602,6 +621,162 @@ mod tests {
         update(&mut app, Message::SaveAnswered);
         assert!(!app.autosave.in_flight(), "nothing was heard of it");
         assert!(net_of(&app) == as_it_began, "it is not the document as it began");
+    }
+
+    /// A net begun with room for its copy is given up by what makes the
+    /// document grow past it, before it grows where that is known: a change
+    /// the ceiling has room for without the copy is made, and is not made
+    /// beside it.
+    #[test]
+    fn a_net_begun_with_room_is_given_up_by_the_change_that_takes_it() {
+        use crate::app::test_support::{charged, settle_long_work};
+        use crate::message::{MaskGenerator, PaintTouch, PaintingMessage};
+        type Does = fn(&mut Hani);
+        let painted: Does = |app| {
+            update(app, Message::BrushKindChanged(BrushKind::Paint));
+            update(app, Message::PaintTouchChosen(PaintTouch::Fill));
+            update(app, Message::Painting(PaintingMessage::FillLike(255)));
+            // The press alone: the release after it would ask again.
+            let (button, position) = (PointerButton::Left, centre_of_viewport());
+            let pressed = PointerEvent::Pressed { button, position, size: SIZE };
+            update(app, Message::Pointer(pressed));
+        };
+        let coated: Does = |app| {
+            update(app, Message::BrushKindChanged(BrushKind::Paint));
+            update(app, Message::Painting(PaintingMessage::Coated));
+        };
+        let resampled: Does = |app| {
+            let finer = app.doc.voxel_size() / 2.0;
+            update(app, Message::Resample(finer));
+            settle_long_work(app);
+        };
+        let duplicated: Does = |app| {
+            update(app, Message::BodyDuplicated);
+        };
+        let added: Does =
+            |app| update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        let masked: Does = |app| update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        for (what, does) in [
+            ("a fill of paint", painted),
+            ("a coat of paint", coated),
+            ("a finer resample", resampled),
+            ("a duplicate", duplicated),
+            ("a body added", added),
+            ("a generated mask", masked),
+        ] {
+            // What it comes to, from one that is not written.
+            let (mut alone, _folder) = app("grows-alone");
+            let before = charged(&alone);
+            does(&mut alone);
+            let after = charged(&alone);
+            assert!(after > before, "{what} takes no memory: {}", alone.status);
+
+            let (mut app, _directory) = app("grows");
+            assert_eq!(charged(&app), before);
+            // Room for it alone, and for the copy beside the document as it
+            // is: one byte short of the two of them.
+            with_ceiling(&mut app, after + before - 1);
+            let _held = begun_and_held(&mut app);
+            frame(&mut app);
+            assert!(app.autosave.in_flight(), "{what}: given up with room for it");
+            does(&mut app);
+            assert_eq!(charged(&app), after, "{what} was not done: {}", app.status);
+            assert!(!app.autosave.in_flight(), "{what}: past the ceiling with the copy");
+        }
+    }
+
+    /// An autosave given up on a disk that does not answer holds nobody up:
+    /// the change is made, another document is put in place and a save is
+    /// begun with its thread still at the copy. No other autosave is begun
+    /// until it has left it, and then one is.
+    #[test]
+    fn a_net_given_up_on_a_slow_disk_is_not_waited_for() {
+        let (mut app, directory) = app("slow-disk");
+        let charged = hani_core::project::charged(&app.doc);
+        with_ceiling(&mut app, charged * 2 - 1);
+        // As `begin_autosave` has it, with a disk of the test's.
+        let writing = Writing::of(app.copied());
+        let (answer_out, answer) = channel();
+        app.autosave.under_way = Some(UnderWay { writing: writing.clone(), answer });
+        let (mut disk, stuck) = StuckDisk::new();
+        let encoding = writing.clone();
+        let _ = app.autosave.writer.start("autosave", move || {
+            let _ = answer_out.send(encoding.encode(&mut disk).map(|_| ()));
+        });
+        let stuck = stuck.reached();
+
+        let before = bytes_of(&app);
+        dab(&mut app, BrushKind::Draw);
+        assert!(bytes_of(&app) != before, "the stroke changed nothing");
+        assert!(!app.autosave.in_flight() && writing.holds_a_copy(), "the fixture is not stuck");
+        interval_and_pause_gone_by(&mut app);
+        assert_eq!(app.autosave_due(), None, "two copies beside the document");
+        frame(&mut app);
+        assert!(!app.autosave.in_flight(), "two copies beside the document");
+
+        with_ceiling(&mut app, u64::MAX);
+        let path = directory.join("sculpt.hani");
+        let _ = app.begin_save(path.clone());
+        assert!(app.saves.under_way(), "the save was waited for: {}", app.status);
+        dab(&mut app, BrushKind::Draw);
+        assert!(!path.exists() && writing.holds_a_copy(), "the disk came back by itself");
+
+        drop(stuck);
+        let _ = app.settle_saves();
+        assert!(path.is_file(), "{}", app.status);
+        update(&mut app, Message::SaveAnswered);
+        interval_and_pause_gone_by(&mut app);
+        frame(&mut app);
+        assert!(app.autosave.in_flight(), "none was begun once the disk was back");
+        app.autosave.writer.settle_or_fail();
+    }
+
+    /// The autosave's folder gone while the application runs, and a file in
+    /// its place: said once, tried again an interval on, and used once it is
+    /// back. The same of a folder in which nothing can be written any more,
+    /// every name of a net being held.
+    #[test]
+    fn a_folder_that_is_back_is_autosaved_to_again() {
+        for how in ["a file for the folder", "every name held"] {
+            let (mut app, directory) = app("folder-back");
+            let folder = directory.join("state");
+            app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+            app.write_autosave();
+            assert!(wrote_a_net(&app), "{how}: {}", app.status);
+            std::fs::remove_dir_all(&folder).unwrap();
+            if how == "every name held" {
+                for number in 1..=crate::app::net::NET_NAMES {
+                    let held = folder.join(crate::app::net::net_name(number));
+                    std::fs::create_dir_all(held.join("in the way")).unwrap();
+                }
+            } else {
+                std::fs::write(&folder, b"no folder").unwrap();
+            }
+
+            for said in ["could not autosave: ", "quiet"] {
+                app.status = "quiet".to_string();
+                interval_and_pause_gone_by(&mut app);
+                update(&mut app, Message::Wake);
+                assert!(app.status.starts_with(said), "{how}: {}", app.status);
+                // The reason, and not only that nothing can be written.
+                let exists = app.status.contains("exists");
+                assert_eq!(exists, said != "quiet" && folder.is_file(), "{how}: {}", app.status);
+                waits_for_the_interval(&mut app, how);
+            }
+            // A save and a net cleared touch nothing that is in the way.
+            app.clear_autosave();
+            assert!(folder.exists(), "{how}: what was in the way was removed");
+
+            if folder.is_dir() {
+                std::fs::remove_dir_all(&folder).unwrap();
+            } else {
+                std::fs::remove_file(&folder).unwrap();
+            }
+            begun(&mut app);
+            app.autosave.writer.settle_or_fail();
+            update(&mut app, Message::SaveAnswered);
+            assert!(net_of(&app) == bytes_of(&app), "{how}: {}", app.status);
+        }
     }
 
     /// Another document put in place of the one a net is written of: nobody
@@ -727,8 +902,8 @@ mod tests {
     /// the beginning, beside one made with no autosave. And, with a dab every
     /// tenth of a second from the beginning on, whether the net was down
     /// within three seconds, and when. And how long one given up is waited
-    /// for, at moments spread over the write. Printed, not asserted; the folder is
-    /// named as there.
+    /// for, at moments spread over the write, and how long giving it up takes
+    /// with nobody waiting. Printed, not asserted; the folder is named as there.
     ///
     /// ```text
     /// HANI_MEASURE_IN=<folder> cargo test --release -p hani-app -- --ignored --nocapture what_an_autosave_costs
@@ -770,7 +945,7 @@ mod tests {
             if let Some(voxel) = finer {
                 crate::app::test_support::resampled_to(&mut app, voxel);
             }
-            let mut spent = [const { Vec::new() }; 8];
+            let mut spent = [const { Vec::new() }; 9];
             for _ in 0..11 {
                 app.last_activity = Instant::now();
                 spent[0].push(timed_frame(&mut app));
@@ -830,6 +1005,8 @@ mod tests {
                 frame(&mut app);
                 std::thread::sleep(whole * part / 11);
                 let began = Instant::now();
+                app.give_up_autosave();
+                spent[8].push(began.elapsed());
                 app.autosave.stop();
                 spent[7].push(began.elapsed());
             }
@@ -843,6 +1020,7 @@ mod tests {
                 "a dab at once after it began",
                 "until it is down, the hand at work",
                 "given up, and waited for",
+                "given up, and not waited for",
             ];
             for (name, mut spent) in named.into_iter().zip(spent) {
                 spent.sort();

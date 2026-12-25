@@ -53,9 +53,10 @@ use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
 use super::Finish;
-use super::field::{PaintField, Rgba, corner_weights};
+use super::field::{PaintField, Rgba};
 use super::layers::{Blend, LayerMeta};
 use crate::brick::BrickCoord;
+use crate::volume::corners::{CORNERS, corner_weights, corners_at_cells};
 
 /// The finish at a point, as amounts that blend. See the module's notes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -272,7 +273,7 @@ pub(crate) fn finish_weighted_at_cells(
 ) {
     debug_assert_eq!(cells.len(), within.len(), "a place in its cell for each cell");
     let mut at = within.iter();
-    field.corners_at_cells(coord, cells, |corners| {
+    corners_at_cells(field.bricks(), coord, cells, |corners| {
         // In bytes, not through `FinishAmounts`: this is every vertex of a
         // finished body at every remesh.
         let weights = corner_weights(at.next().copied().unwrap_or(Vec3::splat(0.5)));
@@ -303,9 +304,7 @@ pub(crate) fn finish_sampled(field: &PaintField, at: Vec3) -> FinishAmounts {
     let low = low.as_ivec3();
     let mut out = FinishAmounts::NONE;
     let mut rough = 0.0;
-    for (corner, weight) in weights.into_iter().enumerate() {
-        let corner = corner as i32;
-        let step = IVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+    for (step, weight) in CORNERS.into_iter().zip(weights) {
         if weight <= 0.0 {
             continue;
         }

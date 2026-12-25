@@ -49,6 +49,7 @@ use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, b
 use crate::reach::{Reach, limit_for, surface_seeds};
 use crate::shell::{settled, voxel_of};
 use crate::volume::Volume;
+use crate::volume::corners::{CORNERS, corner_weights};
 use contracts::debug_requires;
 
 /// Feathered, any protection at all puts a voxel in the plate's footprint,
@@ -67,11 +68,7 @@ impl Volume {
         let f = point - base;
         let corner = base.as_ivec3();
         let mut sum = 0.0;
-        for index in 0..8_i32 {
-            let step = glam::IVec3::new(index & 1, (index >> 1) & 1, (index >> 2) & 1);
-            let weight = (if step.x == 1 { f.x } else { 1.0 - f.x })
-                * (if step.y == 1 { f.y } else { 1.0 - f.y })
-                * (if step.z == 1 { f.z } else { 1.0 - f.z });
+        for (step, weight) in CORNERS.into_iter().zip(corner_weights(f)) {
             sum += weight * f32::from(self.mask().at(corner + step));
         }
         sum / 255.0
@@ -606,14 +603,14 @@ mod tests {
     fn a_plate_of_a_body_made_coarser_is_as_thick_as_asked() {
         for times in [1.0, 1.11, 1.5, 2.0] {
             let mut ball = Volume::new(0.125);
-            ball.seed_sphere(Vec3::ZERO, 12.0);
+            ball.seed_sphere(Vec3::ZERO, 8.0);
             let mut coarse = ball.resampled(0.125 * times);
             mask_where(&mut coarse, |world| world.y > 0.0);
             let how =
                 Extraction { thickness_mm: 1.5, inward: 0.5, offset_mm: 0.0, feathered: false };
             let plate = coarse.extracted(how).expect("extracted");
             for way in ways_up() {
-                let faces = faces_along(&plate, way, 12.0);
+                let faces = faces_along(&plate, way, 8.0);
                 let [low, high] = faces[..] else { panic!("{times} times, {way}: {faces:?}") };
                 let out = (high - low - 1.5).abs();
                 assert!(out < 0.5 * coarse.voxel_size(), "{times} times, {way}: {faces:?}");

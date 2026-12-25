@@ -38,6 +38,13 @@ pub(super) struct GroupGizmo {
     baked: Option<Similarity>,
 }
 
+impl GroupGizmo {
+    /// Whether it has bodies to put back as they were.
+    pub(super) fn holds_bodies(&self) -> bool {
+        !self.bases.is_empty()
+    }
+}
+
 impl Hani {
     /// A row was pressed in the list: a folder is taken in hand, a body
     /// puts it down.
@@ -149,6 +156,7 @@ impl Hani {
             };
             let mut baked = super::bake_placed(&base, gizmo.placement, route);
             baked.mark_where_it_was(stale);
+            self.make_room_to_change(baked.stats().resident_bytes as u64);
             self.doc.replace_volume(body, baked);
             self.group_gizmo.bases.push((body, base));
             // Released and not forgotten: see `rebake_gizmo`.

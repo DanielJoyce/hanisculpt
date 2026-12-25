@@ -164,7 +164,12 @@ without a menu of every combination.
 | **macOS** (Apple silicon) | [HaniSculpt-macOS-arm64.zip](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip) |
 | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
-Those links always point at the newest build of each platform. The Linux one is
+**This is the rolling beta.** A release with a number, tested on all three
+platforms before it goes out and never changed after, has
+[a page of its own](https://github.com/DanielJoyce/hanisculpt/releases/latest).
+The first will be 0.1.0; until it is out, that link shows the beta.
+
+The links above always point at the newest beta of each platform. The Linux one is
 rebuilt from `main` on every change to the code, the Windows and macOS ones only
 now and then. The app updates itself after that: each build is signed with this
 project's own key, which the app holds the public half of. A copy built before
@@ -962,8 +967,9 @@ single buffer at 256 MiB; the binding limit is now system RAM rather than the
 GPU.
 
 It is done beside the window, on a copy, and put in place when it is done
-(`app/long_work.rs`, which *Smooth all over* uses too). A change to any body
-before then throws it away, and the status line says so.
+(`app/long_work.rs`, which *Smooth all over* uses too), its meshes made there
+as well. A change to any body before then ends it, as *Stop* beside its
+progress does, and the status line says so.
 
 Two things a resample has to get right, both with tests. Distances are stored in
 voxels rather than world units, so they are rescaled by the ratio of the two

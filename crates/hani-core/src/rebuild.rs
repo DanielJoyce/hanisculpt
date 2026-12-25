@@ -185,26 +185,37 @@ impl Volume {
         }
 
         let shared = told.map(|(steps, of)| Shared::new(steps, of, coords.len()));
-        let mut built: Vec<(BrickCoord, Brick)> = coords
+        let short = (held(placed, INSIDE), held(placed, OUTSIDE));
+        let falls_short = short != (INSIDE, OUTSIDE);
+        let made: Vec<_> = coords
             .par_iter()
+            // As in `rebuild/sides.rs`: a stopped one does no more.
+            .filter(|_| shared.as_ref().is_none_or(Shared::goes_on))
             .map_init(FieldRegion::new, |region, coord| {
-                self.rebuilt_brick(*coord, placed, region).map(|brick| (*coord, brick))
+                let brick = self.rebuilt_brick(*coord, placed, region)?;
+                let lines = falls_short.then(|| ends::lines_of(&brick, short)).flatten();
+                Some((*coord, brick, lines))
             })
             // One passed over is done as well.
             .inspect(|_| shared.iter().for_each(Shared::piece_done))
             .flatten()
             .collect();
-        let short = (held(placed, INSIDE), held(placed, OUTSIDE));
-        if short != (INSIDE, OUTSIDE) {
-            ends::put_back(&mut built, short);
-        }
-        for (coord, brick) in built {
-            new.insert_brick(coord, brick);
+        if falls_short {
+            let goes_on = || shared.as_ref().is_none_or(Shared::goes_on);
+            for (coord, brick) in ends::put_back(made, goes_on) {
+                new.insert_brick(coord, brick);
+            }
+        } else {
+            for (coord, brick, _) in made {
+                new.insert_brick(coord, brick);
+            }
         }
         new.mark_everything_dirty();
     }
 
-    /// One brick of the new lattice, or `None` where it is all outside.
+    /// One brick of the new lattice, or `None` where it is all outside. Where
+    /// an end of the band falls short on it ([`ends`]), a brick that came from
+    /// one alone is what that end was rescaled to, as one value.
     fn rebuilt_brick(
         &self,
         coord: BrickCoord,
@@ -250,23 +261,9 @@ impl Volume {
 
         let (lo, hi) = placed.reads(origin, end);
         if let Some(value) = self.one_end_in(lo, hi) {
+            // An end that falls short stays one value, for `ends` to put back.
             let becomes = held(placed, value);
-            // An end that falls short is an end again where all round the
-            // brick is at it too. `ends` would find the same of its voxels:
-            // it is asked here to spare most of the inside that, where it
-            // does.
-            let clear = IVec3::splat(ends::CLEAR);
-            let spares = becomes.abs() > ends::WORTH_ASKING;
-            let is_end = becomes == value
-                || spares && {
-                    let (lo, hi) = placed.reads(origin - clear, end + clear);
-                    self.one_end_in(lo, hi) == Some(value)
-                };
-            return match is_end {
-                true if value == OUTSIDE => None,
-                true => Some(Brick::Uniform(INSIDE)),
-                false => Some(Brick::dense_filled(becomes)),
-            };
+            return (becomes != OUTSIDE).then_some(Brick::Uniform(becomes));
         }
 
         self.snapshot(old_lo, old_hi, region);

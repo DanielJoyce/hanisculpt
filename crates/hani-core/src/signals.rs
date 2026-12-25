@@ -234,6 +234,23 @@ impl Volume {
     }
 }
 
+impl Volume {
+    /// One brick as the window draws it: with its cavity bytes, if creases are
+    /// shown.
+    pub(crate) fn mesh_drawn(
+        &self,
+        coord: BrickCoord,
+        cavity: bool,
+        scratch: &mut MeshScratch,
+        mesh: &mut BrickMesh,
+    ) {
+        self.mesh_brick(coord, scratch, mesh);
+        if cavity {
+            self.cavity_at_vertices(coord, scratch.apron(), mesh);
+        }
+    }
+}
+
 impl Document {
     /// [`Document::mesh_dirty`], with each mesh also carrying its cavity
     /// bytes.
@@ -250,10 +267,7 @@ impl Document {
         let one =
             |body: NodeId, coord: BrickCoord, scratch: &mut MeshScratch, mesh: &mut BrickMesh| {
                 match self.volume(body) {
-                    Some(volume) => {
-                        volume.mesh_brick(coord, scratch, mesh);
-                        volume.cavity_at_vertices(coord, scratch.apron(), mesh);
-                    }
+                    Some(volume) => volume.mesh_drawn(coord, true, scratch, mesh),
                     None => mesh.clear(),
                 }
             };

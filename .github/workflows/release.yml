@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Rolling `beta` prerelease, unsigned. Linux on every code merge into `main`;
-# Windows and macOS only when the workflow is started by hand with "all
-# platforms" ticked (see the `plan` job).
+# Two things, by the branch it runs on (issue 728):
+#
+# - **On `main`, the rolling `beta` prerelease,** unsigned. Linux on every code
+#   merge; Windows and macOS only when the workflow is started by hand with
+#   "all platforms" ticked (see the `plan` job).
+# - **On `release/0.N`, started by hand, a draft of a named release,** with all
+#   three platforms, for the maintainer to publish (`scripts/draft_release.py`).
+#
+# On any other branch or tag it is refused before anything is built.
 #
 # **Unsigned is a decision, not an omission.** Apple enrolment is $99/yr and
 # Microsoft's is its own process, and neither is affordable yet; SindriCAD ships
@@ -24,7 +30,8 @@ name: Release
 # updater defect.
 #
 # `paths` skips the run entirely rather than producing a skipped one, so
-# `run_number` does not advance and the build ordinals stay gapless. A push
+# `run_number` does not advance for it. The ordinals have gaps all the same: a
+# release branch's run and a refused one each use a number (issue 728). A push
 # touching code AND documentation still releases: one changed file that is let
 # through is enough, which is the behaviour we want. A release with no
 # code change at all is still one `workflow_dispatch` away.
@@ -43,6 +50,8 @@ on:
       - '!scripts/cargo-serial.sh'
       - '!scripts/changelog.py'
       - '!scripts/changelog_test.py'
+      - '!scripts/draft_release.py'
+      - '!scripts/draft_release_test.py'
       - '!scripts/gate.sh'
       - '!scripts/gate_reach.py'
       - '!scripts/gate_reach_test.py'
@@ -59,7 +68,7 @@ on:
   workflow_dispatch:
     inputs:
       all_platforms:
-        description: Package Windows and macOS as well as Linux
+        description: Package Windows and macOS as well as Linux (a release branch always does)
         type: boolean
         default: false
 
@@ -69,8 +78,12 @@ on:
 # deleting the payloads the other's manifest names. `cancel-in-progress: false`
 # rather than true: a half-finished publish is worse than a queued one, and the
 # expensive part is the build, not the wait.
+#
+# A group for each branch: of the runs that wait in a group GitHub keeps the
+# newest alone, so a merge into `main` would drop a release that was waiting.
+# A release branch's run shares nothing with the beta's to race for.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -103,8 +116,12 @@ env:
   HANI_BUILD_BASE: "1000"
 
 jobs:
-  # **Which platforms this run packages.** Linux always. Windows and macOS
-  # only when the run was started by hand with `all_platforms` ticked.
+  # **What this run is for, and which platforms it packages.** On a release
+  # branch all three, once the commit is one that may be released: asked here,
+  # before some twenty minutes of building, and again by the `draft` job. On
+  # `main` Linux always, and Windows and macOS only when the run was started by
+  # hand with `all_platforms` ticked. Anywhere else nothing: until issue 728 a
+  # run started by hand on any branch wrote over the beta.
   #
   # Since 2026-11-30, at the maintainer's word: "We are probably running out of
   # mac runner minutes. Same with windows they eat up our minutes at 10x and 5x
@@ -126,7 +143,10 @@ jobs:
   plan:
     name: Which platforms
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
+      # What CI said of the commit, for a release.
+      actions: read
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
@@ -136,6 +156,14 @@ jobs:
           ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.all_platforms }}
         run: |
           set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main) ;;
+            refs/heads/release/*) ALL=true ;;
+            *)
+              echo "::error::nothing is published from $GITHUB_REF: the beta is made on main, and a release on release/0.N"
+              exit 1
+              ;;
+          esac
           linux='{"os":"ubuntu-latest","asset":"HaniSculpt-Linux-x86_64.tar.gz","slug":"linux-x86_64"}'
           windows='{"os":"windows-latest","asset":"HaniSculpt-Windows-x86_64.zip","slug":"windows-x86_64"}'
           macos='{"os":"macos-latest","asset":"HaniSculpt-macOS-arm64.zip","slug":"macos-arm64"}'
@@ -145,6 +173,17 @@ jobs:
             echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        if: startsWith(github.ref, 'refs/heads/release/')
+        with:
+          persist-credentials: false
+
+      - name: May this commit be released
+        if: startsWith(github.ref, 'refs/heads/release/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/draft_release.py check
 
   build:
     name: Package (${{ matrix.os }})
@@ -281,8 +320,8 @@ jobs:
           set -euo pipefail
           APP="stage/HaniSculpt.app"
           # What the executable says of itself, so that no version is written
-          # here. macOS wants three numbers and no more, so `-beta` goes; the
-          # build is the second number in Finder's "0.1.0 (1160)".
+          # here. macOS wants three numbers and no more, so `-beta` goes, and
+          # the build is the second of the two that the package has.
           version=$(target/release/hanisculpt --version | sed -n 's/^version = //p')
           version=${version%-beta}
           grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"
@@ -355,19 +394,48 @@ jobs:
             payload/
           if-no-files-found: error
 
+  # The named release, on a release branch. It needs every platform's package:
+  # with one that failed this job is skipped, and the script asks again. No
+  # environment, so it cannot reach the signing key.
+  draft:
+    name: Draft the release
+    needs: build
+    if: startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/draft_release.py make dist
+
+  # **On `main` and nowhere else.** Everything that touches the `beta` release,
+  # its tag, its sweep or its manifest is in this job.
   publish:
     name: Publish the rolling beta
     needs: build
     # `always()` so two good platforms still publish when the third fails to
     # build. `needs.build.result` is checked in the step instead, which is what
     # lets the notes say which ones are actually attached.
-    if: always() && github.event_name != 'pull_request'
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # **The signing key lives here, scoped to an environment.** An environment
     # keeps the secret out of every other job and workflow in the repository and
     # gives the release its own audit trail, which a bare repo secret does not.
-    # Add a branch protection rule on it limiting deployments to `main`; this
-    # workflow has no tag trigger, so there is nothing else to reach it.
+    # It is limited to `main` in the repository's settings since 2026-12-25: a
+    # run started by hand is of the `release.yml` of its own branch, and an old
+    # one has a `publish` that goes on from any branch.
     environment: release
     permissions:
       contents: write
@@ -421,6 +489,9 @@ jobs:
           echo "attaching:"; echo "$files"
           echo "payloads:"; echo "${payloads:-none}"
 
+          # Before anything on the release is changed: an old run, run again.
+          HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh check "$HANI_BUILD"
+
           cat > notes.md <<'NOTES'
           ## Download
 
@@ -436,25 +507,26 @@ jobs:
           Everything in the asset list below named `update-…` is for the
           built-in updater to fetch; you never need to download one by hand.
 
-          **An open beta, and unsigned.** Both matter to what you are about to see.
+          **This is an open beta,** and neither Microsoft nor Apple has signed it, so
+          Windows and macOS warn you about it.
 
           ## The dialog your OS will show you
 
-          Nothing here is signed by Apple or Microsoft, because those cost money
-          this project does not have yet. Neither warning is about anything being
+          No package has Apple's or Microsoft's signature, because those cost
+          money this project does not have yet. Neither warning is about anything being
           wrong with the download.
 
           - **macOS** will say *"HaniSculpt.app is damaged and can't be opened."*
-            It is not damaged; that is what Gatekeeper says about any unsigned app
-            from the internet. Move it to Applications, then in Terminal run
+            It is not damaged; that is what Gatekeeper says about any app from the
+            internet that Apple has not signed. Move it to Applications, then in Terminal run
             `xattr -dr com.apple.quarantine /Applications/HaniSculpt.app` and
             open it normally.
 
             Not Control+click then Open -- Sequoia removed that. The supported
             route is System Settings > Privacy & Security > **Open Anyway** after
             a failed launch, but it wants an admin password, only offers the
-            button for about an hour afterwards, and an app with no signature at
-            all may not appear there to be excused at all. The quarantine flag is
+            button for about an hour afterwards, and an app Apple has not signed
+            may not appear there to be excused at all. The quarantine flag is
             the one path that does not depend on any of that, and it turns off
             nothing system wide.
           - **Windows** will show *"Windows protected your PC"* from SmartScreen.
@@ -463,21 +535,24 @@ jobs:
 
           ## Known, and worth knowing before you file it
 
-          - **macOS masking renders wrong.** A masked body's tint spreads past the
-            mask and shows a seam between bricks. The geometry is correct and
-            everything else works; this is a difference in how the Metal backend
-            reads a vertex attribute and it is being chased. Linux and Windows are
-            unaffected.
-          - Windows and macOS have **no stylus pressure and no SpaceMouse**. Both
-            are read straight from the Linux kernel today; the other two platforms
-            fall back to full pressure and no puck.
+          - **A pen and a SpaceMouse are untried on Windows and macOS.** The code for
+            both is there and has never met the hardware. A pen that is not heard
+            draws at full pressure, as a mouse does. Preferences says whether one has
+            been heard.
+          - **macOS has been seen only on GitHub's test machine,** and not yet on a
+            Mac on a desk.
 
           ## Updates
 
-          This build can update itself. The tick is on the welcome screen and in
-          the Help menu, on by default, and turning it off stops the check as
-          well as the offer. Every update is signed and verified before anything
-          is written.
+          From build 1215 on, a build updates itself: each one is signed with this
+          project's own key, and the signature is checked before anything is
+          written. **An older one is never offered an update.** On Linux,
+          download it once more. The Windows and macOS packages of 30 November
+          2026 are older ones: download those again once newer ones are here.
+          *Help > About* says which build you have.
+
+          *Check for updates* is on the welcome screen and in the Help menu. It is
+          on to begin with; off, nothing is asked and nothing is offered.
 
           **The swap has only been run for real on Linux.** Windows and macOS
           share the same verified download and the same checks; what is untested
@@ -488,8 +563,9 @@ jobs:
 
           ## Reporting
 
-          Help > Report a bug sends straight from the app, anonymously unless you
-          have signed in.
+          *Help > Report a bug* opens a new issue on GitHub in your browser, filled
+          in. Nothing is sent until you press the button there, and the issue is
+          public.
           NOTES
           # What is new, so a user who downloads twice can tell what changed:
           # a line for each entry of changelog.d/, which is what no named
@@ -561,10 +637,12 @@ jobs:
           # republishing an ordinal that already exists -- which is a bug worth
           # failing on, not something to overwrite. It is also what lets the
           # signed manifest name an immutable object: `latest.conf` is then the
-          # only mutable thing in the release.
+          # only mutable thing in the release. The script takes one that is
+          # there already with the same bytes, so that a run whose signing
+          # failed can be run again ("Re-run failed jobs"; issue 734).
           if [ -n "$payloads" ]; then
             # shellcheck disable=SC2086
-            gh release upload beta $payloads --repo "$R"
+            HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh upload "$HANI_BUILD" $payloads
           fi
 
           # **Move the `beta` tag to the commit these assets were built from.**
@@ -615,6 +693,9 @@ jobs:
           live_build=$(gh release download beta --repo "$R" --pattern latest.conf \
                          --output - 2>/dev/null | sed -n 's/^build *= *//p' | head -1 || true)
           echo "live manifest names build: ${live_build:-none}"
+          # Not read is not "none": what must be kept is then not known, so
+          # nothing is swept. The next run that can read it catches up.
+          [ -n "$live_build" ] || KEEP=1000
 
           # Every build-stamped payload, newest ordinal first. **Both spellings**
           # -- `update-<n>-…` is what this workflow publishes now, and
@@ -664,9 +745,15 @@ jobs:
           if [ -z "${live_build:-}" ]; then
             echo "::warning::no signed manifest is published yet, so no client will see build ${HANI_BUILD} unless the signing step below succeeds."
           elif [ "${live_build}" != "${HANI_BUILD}" ]; then
-            behind=$(( HANI_BUILD - live_build ))
+            # Of the builds that were published, and not of the numbers: a run
+            # that published nothing uses one too. At most the sets that stood
+            # before the sweep.
+            behind=0
+            for ordinal in "${ordinals[@]}"; do
+              if [ "$ordinal" -gt "$live_build" ]; then behind=$((behind + 1)); fi
+            done
             if [ "$behind" -gt 1 ]; then
-              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} builds behind, so signing has been failing. Check the step below."
+              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} published builds behind, so signing has been failing. Check the step below."
             else
               echo "the signed manifest names build ${live_build}; the signing step below should take it to ${HANI_BUILD}"
             fi

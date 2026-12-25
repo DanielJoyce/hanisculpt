@@ -240,7 +240,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use web_time::Instant;
 
-use contracts::debug_requires;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
@@ -2557,7 +2556,7 @@ impl Hani {
             renaming: None,
             row_drag: None,
         };
-        app.remesh_dirty();
+        app.draw_the_starting_ball();
         // Otherwise the overlay reports a zero byte budget until the first
         // stroke happens to refresh it.
         app.history_stats = app.history.stats();
@@ -2609,7 +2608,7 @@ impl Hani {
         // it (issue 535). Taken rather than read, so it is said once; see
         // `crash::take_pending`.
         if let Some(report) = crate::crash::take_pending(&app.places) {
-            let crashed = "the last session crashed: Help > Report a bug opens an issue for it";
+            let crashed = crate::crash::notice(&report);
             app.status = match net {
                 Some(said) => format!("{crashed}; {said}"),
                 None => crashed.to_string(),
@@ -2630,12 +2629,9 @@ impl Hani {
                 .trim();
             match crate::crash::report_path(&app.places) {
                 Some(path) => {
-                    log::warn!(
-                        "the previous session crashed: {summary} (report in {})",
-                        path.display()
-                    )
+                    log::warn!("{crashed}: {summary} (report in {})", path.display())
                 }
-                None => log::warn!("the previous session crashed: {summary}"),
+                None => log::warn!("{crashed}: {summary}"),
             }
 
             // A crash report was pending. Whether that becomes an OFFER to go
@@ -2673,8 +2669,8 @@ impl Hani {
     /// cleared by open, resample and reset, so the marker would have to be
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
-    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn undo(&mut self) {
+        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2691,8 +2687,8 @@ impl Hani {
         }
     }
 
-    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn redo(&mut self) {
+        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2869,11 +2865,10 @@ impl Hani {
             self.pen_button(button, pressed);
             return Task::none();
         }
-        // Before anything below, which may change the document: past half the
-        // memory ceiling a crash net being written lets its copy go. See
-        // `app/autosave.rs`.
+        // Before anything below, which may change the document: room is made
+        // for it beside the copies being written. See `app/ceiling.rs`.
         if self.may_change_the_document(&message) {
-            self.give_up_a_crowded_autosave();
+            self.make_room_to_change(0);
         }
         // A number's slider and its field send what they set inside a
         // `FieldSet`, which says which draft to let go and what its release
@@ -3177,6 +3172,7 @@ impl Hani {
                 self.shortcuts = true;
             }
             Message::ShortcutsClosed => self.shortcuts = false,
+            Message::LongWorkStopped => self.stop_long_work(),
             // See `app/help.rs`.
             Message::Help(message) => self.help_changed(message),
             Message::About(open) => return self.about_changed(open),

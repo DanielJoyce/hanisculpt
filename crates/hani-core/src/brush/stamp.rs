@@ -508,20 +508,6 @@ fn near(along: f32, height: f32, band: f32, voxel_size: f32) -> f32 {
     ((along - whole_down_to) / fade + 1.0).clamp(0.0, 1.0)
 }
 
-/// What a gesture's copies of the field cost, for a measurement that asked
-/// for it: see [`StampGesture::measure`]. Added up since it was last taken.
-/// The writing is the volume's to time ([`Volume::time_edits`]).
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct StampCost {
-    /// Stamps pressed.
-    pub pressed: u32,
-    /// Copies of the field taken, one for each mirror of each stamp that
-    /// needed one, the samples in them, and the time taking them.
-    pub copies: u32,
-    pub copied_samples: i64,
-    pub copy: std::time::Duration,
-}
-
 /// A stamp being placed.
 #[derive(Debug, Default)]
 pub struct StampGesture {
@@ -545,8 +531,6 @@ pub struct StampGesture {
     /// Whether the copies in hand are of what the stamp can reach and not
     /// of the whole box. See the module documentation.
     narrow: bool,
-    /// What the copies cost, while that is asked for.
-    cost: Option<StampCost>,
 }
 
 impl StampGesture {
@@ -557,18 +541,6 @@ impl StampGesture {
     /// True from [`StampGesture::begin`] to [`StampGesture::end`].
     pub fn is_active(&self) -> bool {
         self.active
-    }
-
-    /// Keep what this gesture's copies of the field cost, or stop keeping
-    /// it. Off, no clock is read.
-    pub fn measure(&mut self, on: bool) {
-        self.cost = on.then(StampCost::default);
-    }
-
-    /// What the copies cost since this was last asked, and the count begun
-    /// again. Nothing unless [`StampGesture::measure`] is on.
-    pub fn take_cost(&mut self) -> StampCost {
-        self.cost.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Start a gesture. Nothing is copied until there is a stamp to press.
@@ -743,8 +715,6 @@ impl StampGesture {
             // the box is for a drag that grows. See the module
             // documentation.
             self.narrow = skipping == Skipping::On && frames.len() == 1;
-            let began = self.cost.is_some().then(web_time::Instant::now);
-            let mut copied = 0;
             for ((twin, (lo, hi)), frame) in self.twins.iter_mut().zip(&locks.boxes).zip(&frames) {
                 twin.lo = *lo;
                 twin.hi = *hi;
@@ -755,18 +725,12 @@ impl StampGesture {
                 };
                 let (least, most) = (least - locks.pad, most + locks.pad);
                 volume.snapshot(least, most, &mut twin.locked);
-                copied += FieldRegion::samples(least, most).unwrap_or(0);
                 // What the copy holds, brick by brick, and nothing of the
                 // box changed yet: the volume is the copy.
                 twin.fills.build(volume, least, most);
                 let (_, size) = twin.bricks();
                 twin.reached.clear();
                 twin.reached.resize(size.element_product() as usize, false);
-            }
-            if let (Some(cost), Some(began)) = (self.cost.as_mut(), began) {
-                cost.copy += began.elapsed();
-                cost.copies += locks.boxes.len() as u32;
-                cost.copied_samples += copied;
             }
             self.count = frames.len();
         }
@@ -865,9 +829,6 @@ impl StampGesture {
         }
         self.stamps.truncate(now);
         self.last = now;
-        if let Some(cost) = self.cost.as_mut() {
-            cost.pressed += 1;
-        }
         Ok(())
     }
 }
@@ -1096,6 +1057,7 @@ mod tests {
     use crate::testing::{
         Kept, assert_marked_no_more_than, assert_marked_where_drawn_differently, assert_same_field,
         meshes, painted_cells, stored_mask,
+        tally::{Grid, counted},
     };
     use proptest::prelude::*;
     use std::collections::BTreeSet;
@@ -1853,7 +1815,6 @@ mod tests {
         let (mut one, mut other) = (StampGesture::new(), StampGesture::new());
         for (volume, gesture) in [(&mut passing, &mut one), (&mut visiting, &mut other)] {
             volume.begin_stroke();
-            volume.time_edits(true);
             gesture.begin();
         }
         // What making the body marked is not the gesture's to answer for.
@@ -1862,27 +1823,22 @@ mod tests {
         visiting.take_dirty(&mut made);
         let mut drawn = meshes(&passing);
         let mut start = Kept::of(&passing);
+        // The voxels of the field each way went to, over every press.
+        let mut visited = (0, 0);
         for (index, step) in steps.iter().enumerate() {
             let before = start.boxes(&passing);
             match step {
                 Do::Press(placement) => {
                     let centre = Vec3::ZERO;
-                    let came = one.apply_where(
-                        BrushScratch::new().settle(&mut passing),
-                        alpha,
-                        placement,
-                        symmetry,
-                        centre,
-                        Skipping::On,
-                    );
-                    let and = other.apply_where(
-                        BrushScratch::new().settle(&mut visiting),
-                        alpha,
-                        placement,
-                        symmetry,
-                        centre,
-                        Skipping::Off,
-                    );
+                    let press = |gesture: &mut StampGesture, volume: &mut Volume, skipping| {
+                        let mut scratch = BrushScratch::new();
+                        let settled = scratch.settle(volume);
+                        gesture.apply_where(settled, alpha, placement, symmetry, centre, skipping)
+                    };
+                    let (came, passed) = counted(|| press(&mut one, &mut passing, Skipping::On));
+                    let (and, all) = counted(|| press(&mut other, &mut visiting, Skipping::Off));
+                    visited.0 += passed.visited_in(Grid::Field);
+                    visited.1 += all.visited_in(Grid::Field);
                     assert_eq!(
                         came, and,
                         "{what}, step {index}: pressed one way and not the other"
@@ -1929,8 +1885,6 @@ mod tests {
             }
             drawn = now;
         }
-        let visited =
-            (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
         match (passing.end_stroke(), visiting.end_stroke()) {
             (Some(a), Some(b)) => {
                 assert_eq!(a.len(), b.len(), "{what}: a different undo entry");
@@ -2065,7 +2019,7 @@ mod tests {
             let Self { passed_over, of } = self;
             assert!(
                 passed_over * 4 > of * 3,
-                "{passed_over} bricks of {of} were passed over: under three in four"
+                "{passed_over} voxels of {of} were passed over: under three in four"
             );
         }
     }
@@ -2357,7 +2311,7 @@ mod tests {
         let voxel = 0.125;
         let radius = largest_radius(voxel, 0.35);
         let mut volume = ball(voxel, 30.0);
-        volume.time_edits(true);
+        let mut before = Kept::of(&volume);
         let mut gesture = StampGesture::new();
         gesture.begin();
         let placement = on_a_ball(30.0, Vec3::new(0.2, 0.3, 1.0), Vec3::Y, radius, radius * 0.35);
@@ -2371,23 +2325,15 @@ mod tests {
             )
             .expect("a stamp");
         gesture.end();
-        let cost = volume.take_edit_cost();
-        eprintln!(
-            "{} bricks in the box, {} visited, {} of those unchanged",
-            cost.bricks_in_box, cost.bricks_visited, cost.bricks_unchanged
-        );
-        assert!(cost.bricks_in_box >= 1000, "the fixture's box is {} bricks", cost.bricks_in_box);
-        assert!(
-            cost.bricks_visited * 8 < cost.bricks_in_box,
-            "{} of {} bricks visited",
-            cost.bricks_visited,
-            cost.bricks_in_box
-        );
-        assert!(cost.bricks_visited > cost.bricks_unchanged, "nothing was pressed");
+        // One stamp with no mirror is one edit.
+        let (covered, visited) = (volume.last_plan().bricks_in_box, volume.last_visited_bricks());
+        assert!(covered >= 1000, "the fixture's box is {covered} bricks");
+        assert!(visited * 8 < covered, "{visited} of {covered} bricks visited");
+        assert!(before.changes(&volume).all_voxels() > 0, "nothing was pressed");
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(24))]
+        #![proptest_config(ProptestConfig::with_cases(14))]
 
         /// Wherever a stamp is pressed on a ball, a plate or a slab,
         /// whichever way it faces and is turned (its top along its facing

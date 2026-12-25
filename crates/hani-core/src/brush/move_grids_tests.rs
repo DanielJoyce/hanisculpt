@@ -21,6 +21,7 @@ use crate::mask::PROTECTED;
 use crate::paint::layers::Blend;
 use crate::testing::tally::{Grid, Tally, counted};
 use crate::testing::{Marks, same_grids};
+use crate::volume::plan::Visit;
 use crate::volume::without_settled;
 
 const CENTRE: Vec3 = Vec3::splat(48.0);
@@ -78,6 +79,20 @@ fn body(masking: Masking, inverted: bool) -> Volume {
     // As a stroke leaves them: a brick of one value is one.
     volume.mask_mut_unrecorded().collapse();
     volume.edit_each_layer(|volume, _| volume.paint_mut().collapse());
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// `volume` after a Move by `drag` that rounds to no whole voxel, so that the
+/// next one starts from paint that has drifted (`paint/drift.rs`).
+fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volume {
+    volume.begin_stroke();
+    let mut stroke = MoveStroke::new();
+    let mut scratch = BrushScratch::new();
+    stroke.begin(scratch.settle(&mut volume), brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
+    stroke.end();
+    volume.end_stroke();
     volume.take_dirty(&mut Vec::new());
     volume
 }
@@ -180,9 +195,10 @@ proptest! {
         radius in 8.0_f32..30.0,
         out in prop::array::uniform3(-20.0_f32..20.0),
         back in prop_oneof![Just(0.0_f32), 0.0_f32..0.6],
+        earlier in prop::array::uniform3(-3.0_f32..3.0),
     ) {
-        let start = body(masking, inverted);
         let brush = Brush { kind: BrushKind::Move, radius, strength: 0.9, ..Brush::default() };
+        let start = drifted(body(masking, inverted), (&brush, at), Vec3::from_array(earlier));
         let out = Vec3::from_array(out);
         let drags = [out * 0.5, out, out * back];
         let agreed = both_ways(&start, (&brush, at), symmetry, &drags);
@@ -290,4 +306,29 @@ fn a_move_far_from_the_mask_and_the_paint_visits_neither() {
         assert!(all.visited_in(grid) > 0, "{grid:?}: the oracle visited nothing");
         assert_eq!(some.visited_in(grid), 0, "{grid:?}: visited for nothing");
     }
+}
+
+/// Paint that has drifted by more than a voxel is taken from further than the
+/// warp reads, over a border between bricks: the bare brick by it is opened as
+/// far in as that.
+#[test]
+fn a_brick_beside_paint_that_has_drifted_is_opened() {
+    let mut start = Volume::new(1.0);
+    start.seed_sphere(CENTRE, RADIUS);
+    let (lo, hi) = (IVec3::new(64, 8, 8), IVec3::splat(88));
+    start.edit_paint(lo, hi, |_, _, _, _| [200, 40, 30, 255]);
+    let mut visits: Vec<Visit<()>> = (start.brick_coords())
+        .map(|coord| Visit { coord, lo: coord.origin(), hi: coord.max_voxel(), state: () })
+        .collect();
+    start.edit_drift(&mut visits, |_| Some(Vec3::X * -1.5));
+
+    // Wide enough that the brick lies whole inside its box: one that does not
+    // is opened from end to end.
+    let at = CENTRE + Vec3::new(16.0, 25.4, 0.0);
+    let brush = Brush { kind: BrushKind::Move, radius: 40.0, strength: 0.9, ..Brush::default() };
+    let off = (Symmetry::OFF, Vec3::ZERO);
+    let ([moved, ..], _) = moved(&start, (&brush, at), off, &[Vec3::Z * 3.0], Skipping::On);
+    let near = |x: i32| (60..86).any(|y| moved.paint().at(IVec3::new(x, y, 48)) != [0; 4]);
+    assert!(near(62), "the paint did not come over the border");
+    both_ways(&start, (&brush, at), off, &[Vec3::Z * 3.0]).expect("the same");
 }

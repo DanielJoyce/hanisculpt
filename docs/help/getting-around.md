@@ -26,6 +26,12 @@ Extract, the voxel size, the print size) is on the Model tab of Sculpt,
 Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
+Smoothing a whole body and making the voxels finer or coarser are worked out
+while you go on: the status line says how far they are, and **Stop** beside
+it gives them up and leaves the model as it was. Changing the model before
+they are done gives them up too, and the status line says so. In the browser
+they are done at once, and there is no Stop.
+
 Rest the pointer on a button to see what it does.
 
 ## The window
@@ -667,11 +673,15 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   leaves it to be offered again. Several waiting are offered the newest
   first. It is written in the background, about every two minutes, begun
   when your hand has been still for three seconds; you can go on working,
-  and what you do after it began goes in the next one. A sculpt that takes
-  more than half the memory ceiling (below) is the exception: what you do
-  to it can stop the saving aside, which then begins again when you next
-  pause. If the saving aside fails, on a full disk say, the status line
-  says so once, and it is tried again every two minutes or so. With nine
+  and what you do after it began goes in the next one. The exception is
+  what you do when the memory ceiling (below) has no room for the sculpt
+  and the copy being written, which a sculpt of more than half the ceiling
+  never has: it stops the saving aside, which then begins again when you
+  next pause. If the saving aside fails, on a full disk say or because its
+  folder is gone, the status line says so once, and it is tried again every
+  two minutes or so and goes through once the disk or the folder is back.
+  It does not say so over a save of yours that failed: that stays on the
+  status line until something you do is said there. With nine
   waiting nothing more is saved aside, and the status line says the autosave
   is off until you recover or discard one. Quitting
   without saving, when you choose to let the work go, leaves no autosave
@@ -696,7 +706,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
   the save; if it fails, they do not go ahead. A sculpt that takes more
   than half the memory ceiling (below) is saved with the window held until
-  the file is down.
+  the file is down, and a change that would take the sculpt and the copy
+  being written past the ceiling waits for the save first.
 - *Open* and *Import* ask about work not saved before you choose a file,
   and again when it comes in if you have changed something since.
 - A save is written beside the file and put in its place only when it is

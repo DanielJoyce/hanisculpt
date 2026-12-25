@@ -20,6 +20,7 @@ that went wrong.
 | `scripts/test_cost.py` | script | in CI, what each test binary cost in processor time, held to the caps written in it |
 | `scripts/gate_names.py` | script | which test binaries have a test of a name, read from the sources; `gate.sh --tests` builds those |
 | `scripts/changelog.py` | script | puts the entries of `changelog.d/` together: for the notes of the `beta`, and into `CHANGELOG.md` at a release; in CI, says whether the version is one the branch may have |
+| `scripts/draft_release.py` | script | in `release.yml` on a release branch: whether the commit may be released, and the draft of it |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
 | `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |
@@ -33,6 +34,7 @@ that went wrong.
 | `/fix-queue` | `.claude/skills/` | the lead's loop over a list of tickets |
 | `/land` | `.claude/skills/` | the merge and everything after it |
 | `/tidy` | `.claude/skills/` | clears what finished work left, and lists what is stale |
+| `/release` | `.claude/skills/` | takes a named release as far as a draft, by `docs/RELEASING.md`, when the maintainer says so |
 | `/park` | `.claude/skills/` | sets unfinished work aside so that another session can read it |
 | issue 299 | GitHub | the one list of what was merged without being seen on a screen |
 
@@ -293,6 +295,11 @@ file made and taken away again meanwhile is not seen by either.
   (issue 301) and the pull request changed no code, but that was luck. The
   hook now runs `gh pr checks` before every `gh pr merge` and puts the merge
   to the person when they are not green.
+- **A release run from before pull request 748 is not run again.** GitHub
+  repeats a run with the scripts of its own commit. Those of run 215 and
+  after, up to that merge, sign whatever build they are given above the live
+  manifest, and every copy would go back to it. A later run that is old stops
+  by itself.
 - **A ticket is read against `main` before it is picked.** A ticket here
   is often left open after the fault in its title was mended (277 stayed
   open after pull request 280 merged), and many were read from the code as

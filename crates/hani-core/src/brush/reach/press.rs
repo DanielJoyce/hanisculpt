@@ -47,7 +47,7 @@ use glam::IVec3;
 
 use super::{Further, ReachScratch, Shape, coming_in, reach_voxels, smoothed, tidy};
 use crate::brick::{BRICK_DIM, Brick, INSIDE, NARROW_BAND, OUTSIDE};
-use crate::progress::{Progress, Steps};
+use crate::progress::{Progress, Steps, Stretch};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -89,22 +89,24 @@ impl Volume {
     /// what the mask protects: see `brush/reach/press.rs`.
     #[contracts::debug_requires(!self.is_recording(), "a stroke is already open on this body")]
     pub fn smooth_all_over(&mut self, strength: f32) -> SmoothedAllOver {
-        self.smooth_all_over_telling(strength, &Progress::default())
+        self.smooth_all_over_telling(strength, Progress::default().whole())
+            .expect("nobody stopped it")
     }
 
     /// [`Volume::smooth_all_over`], saying how far through it is in
-    /// `progress` as it goes: each piece written, then each piece's voxels
-    /// near nought looked at.
+    /// `telling` as it goes: each piece written, then each piece's voxels
+    /// near nought looked at. `None` if it was stopped, and the body is then
+    /// smoothed in part, with no record of it: for a copy, to be thrown away.
     #[contracts::debug_requires(!self.is_recording(), "a stroke is already open on this body")]
     pub fn smooth_all_over_telling(
         &mut self,
         strength: f32,
-        progress: &Progress,
-    ) -> SmoothedAllOver {
+        telling: Stretch<'_>,
+    ) -> Option<SmoothedAllOver> {
         // The one rule for how hard a stamp bites, at a pressure of 1.
         let strength = crate::brush::gain(strength, 1.0);
         if strength <= 0.0 {
-            return SmoothedAllOver { edit: None, pieces: 0 };
+            return Some(SmoothedAllOver { edit: None, pieces: 0 });
         }
         // The pieces with surface in them or beside them. A piece of nothing
         // but the deep inside or the far outside has nothing to smooth.
@@ -162,7 +164,7 @@ impl Volume {
 
         // Each piece counted twice for its writes and once for its voxels
         // near nought: the writes are four times over.
-        let steps = Steps::new(progress, pieces.len() * 3);
+        let steps = Steps::new(telling, pieces.len() * 3);
 
         let mut scratch = ReachScratch::default();
         let mut region = FieldRegion::new();
@@ -181,10 +183,17 @@ impl Volume {
         };
         self.begin_stroke();
         for &piece in &pieces {
+            if !steps.goes_on() {
+                break;
+            }
             steps.step(2);
             let (lo, hi) = box_of(piece);
             let shape = (degree > 0.0).then(|| copy_of(self, piece, true, &mut scratch));
             for sweep in 0..PRESS_SWEEPS {
+                // Of a piece this wide a sweep is as long as can be waited for.
+                if !steps.goes_on() {
+                    break;
+                }
                 if sweep == 0 {
                     self.snapshot_before(lo, hi, &mut region);
                 } else {
@@ -231,6 +240,9 @@ impl Volume {
             }
         };
         for &piece in &pieces {
+            if !steps.goes_on() {
+                break;
+            }
             steps.step(1);
             let (lo, hi) = box_of(piece);
             self.snapshot(lo, hi, &mut region);
@@ -253,10 +265,39 @@ impl Volume {
                 },
             );
         }
-        if let Some((low, high)) = self.world_bounds() {
+        if steps.goes_on()
+            && let Some((low, high)) = self.world_bounds()
+        {
             let (lo, hi) = self.voxel_bounds(low, high);
-            self.carry_paint_onto_new_surface(lo, hi);
+            self.carry_paint_while(lo, hi, || steps.goes_on());
         }
-        SmoothedAllOver { edit: self.end_stroke(), pieces: pieces.len() }
+        let edit = self.end_stroke();
+        steps.goes_on().then_some(SmoothedAllOver { edit, pieces: pieces.len() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+
+    use super::*;
+
+    /// In both of its loops, and with no stroke left open on the body.
+    #[test]
+    fn a_stop_is_heard_between_two_pieces() {
+        let ball = || {
+            let mut volume = Volume::new(0.5);
+            volume.seed_sphere(Vec3::ZERO, 40.0);
+            volume
+        };
+        // A piece is up to two steps, of three for each there is.
+        let piece = 2000 / (3 * ball().smooth_all_over(1.0).pieces as u32) + 1;
+        for at in [1, 200, 500, 700, 900] {
+            let mut volume = ball();
+            let progress = Progress::that_stops_at(at);
+            assert!(volume.smooth_all_over_telling(1.0, progress.whole()).is_none(), "at {at}");
+            assert!(progress.thousandths() <= at + piece, "went on to {}", progress.thousandths());
+            assert!(!volume.is_recording(), "a stroke is left open");
+        }
     }
 }

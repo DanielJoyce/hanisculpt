@@ -637,6 +637,7 @@ mod tests {
     use super::super::phases::Phase;
     use super::*;
     use crate::tablet::Tablet;
+    use hani_core::testing::tally;
 
     const SIZE: [f32; 2] = [800.0, 600.0];
 
@@ -930,13 +931,17 @@ mod tests {
             // with Creases off and on, whose shading is meshed with the rest
             // and reaches a voxel further (`hani_core::mesh::MESH_REACH`); and
             // Draw over a partial mask, which reads a mask byte a voxel, with
-            // Creases off alone, as it is there to watch the mask's cost.
+            // Creases off alone, as it is there to watch the mask's cost; and
+            // Move, which carries the mask and the paint with the field, over
+            // each of the two (issue 503). The ball is not painted.
             for (kind, masked, creases) in [
                 (hani_core::BrushKind::Draw, false, false),
                 (hani_core::BrushKind::Draw, false, true),
                 (hani_core::BrushKind::Smooth, false, false),
                 (hani_core::BrushKind::Smooth, false, true),
                 (hani_core::BrushKind::Draw, true, false),
+                (hani_core::BrushKind::Move, false, false),
+                (hani_core::BrushKind::Move, true, false),
             ] {
                 let mut app = app();
                 if voxel != super::super::VOXEL_SIZE_MM {
@@ -982,35 +987,32 @@ mod tests {
         }
     }
 
-    /// One frame of a stroke played a step at a time, with what the volume
-    /// and the stamp's gesture said of the edits in it.
+    /// One frame of a stroke played a step at a time, with what the engine's
+    /// clock says of it.
     struct Costed {
         frame: Frame,
         /// From the frame before to the end of this one's tick: its moves
         /// and the tick, whole.
         whole_ms: f32,
-        edit: hani_core::EditCost,
-        stamp: hani_core::brush::stamp::StampCost,
+        spent: tally::Spent,
     }
 
     /// Play `recording` as the application takes it, a message a step, and
     /// keep what each frame cost by its parts. `replay_now`, with the
-    /// volume's and the gesture's own clocks read at every frame.
+    /// engine's clock ([`tally::clock`]) read at every frame.
     fn costed(app: &mut Hani, recording: &Recording) -> Vec<Costed> {
-        app.doc.active_volume_mut().time_edits(true);
-        app.studio.measure_stamps();
         // As the application has it for its window: a row is laid a
         // frame's worth to a frame. See `app/rows.rs`.
         app.studio.rows.budget = Some(super::super::rows::A_FRAMES_WORTH);
         let mut frames = Vec::new();
+        tally::clock(true);
         let mut began = Instant::now();
         let mut frame = |app: &mut Hani| {
             drop(app.update(Message::Frame));
             frames.push(Costed {
                 frame: app.phases.last(),
                 whole_ms: began.elapsed().as_secs_f32() * 1000.0,
-                edit: app.doc.active_volume_mut().take_edit_cost(),
-                stamp: app.studio.take_stamp_cost(),
+                spent: tally::spent(),
             });
             began = Instant::now();
         };
@@ -1025,32 +1027,29 @@ mod tests {
         while app.rows_owed() {
             frame(app);
         }
-        app.doc.active_volume_mut().time_edits(false);
+        tally::clock(false);
         frames
     }
 
     /// A table of a costed stroke: by part, over the frames that laid a
     /// stamp, the total, the middle, the ninety-fifth in a hundred and the
-    /// worst; then the longest frame of all, and what the edits visited.
+    /// worst; then the longest frame of all.
     fn costed_table(frames: &[Costed]) -> String {
         fn ms(time: std::time::Duration) -> f32 {
             time.as_secs_f32() * 1000.0
         }
+        fn visiting(costed: &Costed) -> f32 {
+            ms(costed.spent.visiting.iter().sum())
+        }
         fn parts(costed: &Costed) -> f32 {
-            ms(costed.stamp.copy)
-                + ms(costed.edit.plan)
-                + ms(costed.edit.record)
-                + ms(costed.edit.write)
-                + ms(costed.edit.settle)
+            ms(costed.spent.copying) + visiting(costed) + ms(costed.spent.scanning)
         }
         type Part = fn(&Costed) -> f32;
-        let rows: [(&str, Part); 10] = [
+        let rows: [(&str, Part); 8] = [
             ("pick", |costed| costed.frame.of(Phase::Pick)),
-            ("copy", |costed| ms(costed.stamp.copy)),
-            ("plan", |costed| ms(costed.edit.plan)),
-            ("undo record", |costed| ms(costed.edit.record)),
-            ("write", |costed| ms(costed.edit.write)),
-            ("put back", |costed| ms(costed.edit.settle)),
+            ("copying", |costed| ms(costed.spent.copying)),
+            ("visiting", visiting),
+            ("scanning", |costed| ms(costed.spent.scanning)),
             ("edit, the rest", |costed| (costed.frame.of(Phase::Edit) - parts(costed)).max(0.0)),
             ("remesh", |costed| costed.frame.of(Phase::Remesh)),
             ("finish", |costed| costed.frame.of(Phase::Finish)),
@@ -1106,18 +1105,6 @@ mod tests {
         text.push_str(&format!(
             "frames that laid stamps and meshed none of them: {unmeshed}; frames that laid \
              stamps after the release: {after}\n"
-        ));
-        let sum = |of: fn(&Costed) -> i64| frames.iter().map(of).sum::<i64>();
-        text.push_str(&format!(
-            "{} edits: {} bricks in their boxes, {} visited, {} of those unchanged; {:.2} \
-             million voxels visited; {} copies of {:.2} million samples\n",
-            sum(|costed| i64::from(costed.edit.edits)),
-            sum(|costed| costed.edit.bricks_in_box as i64),
-            sum(|costed| costed.edit.bricks_visited as i64),
-            sum(|costed| costed.edit.bricks_unchanged as i64),
-            sum(|costed| costed.edit.voxels_visited) as f64 / 1.0e6,
-            sum(|costed| i64::from(costed.stamp.copies)),
-            sum(|costed| costed.stamp.copied_samples) as f64 / 1.0e6,
         ));
         text
     }

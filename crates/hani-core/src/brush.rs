@@ -409,6 +409,10 @@ mod twins_tests;
 #[cfg(test)]
 mod skip_both_ways_tests;
 
+// Where a Move leaves the paint, over many gestures (issue 503).
+#[cfg(test)]
+mod move_paint_tests;
+
 // A Move's three grids against the same, of every brick visited on one core.
 #[cfg(test)]
 mod move_grids_tests;

@@ -371,7 +371,14 @@ impl SharedFrame {
     /// first is exact and costs nothing, because none of the old slots survive
     /// the rebuild anyway. **The caller must mark everything dirty**, or the
     /// model leaves the GPU and does not come back.
+    ///
+    /// What is queued already goes with the slots, here and now, as in
+    /// [`SharedFrame::forget_body`]: it is of the model that is being replaced,
+    /// and uploaded into the emptied pool it would stay on the screen wherever
+    /// the new model has no brick of its own to put over it. So whatever is
+    /// drawn after is published after this.
     pub fn request_pool_reset(&self) {
+        self.drop_queued(|_| true);
         self.reset_pool.store(true, std::sync::atomic::Ordering::Release);
     }
 
@@ -429,14 +436,20 @@ impl SharedFrame {
     /// a list read at the frame alone dropped them with the old ones, so that
     /// the body was in the list and not on the screen (issue 713).
     pub fn forget_body(&self, body: NodeId) {
+        self.drop_queued(|key| key.body == body);
+        self.forget.lock().expect("shared frame poisoned").push(body);
+    }
+
+    /// Take out of the queue the meshes `of` is true of, and keep their
+    /// buffers for others.
+    fn drop_queued(&self, of: impl Fn(&SlotKey) -> bool) {
         let mut pending = self.pending.lock().expect("shared frame poisoned");
         let mut spare = self.spare.lock().expect("shared frame poisoned");
-        for upload in pending.extract_if(.., |upload| upload.key.body == body) {
+        for upload in pending.extract_if(.., |upload| of(&upload.key)) {
             if spare.len() < MAX_SPARE_MESHES {
                 spare.push(upload.mesh);
             }
         }
-        self.forget.lock().expect("shared frame poisoned").push(body);
     }
 
     /// Drop a body's slots because its geometry MOVED, not because the body

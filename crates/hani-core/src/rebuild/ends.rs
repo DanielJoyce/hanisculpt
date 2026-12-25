@@ -29,7 +29,6 @@ use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
 use crate::mesh::MESH_REACH;
-use crate::shell::settled;
 use crate::volume::{Around, Lines, NO_BITS, Near, Settled, settled_lines};
 
 /// How far round a voxel all has to be at the same old end for it to be put at
@@ -40,46 +39,74 @@ use crate::volume::{Around, Lines, NO_BITS, Near, Settled, settled_lines};
 /// far from anything else is read by one.
 pub(super) const CLEAR: i32 = MESH_REACH as i32 + 1;
 
-/// What an old end has to be more than on the new lattice for a brick to be
-/// asked, before its voxels are made, whether all round it is at that end too:
-/// what it is at twice the voxel. From there the box of old voxels to be read
-/// for it costs what [`put_back`] is spared, or more (measured, both in
-/// `docs/PERFORMANCE.md`). The answer is the same to the bit.
-pub(super) const WORTH_ASKING: f32 = NARROW_BAND / 2.0;
-
 // And nothing is nearer than the end of the band says.
 const _: () = assert!(CLEAR as f32 >= NARROW_BAND, "a ray would step past what is nearer");
 
-/// Put the voxels of `built` that came from an end of the old band, and have
-/// nothing else within [`CLEAR`], at that end of the new one. `short` is what
-/// the two ends were rescaled to, the inside first. A brick that comes to one
-/// end throughout is kept as that, or not at all where it is outside.
+/// Which voxels of a brick of the new field are at an old end, `short` being
+/// what the two were rescaled to, the inside first. `None` for a brick of one
+/// value, which is one of those, or an end already.
 ///
-/// `built` is the whole of the new field: a brick that is not in it is empty.
-pub(super) fn put_back(built: &mut Vec<(BrickCoord, Brick)>, short: (f32, f32)) {
-    let lines: Vec<Option<Lines>> = built
-        .par_iter()
-        .map(|(_, brick)| match brick {
-            Brick::Uniform(_) => None,
-            Brick::Dense(data) => Some(Lines::at_or_past(data, short)),
-        })
-        .collect();
-    let around: FxHashMap<BrickCoord, Around<'_>> = built
+/// Taken as a brick is made, while its values are at hand: once every brick of
+/// a large body is made the first of them have long left the caches.
+pub(super) fn lines_of(brick: &Brick, short: (f32, f32)) -> Option<Box<Lines>> {
+    match brick {
+        Brick::Uniform(_) => None,
+        Brick::Dense(data) => Some(Box::new(Lines::at_or_past(data, short))),
+    }
+}
+
+/// The end of the new band on the side of `value`.
+fn end_of(value: f32) -> f32 {
+    if value < 0.0 { INSIDE } else { OUTSIDE }
+}
+
+/// Put the voxels of `row` whose bits are in `clear` at the end each is on the
+/// side of, a run of them at a time: a run is all at one end, each of its
+/// voxels being within [`CLEAR`] of the next.
+fn put_ends(row: &mut [f32; BRICK_DIM], clear: u32) {
+    let mut left = clear;
+    while left != 0 {
+        let from = left.trailing_zeros() as usize;
+        let run = (left >> from).trailing_ones() as usize;
+        let end = end_of(row[from]);
+        row[from..from + run].fill(end);
+        left &= !(u32::MAX >> (BRICK_DIM - run) << from);
+    }
+}
+
+/// `made` with every voxel that came from an end of the old band, and has
+/// nothing else within [`CLEAR`], at that end of the new one. A brick that
+/// comes to one end throughout is kept as that, or not at all where it is
+/// outside.
+///
+/// `made` is the whole of the new field, each brick with its [`lines_of`]: one
+/// that is not in it is empty. One that came from an end alone is that one
+/// value still, and is given voxels only where some of them stay as they are.
+/// `goes_on` is asked at each brick, and once it says no what is left is of no
+/// use to anyone.
+pub(super) fn put_back(
+    made: Vec<(BrickCoord, Brick, Option<Box<Lines>>)>,
+    goes_on: impl Fn() -> bool + Sync,
+) -> Vec<(BrickCoord, Brick)> {
+    let (bricks, lines): (Vec<_>, Vec<_>) =
+        made.into_iter().map(|(coord, brick, lines)| ((coord, brick), lines)).unzip();
+    let around: FxHashMap<BrickCoord, Around<'_>> = bricks
         .iter()
         .zip(&lines)
         .map(|((coord, brick), lines)| {
             let around = match (brick, lines) {
-                (Brick::Uniform(value), _) => Around::Fill(*value),
+                (Brick::Uniform(value), _) => Around::Fill(end_of(*value)),
                 (Brick::Dense(_), Some(lines)) => Around::Detail(lines),
                 (Brick::Dense(_), None) => unreachable!("every detailed brick has its lines"),
             };
             (*coord, around)
         })
         .collect();
-    *built = std::mem::take(built)
+    bricks
         .into_par_iter()
+        .filter(|_| goes_on())
         .filter_map(|(coord, mut brick)| {
-            if matches!(brick, Brick::Uniform(_)) {
+            if matches!(brick, Brick::Uniform(value) if value == end_of(value)) {
                 return Some((coord, brick));
             }
             let near = Near::round(coord, |coord| {
@@ -87,18 +114,61 @@ pub(super) fn put_back(built: &mut Vec<(BrickCoord, Brick)>, short: (f32, f32)) 
             });
             let mut clear = NO_BITS;
             settled_lines(near.all(), CLEAR, Settled::ends(true, true), &mut clear);
-            let data = brick.open();
-            for (row, bits) in data.as_chunks_mut::<BRICK_DIM>().0.iter_mut().zip(&clear) {
-                if *bits == 0 {
-                    continue;
-                }
-                for (x, value) in row.iter_mut().enumerate() {
-                    if bits >> x & 1 == 1 {
-                        *value = if *value < 0.0 { INSIDE } else { OUTSIDE };
-                    }
-                }
+            if clear.iter().all(|bits| *bits == u32::MAX) {
+                let first = match &brick {
+                    Brick::Uniform(value) => *value,
+                    Brick::Dense(data) => data[0],
+                };
+                let end = end_of(first);
+                return (end == INSIDE).then_some((coord, Brick::Uniform(end)));
             }
-            settled(brick).map(|brick| (coord, brick))
+            for (row, clear) in brick.open().as_chunks_mut::<BRICK_DIM>().0.iter_mut().zip(&clear) {
+                put_ends(row, *clear);
+            }
+            Some((coord, brick))
         })
-        .collect();
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// It asks at each brick, so that a stopped resample does not go over every
+    /// brick of the body once more (issue 679).
+    #[test]
+    fn it_asks_at_every_brick_whether_to_go_on() {
+        const BRICKS: usize = 40;
+        // How many were asked, and what is left, of a work wanted `times` times.
+        let after = |times: usize| {
+            let made = (0..BRICKS as i32)
+                .map(|x| (BrickCoord::new(x, 0, 0), Brick::Uniform(INSIDE / 2.0), None))
+                .collect();
+            let asked = AtomicUsize::new(0);
+            let built = put_back(made, || asked.fetch_add(1, Ordering::Relaxed) < times);
+            (asked.into_inner(), built.len())
+        };
+        assert_eq!(after(usize::MAX), (BRICKS, BRICKS));
+        // Stopped five bricks into it.
+        assert_eq!(after(5), (BRICKS, 5));
+    }
+
+    /// Runs of bits, to the ends of the row and past nothing.
+    #[test]
+    fn only_the_voxels_of_the_bits_are_put_at_their_end() {
+        for clear in [0, u32::MAX, 1, 1 << 31, 0xffff_0000, 0x0000_ffff, 0x8f00_70e1] {
+            let was: [f32; BRICK_DIM] =
+                std::array::from_fn(|x| if x < 12 { INSIDE } else { OUTSIDE } / 2.0);
+            // A run crosses from one end to the other nowhere.
+            let clear = clear & !(0b11 << 11);
+            let mut row = was;
+            put_ends(&mut row, clear);
+            for x in 0..BRICK_DIM {
+                let want = if clear >> x & 1 == 1 { was[x] * 2.0 } else { was[x] };
+                assert_eq!(row[x], want, "voxel {x} of {clear:032b}");
+            }
+        }
+    }
 }
