@@ -56,9 +56,11 @@
 //! up or half drawn goes with it, unspun, even with its button still down.
 
 use glam::Vec2;
+use hani_core::mesh::MeshedAhead;
 use iced::widget::{canvas, column, container, row};
 use iced::{Element, Length, Point};
 
+use super::long_work::{Of, Words, made_then_meshed};
 use super::measure::to_pixels;
 use super::part_tool::CutDrag;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
@@ -67,6 +69,13 @@ use crate::camera::OrbitCamera;
 use crate::message::{MeasureMessage, Message, PointerButton, RevolveMessage, SketchMessage};
 use crate::sketch::{OpenBeside, Shape, Sketch};
 use crate::theme;
+
+/// What a body made here is called.
+const REVOLVED: &str = "Revolved";
+
+/// How much of a revolve, in thousandths, is the filling of its voxels: the
+/// rest is the meshes. By `what_a_stop_takes` (`app/engine_profile.rs`).
+const FILLING: u32 = 850;
 
 /// How near the axis on the glass, either side, a point of a profile is
 /// put on the axis before it is spun, and an end of a Freehand line keeps
@@ -303,7 +312,6 @@ impl Hani {
     /// has it now. One undo entry, as every body made is. Whether it was
     /// made; the status line says why not.
     pub(super) fn revolve_sketch(&mut self, sketch: &Sketch) -> bool {
-        let started = web_time::Instant::now();
         let voxel_size = self.doc.voxel_size();
         let axis_x = self.revolve_axis_x();
         let stuck = axis_x.map(|x| stuck_to_the_axis(sketch, x));
@@ -327,23 +335,54 @@ impl Hani {
             profile,
             closed: sketch.closed,
         };
-        match hani_core::revolve::revolve(voxel_size, &how) {
-            Ok(volume) => {
-                let note = format!(
-                    "revolved {} line of {} points into a body ({:.0} ms)",
-                    if how.closed { "a closed" } else { "a" },
-                    how.profile.len(),
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
-                self.revolve = RevolveState::default();
-                self.add_made_body(None, "Revolved".to_string(), volume, note);
-                true
-            }
+        let spinning = match hani_core::revolve::spinning(voxel_size, &how) {
+            Ok(spinning) => spinning,
             Err(why) => {
                 self.status = format!("nothing revolved: {why}");
-                false
+                return false;
             }
+        };
+        self.revolve = RevolveState::default();
+        if self.has_no_room_for(REVOLVED) {
+            return true;
         }
+        let line = if how.closed { "a closed" } else { "a" };
+        let points = how.profile.len();
+        let begun_with = (self.doc.active(), self.history.revision());
+        let ahead = self.meshing_ahead();
+        let words = Words {
+            doing: "revolving".to_string(),
+            not_done: "nothing revolved".to_string(),
+            stopped: "the revolve stopped",
+            changed: "the whole model was replaced, turned or scaled",
+        };
+        self.begin_long_work(words, Of::NewBody, move |progress| {
+            let (filling, meshing) = made_then_meshed(ahead, FILLING);
+            let mut volume = spinning.spun(progress.stretch(filling))?;
+            let drawn = match ahead {
+                Some(cavity) => {
+                    // By any body's name: its own comes with its row.
+                    let mut bodies = [(begun_with.0, &mut volume)];
+                    Some(MeshedAhead::of(&mut bodies, cavity, progress.stretch(meshing))?)
+                }
+                None => None,
+            };
+            Some(Box::new(move |app: &mut Hani, took| {
+                let note = format!(
+                    "revolved {line} line of {points} points into a body ({:.0} ms)",
+                    took.as_secs_f64() * 1000.0
+                );
+                // In hand, unless something else has been taken up since.
+                let chosen = begun_with == (app.doc.active(), app.history.revision());
+                let name = REVOLVED.to_string();
+                if let Some(body) = app.add_made_body(name, volume, note, chosen)
+                    && let Some(drawn) = drawn
+                {
+                    app.publish_meshed(drawn.of_body(body));
+                }
+            }))
+        });
+        true
     }
 
     /// The layer over the viewport with the axis, while the tool is out.

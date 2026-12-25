@@ -250,6 +250,7 @@ fn take(app: &mut Hani, step: Step) {
         Step::Merge => {
             update(app, Message::BodyMergedDown);
             update(app, Message::BodyMergeConfirmed);
+            land_what_was_begun(app);
         }
         Step::SplitLoose => {
             update(app, Message::BodySplit);

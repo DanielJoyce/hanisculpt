@@ -4,7 +4,7 @@
 //! length, and what the resolution means for a print. Moved out of `app.rs`
 //! (issue 189).
 
-use super::long_work::{Of, Words};
+use super::long_work::{Of, Words, made_then_meshed};
 use super::*;
 
 /// Roughly what a consumer resin printer resolves in XY, in millimetres.
@@ -71,13 +71,13 @@ impl Hani {
             changed: "the model changed while it was being resampled",
         };
         self.begin_long_work(words, Of::Document, move |progress| {
-            let rebuilding = if ahead.is_some() { 0..REBUILDING } else { 0..1000 };
+            let (rebuilding, meshing) = made_then_meshed(ahead, REBUILDING);
             let resampled = copy.resampled(voxel_size, progress.stretch(rebuilding))?;
             // Here and not in the frame that lands it, which would hold the
             // window for it.
             drop(copy);
             let resampled = match ahead {
-                Some(cavity) => resampled.meshed(cavity, progress.stretch(REBUILDING..1000))?,
+                Some(cavity) => resampled.meshed(cavity, progress.stretch(meshing))?,
                 None => resampled,
             };
             Some(Box::new(move |app: &mut Hani, took| {
@@ -94,10 +94,6 @@ impl Hani {
         capped: Option<f32>,
         took: std::time::Duration,
     ) {
-        // A gizmo armed since holds a handle on a body that goes: put down,
-        // with nothing baked or this would not be the document that was
-        // copied, and armed again on the new one after this frame.
-        self.disarm_gizmo(true);
         // Every body at once, because they share the lattice: the old bricks
         // have to be cleared out of the renderer's pool, and after a resample
         // their coordinates mean something different, so they are marked in the
