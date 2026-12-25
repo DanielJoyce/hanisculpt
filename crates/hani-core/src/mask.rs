@@ -87,6 +87,8 @@ use crate::volume::{Altered, VolumeStats};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
+// Which voxels a stamp takes that stays on its side. See `mask/one_side.rs`.
+mod one_side;
 // A mask stroke that ends in the brush's own falloff. See `mask/stroke.rs`.
 pub mod stroke;
 

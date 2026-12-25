@@ -206,6 +206,15 @@ registry! {
         range: crate::camera::FOV_DEGREES,
     }
 
+    /// Whether the mask's brush goes through thin parts, and not only over the
+    /// side it is pressed on. `app/sketch_mask.rs`.
+    MASK_THROUGH: bool = {
+        file: SETTINGS,
+        key: "mask.through",
+        default: true,
+        range: (),
+    }
+
     /// Whether the view is in perspective, and not orthographic.
     /// `app/view_lens.rs`.
     PERSPECTIVE: bool = {

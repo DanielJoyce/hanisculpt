@@ -15,10 +15,17 @@
 //! Ctrl is. One apply is one undo entry, of the bricks of mask it changed,
 //! and the mask stays in hand.
 //!
+//! Brush has a Through of its own (issue 695): on, as it always was, a stamp
+//! masks both sides of a thin part, and off only the side it is pressed on
+//! (`hani_core::mask_stroke::MaskReach`). A stroke has the one it was pressed
+//! with. Kept as `settings::MASK_THROUGH`; a shape's Through is another
+//! choice, how deep a closed one goes, and has its own.
+//!
 //! Where the mask's keys meet the sketch's, the mask's win: Shift softens,
 //! so the mask's Line is not held to steps of 15 degrees as the cut's is.
 //! Ctrl unmasks, where with the cut it masks.
 
+use hani_core::mask_stroke::MaskReach;
 use hani_core::volume::RegionOp;
 use hani_core::{Change, Entry, NodeId};
 use iced::Element;
@@ -30,6 +37,7 @@ use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{HALFSPACE_FEATHER_VOXELS, Hani, Tool};
 use crate::message::{Message, SketchMessage};
+use crate::settings::MASK_THROUGH;
 use crate::sketch::Shape;
 
 /// How wide the mask's strip is on the bar: Brush besides the cut's four.
@@ -45,6 +53,11 @@ impl Hani {
     /// with Flip on, as the cut's is (`through_is_live`).
     pub(super) fn mask_through_is_live(&self) -> bool {
         self.sketch.settings.mask_shape != Some(Shape::Line) && !self.sketch.mask_flip
+    }
+
+    /// How far a stroke of the mask's brush begun now goes into the model.
+    pub(super) fn mask_reach(&self) -> MaskReach {
+        if self.settings.get(&MASK_THROUGH) { MaskReach::Through } else { MaskReach::OneSide }
     }
 
     /// What the mask's shape does, read as the brush reads its modifiers
@@ -136,8 +149,8 @@ impl Hani {
         self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
     }
 
-    /// The mask's controls on the bar: the strip, and with a shape chosen
-    /// its Edit, Flip and Through.
+    /// The mask's controls on the bar: the strip, with Brush chosen its
+    /// Through, and with a shape its Edit, Flip and Through.
     pub(super) fn mask_sketch_bar(&self) -> Vec<Element<'_, Message>> {
         let settings = self.sketch.settings;
         let mut controls: Vec<Element<'_, Message>> = vec![
@@ -152,6 +165,15 @@ impl Hani {
             .into(),
         ];
         if settings.mask_shape.is_none() {
+            let through = self.settings.get(&MASK_THROUGH);
+            controls.push(bar_toggle(
+                "Through",
+                through,
+                true,
+                Message::Sketch(SketchMessage::MaskBrushThrough(!through)),
+                "Mask both sides of a thin part. Off: only the side the brush is on",
+                None,
+            ));
             return controls;
         }
         controls.push(bar_toggle(
