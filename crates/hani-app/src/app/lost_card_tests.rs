@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::super::test_support::*;
 use super::*;
-use crate::message::{PointerButton, PointerEvent};
+use crate::message::{PointerButton, PointerEvent, WorkbenchMessage};
 use crate::viewport::DrawnForTests;
 
 /// The bytes the document would be saved as.
@@ -114,12 +114,20 @@ fn a_window_opened_again_is_sent_everything() {
     let mut old = DrawnForTests::new();
     app.shared.apply_for_tests(&mut old);
 
+    let Some(_lost) = crate::card::lost_for_tests("a window opened again") else {
+        return;
+    };
     update(&mut app, Message::CardLost);
+    assert!(!crate::card::is_lost(), "a later panic would be taken for a lost card");
     assert!(app.drag.is_none(), "a stroke is held whose release goes to a window closed");
     assert!(net_of(&app).expect("no net before the window goes") == saved_as(&app));
     app.shared.apply_for_tests(&mut old);
 
-    update(&mut app, Message::CardBack);
+    let task = app.update(Message::CardBack);
+    // Asked of the old window, it is not asked again without a reason, and
+    // there is no task.
+    let asks = iced_runtime::task::into_stream(task).is_some();
+    assert!(asks || !cfg!(target_os = "linux"), "the new window was not asked for the pen");
     let mut new = DrawnForTests::new();
     app.shared.apply_for_tests(&mut new);
     assert!(!new.is_empty() && new == old, "the new window does not draw what the old one did");
@@ -135,6 +143,8 @@ fn a_card_lost_twice_is_given_up() {
     let scratch = Scratch::new("card-twice");
     let mut app = lending_over(&scratch);
     pressed(&mut app);
+    // The flag is one for the process, and is lowered here.
+    let _turn = hani_gpu::testing::turn();
     update(&mut app, Message::CardLost);
     let report = crate::crash::report_path(&app.places).expect("a report's place");
     assert!(!report.exists(), "given up at the first loss");
@@ -147,4 +157,91 @@ fn a_card_lost_twice_is_given_up() {
     assert!(next.status.ends_with("is in File > Recover"), "{}", next.status);
     assert!(!next.crashed_last_session, "the build before is offered for the card's fault");
     assert!(next.lost_card.ended_the_last_session, "the welcome covers what is said");
+}
+
+/// With the workbench up, what is kept is the document set aside and not the
+/// piece to try a brush on.
+#[test]
+fn the_document_set_aside_is_what_is_kept() {
+    let scratch = Scratch::new("card-bench");
+    let mut app = lending_over(&scratch);
+    pressed(&mut app);
+    pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });
+    let document = digest(&app);
+    let opened = WorkbenchMessage::Opened(super::super::workbench::Piece::Ball);
+    update(&mut app, Message::Workbench(opened));
+    assert_ne!(digest(&app), document, "the piece is the document");
+    assert_eq!(rescued(), Some((false, Ok(()))));
+
+    let net = app.net.written().expect("a net").to_path_buf();
+    let mut kept = super::super::test_support::app();
+    kept.open_project(&net);
+    assert_eq!(digest(&kept), document, "what was kept is not the document: {}", kept.status);
+}
+
+/// An autosave under way as the card goes is of older work, and does not come
+/// to stand over what is kept then: the hook gives it up, and a loss between
+/// two frames stops it.
+#[test]
+fn an_older_autosave_does_not_land_after() {
+    let scratch = Scratch::new("card-older");
+    let mut app = lending_over(&scratch);
+    let begins_one_and_goes_on = |app: &mut Hani| {
+        pressed(app);
+        pointer(app, PointerEvent::Released { button: PointerButton::Left });
+        interval_and_pause_gone_by(app);
+        update(app, Message::Wake);
+        assert!(app.autosave.in_flight(), "no autosave was begun: {}", app.status);
+        pressed(app);
+        pointer(app, PointerEvent::Released { button: PointerButton::Left });
+    };
+
+    let held = HeldBack::of(&app);
+    begins_one_and_goes_on(&mut app);
+    assert_eq!(rescued(), Some((false, Ok(()))));
+    drop(held);
+    app.autosave.writer.settle_or_fail();
+    assert!(net_of(&app).expect("a net") == saved_as(&app), "the older autosave stands");
+
+    app.hear_the_autosave();
+    a_moment_at_the_writer(&app);
+    begins_one_and_goes_on(&mut app);
+    let _turn = hani_gpu::testing::turn();
+    update(&mut app, Message::CardLost);
+    assert!(!app.autosave.in_flight(), "the older autosave is still on its way");
+    assert!(net_of(&app).expect("a net") == saved_as(&app), "the older autosave stands");
+}
+
+/// A quit asked of the window that went, and an update installed since, close
+/// the one that is there, with the net dealt with as each has it.
+#[test]
+fn what_was_asked_of_the_old_window_closes_the_new() {
+    let gone = window::Id::unique();
+    let closes = |app: &mut Hani, message| {
+        let answers = answers_of(app.update(message));
+        let closed: Vec<_> = answers
+            .iter()
+            .filter_map(|action| match action {
+                iced_runtime::Action::Window(iced_runtime::window::Action::Close(id)) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, [the_window()], "not the window that is there");
+    };
+    for ends_with in [
+        Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard),
+        Message::UpdateInstalled(gone, Ok(2)),
+    ] {
+        let scratch = Scratch::new("card-quit");
+        let mut app = lending_over(&scratch);
+        pressed(&mut app);
+        pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });
+        update(&mut app, Message::CloseRequested(gone));
+        assert!(app.confirm.is_some(), "it did not ask");
+        closes(&mut app, ends_with);
+    }
+    // With nothing to ask about.
+    let scratch = Scratch::new("card-quit-saved");
+    closes(&mut lending_over(&scratch), Message::UpdateInstalled(gone, Ok(2)));
+    closes(&mut lending_over(&scratch), Message::CloseRequested(gone));
 }

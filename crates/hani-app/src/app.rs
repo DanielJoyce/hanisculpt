@@ -3359,7 +3359,7 @@ impl Hani {
                     ),
                 }
             }
-            Message::UpdateInstalled(id, outcome) => {
+            Message::UpdateInstalled(_, outcome) => {
                 self.installing_update = false;
                 match outcome {
                     // What changed while the update was put in place is
@@ -3373,9 +3373,9 @@ impl Hani {
                         if self.document_unsaved() {
                             // One still being written ends with the process.
                             self.autosave.writer.settle();
-                            return flushed.chain(iced::window::close(id));
+                            return flushed.chain(lifecycle::close_the_window());
                         }
-                        return flushed.chain(self.close_for_good(id));
+                        return flushed.chain(self.close_for_good());
                     }
                     // The install refused, and this is the one that has never
                     // been read: on Windows the swap completes and the relaunch

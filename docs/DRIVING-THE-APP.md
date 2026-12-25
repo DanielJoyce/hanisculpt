@@ -205,7 +205,9 @@ once, when it has drawn forty frames; draw a stroke or two to get there. No
 other build reads it.
 
 - `HANI_LOSE_CARD=between`: five seconds after that. Leave the window at
-  rest until then. It closes, opens again at the same size, and the status
+  rest until then: with a frame being drawn it can end as an ordinary crash,
+  with nothing kept, since a device destroyed is said to be lost only after it
+  has stopped working, where one truly lost is said to be so at once. It closes, opens again at the same size, and the status
   line says "the graphics card stopped and was started again". The stroke is
   there, and undo takes it back.
 - `HANI_LOSE_CARD=frame`: while that frame is drawn. The process ends with

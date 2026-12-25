@@ -97,6 +97,18 @@ pub fn lose_on_purpose(device: &wgpu::Device) {
     }
 }
 
+/// A device that has been lost, and is not seen to. No other test loses one
+/// for as long as it is kept: it has the turn at the graphics loader.
+#[cfg(test)]
+pub fn lost_for_tests(what: &str) -> Option<hani_gpu::testing::TestDevice> {
+    let test = hani_gpu::testing::device_or_skip(what)?;
+    watch(test.device());
+    test.device().destroy();
+    let _ = test.device().poll(wgpu::PollType::wait_indefinitely());
+    assert!(is_lost(), "the device went and nobody knows");
+    Some(test)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

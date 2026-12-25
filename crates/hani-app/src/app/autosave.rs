@@ -76,6 +76,12 @@ impl Autosave {
         self.under_way.is_some()
     }
 
+    /// The one under way, for whoever may have to give it up from outside an
+    /// update (`app/lost_card.rs`).
+    pub(super) fn writing(&self) -> Option<Writing> {
+        self.under_way.as_ref().map(|under_way| under_way.writing.clone())
+    }
+
     /// What the copy of one under way may come to hold of its own
     /// ([`Writing::copy_held`]): nothing once it is all encoded, with only the
     /// disk and the reading back to wait for.

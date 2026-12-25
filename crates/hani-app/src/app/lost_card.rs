@@ -24,7 +24,13 @@
 //! ([`Lendable`]) at the end of each update.
 //!
 //! **Neither tries for ever.** A card lost again within [`SOON`] is not asked
-//! a third time: the work is kept and the application ends.
+//! a third time: the work is kept and the application ends. That is a limit
+//! on how often and not on how many: a card lost each time a little over a
+//! minute after the start starts HaniSculpt again each time.
+//!
+//! A value held on a slider and not let go is not looked for: with everything
+//! else saved, it is in no net after a loss within a frame, and the file is
+//! whole.
 
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
@@ -38,6 +44,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::autosave::net_part;
+use super::lifecycle::close_the_window;
 use super::writer::{Copied, Unsaved, Writing};
 use crate::message::Message;
 
@@ -82,11 +89,17 @@ struct Work {
     ceiling: u64,
     /// The crash net's file, if there is anywhere to write one.
     net: Option<PathBuf>,
+    /// An autosave under way, which is of the document as it was before.
+    older: Option<Writing>,
 }
 
 impl Work {
     /// Write the crash net, and return when it is on the disk.
     fn keep(self) -> Result<(), Unsaved> {
+        // Or it could be put in place after this one, over it.
+        if let Some(older) = self.older {
+            older.give_up();
+        }
         let net = self.net.ok_or_else(|| Unsaved::written("there is nowhere to write it"))?;
         // Not there before the first autosave of all.
         if let Some(folder) = net.parent() {
@@ -178,6 +191,7 @@ impl Hani {
             state: self.project_state(),
             ceiling: self.ceiling,
             net: self.net.written().map(Into::into),
+            older: self.autosave.writing(),
         })
     }
 
@@ -198,7 +212,7 @@ impl Hani {
         let again = self.lost_card.last.replace(Instant::now());
         if again.is_some_and(|last| last.elapsed() < SOON) {
             crate::crash::report_a_lost_card(&self.places, "it was lost again at once", kept);
-            return paid.chain(window::latest().and_then(window::close));
+            return paid.chain(close_the_window());
         }
         paid.chain(window::latest().and_then(open_again))
     }
