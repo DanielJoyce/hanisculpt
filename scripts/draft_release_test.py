@@ -136,7 +136,8 @@ class ADraft(unittest.TestCase):
 
     def test_a_draft_that_cannot_be_made_costs_none_that_was_there(self):
         self.releases, self.fails = [DRAFT], "release create"
-        self.assertEqual(self.make()[0], 1)
+        status, said = self.make()
+        self.assertEqual((status, "There may be two drafts of v0.1.0" in said), (1, True), said)
         self.assertEqual([it[:2] for it in self.writes()], [["release", "create"]])
 
     def test_a_draft_published_meanwhile_is_left(self):
@@ -192,7 +193,18 @@ class ADraft(unittest.TestCase):
     def test_a_draft_that_could_not_be_taken_away_is_said(self):
         self.releases, self.fails = [DRAFT], "DELETE"
         status, said = self.make()
-        self.assertEqual((status, "failed" in said), (1, True), said)
+        self.assertEqual((status, "failed. There may be two drafts of v0.1.0" in said), (1, True), said)
+
+    def test_a_draft_that_is_left_keeps_no_other_from_being_looked_at(self):
+        self.releases = [DRAFT, DRAFT | {"id": 42}]
+        self.since = {41: DRAFT | {"draft": False}}
+        status, said = self.make()
+        self.assertEqual((status, "the draft 41 of v0.1.0 has been published" in said), (1, True), said)
+        self.assertEqual([it[-1] for it in self.writes()][1:], ["repos/someone/sculpt/releases/42"])
+        self.since, self.odd = {}, {"releases/41": {}}
+        status, said = self.make()
+        self.assertEqual((status, "two drafts of v0.1.0" in said), (1, True), said)
+        self.assertEqual(self.writes()[-1][-1], "repos/someone/sculpt/releases/42")
 
     def test_a_missing_platform_is_refused_before_a_draft_is_touched(self):
         self.releases = [DRAFT]
@@ -230,6 +242,20 @@ MAY = {
     "publish": WRITES + "\n      id-token: write\n      attestations: write",
 }
 
+# The steps of `draft`.
+DRAFTS = """
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/draft_release.py make dist"""
+
 
 class TheWorkflow(unittest.TestCase):
     """release.yml read as text: there is no reader of YAML to count on."""
@@ -258,7 +284,8 @@ class TheWorkflow(unittest.TestCase):
         releasing = "startsWith(github.ref, 'refs/heads/release/')"
         for name, condition in (("publish", "always() && github.ref == 'refs/heads/main'"), ("draft", releasing)):
             self.assertEqual(re.findall(r"\n    if: (.*)", jobs[name]), [condition])
-        self.assertEqual(re.findall(r" run: (.*)", jobs["draft"]), ["python3 scripts/draft_release.py make dist"])
+        # It can write, and GitHub would not stop it: every line of what it does.
+        self.assertEqual(jobs["draft"].partition("\n    steps:")[2].rstrip(), DRAFTS)
         self.assertTrue(
             jobs["plan"].rstrip().endswith(
                 f"\n        if: {releasing}\n        env:\n          GH_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}\n"
@@ -274,7 +301,7 @@ class TheWorkflow(unittest.TestCase):
 
     def test_a_road_to_the_beta_is_seen(self):
         """What the test above is to catch, put into the workflow by hand: the
-        first five were walked past until the review of #736."""
+        first seven were walked past until the reviews of #736."""
         self.assertTrue(self.passes(self.text))
         sweep = (
             "\n  {}:\n    if: always()\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n"
@@ -287,6 +314,13 @@ class TheWorkflow(unittest.TestCase):
             ("all of it for a job", "    permissions:\n      contents: read\n    steps:", "    permissions: write-all\n    steps:"),
             ("one group for all", "group: release-${{ github.ref }}", "group: release"),
             ("a commit not asked about", check, ""),
+            (
+                "an action in the draft",
+                "make dist\n",
+                "make dist\n      - uses: softprops/action-gh-release@v2\n        with:\n"
+                "          tag_name: beta\n          files: dist/*\n",
+            ),
+            ("a command on the next line", "make dist\n", "make dist\n      -\n        run: gh release delete beta\n"),
             ("a job", None, sweep.format("sweep")),
             ("a job in quotes", None, sweep.format('"sweep"')),
             ("one permission more", "      actions: read\n", "      actions: read\n      packages: write\n"),

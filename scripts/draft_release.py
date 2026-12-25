@@ -137,15 +137,24 @@ def drafts_to_replace(repository: str, tag: str) -> list:
     return [release["id"] for release in there]
 
 
-def take_away(repository: str, tag: str, draft: int) -> None:
+def perhaps_two(why: Exception, tag: str) -> str:
+    """`gh` leaves a draft whose packages did not all go up."""
+    return f"{why}. There may be two drafts of {tag}: start this run again, and publish neither"
+
+
+def take_away(repository: str, tag: str, draft: int) -> str | None:
     """By its number, and asked for again just before: the maintainer may have
-    published it since."""
+    published it since. Says why it is left, if it is."""
     path = f"repos/{repository}/releases/{draft}"
-    now = asked(path, dict)
-    if not now["draft"] or now["tag_name"] != tag:
-        raise Refused(f"the draft of {tag} that was there has been published or renamed: it is left, beside the new draft")
-    gh("api", "-X", "DELETE", path)
-    print(f"draft_release: took away the draft of {tag} that was there before")
+    try:
+        now = asked(path, dict)
+        if not now["draft"] or now["tag_name"] != tag:
+            return f"the draft {draft} of {tag} has been published or renamed: it is left, beside the new draft"
+        gh("api", "-X", "DELETE", path)
+    except (Refused, ValueError, KeyError) as why:
+        return perhaps_two(why, tag)
+    print(f"draft_release: took away the draft {draft} of {tag} that was there before")
+    return None
 
 
 def page(root: str, repository: str, version: str, commit: str) -> str:
@@ -189,13 +198,20 @@ def main(root: str, arguments: list) -> int:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md") as notes:
             notes.write(text)
             notes.flush()
-            said = gh(
-                *("release", "create", tag, "--repo", repository, "--draft", "--target", commit),
-                *("--title", f"HaniSculpt {version}", "--notes-file", notes.name, *packages),
-            )
+            try:
+                said = gh(
+                    *("release", "create", tag, "--repo", repository, "--draft", "--target", commit),
+                    *("--title", f"HaniSculpt {version}", "--notes-file", notes.name, *packages),
+                )
+            except Refused as why:
+                raise Refused(perhaps_two(why, tag)) from why
         print(f"draft_release: a draft of {tag}, for the maintainer to publish: {said.strip()}")
-        for draft in drafts:
-            take_away(repository, tag, draft)
+        # Each is looked at, whatever became of the one before it.
+        left = [why for why in [take_away(repository, tag, draft) for draft in drafts] if why]
+        for why in left:
+            print(f"::error::{why}")
+        if left:
+            return 1
     except (Refused, ValueError) as refused:
         print(f"::error::{refused}")
         return 1
