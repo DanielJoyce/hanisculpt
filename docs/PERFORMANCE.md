@@ -6009,10 +6009,11 @@ for passing the pool's slots between bodies in order with what is queued.
 
 ### A brick at rest is packed (issue 674, 2026-12-24)
 
-The project file wrote every brick of the shape whole, 131,072 bytes, and undo
-history held it so, though most of a brick is the two constants inside and
-outside. All of this was taken on a laptop with a person at it (i7-10850H, 6
-cores, 12 threads), in release, with the load said.
+The project file wrote every brick of the shape whole, 131,072 bytes, though
+most of a brick is the two constants inside and outside, and every brick of the
+mask. Undo history held the shape as runs, and the mask and the paint whole.
+All of this was taken on a laptop with a person at it (i7-10850H, 6 cores, 12
+threads), in release, with the load said.
 
 **Which coding.** Bytes a dense brick on average, how many times smaller that
 is, and the time to pack and to read every brick on one core, in ms, best of 3,

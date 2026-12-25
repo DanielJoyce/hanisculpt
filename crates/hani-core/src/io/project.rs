@@ -990,7 +990,6 @@ fn this_version(found: u16, wanted: u16) -> Result<()> {
 }
 
 /// The first sixty bytes: everything before the node table.
-///
 fn read_header(input: &mut impl Read) -> Result<Header> {
     let magic: [u8; 8] = read_exact(input)?;
     if &magic != MAGIC {
