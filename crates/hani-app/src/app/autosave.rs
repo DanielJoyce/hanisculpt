@@ -26,12 +26,14 @@
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
 use web_time::Instant;
 
 use contracts::{debug_ensures, debug_requires};
 use iced::Task;
 
 use super::Hani;
+use super::close_waits::PATIENCE;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
 use crate::files::{Links, Replacement};
 use crate::message::Message;
@@ -59,6 +61,11 @@ pub(super) struct Autosave {
     failure_said: bool,
 }
 
+/// How long an update that is in place waits for a net still being written, of
+/// work in no file, before the window closes without it. Longer than
+/// [`PATIENCE`], which is for what nobody wants any more.
+pub(super) const A_NETS_TIME: Duration = Duration::from_secs(30);
+
 impl Autosave {
     /// The document in place went into a file, or is another document: the
     /// next failure is said anew. The one place the flag is cleared, asked by
@@ -74,6 +81,12 @@ impl Autosave {
     /// Whether an autosave was begun and has yet to say what it came to.
     pub(super) fn in_flight(&self) -> bool {
         self.under_way.is_some()
+    }
+
+    /// The one under way, for whoever may have to give it up from outside an
+    /// update (`app/lost_card.rs`).
+    pub(super) fn writing(&self) -> Option<Writing> {
+        self.under_way.as_ref().map(|under_way| under_way.writing.clone())
     }
 
     /// What the copy of one under way may come to hold of its own
@@ -109,6 +122,13 @@ impl Autosave {
     pub(super) fn stop(&mut self) {
         self.give_up();
         self.writer.settle();
+    }
+
+    /// [`Self::stop`], waiting no longer than `most`: whether no thread is
+    /// writing.
+    pub(super) fn stop_within(&mut self, most: Duration) -> bool {
+        self.give_up();
+        self.writer.settle_within(most)
     }
 }
 
@@ -262,7 +282,12 @@ impl Hani {
     pub(super) fn may_change_the_document(&self, message: &Message) -> bool {
         match message {
             Message::Frame => self.a_frame_may_change_the_document(),
-            Message::SaveAnswered => false,
+            Message::SaveAnswered | Message::CloseAnswered(_) => false,
+            // Held until the saves are answered (`Hani::held_for_a_save`),
+            // so that a close waits for a disk that does not answer where
+            // it can be called off (`app/close_waits.rs`), and not here.
+            message if self.saves.under_way() && super::saving::waits_for_a_save(message) => false,
+            Message::WindowClose => false,
             Message::Pointer(event) => !self.only_hovers(event),
             _ => true,
         }
@@ -277,10 +302,16 @@ impl Hani {
         self.hear_the_autosave();
     }
 
-    /// Throw the crash net away, once its work is safely somewhere else.
+    /// Throw the crash net away, once its work is safely somewhere else, for
+    /// the window to close. On a disk that does not answer within
+    /// [`PATIENCE`] the net is left, and the next start offers it: to take it
+    /// away would wait for that disk too (issue 747).
     pub(super) fn clear_autosave(&mut self) {
         // A write in flight is of a document that is saved or let go.
-        self.autosave.stop();
+        if !self.autosave.stop_within(PATIENCE) {
+            log::warn!("the autosave given up is still being written, and is left");
+            return;
+        }
         // Only where this session writes: never a net that stands, offered
         // and not dealt with (issue 558), nor a refused net left at its name.
         if let Some(path) = self.net.written() {
@@ -453,6 +484,7 @@ mod tests {
         for (how, lands) in [
             ("a stroke", None),
             ("an undo", None),
+            ("a redo", None),
             ("a Smooth that lands", Some(smooth)),
             ("a resample that lands", Some(resample)),
         ] {
@@ -475,6 +507,7 @@ mod tests {
                     crate::app::test_support::settle_long_work(&mut app);
                 }
                 None if how == "an undo" => update(&mut app, Message::Undo),
+                None if how == "a redo" => update(&mut app, Message::Redo),
                 None => dab(&mut app, BrushKind::Draw),
             }
             assert!(!app.autosave.in_flight(), "{how} did not give the net up");
@@ -623,6 +656,18 @@ mod tests {
         assert!(net_of(&app) == as_it_began, "it is not the document as it began");
     }
 
+    /// A ball dragged out on the model and set down.
+    fn a_ball_set_down(app: &mut Hani, own_body: bool) {
+        let ball = crate::app::adding::Insert::Shape(hani_core::solid::Form::Ball);
+        update(app, Message::Add(crate::message::AddMessage::Chosen(Some(ball))));
+        update(app, Message::Add(crate::message::AddMessage::SeparateToggled(own_body)));
+        crate::app::test_support::press(app, centre_of_viewport());
+        let position = centre_of_viewport() + Vector::new(45.0, 10.0);
+        update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
+        update(app, Message::Frame);
+        crate::app::test_support::release(app);
+    }
+
     /// A net begun with room for its copy is given up by what makes the
     /// document grow past it, before it grows where that is known: a change
     /// the ceiling has room for without the copy is made, and is not made
@@ -656,31 +701,62 @@ mod tests {
         let added: Does =
             |app| update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
         let masked: Does = |app| update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
-        for (what, does) in [
-            ("a fill of paint", painted),
-            ("a coat of paint", coated),
-            ("a finer resample", resampled),
-            ("a duplicate", duplicated),
-            ("a body added", added),
-            ("a generated mask", masked),
+        let filtering: Does = |app| {
+            update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
+            update(app, Message::MaskFilterChosen(hani_core::MaskFilter::Grow));
+        };
+        let filtered: Does = |app| update(app, crate::app::test_support::amount_step(1.0));
+        let armed: Does = |app| {
+            update(app, Message::ToolChanged(Tool::Transform));
+            assert!(app.gizmo.is_some(), "{}", app.status);
+        };
+        let armed_on_a_folder: Does = |app| {
+            update(app, Message::BodyGrouped);
+            let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect("a folder").id;
+            update(app, Message::ToolChanged(Tool::Transform));
+            update(app, Message::BodySelected(folder));
+            assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(folder), "{}", app.status);
+        };
+        // As a handle would leave it, and made larger, so that it grows.
+        let baked: Does = |app| {
+            let gizmo = app.gizmo.as_mut().expect("armed");
+            gizmo.placement.scale = glam::Vec3::splat(1.2);
+            app.rebake_gizmo();
+        };
+        let nothing: Does = |_| {};
+        for (what, ready, does) in [
+            ("a fill of paint", nothing, painted),
+            ("a coat of paint", nothing, coated),
+            ("a finer resample", nothing, resampled),
+            ("a duplicate", nothing, duplicated),
+            ("a body added", nothing, added),
+            ("a generated mask", nothing, masked),
+            ("a mask's filter", filtering, filtered),
+            ("a shape set down", nothing, |app| a_ball_set_down(app, false)),
+            ("a shape set down as a body", nothing, |app| a_ball_set_down(app, true)),
+            ("a gizmo's bake", armed, baked),
+            ("a gizmo's bake of a folder", armed_on_a_folder, baked),
         ] {
             // What it comes to, from one that is not written.
             let (mut alone, _folder) = app("grows-alone");
-            let before = charged(&alone);
+            ready(&mut alone);
+            let (before, as_it_was) = (charged(&alone), bytes_of(&alone));
             does(&mut alone);
-            let after = charged(&alone);
-            assert!(after > before, "{what} takes no memory: {}", alone.status);
+            let (after, done) = (charged(&alone), bytes_of(&alone));
+            assert!(done != as_it_was, "{what} changed nothing: {}", alone.status);
 
             let (mut app, _directory) = app("grows");
+            ready(&mut app);
             assert_eq!(charged(&app), before);
             // Room for it alone, and for the copy beside the document as it
-            // is: one byte short of the two of them.
-            with_ceiling(&mut app, after + before - 1);
+            // is: one byte short of the two of them, or, of what is put in
+            // place of something as large, no more than those two.
+            with_ceiling(&mut app, before + before.max(after - 1));
             let _held = begun_and_held(&mut app);
             frame(&mut app);
             assert!(app.autosave.in_flight(), "{what}: given up with room for it");
             does(&mut app);
-            assert_eq!(charged(&app), after, "{what} was not done: {}", app.status);
+            assert!(bytes_of(&app) == done, "{what} was not done: {}", app.status);
             assert!(!app.autosave.in_flight(), "{what}: past the ceiling with the copy");
         }
     }

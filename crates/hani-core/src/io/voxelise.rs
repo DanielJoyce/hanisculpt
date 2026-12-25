@@ -2612,7 +2612,7 @@ mod preflight_calibration {
     /// conservative side without being absurd.
     #[test]
     fn the_preflight_estimate_brackets_what_actually_gets_built() {
-        for (radius, voxel) in [(20.0f32, 0.5f32), (40.0, 0.5), (10.0, 0.25)] {
+        for (radius, voxel) in [(15.0f32, 0.5f32), (30.0, 0.5), (7.5, 0.25)] {
             let mut seeded = Volume::new(voxel);
             seeded.seed_sphere(Vec3::ZERO, radius);
             seeded.mark_everything_dirty();

@@ -167,9 +167,13 @@ pub(super) struct Screen<'a> {
 impl<'a> Screen<'a> {
     /// `view` laid out on a screen [`WIDTH`] by [`HEIGHT`].
     pub(super) fn of(view: impl Into<Element<'a, Message>>) -> Self {
+        Self::sized(view, Size::new(WIDTH, HEIGHT))
+    }
+
+    /// `view` laid out in a window of `size`, for where things are in it.
+    pub(super) fn sized(view: impl Into<Element<'a, Message>>, size: Size) -> Self {
         let mut renderer = renderer();
-        let interface =
-            UserInterface::build(view, Size::new(WIDTH, HEIGHT), Cache::default(), &mut renderer);
+        let interface = UserInterface::build(view, size, Cache::default(), &mut renderer);
         Self { interface, renderer }
     }
 }

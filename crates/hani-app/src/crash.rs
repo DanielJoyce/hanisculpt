@@ -18,6 +18,12 @@
 //! already covered by the two-minute autosave and `File > Recover`; this covers
 //! the thing that had nothing at all.
 //!
+//! **But for a graphics card that stopped answering** (issue 739). There the
+//! cause is known and is not the document, which is only read while a frame is
+//! drawn and is lent to the hook for it: the hook keeps the work, says in the
+//! report that it was the card, and starts HaniSculpt again. See
+//! `app/lost_card.rs`.
+//!
 //! # Rules a panic hook has to keep
 //!
 //! **It must not panic.** A panic inside a panic hook aborts the process
@@ -49,9 +55,38 @@ const CRASH_FILE: &str = "last-crash.txt";
 /// goes on and says so; the report is written all the same, and says which.
 pub const OUTLIVED: &str = "long work";
 
-/// The first line of a report, by what the panic ended.
-const CRASHED: &str = "HaniSculpt crashed.";
-const WORK_STOPPED: &str = "HaniSculpt went on, but a long work in it stopped.";
+/// What a report is of, which its first line says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Crash,
+    /// A panic that ended a long work and nothing else.
+    WorkStopped,
+    /// The graphics card stopped answering, and what was in no file is in the
+    /// crash net.
+    CardLost,
+    /// The same, and it could not be kept.
+    CardLostUnkept,
+}
+
+impl Of {
+    const ALL: [Self; 4] = [Self::Crash, Self::WorkStopped, Self::CardLost, Self::CardLostUnkept];
+
+    fn first_line(self) -> &'static str {
+        match self {
+            Self::Crash => "HaniSculpt crashed.",
+            Self::WorkStopped => "HaniSculpt went on, but a long work in it stopped.",
+            Self::CardLost => "The graphics card stopped answering, and HaniSculpt ended.",
+            Self::CardLostUnkept => {
+                "The graphics card stopped answering, and the work could not be kept."
+            }
+        }
+    }
+
+    /// What `report` is of. A crash, where its first line says nothing else.
+    fn read(report: &str) -> Self {
+        Self::ALL.into_iter().find(|of| report.starts_with(of.first_line())).unwrap_or(Self::Crash)
+    }
+}
 
 /// How much of a report is kept.
 ///
@@ -64,6 +99,18 @@ const MAX_BYTES: usize = 64 * 1024;
 pub fn install() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if crate::card::is_lost() {
+            let places = crate::paths::Places::of_user();
+            let begin_again =
+                crate::app::rescue(|kept| report_a_lost_card(&places, payload_of(info), kept));
+            if let Some(begin_again) = begin_again {
+                previous(info);
+                // Not left to unwind: `wgpu` panics again on the way, which
+                // aborts.
+                begin_again.then(start_again);
+                std::process::exit(1);
+            }
+        }
         write_report(info);
         // Chained last, so the report exists even if the default hook decides
         // to abort.
@@ -73,22 +120,44 @@ pub fn install() {
 
 /// Compose the report and put it beside the autosave. Never fails loudly.
 fn write_report(info: &std::panic::PanicHookInfo<'_>) {
+    let of = match std::thread::current().name() {
+        Some(OUTLIVED) => Of::WorkStopped,
+        _ => Of::Crash,
+    };
+    let where_ = info.location().map(|at| (at.file().to_string(), at.line()));
+    let text = compose(of, payload_of(info), where_.as_ref().map(|(f, l)| (f.as_str(), *l)));
+    if let Some(path) = report_path(&crate::paths::Places::of_user()) {
+        let _ = put(&path, &text);
+    }
+}
+
+/// What a panic says.
+fn payload_of<'a>(info: &'a std::panic::PanicHookInfo<'_>) -> &'a str {
     // `payload_as_str` is not stable, so this is the two-cast dance every panic
     // hook does. A payload that is neither is not worth guessing at.
-    let payload = info
-        .payload()
+    info.payload()
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("(a panic payload that was neither &str nor String)");
-    let where_ = info.location().map(|at| (at.file().to_string(), at.line()));
-    let text = compose(
-        std::thread::current().name(),
-        payload,
-        where_.as_ref().map(|(f, l)| (f.as_str(), *l)),
-    );
-    if let Some(path) = report_path(&crate::paths::Places::of_user()) {
+        .unwrap_or("(a panic payload that was neither &str nor String)")
+}
+
+/// Leave word for the next start that the graphics card stopped answering,
+/// and what became of the work.
+pub fn report_a_lost_card(places: &crate::paths::Places, message: &str, kept: Result<(), String>) {
+    let text = match kept {
+        Ok(()) => compose(Of::CardLost, message, None),
+        Err(why) => compose(Of::CardLostUnkept, &format!("{why}\n{message}"), None),
+    };
+    if let Some(path) = report_path(places) {
         let _ = put(&path, &text);
+    }
+}
+
+/// Start the application again beside this one, which is about to end.
+fn start_again() {
+    if let Ok(target) = crate::update::apply::Target::resolve() {
+        let _ = crate::update::apply::relaunch(&target.path);
     }
 }
 
@@ -100,11 +169,9 @@ fn write_report(info: &std::panic::PanicHookInfo<'_>) {
 /// failing assertion during that window would be swallowed by this hook instead
 /// of printing. Testing the composition directly costs nothing and cannot mask
 /// a real failure.
-///
-/// `thread` is the name of the one that panicked.
-fn compose(thread: Option<&str>, payload: &str, at: Option<(&str, u32)>) -> String {
+fn compose(of: Of, payload: &str, at: Option<(&str, u32)>) -> String {
     let mut text = String::with_capacity(4096);
-    text.push_str(if thread == Some(OUTLIVED) { WORK_STOPPED } else { CRASHED });
+    text.push_str(of.first_line());
     text.push_str("\n\n");
     let _ = writeln!(text, "version: {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(text, "target:  {}", std::env::consts::ARCH);
@@ -163,12 +230,26 @@ pub fn take_pending(places: &crate::paths::Places) -> Option<String> {
 }
 
 /// What the next launch says of `report`, which is no crash if the session
-/// went on.
+/// went on, or if it was the graphics card that stopped.
 pub fn notice(report: &str) -> &'static str {
-    if report.starts_with(WORK_STOPPED) {
-        "a long work stopped in the last session: Help > Report a bug opens an issue for it"
-    } else {
-        "the last session crashed: Help > Report a bug opens an issue for it"
+    match Of::read(report) {
+        Of::Crash => "the last session crashed: Help > Report a bug opens an issue for it",
+        Of::WorkStopped => {
+            "a long work stopped in the last session: Help > Report a bug opens an issue for it"
+        }
+        Of::CardLost => "the graphics card stopped answering, and HaniSculpt had to start again",
+        Of::CardLostUnkept => {
+            "the graphics card stopped answering, and what was not saved could not be kept"
+        }
+    }
+}
+
+/// Whether `report` may be the build's own fault, and so a reason to offer
+/// the build before it.
+pub fn blames_the_build(report: &str) -> bool {
+    match Of::read(report) {
+        Of::Crash | Of::WorkStopped => true,
+        Of::CardLost | Of::CardLostUnkept => false,
     }
 }
 
@@ -209,12 +290,12 @@ mod tests {
     #[test]
     fn a_report_carries_the_panic_and_no_home_directory() {
         let text = compose(
-            Some("main"),
+            Of::Crash,
             "the field went missing at /home/somebody/Models/secret.hani",
             Some(("crates/hani-app/src/volume.rs", 42)),
         );
 
-        assert!(text.starts_with(CRASHED) && notice(&text).contains("crashed"), "{text}");
+        assert!(notice(&text).contains("crashed") && blames_the_build(&text), "{text}");
         assert!(text.contains("the field went missing"), "the message is missing: {text}");
         assert!(text.contains("volume.rs:42"), "the panic location is missing: {text}");
         assert!(text.contains("backtrace:"), "no backtrace was captured");
@@ -228,9 +309,30 @@ mod tests {
     /// nor the next launch says that the session crashed.
     #[test]
     fn a_long_work_that_stopped_is_not_called_a_crash() {
-        let text = compose(Some(OUTLIVED), "index out of bounds", None);
+        let text = compose(Of::WorkStopped, "index out of bounds", None);
         assert!(!text.contains("crashed") && text.contains("index out of bounds"), "{text}");
         assert!(notice(&text).starts_with("a long work stopped"), "{}", notice(&text));
+    }
+
+    /// A card that stopped answering is not called a crash and no other build
+    /// is offered for it; and work that was not kept is not said to have been.
+    #[test]
+    fn a_lost_card_is_not_called_a_crash() {
+        let folder = Scratch::new("card-lost");
+        let places = crate::paths::Places::under(&folder);
+        let told = |kept| {
+            report_a_lost_card(&places, "Error in Surface::present", kept);
+            take_pending(&places).expect("a report was left")
+        };
+
+        let kept = told(Ok(()));
+        assert!(notice(&kept).starts_with("the graphics card stopped"), "{}", notice(&kept));
+        assert!(!kept.contains("crashed") && !blames_the_build(&kept), "{kept}");
+
+        let unkept = told(Err("the disk is full".to_string()));
+        assert!(notice(&unkept).contains("could not be kept") && !blames_the_build(&unkept));
+        assert!(unkept.contains("the disk is full"), "{unkept}");
+        assert_ne!(notice(&kept), notice(&unkept));
     }
 
     /// An empty or whitespace-only file is not a crash.

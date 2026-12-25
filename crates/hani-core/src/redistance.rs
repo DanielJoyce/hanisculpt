@@ -72,6 +72,7 @@ use crate::tally::{self, Grid};
 use crate::volume::{Bits, Volume, above_nought, line_in_band};
 
 mod sweep;
+pub(crate) use sweep::godunov;
 use sweep::{FACES, Marks, Solved, Written, solve, take_in};
 
 #[cfg(test)]

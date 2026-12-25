@@ -97,7 +97,7 @@ pub(super) struct Stamped<'a> {
     /// See [`Plane`].
     pub plane: Option<Plane>,
     /// Whether the stroke has covered a brick already, for a layer.
-    pub covered: Option<&'a dyn Fn(BrickCoord) -> bool>,
+    pub covered: Option<&'a (dyn Fn(BrickCoord) -> bool + Sync)>,
 }
 
 impl Stamped<'_> {

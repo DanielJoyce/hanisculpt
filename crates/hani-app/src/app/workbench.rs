@@ -53,7 +53,7 @@ pub enum Piece {
 
 /// The document, set aside while the workbench is up.
 pub(super) struct Bench {
-    doc: Document,
+    pub(super) doc: super::lost_card::Lendable,
     history: History,
     camera: OrbitCamera,
     /// These two are also set by a save that is answered with the bench up
@@ -127,7 +127,8 @@ impl Hani {
         // Whatever gesture is in flight is on the document being set aside
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
-        let (doc, paid) = self.replace_document(|app| Document::from_volume(app.test_piece(piece)));
+        let (doc, paid) =
+            self.replace_document(|app| Document::from_volume(app.test_piece(piece)).into());
         match &mut self.bench {
             Some(bench) => bench.piece = piece,
             None => {

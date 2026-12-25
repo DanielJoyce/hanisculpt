@@ -39,11 +39,21 @@ changes the numbers in the voxels under it:
   strength a pass or two takes away a form about a third of the brush's
   width. The brush's size says how far the smoothing looks. The strength,
   and how hard the pen is pressed, say how much of it each stamp lays, and
-  never how far. It is a blur, and it rounds whatever is under it: a ball
-  comes in a little with every pass, and a wall thinner than about half the
-  brush's radius wears through in a pass or a few, as a ridge goes, where
-  one two thirds of the radius thick hardly moves: thin things want a small
-  brush. A brush under about eight voxels only blends.
+  never how far. A lump that stands on ground under the brush comes down to
+  that ground whole, its top with its sides, and a tall one faster than a low
+  one. For that the brush moves what stands up to half its radius past its
+  edge, when it is joined to the ground inside it. A shelf over that ground,
+  an arm beside it and the gap under a plate are left alone, unless the gap
+  is only a few voxels wide. A shelf held up by a thin post right under the
+  stroke can be worn away with the post, unless it is masked. A loose piece in
+  the air no wider than the brush's radius goes with the ground. It is a blur,
+  and it rounds
+  whatever is under it: a ball comes in a little with every pass, and so does
+  a wall thinner than the brush's radius. One under about half the radius
+  wears through in a pass or a few, as a ridge goes. One two thirds of the
+  radius thick loses a little each pass, and goes on losing it. One as thick
+  as the radius keeps its thickness. Thin things want a small brush. A brush
+  under about eight voxels only blends.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
   brush does, at the Smooth brush's strength and falloff and the radius of
   the brush in hand (Smooth's own under a tool that has no size). In Paint

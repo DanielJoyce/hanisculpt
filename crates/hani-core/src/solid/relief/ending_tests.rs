@@ -25,18 +25,38 @@ fn voxels() -> impl Iterator<Item = IVec3> {
     (-40..80).flat_map(across)
 }
 
-/// How many voxels there are in each piece of `volume` that is solid.
-fn pieces(volume: &Volume) -> Vec<usize> {
-    let mut left: std::collections::HashSet<IVec3> =
-        voxels().filter(|voxel| volume.sample_voxel(*voxel) < 0.0).collect();
+/// What `volume` is at each of [`voxels`], copied out once: these tests read
+/// every one of them, two million a stamp.
+fn field_of(volume: &Volume) -> FieldRegion {
+    let mut field = FieldRegion::new();
+    volume.snapshot(IVec3::new(0, 0, -40), IVec3::new(127, 127, 79), &mut field);
+    field
+}
+
+/// How many voxels there are in each piece of `field` that is solid.
+fn pieces(field: &FieldRegion) -> Vec<usize> {
+    // A voxel of nothing on every side, so that no step goes round to the
+    // other side of the box.
+    let steps: [usize; 3] = [1, 130, 130 * 130];
+    let at = |voxel: IVec3| (voxel + IVec3::new(1, 1, 41)).as_usizevec3().dot(steps.into());
+    let mut left = vec![false; 130 * 130 * 122];
+    for voxel in voxels() {
+        left[at(voxel)] = field.get(voxel) < 0.0;
+    }
     let mut found = Vec::new();
-    while let Some(first) = left.iter().next().copied() {
-        left.remove(&first);
+    for first in 0..left.len() {
+        if !std::mem::take(&mut left[first]) {
+            continue;
+        }
         let (mut reached, mut count) = (vec![first], 0);
         while let Some(voxel) = reached.pop() {
             count += 1;
-            for step in IVec3::AXES {
-                reached.extend([voxel + step, voxel - step].iter().filter(|at| left.remove(at)));
+            for step in steps {
+                for beside in [voxel + step, voxel - step] {
+                    if std::mem::take(&mut left[beside]) {
+                        reached.push(beside);
+                    }
+                }
             }
         }
         found.push(count);
@@ -51,8 +71,8 @@ fn pieces(volume: &Volume) -> Vec<usize> {
 /// bump stood on a second ground half a square down, and so did a dome that
 /// does not lean.
 ///
-/// About 6 s of processor time, 2 s of the clock on 4 processors: each way a
-/// map can be raised over an end is one of the maps, and each of 48 stamps
+/// About 7 s of processor time, 1 s of the clock on 16 threads: each way a
+/// map can be raised over an end is one of the maps, and each of 36 stamps
 /// is read voxel by voxel.
 #[test]
 fn a_map_over_the_end_of_a_slab_is_what_it_is_on_one_that_goes_on() {
@@ -70,12 +90,12 @@ fn a_map_over_the_end_of_a_slab_is_what_it_is_on_one_that_goes_on() {
     maps.par_iter().for_each(|(way, map)| {
         let relief = relief_of(map);
         for turned in [false, true] {
-            let whole = stamped(flat(), &relief, turned);
+            let whole = field_of(&stamped(flat(), &relief, turned));
             for (floor, end) in [(0, 84), (0, 70), (20, 58)] {
                 let said = format!("{way}, turned {turned}, on a slab from {floor} to {end}");
-                let found = stamped(slab(floor, end), &relief, turned);
+                let found = field_of(&stamped(slab(floor, end), &relief, turned));
                 for voxel in voxels() {
-                    let (is, there) = (found.sample_voxel(voxel), whole.sample_voxel(voxel));
+                    let (is, there) = (found.get(voxel), whole.get(voxel));
                     let (over, off) = (voxel.z as f32 - MIDDLE.z, voxel.x > end);
                     if over > 1.0 || (over > 0.0 && !off) || (voxel.x < end && voxel.z > floor + 3)
                     {
@@ -104,16 +124,17 @@ fn a_map_over_the_end_of_a_slab_is_what_it_is_on_one_that_goes_on() {
 fn nothing_is_set_down_past_the_end_where_the_map_does_nothing() {
     let at = Vec2::new(0.2, 0.1);
     let relief = relief_of(&bumps(&[([at.x, at.y, 0.4], [0.0, 0.0, 0.5])]));
-    let (was, found) = (slab(0, 70), stamped(slab(0, 70), &relief, false));
+    let was = field_of(&slab(0, 70));
+    let found = field_of(&stamped(slab(0, 70), &relief, false));
     let mut changed = 0;
     for voxel in voxels() {
         let flat = (voxel.as_vec3() - MIDDLE).truncate() / HALF;
         // A texel of the map and the band past the bump.
         if flat.distance(at) > 0.4 + 0.0625 * 1.5 + 0.1 {
-            let (was, is) = (was.sample_voxel(voxel), found.sample_voxel(voxel));
+            let (was, is) = (was.get(voxel), found.get(voxel));
             assert_eq!(is.to_bits(), was.to_bits(), "{voxel} was {was} and is {is}");
         } else {
-            changed += usize::from(voxel.x > 72 && found.sample_voxel(voxel) < 0.0);
+            changed += usize::from(voxel.x > 72 && found.get(voxel) < 0.0);
         }
     }
     assert!(changed > 500, "the bump is only {changed} voxels past the end");
@@ -131,7 +152,7 @@ fn a_map_wider_than_the_ball_it_is_on_leaves_no_crumb() {
     };
     for map in [leaning(), BuiltInMap::Stud.map(), VectorMap::from_fn(33, |_, _| Vec3::Z * 0.4)] {
         let found = stamped(ball(), &relief_of(&map), false);
-        let pieces = pieces(&found);
+        let pieces = pieces(&field_of(&found));
         assert_eq!(pieces.len(), 1, "{pieces:?}");
     }
 }

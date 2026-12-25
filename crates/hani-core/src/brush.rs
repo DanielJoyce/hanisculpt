@@ -285,6 +285,33 @@ impl BrushScratch {
         self.reach.finish_frame(volume, &mut self.region);
     }
 
+    /// Before a stamp writes the field: a frame's kept stamps of Smooth have
+    /// their wider move made, unless this stamp does nothing but smooth
+    /// (`smooths`) and is to be kept with them. When the frame is full the
+    /// stamp is the first of another. See `brush/reach/frame.rs`.
+    fn begin_stamp(&mut self, volume: &mut Volume, stamp: &Stamp, smooths: bool) {
+        let twin = stamp.twin != Flip::IDENTITY;
+        if !(smooths && self.reach.frame.on && !self.reach.frame.full(twin)) {
+            self.finish_frame(volume);
+        }
+        if smooths {
+            self.reach.frame.begins(twin);
+        }
+        // Its writes the kept copy outlives.
+        self.reach.smoothing = smooths;
+    }
+
+    /// After a stamp has written the field: the kept copy may serve the next
+    /// (`brush/reach.rs`), and where the caller ends no frames, a stamp that
+    /// does nothing but smooth is a frame of its own.
+    fn end_stamp(&mut self, volume: &mut Volume, smooths: bool) {
+        self.reach.smoothing = smooths;
+        self.reach.stamped(volume);
+        if smooths && !self.reach.frame.on {
+            self.finish_frame(volume);
+        }
+    }
+
     /// Whether a frame is open: a stamp of Smooth laid since the last
     /// [`BrushScratch::finish_frame`]. A caller that ends its frames ends
     /// one that is open on every way out of a frame and of a stroke.

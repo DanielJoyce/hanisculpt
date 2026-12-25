@@ -319,7 +319,7 @@ impl Laid<'_> {
     /// point of the voxel box `lo` to `hi`: nothing of the blurred surface
     /// is within the band of any of it.
     pub(crate) fn holds(&self, lo: IVec3, hi: IVec3, end: f32) -> bool {
-        let Smoothed { origin, inverse_step, dims, cells } = self.smoothed;
+        let Smoothed { origin, inverse_step, dims, cells, .. } = self.smoothed;
         // The cells a read anywhere in the box is made between: the one
         // nearest and one either side of it.
         let cell = |voxel: IVec3, more: i32| {
