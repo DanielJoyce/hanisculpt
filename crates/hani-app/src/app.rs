@@ -240,7 +240,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use web_time::Instant;
 
-use contracts::debug_requires;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
@@ -2674,8 +2673,8 @@ impl Hani {
     /// cleared by open, resample and reset, so the marker would have to be
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
-    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn undo(&mut self) {
+        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2692,8 +2691,8 @@ impl Hani {
         }
     }
 
-    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn redo(&mut self) {
+        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2870,11 +2869,10 @@ impl Hani {
             self.pen_button(button, pressed);
             return Task::none();
         }
-        // Before anything below, which may change the document: past half the
-        // memory ceiling a crash net being written lets its copy go. See
-        // `app/autosave.rs`.
+        // Before anything below, which may change the document: room is made
+        // for it beside the copies being written. See `app/ceiling.rs`.
         if self.may_change_the_document(&message) {
-            self.give_up_a_crowded_autosave();
+            self.make_room_to_change(0);
         }
         // A number's slider and its field send what they set inside a
         // `FieldSet`, which says which draft to let go and what its release

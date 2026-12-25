@@ -99,15 +99,17 @@ impl Hani {
     }
 
     /// When the crash net is next to be begun, or `None` if there is none
-    /// to begin: one being written, a save being written, nowhere to write
+    /// to begin: one being written or given up and not yet let go, a save being
+    /// written, nowhere to write
     /// it, nothing unsaved, a stroke down, a replay playing. One answer for
     /// [`Hani::maybe_autosave`] and for the timer that wakes a window drawing
     /// nothing to call it, so that the two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {
         if self.autosave.in_flight()
+            || self.autosave.still_letting_go()
             // It takes the net away when it is down.
             || self.saves.under_way()
-            || self.net.written().is_none()
+            || self.net.tried().is_none()
             // The crash net is of the document, and on the workbench what
             // is in the document's place is not it.
             || self.on_the_bench()
@@ -417,7 +419,7 @@ impl Hani {
         let Some(folder) = path.parent() else { return };
         let settled = super::net::settle(
             folder,
-            self.net.written(),
+            self.net.tried(),
             |at| if at == path { found } else { super::net::look(at) },
             crate::files::set_aside,
         );
