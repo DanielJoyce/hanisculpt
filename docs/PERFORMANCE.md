@@ -6732,3 +6732,59 @@ All as on 173e4732. A displacement map was not among them.
 places, for the rows before the first change and for those after. A map's
 visiting went from 212 to 252 ms to 400 to 421 (three runs), most likely since
 its arithmetic was no longer made part of the loop. One call mended it.
+
+### What a Move costs, with a mask and without (2026-12-25, issue 503)
+
+A Move warps its lock by the whole drag at every event, and visited nearly every
+voxel of the ball to do it. At 6 mm on the ball at a quarter of its voxel, two
+events a frame, 8.43 million voxels of the field were visited and 0.31 million
+changed. So it was visiting first, which an engine door could take away, and
+then doing the same work twice a frame. Three things were done:
+
+- **An edit says by the voxel what it leaves alone, and is told what the brick
+  holds** (`Leave` in `volume.rs`), at the mask's and the paint's doors as at
+  the field's. Move is the first to use it there: the lock knows which blocks of
+  4 voxels held one value (`brush/locked_fills.rs`), and a block that comes from
+  one value and holds it is passed over. Blocks of 8 were tried and are slower.
+- **Of the moves of one frame only the last drag is laid**, and any that uses
+  its lock up (`Hani::move_to`): the next lays the whole drag anew.
+- **What the paint is out by is worked out once**, as a lock is let go
+  (`MoveStroke::leave_the_drift`).
+
+`what_a_stroke_costs` with its sizes changed for the run, medians of three runs
+by turns, release, four processors, load 2.9 to 3.6, before (f8117ce8) and after:
+the edit of a frame in ms, median and 95th.
+
+| | Before | After |
+|---|---:|---:|
+| 3 mm, no mask | 13.4, 15.7 | 3.5, 7.7 |
+| 6 mm, no mask | 73.5, 91.1 | 10.7, 19.2 |
+| 20 mm, no mask | 81.5, 96.3 | 11.9, 24.4 |
+| 6 mm, half the ball masked, a soft edge | 63.5, 85.3 | 7.6, 34.5 |
+| 20 mm, the same | 67.6, 98.7 | 8.4, 41.2 |
+| 3 mm, partly masked everywhere | 35.2, 40.3 | 14.9, 28.7 |
+| 6 mm, partly masked everywhere | 205.3, 244.8 | 61.6, 143.3 |
+| 20 mm, partly masked everywhere | 217.9, 259.3 | 65.8, 154.7 |
+
+`what_the_operations_take`, a painted ball, 52 messages, a frame after each, so
+that the second of the three does nothing here; medians of three, load 1.4 to
+2.7:
+
+| Whole, ms | Before | After | The rest, before | After |
+|---|---:|---:|---:|---:|
+| Move, largest, over a mask | 2,414.8 | 997.0 | 308.2 | 119.2 |
+| Move, largest, no mask | 1,684.5 | 639.2 | 267.8 | 42.4 |
+
+The rest is where the drift was: 3.6 and 4.3 ms a message less (arithmetic).
+
+**The aim, 20 ms a frame at 6 mm, is met** without a mask and with half the ball
+masked, by the median. It is not by the 95th over a mask, nor at all where the
+mask is partial at every voxel. There no block has one value of the mask, so its
+pass visits every voxel in reach and blends it from eight: 78 of 146 ms with two
+drags a frame, measured before the second of the three. And a lock is used up in
+half the distance over a mask, so that more frames lay two drags and copy a lock.
+
+`benches/budget.rs` has a row for a Move over a mask at each radius, its mask
+partial everywhere. On this machine it is within its budget at a radius of 12
+voxels (1.7 ms by the 95th, of 4) and over at 40 (11.0 of 4) and at 80 (51 of 8),
+where Draw, Smooth, Pinch and the plain Move are over as well.

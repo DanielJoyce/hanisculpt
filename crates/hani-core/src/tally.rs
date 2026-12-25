@@ -40,13 +40,6 @@
 //! after say it, and say it whatever road the change came by, so a writer that
 //! goes past these doors shows as voxels changed that nobody visited.
 
-use glam::IVec3;
-
-/// The voxels of an inclusive box.
-pub(crate) fn voxels_between(lo: IVec3, hi: IVec3) -> usize {
-    (hi - lo + IVec3::ONE).max(IVec3::ZERO).as_usizevec3().element_product()
-}
-
 /// Which of a body's three grids of voxels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]

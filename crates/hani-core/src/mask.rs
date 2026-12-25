@@ -84,7 +84,7 @@ use crate::volume::corners::{corner_weights, corners_at_cells};
 use crate::volume::kept::KeptBricks;
 use crate::volume::plan::Visit;
 use crate::volume::side_write::{Bricks, Recorded, write_bricks};
-use crate::volume::{Altered, VolumeStats};
+use crate::volume::{Altered, Leave, VolumeStats};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
@@ -641,9 +641,13 @@ impl MaskField {
         // A record of its own for the one brick, which is what it was.
         let mut recorded = Some(Recorded::default());
         let mut visit = [Visit { coord, lo, hi, state: () }];
-        self.edit_bricks(&mut recorded, &mut visit, voxel_size, |(), voxel, _, position, held| {
-            edit(voxel, position, held)
-        });
+        self.edit_bricks(
+            &mut recorded,
+            &mut visit,
+            voxel_size,
+            None,
+            |(), voxel, _, position, held| edit(voxel, position, held),
+        );
         match recorded.and_then(|mut recorded| recorded.remove(&coord)) {
             Some(prior) => MaskEdit::Changed(prior),
             None => MaskEdit::Unchanged,
@@ -652,18 +656,21 @@ impl MaskField {
 
     /// Rewrite the protection of the visited bricks, each over the box its
     /// visit gives, and say what changed: how every edit of a box of the mask
-    /// is written. See [`crate::volume`]'s `edit_mask_bricks`.
+    /// is written. `leave` is handed the bytes as they are stored. See
+    /// [`crate::volume`]'s `edit_mask_bricks`.
     pub(crate) fn edit_bricks<T: Send>(
         &mut self,
         recorder: &mut Option<Recorded<MaskBrick>>,
         visits: &mut [Visit<T>],
         voxel_size: f32,
+        leave: Option<&Leave<'_, u8>>,
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
     ) -> Vec<Altered> {
         let inverted = self.inverted;
         let altered = write_bricks(&mut self.bricks, recorder, visits, |visit, brick| {
             let Visit { coord, lo, hi, state } = visit;
-            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
+            let left = brick.left(*coord, leave);
+            brick.each_voxel_but(&left, *coord, *lo, *hi, |brick, voxel, index| {
                 let protection = resolved(brick.held(index), inverted);
                 let position = voxel.as_vec3() * voxel_size;
                 let next = edit(state, voxel, index, position, protection);

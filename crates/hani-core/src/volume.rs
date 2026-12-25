@@ -295,7 +295,8 @@ where
 const SHORTEST_RUN: i32 = 4;
 
 /// What an edit says of itself: see [`Volume::edit_voxels_leaving`].
-type Leave<'a> = dyn Fn(BrickCoord, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync + 'a;
+pub(crate) type Leave<'a, T = f32> =
+    dyn Fn(BrickCoord, Held<'_, T>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync + 'a;
 
 /// Where the voxels of a brick that an edit is not to visit come from.
 #[derive(Clone, Copy)]
@@ -317,19 +318,19 @@ impl Skips<'_> {
     fn lines(
         self,
         coord: BrickCoord,
-        detail: bool,
+        held: Held<'_>,
         lines: &mut [u32; BRICK_DIM * BRICK_DIM],
     ) -> bool {
         match self {
             Skips::None => false,
-            Skips::Settled(_) if !detail => false,
+            Skips::Settled(_) if matches!(held, Held::Uniform(_)) => false,
             Skips::Settled(surroundings) => {
                 surroundings.settled(coord.0, lines);
                 true
             }
             Skips::Given(leave) => {
                 lines.fill(0);
-                leave(coord, lines);
+                leave(coord, held, lines);
                 true
             }
         }
@@ -478,8 +479,8 @@ fn write_voxels<F: VoxelEdit>(
     let origin = coord.origin();
     let freedom = Freedom::resolve(pass.mask, coord);
     let mut settled = [0u32; BRICK_DIM * BRICK_DIM];
-    let detail = matches!(lifted.brick, Brick::Dense(_));
-    let settled = pass.skips.lines(coord, detail, &mut settled).then_some(&settled);
+    let held = Held::of(Some(&lifted.brick));
+    let settled = pass.skips.lines(coord, held, &mut settled).then_some(&settled);
     let mut visited = tally::Visited::of(Grid::Field);
     let rows = (lo.z..=hi.z).flat_map(|wz| (lo.y..=hi.y).map(move |wy| (wy, wz)));
     let lines = rows.filter_map(|(wy, wz)| {
@@ -2320,8 +2321,9 @@ impl Volume {
     /// `leave` is asked once for each brick the edit visits, on whichever
     /// thread is about to write it, and sets a bit for each voxel that is not
     /// to be visited: a `u32` a line of the brick, lines indexed `y + z * 32`,
-    /// the brick's lowest voxel at bit 0 of line 0. It is handed lines of
-    /// noughts. **A bit set is a promise** that `edit` would return that
+    /// the brick's lowest voxel at bit 0 of line 0. It is handed what the
+    /// brick holds, and lines of noughts. **A bit set is a promise** that `edit`
+    /// would return that
     /// voxel's value unchanged, as [`Settled`] is: nothing here can check it,
     /// and a wrong one is a voxel that should have been written and was not.
     ///
@@ -2334,7 +2336,7 @@ impl Volume {
         v_max: IVec3,
         use_mask: bool,
         decide: impl Fn(&BrickPreview) -> BrickVerdict,
-        leave: impl Fn(BrickCoord, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
+        leave: impl Fn(BrickCoord, Held<'_>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
         edit: impl Fn(IVec3, Vec3, f32, f32) -> f32 + Sync,
     ) {
         self.edit_voxels_skipping(
@@ -2378,7 +2380,7 @@ impl Volume {
         v_max: IVec3,
         use_mask: bool,
         decide: impl Fn(&BrickPreview) -> BrickVerdict,
-        leave: impl Fn(BrickCoord, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
+        leave: impl Fn(BrickCoord, Held<'_>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
         edit: impl VoxelEdit,
     ) {
         let (none, given) = (Settled::NONE, Some(&leave as &Leave<'_>));

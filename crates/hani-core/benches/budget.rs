@@ -322,7 +322,7 @@ fn stamp_once(
             stamp.centre + stamp.tangent,
             stamp.pressure,
         );
-        drag.end();
+        drag.end(volume);
     } else {
         brush.apply(volume, stamp, scratch);
     }
@@ -693,10 +693,16 @@ fn main() {
     // cheaper on a field the previous row has already flattened.
     println!("  cost of one stamp by brush and radius, on a fresh sphere per row:");
     for brush_radius in RADII {
-        for kind in BrushKind::ALL {
+        // And Move once more over a mask, which it carries in a pass of its
+        // own (issue 503).
+        let rows = BrushKind::ALL.into_iter().map(|kind| (kind, false));
+        for (kind, masked) in rows.chain([(BrushKind::Move, true)]) {
             let each = Brush { kind, radius: brush_radius, ..brush };
             let mut fresh = Volume::new(voxel_size);
             fresh.seed_sphere(centre, radius);
+            if masked {
+                paint_a_mask(&mut fresh, centre, radius);
+            }
             fresh.take_dirty(&mut dirty);
             if kind == BrushKind::Paint {
                 fresh.begin_stroke();
@@ -723,7 +729,8 @@ fn main() {
                 samples.0.push(started.elapsed());
                 fresh.take_dirty(&mut dirty);
             }
-            let label = format!("  {kind} r{}", brush_radius as u32);
+            let over = if masked { " over a mask" } else { "" };
+            let label = format!("  {kind}{over} r{}", brush_radius as u32);
             passed &= report(&label, &mut samples, edit_budget_at(brush_radius));
         }
         println!();

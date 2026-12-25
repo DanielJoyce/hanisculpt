@@ -26,15 +26,16 @@ use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, brick_index};
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
-use crate::tally::{self, Grid, voxels_between};
+use crate::tally::{Grid, Visited};
 
-use super::Held;
 use super::altered::{Altered, Row, row_at};
 use super::kept::KeptBricks;
 use super::plan::Visit;
+use super::settled::{Bits, NO_BITS};
+use super::{Held, Leave};
 
 /// A brick of one of a body's three grids, the field, the mask and the paint:
 /// a tile of one value, or a value a voxel.
@@ -370,17 +371,55 @@ impl<B: GridBrick> Opened<'_, B> {
         coord: BrickCoord,
         lo: IVec3,
         hi: IVec3,
+        each: impl FnMut(&mut Self, IVec3, usize),
+    ) -> Altered {
+        self.each_voxel_but(&NO_BITS, coord, lo, hi, each)
+    }
+
+    /// What `leave` says of the brick, for [`Opened::each_voxel_but`]: the
+    /// voxels that the edit would give back as they are. See
+    /// [`Volume::edit_voxels_leaving`].
+    ///
+    /// [`Volume::edit_voxels_leaving`]: crate::Volume::edit_voxels_leaving
+    pub(crate) fn left(&self, coord: BrickCoord, leave: Option<&Leave<'_, B::Value>>) -> Bits {
+        let mut left = NO_BITS;
+        if let (Some(leave), Writing::AsItWas(lifted)) = (leave, &self.voxels)
+            && !super::shortcuts_off()
+        {
+            leave(coord, lifted.brick.held(), &mut left);
+        }
+        left
+    }
+
+    /// [`Opened::each_voxel`], passing over the voxels with a bit in `left`.
+    #[inline]
+    pub(crate) fn each_voxel_but(
+        &mut self,
+        left: &Bits,
+        coord: BrickCoord,
+        lo: IVec3,
+        hi: IVec3,
         mut each: impl FnMut(&mut Self, IVec3, usize),
     ) -> Altered {
-        tally::visited(B::GRID, || voxels_between(lo, hi));
+        let mut visited = Visited::of(B::GRID);
         let origin = coord.origin();
         let mut altered = Altered::NONE;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 let row = brick_index(0, (y - origin.y) as usize, (z - origin.z) as usize);
+                let left = left[row / BRICK_DIM];
+                let (from, count) = (lo.x - origin.x, hi.x - lo.x + 1);
+                let wanted = !left & (u32::MAX >> (BRICK_DIM as i32 - count)) << from;
+                if wanted == 0 {
+                    continue;
+                }
+                visited.add(|| wanted.count_ones() as usize);
                 let known = altered.holds(IVec3::new(lo.x, y, z), IVec3::new(hi.x, y, z));
                 let was = (!known).then(|| self.row(row));
                 for x in lo.x..=hi.x {
+                    if left >> (x - origin.x) & 1 != 0 {
+                        continue;
+                    }
                     let voxel = IVec3::new(x, y, z);
                     let local = voxel - origin;
                     let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
