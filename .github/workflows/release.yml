@@ -77,9 +77,10 @@ env:
   # A warning fails the build, as it does in CI.
   RUSTFLAGS: -D warnings
   # **The build ordinal, and the only thing in this file that orders releases.**
-  # `CARGO_PKG_VERSION` is frozen at 0.0.1 and a git SHA has no order, so this
-  # is what the updater compares. `BASE` is the literal 1000, chosen on
-  # 2026-08-30 against a `run_number` of 4, so the first stamped build is 1005.
+  # The version in Cargo.toml is the same for every build made between two
+  # releases, and a git SHA has no order, so this is what the updater compares.
+  # `BASE` is the literal 1000, chosen on 2026-08-30 against a `run_number` of
+  # 4, so the first stamped build is 1005.
   #
   # **`github.run_number` restarts at 1 if this workflow file is renamed or
   # recreated.** If that ever happens, bump the literal to the next multiple of
@@ -278,10 +279,16 @@ jobs:
         run: |
           set -euo pipefail
           APP="stage/HaniSculpt.app"
+          # What the executable says of itself, so that no version is written
+          # here. macOS wants three numbers and no more, so `-beta` goes; the
+          # build is the second number in Finder's "0.1.0 (1160)".
+          version=$(target/release/hanisculpt --version | sed -n 's/^version = //p')
+          version=${version%-beta}
+          grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/hanisculpt "$APP/Contents/MacOS/HaniSculpt"
           chmod +x "$APP/Contents/MacOS/HaniSculpt"
-          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -291,8 +298,8 @@ jobs:
             <key>CFBundleIdentifier</key><string>com.tinkeratlas.hanisculpt</string>
             <key>CFBundleExecutable</key><string>HaniSculpt</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>${version}</string>
+            <key>CFBundleVersion</key><string>${HANI_BUILD:?}</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
@@ -484,9 +491,8 @@ jobs:
           have signed in.
           NOTES
           # What is new, so a user who downloads twice can tell what changed:
-          # the entries of changelog.d/, and on the build that carries a
-          # release, which has none, the newest named section of CHANGELOG.md.
-          # `scripts/changelog.py` says which and in what order (issue 720).
+          # a line for each entry of changelog.d/, which is what no named
+          # release has, and never more than GitHub takes (issues 720, 727).
           python3 scripts/changelog.py notes > changes.md
           if [ -s changes.md ]; then
             printf '\n## What changed\n\n' >> notes.md
