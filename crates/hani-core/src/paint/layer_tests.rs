@@ -1022,7 +1022,7 @@ fn what_a_flatten_costs() {
                 let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
                 let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
                 let start = Instant::now();
-                let flat = super::layers::merge_fields(&metas, &fields);
+                let flat = super::layers::merge_fields(&metas, &fields, None);
                 let kept: Vec<PaintField> = metas
                     .iter()
                     .zip(&fields)

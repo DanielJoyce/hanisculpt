@@ -931,13 +931,17 @@ mod tests {
             // with Creases off and on, whose shading is meshed with the rest
             // and reaches a voxel further (`hani_core::mesh::MESH_REACH`); and
             // Draw over a partial mask, which reads a mask byte a voxel, with
-            // Creases off alone, as it is there to watch the mask's cost.
+            // Creases off alone, as it is there to watch the mask's cost; and
+            // Move, which carries the mask and the paint with the field, over
+            // each of the two (issue 503). The ball is not painted.
             for (kind, masked, creases) in [
                 (hani_core::BrushKind::Draw, false, false),
                 (hani_core::BrushKind::Draw, false, true),
                 (hani_core::BrushKind::Smooth, false, false),
                 (hani_core::BrushKind::Smooth, false, true),
                 (hani_core::BrushKind::Draw, true, false),
+                (hani_core::BrushKind::Move, false, false),
+                (hani_core::BrushKind::Move, true, false),
             ] {
                 let mut app = app();
                 if voxel != super::super::VOXEL_SIZE_MM {

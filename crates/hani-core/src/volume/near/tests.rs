@@ -279,7 +279,7 @@ fn check_merge(
         slow.begin_stroke();
     }
     for other in [body(other), body(again)] {
-        ours.union_paint_from(&other);
+        ours.union_paint_from(&other, None);
         merge_a_voxel_at_a_time(&mut slow, &other);
         check_same(&mut ours, &mut slow)?;
     }
@@ -411,7 +411,7 @@ fn paint_with_no_brick_under_it_is_not_merged() {
     assert_eq!(other.sample_voxel(IVec3::ZERO), OUTSIDE);
     let (mut into, before) = (body(&plain(4)), body(&plain(4)));
     let revision = into.paint().revision();
-    into.union_paint_from(&other);
+    into.union_paint_from(&other, None);
     assert_eq!(into.paint().revision(), revision);
     assert!(into.dirty.is_empty());
     assert!(into.paint().bricks() == before.paint().bricks());

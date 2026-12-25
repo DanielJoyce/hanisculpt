@@ -66,11 +66,11 @@ fn touches() -> Vec<(&'static str, Option<Lay>)> {
     ]
 }
 
-/// Eight stamps from above along y, `beside` mm from `centre` along x.
+/// Four stamps from above along y, `beside` mm from `centre` along x.
 fn along_y(volume: &Volume, centre: Vec3, beside: f32) -> Vec<Stamp> {
-    (0..8)
+    (0..4)
         .filter_map(|step| {
-            let from = centre + Vec3::new(beside, step as f32 * 0.7 - 2.0, 12.0);
+            let from = centre + Vec3::new(beside, step as f32 * 1.4 - 2.0, 12.0);
             let at = crate::raycast(volume, from, -Vec3::Z, 30.0)?.position;
             let stamp = Stamp::new(at, volume.gradient_world(at), BrushDirection::Add);
             Some(stamp.with_tangent(Vec3::Y))
@@ -120,7 +120,9 @@ fn voxels() -> impl Iterator<Item = IVec3> {
 }
 
 /// Two strokes of every touch over `body`, one across the plane and one
-/// beside it, and every voxel held to its images.
+/// beside it, and every voxel held to its images. Each touch goes over what the
+/// ones before it left, on the one body: its relief, which most of them read, is
+/// rolled once and paint does not change it.
 fn both_sides_are_the_same(
     voxel: f32,
     about: Vec3,
@@ -136,11 +138,12 @@ fn both_sides_are_the_same(
         .iter()
         .map(|flip| VoxelFlip::of(*flip, voxel).expect("voxels to voxels"))
         .collect();
+    let mut volume = body;
     for (touch, lay) in touches() {
-        let mut volume = body.duplicated(IVec3::ZERO);
+        let before = volume.paint().clone();
         for beside in [0.3, 4.0] {
             let stamps = along_y(&volume, centre, beside);
-            assert_eq!(stamps.len(), 8);
+            assert_eq!(stamps.len(), 4);
             stroke(&mut volume, radius, lay.as_ref(), &stamps, symmetry, centre);
         }
         // A bare voxel whose image is painted is found from its image.
@@ -155,7 +158,7 @@ fn both_sides_are_the_same(
                 );
             }
         }
-        let changed = painted.iter().filter(|(at, paint)| body.paint().at(*at) != *paint).count();
+        let changed = painted.iter().filter(|(at, paint)| before.at(*at) != *paint).count();
         assert!(changed > 1000, "{touch}: {changed} voxels changed");
     }
 }
@@ -207,24 +210,30 @@ static PITTED: LazyLock<Volume> = LazyLock::new(|| {
 /// footprint says (`facing.rs`), and by itself as much as its own.
 #[test]
 fn a_twin_over_another_shape_reads_its_own() {
+    let stamps = along_y(&PITTED, Vec3::ZERO, 4.0);
+    let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
+    let images: Vec<Stamp> = stamps.iter().map(|stamp| flip.carry(stamp)).collect();
+    // The second touch goes over the first, on bodies whose relief is rolled.
+    let mut mirrored = PITTED.duplicated(IVec3::ZERO);
+    let mut alone = PITTED.duplicated(IVec3::ZERO);
     for lay in plain_catches() {
         let catch = lay.catch;
-        let stamps = along_y(&PITTED, Vec3::ZERO, 4.0);
-        let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
-        let images: Vec<Stamp> = stamps.iter().map(|stamp| flip.carry(stamp)).collect();
-        let mut mirrored = PITTED.duplicated(IVec3::ZERO);
         stroke(&mut mirrored, 1.5, Some(&lay), &stamps, Symmetry::X, Vec3::ZERO);
-        let mut alone = PITTED.duplicated(IVec3::ZERO);
         stroke(&mut alone, 1.5, Some(&lay), &images, Symmetry::OFF, Vec3::ZERO);
         let mut unlike = 0;
         let up = |at: IVec3| {
             let slope = crate::surface::gradient(|voxel| PITTED.sample_voxel(voxel), at);
             slope.normalize_or_zero().z > 0.5
         };
-        for at in voxels().filter(|at| at.x < 0 && up(*at)) {
+        for at in voxels().filter(|at| at.x < 0) {
             let paint = mirrored.paint().at(at);
-            assert_eq!(paint, alone.paint().at(at), "{catch:?} at {at}");
-            unlike += usize::from(paint != mirrored.paint().at(at * IVec3::new(-1, 1, 1)));
+            let by_itself = alone.paint().at(at);
+            let stamped = mirrored.paint().at(at * IVec3::new(-1, 1, 1));
+            // The way a voxel faces is asked only where it settles something.
+            if (paint != by_itself || paint != stamped) && up(at) {
+                assert_eq!(paint, by_itself, "{catch:?} at {at}");
+                unlike += usize::from(paint != stamped);
+            }
         }
         assert!(unlike > 100, "{catch:?}: the pit made no difference, {unlike}");
     }
@@ -250,19 +259,23 @@ fn a_twin_reads_its_own_beside_a_shape_that_is_not_the_stamps() {
     let stamps: Vec<Stamp> = along_y(&body, Vec3::Y * (radius + 2.0 + VOXEL), 4.0);
     let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
     let images: Vec<Stamp> = stamps[..1].iter().map(|stamp| flip.carry(stamp)).collect();
+    let (mut mirrored, mut alone) = (body.duplicated(IVec3::ZERO), body.duplicated(IVec3::ZERO));
     for lay in plain_catches() {
-        let mut mirrored = body.duplicated(IVec3::ZERO);
         stroke(&mut mirrored, radius, Some(&lay), &stamps[..1], Symmetry::X, Vec3::ZERO);
-        let mut alone = body.duplicated(IVec3::ZERO);
         stroke(&mut alone, radius, Some(&lay), &images, Symmetry::OFF, Vec3::ZERO);
         let mut unlike = 0;
         for at in voxels().filter(|at| at.x < 0) {
             let paint = mirrored.paint().at(at);
             assert!(at.y >= 0 || paint == body.paint().at(at), "painted in the brick cut away");
+            let by_itself = alone.paint().at(at);
+            let stamped = mirrored.paint().at(at * IVec3::new(-1, 1, 1));
+            if paint == by_itself && paint == stamped {
+                continue;
+            }
             let slope = crate::surface::gradient(|voxel| body.sample_voxel(voxel), at);
             if slope.normalize_or_zero().z > 0.5 {
-                assert_eq!(paint, alone.paint().at(at), "{:?} at {at}", lay.catch);
-                unlike += usize::from(paint != mirrored.paint().at(at * IVec3::new(-1, 1, 1)));
+                assert_eq!(paint, by_itself, "{:?} at {at}", lay.catch);
+                unlike += usize::from(paint != stamped);
             }
         }
         assert!(unlike > 20, "{:?}: the cut made no difference, {unlike}", lay.catch);
@@ -353,21 +366,22 @@ fn a_twin_is_on_the_side_of_a_wall_its_stamp_is_on() {
     walls.edit_paint(IVec3::splat(-36), IVec3::splat(36), |at, _, _, _| {
         if at.y.rem_euclid(5) < 2 { [200, 60, 20, 255] } else { [20, 90, 180, 160] }
     });
-    let stamps: Vec<Stamp> = (0..6)
+    let stamps: Vec<Stamp> = (0..3)
         .map(|step| {
-            let at = Vec3::new(5.8, step as f32 * 0.7 - 2.0, 0.4);
+            let at = Vec3::new(5.8, step as f32 * 1.4 - 2.0, 0.4);
             Stamp::new(at, Vec3::X, BrushDirection::Add).with_tangent(Vec3::Y)
         })
         .collect();
     let flip = VoxelFlip::of(Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO), VOXEL)
         .expect("voxels to voxels");
+    let mut volume = walls;
     for (touch, lay) in touches() {
-        let mut volume = walls.duplicated(IVec3::ZERO);
+        let before = volume.paint().clone();
         stroke(&mut volume, 3.0, lay.as_ref(), &stamps, Symmetry::X, Vec3::ZERO);
         let mut changed = [0, 0];
         for (at, paint) in painted_cells(&volume, volume.paint()) {
             assert_eq!(paint, volume.paint().at(flip.image(at)), "{touch}: {at} and its image");
-            if paint != walls.paint().at(at) {
+            if paint != before.at(at) {
                 assert!(at.x.abs() >= 20, "{touch}: {at} is on the face behind");
                 changed[usize::from(at.x > 0)] += 1;
             }

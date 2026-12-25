@@ -10,7 +10,7 @@ use iced::keyboard::key::Named;
 use super::*;
 use crate::app::ring_cut::CutWay;
 use crate::app::sketching::SketchSettings;
-use crate::app::test_support::{SIZE, app, press, release, update};
+use crate::app::test_support::{SIZE, app, land_what_was_begun, press, release, update};
 use crate::message::{PointerEvent, Workspace};
 use hani_core::brush::MirrorAxis;
 
@@ -40,6 +40,7 @@ fn key(app: &mut Hani, named: Named) {
             modifiers: iced::keyboard::Modifiers::empty(),
         },
     );
+    land_what_was_begun(app);
 }
 
 /// Escape, as the application hears it.
@@ -153,6 +154,7 @@ fn with_edit_off_the_release_spins_and_the_button_spins_a_line_up() {
     let (mut app, axis_x) = armed();
     draw(&mut app, &upright(axis_x, 60.0));
     update(&mut app, Message::Sketch(SketchMessage::Apply));
+    land_what_was_begun(&mut app);
     assert_eq!(app.doc.body_count(), bodies + 1, "{}", app.status);
 }
 

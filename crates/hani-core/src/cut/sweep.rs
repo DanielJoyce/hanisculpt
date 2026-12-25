@@ -114,6 +114,7 @@ use crate::brush::Flip;
 use crate::clip::{ClipCounts, ClipPlane, Cut, cut_voxel};
 use crate::mask::{MaskField, UNMASKED};
 use crate::outline::{EdgeTree, Nearest, Node, contains, edges, segment_distance_squared};
+use crate::progress::{Shared, Told};
 use crate::shell::settled;
 use crate::tally::{self, Grid, Part};
 use crate::volume::{Altered, Freedom, Volume};
@@ -868,9 +869,16 @@ impl Volume {
     /// Cut away what one cutter takes: [`Volume::clip_convex`] for planes,
     /// [`Volume::clip_sweep`] for a sweep.
     pub fn clip_cutter(&mut self, cutter: &Cutter) -> ClipCounts {
+        self.clip_cutter_telling(cutter, None)
+    }
+
+    /// [`Volume::clip_cutter`], left where it is when it is stopped.
+    pub(crate) fn clip_cutter_telling(&mut self, cutter: &Cutter, told: Told<'_>) -> ClipCounts {
         match cutter {
-            Cutter::Planes(planes) => self.clip_convex(planes),
-            Cutter::Sweep(sweep) => self.clip_sweep(sweep),
+            Cutter::Planes(planes) => self.clip_convex_telling(planes, told),
+            Cutter::Sweep(sweep) => {
+                self.with_mask_lifted(|volume, mask| volume.clip_sweep_masked(sweep, mask, told))
+            }
         }
     }
 
@@ -880,10 +888,15 @@ impl Volume {
     /// dense. Bracket it in [`Volume::begin_stroke`] and
     /// [`Volume::end_stroke`] to make it undoable.
     pub fn clip_sweep(&mut self, sweep: &Sweep) -> ClipCounts {
-        self.with_mask_lifted(|volume, mask| volume.clip_sweep_masked(sweep, mask))
+        self.with_mask_lifted(|volume, mask| volume.clip_sweep_masked(sweep, mask, None))
     }
 
-    fn clip_sweep_masked(&mut self, sweep: &Sweep, mask: Option<&MaskField>) -> ClipCounts {
+    fn clip_sweep_masked(
+        &mut self,
+        sweep: &Sweep,
+        mask: Option<&MaskField>,
+        told: Told<'_>,
+    ) -> ClipCounts {
         let _visiting = tally::during(Part::Visiting(Grid::Field));
         let voxel_size = self.voxel_size();
         let band = NARROW_BAND * voxel_size;
@@ -926,6 +939,8 @@ impl Volume {
             }
         }
 
+        // What takes the time is the bricks crossed, so they are what is told.
+        let shared = Shared::of(told, crossing.len());
         for chunk in crossing.chunks(CHUNK) {
             let volume = &*self;
             let done: Vec<Crossed> = chunk
@@ -933,7 +948,11 @@ impl Volume {
                 .map_init(
                     || (Workspace::default(), Box::new([0.0; VOXELS])),
                     |(work, values), &coord| {
-                        volume.cut_brick(sweep, coord, mask, reach, values, work)
+                        if Shared::takes_the_next(&shared) {
+                            volume.cut_brick(sweep, coord, mask, reach, values, work)
+                        } else {
+                            Crossed::Left
+                        }
                     },
                 )
                 .collect();

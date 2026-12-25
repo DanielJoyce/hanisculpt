@@ -15,6 +15,7 @@ use crate::brick::{
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
+use crate::progress::Told;
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
 use crate::undo::StrokeEdit;
@@ -66,7 +67,7 @@ mod mask_edit;
 mod near;
 pub(crate) use near::{Near, voxels};
 pub(crate) use settled::{
-    Around, Bits, Lines, NO_BITS, above_nought, in_band as line_in_band, settled_lines,
+    Around, Bits, Lines, NO_BITS, above_nought, in_band as line_in_band, settled_lines, worn,
 };
 
 // Reading the field between its voxels with the brick it is in kept. See
@@ -678,6 +679,9 @@ pub struct Volume {
     paint: PaintField,
     /// The body's other layers of paint, and the composite of the stack.
     layers: crate::paint::layers::Layers,
+    /// How far the paint is from where its material is, left over by the
+    /// Moves that carried it. See [`crate::paint::drift`].
+    pub(crate) drift: crate::paint::drift::Drift,
     /// How strongly a wash or a contrast pools by the occlusion. See
     /// [`crate::paint::occlusion`].
     pub(crate) pooling: f32,
@@ -750,6 +754,7 @@ impl Volume {
             mask_polarity: None,
             paint: PaintField::default(),
             layers: crate::paint::layers::Layers::default(),
+            drift: crate::paint::drift::Drift::default(),
             pooling: crate::paint::occlusion::POOLING,
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
             relief: crate::paint::ball::ReliefCache::default(),
@@ -781,6 +786,8 @@ impl Volume {
             mask: _,
             paint: _,
             layers: _,
+            // Brought by a copy alone: any other road puts the paint down anew.
+            drift: _,
             // Given for the new body.
             voxel_size: _,
             // The new body's own: what is to be drawn again, and a stroke,
@@ -880,6 +887,16 @@ impl Volume {
             paint: &mut self.paint,
             recorder: &mut self.paint_recorder,
         }
+    }
+
+    /// Write how far the paint of the voxels of `visits` has drifted, where
+    /// `edit` says. See [`crate::paint::drift`].
+    pub(crate) fn edit_drift(
+        &mut self,
+        visits: &mut [plan::Visit<()>],
+        edit: impl Fn(IVec3) -> Option<Vec3> + Sync,
+    ) {
+        self.drift.edit(&self.bricks, visits, edit);
     }
 
     // ------------------------------------------------------------- layers
@@ -1309,13 +1326,22 @@ impl Volume {
     /// The whole stack put together into one field, as a flatten would,
     /// without changing the stack: what a merge brings into another body.
     pub fn flattened_paint(&self) -> std::borrow::Cow<'_, PaintField> {
+        self.flattened_paint_telling(None)
+    }
+
+    /// [`Volume::flattened_paint`], of the bricks it had come to when it is
+    /// stopped. It tells nothing of a body with one plain layer.
+    pub(crate) fn flattened_paint_telling(
+        &self,
+        told: Told<'_>,
+    ) -> std::borrow::Cow<'_, PaintField> {
         if self.layers.is_plain() {
             return std::borrow::Cow::Borrowed(&self.paint);
         }
         let stack = self.layer_stack();
         let metas: Vec<_> = stack.iter().map(|(meta, _)| meta.clone()).collect();
         let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
-        std::borrow::Cow::Owned(crate::paint::layers::merge_fields(&metas, &fields))
+        std::borrow::Cow::Owned(crate::paint::layers::merge_fields(&metas, &fields, told))
     }
 
     /// Take every layer of `source` through `f` onto this body: for an
@@ -1506,6 +1532,7 @@ impl Volume {
         copy.mask = self.mask.translated(offset_bricks);
         // And the paint, every layer of it, for the same reason.
         copy.carry_layers_from(self, |field| field.translated(offset_bricks));
+        copy.drift = self.drift.translated(offset_bricks);
         // A stroke in progress is NOT carried over. `recorder` holds the prior
         // contents of the bricks this volume's own gesture touched, and those
         // name an undo entry that belongs to the body being copied; a copy that
@@ -1974,6 +2001,15 @@ impl Volume {
         for coord in was {
             self.mark_brick_and_neighbours_dirty(coord);
         }
+    }
+
+    /// Take from `was`, whose place this copy of it takes, what is of the
+    /// body and not of what it is made of: the layer in hand, and the marks not
+    /// meshed yet.
+    pub(crate) fn stands_for(&mut self, was: &mut Volume) {
+        self.set_active_layer(was.layers.active());
+        self.dirty.extend(was.dirty.drain());
+        self.remesh_only.extend(was.remesh_only.drain());
     }
 
     /// Mark every brick that can carry geometry: those with data, plus their
@@ -2655,6 +2691,7 @@ impl Volume {
         // Every layer keeps a record of its own, since Move and Bulk carry
         // them all. See `paint/layers.rs`.
         self.layers.open_recorders();
+        self.drift.begin_stroke();
         self.mask_polarity = None;
     }
 
@@ -2689,6 +2726,13 @@ impl Volume {
             .map(|(coord, brick)| (active, coord, brick))
             .collect();
         paints.extend(self.layers.take_records());
+        // Paint that anything but a Move laid has not drifted.
+        let mut drift = std::mem::take(&mut self.drift);
+        let fields = self.layer_fields();
+        let now = |layer, coord| fields[self.layers.index_of(layer)?].brick(coord);
+        drift.forget_round(&paints, now, &self.bricks);
+        let drifts = drift.end_stroke();
+        self.drift = drift;
         let recorder = self.recorder.take()?;
         let masks = self.mask_recorder.take().unwrap_or_default();
         // The stroke is over: what reads the relief reads it fresh again.
@@ -2700,9 +2744,11 @@ impl Volume {
         };
         // A stroke that changed paint and nothing else is still a stroke.
         match edit {
-            Some(edit) => Some(edit.with_paints(paints)),
+            Some(edit) => Some(edit.with_paints(paints).with_drifts(drifts)),
+            // Paint that has drifted and not moved is nothing anyone sees,
+            // so there is nothing to undo. The drift stands.
             None if paints.is_empty() => None,
-            None => Some(StrokeEdit::default().with_paints(paints)),
+            None => Some(StrokeEdit::default().with_paints(paints).with_drifts(drifts)),
         }
     }
 
@@ -2783,6 +2829,7 @@ impl Volume {
         // The paint half, on the mask half's terms and for its reason: it
         // is baked into the vertices at mesh time.
         let paints = edit.take_paints();
+        let drift_inverse = self.drift.put_back(edit.take_drifts());
         let mut paint_inverse = Vec::with_capacity(paints.len());
         for (layer, coord, brick) in paints {
             // Into the layer it was recorded on, wherever that is in the
@@ -2837,7 +2884,9 @@ impl Volume {
             now
         });
 
-        StrokeEdit::from_parts(inverse, mask_inverse, polarity).with_paints(paint_inverse)
+        StrokeEdit::from_parts(inverse, mask_inverse, polarity)
+            .with_paints(paint_inverse)
+            .with_drifts(drift_inverse)
     }
 
     /// Put back, as it was before the open stroke, every brick the stroke
@@ -2933,15 +2982,18 @@ impl Volume {
     /// does in one comparison what a box walk would do a voxel at a time.
     /// Each brick it changes is recorded on first touch and marked for the
     /// remesh, so undoing a merge puts the target's mask back (issue 424).
+    ///
+    /// Left where it is when it is stopped.
     pub(crate) fn union_mask_from(
         &mut self,
         other: &MaskField,
         also: impl Iterator<Item = BrickCoord>,
+        told: Told<'_>,
     ) {
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let mut mask = std::mem::take(&mut self.mask);
         let mut changed = Vec::new();
-        mask.union_max_from(other, also, |coord, prior| changed.push((coord, prior)));
+        mask.union_max_from(other, also, told, |coord, prior| changed.push((coord, prior)));
         self.mask = mask;
         for (coord, prior) in changed {
             self.mark_altered(Altered::of_side(coord, prior.as_ref(), self.mask.brick(coord)));
@@ -3150,6 +3202,7 @@ impl Volume {
         // come to under-report a painted document.
         self.paint.add_to_stats(&mut stats);
         self.layers.add_to_stats(&mut stats);
+        self.drift.add_to_stats(&mut stats);
         stats
     }
 

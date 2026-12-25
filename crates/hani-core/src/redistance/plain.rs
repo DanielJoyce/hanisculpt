@@ -18,7 +18,7 @@ use super::{GRADIENT_TOLERANCE, SETTLED, SWEEPS, in_band, keep_sign, seed_gradie
 use crate::apron::ApronBuffer;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, OUTSIDE};
 use crate::tally::{Grid, counted};
-use crate::testing::{Noise, assert_same_bits};
+use crate::testing::{Noise, assert_same_bits, float_in};
 use crate::volume::Volume;
 
 /// The six face neighbours of a voxel, in the apron's own coordinates.
@@ -312,6 +312,34 @@ fn the_sweeps_go_only_to_voxels_that_can_move() {
         "{visited} voxels were worked out for a band of {band}, in {} bricks",
         report.bricks
     );
+}
+
+/// A distance a voxel may have beside it, or none yet.
+fn a_neighbour() -> impl Strategy<Value = f32> {
+    prop_oneof![4 => float_in(0.0..4.0), 1 => Just(f32::INFINITY)]
+}
+
+proptest! {
+    /// The pass and the ways of Smooth share the arithmetic of one voxel, so
+    /// neither can judge it. The equation does: the squares of how far the
+    /// answer is past each neighbour nearer than it come to one, and which
+    /// neighbour is along which axis is nothing to it.
+    #[test]
+    fn a_voxel_is_one_from_the_neighbours_nearer_than_it(
+        a in a_neighbour(), b in a_neighbour(), c in a_neighbour(),
+    ) {
+        let solved = godunov(a, b, c);
+        for other in [(a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a)] {
+            prop_assert_eq!(solved.to_bits(), godunov(other.0, other.1, other.2).to_bits());
+        }
+        if [a, b, c].iter().all(|beside| beside.is_infinite()) {
+            prop_assert_eq!(solved, f32::INFINITY);
+        } else {
+            let past = |beside: f32| (solved - beside).max(0.0).powi(2);
+            let squares = past(a) + past(b) + past(c);
+            prop_assert!((squares - 1.0).abs() < 1.0e-3, "{solved}: {squares}");
+        }
+    }
 }
 
 fn blob() -> impl Strategy<Value = (Vec3, f32, f32)> {

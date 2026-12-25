@@ -19,6 +19,7 @@ pub mod decal;
 #[cfg(test)]
 mod decal_slot_tests;
 pub mod decal_slots;
+pub(crate) mod drift;
 pub(crate) mod far_field;
 pub mod field;
 pub mod file;

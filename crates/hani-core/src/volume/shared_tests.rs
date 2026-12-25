@@ -157,8 +157,8 @@ impl Sculpted {
             }
             Act::Merge => {
                 body.begin_stroke();
-                body.union_mask_from(other.mask(), std::iter::empty());
-                body.union_paint_from(other);
+                body.union_mask_from(other.mask(), std::iter::empty(), None);
+                body.union_paint_from(other, None);
                 self.last = body.end_stroke();
             }
             Act::Undo => {
@@ -277,7 +277,7 @@ fn what_an_edit_leaves_as_it_was_is_still_shared() {
             copy.paint_mut().write(ON_IT, held);
         }),
         ("a merge's mask", |copy, source| {
-            copy.union_mask_from(source.mask(), std::iter::empty());
+            copy.union_mask_from(source.mask(), std::iter::empty(), None);
         }),
     ];
     for (door, edit) in doors {
@@ -416,7 +416,7 @@ fn a_merges_paint_that_is_there_already_copies_no_brick() {
     let before = places(&source);
     let mut copy = source.duplicated(IVec3::ZERO);
     copy.begin_stroke();
-    copy.union_paint_from(&source);
+    copy.union_paint_from(&source, None);
     assert!(copy.end_stroke().is_none());
     assert_eq!(places(&copy), before);
 }
