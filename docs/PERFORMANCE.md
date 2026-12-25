@@ -5224,7 +5224,7 @@ three are told a brick at a time.
 - **Coarser, a solid brick is stored in detail.** To 1.11 times the voxel, 914
   of 1,882 bricks kept are 32,768 copies of one value, -2.7, for the end of the
   old band rescaled is not the end of the new. That is what it was and is left
-  as it was.
+  as it was. (Mended since: "A body made coarser", below.)
 
 ### A mask and a paint made anew, only where they differ (2026-12-24, issue 667)
 
@@ -5909,6 +5909,64 @@ a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
 The sum of every bit is the same in every row. Not timed: a bend, and the whole
 of letting go of the gizmo in the application.
 
+### A body made coarser, its inside held as one value again (2026-12-24, issue 681)
+
+Values are held in voxels, so on larger voxels the old end of the band is short
+of the new one, and each brick of the inside was stored as 32,768 copies of a
+value that nothing takes for solid. It is put at the new end wherever every
+voxel within 3 of it is at the same old end (`rebuild/ends.rs`), which no mesh
+reads. Of the causes the operations share this is visiting voxels that do not
+change: every later pass over the body went through them.
+
+The rows that begin "coarser" of `rebuild_costs`: release, before (ac554c0) and
+after by turns and twice over, the least of seven runs of each in ms, load 2.1
+to 3.7 left by the runs before, on a cloud container of four processors (Xeon,
+2.1 GHz). *Smoothed* is the whole body smoothed once, of what the resample made.
+Megabytes are arithmetic, 128 KB a full brick.
+
+| Made coarser | Full bricks | MB | The resample | Smoothed after |
+|---|---:|---:|---:|---:|
+| The ball of 30 mm, to 1.11, before | 1,882 | 235 | 38, 39 | 2,930, 2,499 |
+| after | 1,039 | 130 | 70, 71 | 1,727, 1,607 |
+| to 1.5, before | 640 | 80 | 35, 29 | 1,541, 1,361 |
+| after | 591 | 74 | 59, 49 | 1,284, 1,180 |
+| to 2, before | 320 | 40 | 30, 27 | 724, 661 |
+| after | 320 | 40 | 47, 37 | 594, 496 |
+| The same sculpted, to 1.11, before | 1,912 | 239 | 41, 39 | 3,109, 2,792 |
+| after | 1,051 | 131 | 82, 69 | 1,681, 1,500 |
+| to 1.5, before | 670 | 84 | 41, 33 | 1,784, 1,370 |
+| after | 593 | 74 | 47, 49 | 1,157, 999 |
+| to 2, before | 320 | 40 | 39, 28 | 812, 622 |
+| after | 320 | 40 | 38, 36 | 507, 481 |
+
+On one thread, as in a browser (not run in one), the least of two runs: the ball
+to 1.11 went from 166 to 266 ms and the Smooth after it from 9,143 to 4,475; the
+sculpted ball to 1.5 from 117 to 185 and from 4,511 to 3,192.
+
+- **The resample itself is slower:** each full brick is read twice more, once
+  for its rows of bits and once to put the ends back. On a larger body, a
+  rippled ball of 30 mm at 0.0625 mm, `main` and this by turns three times
+  over (load 2.6 to 3.0; on one thread twice over), the least of the runs in
+  ms: to 1.11 times 171, 172, 160 to 319, 323, 325, to 2 times 106, 96, 124 to
+  143, 161, 140, to 3 times 101, 99, 107 to 116, 110, 116; on one thread 601,
+  847 to 1,315, 1,277, then 366, 376 to 627, 461, then 322, 358 to 440, 370.
+  Rows of bits of the old field, made once, are issue 729. Finer, nothing is
+  done and nothing changed: the bricks kept and the sum of every bit are the
+  same.
+- **A brick is asked whether all round it is at one end, before its voxels are
+  made, below twice the voxel only.** With the question and without it, least
+  in ms on four threads, a throwaway switch on that ball: 295 and 377 to 1.11,
+  195 and 200 to 1.5, 163 and 170 to 1.75, 125 and 124 to 2, 104 and 104 to 3.
+  The review of pull request 722 measured it dearer than what it spares from 2
+  up, on a ball of its own.
+- **Tried and dropped:** every old end at the new one, as a scale does. It is
+  one line and changes the mesh: every one of 32 bricks of a ball at 1.5 times.
+- **Not done.** Within 3 voxels of the band an end is still short, and what asks
+  for "in the band" by its ends takes it for a distance there: the form pyramid
+  and `surface_bounds`. A plate and a hollow do not, up to twice the voxel; from
+  about 2.9 times both are up to a voxel or so too thick, their seeds being
+  found from values cut short.
+
 ### A long work that stops, and lands in a frame (issue 679, 2026-12-25)
 
 **The landing.** The frame that put a resample in place meshed every body,
@@ -5942,6 +6000,8 @@ of the way and the longest of the nine:
 The Smooth's paint carried onto the new surface was 183 ms in one piece that did
 not ask, which is taken to be the 146; it asks at each brick now, in the third
 run. Nothing waits for the worker's end: the next work may begin at the stop.
+These are from before issue 681 put the ends of the band back in a body made
+coarser; its two passes over the bricks ask as well, and were not timed.
 
 **Strokes beside one.** `what_strokes_take_beside_long_work`, by turns, twice.
 The work ends at the first stroke, where it ran on under all six:
