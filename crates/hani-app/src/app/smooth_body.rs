@@ -230,14 +230,14 @@ mod tests {
 
     /// Frames until the smoothing is in.
     fn settle(app: &mut Hani) {
-        for _ in 0..20_000 {
+        let patience = hani_core::testing::Patience::with("the smoothing");
+        loop {
             if !app.smooth_body.is_running() {
                 return;
             }
             update(app, Message::Frame);
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            patience.wait();
         }
-        panic!("the smoothing did not come in");
     }
 
     fn click(app: &mut Hani) {

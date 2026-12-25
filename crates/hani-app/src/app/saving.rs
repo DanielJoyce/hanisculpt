@@ -462,6 +462,8 @@ impl Hani {
         while let Some(Running { to, was_unsaved, answer: Answer::Thread { answer, .. } }) =
             self.saves.running.take_if(|running| matches!(running.answer, Answer::Thread { .. }))
         {
+            #[cfg(test)]
+            self.autosave.writer.is_waited_for();
             let saved = answer.recv().unwrap_or_else(|_| Err(nobody_answered()));
             self.save_answered(&to, was_unsaved, saved);
             // Its answer is waited for here, so nobody need be told of it.

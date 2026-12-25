@@ -302,7 +302,7 @@ mod tests {
     use super::*;
     use crate::app::Tool;
     use crate::app::test_support::{
-        HeldBack, Scratch, StuckDisk, a_moment_at_the_writer, centre_of_viewport,
+        HeldBack, Scratch, StuckDisk, busy_until_waited_for, centre_of_viewport,
         interval_and_pause_gone_by, painted_all_over, update, waited_for, with_ceiling,
         wrote_a_net,
     };
@@ -800,13 +800,13 @@ mod tests {
         let (mut app, _directory) = app("cleared");
         app.write_autosave();
         assert!(wrote_a_net(&app));
-        let over = a_moment_at_the_writer(&app);
+        let waited_for = busy_until_waited_for(&app);
         begun(&mut app);
         let writing = app.autosave.under_way.as_ref().expect("one under way").writing.clone();
         app.clear_autosave();
         assert!(!app.autosave.in_flight());
         assert!(writing.given_up(), "the whole of the net was waited for");
-        assert!(over.load(Ordering::Acquire), "the thread that writes was not waited for");
+        assert!(waited_for.load(Ordering::Acquire), "the thread that writes was not waited for");
         assert!(!wrote_a_net(&app), "the crash net is still there after it was cleared");
         assert!(!app.autosave_left_a_part());
     }

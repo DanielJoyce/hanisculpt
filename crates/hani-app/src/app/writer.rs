@@ -55,6 +55,10 @@ pub(super) fn nobody_answered() -> Unsaved {
 pub(super) struct Writer {
     /// The write that last began, which waits for the one before it.
     last: Mutex<Option<JoinHandle<()>>>,
+    /// Let go when somebody begins to wait for the thread
+    /// (`test_support::busy_until_waited_for`).
+    #[cfg(test)]
+    pub(super) until_waited_for: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
 }
 
 impl Writer {
@@ -105,7 +109,16 @@ impl Writer {
         super::test_support::waited_for("the thread that writes", move || wait_for(last));
     }
 
+    /// Somebody begins to wait for the thread, here or for its answer
+    /// (`Hani::take_every_answer`).
+    #[cfg(test)]
+    pub(super) fn is_waited_for(&self) {
+        self.until_waited_for.lock().expect("the writer").clear();
+    }
+
     fn take_the_last(&self) -> Option<JoinHandle<()>> {
+        #[cfg(test)]
+        self.is_waited_for();
         self.last.lock().expect("the writer").take()
     }
 }

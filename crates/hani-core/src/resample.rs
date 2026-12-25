@@ -248,18 +248,21 @@ mod tests {
     }
 
     /// A stop is heard in every part, at whatever point it comes: the body is
-    /// not made, and no more is done than the pieces that were in hand. Each
-    /// part begun after the stop does none of its own.
+    /// not made, and no more is done than the pieces that were in hand, one a
+    /// thread. Each part begun after the stop does none of its own.
     #[test]
     fn a_stop_is_heard_in_every_part_of_a_resample() {
+        const THREADS: usize = 4;
         let body = with_a_mask_and_two_layers();
         let weights = Weights::of(&body);
         for at in [1, 100, 200, 300, 450, 600, 700, 800, 900, 990] {
             let progress = Progress::that_stops_at(at);
             let steps = Steps::new(progress.whole(), weights.total());
-            assert!(body.resampled_telling(0.5, &steps).is_none(), "stopped at {at}");
-            let done = steps.done() * 1000 / weights.total();
-            assert!(done < at as usize + 60, "stopped at {at}, and went on to {done}");
+            let stopped =
+                crate::testing::on_threads(THREADS, || body.resampled_telling(0.5, &steps));
+            assert!(stopped.is_none(), "stopped at {at}");
+            let past = progress.told_past_the_stop();
+            assert!(past <= THREADS, "stopped at {at}, and {past} pieces were told after");
         }
         let stopped = Progress::default();
         stopped.stop();
