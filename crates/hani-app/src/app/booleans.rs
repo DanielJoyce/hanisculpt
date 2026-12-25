@@ -232,11 +232,9 @@ impl Hani {
             .unwrap_or_default();
         match self.doc.bake_boolean(folder) {
             Ok(changes) => {
-                for id in under {
-                    if self.doc.node(id).is_none() {
-                        self.shared.forget_body(id);
-                    }
-                }
+                let gone: Vec<NodeId> =
+                    under.into_iter().filter(|id| self.doc.node(*id).is_none()).collect();
+                self.let_go_of(gone);
                 self.status = format!("baked {name} into one body");
                 changes
             }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the common operations spend on what the engine does for all of them
-//! (issue 667, step 1): fifteen operations on one large model, through the
+//! (issue 667, step 1): twenty-eight operations on one large model, through the
 //! application's own messages and pointer events, as two tables.
 //!
 //! **Counts first, and times apart.** The counts come from the engine's doors
@@ -26,12 +26,14 @@ use hani_core::testing::{Changed, Kept, digest_of, mesh_bytes, tally};
 use hani_core::{BrickCoord, NodeId};
 
 use super::adding::Insert;
+use super::cut_tests::take_up_part_with_a_line;
 use super::maps::MapOf;
+use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
 use crate::message::{
-    AddMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent, RevolveMessage,
-    SketchMessage, SmoothBodyMessage,
+    AddMessage, MeasureMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent,
+    RevolveMessage, RingMessage, SketchMessage, SmoothBodyMessage,
 };
 use crate::sketch::Shape;
 
@@ -70,20 +72,28 @@ impl Before {
         changed
     }
 
-    /// The bricks meshed since this was last asked, and those of them whose
-    /// mesh is not the one drawn before.
-    fn drawn_differently(&mut self, app: &Hani) -> (u64, u64) {
-        let (mut meshed, mut differently) = (0, 0);
+    /// What was meshed since this was last asked, held to what was drawn. A
+    /// body that has left the document is no longer drawn after it.
+    fn drawn_differently(&mut self, app: &Hani) -> Redrawn {
+        let mut redrawn = Redrawn::default();
+        let mut were: HashMap<BrickCoord, Vec<u64>> = HashMap::new();
+        for ((_, coord), digest) in &self.drawn {
+            were.entry(*coord).or_default().push(*digest);
+        }
         app.shared.drain_pending_for_tests(|body, coord, mesh| {
-            meshed += 1;
+            redrawn.meshed += 1;
             let now = (!mesh.is_empty()).then(|| digest_of(&mesh_bytes(mesh)));
             let was = match now {
                 Some(digest) => self.drawn.insert((body, coord), digest),
                 None => self.drawn.remove(&(body, coord)),
             };
-            differently += u64::from(was != now);
+            redrawn.differently += u64::from(was != now);
+            redrawn.by_none += u64::from(
+                now.is_some_and(|now| !were.get(&coord).is_some_and(|were| were.contains(&now))),
+            );
         });
-        (meshed, differently)
+        self.drawn.retain(|(body, _), _| app.doc.node(*body).is_some());
+        redrawn
     }
 
     /// The bricks still drawn as they were before an edit that changed them:
@@ -98,8 +108,19 @@ impl Before {
             }
         }
         meshed_whole(app);
-        self.drawn_differently(app).1
+        self.drawn_differently(app).differently
     }
+}
+
+/// The bricks one message meshed.
+#[derive(Default)]
+struct Redrawn {
+    meshed: u64,
+    /// Whose mesh is not the one the same body had there.
+    differently: u64,
+    /// Whose mesh is one that no body had there: the least a message has to
+    /// mesh when what a body is made into keeps the meshes it had.
+    by_none: u64,
 }
 
 /// Every brick of every body meshed again.
@@ -126,6 +147,7 @@ struct Spending {
     changed: Changed,
     meshed: u64,
     drawn_differently: u64,
+    drawn_by_none: u64,
     file_bytes: u64,
     whole: Duration,
     parts: tally::Spent,
@@ -215,9 +237,10 @@ impl Meter {
             *all += counted.visited_in(grid);
         }
         spending.changed.add(before.changes(app));
-        let (meshed, differently) = before.drawn_differently(app);
-        spending.meshed += meshed;
-        spending.drawn_differently += differently;
+        let redrawn = before.drawn_differently(app);
+        spending.meshed += redrawn.meshed;
+        spending.drawn_differently += redrawn.differently;
+        spending.drawn_by_none += redrawn.by_none;
     }
 
     /// A drag of the left button through `points`, a frame after every move,
@@ -425,13 +448,7 @@ fn operations() -> Vec<Operation> {
                 let upper = app.doc.nodes()[0].id;
                 update(app, Message::BodySelected(upper));
             },
-            |app, meter| {
-                meter.say(app, Message::BodyMergedDown);
-                if app.pending_merge.is_some() {
-                    meter.say(app, Message::BodyMergeConfirmed);
-                }
-                assert_eq!(app.doc.body_count(), 1, "{}", app.status);
-            },
+            merges,
         ),
         Operation {
             voxel: 2.0 * FINE,
@@ -452,16 +469,162 @@ fn operations() -> Vec<Operation> {
             "An undo of the wide Smooth",
             |app| {
                 take_up(app, BrushKind::Smooth, None);
-                let mut unread = Meter { before: None, spending: Spending::default() };
-                unread.drags(app, &across_the_edge());
-                // What was read of the stroke is not there to be compared
-                // with: without this every mesh of the undo is a new one.
-                meshed_whole(app);
+                unread(app, |app, meter| meter.drags(app, &across_the_edge()));
             },
-            |app, meter| meter.say(app, Message::Undo),
+            undoes,
         ),
         on("A save", |_| {}, saves),
+        on("A merge of a small body into the large", a_small_body_above, merges),
+        on(
+            "An undo of that merge",
+            |app| {
+                a_small_body_above(app);
+                unread(app, merges);
+            },
+            undoes,
+        ),
+        on("A split into loose parts", |app| joined_by(app, loose_ball), splits),
+        on(
+            "An undo of that split",
+            |app| {
+                joined_by(app, loose_ball);
+                unread(app, splits);
+            },
+            undoes,
+        ),
+        on("A split along the mask", |_| {}, splits_by_the_mask),
+        on("An undo of the split along the mask", |app| unread(app, splits_by_the_mask), undoes),
+        on("A part, with keys", part_taken_up, parts),
+        on(
+            "An undo of the part",
+            |app| {
+                part_taken_up(app);
+                unread(app, parts);
+            },
+            undoes,
+        ),
+        on("A ring cut of an arm", |app| joined_by(app, arm), cuts_the_arm_off),
+        on(
+            "An undo of the ring cut",
+            |app| {
+                joined_by(app, arm);
+                unread(app, cuts_the_arm_off);
+            },
+            undoes,
+        ),
+        on(
+            "A resize",
+            |_| {},
+            |app, meter| {
+                meter.say(app, Message::WorkingSizeTyped("90".to_string()));
+                meter.say(app, Message::WorkingSizeCommitted);
+                assert!(app.status.starts_with("working size 90"), "{}", app.status);
+            },
+        ),
+        on("A small body deleted beside the large", a_small_body_above, |app, meter| {
+            meter.say(app, Message::BodyDeleted);
+            if app.pending_delete.is_some() {
+                meter.say(app, Message::BodyDeleteConfirmed);
+            }
+            assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+        }),
+        on(
+            "An undo of a small body added",
+            |app| {
+                chosen(app, Insert::Shape(Form::Ball));
+                update(app, Message::Add(AddMessage::SeparateToggled(true)));
+                unread(app, |app, meter| {
+                    meter.drags(app, &moves((400.0, 300.0), (10.0, 0.0), 5));
+                    meter.say(app, Message::Add(AddMessage::Chosen(None)));
+                });
+                assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+            },
+            undoes,
+        ),
     ]
+}
+
+/// Does `work` before the counting starts, and has every mesh of what it left
+/// drawn, so that they are there to be compared with.
+fn unread(app: &mut Hani, work: fn(&mut Hani, &mut Meter)) {
+    let mut unread = Meter { before: None, spending: Spending::default() };
+    work(app, &mut unread);
+    meshed_whole(app);
+}
+
+fn undoes(app: &mut Hani, meter: &mut Meter) {
+    meter.say(app, Message::Undo);
+}
+
+/// A ball of 8 mm that touches nothing of the large one.
+fn loose_ball(at: Vec3) -> f32 {
+    (at - Vec3::X * 45.0).length() - 8.0
+}
+
+/// A rod of 5 mm out of the side of the large ball.
+fn arm(at: Vec3) -> f32 {
+    ((at.x - 38.0).abs() - 14.0).max(Vec3::new(0.0, at.y, at.z).length() - 5.0)
+}
+
+/// Join a shape, given by its distance in millimetres, to the large ball.
+fn joined_by(app: &mut Hani, shape: fn(Vec3) -> f32) {
+    let volume = app.doc.active_volume_mut();
+    let voxel = volume.voxel_size();
+    volume.begin_stroke();
+    volume.edit_box(Vec3::new(20.0, -12.0, -12.0), Vec3::new(56.0, 12.0, 12.0), |at, was| {
+        was.min(shape(at) / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+    });
+    volume.end_stroke();
+    app.remesh_dirty();
+}
+
+/// A small ball half in the large one, a body of its own in the row above.
+fn a_small_body_above(app: &mut Hani) {
+    let mut small = hani_core::Volume::new(app.doc.voxel_size());
+    small.seed_sphere(Vec3::X * 30.0, 8.0);
+    let id = app.doc.insert_body(0, 0, "Small", small);
+    update(app, Message::BodySelected(id));
+    app.remesh_dirty();
+}
+
+fn merges(app: &mut Hani, meter: &mut Meter) {
+    meter.say(app, Message::BodyMergedDown);
+    if app.pending_merge.is_some() {
+        meter.say(app, Message::BodyMergeConfirmed);
+    }
+    assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+}
+
+fn splits(app: &mut Hani, meter: &mut Meter) {
+    meter.say(app, Message::BodySplit);
+    meter.say(app, Message::BodySplitConfirmed);
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+}
+
+fn splits_by_the_mask(app: &mut Hani, meter: &mut Meter) {
+    meter.say(app, Message::BodySplitMasked);
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+}
+
+/// Part, set to Line. A body of this size is refused the gizmo, and Measure,
+/// which Transform takes up in its place, is left armed over Part (issue 721).
+fn part_taken_up(app: &mut Hani) {
+    take_up_part_with_a_line(app);
+    update(app, Message::Measure(MeasureMessage::Armed(false)));
+    assert!(app.tool == Tool::Part && !app.measure.armed, "{}", app.status);
+}
+
+fn parts(app: &mut Hani, meter: &mut Meter) {
+    meter.drags(app, &moves((80.0, 300.0), (64.0, 0.0), 10));
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+}
+
+fn cuts_the_arm_off(app: &mut Hani, meter: &mut Meter) {
+    let (body, volume) = (app.doc.active(), app.doc.active_volume());
+    let disc = volume.propose_cut(Vec3::new(40.0, 0.0, 5.0), -Vec3::Z, Vec3::Z, 8.0);
+    set_proposal(app, body, &disc.expect("a cut round the arm"));
+    meter.say(app, Message::Ring(RingMessage::Split));
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
 
 fn chosen(app: &mut Hani, what: Insert) {
@@ -529,19 +692,20 @@ fn what_the_operations_count() {
     tally::count_everywhere(true);
     println!(
         "| Operation | Messages | Visited, M | Changed, M | Marked | Drawn differently \
-         | Copied, MB | Written, MB |\n|---|---|---|---|---|---|---|---|"
+         | Drawn by no body before | Copied, MB | Written, MB |\n|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
         let spent = operation.played(Meter::counting);
         let written = if spent.file_bytes > 0 { spent.file_bytes } else { spent.changed.bytes() };
         println!(
-            "| {} | {} | {:.2} | {:.2} | {} | {} | {:.1} | {:.1} |",
+            "| {} | {} | {:.2} | {:.2} | {} | {} | {} | {:.1} | {:.1} |",
             operation.name,
             spent.messages,
             millions(spent.visited.iter().sum()),
             millions(spent.changed.all_voxels()),
             spent.marked,
             spent.drawn_differently,
+            spent.drawn_by_none,
             millions(spent.copied_bytes),
             millions(written),
         );
