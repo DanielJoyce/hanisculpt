@@ -4617,6 +4617,24 @@ That was about 53 ms of processor time a test when these were counted. The
 tests have since come to keep one starting ball and copy it (issue 649), so it
 would be less now.
 
+**A start of the application, made cheaper (2026-12-25, issue 631).** 1,425
+tests start the application, some 4,600 times a run on the 30 mm ball. The
+ball was a copy already. What cost was its mesh, made again at each start. The
+tests now keep the ball's meshes too, and a start hands copies of them on
+(`app/starting_ball.rs`). Measured in the dev profile in a cloud container of
+four processors, in processor time:
+
+| | Before | After |
+|---|---:|---:|
+| A start on the 30 mm ball | 41 ms | 5 ms |
+| of it, a copy of the ball | 0.2 ms | 0.2 ms |
+| A start on a 10 mm ball, which is not kept | 7 ms | 7 ms |
+| The application's whole suite, a load of 5 to 6 | 893, 917 s | 736, 734, 726 s |
+
+What is left is in the tests themselves: 34 of the 2,209 are 338 s of the 814
+that they take by the clock, summed. On the runner's reference processor the
+suite took 794 to 813 s over four jobs before this.
+
 Part of the engine's saving is the engine, to the same bits as before:
 
 - The brick of a voxel is found by a shift, and the mask's filter does less for
