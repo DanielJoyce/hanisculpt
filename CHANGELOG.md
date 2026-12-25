@@ -34,16 +34,16 @@ The first named release of HaniSculpt: a free, open-source sculpting and paintin
 
 **New**
 
-- Brush strokes, cables, cuts and masks laid along a line, a polyline or a curve.
+- Brush strokes, cables, cuts and masks drawn as a line, a polyline or a curve.
 - Lights you can set, an orthographic view, and varnishes and metallics that look like what they are.
 - Paint in layers from racks of hobby paints. It stays on its side of a thin wall, and a mask can too.
 
 **Better**
 
-- Smooth brings a lump down whole, and leaves no needles or loose pieces.
-- You can go on working while a project is saved, a model is made finer or coarser, or bodies are merged, cut or revolved, and stop any of these but a save.
+- The Smooth brush brings a lump down whole, without needles or small loose pieces.
+- The window no longer stands still while a project is saved, a model is made finer or coarser, or bodies are merged, cut or revolved. You can stop any of these but a save. Changing the model gives up all but a save and a revolve.
 - Large models wait less: strokes, masks, moves, cuts, merges and undo.
-- Each tool keeps its own size and falloff.
+- Each tool keeps its own size and falloff until you close the application.
 
 **Fixed**
 
@@ -52,7 +52,7 @@ The first named release of HaniSculpt: a free, open-source sculpting and paintin
 
 **Know before you start**
 
-- Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand; a pen and a SpaceMouse are untried there. Neither Microsoft nor Apple has signed it, so both warn you.
+- Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand; a pen and a SpaceMouse are untried there. Neither Microsoft nor Apple has signed it: Windows warns you, and macOS says it is damaged, which it is not. [What to do about each](https://github.com/DanielJoyce/hanisculpt#what-works-on-which-platform).
 - **This version is offered every beta that follows,** until releases have updates of their own. *Check for updates* in the Help menu turns that off.
 - **The project file changes in the next version,** and the coming betas have that change: they will not open a project saved here. Finish or export what you have before you take one.
 
@@ -1067,11 +1067,10 @@ the old file or the new one.
 
 ### Changed: a document painted by filament slot opens without the slots
 
-A document saved before 2026-11-25 with paint laid by filament slot opens
-with its colour paint and its layers, and without the slot paint. Until
-this build the slots were laid into colour paint as the document opened,
-and the status line said so; now they are let go, and nothing on screen
-says so. Painting by filament slot went on 2026-11-25.
+Painting by filament slot went on 2026-11-25. For a while a document saved
+before that opened with its colour paint and its layers, and without the
+slot paint. In 0.1.0 it does not open: see *a project saved by an older
+build no longer opens*.
 
 ### Added: the view's field of view, and an orthographic view
 
@@ -1742,6 +1741,9 @@ Verified on GitHub's macOS runner, whose GPU is virtual; not yet on a
 physical Mac.
 
 ### Added: the first public build
+
+*This entry describes that first build. Some of what it lists has since been
+removed or mended, as other entries of 0.1.0 say.*
 
 HaniSculpt is now downloadable for **Linux, Windows and macOS**. Nothing is
 signed yet, so both Windows and macOS will warn you about the download, and the
