@@ -53,11 +53,12 @@ fn move_to(app: &mut Hani, at: Vec2) {
     update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
 }
 
-/// A drag that leaves the shape placed: the release alone.
+/// A drag that leaves the shape placed: the release alone. In three moves:
+/// each folds the shape anew, and where the last is says where it lies.
 fn drag_placing(app: &mut Hani, from: Vec2, to: Vec2) {
     press(app, from);
-    for step in 1..=12 {
-        move_to(app, from.lerp(to, step as f32 / 12.0));
+    for step in 1..=3 {
+        move_to(app, from.lerp(to, step as f32 / 3.0));
     }
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 }

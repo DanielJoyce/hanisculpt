@@ -31,14 +31,15 @@
 
 use super::*;
 use crate::message::{
-    AddMessage, AfterFetch, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice,
-    CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage,
-    ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage,
-    ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
-    MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
-    PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
-    ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
-    StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WorkbenchMessage, Workspace,
+    AddMessage, AfterFetch, AirbrushMessage, CeilingMessage, CloseChoice, CoatsMessage,
+    ConfirmChoice, CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab,
+    DockWidthMessage, ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage,
+    HollowMessage, ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage,
+    MaskGenerator, MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage,
+    PanelSection, PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage,
+    RingMessage, ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage,
+    SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage,
+    WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 
@@ -122,6 +123,8 @@ walk! {
     Message::BugReportDismissed => Message::BugReportDismissed,
     Message::Frame => Message::Frame,
     Message::Wake => Message::Wake,
+    Message::CardLost => Message::CardLost,
+    Message::CardBack => Message::CardBack,
     Message::BrushKindChanged(_) => Message::BrushKindChanged(hani_core::BrushKind::Clay),
     Message::BrushRadiusChanged(_) => Message::BrushRadiusChanged(10.0),
     Message::BrushStrengthChanged(_) => Message::BrushStrengthChanged(0.5),
@@ -283,6 +286,7 @@ walk! {
     Message::ConfirmAnswered(ConfirmChoice::Discard) =>
         Message::ConfirmAnswered(ConfirmChoice::Discard),
     Message::ConfirmAnswered(_) => Message::ConfirmAnswered(ConfirmChoice::Cancel),
+    Message::CloseAnswered(_) => Message::CloseAnswered(CloseChoice::Wait),
     Message::SavedThenContinue(_) => Message::SavedThenContinue(None),
     Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
     Message::SectionToggled(_) => Message::SectionToggled(PanelSection::Bodies),
@@ -505,6 +509,8 @@ fn by_itself(message: &Message) -> bool {
         message,
         Message::Frame
             | Message::Wake
+            | Message::CardLost
+            | Message::CardBack
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
@@ -635,6 +641,8 @@ fn what_lets_rows_wait() {
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Wake
+                | Message::CardLost
+                | Message::CardBack
                 | Message::UpdateChecked(_)
                 | Message::GraphicsNamed(_)
                 | Message::Scale(
@@ -755,7 +763,6 @@ fn what_waits_for_a_save() {
                 | Message::ImportLoaded(_)
                 | Message::RecoverAutosave
                 | Message::DiscardAutosave
-                | Message::WindowClose
                 | Message::CloseRequested(_)
                 | Message::ConfirmAnswered(ConfirmChoice::Discard)
                 | Message::UpdateInstallRequested(_)
@@ -798,6 +805,8 @@ fn what_a_stroke_goes_on_past() {
                 // The clock, a device and the window.
                 | Message::Frame
                 | Message::Wake
+                | Message::CardLost
+                | Message::CardBack
                 | Message::GraphicsNamed(_)
                 | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
                 // An answer that changes nothing in hand.

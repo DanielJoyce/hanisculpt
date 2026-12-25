@@ -138,15 +138,17 @@
 
 use glam::{IVec3, Vec3};
 
-use crate::body::{Document, NodeId};
+use crate::body::{Document, NodeId, Taken};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::brush::{Flip, Symmetry};
 use crate::mask::{MaskField, UNMASKED};
+use crate::progress::{Progress, Shared, Steps, Stretch, Told};
 use crate::shell::settled;
 use crate::sweep::Cutter;
 use crate::tally::{self, Grid, Part};
 use crate::undo::{Change, Entry};
 use crate::volume::{Freedom, Volume};
+use crate::written::Written;
 
 /// A half-space to cut away.
 ///
@@ -675,17 +677,31 @@ impl Volume {
     /// change are recorded, so cutting a corner off a large model costs an undo
     /// entry proportional to the corner rather than to the model.
     pub fn clip_convex(&mut self, planes: &[ClipPlane]) -> ClipCounts {
+        self.clip_convex_telling(planes, None)
+    }
+
+    /// [`Volume::clip_convex`], left where it is when it is stopped.
+    pub(crate) fn clip_convex_telling(
+        &mut self,
+        planes: &[ClipPlane],
+        told: Told<'_>,
+    ) -> ClipCounts {
         if planes.is_empty() {
             return ClipCounts::default();
         }
-        self.with_mask_lifted(|volume, mask| volume.clip_convex_masked(planes, mask))
+        self.with_mask_lifted(|volume, mask| volume.clip_convex_masked(planes, mask, told))
     }
 
     /// The cut proper, with the mask already lifted off the volume.
     ///
     /// Split out only so that [`Volume::with_mask_lifted`] can hold the mask
     /// across it; everything the cut does is here.
-    fn clip_convex_masked(&mut self, planes: &[ClipPlane], mask: Option<&MaskField>) -> ClipCounts {
+    fn clip_convex_masked(
+        &mut self,
+        planes: &[ClipPlane],
+        mask: Option<&MaskField>,
+        told: Told<'_>,
+    ) -> ClipCounts {
         let _visiting = tally::during(Part::Visiting(Grid::Field));
         let voxel_size = self.voxel_size();
         let band_mm = NARROW_BAND * voxel_size;
@@ -703,7 +719,11 @@ impl Volume {
         // ships today, never pays for it. See `write_cut_brick_plane_major`.
         let mut scratch: Option<Box<[f32; BRICK_DIM.pow(3)]>> = None;
 
+        let shared = Shared::of(told, coords.len());
         for coord in coords {
+            if !Shared::takes_the_next(&shared) {
+                break;
+            }
             counts.classified += 1;
             let origin = coord.origin();
             let centre = origin.as_vec3() * voxel_size + half;
@@ -955,7 +975,21 @@ impl Document {
     /// back once. That is also why the brick count below is read off the
     /// recording rather than summed from the passes, which would count a brick
     /// on the mirror plane twice.
+    ///
+    /// For a caller that has nothing to do until it is done. One that has does
+    /// the three parts of it: [`Document::cutting`], then [`Cutting::cut`] on
+    /// another thread, then [`Document::take_cut`].
     pub fn clip_cutters(&mut self, cutters: &[Cutter], visible: &[bool]) -> CutOutcome {
+        let away = self
+            .cutting(cutters.to_vec(), visible)
+            .cut(Progress::default().whole())
+            .expect("nobody stopped it");
+        self.take_cut(away).0
+    }
+
+    /// The cut of [`Document::clip_cutters`], begun: a copy of every body it
+    /// may reach, which shares its voxels with the body.
+    pub fn cutting(&self, mut cutters: Vec<Cutter>, visible: &[bool]) -> Cutting {
         debug_assert_eq!(
             visible.len(),
             self.nodes().len(),
@@ -963,37 +997,71 @@ impl Document {
         );
         // An empty cutter would remove nothing at the volume and would still
         // count as having reached every body; see `Volume::clip_convex` for
-        // why it is refused rather than read as all of space.
-        let cutters: Vec<&Cutter> = cutters.iter().filter(|cutter| !cutter.is_empty()).collect();
+        // why it is refused rather than read as all of space. And no cutter at
+        // all reaches nothing: every visible body here would report "the cut
+        // crossed 3 bodies and found nothing", which describes a cut that
+        // happened.
+        cutters.retain(|cutter| !cutter.is_empty());
 
         let band_mm = NARROW_BAND * self.voxel_size();
-        // Whether one cutter can reach a box at all: see `Cutter::reaches`.
-        let reaches =
-            |cutter: &Cutter, centre: Vec3, half: Vec3| cutter.reaches(centre, half, band_mm);
-        // Resolved up front, so the loop below can take each body mutably in
-        // turn without holding a borrow of the node list.
-        let crossed: Vec<NodeId> = if cutters.is_empty() {
-            // No cutter reaches nothing. Returning every visible body here
-            // would report "the cut crossed 3 bodies and found nothing", which
-            // describes a cut that happened.
-            Vec::new()
-        } else {
-            self.nodes()
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| visible.get(*index).copied().unwrap_or(false))
-                .filter_map(|(_, node)| {
-                    let (low, high) = node.bounds()?;
-                    let centre = (low + high) * 0.5;
-                    let half = (high - low) * 0.5;
-                    // Any one cutter reaching the body is enough to walk it;
-                    // the ones that do not are skipped again per body below.
-                    let reached = cutters.iter().any(|cutter| reaches(cutter, centre, half));
-                    reached.then_some(node.id)
-                })
-                .collect()
-        };
+        let crossed = self
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| visible.get(*index).copied().unwrap_or(false))
+            .filter_map(|(_, node)| {
+                let (low, high) = node.bounds()?;
+                let (centre, half) = ((low + high) * 0.5, (high - low) * 0.5);
+                // A body is walked by the cutters that reach it alone: a twin
+                // that lies wholly on the far side of it would walk its whole
+                // brick map to classify everything `Keeps`.
+                let by: Vec<usize> = (0..cutters.len())
+                    .filter(|&at| cutters[at].reaches(centre, half, band_mm))
+                    .collect();
+                let volume = node.volume().filter(|_| !by.is_empty())?.to_write_aside();
+                Some(Crossed { body: node.id, by, volume })
+            })
+            .collect();
+        Cutting { cutters, crossed }
+    }
 
+    /// Put bodies cut from this document's own in their places.
+    pub fn take_cut(&mut self, away: CutAway) -> (CutOutcome, Taken) {
+        let CutAway { outcome, written } = away;
+        (outcome, self.take_written(written))
+    }
+}
+
+/// A body some cutters reach.
+struct Crossed {
+    body: NodeId,
+    /// Which cutters.
+    by: Vec<usize>,
+    /// Its copy.
+    volume: Volume,
+}
+
+/// A cut begun, on copies of the bodies it may reach.
+pub struct Cutting {
+    cutters: Vec<Cutter>,
+    crossed: Vec<Crossed>,
+}
+
+impl Cutting {
+    /// Whether it reaches no body at all, so that there is nothing to work out.
+    pub fn misses(&self) -> bool {
+        self.crossed.is_empty()
+    }
+
+    /// Work it out, saying in `telling` how far it is. `None` if it was
+    /// stopped.
+    #[contracts::debug_ensures(telling.is_over())]
+    pub fn cut(self, telling: Stretch<'_>) -> Option<CutAway> {
+        let Self { cutters, crossed } = self;
+        // One more, so that nothing to cut is still a step.
+        let bricks: usize =
+            crossed.iter().map(|crossed| crossed.by.len() * crossed.volume.brick_count()).sum();
+        let steps = Steps::new(telling, bricks + 1);
         let mut outcome = CutOutcome {
             bricks: 0,
             bodies_cut: Vec::new(),
@@ -1003,24 +1071,18 @@ impl Document {
             entry: None,
         };
         let mut changes = Vec::new();
+        let mut bodies = Vec::new();
 
-        for body in crossed {
-            let bounds = self.node(body).and_then(|node| node.bounds());
-            let Some(volume) = self.volume_mut(body) else {
-                continue;
-            };
+        for Crossed { body, by, mut volume } in crossed {
+            let of = volume.brick_count();
             volume.begin_stroke();
             let mut spared_by_mask = 0;
-            for cutter in &cutters {
-                // The body gate again, per cutter: a twin that lies wholly on
-                // the far side of this body would walk its whole brick map to
-                // classify everything `Keeps`.
-                if let Some((low, high)) = bounds
-                    && !reaches(cutter, (low + high) * 0.5, (high - low) * 0.5)
-                {
-                    continue;
+            for at in by {
+                spared_by_mask +=
+                    volume.clip_cutter_telling(&cutters[at], Some((&steps, of))).spared_by_mask;
+                if !steps.goes_on() {
+                    return None;
                 }
-                spared_by_mask += volume.clip_cutter(cutter).spared_by_mask;
             }
             let edit = volume.end_stroke();
             // Counted whatever else happened in this body: a cut that removed
@@ -1038,13 +1100,30 @@ impl Document {
                 outcome.bricks += edit.len();
                 outcome.bodies_cut.push(body);
                 changes.push(Change::Bricks { body, edit });
+                bodies.push((body, volume));
             }
         }
 
         if !changes.is_empty() {
             outcome.entry = Some(Entry::new(changes));
         }
-        outcome
+        steps.step(1);
+        steps.goes_on().then(|| CutAway { outcome, written: Written::new(bodies) })
+    }
+}
+
+/// A cut worked out, for [`Document::take_cut`].
+pub struct CutAway {
+    outcome: CutOutcome,
+    /// The bodies it changed, and no other.
+    written: Written,
+}
+
+impl CutAway {
+    /// See [`Written::meshed`].
+    pub fn meshed(mut self, cavity: Option<bool>, telling: Stretch<'_>) -> Option<Self> {
+        self.written = self.written.meshed(cavity, telling)?;
+        Some(self)
     }
 }
 

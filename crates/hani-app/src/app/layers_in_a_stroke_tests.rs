@@ -13,11 +13,12 @@
 
 use super::pressing::press_in_passes;
 use super::row_tests::{CENTRE, drag, held, line, moved, released};
-use super::test_support::{update, with_ball};
+use super::test_support::{stored_mask, update, with_ball};
 use super::*;
 use crate::message::{LayersMessage, PaintTouch, PaintingMessage, RackMessage, Workspace};
+use hani_core::BrickCoord;
 use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
-use hani_core::testing::painted_cells;
+use hani_core::testing::{Bytes, painted_cells};
 
 /// The stack whole: what each layer is and the paint it holds, and which
 /// one is in hand. And the mask, which a stroke may be of.
@@ -26,21 +27,15 @@ struct Stack {
     metas: Vec<LayerMeta>,
     active: LayerId,
     paint: Vec<Vec<(glam::IVec3, [u8; 4])>>,
-    mask: Vec<(glam::IVec3, u8)>,
+    mask: Vec<(BrickCoord, Bytes)>,
 }
 
 fn stack(app: &Hani) -> Stack {
     let volume = app.doc.active_volume();
-    let (low, high) = volume.world_bounds().expect("a ball");
-    let (lo, hi) = volume.voxel_bounds(low, high);
-    let mask = (lo.z..=hi.z)
-        .flat_map(|z| (lo.y..=hi.y).map(move |y| (y, z)))
-        .flat_map(|(y, z)| (lo.x..=hi.x).map(move |x| glam::IVec3::new(x, y, z)))
-        .map(|voxel| (voxel, volume.mask().at(voxel)))
-        .filter(|(_, protection)| *protection > 0)
-        .collect();
+    // A brick the mask keeps and that protects nothing is no difference.
+    let protected = |(_, bytes): &(BrickCoord, Bytes)| bytes.iter().any(|byte| *byte > 0);
     Stack {
-        mask,
+        mask: stored_mask(app).into_iter().filter(protected).collect(),
         metas: volume.layers().metas(),
         active: volume.layers().active_id(),
         paint: volume.layer_fields().iter().map(|field| painted_cells(volume, field)).collect(),

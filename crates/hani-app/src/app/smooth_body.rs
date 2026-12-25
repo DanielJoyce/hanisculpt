@@ -38,14 +38,13 @@
 //! The strength is not kept in a file: it is this session's, as the
 //! deformers' amounts and the shell's wall are.
 
-use glam::IVec3;
+use hani_core::NodeId;
 use hani_core::brush::reach::SmoothedAllOver;
-use hani_core::mesh::MeshedAhead;
-use hani_core::{NodeId, Volume};
+use hani_core::written::Written;
 use iced::Element;
 
 use super::Hani;
-use super::long_work::{Of, Ticket, Words};
+use super::long_work::{Of, Ticket, Words, made_then_meshed};
 use crate::message::{Message, SmoothBodyMessage};
 
 /// The range of the strength, which a setting is clamped to.
@@ -61,9 +60,7 @@ struct Smoothed {
     body: NodeId,
     name: String,
     strength: f32,
-    volume: Volume,
-    /// Its meshes, if they were made ahead.
-    drawn: Option<MeshedAhead>,
+    written: Written,
     all_over: SmoothedAllOver,
 }
 
@@ -119,7 +116,7 @@ impl Hani {
             return;
         }
         let strength = self.smooth_body.strength;
-        let mut copy = volume.duplicated(IVec3::ZERO);
+        let mut copy = volume.to_write_aside();
         let ahead = self.meshing_ahead();
         let words = Words {
             doing: format!("smoothing {name}"),
@@ -128,57 +125,24 @@ impl Hani {
             changed: "it changed while it was being smoothed",
         };
         self.smooth_body.running = self.begin_long_work(words, Of::Body(body), move |progress| {
-            // A copy comes with every brick marked for the mesher; only
-            // those the smoothing writes are to be meshed again. A press
-            // writes every brick the surface is in, so that is most of
-            // what is meshed: the deep inside and the far outside are not.
-            copy.take_dirty(&mut Vec::new());
-            let smoothing = if ahead.is_some() { 0..SMOOTHING } else { 0..1000 };
+            let (smoothing, meshing) = made_then_meshed(ahead, SMOOTHING);
             let all_over = copy.smooth_all_over_telling(strength, progress.stretch(smoothing))?;
-            let drawn = match ahead {
-                Some(cavity) => {
-                    let telling = progress.stretch(SMOOTHING..1000);
-                    Some(MeshedAhead::of(&mut [(body, &mut copy)], cavity, telling)?)
-                }
-                None => None,
-            };
-            let smoothed = Smoothed { body, name, strength, volume: copy, drawn, all_over };
+            let written = Written::new(vec![(body, copy)]);
+            let written = written.meshed(ahead, progress.stretch(meshing))?;
+            let smoothed = Smoothed { body, name, strength, written, all_over };
             Some(Box::new(move |app: &mut Hani, took| app.put_smoothed_in_place(smoothed, took)))
         });
     }
 
     /// Put a finished smoothing in place, as one undo entry.
     fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
-        let Smoothed { body, name, strength, mut volume, drawn, all_over } = smoothed;
+        let Smoothed { body, name, strength, written, all_over } = smoothed;
         let Some(edit) = all_over.edit else {
             self.status = format!("{name} not smoothed: nothing there to smooth");
             return;
         };
-        // Which layer paint goes to is a choice and no change to the body, so
-        // one made while it was being smoothed stands.
-        if let Some(live) = self.doc.volume(body) {
-            volume.set_active_layer(live.layers().active());
-        }
-        let Some(previous) = self.doc.replace_volume(body, volume) else {
-            return;
-        };
-        // The bricks the old field held and the new one does not, marked
-        // in it, as `swap_in` does, or the renderer goes on drawing what
-        // nothing overwrites. The rest are as they were but for those the
-        // smoothing wrote, which it marked: every brick marked was the whole
-        // body meshed again on the window's thread (the review of pull
-        // request 250).
-        let held: std::collections::HashSet<hani_core::BrickCoord> =
-            self.doc.volume(body).map(|landed| landed.brick_coords().collect()).unwrap_or_default();
-        let stale: Vec<hani_core::BrickCoord> =
-            previous.brick_coords().filter(|coord| !held.contains(coord)).collect();
-        if let Some(landed) = self.doc.volume_mut(body) {
-            landed.mark_where_it_was(stale);
-        }
-        super::cores::drop_beside(previous);
-        if let Some(drawn) = drawn {
-            self.publish_meshed(drawn);
-        }
+        let taken = self.doc.take_written(written);
+        self.show_what_was_taken(taken);
         let before = self.history.stats();
         self.history.push(hani_core::Entry::new(vec![hani_core::Change::Bricks { body, edit }]));
         self.record_history(before);
@@ -218,7 +182,7 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::test_support::digest;
-    use glam::Vec3;
+    use glam::{IVec3, Vec3};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -230,14 +194,14 @@ mod tests {
 
     /// Frames until the smoothing is in.
     fn settle(app: &mut Hani) {
-        for _ in 0..20_000 {
+        let patience = hani_core::testing::Patience::with("the smoothing");
+        loop {
             if !app.smooth_body.is_running() {
                 return;
             }
             update(app, Message::Frame);
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            patience.wait();
         }
-        panic!("the smoothing did not come in");
     }
 
     fn click(app: &mut Hani) {

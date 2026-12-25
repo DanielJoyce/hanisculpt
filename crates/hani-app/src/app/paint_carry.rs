@@ -5,7 +5,9 @@
 //! Asked for by the maintainer on 2026-11-27. The work is the core's,
 //! `hani_core::paint::carry`; this says where, after each pointer event's
 //! stamps: in the box each stamp's ball reaches, and in its mirrors' when
-//! symmetry is on, since a field brush changes nothing outside its ball.
+//! symmetry is on, since a field brush changes nothing outside its ball. And
+//! after each lock of a Move, which carries paint itself and leaves some of
+//! the band's edge without (`MoveStroke::carry_paint`).
 
 use glam::Vec3;
 use hani_core::{Brush, Stamp};
@@ -42,6 +44,13 @@ impl Hani {
             let (lo, hi) = volume.voxel_bounds(low, high);
             volume.carry_paint_onto_new_surface(lo, hi);
         }
+    }
+
+    /// The Move under way, if one is, is done with what it has locked: carry
+    /// paint onto what that brought into the band. Whether it did.
+    pub(super) fn carry_paint_after_a_lock(&mut self) -> bool {
+        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+        self.move_stroke.carry_paint(volume) > 0
     }
 }
 
@@ -156,7 +165,7 @@ mod tests {
 
     /// The Move brush, pulling the ball's edge out past where it was, far
     /// enough to lock again on its way, keeps the coat on what it pulls out.
-    /// It always did: Move warps the paint with the material
+    /// What was in the band brings its paint: Move warps it with the material
     /// (`paint_travels_with_the_material_under_a_move` in the core).
     #[test]
     fn a_long_move_keeps_the_paint_on_what_it_pulls() {
@@ -189,6 +198,50 @@ mod tests {
         let voxel = (at / app.doc.voxel_size()).round().as_ivec3();
         let shown = app.doc.active_volume().display_paint().at(voxel);
         assert_eq!(shown, painted, "the pulled material at {at} shows {shown:?}");
+    }
+
+    /// A coated ball pulled out by the Move brush, through several locks, has
+    /// no clay anywhere in its band when the button is up, in what is drawn
+    /// and in one undo entry.
+    #[test]
+    fn a_long_move_leaves_no_clay_in_the_band() {
+        // In it by more than a rounding, as solid clay warped can be.
+        let in_band = |distance: f32| distance.abs() < NARROW_BAND - 0.01;
+        let bare = |app: &Hani| {
+            let volume = app.doc.active_volume();
+            let paint = volume.display_paint();
+            let cells = volume.brick_coords().flat_map(|coord| {
+                (0..hani_core::BRICK_VOXELS as i32).map(move |index| {
+                    let side = hani_core::BRICK_DIM as i32;
+                    let (x, rest) = (index % side, index / side);
+                    coord.origin() + glam::IVec3::new(x, rest % side, rest / side)
+                })
+            });
+            cells.filter(|at| in_band(volume.sample_voxel(*at)) && paint.at(*at)[3] == 0).count()
+        };
+        let (mut app, ..) = coated();
+        assert_eq!(bare(&app), 0, "the fixture");
+        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+        update(&mut app, Message::BrushRadiusChanged(4.0));
+        let from = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
+        let (button, size) = (PointerButton::Left, SIZE);
+        app.on_pointer(PointerEvent::Moved { position: from, size });
+        app.on_pointer(PointerEvent::Pressed { button, position: from, size });
+        let (grabbed, mut locks) = (app.move_grab.expect("a grab"), 0);
+        for step in 1..=40 {
+            let held = app.move_grab;
+            let position = Vector::new(from.x + step as f32 * 2.0, from.y);
+            app.on_pointer(PointerEvent::Moved { position, size });
+            locks += usize::from(app.move_grab != held);
+        }
+        assert!(locks > 1, "one lock from {grabbed}");
+        let undone = app.history.stats().undo_entries;
+        app.on_pointer(PointerEvent::Released { button });
+        assert_eq!(bare(&app), 0);
+        assert_eq!(app.history.stats().undo_entries, undone + 1);
+        let mut left = Vec::new();
+        app.doc.take_dirty(&mut left);
+        assert!(left.is_empty(), "{} bricks wait to be drawn", left.len());
     }
 
     /// What carrying costs a pointer event of a Draw stroke over a coated

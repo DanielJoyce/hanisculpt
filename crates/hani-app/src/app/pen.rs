@@ -51,6 +51,12 @@ impl Hani {
         Task::none()
     }
 
+    /// The window is another one, and the pen is asked for anew.
+    pub(super) fn ask_for_the_pen_again(&mut self) -> Task<Message> {
+        self.pen.asked = false;
+        self.ask_for_the_pen()
+    }
+
     /// How the pen was held at the step whose event comes next.
     ///
     /// Past every guard of [`Hani::update`], and leaving the moves that

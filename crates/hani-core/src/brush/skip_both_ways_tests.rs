@@ -26,10 +26,12 @@ use crate::{
 const CENTRE: Vec3 = Vec3::splat(48.0);
 const RADIUS: f32 = 30.0;
 
-/// Strokes for each road, symmetry and mask, none of them drawn twice.
+/// Strokes for `road` under each symmetry and mask, none of them drawn twice.
 /// Enough that each road fails with the verdict's reach cut to 0.8 of
-/// itself.
-const STROKES: u64 = 3;
+/// itself. A layer's stroke costs six of a classic brush's.
+fn strokes(road: Road) -> u64 {
+    if road == Road::Layer { 1 } else { 3 }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Road {
@@ -159,7 +161,10 @@ fn stroke(
         if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
     let radius = 3.0 + noise.below(12) as f32;
     let stamps = path(&mut noise, direction, stamps);
+    // As the application has it, Smooth's wider move made for many stamps
+    // together: made for each it was most of this test's time (issue 274).
     let mut scratch = BrushScratch::new();
+    scratch.smooth_by_frames(true);
     let mut skipped = 0;
     volume.begin_stroke();
     match road {
@@ -222,6 +227,7 @@ fn stroke(
             }
         }
     }
+    scratch.finish_frame(&mut volume);
     volume.end_stroke();
     (volume, skipped)
 }
@@ -237,8 +243,8 @@ fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
     let balls: [Volume; 4] = std::array::from_fn(ball);
     for (way, (name, symmetry, centre, stamps)) in symmetries(road).into_iter().enumerate() {
         for (masking, ball) in balls.iter().enumerate() {
-            for case in 0..STROKES {
-                let seed = (case + way as u64 * STROKES) * 7919 + masking as u64 * 31 + 1;
+            for case in 0..strokes(road) {
+                let seed = (case + way as u64 * strokes(road)) * 7919 + masking as u64 * 31 + 1;
                 let under = (symmetry, centre, stamps);
                 let on = stroke(road, ball, seed, under, Skipping::On);
                 let off = stroke(road, ball, seed, under, Skipping::Off);

@@ -76,7 +76,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
-use crate::progress::Steps;
+use crate::progress::{Shared, Steps, Told};
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid};
@@ -444,6 +444,12 @@ impl MaskField {
     #[inline]
     pub(crate) fn stores_nothing(&self) -> bool {
         self.bricks.is_empty()
+    }
+
+    /// Whether no byte but nought is stored in one brick, whatever the
+    /// polarity.
+    pub(crate) fn stores_nothing_in(&self, coord: BrickCoord) -> bool {
+        matches!(self.bricks.get(&coord), None | Some(MaskBrick::Uniform(0)))
     }
 
     /// How many times this mask has changed. See the field's own documentation.
@@ -1126,6 +1132,7 @@ impl MaskField {
         &mut self,
         other: &MaskField,
         also: impl Iterator<Item = BrickCoord>,
+        told: Told<'_>,
         mut overwritten: impl FnMut(BrickCoord, Option<MaskBrick>),
     ) {
         let coords: FxHashSet<BrickCoord> = if other.inverted {
@@ -1133,7 +1140,11 @@ impl MaskField {
         } else {
             other.bricks.keys().copied().collect()
         };
+        let shared = Shared::of(told, coords.len());
         for coord in coords {
+            if !Shared::takes_the_next(&shared) {
+                return;
+            }
             let incoming = other.slab(coord);
             // Both sides uniform answers without allocating anything, which is
             // what keeps merging two fully masked bodies free.
@@ -1504,7 +1515,7 @@ mod tests {
         from.write(cell(1, 1, 1), 30);
         from.write(cell(2, 2, 2), 250);
 
-        into.union_max_from(&from, std::iter::empty(), |_, _| {});
+        into.union_max_from(&from, std::iter::empty(), None, |_, _| {});
         assert_eq!(into.at(cell(1, 1, 1)), 200, "the merge unprotected a protected voxel");
         assert_eq!(into.at(cell(2, 2, 2)), 250);
     }
@@ -1518,7 +1529,7 @@ mod tests {
         // Stored 0 everywhere, which under inversion is fully protected.
         from.write(cell(1, 1, 1), PROTECTED);
 
-        into.union_max_from(&from, std::iter::once(BrickCoord::new(0, 0, 0)), |_, _| {});
+        into.union_max_from(&from, std::iter::once(BrickCoord::new(0, 0, 0)), None, |_, _| {});
         assert_eq!(into.at(cell(1, 1, 1)), PROTECTED);
         assert!(!into.inverted(), "the target's polarity is not the source's to change");
     }

@@ -95,6 +95,8 @@ implied:
   row has material; a cut or a kept face bare. Worked out at each vertex as
   a brick of the result is meshed (`result_paint.rs`), so nothing more is
   kept, and a stroke of paint on a row shows on the result as it lands.
+  Where one row alone reaches, its own mesh is drawn, and not a second one
+  (`handed_on.rs`).
 - While the body in hand is inside it, the rows that cut or keep are drawn
   see-through, as the Others button draws bodies, so that what does the
   cutting can be seen, picked and sculpted: reddened for a cut, bluer for a

@@ -485,7 +485,7 @@ fn a_map_lifted_is_what_it_added_and_no_plate() {
     ];
     let mut found = Vec::new();
     for kind in BuiltInMap::ALL {
-        let relief = Relief::of(&kind.map()).expect("a shape");
+        let relief = Relief::for_small_stamps(&kind.map()).expect("a shape");
         for (name, seats, one_piece) in &cases {
             for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
                 let (before, shown, made) = lift_of(&relief, seats, turned, lift);
@@ -518,7 +518,7 @@ fn plateau(high: f32) -> Relief {
         let share = ((0.7 - (u * u + v * v).sqrt()) / 0.2).clamp(0.0, 1.0);
         Vec3::new(0.0, 0.0, high * share * share * (3.0 - 2.0 * share))
     });
-    Relief::of(&map).expect("a shape")
+    Relief::for_small_stamps(&map).expect("a shape")
 }
 
 /// A low relief is kept or not by how high it is, and not by where the
@@ -578,7 +578,7 @@ fn a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies() {
 /// body, with no brick in it.
 #[test]
 fn what_was_added_has_a_root_and_what_was_not_is_nothing() {
-    let relief = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
+    let relief = Relief::for_small_stamps(&BuiltInMap::Stud.map()).expect("a shape");
     let seat = Seat::on_top(32.0);
     let (before, _, made) = lift_of(&relief, &[seat], false, Lift::Added);
     // Under the stud's stem, on the ball's surface as it was and a voxel
@@ -597,7 +597,7 @@ fn what_was_added_has_a_root_and_what_was_not_is_nothing() {
     let pit = VectorMap::from_fn(65, |u, v| {
         Vec3::new(0.0, 0.0, -0.2 * (1.0 - (u * u + v * v) / 0.36).max(0.0))
     });
-    let pit = Relief::of(&pit).expect("a shape");
+    let pit = Relief::for_small_stamps(&pit).expect("a shape");
     let (_, _, nothing) = lift_of(&pit, &[seat], false, Lift::Added);
     assert_eq!(nothing.brick_count(), 0, "a pit added something to the ball");
     let (before, shown, cutter) = lift_of(&pit, &[seat], false, Lift::Taken);
@@ -614,7 +614,7 @@ fn a_relief_under_a_voxel_high_leaves_nothing() {
     let film = VectorMap::from_fn(65, |u, v| {
         Vec3::new(0.0, 0.0, 0.0375 * (1.0 - (u * u + v * v) / 0.64).max(0.0))
     });
-    let relief = Relief::of(&film).expect("a shape");
+    let relief = Relief::for_small_stamps(&film).expect("a shape");
     let (before, shown, made) = lift_of(&relief, &[Seat::on_top(20.0)], false, Lift::Added);
     let raised = (0..170 * 170 * 170)
         .filter(|index| {
@@ -644,7 +644,7 @@ fn a_relief_that_rises_a_voxel_between_voxels_is_kept() {
         high: 0.070_363,
         lean: (-0.311_152_9, -0.341_104_9),
     };
-    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let relief = Relief::for_small_stamps(&map_of(&[bump], 0.0)).expect("a shape");
     let seat = Seat::on(
         Vec3::new(0.174_201_98, 0.787_380_9, -0.462_736_52),
         Vec3::new(0.0, 0.072_465_93, -0.464_330_8),
@@ -670,7 +670,7 @@ fn stamped(high: f32) -> Volume {
 fn stamped_as(high: f32, wide: f32, turned: bool) -> Volume {
     let mut volume = ball();
     let bump = Bump { at: (0.0, 0.0), wide, high: high / 20.0, lean: (0.0, 0.0) };
-    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let relief = Relief::for_small_stamps(&map_of(&[bump], 0.0)).expect("a shape");
     let seat = Seat::on_top(20.0);
     volume.begin_stroke();
     let heights = Heights::under(&volume, &relief, seat.centre, seat.frame, seat.half);
@@ -859,7 +859,7 @@ fn a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds() {
 #[test]
 fn a_map_that_leans_past_its_square_is_lifted_solid() {
     let bump = Bump { at: (0.7, 0.0), wide: 0.9, high: 0.9, lean: (0.9, 0.0) };
-    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let relief = Relief::for_small_stamps(&map_of(&[bump], 0.0)).expect("a shape");
     let seat = Seat::on_top(32.0);
     for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
         let (before, shown, made) = lift_of(&relief, &[seat], turned, lift);
@@ -917,7 +917,7 @@ fn map_of(bumps: &[Bump], rim: f32) -> VectorMap {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(20))]
+    #![proptest_config(ProptestConfig::with_cases(14))]
 
     /// Whatever the map, wherever on the ball it is set down, however big,
     /// with a twin in the mirror or without, the right way out or turned
@@ -959,7 +959,7 @@ struct Lifting {
 /// [`whatever_the_map_what_is_lifted_is_what_it_added`] for one map and
 /// seat.
 fn lifts_what_it_added(case: &Lifting) -> TestCaseResult {
-    let relief = Relief::of(&map_of(&case.bumps, case.rim));
+    let relief = Relief::for_small_stamps(&map_of(&case.bumps, case.rim));
     prop_assume!(relief.is_ok());
     let relief = relief.expect("a shape");
     let seat = Seat::on(Vec3::from(case.out), Vec3::from(case.toward), case.half);

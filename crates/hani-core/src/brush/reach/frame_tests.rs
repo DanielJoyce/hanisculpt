@@ -61,7 +61,7 @@ pub(super) fn draw() -> Brush {
 /// The band in a box: (voxels in it, |grad| off one by more than a half,
 /// neighbours more than 1.5 apart, of those across a brick's face, voxels
 /// under a half with no neighbour of the other sign).
-fn health(volume: &Volume, lo: IVec3, hi: IVec3) -> (usize, usize, usize, usize, usize) {
+pub(super) fn health(volume: &Volume, lo: IVec3, hi: IVec3) -> (usize, usize, usize, usize, usize) {
     let (mut band, mut off, mut jumps, mut seam, mut ghosts) = (0, 0, 0, 0, 0);
     let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
     for z in lo.z..=hi.z {
@@ -234,6 +234,40 @@ fn a_draw_stamp_in_a_frame_ends_the_frame_first() {
     assert_eq!(count, 0, "{count} voxels differ, by up to {most}");
 }
 
+/// A frame of more stamps than a group holds is ended when the group is
+/// full: seven stamps in one frame are what they are with the frame ended
+/// after every third, to the bit.
+#[test]
+fn a_long_frame_is_ended_whenever_its_group_is_full() {
+    let (start, centre) = ball(60.0, Some(10.0));
+    let brush = smooth(15.0, 0.8);
+    let run = |every: usize| {
+        let mut volume = start.shape_only();
+        let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(true);
+        for step in 1..=7 {
+            let towards = Vec3::new(0.0, 1.0, step as f32 * 0.04 - 0.16).normalize();
+            let point = centre + towards * out_along(&start, centre, towards);
+            brush.apply(
+                &mut volume,
+                &Stamp::new(point, towards, BrushDirection::Add),
+                &mut scratch,
+            );
+            if step % every == 0 {
+                scratch.finish_frame(&mut volume);
+            }
+        }
+        scratch.finish_frame(&mut volume);
+        volume
+    };
+    let (lo, hi) = round_top(centre, 50.0);
+    let in_one = run(7);
+    let (count, most) = differ(&in_one, &run(frame::MOST_KEPT), lo, hi);
+    assert_eq!(count, 0, "{count} voxels differ, by up to {most}");
+    let (count, _) = differ(&in_one, &run(2), lo, hi);
+    assert!(count > 0, "a frame ended anywhere is the same, and this tests nothing");
+}
+
 /// A stroke of Smooth, a stroke of Draw, an undo of it, and a stroke of
 /// Smooth: the last with the first's scratch is what a fresh scratch makes,
 /// to the bit. The undo puts the field back as it was, but it is a write
@@ -309,10 +343,14 @@ fn a_plate_under_many_stamps_in_one_frame_keeps_its_band() {
 
 /// How far a stroke by frames is from the same stroke stamp by stamp, of
 /// how far it moved the bump's top, at Smooth's default (a 15-voxel brush
-/// at 0.4 over a 10-voxel bump) and at 0.8: within a tenth, for frames of
-/// 2, 8 and 30 stamps. MEASURED: see `docs/PERFORMANCE.md`.
+/// at 0.4 over a 10-voxel bump) and at 0.8: within 0.15 of it, for frames of
+/// 2, 8 and 30 stamps. Measured, 2026-12-24: 0.039 at the most at 0.4 (0.14
+/// voxels of 3.61), and 0.127 at 0.8 (0.54 of 4.24, by frames of two). It was
+/// a tenth, and 0.052 measured, until issue 274: a group of kept stamps makes
+/// its first step for them all and then up to [`frame::FURTHER`] more, where
+/// each stamp by itself makes as many of its own.
 #[test]
-fn a_stroke_by_frames_is_within_a_tenth_of_its_move() {
+fn a_stroke_by_frames_is_near_the_stroke_stamp_by_stamp() {
     for strength in [0.4, 0.8] {
         let (start, centre) = ball(60.0, Some(10.0));
         let brush = smooth(15.0, strength);
@@ -329,7 +367,7 @@ fn a_stroke_by_frames_is_within_a_tenth_of_its_move() {
         for frame in [2, 8, 30] {
             let off = apart(&base, &run(Some(frame)), centre);
             assert!(
-                off < 0.1 * moved,
+                off < 0.15 * moved,
                 "at {strength}, by frames of {frame}: {off} voxels off of {moved} moved"
             );
         }
@@ -372,7 +410,7 @@ fn frames_table() {
 /// takes something. Served by the last click's copy, a click found the
 /// surface where that copy put it and moved nothing, four clicks in five
 /// (0.292, 0.001, 0, 0, 0, 0.280 voxels: the review of pull request 273).
-/// Now 0.292, 0.217, 0.177, 0.151, 0.145 and 0.136 (measured): less each
+/// Now 0.293, 0.206, 0.166, 0.143, 0.133 and 0.125 (measured, 2026-12-24): less each
 /// time, as the place flattens.
 #[test]
 fn every_click_on_one_place_smooths() {

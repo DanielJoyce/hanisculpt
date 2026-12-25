@@ -15,9 +15,10 @@
 use std::fmt::Display;
 use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use hani_core::project::{Outline, ProjectError};
 use hani_core::{Document, ProjectState};
@@ -54,7 +55,18 @@ pub(super) fn nobody_answered() -> Unsaved {
 #[derive(Debug, Default)]
 pub(super) struct Writer {
     /// The write that last began, which waits for the one before it.
-    last: Mutex<Option<JoinHandle<()>>>,
+    last: Mutex<Option<LastWrite>>,
+    /// Let go when somebody begins to wait for the thread
+    /// (`test_support::busy_until_waited_for`).
+    #[cfg(test)]
+    pub(super) until_waited_for: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
+}
+
+#[derive(Debug)]
+struct LastWrite {
+    thread: JoinHandle<()>,
+    /// Says nothing, and is let go of when the write ends, however it does.
+    over: Receiver<()>,
 }
 
 impl Writer {
@@ -71,18 +83,20 @@ impl Writer {
         // What it is to do is handed over once there is a thread to do it, so
         // that one that cannot start leaves the write before it here, still
         // to be waited for.
-        let (hand, handed) = channel::<(Option<JoinHandle<()>>, Write)>();
+        let (hand, handed) = channel::<(Option<LastWrite>, Write)>();
+        let (not_over, over) = channel::<()>();
         let started = std::thread::Builder::new().name(name.to_string()).spawn(move || {
             // Let go when this ends, a write that panics too, which is the word.
-            let _nudge = nudge;
+            let (_nudge, _not_over) = (nudge, not_over);
             if let Ok((before, write)) = handed.recv() {
                 wait_for(before);
                 write();
             }
         });
         match started {
-            Ok(writer) => {
-                let before = self.last.lock().expect("the writer").replace(writer);
+            Ok(thread) => {
+                let last = LastWrite { thread, over };
+                let before = self.last.lock().expect("the writer").replace(last);
                 let _ = hand.send((before, write));
             }
             // `write` goes unsaid, and whoever waits for its answer finds
@@ -98,6 +112,22 @@ impl Writer {
         wait_for(self.take_the_last());
     }
 
+    /// [`Self::settle`] for no longer than `most`: whether no thread is
+    /// writing. One that still does is waited for by the next write all the
+    /// same.
+    pub(super) fn settle_within(&self, most: Duration) -> bool {
+        #[cfg(test)]
+        self.is_waited_for();
+        let mut last = self.last.lock().expect("the writer");
+        let still =
+            |last: &LastWrite| last.over.recv_timeout(most) == Err(RecvTimeoutError::Timeout);
+        if last.as_ref().is_some_and(still) {
+            return false;
+        }
+        *last = None;
+        true
+    }
+
     /// [`Self::settle`] for a test, which fails if the thread never ends.
     #[cfg(test)]
     pub(super) fn settle_or_fail(&self) {
@@ -105,15 +135,24 @@ impl Writer {
         super::test_support::waited_for("the thread that writes", move || wait_for(last));
     }
 
-    fn take_the_last(&self) -> Option<JoinHandle<()>> {
+    /// Somebody begins to wait for the thread, here or for its answer
+    /// (`Hani::take_every_answer`).
+    #[cfg(test)]
+    pub(super) fn is_waited_for(&self) {
+        self.until_waited_for.lock().expect("the writer").clear();
+    }
+
+    fn take_the_last(&self) -> Option<LastWrite> {
+        #[cfg(test)]
+        self.is_waited_for();
         self.last.lock().expect("the writer").take()
     }
 }
 
 /// One that panicked is over too, and has removed its part.
-fn wait_for(writer: Option<JoinHandle<()>>) {
-    if let Some(writer) = writer {
-        let _ = writer.join();
+fn wait_for(last: Option<LastWrite>) {
+    if let Some(last) = last {
+        let _ = last.thread.join();
     }
 }
 
@@ -304,6 +343,27 @@ mod tests {
         drop(let_go);
         writer.settle_or_fail();
         assert_eq!(*done.lock().unwrap(), [0, 1, 2, 3, 4]);
+    }
+
+    /// Waited for a while, a write that is not over says so, and is still
+    /// the one that the next waits for; one that is over, by a panic too, is
+    /// done with.
+    #[test]
+    fn a_write_that_does_not_end_is_waited_for_only_so_long() {
+        let writer = Writer::default();
+        assert!(writer.settle_within(Duration::ZERO), "nothing was written");
+        let (let_go, held) = channel::<()>();
+        let _ = writer.start("held back", move || {
+            let _ = held.recv();
+            panic!("one that panics is over too");
+        });
+        assert!(!writer.settle_within(Duration::ZERO), "it is not over");
+        let (say, said) = channel::<()>();
+        let _ = writer.start("the next", move || drop(say));
+        assert_eq!(said.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty), "beside it");
+        drop(let_go);
+        assert!(writer.settle_within(Duration::from_secs(60)), "it never ended");
+        assert_eq!(said.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
     }
 
     fn copied() -> Copied {

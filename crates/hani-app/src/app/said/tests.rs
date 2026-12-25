@@ -244,14 +244,14 @@ fn what_a_frame_writes_does_not_win_over_a_prompt() {
 /// Frames until a smoothing is in. Decided by the smoothing, not by the
 /// clock: the sleep only lets its thread run.
 fn settle(app: &mut Hani) {
-    for _ in 0..20_000 {
+    let patience = hani_core::testing::Patience::with("the smoothing");
+    loop {
         if !app.smooth_body.is_running() {
             return;
         }
         drop(app.update(Message::Frame));
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        patience.wait();
     }
-    panic!("the smoothing did not come in");
 }
 
 /// Measuring armed and its first point taken: what that press said is

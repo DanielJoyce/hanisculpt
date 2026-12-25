@@ -554,6 +554,20 @@ impl Hani {
             Event::Nothing | Event::Changed | Event::PutDown => {}
             Event::Apply(sketch) => {
                 self.sketch.purpose = None;
+                // What it would begin is refused while another long work runs,
+                // and what was drawn for it stays up in Edit.
+                let is_long_work = match what {
+                    CutDrag::Carve => !self.control,
+                    CutDrag::Revolve => true,
+                    CutDrag::Line | CutDrag::Ring | CutDrag::Mask | CutDrag::Stroke => false,
+                };
+                if is_long_work && self.still_at_long_work() {
+                    if self.sketch_edit(what) {
+                        self.sketch.sketcher.put_up(sketch);
+                        self.sketch.purpose = Some(what);
+                    }
+                    return;
+                }
                 if what == CutDrag::Revolve {
                     // A profile refused in Edit stays up, to be mended; the
                     // status line says why it was refused.

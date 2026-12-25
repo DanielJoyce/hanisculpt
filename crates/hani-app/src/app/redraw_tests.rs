@@ -15,6 +15,8 @@ use iced::advanced::subscription::{self, Event};
 use iced::futures::stream::BoxStream;
 use iced::futures::{FutureExt, StreamExt};
 
+use hani_core::testing::Patience;
+
 use super::super::test_support::{
     SIZE, answers_of, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
 };
@@ -50,20 +52,23 @@ fn begun(app: &Hani) -> Vec<BoxStream<'static, Message>> {
         .collect()
 }
 
-/// Whether one of `streams` says something, within `most`.
-fn woken_within(streams: &mut [BoxStream<'static, Message>], most: Duration) -> bool {
-    let until = std::time::Instant::now() + most;
-    loop {
-        for stream in streams.iter_mut() {
-            if let Some(Some(message)) = stream.next().now_or_never() {
-                assert!(matches!(message, Message::Wake), "woken by {message:?}");
-                return true;
-            }
-        }
-        if std::time::Instant::now() > until {
+/// Whether one of `streams` has something to say now.
+fn wakes(streams: &mut [BoxStream<'static, Message>]) -> bool {
+    streams.iter_mut().any(|stream| {
+        let Some(Some(message)) = stream.next().now_or_never() else {
             return false;
-        }
-        std::thread::sleep(Duration::from_millis(2));
+        };
+        assert!(matches!(message, Message::Wake), "woken by {message:?}");
+        true
+    })
+}
+
+/// Wait until one of `streams` wakes the window, for `what`.
+#[track_caller]
+fn woken_by(what: &'static str, streams: &mut [BoxStream<'static, Message>]) {
+    let patience = Patience::with(what);
+    while !wakes(streams) {
+        patience.wait();
     }
 }
 
@@ -79,15 +84,15 @@ fn quiet() -> Hani {
 /// the viewport's `prepare` where a picture of a body is drawn. How many
 /// it took; a panic if it never stops asking.
 fn settle(app: &mut Hani) -> usize {
-    for frames in 0..20_000 {
-        if !asks_for_frames(app) {
-            return frames;
-        }
+    let patience = Patience::with("the window at rest");
+    let mut frames = 0;
+    while asks_for_frames(app) {
         update(app, Message::Frame);
         let _ = app.shared.take_thumbnail_for_tests();
-        std::thread::sleep(Duration::from_micros(200));
+        frames += 1;
+        patience.wait();
     }
-    panic!("the window never stopped asking for frames: {:?}", app.why_frames());
+    frames
 }
 
 fn press(app: &mut Hani, at: Vector) {
@@ -273,12 +278,11 @@ fn a_finger_held_still_becomes_a_stroke_by_frames() {
         }),
     );
     assert!(app.frames_for(Why::Touch));
-    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let patience = Patience::with("the finger held to become a stroke");
     while app.drag.is_none() {
         assert!(asks_for_frames(&app), "a finger held down asked for no frames");
-        assert!(std::time::Instant::now() < until, "the finger held never became a stroke");
         update(&mut app, Message::Frame);
-        std::thread::sleep(Duration::from_millis(5));
+        patience.wait();
     }
     update(
         &mut app,
@@ -303,18 +307,16 @@ fn the_airbrush_held_still_lays_paint_by_the_frames_it_asks_for() {
     update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
     settle(&mut app);
     press(&mut app, centre_of_viewport());
-    let mut laid = vec![coverage(&app)];
     for _ in 0..3 {
-        for _ in 0..10 {
-            std::thread::sleep(Duration::from_millis(5));
-            if asks_for_frames(&app) {
-                update(&mut app, Message::Frame);
-            }
+        let laid = coverage(&app);
+        let patience = Patience::with("more paint of an airbrush held still");
+        while coverage(&app) <= laid {
+            assert!(asks_for_frames(&app), "the airbrush held asked for no frames");
+            patience.wait();
+            update(&mut app, Message::Frame);
         }
-        laid.push(coverage(&app));
     }
     assert!(app.frames_for(Why::Airbrush), "the airbrush pressed is not held");
-    assert!(laid.windows(2).all(|pair| pair[1] > pair[0]), "held still, it laid {laid:?}");
     release(&mut app);
     settle(&mut app);
     let held = coverage(&app);
@@ -331,6 +333,8 @@ fn the_puck_gets_frames_while_it_moves_and_until_a_press_is_taken() {
     let mut app = quiet();
     settle(&mut app);
     let yaw = app.camera.yaw;
+    // Held over, however long the frames take: a puck says it again and again.
+    app.spacemouse.config.stale_ms = u64::MAX;
     app.spacemouse.simulate([0, 0, 0, 0, 0, 300]);
     assert!(asks_for_frames(&app), "the puck pushed asked for no frames");
     assert_eq!(app.why_frames(), Some(Why::Puck));
@@ -339,7 +343,8 @@ fn the_puck_gets_frames_while_it_moves_and_until_a_press_is_taken() {
     update(&mut app, Message::Frame);
     assert_ne!(app.camera.yaw, yaw, "the puck turned nothing");
     // Let go: the kernel says nothing, and the puck goes stale.
-    std::thread::sleep(Duration::from_millis(app.spacemouse.config.stale_ms + 30));
+    app.spacemouse.config.stale_ms = 1;
+    std::thread::sleep(Duration::from_millis(5));
     settle(&mut app);
     app.spacemouse.simulate_press(0);
     assert_eq!(app.why_frames(), Some(Why::Puck));
@@ -355,9 +360,9 @@ fn the_puck_wakes_a_window_that_draws_nothing() {
     let mut app = quiet();
     settle(&mut app);
     let mut streams = begun(&app);
-    assert!(!woken_within(&mut streams, Duration::ZERO), "something woke an idle window");
+    assert!(!wakes(&mut streams), "something woke an idle window");
     app.spacemouse.simulate_press(1);
-    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the puck did not wake the window");
+    woken_by("the puck", &mut streams);
     update(&mut app, Message::Wake);
     assert!(asks_for_frames(&app), "woken, the window asked for no frame");
     update(&mut app, Message::Frame);
@@ -375,11 +380,14 @@ fn a_bodys_picture_is_asked_for_by_the_timer_and_drawn_by_frames() {
     settle(&mut app);
     let body = app.doc.active();
     app.thumbs.geometry_changed(body);
+    // Not while the test looks at it.
+    app.thumbs.settles_in(Duration::from_secs(3600));
     assert!(!app.thumbs.settled());
     assert!(!asks_for_frames(&app), "a picture waiting to settle asked for frames");
     assert!(app.next_due().is_some(), "a picture waiting to settle set no timer");
+    app.thumbs.settles_in(Duration::from_millis(1));
     let mut streams = begun(&app);
-    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+    woken_by("the timer", &mut streams);
     drop(streams);
     update(&mut app, Message::Wake);
     update(&mut app, Message::Frame);
@@ -409,13 +417,11 @@ fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
     assert!(!app.painting.waiting.is_empty(), "no stamp waited for the shape");
     // The frame the release is owed.
     update(&mut app, Message::Frame);
-    let mut frames = 0;
+    let patience = Patience::with("the shape");
     while asks_for_frames(&app) {
         assert_eq!(app.why_frames(), Some(Why::ShapeReading));
         update(&mut app, Message::Frame);
-        frames += 1;
-        assert!(frames < 20_000, "the shape was never read");
-        std::thread::sleep(Duration::from_millis(1));
+        patience.wait();
     }
     set_relief_in_background(false);
     assert!(app.painting.waiting.is_empty(), "stamps still wait, and no frame is asked for");
@@ -468,7 +474,7 @@ fn the_crash_net_is_begun_by_the_timer_and_written_with_no_frames() {
     app.last_activity = long_ago;
     assert!(!asks_for_frames(&app), "a crash net due asked for frames");
     let mut streams = begun(&app);
-    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+    woken_by("the timer", &mut streams);
     drop(streams);
     let word = app.update(Message::Wake);
     assert!(app.autosave.in_flight(), "the timer began no crash net");
@@ -501,7 +507,7 @@ fn the_lights_are_kept_by_the_timer_once_still() {
     assert!(app.lighting_kept_at().is_some(), "the change was not noted to be kept");
     assert!(!asks_for_frames(&app));
     let mut streams = begun(&app);
-    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+    woken_by("the timer", &mut streams);
     drop(streams);
     update(&mut app, Message::Wake);
     assert_eq!(app.lighting_kept_at(), None, "the lights were not kept");
@@ -656,7 +662,8 @@ fn the_kernel_pen_keeps_the_readout_in_preferences_live() {
     settle(&mut app);
     let mut streams = begun(&app);
     app.tablet.simulate(held);
-    assert!(!woken_within(&mut streams, Duration::from_millis(100)), "woken with no readout up");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!wakes(&mut streams), "woken with no readout up");
     drop(streams);
     app.tablet.simulate(PenState::NONE);
     update(&mut app, Message::PreferencesOpened);
@@ -665,7 +672,7 @@ fn the_kernel_pen_keeps_the_readout_in_preferences_live() {
     let mut shown = vec![app.pen_readout()];
     let mut streams = begun(&app);
     app.tablet.simulate(held);
-    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the pen did not wake the window");
+    woken_by("the pen", &mut streams);
     drop(streams);
     update(&mut app, Message::Wake);
     shown.push(app.pen_readout());
@@ -746,15 +753,13 @@ fn a_body_smoothed_all_over_is_taken_with_no_other_reason_for_frames() {
     assert!(app.smooth_body.is_running(), "no smoothing was begun: {}", app.status);
     // The frame the click is owed.
     update(&mut app, Message::Frame);
-    let mut frames = 0;
+    let patience = Patience::with("the smoothing");
     while asks_for_frames(&app) {
         assert_eq!(app.why_frames(), Some(Why::SmoothBody));
         // How far it is, on the status line, while it runs.
         assert!(app.status.starts_with("smoothing"), "{}", app.status);
         update(&mut app, Message::Frame);
-        frames += 1;
-        assert!(frames < 20_000, "the smoothing never came in");
-        std::thread::sleep(Duration::from_millis(1));
+        patience.wait();
     }
     assert!(!app.smooth_body.is_running(), "the smoothing still runs, and no frame is asked for");
     assert_ne!(app.history.stats(), entries, "the smoothing was not put in place: {}", app.status);

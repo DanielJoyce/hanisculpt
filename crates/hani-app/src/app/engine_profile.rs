@@ -22,9 +22,10 @@ use std::time::{Duration, Instant};
 
 use iced::Vector;
 
+use hani_core::combine::BoolOp;
 use hani_core::solid::{BuiltInMap, Form};
 use hani_core::testing::{Changed, Kept, digest_of, mesh_bytes, tally};
-use hani_core::{BrickCoord, NodeId};
+use hani_core::{BrickCoord, NodeId, PrimitiveKind};
 use hani_gpu::testing::TestDevice;
 use hani_gpu::{SculptRenderer, SlotKey};
 
@@ -83,9 +84,17 @@ impl Before {
         for ((_, coord), digest) in &self.drawn {
             were.entry(*coord).or_default().push(*digest);
         }
-        app.shared.drain_pending_for_tests(|body, coord, mesh| {
-            redrawn.meshed += 1;
-            let now = (!mesh.is_empty()).then(|| digest_of(&mesh_bytes(mesh)));
+        app.shared.drain_queue_for_tests(|SlotKey { body, coord }, with| {
+            let now = match with {
+                Ok(mesh) => {
+                    redrawn.meshed += 1;
+                    (!mesh.is_empty()).then(|| digest_of(&mesh_bytes(mesh)))
+                }
+                Err(row) => {
+                    redrawn.handed_on += 1;
+                    self.drawn.get(&(row, coord)).copied()
+                }
+            };
             let was = match now {
                 Some(digest) => self.drawn.insert((body, coord), digest),
                 None => self.drawn.remove(&(body, coord)),
@@ -119,6 +128,8 @@ impl Before {
 #[derive(Default)]
 struct Redrawn {
     meshed: u64,
+    /// Drawn with the mesh a row of a folder has, in place of being meshed.
+    handed_on: u64,
     /// Whose mesh is not the one the same body had there.
     differently: u64,
     /// Whose mesh is one that no body had there: the least a message has to
@@ -149,6 +160,7 @@ struct Spending {
     marked: u64,
     changed: Changed,
     meshed: u64,
+    handed_on: u64,
     drawn_differently: u64,
     drawn_by_none: u64,
     file_bytes: u64,
@@ -172,6 +184,8 @@ struct Uploaded {
     longest: Duration,
     blocks: u64,
     with_a_surface: u64,
+    /// Drawn with what the card has already.
+    handed_on: u64,
     /// The most blocks one message meshed.
     most: u64,
     bytes: u64,
@@ -211,13 +225,23 @@ impl Card {
         }
         let mut uploaded = Uploaded::default();
         let began = Instant::now();
-        app.shared.drain_pending_for_tests(|body, coord, mesh| {
-            self.renderer.upload_brick(device, queue, SlotKey { body, coord }, mesh);
+        app.shared.drain_queue_for_tests(|key, with| {
+            let mesh = match with {
+                Ok(mesh) => mesh,
+                Err(body) => {
+                    self.renderer.hand_on_brick(SlotKey { body, ..key }, key);
+                    uploaded.handed_on += 1;
+                    return;
+                }
+            };
+            self.renderer.upload_brick(device, queue, key, mesh);
             uploaded.blocks += 1;
             uploaded.with_a_surface += u64::from(!mesh.is_empty());
             uploaded.bytes += (mesh.vertices.len() * 36 + mesh.indices.len() * 4) as u64;
         });
         if uploaded.blocks == 0 {
+            // What was handed on is a line in a table each.
+            uploaded.on_the_thread = began.elapsed();
             return uploaded;
         }
         self.renderer.send_uploads();
@@ -286,6 +310,15 @@ impl Meter {
         self.reads(app);
     }
 
+    /// What a press began beside the window (`app/long_work.rs`), waited for,
+    /// and the frame that puts it in place.
+    fn lands(&mut self, app: &mut Hani) {
+        assert!(app.long_work.is_running(), "nothing was begun: {}", app.status);
+        self.waits(app, |app| app.long_work.wait_for_the_answer());
+        self.say(app, Message::Frame);
+        assert!(!app.long_work.is_running(), "it waits: {}", app.status);
+    }
+
     fn does(&mut self, app: &mut Hani, what: &str, work: impl FnOnce(&mut Hani)) {
         tally::spent();
         let began = Instant::now();
@@ -318,6 +351,7 @@ impl Meter {
             all.longest = all.longest.max(took.longest);
             all.blocks += took.blocks;
             all.with_a_surface += took.with_a_surface;
+            all.handed_on += took.handed_on;
             all.most = all.most.max(took.most);
             all.bytes += took.bytes;
             return;
@@ -340,6 +374,7 @@ impl Meter {
         spending.changed.add(before.changes(app));
         let redrawn = before.drawn_differently(app);
         spending.meshed += redrawn.meshed;
+        spending.handed_on += redrawn.handed_on;
         spending.drawn_differently += redrawn.differently;
         spending.drawn_by_none += redrawn.by_none;
     }
@@ -471,8 +506,26 @@ fn operations() -> Vec<Operation> {
     let pull = |app: &mut Hani, meter: &mut Meter| {
         meter.drags(app, &moves((400.0, 300.0), (0.0, -3.0), 24));
     };
+    let ball_chosen = |app: &mut Hani| chosen(app, Insert::Shape(Form::Ball));
+    let sets_down = |app: &mut Hani, meter: &mut Meter| {
+        meter.drags(app, &moves((400.0, 300.0), (30.0, 0.0), 8));
+        // Put away, which is what joins it to the body.
+        meter.say(app, Message::Add(AddMessage::Chosen(None)));
+    };
     vec![
         on("Draw, 3 mm", |app| take_up(app, BrushKind::Draw, Some(3.0)), strokes),
+        on(
+            "Draw, 3 mm, on a row of a folder",
+            |app| {
+                let body = app.doc.active();
+                update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+                update(app, Message::BodySelected(body));
+                update(app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Add)));
+                assert!(app.doc.inside_boolean(body), "{}", app.status);
+                take_up(app, BrushKind::Draw, Some(3.0));
+            },
+            strokes,
+        ),
         on("Draw, largest", |app| take_up(app, BrushKind::Draw, None), strokes),
         on("Smooth, largest", |app| take_up(app, BrushKind::Smooth, None), strokes),
         on("Move, largest, over a mask", |app| take_up(app, BrushKind::Move, None), pull),
@@ -488,15 +541,11 @@ fn operations() -> Vec<Operation> {
             },
             strokes,
         ),
-        on(
-            "A ball set down, 240 px",
-            |app| chosen(app, Insert::Shape(Form::Ball)),
-            |app, meter| {
-                meter.drags(app, &moves((400.0, 300.0), (30.0, 0.0), 8));
-                // Put away, which is what joins it to the body.
-                meter.say(app, Message::Add(AddMessage::Chosen(None)));
-            },
-        ),
+        on("A ball set down, 240 px", ball_chosen, sets_down),
+        Operation {
+            masked: false,
+            ..on("A ball set down, 240 px, no mask", ball_chosen, sets_down)
+        },
         on(
             "A map set down, at its largest",
             |app| chosen(app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud))),
@@ -508,60 +557,34 @@ fn operations() -> Vec<Operation> {
         on(
             "A straight cut",
             |app| cut_taken_up(app, Shape::Line),
-            |app, meter| meter.drags(app, &moves((250.0, 300.0), (30.0, 0.0), 10)),
+            |app, meter| {
+                cuts_straight(app, meter);
+                meter.lands(app);
+            },
         ),
         on(
             "A drawn cut, a loop",
             |app| cut_taken_up(app, Shape::Freehand),
-            |app, meter| meter.drags(app, &round_the_middle()),
-        ),
-        on(
-            "A revolve",
-            |app| {
-                update(app, Message::Revolve(RevolveMessage::Armed(true)));
-                update(app, Message::Sketch(SketchMessage::RevolveEdit(false)));
-            },
             |app, meter| {
-                let bodies = app.doc.body_count();
-                let axis = app.revolve_axis_x().unwrap_or(400.0);
-                meter.drags(app, &moves((axis + 100.0, 150.0), (0.0, 10.0), 30));
-                assert_eq!(app.doc.body_count(), bodies + 1, "not spun: {}", app.status);
+                meter.drags(app, &round_the_middle());
+                meter.lands(app);
             },
         ),
-        on(
-            "A merge of two bodies",
-            |app| {
-                chosen(app, Insert::Shape(Form::Ball));
-                update(app, Message::Add(AddMessage::SeparateToggled(true)));
-                let points = moves((400.0, 300.0), (30.0, 0.0), 5);
-                press(app, points[0]);
-                for position in points {
-                    let moved = PointerEvent::Moved { position, size: SIZE };
-                    update(app, Message::Pointer(moved));
-                    update(app, Message::Frame);
-                }
-                release(app);
-                update(app, Message::Add(AddMessage::Chosen(None)));
-                assert_eq!(app.doc.body_count(), 2, "{}", app.status);
-                // The large body into the small one: a new body goes in below,
-                // and a merge goes down, so this is the way it is without the
-                // rows being put in another order first.
-                let upper = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(upper));
-            },
-            merges,
-        ),
+        on("A revolve", a_revolve_armed, |app, meter| {
+            let bodies = app.doc.body_count();
+            revolves(app, meter);
+            meter.lands(app);
+            assert_eq!(app.doc.body_count(), bodies + 1, "not spun: {}", app.status);
+        }),
+        on("A merge of two bodies", two_large_bodies, merges),
         Operation {
             voxel: 2.0 * FINE,
             ..on(
                 "A resample to half the voxel",
                 |_| {},
                 |app, meter| {
-                    // Beside the window (`app/long_work.rs`): the press, the
-                    // worker, and the frame that puts what it made in place.
                     meter.say(app, Message::Resample(FINE));
-                    meter.waits(app, |app| app.long_work.wait_for_the_answer());
-                    meter.say(app, Message::Frame);
+                    meter.lands(app);
                     assert_eq!(app.doc.voxel_size(), FINE, "{}", app.status);
                 },
             )
@@ -688,11 +711,50 @@ fn a_small_body_above(app: &mut Hani) {
     app.remesh_dirty();
 }
 
-fn merges(app: &mut Hani, meter: &mut Meter) {
+fn cuts_straight(app: &mut Hani, meter: &mut Meter) {
+    meter.drags(app, &moves((250.0, 300.0), (30.0, 0.0), 10));
+}
+
+fn a_revolve_armed(app: &mut Hani) {
+    update(app, Message::Revolve(RevolveMessage::Armed(true)));
+    update(app, Message::Sketch(SketchMessage::RevolveEdit(false)));
+}
+
+fn revolves(app: &mut Hani, meter: &mut Meter) {
+    let axis = app.revolve_axis_x().unwrap_or(400.0);
+    meter.drags(app, &moves((axis + 100.0, 150.0), (0.0, 10.0), 30));
+}
+
+fn two_large_bodies(app: &mut Hani) {
+    chosen(app, Insert::Shape(Form::Ball));
+    update(app, Message::Add(AddMessage::SeparateToggled(true)));
+    let points = moves((400.0, 300.0), (30.0, 0.0), 5);
+    press(app, points[0]);
+    for position in points {
+        let moved = PointerEvent::Moved { position, size: SIZE };
+        update(app, Message::Pointer(moved));
+        update(app, Message::Frame);
+    }
+    release(app);
+    update(app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+    // The large body into the small one: a new body goes in below,
+    // and a merge goes down, so this is the way it is without the
+    // rows being put in another order first.
+    let upper = app.doc.nodes()[0].id;
+    update(app, Message::BodySelected(upper));
+}
+
+fn merge_begun(app: &mut Hani, meter: &mut Meter) {
     meter.say(app, Message::BodyMergedDown);
     if app.pending_merge.is_some() {
         meter.say(app, Message::BodyMergeConfirmed);
     }
+}
+
+fn merges(app: &mut Hani, meter: &mut Meter) {
+    merge_begun(app, meter);
+    meter.lands(app);
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
 }
 
@@ -812,7 +874,7 @@ fn what_the_operations_count() {
         );
         eprintln!(
             "    {}: {} bricks dense of the field, {} of the mask, {} of the paint; field, mask, paint visited {:?}, changed {:?}, {} bricks \
-             whole; {} meshed",
+             whole; {} meshed, {} handed on",
             operation.name,
             spent.model.dense_bricks,
             spent.model.mask_dense_bricks,
@@ -821,6 +883,7 @@ fn what_the_operations_count() {
             spent.changed.voxels,
             spent.changed.whole,
             spent.meshed,
+            spent.handed_on,
         );
     }
     tally::count_everywhere(false);
@@ -867,8 +930,9 @@ fn what_the_operations_take() {
         );
         let longest = &spent.longest_parts;
         eprintln!(
-            "    {}: the longest was {}, copying {:.1}, visiting {:.1?}, scanning {:.1}, meshing {:.1}, the rest {:.1}",
+            "    {}: {} blocks handed on; the longest was {}, copying {:.1}, visiting {:.1?}, scanning {:.1}, meshing {:.1}, the rest {:.1}",
             operation.name,
+            spent.uploaded.handed_on,
             spent.longest_was,
             ms(longest.copying),
             longest.visiting.map(ms),
@@ -938,21 +1002,48 @@ fn what_strokes_take_beside_long_work() {
 fn what_a_stop_takes() {
     println!("| The work | Whole, ms | Says, % at each tenth of it | A stop at each, ms |");
     println!("|---|---|---|---|");
-    for (name, voxel, press) in [
-        ("A resample to half the voxel", 2.0 * FINE, Message::Resample(FINE)),
-        ("A resample to twice the voxel", FINE, Message::Resample(2.0 * FINE)),
-        ("A Smooth of the whole body", FINE, Message::SmoothBody(SmoothBodyMessage::Applied)),
-    ] {
-        let mut app = model(voxel, true);
+    type Step = fn(&mut Hani);
+    type Press = fn(&mut Hani, &mut Meter);
+    let nothing: Step = |_| {};
+    let works: [(&str, f32, Step, Press); 7] = [
+        ("A resample to half the voxel", 2.0 * FINE, nothing, |app, meter| {
+            meter.say(app, Message::Resample(FINE));
+        }),
+        ("A resample to twice the voxel", FINE, nothing, |app, meter| {
+            meter.say(app, Message::Resample(2.0 * FINE));
+        }),
+        ("A Smooth of the whole body", FINE, nothing, |app, meter| {
+            meter.say(app, Message::SmoothBody(SmoothBodyMessage::Applied));
+        }),
+        ("A merge of two bodies", FINE, two_large_bodies, merge_begun),
+        (
+            "A drawn cut, a loop",
+            FINE,
+            |app| cut_taken_up(app, Shape::Freehand),
+            |app, meter| {
+                meter.drags(app, &round_the_middle());
+            },
+        ),
+        ("A straight cut", FINE, |app| cut_taken_up(app, Shape::Line), cuts_straight),
+        ("A revolve", FINE, a_revolve_armed, revolves),
+    ];
+    for (name, voxel, ready, press) in works {
+        // Each on a model of its own: some put down the tool they are begun by.
+        let begin = || {
+            let mut app = model(voxel, true);
+            ready(&mut app);
+            let mut meter = Meter::timing(&app);
+            press(&mut app, &mut meter);
+            assert!(app.long_work.is_running(), "{name}: {}", app.status);
+            app
+        };
+        let mut app = begin();
         let begun = Instant::now();
-        update(&mut app, press.clone());
         app.long_work.wait_for_the_answer();
         let whole = begun.elapsed();
-        update(&mut app, Message::LongWorkStopped);
-        let mut app = model(voxel, true);
         let (mut says, mut took) = (Vec::new(), Vec::new());
         for tenth in 1..10 {
-            update(&mut app, press.clone());
+            let mut app = begin();
             let progress = app.long_work.watched().expect("it runs");
             std::thread::sleep(whole * tenth / 10);
             says.push(progress.thousandths() / 10);

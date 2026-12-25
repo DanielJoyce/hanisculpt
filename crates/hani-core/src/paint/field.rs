@@ -70,7 +70,7 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_ind
 use crate::brush::facing::Slope;
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
-use crate::progress::Steps;
+use crate::progress::{Shared, Steps, Told};
 use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
@@ -377,73 +377,26 @@ impl PaintField {
     }
 
     /// The paint at each of `cells`, blended from the eight voxels at the
-    /// corners of the cell, each by its coverage: what a vertex there is
-    /// drawn with.
+    /// corners of the cell by where the vertex is in it, `within` (each
+    /// 0..=1 from the cell's lowest corner), and by their coverage: what a
+    /// vertex is drawn with.
+    ///
+    /// The colour is the mean of the corners' colours by their coverage, in the
+    /// stored sRGB, and the coverage the mean of their coverages: a cell half
+    /// painted is half covered, in the colour of the half that is.
     ///
     /// [`PaintField::rgba_at_cells`] reads one voxel, the cell's own corner,
     /// so where two paints meet the vertices of a triangle took one side or
     /// the other a voxel at a time, and the triangles between drew the
     /// steps as alternating wedges of the two colours. The maintainer found
     /// it on 2026-11-27: "colored tris alternating with the other color
-    /// instead of just a nice blend". A stroke lays paint through the band,
-    /// every voxel on a line through it taking what the surface under it
-    /// takes (`stroke.rs`), so the eight corners of a cell on the surface
-    /// are painted alike where the paint is even, and this changes nothing
-    /// there; at a boundary it is a blend over a voxel.
+    /// instead of just a nice blend".
     ///
-    /// By cell and not by the vertex's position: two bricks that share a
-    /// seam vertex derive the same cell from it, and so the same eight
-    /// voxels and the same blend.
-    ///
-    /// The colour is the coverage-weighted mean of the corners' colours, in
-    /// the stored sRGB, and the coverage the mean of their coverages: a cell
-    /// half painted is half covered, in the colour of the half that is.
-    pub(crate) fn rgba_blended_at_cells(
-        &self,
-        coord: BrickCoord,
-        cells: &[IVec3],
-        out: &mut Vec<Rgba>,
-    ) {
-        if self.bricks.is_empty() {
-            out.resize(out.len() + cells.len(), BARE);
-            return;
-        }
-        out.reserve(cells.len());
-        corners_at_cells(&self.bricks, coord, cells, |corners| {
-            let mut sum = [0_u32; 3];
-            let mut cover = 0_u32;
-            for [r, g, b, a] in corners {
-                let a = u32::from(a);
-                sum[0] += u32::from(r) * a;
-                sum[1] += u32::from(g) * a;
-                sum[2] += u32::from(b) * a;
-                cover += a;
-            }
-            if cover == 0 {
-                out.push(BARE);
-                return;
-            }
-            let colour = |channel: u32| ((channel + cover / 2) / cover) as u8;
-            out.push(stored([
-                colour(sum[0]),
-                colour(sum[1]),
-                colour(sum[2]),
-                ((cover + 4) / 8) as u8,
-            ]));
-        });
-    }
-
-    /// The paint at each of `cells`, blended from the eight voxels at the
-    /// corners of the cell by where the vertex is in it, `within` (each
-    /// 0..=1 from the cell's lowest corner), and by their coverage: what a
-    /// vertex is drawn with.
-    ///
-    /// [`PaintField::rgba_blended_at_cells`] weighs the eight alike, which
-    /// is the paint at the cell's middle. A vertex is anywhere in its cell,
-    /// so across a soft edge each one read the paint up to half a voxel
-    /// from where it is, the next one off by another amount, and the edge
-    /// drawn wandered either side of where it was laid by up to half a
-    /// voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
+    /// Weighing the eight alike came first, which is the paint at the cell's
+    /// middle. A vertex is anywhere in its cell, so across a soft edge each
+    /// one read the paint up to half a voxel from where it is, the next one
+    /// off by another amount, and the edge drawn wandered either side of where
+    /// it was laid by up to half a voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
     /// the finish's staircase (`paint/finish.rs`). Weighed by where the
     /// vertex is, a ramp laid across the lattice is drawn as a ramp.
     ///
@@ -576,17 +529,20 @@ impl PaintField {
     /// Each brick is worked out from what both fields hold, across the
     /// cores, and put in place on this thread. One is copied at the first
     /// voxel of it that changes, and what it was is handed over and not
-    /// copied again.
+    /// copied again. Stopped, it changes nothing.
     pub(crate) fn union_from(
         &mut self,
         other: &PaintField,
+        told: Told<'_>,
         admits: impl Fn(BrickCoord) -> Option<Bits> + Sync,
         mut record: impl FnMut(BrickCoord, Option<PaintBrick>),
     ) -> Vec<Altered> {
         let held = &self.bricks;
+        let shared = Shared::of(told, other.bricks.len());
         let merged: Vec<(BrickCoord, PaintBrick, Altered)> = other
             .bricks
             .par_iter()
+            .filter(|_| Shared::takes_the_next(&shared))
             .filter(|(_, theirs)| !matches!(theirs, PaintBrick::Uniform(BARE)))
             .filter_map(|(coord, theirs)| {
                 let held = held.get(coord);
@@ -595,6 +551,9 @@ impl PaintField {
                 Some((*coord, brick, altered))
             })
             .collect();
+        if shared.is_some_and(|shared| !shared.goes_on()) {
+            return Vec::new();
+        }
         let mut changed = Vec::with_capacity(merged.len());
         for (coord, brick, altered) in merged {
             // Dense, whatever it now holds: the end of the stroke collapses.
@@ -633,7 +592,7 @@ pub(crate) struct PaintParts<'a> {
 
 /// Whether a brick of the field has a voxel that can hold paint, or may: one
 /// saturated throughout has none.
-fn can_hold_paint(field: &Brick) -> bool {
+pub(crate) fn can_hold_paint(field: &Brick) -> bool {
     match field {
         Brick::Uniform(value) => PaintField::paintable(*value),
         Brick::Dense(_) => true,
@@ -807,16 +766,26 @@ impl Volume {
 
     /// Take `other`'s paint wherever `other` has surface: what a merge does
     /// with the paint of the body merged in.
-    pub(crate) fn union_paint_from(&mut self, other: &Volume) {
+    pub(crate) fn union_paint_from(&mut self, other: &Volume, told: Told<'_>) {
         let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let parts = self.paint_parts();
         let recorder = parts.recorder;
         // The other body's stack, put together, into this one's active
         // layer: two stacks of different layers do not line up, and what
         // the other body looks like is what it should bring.
-        let flat = other.flattened_paint();
+        //
+        // Of the steps the most are the putting together, where there is any:
+        // it reads every layer of a brick, and this the one field of them.
+        let (first, then) = match told {
+            Some((steps, of)) if !other.layers().is_plain() => {
+                (Some((steps, of * 3 / 4)), Some((steps, of - of * 3 / 4)))
+            }
+            told => (None, told),
+        };
+        let flat = other.flattened_paint_telling(first);
         let changed = parts.paint.union_from(
             &flat,
+            then,
             |coord| other.material_in(coord),
             |coord, prior| {
                 if let Some(recorder) = recorder.as_mut() {
@@ -836,7 +805,7 @@ impl Volume {
         "a paint for each voxel of the box"
     )]
     pub fn snapshot_paint(&self, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
-        snapshot_field(self.paint(), lo, hi, region);
+        self.paint().copy_out(lo, hi, region);
     }
 
     /// [`Volume::snapshot_paint`] of the layer at `index` in the stack.
@@ -847,25 +816,32 @@ impl Volume {
         hi: IVec3,
         region: &mut PaintRegion,
     ) {
-        snapshot_field(self.layer_fields()[index], lo, hi, region);
+        self.layer_fields()[index].copy_out(lo, hi, region);
     }
 }
 
-/// The paint of a box of voxels of one field, copied out.
-fn snapshot_field(field: &PaintField, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
-    {
+impl PaintField {
+    /// Whether any brick of the inclusive voxel box `lo..=hi` is held.
+    pub(crate) fn any_in(&self, lo: IVec3, hi: IVec3) -> bool {
+        !self.is_empty()
+            && bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                .any(|coord| self.bricks.contains_key(&coord))
+    }
+
+    /// The inclusive voxel box `lo..=hi`, copied into `region`.
+    pub(crate) fn copy_out(&self, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
         region.lo = lo;
         region.size = (hi - lo + IVec3::ONE).max(IVec3::ZERO);
         region.values.clear();
         region.values.resize(region.size.element_product().max(0) as usize, BARE);
         let _copying = tally::during(Part::Copying);
         tally::copied(|| size_of_val(region.values.as_slice()));
-        if field.is_empty() {
+        if self.is_empty() {
             return;
         }
         let size = region.size;
         for coord in bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0) {
-            let slab = field.slab(coord);
+            let slab = self.slab(coord);
             if matches!(slab, PaintSlab::Uniform(BARE) | PaintSlab::Bare) {
                 continue;
             }
@@ -1575,7 +1551,7 @@ mod tests {
         let mut dirty = Vec::new();
         same.take_dirty(&mut dirty);
         dirty.clear();
-        same.union_paint_from(&coat);
+        same.union_paint_from(&coat, None);
         same.take_dirty(&mut dirty);
         assert!(!dirty.is_empty(), "paint merged in marked nothing to draw again");
         assert_eq!(same.paint().at(IVec3::new(8, 0, 0)), RED);
@@ -1594,7 +1570,7 @@ mod tests {
         let (painted, bare) = (IVec3::new(8, 0, 0), IVec3::new(2, 7, 3));
         assert_eq!((part.paint().at(painted), part.paint().at(bare)), (BLUE, BARE), "the fixture");
         assert_eq!(same.paint().at(bare), RED, "the fixture");
-        same.union_paint_from(&part);
+        same.union_paint_from(&part, None);
         assert_eq!(same.paint().at(painted), BLUE);
         assert_eq!(same.paint().at(bare), RED, "bare paint merged in as paint");
     }

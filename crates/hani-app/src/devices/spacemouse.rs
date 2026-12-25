@@ -1713,14 +1713,15 @@ mod tests {
     #[test]
     fn going_quiet_is_read_as_returning_to_centre() {
         let mut puck = SpaceMouse::inert();
-        puck.config.stale_ms = 1;
-
+        // The push is read however late this comes to it.
+        puck.config.stale_ms = u64::MAX;
         puck.simulate([300, 0, 0, 0, 0, 0]);
         let sample = puck.motion();
         assert!(sample.live);
         assert_eq!(sample.axis(Axis::Tx), 300.0);
 
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        puck.config.stale_ms = 1;
+        std::thread::sleep(std::time::Duration::from_millis(5));
         let sample = puck.motion();
         assert!(!sample.live, "a silent puck should read as centred");
         assert_eq!(sample.axes, [0.0; 6]);

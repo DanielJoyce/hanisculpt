@@ -228,16 +228,23 @@ fn a_resample_is_every_voxel_read_one_at_a_time() {
     // is nine hundred new ones.
     let small = ball_at(0.5, Vec3::new(31.0, 15.0, 17.0), 9.0);
     assert_eq!(small.brick_coords().count(), 2, "the fixture");
-    let body = ball(0.5, 40.0);
+    // Big enough to hold bricks of one value, and at twice as fine smaller,
+    // where the new bricks are.
+    let (body, half) = (ball(0.5, 40.0), ball(0.5, 24.0));
     for ratio in RATIOS {
-        let old = if ratio < 0.5 { &small } else { &body };
+        let old = match ratio {
+            ..0.5 => &small,
+            0.5 => &half,
+            _ => &body,
+        };
         let to = old.voxel_size() * ratio;
         assert_same(&old.resampled(to), &resampled_slowly(old, to), &format!("ratio {ratio}"));
     }
     // And what is no distance, with tiles in it so far past the band that no
-    // coarsening here brings them back into it.
+    // coarsening here brings them back into it. One body for the finer ratios,
+    // which `any_field_is_resampled_as_it_was_a_voxel_at_a_time` has too.
     for ratio in RATIOS.into_iter().filter(|ratio| *ratio >= 0.9) {
-        for seed in 0..4 {
+        for seed in 0..if ratio < 2.0 { 1 } else { 4 } {
             let old = torn(seed);
             let to = old.voxel_size() * ratio;
             let what = format!("torn body {seed}, ratio {ratio}");
@@ -483,7 +490,9 @@ pub(super) fn placement() -> impl Strategy<Value = Similarity> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    // Each is up to twenty-seven bricks of any content, and every voxel of
+    // what they come to read the slow way.
+    #![proptest_config(ProptestConfig::with_cases(12))]
 
     /// Whatever the field holds, distances or not, numbers or not.
     #[test]
@@ -495,6 +504,18 @@ proptest! {
         let to = old.voxel_size() * ratio;
         assert_same(&old.resampled(to), &resampled_slowly(&old, to), "resampled");
     }
+
+    #[test]
+    fn any_field_is_put_anywhere_as_it_was_a_voxel_at_a_time(
+        seed in any::<u64>(), by in placement(),
+    ) {
+        let old = torn(seed);
+        assert_same(&old.warped(by), &warped_slowly(&old, by), "warped");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
 
     /// No brick of a body made coarser is held in full to say one value over
     /// and over: whatever the field holds, none that came from an end does.
@@ -516,14 +537,6 @@ proptest! {
                 );
             }
         }
-    }
-
-    #[test]
-    fn any_field_is_put_anywhere_as_it_was_a_voxel_at_a_time(
-        seed in any::<u64>(), by in placement(),
-    ) {
-        let old = torn(seed);
-        assert_same(&old.warped(by), &warped_slowly(&old, by), "warped");
     }
 
     /// Voxels copied, whatever they hold: not even held to the band.

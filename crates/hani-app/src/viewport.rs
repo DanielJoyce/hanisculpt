@@ -17,7 +17,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use hani_core::{BrickCoord, BrickMesh, MirrorAxis, NodeId};
+use hani_core::{BrickCoord, BrickMesh, HandedOn, MirrorAxis, NodeId};
 use hani_gpu::{Frustum, OverlayBatch, PixelRect, PoolStats, SculptRenderer, SlotKey, Uniforms};
 use iced::mouse;
 use iced::touch;
@@ -29,13 +29,22 @@ use crate::camera::OrbitCamera;
 use crate::message::{Message, PointerButton, PointerEvent, TouchPhase};
 use crate::navcube;
 
-/// One brick's mesh on its way to the GPU.
+/// What one brick is to be drawn with, on its way to the GPU.
 #[derive(Debug)]
-pub struct PendingUpload {
+struct Pending {
     /// Which brick of which body. The pool is keyed on both, because two bodies
     /// near the world origin share brick coordinates.
-    pub key: SlotKey,
-    pub mesh: BrickMesh,
+    key: SlotKey,
+    with: DrawnWith,
+}
+
+#[derive(Debug)]
+enum DrawnWith {
+    /// A mesh of its own, to be uploaded.
+    Mesh(BrickMesh),
+    /// The mesh this body has at the same place, which the pool holds by then:
+    /// the queue is kept in the order it was filled.
+    MeshOf(NodeId),
 }
 
 /// How many finished mesh buffers are kept for reuse.
@@ -196,7 +205,7 @@ pub struct SharedFrame {
     /// widget's aspect ratio, which only the render callback knows, so the
     /// matrices are built there and there is no frame of lag after a resize.
     camera: Mutex<OrbitCamera>,
-    pending: Mutex<Vec<PendingUpload>>,
+    pending: Mutex<Vec<Pending>>,
     /// Mesh buffers returned after upload, so the next remesh can refill them
     /// instead of allocating. This is what keeps a stroke out of the allocator.
     spare: Mutex<Vec<BrickMesh>>,
@@ -309,7 +318,20 @@ impl SharedFrame {
     /// `doc.active()` today, because that is the only body a stroke can reach.
     pub fn publish(&self, body: NodeId, coord: BrickCoord, mesh: BrickMesh) {
         let key = SlotKey { body, coord };
-        self.pending.lock().expect("shared frame poisoned").push(PendingUpload { key, mesh });
+        self.queue(Pending { key, with: DrawnWith::Mesh(mesh) });
+    }
+
+    /// Queue a brick of a folder's result to be drawn with the mesh a row of
+    /// it has there, with nothing uploaded. After that row's own mesh, if it
+    /// was made again too.
+    pub fn hand_on(&self, brick: HandedOn) {
+        let HandedOn { folder, coord, row } = brick;
+        let key = SlotKey { body: folder, coord };
+        self.queue(Pending { key, with: DrawnWith::MeshOf(row) });
+    }
+
+    fn queue(&self, pending: Pending) {
+        self.pending.lock().expect("shared frame poisoned").push(pending);
     }
 
     pub fn set_camera(&self, camera: OrbitCamera) {
@@ -445,9 +467,11 @@ impl SharedFrame {
     fn drop_queued(&self, of: impl Fn(&SlotKey) -> bool) {
         let mut pending = self.pending.lock().expect("shared frame poisoned");
         let mut spare = self.spare.lock().expect("shared frame poisoned");
-        for upload in pending.extract_if(.., |upload| of(&upload.key)) {
-            if spare.len() < MAX_SPARE_MESHES {
-                spare.push(upload.mesh);
+        for dropped in pending.extract_if(.., |queued| of(&queued.key)) {
+            if let DrawnWith::Mesh(mesh) = dropped.with
+                && spare.len() < MAX_SPARE_MESHES
+            {
+                spare.push(mesh);
             }
         }
     }
@@ -629,7 +653,10 @@ impl SharedFrame {
             .lock()
             .expect("shared frame poisoned")
             .iter()
-            .map(|upload| (upload.mesh.vertices.len(), upload.mesh.cavity.len()))
+            .filter_map(|queued| match &queued.with {
+                DrawnWith::Mesh(mesh) => Some((mesh.vertices.len(), mesh.cavity.len())),
+                DrawnWith::MeshOf(_) => None,
+            })
             .collect()
     }
 
@@ -639,14 +666,37 @@ impl SharedFrame {
     /// renderer to take them (`app/engine_profile.rs`).
     #[cfg(test)]
     pub fn drain_pending_for_tests(&self, mut each: impl FnMut(NodeId, BrickCoord, &BrickMesh)) {
+        self.drain_queue_for_tests(|SlotKey { body, coord }, with| {
+            if let Ok(mesh) = with {
+                each(body, coord, mesh);
+            }
+        });
+    }
+
+    /// [`SharedFrame::drain_pending_for_tests`], with the bricks drawn with
+    /// another body's mesh in their places among the rest: whose.
+    #[cfg(test)]
+    pub fn drain_queue_for_tests(&self, mut each: impl FnMut(SlotKey, Result<&BrickMesh, NodeId>)) {
         let drained = std::mem::take(&mut *self.pending.lock().expect("shared frame poisoned"));
         let mut spare = self.spare.lock().expect("shared frame poisoned");
-        for PendingUpload { key, mesh } in drained {
-            each(key.body, key.coord, &mesh);
-            if spare.len() < MAX_SPARE_MESHES {
-                spare.push(mesh);
+        for Pending { key, with } in drained {
+            match with {
+                DrawnWith::Mesh(mesh) => {
+                    each(key, Ok(&mesh));
+                    if spare.len() < MAX_SPARE_MESHES {
+                        spare.push(mesh);
+                    }
+                }
+                DrawnWith::MeshOf(body) => each(key, Err(body)),
             }
         }
+    }
+
+    /// The planes whose picture waits to be sent, for a test to look at.
+    #[cfg(test)]
+    pub fn pictures_waiting_for_tests(&self) -> Vec<(usize, bool)> {
+        let waiting = self.reference_pictures.lock().expect("shared frame poisoned");
+        waiting.iter().map(|(slot, picture)| (*slot, picture.is_some())).collect()
     }
 
     /// What the renderer will be told about paint, for tests that have to
@@ -702,12 +752,17 @@ impl SharedFrame {
         gone.extend(self.take_released_for_tests());
         drawn.retain(|(body, _), _| !gone.contains(body));
         let mut meshed = Vec::new();
-        self.drain_pending_for_tests(|body, coord, mesh| {
-            meshed.push((body, coord));
-            if mesh.is_empty() {
-                drawn.remove(&(body, coord));
-            } else {
-                drawn.insert((body, coord), hani_core::testing::mesh_bytes(mesh));
+        self.drain_queue_for_tests(|SlotKey { body, coord }, with| {
+            let bytes = match with {
+                Ok(mesh) => {
+                    meshed.push((body, coord));
+                    (!mesh.is_empty()).then(|| hani_core::testing::mesh_bytes(mesh))
+                }
+                Err(row) => drawn.get(&(row, coord)).cloned(),
+            };
+            match bytes {
+                Some(bytes) => drop(drawn.insert((body, coord), bytes)),
+                None => drop(drawn.remove(&(body, coord))),
             }
         });
         meshed
@@ -814,7 +869,7 @@ impl SharedFrame {
             renderer.forget_body(*body);
         }
 
-        let drained: Vec<PendingUpload> = {
+        let drained: Vec<Pending> = {
             let mut pending = self.pending.lock().expect("shared frame poisoned");
             std::mem::take(&mut *pending)
         };
@@ -822,17 +877,24 @@ impl SharedFrame {
         if !drained.is_empty() {
             let mut spare = self.spare.lock().expect("shared frame poisoned");
             let (mut uploaded, mut uploaded_bytes) = (0u32, 0u64);
-            for upload in drained {
-                renderer.upload_brick(device, queue, upload.key, &upload.mesh);
+            for Pending { key, with } in drained {
+                let mesh = match with {
+                    DrawnWith::Mesh(mesh) => mesh,
+                    DrawnWith::MeshOf(body) => {
+                        renderer.hand_on_brick(SlotKey { body, ..key }, key);
+                        continue;
+                    }
+                };
+                renderer.upload_brick(device, queue, key, &mesh);
                 uploaded += 1;
-                uploaded_bytes += (std::mem::size_of_val(upload.mesh.vertices.as_slice())
-                    + std::mem::size_of_val(upload.mesh.indices.as_slice()))
+                uploaded_bytes += (std::mem::size_of_val(mesh.vertices.as_slice())
+                    + std::mem::size_of_val(mesh.indices.as_slice()))
                     as u64;
                 // Capped rather than kept: see MAX_SPARE_MESHES. Over the cap
                 // the buffer is dropped here and its allocation returned to the
                 // system.
                 if spare.len() < MAX_SPARE_MESHES {
-                    spare.push(upload.mesh);
+                    spare.push(mesh);
                 }
             }
             let mut cost = self.cost.lock().expect("shared frame poisoned");
@@ -1360,6 +1422,9 @@ impl shader::Primitive for SculptPrimitive {
             return;
         };
 
+        #[cfg(debug_assertions)]
+        crate::card::lose_on_purpose(device);
+
         // The depth attachment has to match the colour attachment, which is the
         // whole window rather than just this widget.
         let size = viewport.physical_size();
@@ -1546,6 +1611,7 @@ pub struct SculptPipeline {
 
 impl shader::Pipeline for SculptPipeline {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        crate::card::watch(device);
         Self {
             renderer: SculptRenderer::new(device, queue, format),
             cube_offset: PixelRect { x: 0, y: 0, width: 0, height: 0 },
@@ -1752,11 +1818,7 @@ mod tests {
         // Any body; this is about the buffer coming back, not about the key.
         shared.publish(NodeId(1), BrickCoord::new(0, 0, 0), mesh);
         // Stand in for what prepare does once the upload has happened.
-        let drained: Vec<PendingUpload> =
-            std::mem::take(&mut *shared.pending.lock().expect("shared frame poisoned"));
-        for upload in drained {
-            shared.spare.lock().expect("shared frame poisoned").push(upload.mesh);
-        }
+        shared.drain_pending_for_tests(|_, _, _| ());
 
         let recycled = shared.take_mesh();
         assert_eq!(recycled.vertices.capacity(), capacity, "the buffer was not reused");

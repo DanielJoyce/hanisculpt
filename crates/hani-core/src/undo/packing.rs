@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The mask and the paint a gesture found, packed after it (issue 674).
+//! The mask and the paint a gesture found, packed after it (issue 674), and
+//! with the paint how far it had drifted ([`crate::paint::drift`]).
 //!
 //! A gesture leaves the voxels it found of its body's mask and paint as they
 //! lie, which costs the end of a stroke nothing: they are shared, not copied.
@@ -19,8 +20,11 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use super::{Change, Entry, History, PriorMasks, PriorPaints, StrokeEdit, prior_bytes};
+use super::{
+    Change, Entry, History, PriorDrifts, PriorMasks, PriorPaints, StrokeEdit, prior_bytes,
+};
 use crate::brick::{Packs, Stored};
+use crate::paint::field::Rgba;
 
 /// Bricks packed at each asking where there is no thread to do it on, the
 /// browser. An arithmetic guess, not measured there: a brick of a soft mask
@@ -32,18 +36,26 @@ const BRICKS_AT_A_TIME: usize = 16;
 pub(super) struct Sides {
     pub(super) masks: PriorMasks,
     pub(super) paints: PriorPaints,
-    /// How many bricks, the masks' and then the paints', are as small as they
+    pub(super) drifts: PriorDrifts,
+    /// How many bricks, of the three lists in that order, are as small as they
     /// get. The next, if there is one, is of voxels nobody has tried to pack.
     settled: usize,
     /// What they weigh.
     pub(super) bytes: usize,
 }
 
+/// One brick of [`Sides`]. A drift is kept as a paint is.
+enum Next<'a> {
+    Mask(&'a mut Option<Stored<u8>>),
+    Paint(&'a mut Option<Stored<Rgba>>),
+}
+
 impl Sides {
-    pub(super) fn new(masks: PriorMasks, paints: PriorPaints) -> Self {
+    pub(super) fn new(masks: PriorMasks, paints: PriorPaints, drifts: PriorDrifts) -> Self {
         let bytes = masks.iter().map(prior_bytes).sum::<usize>()
-            + paints.iter().map(prior_bytes).sum::<usize>();
-        let mut sides = Self { masks, paints, settled: 0, bytes };
+            + paints.iter().map(prior_bytes).sum::<usize>()
+            + drifts.iter().map(prior_bytes).sum::<usize>();
+        let mut sides = Self { masks, paints, drifts, settled: 0, bytes };
         sides.skip_settled();
         sides
     }
@@ -55,34 +67,46 @@ impl Sides {
         }
     }
 
-    fn next_has_voxels(&self) -> bool {
-        match self.masks.get(self.settled) {
-            Some((_, brick)) => matches!(brick, Some(Stored::Whole(_))),
-            None => {
-                let (_, brick) = &self.paints[self.settled - self.masks.len()];
-                matches!(brick, Some(Stored::Whole(_)))
-            }
+    /// How many bricks there are in all three lists.
+    fn len(&self) -> usize {
+        self.masks.len() + self.paints.len() + self.drifts.len()
+    }
+
+    /// The next brick to be looked at, which there is one of.
+    fn next(&mut self) -> Next<'_> {
+        let Some(at) = self.settled.checked_sub(self.masks.len()) else {
+            return Next::Mask(&mut self.masks[self.settled].1);
+        };
+        match at.checked_sub(self.paints.len()) {
+            None => Next::Paint(&mut self.paints[at].1),
+            Some(at) => Next::Paint(&mut self.drifts[at].1),
+        }
+    }
+
+    fn next_has_voxels(&mut self) -> bool {
+        match self.next() {
+            Next::Mask(brick) => matches!(brick, Some(Stored::Whole(_))),
+            Next::Paint(brick) => matches!(brick, Some(Stored::Whole(_))),
         }
     }
 
     /// Whether any of it is still to be packed.
     fn is_loose(&self) -> bool {
-        self.settled < self.masks.len() + self.paints.len()
+        self.settled < self.len()
     }
 
     /// Pack the next `most` bricks that are still to be packed.
     fn pack(&mut self, most: usize) {
-        fn tighten<At, T: Packs>((_, brick): &mut (At, Option<Stored<T>>)) -> usize {
+        fn tighten<T: Packs>(brick: &mut Option<Stored<T>>) -> usize {
             brick.as_mut().map_or(0, Stored::tighten)
         }
         for _ in 0..most {
             if !self.is_loose() {
                 return;
             }
-            let of_masks = self.masks.len();
-            self.bytes -= match self.masks.get_mut(self.settled) {
-                Some(brick) => tighten(brick),
-                None => tighten(&mut self.paints[self.settled - of_masks]),
+            self.bytes -= match self.next() {
+                Next::Mask(brick) => tighten(brick),
+                Next::Paint(brick) => tighten(brick),
             };
             self.settled += 1;
             self.skip_settled();
@@ -153,9 +177,7 @@ impl History {
                 }
                 // The thread came to grief. Its entry is good as it is, and
                 // is not sent again.
-                None => entry
-                    .sides_mut()
-                    .for_each(|sides| sides.settled = sides.masks.len() + sides.paints.len()),
+                None => entry.sides_mut().for_each(|sides| sides.settled = sides.len()),
             });
         }
         let Some(next) = self.undo.iter().chain(&self.redo).find(|entry| entry.is_loose()) else {

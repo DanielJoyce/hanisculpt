@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The history packing its masks and paints behind the window, with gestures,
-//! undos and redos in between.
+//! undos, redos and new working sizes in between.
 
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ use proptest::prelude::*;
 
 use super::super::*;
 use super::Sides;
+use crate::brush::{Brush, BrushKind, BrushScratch, MoveStroke, Symmetry};
 use crate::testing::same_grids;
 
 /// On the surface of the ball, where there is paint to change.
@@ -29,9 +30,13 @@ fn dressed() -> Document {
 enum Part {
     Mask,
     Paint,
+    /// All of them, by a Move of less than a voxel, which leaves the paint
+    /// drifted.
+    Moved,
 }
 
-/// Write bands over a box of one of the grids, in no stroke of its own.
+/// Write bands over a box of one of the grids, or move the surface nearest,
+/// in no stroke of its own.
 fn write(body: &mut Volume, part: Part, at: IVec3, reach: i32, value: u8) {
     let (lo, hi) = (at - IVec3::splat(reach), at + IVec3::splat(reach));
     let band = |voxel: IVec3| value.wrapping_add((voxel.x.div_euclid(5) & 7) as u8 * 9);
@@ -39,6 +44,19 @@ fn write(body: &mut Volume, part: Part, at: IVec3, reach: i32, value: u8) {
         Part::Mask => body.edit_mask(lo, hi, |voxel, _, _| band(voxel)),
         Part::Paint => {
             body.edit_paint(lo, hi, |voxel, _, _, _| [band(voxel), value, 7, 255]);
+        }
+        Part::Moved => {
+            let voxel = body.voxel_size();
+            let from = at.as_vec3().normalize_or(Vec3::Z) * 24.0 * voxel;
+            let to = from + Vec3::new(0.3, 0.2, f32::from(value) / 300.0) * voxel;
+            let radius = reach as f32 * voxel;
+            let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
+            let mut scratch = BrushScratch::new();
+            let mut stroke = MoveStroke::new();
+            stroke.begin(scratch.settle(body), &brush, from, Symmetry::OFF, Vec3::ZERO);
+            stroke.drag_to(scratch.settle(body), to, 1.0);
+            stroke.carry_paint(scratch.settle(body));
+            stroke.end();
         }
     }
 }
@@ -75,7 +93,8 @@ fn weighed(history: &History) -> usize {
     changes
         .map(|change| match change {
             Change::Bricks { edit, .. } => {
-                let sides = Sides::new(edit.sides.masks.clone(), edit.sides.paints.clone());
+                let Sides { masks, paints, drifts, .. } = edit.sides.clone();
+                let sides = Sides::new(masks, paints, drifts);
                 edit.bricks.iter().map(prior_bytes).sum::<usize>() + sides.bytes
             }
             _ => 0,
@@ -87,7 +106,8 @@ fn loose_bricks(history: &History) -> usize {
     let of = |sides: &Sides| {
         let masks = sides.masks.iter().filter(|(_, b)| matches!(b, Some(Stored::Whole(_))));
         let paints = sides.paints.iter().filter(|(_, b)| matches!(b, Some(Stored::Whole(_))));
-        masks.count() + paints.count()
+        let drifts = sides.drifts.iter().filter(|(_, b)| matches!(b, Some(Stored::Whole(_))));
+        masks.count() + paints.count() + drifts.count()
     };
     history.undo.iter().chain(&history.redo).flat_map(Entry::sides).map(of).sum()
 }
@@ -127,6 +147,41 @@ fn an_entry_undone_while_it_is_packed() {
     assert_eq!(history.stats().bytes, weighed(&history));
     history.redo(&mut doc, &[true]);
     assert_eq!(same_grids(doc.active_volume(), &after), Ok(()));
+}
+
+/// A Move's entry holds how far the paint had drifted, which is packed and put
+/// back with the paint; and a new working size chosen while the thread has the
+/// entry changes nothing of either, nor of what it weighs.
+#[test]
+fn a_drift_is_packed_and_a_new_working_size_goes_past_it() {
+    let mut doc = dressed();
+    let mut history = History::new(usize::MAX);
+    assert!(gesture(&mut history, &mut doc, Part::Moved, TOP, 90));
+    let before = doc.active_volume().duplicated(IVec3::ZERO);
+    assert!(gesture(&mut history, &mut doc, Part::Moved, TOP, 90));
+    let after = doc.active_volume().duplicated(IVec3::ZERO);
+    assert!(!before.drift.same_as(&after.drift), "the fixture drifts nothing");
+    let drifts = |history: &History| {
+        let entries = history.undo.iter().chain(&history.redo).flat_map(Entry::sides);
+        entries.flat_map(|sides| &sides.drifts).filter(|(_, drift)| drift.is_some()).count()
+    };
+    assert!(drifts(&history) > 0, "no entry holds a drift");
+
+    history.go_on_packing();
+    let weight = history.stats().bytes;
+    doc.rescale(0.7, &mut history);
+    assert_eq!(history.stats().bytes, weight);
+    packed_out(&mut history);
+    assert_eq!(loose_bricks(&history), 0);
+    assert_eq!(history.stats().bytes, weighed(&history));
+    doc.rescale(1.3, &mut history);
+    assert_eq!(history.stats().bytes, weighed(&history));
+    history.undo(&mut doc, &[true]);
+    assert_eq!(same_grids(doc.active_volume(), &before), Ok(()));
+    assert_eq!(doc.active_volume().voxel_size(), doc.voxel_size());
+    history.redo(&mut doc, &[true]);
+    assert_eq!(same_grids(doc.active_volume(), &after), Ok(()));
+    assert_eq!(history.stats().bytes, weighed(&history));
 }
 
 /// A thread that ends with no answer leaves its entry as it was, not asked
@@ -180,10 +235,12 @@ enum Step {
     Frame(u64),
     /// Pack this many bricks of the newest entry in place.
     Here(usize),
+    /// A new working size, this many times the last.
+    Resize(f32),
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let part = prop_oneof![Just(Part::Mask), Just(Part::Paint)];
+    let part = prop_oneof![Just(Part::Mask), Just(Part::Paint), Just(Part::Moved)];
     let at = (-30..30, -30..30, -30..30).prop_map(IVec3::from);
     prop_oneof![
         3 => (part, at, any::<u8>()).prop_map(|(part, at, value)| Step::Gesture(part, at, value)),
@@ -191,6 +248,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Step::Redo),
         3 => (0..3u64).prop_map(Step::Frame),
         1 => (0..9usize).prop_map(Step::Here),
+        1 => (0.6_f32..1.6).prop_map(Step::Resize),
     ]
 }
 
@@ -234,6 +292,7 @@ proptest! {
                         history.pack_here(serial, most);
                     }
                 }
+                Step::Resize(factor) => doc.rescale(factor, &mut history),
             }
             prop_assert_eq!(same_grids(doc.active_volume(), &states[now]), Ok(()));
             prop_assert_eq!(history.stats().bytes, weighed(&history));

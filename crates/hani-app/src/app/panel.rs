@@ -267,6 +267,10 @@ impl Hani {
         if let Some(over) = self.snip_overlay().or_else(|| self.snip_card()) {
             return stack![body, over, self.resize_frame()].into();
         }
+        // A close that waits long for a save. See `app/close_waits.rs`.
+        if let Some(card) = self.close_offer_card() {
+            return stack![body, card, self.resize_frame()].into();
+        }
         if self.welcome {
             return stack![body, self.welcome_card(), self.resize_frame()].into();
         }
@@ -557,19 +561,19 @@ impl Hani {
                 Reply {
                     label: "Save",
                     what: "Save the sculpt, then go on",
-                    sends: Message::ConfirmAnswered(ConfirmChoice::Save),
+                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Save)),
                     style: theme::tool_button_active,
                 },
                 Reply {
                     label: "Discard",
                     what: "Go on and lose the changes",
-                    sends: Message::ConfirmAnswered(ConfirmChoice::Discard),
+                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Discard)),
                     style: theme::danger_button,
                 },
                 Reply {
                     label: "Cancel",
                     what: "Stay with the sculpt as it is",
-                    sends: Message::ConfirmAnswered(ConfirmChoice::Cancel),
+                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Cancel)),
                     style: theme::tool_button,
                 },
             ],
@@ -3642,7 +3646,8 @@ fn shorten(text: &str) -> String {
 pub(super) struct Reply {
     pub(super) label: &'static str,
     pub(super) what: &'static str,
-    pub(super) sends: Message,
+    /// Nothing while it is greyed.
+    pub(super) sends: Option<Message>,
     pub(super) style: fn(&iced::Theme, button::Status) -> button::Style,
 }
 
@@ -3663,7 +3668,7 @@ pub(super) fn question_card<'a, const REPLIES: usize>(
                     right: theme::S5,
                 })
                 .style(reply.style)
-                .on_press(reply.sends),
+                .on_press_maybe(reply.sends),
             reply.what,
         )
     });

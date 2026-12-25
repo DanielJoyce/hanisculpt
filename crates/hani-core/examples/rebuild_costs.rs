@@ -19,7 +19,8 @@
 //! and half masked, the rows that begin "painted"; and one of 3 mm painted and
 //! masked the same way, "small". And a taper of a plate half a voxel thick
 //! (issue 682). The rows that begin "coarser" take the first ball, and the same
-//! one sculpted, to a larger voxel, and smooth what came of it (issue 681).
+//! one sculpted, to a larger voxel, and smooth what came of it (issue 681); and
+//! a rippled one of 0.0625 mm, to a larger voxel alone (issue 729).
 //! Each row is the least and the median of the
 //! runs, and beside them the processor time a run took over every thread
 //! (Linux only, from the kernel's count of hundredths of a second). It uses
@@ -91,6 +92,12 @@ fn processor() -> f64 {
     (at(11) + at(12)) * 10.0
 }
 
+/// Whether the words after the first pick the row `what`.
+fn wanted(what: &str) -> bool {
+    let picked: Vec<String> = std::env::args().skip(2).collect();
+    picked.is_empty() || picked.iter().any(|word| what.contains(word.as_str()))
+}
+
 fn row(what: &str, make: impl Fn() -> Volume) {
     row_of(what, || (), |()| make());
 }
@@ -98,12 +105,10 @@ fn row(what: &str, make: impl Fn() -> Volume) {
 /// A row that times `make` alone, of what `ready` hands it: `ready` is run
 /// again for each run and is not in the time.
 fn row_of<T>(what: &str, ready: impl Fn() -> T, make: impl Fn(T) -> Volume) {
-    let mut words = std::env::args().skip(1);
-    let runs = words.next().and_then(|word| word.parse().ok()).unwrap_or(7).max(1);
-    let picked: Vec<String> = words.collect();
-    if !picked.is_empty() && !picked.iter().any(|word| what.contains(word.as_str())) {
+    if !wanted(what) {
         return;
     }
+    let runs = std::env::args().nth(1).and_then(|word| word.parse().ok()).unwrap_or(7).max(1);
     let made = make(ready());
     let (stats, sum) = (made.stats(), sum_of(&made));
     drop(made);
@@ -190,6 +195,14 @@ fn main() {
 
     coarser("coarser: the ball", &bare);
     coarser("coarser: sculpted", &sculpted());
+    if wanted("coarser: rippled") {
+        let rippled = rippled();
+        println!("the rippled ball: {} dense bricks", rippled.stats().dense_bricks);
+        for ratio in [1.11, 1.5, 2.0, 3.0] {
+            let to = rippled.voxel_size() * ratio;
+            row(&format!("coarser: rippled, to {ratio} times"), || rippled.resampled(to));
+        }
+    }
 
     distances("distances after ", &bare);
     distances("small: distances after ", &ball(3.0));
@@ -210,6 +223,19 @@ fn coarser(which: &str, body: &Volume) {
             },
         );
     }
+}
+
+/// A ball 30 mm in radius with ripples round it, at half the voxel of the
+/// others: four times their surface (issue 729).
+fn rippled() -> Volume {
+    let mut ball = Volume::new(0.0625);
+    ball.edit_box(Vec3::splat(-31.0), Vec3::splat(31.0), |at, _| {
+        let surface = 30.0 + 0.25 * (at.y * 2.0).cos();
+        ((at.length() - surface) / 0.0625).clamp(INSIDE, OUTSIDE)
+    });
+    // True distances, and an inside held as one value a brick.
+    ball.redistance();
+    ball
 }
 
 /// The ball with rings of Draw and of Crease laid round it.

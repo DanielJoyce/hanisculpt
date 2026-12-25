@@ -51,7 +51,7 @@
 //! and whatever the settings store is still owed (a write that failed
 //! earlier is tried once more).
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
-//! the two actions that close the window (`PendingAction::closes_the_window`),
+//! the two actions that close the window (`PendingAction::closes`),
 //! by the restart once an update is installed, and by a replay that quits.
 //!
 //! **A gesture ends on the document it was made on.** Every swap of the
@@ -75,6 +75,7 @@
 use iced::Task;
 
 use super::dropped_drag::Ending;
+use super::lost_card::Lendable;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
@@ -89,11 +90,11 @@ pub(super) fn done_by_a_person(message: &Message) -> bool {
 }
 
 impl PendingAction {
-    /// Whether carrying it out closes the window, so that what a close owes
+    /// The window that carrying it out closes, if it does: what a close owes
     /// is paid first. A match and not a list, so a new action is asked.
-    pub(super) fn closes_the_window(&self) -> bool {
+    pub(super) fn closes(&self) -> Option<iced::window::Id> {
         match self {
-            PendingAction::Quit(_) | PendingAction::Restart(_) => true,
+            PendingAction::Quit(id) | PendingAction::Restart(id) => Some(*id),
             PendingAction::NewSculpt
             | PendingAction::Open
             | PendingAction::OpenRecent(_)
@@ -101,7 +102,7 @@ impl PendingAction {
             | PendingAction::OpenFetched { .. }
             | PendingAction::RecoverAutosave
             | PendingAction::Import
-            | PendingAction::ImportRead(_) => false,
+            | PendingAction::ImportRead(_) => None,
         }
     }
 }
@@ -220,8 +221,8 @@ impl Hani {
     /// with it. Hands back the document put aside, and what the ending paid.
     pub(super) fn replace_document(
         &mut self,
-        next: impl FnOnce(&Self) -> Document,
-    ) -> (Document, Task<Message>) {
+        next: impl FnOnce(&Self) -> Lendable,
+    ) -> (Lendable, Task<Message>) {
         let paid = self.end_gestures();
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
@@ -247,7 +248,7 @@ impl Hani {
     pub(super) fn put_document(&mut self, doc: Document) {
         // Nobody wants a crash net of what goes. See `app/autosave.rs`.
         self.give_up_autosave();
-        let (_, paid) = self.replace_document(|_| doc);
+        let (_, paid) = self.replace_document(|_| doc.into());
         // An answer that let the document go was about the one that went.
         self.let_go = None;
         // And so was what it is kept as, and a question about its name.

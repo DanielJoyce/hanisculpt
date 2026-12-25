@@ -4,8 +4,9 @@
 //! (issue 460, step 3 of issue 667).
 //!
 //! It is what the whole-body Smooth had of its own (`app/smooth_body.rs`),
-//! taken out of it for whatever else holds the window. The rebuild at
-//! another voxel size (`app/working_size.rs`) is its second user.
+//! taken out of it for whatever else holds the window: the rebuild at another
+//! voxel size (`app/working_size.rs`), the merge (`app/outliner.rs`), the cuts
+//! (`app/cutting.rs`) and the revolve (`app/revolve.rs`).
 //!
 //! # What a user of it does
 //!
@@ -76,13 +77,14 @@
 //! it has no document, says nothing of how far it is, and its answer is a
 //! message of its own.
 
+use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use hani_core::paint::layers::LayerMeta;
 use hani_core::progress::Progress;
-use hani_core::{NodeId, Volume};
+use hani_core::{NodeId, Taken, Volume};
 use web_time::Instant;
 
 use super::in_browser::BROWSER;
@@ -129,6 +131,17 @@ pub(super) enum Of {
     /// Every body, and which there are. Not what the outline alone says of
     /// them: a name, an eye, a folder's way of combining.
     Document,
+    /// None: what it makes is a body more, on this document's lattice and
+    /// where its bodies are now. What is done to them meanwhile is not lost.
+    NewBody,
+}
+
+/// How a work's thousandths go to what it makes of the bodies, `making` of
+/// them, and to the meshes after it: all to the first, where the bodies are
+/// not `meshed` ahead ([`Hani::meshing_ahead`]).
+pub(super) fn made_then_meshed(meshed: Option<bool>, making: u32) -> (Range<u32>, Range<u32>) {
+    let made = if meshed.is_some() { making } else { 1000 };
+    (0..made, made..1000)
 }
 
 /// What a body was made of when a work on it began, by its counts: each goes
@@ -181,6 +194,7 @@ impl Witness {
                 app.history.content_revision(),
                 app.doc.bodies().map(|(body, volume)| Content::of(body, volume)).collect(),
             ),
+            Of::NewBody => (app.history.times_cleared(), Vec::new()),
         };
         Self { voxel_size: app.doc.voxel_size(), history, bodies }
     }
@@ -298,6 +312,16 @@ impl Hani {
     /// says when they land.
     pub(super) fn meshing_ahead(&self) -> Option<bool> {
         (!self.doc.has_booleans()).then_some(self.show_cavity)
+    }
+
+    /// See to what was taken into the document in place of bodies of it: hand
+    /// their meshes on, and let those they replace go beside the window. The
+    /// remesh after it is the caller's, as after any edit.
+    pub(super) fn show_what_was_taken(&mut self, taken: Taken) {
+        cores::drop_beside(taken.replaced);
+        if let Some(drawn) = taken.drawn {
+            self.publish_meshed(drawn);
+        }
     }
 
     /// Do `work` beside the window, on what is copied into it from `of` as it
@@ -495,6 +519,9 @@ impl Hani {
         drop(ticket);
         // It changes the document, on a frame no message warned of.
         self.make_room_to_change(0);
+        // And a gizmo armed since holds a handle on a body that may go: put
+        // down, and armed again after this frame on what is in hand then.
+        self.disarm_gizmo(true);
         (done.landing)(self, done.took);
     }
 }
@@ -578,3 +605,7 @@ impl LongWork {
 #[cfg(test)]
 #[path = "long_work_tests.rs"]
 mod long_work_tests;
+
+#[cfg(test)]
+#[path = "long_work_edits_tests.rs"]
+mod long_work_edits_tests;

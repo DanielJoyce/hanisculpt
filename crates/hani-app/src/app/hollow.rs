@@ -136,25 +136,40 @@ impl Hani {
             if self.hollow.peel { "peeled" } else { "extracted" },
             self.hollow.extract.thickness_mm
         );
-        self.add_made_body_after(Some(source), plate_name, plate, note, before);
+        self.add_made_body_after(Some(source), plate_name, plate, note, before, true);
     }
 
-    /// Add a body made by a tool, as one undo entry, and make it active.
-    /// Directly below `beside` and at its depth when there is one, at the end
-    /// otherwise. Refused, with the reason on the status line, when the
-    /// document is full. Shared with the revolve (`revolve.rs`).
+    /// Add a body made by a tool, the revolve's (`revolve.rs`), at the end, as
+    /// one undo entry, and make it active if it is `chosen`. Refused, with the
+    /// reason on the status line, when the document is full.
     pub(super) fn add_made_body(
         &mut self,
-        beside: Option<NodeId>,
         name: String,
         volume: Volume,
         note: String,
+        chosen: bool,
     ) -> Option<NodeId> {
-        self.add_made_body_after(beside, name, volume, note, Vec::new())
+        self.add_made_body_after(None, name, volume, note, Vec::new(), chosen)
     }
 
-    /// [`Self::add_made_body`], with changes already made that go in the
-    /// same undo entry, before the new row.
+    /// Whether the document is full, so that `name` cannot be added to it, and
+    /// if so says so on the status line.
+    pub(super) fn has_no_room_for(&mut self, name: &str) -> bool {
+        let (held, what) = if self.doc.body_count() >= hani_core::MAX_BODIES {
+            (self.doc.body_count(), "bodies")
+        } else if self.doc.node_count() >= hani_core::MAX_NODES {
+            (self.doc.node_count(), "rows")
+        } else {
+            return false;
+        };
+        self.status =
+            format!("could not add {name}: this document holds {held} {what}, which is the limit");
+        true
+    }
+
+    /// [`Self::add_made_body`], directly below `beside` and at its depth when
+    /// there is one, with changes already made that go in the same undo entry,
+    /// before the new row.
     fn add_made_body_after(
         &mut self,
         beside: Option<NodeId>,
@@ -162,19 +177,9 @@ impl Hani {
         volume: Volume,
         note: String,
         mut changes: Vec<Change>,
+        chosen: bool,
     ) -> Option<NodeId> {
-        if self.doc.body_count() >= hani_core::MAX_BODIES {
-            self.status = format!(
-                "could not add {name}: this document holds {} bodies, which is the limit",
-                self.doc.body_count()
-            );
-            return None;
-        }
-        if self.doc.node_count() >= hani_core::MAX_NODES {
-            self.status = format!(
-                "could not add {name}: this document holds {} rows, which is the limit",
-                self.doc.node_count()
-            );
+        if self.has_no_room_for(&name) {
             return None;
         }
         let placed = beside.and_then(|id| {
@@ -182,6 +187,7 @@ impl Hani {
             let depth = self.doc.node(id)?.depth();
             Some((at + 1, depth))
         });
+        self.make_room_to_change(volume.stats().resident_bytes as u64);
         let (at, id) = match placed {
             Some((at, depth)) => (at, self.doc.insert_body(at, depth, name, volume)),
             None => {
@@ -199,7 +205,11 @@ impl Hani {
         self.history.push(Entry::new(changes));
         self.record_history(before);
         self.unsaved = true;
-        self.select_body_saying(id, note);
+        if chosen {
+            self.select_body_saying(id, note);
+        } else {
+            self.status = note;
+        }
         self.remesh_dirty();
         self.refresh_overlay();
         Some(id)

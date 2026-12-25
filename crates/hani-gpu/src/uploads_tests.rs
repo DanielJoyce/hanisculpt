@@ -33,6 +33,8 @@ enum Step {
     },
     /// The surface leaves the block.
     Empty(SlotKey),
+    /// The second is drawn with what the first has, or with nothing.
+    HandOn(SlotKey, SlotKey),
     Forget(NodeId),
     Reset,
     /// The end of a frame.
@@ -51,6 +53,9 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
             }
         ),
         4 => key().prop_map(Step::Empty),
+        8 => (key(), 0..3_u32).prop_map(|(from, body)| {
+            Step::HandOn(from, SlotKey { body: NodeId(body), ..from })
+        }),
         1 => (0..3_u32).prop_map(|body| Step::Forget(NodeId(body))),
         1 => Just(Step::Reset),
         3 => Just(Step::Draw),
@@ -174,6 +179,13 @@ fn the_card_has_the_newest_mesh_of_every_block() {
                         pool.upload(device, queue, key, &BrickMesh::default());
                         expected.remove(&key);
                     }
+                    Step::HandOn(from, to) => {
+                        pool.hand_on(from, to);
+                        match expected.get(&from).cloned() {
+                            Some(mesh) => drop(expected.insert(to, mesh)),
+                            None => drop(expected.remove(&to)),
+                        }
+                    }
                     Step::Forget(body) => {
                         pool.forget_body(body);
                         expected.retain(|key, _| key.body != body);
@@ -186,8 +198,59 @@ fn the_card_has_the_newest_mesh_of_every_block() {
                 }
             }
             holds(device, queue, &pool, &expected);
+
+            // A block at a time, and not by a body or a reset, which start a
+            // pair that is empty over.
+            for key in expected.into_keys() {
+                pool.upload(device, queue, key, &BrickMesh::default());
+            }
+            let left = pool.stats();
+            let room = (left.vertices_reserved, left.indices_reserved);
+            prop_assert_eq!((left.bricks, left.triangles, left.vertices, room), (0, 0, 0, (0, 0)));
         }
     });
+}
+
+/// A mesh handed on takes no room and is uploaded once; and either of the two
+/// blocks may change or go, and the other is drawn as it was.
+#[test]
+fn a_mesh_handed_on_is_uploaded_once_and_each_block_keeps_its_own() {
+    let Some(gpu) = device_or_skip("mesh handed on") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let [row, folder] =
+        [1, 2].map(|body| SlotKey { body: NodeId(body), coord: BrickCoord::new(0, 0, 0) });
+    let (mesh, other) = (mesh_of(200, 100, 1, true), mesh_of(200, 100, 2, true));
+    for (first, second) in [(row, folder), (folder, row)] {
+        let mut pool = pool_by(device, Road::Parts, 2);
+        pool.upload(device, queue, row, &mesh);
+        let alone = pool.stats();
+        for _ in 0..2 {
+            pool.hand_on(row, folder);
+            let both = pool.stats();
+            assert_eq!((both.bricks, both.triangles), (2, alone.triangles));
+            assert_eq!(both.vertices_reserved, alone.vertices_reserved);
+        }
+        holds(
+            device,
+            queue,
+            &pool,
+            &FxHashMap::from_iter([(row, mesh.clone()), (folder, mesh.clone())]),
+        );
+
+        // As small as the one there, which it would be written over.
+        pool.upload(device, queue, first, &other);
+        holds(
+            device,
+            queue,
+            &pool,
+            &FxHashMap::from_iter([(first, other.clone()), (second, mesh.clone())]),
+        );
+        pool.forget_body(first.body);
+        holds(device, queue, &pool, &FxHashMap::from_iter([(second, mesh.clone())]));
+        assert_eq!(pool.stats().vertices_reserved, alone.vertices_reserved);
+    }
 }
 
 /// A block larger than a part goes by itself, after what was put before it
@@ -216,10 +279,58 @@ fn a_block_too_large_for_a_part_keeps_its_turn() {
     }
 }
 
-/// However much is uploaded in one frame, the staging held is the parts. With
-/// one part and not two: a part comes back in the poll that a submission
-/// makes, so of two the older is often back before the bound is asked, and of
-/// one it never is.
+/// A card that is slow to answer, as one is that has slept, is not waited for:
+/// a body is handed over while the only part is still with the card, and is
+/// there in the end.
+///
+/// What makes the card slow goes in that part's own submission. One before it
+/// would not do: lavapipe holds a second `submit` until the first is done.
+#[test]
+fn an_upload_does_not_wait_for_the_card() {
+    let Some(gpu) = device_or_skip("upload to a busy card") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let mut pool = pool_by(device, Road::Parts, 1);
+    let mut blocks = (0..12).map(|x| {
+        let key = SlotKey { body: NodeId(1), coord: BrickCoord::new(x, 0, 0) };
+        (key, mesh_of(700, 900, x as u32, true))
+    });
+    let mut expected = FxHashMap::default();
+
+    let (key, first) = blocks.next().expect("a first block");
+    pool.upload(device, queue, key, &first);
+    expected.insert(key, first);
+    // About a second of work for a software adapter.
+    let size = 64 << 20;
+    let [from, into] = [wgpu::BufferUsages::COPY_SRC, wgpu::BufferUsages::COPY_DST].map(|usage| {
+        let label = Some("something to copy");
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label,
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    });
+    let copies = pool.staging.copies().expect("the first block is in the part");
+    for _ in 0..100 {
+        copies.copy_buffer_to_buffer(&from, 0, &into, 0, size);
+    }
+    pool.send_uploads();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let says = done.clone();
+    queue.on_submitted_work_done(move || says.store(true, Ordering::Relaxed));
+
+    for (key, mesh) in blocks {
+        pool.upload(device, queue, key, &mesh);
+        expected.insert(key, mesh);
+    }
+    let _ = device.poll(wgpu::PollType::Poll);
+    assert!(!done.load(Ordering::Relaxed), "the upload waited for the card");
+    holds(device, queue, &pool, &expected);
+}
+
+/// However much is uploaded in one frame, the staging kept is the parts.
 #[test]
 fn a_whole_body_goes_through_the_parts_there_are() {
     let Some(gpu) = device_or_skip("parts of the pool") else {

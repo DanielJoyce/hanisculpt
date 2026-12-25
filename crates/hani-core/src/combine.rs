@@ -245,7 +245,8 @@ pub struct Booleans {
     states: FxHashMap<NodeId, BoolState>,
     /// One per combining folder, built from the arrangement.
     results: FxHashMap<NodeId, Volume>,
-    /// The arrangement the results were built for.
+    /// The arrangement the results were built for. None if they are to be
+    /// built again whatever it is ([`Booleans::outdate`]).
     built_for: Option<u64>,
 }
 
@@ -256,6 +257,13 @@ impl Booleans {
         // Every field by name, as `Document::snapshot` has them.
         let Booleans { states, results: _, built_for: _ } = self;
         Booleans { states: states.clone(), results: FxHashMap::default(), built_for: None }
+    }
+
+    /// The results are of bodies that are no more: the next
+    /// [`Document::take_dirty`] builds them again from nothing. They are kept
+    /// till then, for what they showed to be cleared.
+    pub(crate) fn outdate(&mut self) {
+        self.built_for = None;
     }
 }
 
@@ -477,7 +485,8 @@ impl Document {
         hasher.finish()
     }
 
-    /// Whether the arrangement has changed since the results were built, so
+    /// Whether the arrangement has changed since the results were built, or
+    /// every body has been rewritten ([`Booleans::outdate`]), so
     /// that the next [`Document::take_dirty`] builds them again.
     ///
     /// A document with no combining folder and no result left over is never
@@ -717,7 +726,7 @@ impl Document {
                     BoolOp::Add if soft <= 0.0 => drop(into.union_from(from)),
                     BoolOp::Add => {
                         into.combine_from(from, op, soft);
-                        into.union_paint_from(from);
+                        into.union_paint_from(from, None);
                     }
                     BoolOp::Cut | BoolOp::Keep => into.combine_from(from, op, soft),
                 }
@@ -928,6 +937,57 @@ mod tests {
                 }
             }
             assert!(shared > 20 && written > 0, "{op:?}: {shared} shared, {written} written");
+        }
+    }
+
+    /// **After every body is rewritten at once, a folder's result is what it
+    /// would be built as from nothing**, and what it showed is marked to be
+    /// cleared: resampled both ways, meshed ahead or not, resized and turned.
+    /// The result of the old bodies was kept, at the old voxel size.
+    #[test]
+    fn a_result_follows_every_body_rewritten_at_once() {
+        type Rewrites = fn(&mut Document);
+        let ahead: Rewrites = |doc| {
+            let progress = crate::progress::Progress::default();
+            let made = doc.resampled(0.25, progress.whole()).expect("not stopped");
+            let made = made.meshed(false, progress.whole()).expect("not stopped");
+            drop(doc.take_resampled(made));
+        };
+        let ways: [(&str, Rewrites); 5] = [
+            ("finer", |doc| doc.resample(doc.voxel_size() / 2.0)),
+            ("coarser", |doc| doc.resample(doc.voxel_size() * 2.0)),
+            ("meshed ahead", ahead),
+            ("resized", |doc| doc.rescale(3.0, &mut History::default())),
+            ("turned", |doc| {
+                doc.rotate(crate::AxisRotation::taking(crate::Facing::Front, crate::Facing::Up));
+            }),
+        ];
+        for (what, rewrite) in ways {
+            // Off the middle, so that a turn leaves bricks behind.
+            let mut doc = Document::from_volume(ball(Vec3::new(0.0, 30.0, 0.0), 8.0));
+            let body = doc.active();
+            let shape = doc.insert_body(1, 0, "Shape", ball(Vec3::new(8.0, 30.0, 0.0), 4.0));
+            let (folder, _) = doc.group(body, "Group").expect("room for a folder");
+            doc.move_to_folder(shape, Some(folder)).expect("moved");
+            doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 });
+            refresh(&mut doc);
+            let shown = |doc: &Document| -> Vec<BrickCoord> {
+                doc.boolean_result(folder).expect("a result").brick_coords().collect()
+            };
+            let mut to_mesh = shown(&doc);
+
+            rewrite(&mut doc);
+            let mut fresh = doc.snapshot();
+            refresh(&mut fresh);
+            let mut dirty = Vec::new();
+            doc.take_dirty(&mut dirty);
+            let of = |doc: &Document| doc.boolean_result(folder).expect("a result").voxel_size();
+            assert_eq!(of(&doc), doc.voxel_size(), "{what}");
+            let (result, want) = (doc.boolean_result(folder), fresh.boolean_result(folder));
+            let (result, want) = (result.expect("a result"), want.expect("a result"));
+            crate::testing::assert_same_field(result, want, what);
+            to_mesh.extend(shown(&doc));
+            assert!(to_mesh.iter().all(|coord| dirty.contains(&(folder, *coord))), "{what}");
         }
     }
 

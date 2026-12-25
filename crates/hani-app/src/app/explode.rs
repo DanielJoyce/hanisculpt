@@ -95,6 +95,23 @@ pub(super) struct Explode {
     pub(super) pickable: Vec<bool>,
 }
 
+impl Explode {
+    /// The boxes and the views where they are on a model made `factor` times
+    /// its size, as Explode would have found them there.
+    pub(super) fn rescale(&mut self, factor: f32) {
+        for (_, (low, high)) in &mut self.boxes {
+            *low *= factor;
+            *high *= factor;
+        }
+        for (target, distance) in
+            [&mut self.view_before, &mut self.view_apart].into_iter().flatten()
+        {
+            *target *= factor;
+            *distance *= factor;
+        }
+    }
+}
+
 impl Hani {
     /// Whether the bodies are drawn apart, or on their way apart or back.
     pub(super) fn exploded(&self) -> bool {

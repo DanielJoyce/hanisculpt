@@ -1935,6 +1935,17 @@ pub(super) mod tests {
         }
     }
 
+    /// A new working size leaves the body elsewhere than under the ring,
+    /// which is in millimetres (issue 769).
+    #[test]
+    fn a_new_working_size_drops_the_ring_proposed() {
+        let mut app = armed_with_a_cut();
+        assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
+        app.set_working_size(20.0);
+        assert!(app.status.starts_with("working size"), "{}", app.status);
+        assert!(app.ring_cut.proposal.is_none(), "the ring stayed where the body was");
+    }
+
     /// A new document puts the ring down: a cut proposed on a body of the
     /// document that went is not kept over the new one (the review of pull
     /// request 352, T1). It was, and *Split in two* on it was refused with

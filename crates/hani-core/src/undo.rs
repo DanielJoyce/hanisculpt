@@ -51,6 +51,10 @@
 //! no `forget_body`, and no pruning in the middle of the stack. It also
 //! constrains the byte policy: **eviction must stay a prefix or a suffix drop.**
 //!
+//! A resample and a turn of the whole model clear it. A new working size does
+//! not: no voxel changes, and what is held is resized with the document
+//! ([`Document::rescale`]).
+//!
 //! # Two counters, one deque
 //!
 //! A stroke and a deleted body are both bytes, and one number cannot answer
@@ -135,8 +139,8 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 ///
 /// A gesture can change the field, the mask, the paint, or the mask's
 /// polarity, and one entry has to put back whatever it changed. Each brick of
-/// each is kept as a file has it ([`Stored`]), the mask's and the paint's once
-/// the history has got to them ([`packing`]). They are kept apart rather
+/// each is kept as a file has it ([`Stored`]), all but the field's once the
+/// history has got to them ([`packing`]). They are kept apart rather
 /// than folded into a single "brick" list because their values are not of one
 /// type, and **a sculpt stroke through a mask records ZERO mask bytes** -- the mask is
 /// read-only for the whole of one, so there is nothing of it to put back. That
@@ -152,11 +156,13 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 /// touches no field brick and a field stroke touches no paint brick, so each
 /// records only its own kind and pays only its own weight. The two
 /// exceptions record both halves: a Move carries the paint with the
-/// material, and a merge takes the incoming body's paint.
+/// material, and a merge takes the incoming body's paint. How far the paint
+/// has drifted from its material goes with the paint, in a list of its own.
 #[derive(Debug, Default)]
 pub struct StrokeEdit {
     bricks: PriorBricks,
-    /// The mask's and the paint's, which are packed later than the field's.
+    /// The mask's, the paint's and the paint's drift, which are packed later
+    /// than the field's.
     sides: Sides,
     polarity: Option<bool>,
     /// What the field's bricks weigh. The sides know their own.
@@ -166,6 +172,10 @@ pub struct StrokeEdit {
 /// The prior paint of a set of bricks, each with the layer it is of. See
 /// [`crate::paint::layers`].
 type PriorPaints = Vec<((LayerId, BrickCoord), Option<Stored<Rgba>>)>;
+
+/// The prior drift of a set of bricks, which is kept as a paint is. See
+/// [`crate::paint::drift`].
+type PriorDrifts = Vec<(BrickCoord, Option<Stored<Rgba>>)>;
 
 /// The prior contents of a set of field bricks. `None` is a brick that did
 /// not exist, which undo puts back by removing it again.
@@ -239,7 +249,7 @@ impl StrokeEdit {
         polarity: Option<bool>,
     ) -> Self {
         let field_bytes = bricks.iter().map(prior_bytes).sum();
-        Self { bricks, sides: Sides::new(masks, Vec::new()), polarity, field_bytes }
+        Self { bricks, sides: Sides::new(masks, Vec::new(), Vec::new()), polarity, field_bytes }
     }
 
     /// This edit, holding the prior paint of the bricks whose paint changed
@@ -249,7 +259,15 @@ impl StrokeEdit {
     /// [`StrokeEdit::from_parts`], so that the code that has nothing to do
     /// with paint is left as it was.
     pub(crate) fn with_paints(mut self, paints: PriorPaints) -> Self {
-        self.sides = Sides::new(std::mem::take(&mut self.sides.masks), paints);
+        let Sides { masks, drifts, .. } = self.sides;
+        self.sides = Sides::new(masks, paints, drifts);
+        self
+    }
+
+    /// This edit, holding the prior drift of the paint as well.
+    pub(crate) fn with_drifts(mut self, drifts: PriorDrifts) -> Self {
+        let Sides { masks, paints, .. } = self.sides;
+        self.sides = Sides::new(masks, paints, drifts);
         self
     }
 
@@ -259,8 +277,11 @@ impl StrokeEdit {
         self.sides.paints.len()
     }
 
-    pub(crate) fn into_parts(self) -> (PriorBricks, PriorMasks, PriorPaints, Option<bool>) {
-        (self.bricks, self.sides.masks, self.sides.paints, self.polarity)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (PriorBricks, PriorMasks, PriorPaints, PriorDrifts, Option<bool>) {
+        let Sides { masks, paints, drifts, .. } = self.sides;
+        (self.bricks, masks, paints, drifts, self.polarity)
     }
 
     /// Bricks this entry restores.
@@ -306,7 +327,7 @@ pub(crate) fn predicted_prior_bytes(prior: Option<&Brick>) -> usize {
     size_of::<(BrickCoord, Option<Stored>)>() + prior.map_or(0, Stored::predicted_bytes)
 }
 
-/// The same of a brick already in the entry, of any of the three.
+/// The same of a brick already in the entry, of any of its lists.
 pub(crate) fn prior_bytes<At, T: Packs>(prior: &(At, Option<Stored<T>>)) -> usize {
     size_of_val(prior) + prior.1.as_ref().map_or(0, Stored::heap_bytes)
 }
@@ -582,6 +603,29 @@ impl Change {
                 doc.put_symmetry(id, symmetry);
                 Change::Symmetry { id, symmetry: before }
             }
+        }
+    }
+
+    /// The change in a document made `factor` times its size: what it holds
+    /// in millimetres. A brick, a mask and a layer of paint are by voxel, and
+    /// their distances in voxels.
+    ///
+    /// Every change by name, so that a new one is asked what it holds.
+    fn rescale(&mut self, factor: f32) {
+        match self {
+            Change::NodeRemoved { node, .. } => node.rescale(factor),
+            Change::WholeVolume { volume, .. } => volume.rescale(factor),
+            Change::SymmetryFrame { frame, .. } => *frame = frame.rescaled(factor),
+            Change::Symmetry { symmetry, .. } => *symmetry = symmetry.rescaled(factor),
+            Change::Bricks { .. }
+            | Change::NodeAdded { .. }
+            | Change::WholeMask { .. }
+            | Change::Outline { .. }
+            | Change::Boolean { .. }
+            | Change::Layers { .. }
+            | Change::LayersAdded { .. }
+            | Change::LayerSettings { .. }
+            | Change::LayersTaken { .. } => {}
         }
     }
 
@@ -877,6 +921,8 @@ pub struct History {
     /// many entries have been taken in. See [`packing`].
     packing: Option<Away>,
     entries: u64,
+    /// See [`History::times_cleared`].
+    times_cleared: u64,
 }
 
 impl History {
@@ -900,6 +946,14 @@ impl History {
     /// paint.
     pub fn content_revision(&self) -> u64 {
         self.content_revision
+    }
+
+    /// How often it was emptied, which it is when the document is another one,
+    /// or is on another lattice, or was turned: when a place in the one is no
+    /// place in the other. For work whose result is a body more, which asks
+    /// nothing else of the document.
+    pub fn times_cleared(&self) -> u64 {
+        self.times_cleared
     }
 
     /// One more thing has happened to the history, over an entry that is of a
@@ -929,6 +983,7 @@ impl History {
             content_revision: 0,
             packing: None,
             entries: 0,
+            times_cleared: 0,
         }
     }
 
@@ -1113,6 +1168,17 @@ impl History {
         UndoOutcome::Applied(touched)
     }
 
+    /// What it holds, to undo and to redo, at `factor` times its size: called
+    /// by [`Document::rescale`], and by nothing else. What is held is kept on
+    /// the document's lattice, as the bodies in it are.
+    pub(crate) fn rescale(&mut self, factor: f32) {
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            for change in &mut entry.changes {
+                change.rescale(factor);
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
@@ -1120,6 +1186,7 @@ impl History {
         self.reclaim_bytes = 0;
         self.dropped = 0;
         self.dropped_bodies = 0;
+        self.times_cleared += 1;
         self.count(true);
     }
 
@@ -2314,6 +2381,74 @@ mod tests {
             entry.reclaim_bytes() >= resident,
             "the reclaim allowance is not counting the {resident} bytes it is holding"
         );
+    }
+
+    /// A new working size changes the voxel size and no voxel, and undo and
+    /// redo go on over it: whatever they put back is on the document's
+    /// lattice, its bounds and its symmetry's frame where the model has them
+    /// now. Resized between several of each, against the same document gone
+    /// through the same steps and resized after them (issue 769).
+    #[test]
+    fn what_undo_and_redo_put_back_is_at_the_size_the_document_is_now() {
+        fn told(doc: &Document) -> Vec<String> {
+            doc.bodies()
+                .map(|(id, volume)| {
+                    assert_eq!(volume.voxel_size(), doc.voxel_size(), "{id:?} is off the lattice");
+                    let bounds = doc.node(id).expect("a row").bounds();
+                    assert_eq!(bounds, volume.world_bounds(), "{id:?}: the bounds held");
+                    let symmetry = doc.symmetry(id);
+                    let on_lattice = symmetry.frame().origin / doc.voxel_size();
+                    format!(
+                        "{id:?} {:?} {on_lattice:.3?}",
+                        volume.surface_bounds().map(|(a, b)| {
+                            ((a / doc.voxel_size()).round(), (b / doc.voxel_size()).round())
+                        })
+                    )
+                })
+                .collect()
+        }
+        let frame = |x: f32| crate::SymmetryFrame {
+            origin: Vec3::new(x, 0.5, -1.0),
+            rotation: glam::Quat::IDENTITY,
+        };
+        let made = || {
+            let mut doc = Document::new(0.5);
+            let first = doc.active();
+            doc.active_volume_mut().seed_sphere(Vec3::ZERO, 6.0);
+            let mut other = Volume::new(0.5);
+            other.seed_sphere(Vec3::new(20.0, 0.0, 0.0), 4.0);
+            let second = doc.add_body("Body 2", other);
+            doc.set_active(first);
+            let mut history = History::new(DEFAULT_HISTORY_BUDGET);
+            // The first moved, its frame with it, then its frame twice more
+            // and its planes; then the second deleted.
+            let moved = doc.volume(first).expect("a body").shifted(glam::IVec3::new(9, 0, 0));
+            let was = doc.replace_volume(first, moved).expect("a body");
+            let mut changes = vec![Change::WholeVolume { body: first, volume: Box::new(was) }];
+            changes.extend(doc.set_symmetry_frame(first, frame(4.5)));
+            history.push(Entry::new(changes));
+            history
+                .push(Entry::new(doc.set_symmetry_frame(first, frame(2.0)).into_iter().collect()));
+            let planes = crate::Symmetry::OFF.with_axis(crate::MirrorAxis::X, true);
+            history
+                .push(Entry::new(doc.set_symmetry_settings(first, planes).into_iter().collect()));
+            let at = doc.index_of(second).expect("a row");
+            let node = doc.remove(at);
+            history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+            (doc, history)
+        };
+        let (mut doc, mut history) = made();
+        let (mut plain, mut unscaled) = made();
+        let steps = [true, true, true, true, false, false, false, false, true, true, true, true];
+        for (step, back) in steps.into_iter().enumerate() {
+            // Not powers of two, so that a second way to the size would show.
+            doc.rescale([0.7, 1.3, 0.9][step % 3], &mut history);
+            for (doc, history) in [(&mut doc, &mut history), (&mut plain, &mut unscaled)] {
+                let done = if back { undo(history, doc) } else { redo(history, doc) };
+                assert!(matches!(done, UndoOutcome::Applied(_)), "step {step}: {done:?}");
+            }
+            assert_eq!(told(&doc), told(&plain), "step {step}");
+        }
     }
 
     /// Undoing a bake has to give the field back bit for bit, because a bake is

@@ -23,6 +23,9 @@ pub struct Progress {
     /// that waits for no clock.
     #[cfg(test)]
     stops_at: Option<u32>,
+    /// The steps told from there on. See [`Progress::told_past_the_stop`].
+    #[cfg(test)]
+    past: AtomicUsize,
 }
 
 impl Progress {
@@ -56,6 +59,15 @@ impl Progress {
     #[cfg(test)]
     pub(crate) fn that_stops_at(thousandths: u32) -> Self {
         Self { stops_at: Some(thousandths), ..Self::default() }
+    }
+
+    /// How many times a step was told once it was as far as it stops at. Each
+    /// thread that tells one has asked for the stop itself, and so begins no
+    /// other piece: at most one a thread, however slow each is and whichever
+    /// of them comes first.
+    #[cfg(test)]
+    pub(crate) fn told_past_the_stop(&self) -> usize {
+        self.past.load(Ordering::Relaxed)
     }
 }
 
@@ -113,10 +125,15 @@ impl<'a> Steps<'a> {
         progress.thousandths.fetch_max(thousandths, Ordering::Relaxed);
         #[cfg(test)]
         if progress.stops_at.is_some_and(|at| thousandths >= at) {
+            progress.past.fetch_add(1, Ordering::Relaxed);
             progress.stop();
         }
     }
 }
+
+/// Whom an operation that is a part of another tells, and in how many steps, if
+/// anyone waits to hear.
+pub(crate) type Told<'a> = Option<(&'a Steps<'a>, usize)>;
 
 /// `steps` shared out over `pieces` that are done in any order and by any
 /// thread: each piece done tells its share, and all of them tell `steps`,
@@ -130,13 +147,34 @@ pub(crate) struct Shared<'a> {
 }
 
 impl<'a> Shared<'a> {
+    /// With no pieces to do, they are done.
     pub(crate) fn new(steps: &'a Steps<'a>, of: usize, pieces: usize) -> Self {
+        if pieces == 0 && steps.goes_on() {
+            steps.step(of);
+        }
         Self { steps, of, pieces, done: AtomicUsize::new(0) }
+    }
+
+    /// [`Shared::new`], if there is anyone to tell.
+    pub(crate) fn of(told: Told<'a>, pieces: usize) -> Option<Self> {
+        told.map(|(steps, of)| Self::new(steps, of, pieces))
     }
 
     /// See [`Steps::goes_on`].
     pub(crate) fn goes_on(&self) -> bool {
         self.steps.goes_on()
+    }
+
+    /// Whether a loop is to go on to the next of its pieces, which is told if
+    /// it is. Yes, where there is nobody to tell.
+    pub(crate) fn takes_the_next(shared: &Option<Self>) -> bool {
+        shared.as_ref().is_none_or(|shared| {
+            let goes_on = shared.goes_on();
+            if goes_on {
+                shared.piece_done();
+            }
+            goes_on
+        })
     }
 
     /// One more of the pieces is done.
@@ -194,7 +232,7 @@ mod tests {
         #[test]
         fn the_shares_of_the_pieces_come_to_the_whole(
             of in 0usize..5_000,
-            pieces in 1usize..3_000,
+            pieces in 0usize..3_000,
         ) {
             let progress = Progress::default();
             let steps = Steps::new(progress.whole(), of);

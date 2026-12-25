@@ -281,7 +281,12 @@ mod tests {
 
     /// The application with a sponge in hand.
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        app_on(crate::app::MODEL_RADIUS_MM)
+    }
+
+    /// The same on a ball `radius_mm` from its middle to its surface.
+    fn app_on(radius_mm: f32) -> Hani {
+        let mut app = crate::app::test_support::with_ball(radius_mm);
         update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
         app
@@ -311,14 +316,14 @@ mod tests {
 
     /// Frames until nothing waits for the shape.
     fn settle(app: &mut Hani) {
-        for _ in 0..20_000 {
+        let patience = hani_core::testing::Patience::with("the shape");
+        loop {
             update(app, Message::Frame);
             if app.painting.waiting.is_empty() && !app.doc.active_volume().relief_busy() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            patience.wait();
         }
-        panic!("the shape was never read");
     }
 
     /// The sponge's stroke laid at once: what the others are held to.
@@ -429,7 +434,7 @@ mod tests {
     /// stamp, for the balls paint has asked for on it.
     #[test]
     fn entering_paint_reads_the_shape_ahead() {
-        let mut app = app();
+        let mut app = app_on(10.0);
         set_relief_in_background(true);
         stroke(&mut app);
         settle(&mut app);

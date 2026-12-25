@@ -6,8 +6,10 @@
 //! mesh. Moved out of `app.rs`'s `mod tests` (issue 189).
 
 use super::*;
+use hani_core::testing::NOTHING_WILL_COME;
 use iced::Vector;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
 /// there is nothing to hand it to and dropping it is correct, but it must
@@ -28,11 +30,16 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
 }
 
-/// How long a test waits for another thread before it says that nothing will
-/// come. No test passes by it: it is long beside anything waited for, and is
-/// there so that a thread that never answers fails a test by name, where it
-/// would hold the run for ever.
-const NOTHING_WILL_COME: std::time::Duration = std::time::Duration::from_secs(60);
+/// [`settle_long_work`] for a press that may have begun none, and with nothing
+/// else a frame does but what follows every message.
+pub(super) fn land_what_was_begun(app: &mut Hani) {
+    if app.long_work.is_running() {
+        app.long_work.wait_for_the_answer();
+        app.long_work_frame();
+        app.publish_visibility();
+        assert!(!app.long_work.is_running(), "the answer waits: {}", app.status);
+    }
+}
 
 /// Do `wait`, which waits for another thread, and hand back what it came to;
 /// or fail, naming `what` was waited for, if it does not end.
@@ -41,7 +48,6 @@ pub(super) fn waited_for<T: Send + 'static>(
     what: &str,
     wait: impl FnOnce() -> T + Send + 'static,
 ) -> T {
-    use std::sync::mpsc::RecvTimeoutError;
     let (say, said) = std::sync::mpsc::channel();
     std::thread::spawn(move || say.send(wait()));
     match said.recv_timeout(NOTHING_WILL_COME) {
@@ -51,14 +57,27 @@ pub(super) fn waited_for<T: Send + 'static>(
     }
 }
 
+/// The window there is, for a task that asks which it is.
+pub(super) fn the_window() -> iced::window::Id {
+    static ID: std::sync::OnceLock<iced::window::Id> = std::sync::OnceLock::new();
+    *ID.get_or_init(iced::window::Id::unique)
+}
+
 /// Everything `task` answers with, to its end, as the window's runtime would
-/// have it.
+/// have it. Asked for the window, it answers with [`the_window`].
 #[track_caller]
 pub(super) fn answers_of(task: Task<Message>) -> Vec<iced_runtime::Action<Message>> {
     use iced_runtime::futures::futures::StreamExt;
     let Some(answers) = iced_runtime::task::into_stream(task) else {
         return Vec::new();
     };
+    let answers = answers.filter_map(async |action| match action {
+        iced_runtime::Action::Window(iced_runtime::window::Action::GetLatest(asked)) => {
+            let _ = asked.send(Some(the_window()));
+            None
+        }
+        action => Some(action),
+    });
     waited_for("a task's answers", move || pollster::block_on(answers.collect()))
 }
 
@@ -155,18 +174,20 @@ impl std::io::Write for StuckDisk {
     }
 }
 
-/// Keep the writing thread busy for a moment, so that what has to wait for it
-/// can be seen to have waited: whether the moment is over. It is long beside
-/// what a caller that does not wait does before it looks, and no test passes
-/// or fails by its length.
-pub(super) fn a_moment_at_the_writer(app: &Hani) -> std::sync::Arc<AtomicBool> {
-    let over = std::sync::Arc::new(AtomicBool::new(false));
-    let at_the_end = over.clone();
-    let _ = app.autosave.writer.start("a moment", move || {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        at_the_end.store(true, Ordering::Release);
+/// Keep the writing thread busy until somebody begins to wait for it, so that
+/// what has to wait for it can be seen to have waited: whether anybody has. A
+/// caller that does not wait finds it busy for as long as it looks.
+pub(super) fn busy_until_waited_for(app: &Hani) -> std::sync::Arc<AtomicBool> {
+    let waited_for = std::sync::Arc::new(AtomicBool::new(false));
+    let at_the_end = waited_for.clone();
+    let (until, let_go) = std::sync::mpsc::channel::<()>();
+    app.autosave.writer.until_waited_for.lock().expect("the writer").push(until);
+    let _ = app.autosave.writer.start("until waited for", move || {
+        // A wait the writer is not told of ends too, and is seen as none.
+        let told = let_go.recv_timeout(NOTHING_WILL_COME) != Err(RecvTimeoutError::Timeout);
+        at_the_end.store(told, Ordering::Release);
     });
-    over
+    waited_for
 }
 
 pub(super) const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -288,8 +309,18 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
 
+/// The button let go, and what that began beside the window, a cut or a
+/// revolve, in place.
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+    land_what_was_begun(app);
+}
+
+/// Merge Down pressed, and what came of it in place: the merge, or nothing
+/// where it asks first or is refused.
+pub(super) fn merge_down(app: &mut Hani) {
+    update(app, Message::BodyMergedDown);
+    land_what_was_begun(app);
 }
 
 /// What the mask's Amount slider sends for a step, held or by an arrow key

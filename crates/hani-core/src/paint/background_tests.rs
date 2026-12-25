@@ -15,6 +15,7 @@ use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::Rgba;
 use crate::paint::layers::Blend;
 use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::testing::Patience;
 use crate::volume::Volume;
 
 const VOXEL: f32 = 0.1;
@@ -72,15 +73,15 @@ fn wash(volume: &mut Volume) {
 /// Pump the relief, as frames do, until nothing waits.
 fn settle(volume: &mut Volume) {
     let mut dirty = Vec::new();
-    for _ in 0..20_000 {
+    let patience = Patience::with("the relief");
+    loop {
         let news = volume.pump_relief();
         volume.take_dirty(&mut dirty);
         if !news.waiting {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        patience.wait();
     }
-    panic!("the relief never arrived");
 }
 
 /// A drybrush stroke over the rods, with a touch of `catch`: each stamp
@@ -92,15 +93,13 @@ fn stroke(volume: &mut Volume, catch: Catch) {
     let mut stroke = PaintStroke::new();
     volume.begin_stroke();
     stroke.begin();
-    for step in 0..24 {
-        let at = Vec3::new(-4.0 + step as f32 * 0.33, 1.3, -0.5 + step as f32 * 0.04);
+    for step in 0..12 {
+        let at = Vec3::new(-4.0 + step as f32 * 0.66, 1.3, -0.5 + step as f32 * 0.08);
         let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
-        let mut waited = 0;
+        let patience = Patience::with("the relief under a stamp");
         while !stroke.ready_to_lay(volume, &brush, &stamp, &lay, Symmetry::OFF, Vec3::ZERO) {
             volume.pump_relief();
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            waited += 1;
-            assert!(waited < 20_000, "the relief under a stamp never arrived");
+            patience.wait();
         }
         stroke.stamp(volume, &brush, &stamp, &lay);
     }

@@ -20,8 +20,8 @@ There is a **public open beta** on Linux, Windows and macOS: the rolling
 and republished on every push to `main`. So there is exactly one supported
 version and it is whatever `beta` currently points at. Fixes land on `main` and
 reach that release on the next push; there is nothing older to backport to.
-A build says its version and its build number in Help > About: `0.1.0-beta` is
-any build made on the way to 0.1.0, and the build number says which.
+A build says its version and its build number in Help > About: `0.2.0-beta` is
+any build made on the way to 0.2.0, and the build number says which.
 
 Nothing in that release is signed by Apple or Microsoft. That is a cost
 decision rather than an oversight, and the release notes say what each
