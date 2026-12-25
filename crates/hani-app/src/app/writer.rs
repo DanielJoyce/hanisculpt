@@ -56,6 +56,10 @@ pub(super) fn nobody_answered() -> Unsaved {
 pub(super) struct Writer {
     /// The write that last began, which waits for the one before it.
     last: Mutex<Option<LastWrite>>,
+    /// Let go when somebody begins to wait for the thread
+    /// (`test_support::busy_until_waited_for`).
+    #[cfg(test)]
+    pub(super) until_waited_for: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
 }
 
 #[derive(Debug)]
@@ -112,6 +116,8 @@ impl Writer {
     /// writing. One that still does is waited for by the next write all the
     /// same.
     pub(super) fn settle_within(&self, most: Duration) -> bool {
+        #[cfg(test)]
+        self.is_waited_for();
         let mut last = self.last.lock().expect("the writer");
         let still =
             |last: &LastWrite| last.over.recv_timeout(most) == Err(RecvTimeoutError::Timeout);
@@ -129,7 +135,16 @@ impl Writer {
         super::test_support::waited_for("the thread that writes", move || wait_for(last));
     }
 
+    /// Somebody begins to wait for the thread, here or for its answer
+    /// (`Hani::take_every_answer`).
+    #[cfg(test)]
+    pub(super) fn is_waited_for(&self) {
+        self.until_waited_for.lock().expect("the writer").clear();
+    }
+
     fn take_the_last(&self) -> Option<LastWrite> {
+        #[cfg(test)]
+        self.is_waited_for();
         self.last.lock().expect("the writer").take()
     }
 }

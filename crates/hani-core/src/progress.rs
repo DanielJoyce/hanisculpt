@@ -23,6 +23,9 @@ pub struct Progress {
     /// that waits for no clock.
     #[cfg(test)]
     stops_at: Option<u32>,
+    /// The steps told from there on. See [`Progress::told_past_the_stop`].
+    #[cfg(test)]
+    past: AtomicUsize,
 }
 
 impl Progress {
@@ -56,6 +59,15 @@ impl Progress {
     #[cfg(test)]
     pub(crate) fn that_stops_at(thousandths: u32) -> Self {
         Self { stops_at: Some(thousandths), ..Self::default() }
+    }
+
+    /// How many times a step was told once it was as far as it stops at. Each
+    /// thread that tells one has asked for the stop itself, and so begins no
+    /// other piece: at most one a thread, however slow each is and whichever
+    /// of them comes first.
+    #[cfg(test)]
+    pub(crate) fn told_past_the_stop(&self) -> usize {
+        self.past.load(Ordering::Relaxed)
     }
 }
 
@@ -113,6 +125,7 @@ impl<'a> Steps<'a> {
         progress.thousandths.fetch_max(thousandths, Ordering::Relaxed);
         #[cfg(test)]
         if progress.stops_at.is_some_and(|at| thousandths >= at) {
+            progress.past.fetch_add(1, Ordering::Relaxed);
             progress.stop();
         }
     }

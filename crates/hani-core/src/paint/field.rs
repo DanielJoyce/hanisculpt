@@ -384,73 +384,26 @@ impl PaintField {
     }
 
     /// The paint at each of `cells`, blended from the eight voxels at the
-    /// corners of the cell, each by its coverage: what a vertex there is
-    /// drawn with.
+    /// corners of the cell by where the vertex is in it, `within` (each
+    /// 0..=1 from the cell's lowest corner), and by their coverage: what a
+    /// vertex is drawn with.
+    ///
+    /// The colour is the mean of the corners' colours by their coverage, in the
+    /// stored sRGB, and the coverage the mean of their coverages: a cell half
+    /// painted is half covered, in the colour of the half that is.
     ///
     /// [`PaintField::rgba_at_cells`] reads one voxel, the cell's own corner,
     /// so where two paints meet the vertices of a triangle took one side or
     /// the other a voxel at a time, and the triangles between drew the
     /// steps as alternating wedges of the two colours. The maintainer found
     /// it on 2026-11-27: "colored tris alternating with the other color
-    /// instead of just a nice blend". A stroke lays paint through the band,
-    /// every voxel on a line through it taking what the surface under it
-    /// takes (`stroke.rs`), so the eight corners of a cell on the surface
-    /// are painted alike where the paint is even, and this changes nothing
-    /// there; at a boundary it is a blend over a voxel.
+    /// instead of just a nice blend".
     ///
-    /// By cell and not by the vertex's position: two bricks that share a
-    /// seam vertex derive the same cell from it, and so the same eight
-    /// voxels and the same blend.
-    ///
-    /// The colour is the coverage-weighted mean of the corners' colours, in
-    /// the stored sRGB, and the coverage the mean of their coverages: a cell
-    /// half painted is half covered, in the colour of the half that is.
-    pub(crate) fn rgba_blended_at_cells(
-        &self,
-        coord: BrickCoord,
-        cells: &[IVec3],
-        out: &mut Vec<Rgba>,
-    ) {
-        if self.bricks.is_empty() {
-            out.resize(out.len() + cells.len(), BARE);
-            return;
-        }
-        out.reserve(cells.len());
-        corners_at_cells(&self.bricks, coord, cells, |corners| {
-            let mut sum = [0_u32; 3];
-            let mut cover = 0_u32;
-            for [r, g, b, a] in corners {
-                let a = u32::from(a);
-                sum[0] += u32::from(r) * a;
-                sum[1] += u32::from(g) * a;
-                sum[2] += u32::from(b) * a;
-                cover += a;
-            }
-            if cover == 0 {
-                out.push(BARE);
-                return;
-            }
-            let colour = |channel: u32| ((channel + cover / 2) / cover) as u8;
-            out.push(stored([
-                colour(sum[0]),
-                colour(sum[1]),
-                colour(sum[2]),
-                ((cover + 4) / 8) as u8,
-            ]));
-        });
-    }
-
-    /// The paint at each of `cells`, blended from the eight voxels at the
-    /// corners of the cell by where the vertex is in it, `within` (each
-    /// 0..=1 from the cell's lowest corner), and by their coverage: what a
-    /// vertex is drawn with.
-    ///
-    /// [`PaintField::rgba_blended_at_cells`] weighs the eight alike, which
-    /// is the paint at the cell's middle. A vertex is anywhere in its cell,
-    /// so across a soft edge each one read the paint up to half a voxel
-    /// from where it is, the next one off by another amount, and the edge
-    /// drawn wandered either side of where it was laid by up to half a
-    /// voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
+    /// Weighing the eight alike came first, which is the paint at the cell's
+    /// middle. A vertex is anywhere in its cell, so across a soft edge each
+    /// one read the paint up to half a voxel from where it is, the next one
+    /// off by another amount, and the edge drawn wandered either side of where
+    /// it was laid by up to half a voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
     /// the finish's staircase (`paint/finish.rs`). Weighed by where the
     /// vertex is, a ramp laid across the lattice is drawn as a ramp.
     ///

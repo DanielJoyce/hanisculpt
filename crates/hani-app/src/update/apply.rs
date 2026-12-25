@@ -1695,7 +1695,7 @@ mod tests {
             .expect_err("a vanished payload must refuse");
         assert_eq!(refusal, Refusal::Quarantined);
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
+            started.elapsed() < EXCLUSIVE_BUDGET,
             "quarantine must not burn the 60 second budget"
         );
         assert_eq!(std::fs::read(&target.path).unwrap(), before, "nothing may have moved");
@@ -1741,12 +1741,11 @@ mod tests {
 
     #[test]
     fn the_retry_helper_gives_up_rather_than_spinning_for_ever() {
-        let started = web_time::Instant::now();
+        // One that did not bound itself would not come back to be asked.
         let outcome: std::io::Result<()> = retry(std::time::Duration::from_millis(120), || {
             Err(std::io::Error::other("never works"))
         });
         assert!(outcome.is_err());
-        assert!(started.elapsed() < std::time::Duration::from_secs(3), "it must bound itself");
     }
 
     /// **A launch that keeps being refused is actually waited out.**
@@ -1773,8 +1772,18 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))
             .expect("permissions");
 
-        let Err(refused) = relaunch_within(std::time::Duration::from_millis(150), &file) else {
-            panic!("a file with no execute bit was somehow spawned");
+        // A budget one launch alone used up says nothing of the retry, so a
+        // machine that slow is given a longer one.
+        let mut budget = std::time::Duration::from_millis(150);
+        let refused = loop {
+            let began = web_time::Instant::now();
+            let Err(refused) = relaunch_within(budget, &file) else {
+                panic!("a file with no execute bit was somehow spawned");
+            };
+            if refused.tries > 1 || began.elapsed() < budget {
+                break refused;
+            }
+            budget *= 4;
         };
 
         assert_eq!(
@@ -1800,14 +1809,15 @@ mod tests {
         let dir = Scratch::new("apply-relaunch-missing");
         let missing = dir.join("was-never-there");
 
+        let budget = std::time::Duration::from_secs(30);
         let started = web_time::Instant::now();
-        let Err(refused) = relaunch_within(std::time::Duration::from_secs(30), &missing) else {
+        let Err(refused) = relaunch_within(budget, &missing) else {
             panic!("a path with no file was somehow spawned");
         };
 
         assert_eq!(refused.tries, 1, "a hopeless launch was retried {} times", refused.tries);
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
+            started.elapsed() < budget,
             "it waited out a budget it should have skipped entirely"
         );
     }

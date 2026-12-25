@@ -452,6 +452,9 @@ impl Tablet {
     #[cfg(test)]
     pub fn simulate(&self, state: PenState) {
         self.set(state);
+        // Until the test says otherwise, and not until [`PEN_TIMEOUT_MS`] is
+        // over: a pen in the hand reports all the while.
+        self.shared.last_event_ms.store(u64::MAX, Ordering::Relaxed);
     }
 
     fn set(&self, state: PenState) {

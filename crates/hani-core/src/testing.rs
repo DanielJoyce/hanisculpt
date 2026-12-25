@@ -45,6 +45,45 @@ pub mod tally {
     pub use crate::tally::{Grid, Spent, Tally, clock, count_everywhere, counted, spent, taken};
 }
 
+/// How long a test waits for another thread before it says that nothing will
+/// come. No test passes by it: it is long beside anything waited for, on a
+/// machine ten times too busy as well, and is there so that a thread that
+/// never answers fails a test by name, where it would hold the run for ever.
+pub const NOTHING_WILL_COME: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// A test's wait for what another thread does, in a loop that looks for it.
+pub struct Patience {
+    what: &'static str,
+    began: std::time::Instant,
+}
+
+impl Patience {
+    /// The wait for `what` begins.
+    pub fn with(what: &'static str) -> Self {
+        Self { what, began: std::time::Instant::now() }
+    }
+
+    /// It has not come yet: let the other threads run a moment, or fail once
+    /// [`NOTHING_WILL_COME`] is over.
+    #[track_caller]
+    pub fn wait(&self) {
+        let what = self.what;
+        assert!(
+            self.began.elapsed() < NOTHING_WILL_COME,
+            "{what}: nothing in {NOTHING_WILL_COME:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Do `work` with `threads` of its own to share it among, whatever the machine
+/// has.
+#[cfg(test)]
+pub(crate) fn on_threads<T: Send>(threads: usize, work: impl FnOnce() -> T + Send) -> T {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool");
+    pool.install(work)
+}
+
 /// A seeded xorshift.
 ///
 /// Hand rolled rather than pulled in: `rand` is not a dependency of this

@@ -74,7 +74,7 @@ mod tests {
     use super::*;
     use crate::body::Document;
     use crate::progress::Progress;
-    use crate::testing::mesh_bytes;
+    use crate::testing::{mesh_bytes, on_threads};
 
     /// Two balls, one with a mask and a layer over its paint.
     fn two_bodies() -> Document {
@@ -132,12 +132,18 @@ mod tests {
         }
     }
 
+    const THREADS: usize = 4;
+
+    /// Each thread ends the brick it has in hand and begins no other. The
+    /// last step, which is no brick's, is told all the same.
     #[test]
     fn a_stop_is_heard_between_two_bricks() {
         for at in [1, 300, 900] {
             let progress = Progress::that_stops_at(at);
-            assert!(ahead(&mut two_bodies(), false, &progress).is_none());
-            assert!(progress.thousandths() < at + 60, "went on to {}", progress.thousandths());
+            let stopped = on_threads(THREADS, || ahead(&mut two_bodies(), false, &progress));
+            assert!(stopped.is_none(), "stopped at {at}");
+            let past = progress.told_past_the_stop();
+            assert!(past <= THREADS + 1, "stopped at {at}, and {past} steps were told after");
         }
     }
 }

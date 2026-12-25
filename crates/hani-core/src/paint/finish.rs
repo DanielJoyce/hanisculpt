@@ -21,7 +21,7 @@
 //!   half a coat gave "none", so a contrast over a metallic took the metal
 //!   away wherever it had half a coat.
 //! * The colour of a vertex is blended over its cell's eight voxels
-//!   ([`super::field::PaintField::rgba_blended_at_cells`]), and so is
+//!   ([`super::field::PaintField::rgba_weighted_at_cells`]), and so is
 //!   smooth across a soft edge. The finish switched from one code to the
 //!   next where the coverage passed half a coat, voxel by voxel, along a
 //!   staircase of whole triangles.

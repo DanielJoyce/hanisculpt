@@ -468,7 +468,7 @@ fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     release(&mut app);
     let mut bytes = Vec::new();
     hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).unwrap();
-    a_moment_at_the_writer(&app);
+    busy_until_waited_for(&app);
     interval_and_pause_gone_by(&mut app);
     update(&mut app, Message::Wake);
     assert!(app.autosave.in_flight(), "no autosave was begun: {}", app.status);

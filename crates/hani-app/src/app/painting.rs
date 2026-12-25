@@ -1430,7 +1430,8 @@ mod tests {
     #[test]
     fn a_glaze_tints_the_layers_under_it_and_paint_covers_it() {
         use hani_core::paint::layers::Blend;
-        let mut app = app();
+        // Large enough for a stroke to cover a hundred voxels whole.
+        let mut app = set_up(crate::app::test_support::with_ball(24.0));
         // Over an empty layer, the layer itself takes the blend and gives
         // it back. Glaze chosen with a contrast's touch in hand is a brush
         // again.
