@@ -340,9 +340,14 @@ fn a_net_refused_after_the_start_is_not_written_over_by_the_timer() {
     let (net, bytes) = refused_net(&scratch.places());
     take_every_aside_name(&net);
 
-    stroke_and_autosave(&mut app);
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    interval_and_pause_gone_by(&mut app);
+    let long_ago = app.last_autosave;
+    update(&mut app, Message::Wake);
     assert_file_holds(&net, &bytes, "the refused net was written over");
     assert_eq!(app.net.written(), Some(beside(&net).as_path()));
+    assert!(app.last_autosave > long_ago, "it is settled again on every frame after");
 
     app.write_autosave();
     assert_file_holds(&net, &bytes, "the refused net was written over");

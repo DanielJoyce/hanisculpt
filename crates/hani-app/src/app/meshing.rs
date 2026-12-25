@@ -120,10 +120,6 @@ impl Hani {
         if self.dirty.is_empty() {
             return;
         }
-        // Bricks changed, by whatever road: a crash net part written is of a
-        // document that no longer is. See `app/autosave.rs`.
-        self.give_up_autosave();
-
         // **Every picture that is now out of date, marked in the one place that
         // already knows which bricks changed.** Undo, redo, delete, merge, add,
         // import, open, re-orient and resample all reach the GPU through here,

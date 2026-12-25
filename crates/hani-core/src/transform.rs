@@ -191,6 +191,8 @@ impl Volume {
         }
 
         let mut shifted = Volume::new(self.voxel_size());
+        shifted.pooling = self.pooling;
+        shifted.pooling_reach = self.pooling_reach;
 
         // Every destination brick some source brick reaches. A source brick
         // moved by a sub-brick offset straddles up to eight of them, and the

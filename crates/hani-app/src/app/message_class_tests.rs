@@ -191,6 +191,8 @@ walk! {
         name: String::new(),
         result: Ok(()),
     }),
+    Message::Shelf(ShelfMessage::ReplaceTaken) => Message::Shelf(ShelfMessage::ReplaceTaken),
+    Message::Shelf(ShelfMessage::NameAgain) => Message::Shelf(ShelfMessage::NameAgain),
     Message::Shelf(ShelfMessage::Open(_)) => Message::Shelf(ShelfMessage::Open(String::new())),
     Message::Shelf(ShelfMessage::Download(_)) =>
         Message::Shelf(ShelfMessage::Download(String::new())),
@@ -719,6 +721,7 @@ fn what_leaves_the_bench() {
                 | Message::Shelf(
                     ShelfMessage::Opened
                         | ShelfMessage::SaveHere
+                        | ShelfMessage::ReplaceTaken
                         | ShelfMessage::ToComputer
                         | ShelfMessage::Open(_)
                         | ShelfMessage::Fetched { then: AfterFetch::Open, .. }

@@ -399,7 +399,7 @@ pub(super) struct Replay {
 }
 
 impl Replay {
-    #[cfg(test)]
+    /// Whether a replay is being played.
     pub(super) fn playing(&self) -> bool {
         self.player.is_some()
     }

@@ -508,9 +508,9 @@ impl Message {
                 lets_a_stroke_go_on: true,
                 waits_for_a_save: true,
             },
-            // A save is down, or is not, in a file or in a browser. Its line
-            // is said over a prompt, and it comes in the middle of whatever is
-            // being done, which goes on.
+            // A save or an autosave is down, or is not, in a file or in a
+            // browser. Its line is said over a prompt, and it comes in the
+            // middle of whatever is being done, which goes on.
             Message::SaveAnswered | Message::Shelf(ShelfMessage::Saved { .. }) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
@@ -772,7 +772,9 @@ impl Message {
             },
             Message::Export(_)
             | Message::FitTestRequested
-            | Message::Shelf(ShelfMessage::SaveHere) => ABOUT_THE_DOCUMENT,
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::ReplaceTaken) => {
+                ABOUT_THE_DOCUMENT
+            }
             Message::ResetSphere
             | Message::WindowClose
             | Message::CloseRequested(_)
@@ -800,6 +802,7 @@ impl Message {
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
+                | ShelfMessage::NameAgain
                 | ShelfMessage::Download(_)
                 | ShelfMessage::Delete(_),
             ) => ACTION,
