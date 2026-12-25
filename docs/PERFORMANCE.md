@@ -5948,3 +5948,83 @@ and the ring cut are their own arithmetic: meshing is 11 to 34 in a hundred of
 them, and about half of that could go. It would save the undos, and a large
 body merged into a small one, 0.15 to 0.3 s each (arithmetic, from the counts),
 for passing the pool's slots between bodies in order with what is queued.
+
+### A brick at rest is packed (issue 674, 2026-12-24)
+
+The project file wrote every brick of the shape whole, 131,072 bytes, and undo
+history held it so, though most of a brick is the two constants inside and
+outside. All of this was taken on a laptop with a person at it (i7-10850H, 6
+cores, 12 threads), in release, with the load said.
+
+**Which coding.** Bytes a dense brick on average, how many times smaller that
+is, and the time to pack and to read every brick on one core, in ms, best of 3,
+load 4.8. *Runs* is a list of lengths and values, as the paint has; *lines* is
+what was built: the two ends of the near values on each line of 32, and those
+values as they are; *guessed* is lines with each value coded as its difference
+from what its neighbours foretell. Every coding gave back every bit.
+
+| Body (dense bricks) | Runs | Lines | Guessed |
+|---|---:|---:|---:|
+| An import of 1.8 million triangles (1,275) | 26,890, 4.9; 43, 22 | 16,402, 8.0; 41, 21 | 11,308, 11.6; 134, 110 |
+| A long made-up sculpt (1,676) | 43,270, 3.0; 75, 35 | 28,159, 4.7; 54, 27 | 17,494, 7.5; 208, 179 |
+| The bench's ball (3,153) | 25,377, 5.2; 132, 49 | 15,442, 8.5; 82, 43 | 9,249, 14.2; 258, 206 |
+| A box (1,016) | 15,753, 8.3; 26, 10 | 666, 197; 18, 6 | not taken |
+| A cut body (708) | 22,515, 5.8; 23, 10 | 14,099, 9.3; 20, 10 | 6,804, 19.3; 57, 43 |
+| A real sculpt (335) | 34,557, 3.8; 14, 6 | 21,830, 6.0; 9, 5 | 14,508, 9.0; 35, 30 |
+
+Lines are 1.54 to 1.64 times smaller than runs and no slower, so lines were
+built. The guess is 1.4 to 2.1 times smaller again for three to seven times the
+time. The largest brick in lines came to 132,650 bytes, more than whole, so a
+brick that does not pack is kept whole.
+
+**The file**, to and from memory: median of 7 in ms, before and after by turns
+and each twice, load 4.3 to 6.6. The autosave is written by the same writer.
+
+| Body | Bytes before | Bytes after | Save before | Save after | Open before | Open after |
+|---|---:|---:|---:|---:|---:|---:|
+| The import | 169,776,569 | 21,227,640 | 67.6, 67.4 | 30.2, 30.9 | 153.2, 151.6 | 75.8, 72.0 |
+| The long made-up sculpt | 227,440,539 | 49,403,513 | 92.2, 90.7 | 56.9, 56.1 | 247.9, 243.2 | 127.8, 126.7 |
+| The ball, masked and painted | 436,015,390 | 69,596,904 | 263.6, 260.8 | 220.7, 220.3 | 611.7, 609.4 | 347.3, 343.4 |
+| The box | 133,211,861 | 721,981 | 54.9, 54.6 | 11.7, 12.1 | 144.8, 144.5 | 47.2, 47.2 |
+| The cut body | 92,815,802 | 10,000,637 | 38.1, 38.4 | 14.8, 15.0 | 75.7, 75.0 | 17.2, 17.5 |
+| The real sculpt, 1,363 bricks of paint | 61,803,818 | 25,208,731 | 80.8, 80.4 | 77.7, 76.9 | 128.5, 128.0 | 95.8, 94.8 |
+
+The copy taken at the press of *Save*, on the thread that draws, is not touched
+and reads the same: 0.2 to 2.8 ms.
+
+**With one thread**, as the browser has, the same rows with
+`RAYON_NUM_THREADS=1`: natively and not in a browser, which was not timed. Load
+2.8 to 5.6.
+
+| Body | Save before | Save after | Open before | Open after |
+|---|---:|---:|---:|---:|
+| The import | 65.8, 63.8 | 31.8, 35.2 | 153.5, 151.2 | 86.6, 91.9 |
+| The long made-up sculpt | 92.6, 88.9 | 62.0, 65.3 | 247.7, 242.1 | 133.5, 145.7 |
+| The ball, masked and painted | 272.4, 263.4 | 237.8, 219.5 | 618.5, 603.9 | 388.9, 357.8 |
+| The box | 55.2, 53.5 | 12.5, 11.5 | 147.4, 143.5 | 52.0, 48.2 |
+| The cut body | 38.2, 37.4 | 18.3, 14.8 | 75.9, 74.7 | 19.7, 17.7 |
+| The real sculpt | 80.2, 78.9 | 86.1, 76.4 | 129.1, 127.0 | 114.2, 100.4 |
+
+**The end of a stroke**, which files its undo entry on the thread that draws.
+Packing all of it there was tried first and dropped: the shape's end was no
+slower, but the end of a Mask stroke of 10 mm went from 9.3 ms to 68.7 and its
+undo from 30 to 610. A mask's and a paint's bricks are handed to the history as
+they are, which costs what it did, and packed behind the window after. `ends` of
+`copy_costs`, a ball of 30 mm at 0.0625 mm (4,610 dense bricks), median in ms,
+two turns each, load 1.6 to 9.6:
+
+| Stroke | End before | End after | Undo before | Undo after | Undo once packed | Entry before, MB | Entry after, MB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Draw, 3 mm | 7.8, 4.1 | 6.8, 8.0 | 76, 64 | 63, 68 | the same | 18.4 | 11.2 |
+| Draw, 10 mm | 15.4, 10.5 | 12.7, 15.0 | 184, 174 | 147, 167 | the same | 60.2 | 37.7 |
+| Mask, 3 mm | 6.0, 2.1 | 5.8, 5.3 | 12, 7 | 12, 6 | 14, 8 | 40.0 | 20.4 |
+| Mask, 10 mm | 8.8, 4.5 | 9.5, 5.7 | 27, 20 | 28, 21 | 45, 41 | 256.7 | 159.6 |
+| Paint, 3 mm | 4.8, 1.6 | 4.8, 1.3 | 14, 23 | 15, 9 | 18, 14 | 71.8 | 5.5 |
+| Paint, 10 mm | 5.9, 6.1 | 6.2, 2.0 | 34, 32 | 29, 25 | 43, 43 | 187.0 | 14.7 |
+
+Draw's two rows were taken again, 25 runs each, since the turns disagreed:
+median 8.5 and 4.1 before against 6.9 and 6.9 after at 3 mm, 15.8 and 11.4
+against 12.7 and 12.9 at 10 mm. The two turns of one build differ by more than
+the builds do, so nothing is shown but that it is not slower beyond that. The
+packing behind the window took 62 to 524 ms, and the longest a frame waited on
+it was 0.72 ms.
