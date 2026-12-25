@@ -209,7 +209,7 @@ impl Brush {
             return;
         }
         let smooths = self.kind == BrushKind::Smooth;
-        scratch.begin_stamp(volume, smooths);
+        scratch.begin_stamp(volume, stamp, smooths);
 
         // Move is a gesture and not a stamp, and its path is `MoveStroke`;
         // Paint has no field work, and its stroke is the caller's to lay. The

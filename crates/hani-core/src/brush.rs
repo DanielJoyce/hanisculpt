@@ -264,11 +264,15 @@ impl BrushScratch {
 
     /// Before a stamp writes the field: a frame's kept stamps of Smooth have
     /// their wider move made, unless this stamp does nothing but smooth
-    /// (`smooths`) and is to be kept with them. When a group of them is full
-    /// the stamp is the first of another frame. See `brush/reach/frame.rs`.
-    fn begin_stamp(&mut self, volume: &mut Volume, smooths: bool) {
-        if !(smooths && self.reach.frame.on && !self.reach.frame.full()) {
+    /// (`smooths`) and is to be kept with them. When the frame is full the
+    /// stamp is the first of another. See `brush/reach/frame.rs`.
+    fn begin_stamp(&mut self, volume: &mut Volume, stamp: &Stamp, smooths: bool) {
+        let twin = stamp.twin != Flip::IDENTITY;
+        if !(smooths && self.reach.frame.on && !self.reach.frame.full(twin)) {
             self.finish_frame(volume);
+        }
+        if smooths {
+            self.reach.frame.begins(twin);
         }
         // Its writes the kept copy outlives.
         self.reach.smoothing = smooths;

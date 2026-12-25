@@ -5547,9 +5547,10 @@ The load was 14.1 falling to 6.4 for the first, 14.0 to 5.7 for the second and
 
 The limits set were 20 ms a frame on twelve threads up to 60 voxels, and at 100
 voxels by frames of one, and one and a half times `main` at 100 by frames of two.
-All are met. The one at 100 voxels by frames of one is met by 1.2 ms, of a mean:
-the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. A frame
-of one is still 2.4 to 4.6 times `main`'s, and one of two between a fifth less, at
+All were met here, the one at 100 voxels by frames of one by 1.2 ms, of a mean:
+the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. This is
+a smooth ball, and before the read of what is joined, below: with it, and over
+bumps, that limit is not met. A frame of one is still 2.4 to 4.6 times `main`'s, and one of two between a fifth less, at
 128 voxels on twelve threads, and 2.9 times.
 
 **Where the time goes**, one frame of one stamp of 100 voxels on one thread,
@@ -5568,12 +5569,45 @@ blurred surface solve a cell again only where a neighbour of it has changed, as
 the pass of issue 687 does. (5) They are made on another core while the stamp's
 blend is written.
 
-**The surface is the same to the bit** as before the work: the hashes of the
+**The surface is the same to the bit** as before that work: the hashes of the
 fields after 60 strokes are equal. `wider_tests.rs` holds the four at a time, brick by
 brick, to every voxel one at a time and then every push, and a test in `way.rs`
 holds the sweeps to sweeps that solve every cell. A brush that smooths and does
 more, and Smooth of the whole body, give `main`'s fields to the bit.
 
+**The read of what is joined, and bumps.** The review of pull request 712 found
+that the move wore a shelf over the ground and filled the gap under a plate, and
+that the table above has no rough ground in it. So the move reads how far each
+cell of its copy is from the stamps through what is joined to them
+(`brush/reach/frame/joined.rs`), and leaves out a brick with no surface in it that
+is joined. By an example since taken out, on the same machine and twelve threads,
+strength 0.5: the mean of a frame in ms before that read (9619a6d2) / with it,
+each timed twice by turns, the load 3.2 to 7.1. The bumps are waves over a ball
+four times the brush's radius, by their height and width in voxels.
+
+| Radius, stamps a frame | Smooth ball | 2 high, 14 wide | 8 high, 14 wide | 8 high, 40 wide |
+|---|---:|---:|---:|---:|
+| 60, one | 7.7, 7.6 / 8.2, 8.2 | 8.9, 10.1 / 9.4, 10.0 | 9.9, 11.2 / 10.4, 10.6 | 9.4, 10.0 / 9.8, 10.3 |
+| 60, two | 15.0, 14.9 / 15.6, 15.5 | 16.4, 19.3 / 17.4, 18.9 | 18.4, 21.0 / 18.8, 20.3 | 17.3, 19.7 / 18.0, 20.1 |
+| 100, one | 18.8, 19.0 / 20.0, 21.3 | 19.8, 23.9 / 20.8, 24.4 | 21.4, 29.2 / 23.3, 27.1 | 20.5, 24.3 / 21.6, 25.4 |
+| 100, two | 33.0, 33.2 / 34.3, 37.0 | 34.6, 40.1 / 35.3, 40.2 | 37.5, 43.4 / 38.7, 44.8 | 35.5, 41.4 / 37.1, 42.8 |
+
+So the read costs 0.4 to 1.9 ms a frame by the first turns; by the second it is
+between 2.1 less and 3.8 more, which is the machine's. At 100 voxels a frame of
+one stamp is at the limit of 20 ms on the smooth ball and past it over any of the
+bumps, where it was at it or past it without the read too. Up to 60 voxels it is
+met on all of them.
+
+The read as first written cost 1 to 3 ms a frame. By timers since taken out, at a
+radius of 100: carrying the way out was 2.9 ms and is 0.85, and reading a cell's
+share, which is done only where something in reach is not joined, was 5.2 and is
+0.73. The one worked out each neighbour's place and asked it of the grid, 26 times
+a cell, and now has a table of them; the other looked round every cell, and now
+only round those with a share to lose, and no further than the first neighbour
+over the surface. Both to the same fields.
+
+- **Not done.** The way carried out beside the stamp's own blend, as the sweeps
+  are, which would take the read off a frame of one stamp.
 - **Not done.** A first stamp made whole inside the edit, which is what keeps
   `main`'s frames of one so far under these: the move goes past the ball and takes
   further steps, so every stamp waits for its frame's end. No limit was set at 128

@@ -876,8 +876,8 @@ fn full_freedom_admits_the_target_to_the_bit() {
 /// since issue 274: its wider move is made in up to five steps, the mask is
 /// let in at each, and each asks afresh how far is left. So a voxel half
 /// held goes half of the first step and then has more left to go than a
-/// free one had, and comes out between half of the way and the whole of it:
-/// at the worst here 0.43 voxels past half, of a free voxel's 2.14, and
+/// free one had, and comes out past half of the way, though well short of
+/// the whole of it: at the worst here 0.43 voxels past half, of a free voxel's 2.14, and
 /// 0.17 short of half where the voxel started from the band's end
 /// (measured, 2026-12-24). Fully held it does not move, which
 /// `nothing_past_the_reach_or_under_the_mask_moves` holds.
@@ -886,6 +886,8 @@ fn a_half_masked_stroke_moves_a_voxel_half_way() {
     // A byte of 127 out of 255 leaves `1.0 - 127/255` of the stroke.
     const HELD: u8 = PROTECTED / 2;
     let free = 1.0 - HELD as f32 / 255.0;
+    /// How many voxels past half of the way Smooth may take one.
+    const PAST_HALF: f32 = 0.3;
 
     let at = ON_THE_BALL;
     // Wide enough that the reference plane is far from the voxels at the
@@ -937,11 +939,13 @@ fn a_half_masked_stroke_moves_a_voxel_half_way() {
                         moved += 1;
                         let got = masked.sample_voxel(cell);
                         let want = was + (full - was) * free;
+                        // Smooth may go past half, by less than half of what
+                        // a mask that held nothing would.
+                        let past = (got - want) * (full - was).signum();
                         let off = if kind == BrushKind::Smooth {
-                            // Half of the way, the whole of it, or between.
-                            (got - got.clamp(want.min(full), want.max(full))).abs()
+                            (-past).max(past - PAST_HALF)
                         } else {
-                            (got - want).abs()
+                            past.abs()
                         };
                         if off > worst {
                             worst = off;

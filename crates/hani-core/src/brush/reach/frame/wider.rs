@@ -133,6 +133,9 @@ impl Wider<'_> {
         if count == 0 {
             return (value, false);
         }
+        // What only stands near the ground under the stamps has none of it.
+        let joined = self.smoothed.joined_at(foot);
+        let (sum, held) = (sum * joined, held * joined);
         let shift = shift_of(cell);
         let facing = self.smoothed.faced(shift, way, six, value);
         self.moved(value, (sum, held, count), (shift, facing), far)
@@ -373,6 +376,10 @@ mod four {
                 let active = feet.active & _mm_movemask_ps(weighed);
                 if active == 0 {
                     return none;
+                }
+                if !self.smoothed.joined.is_empty() {
+                    let joined = self.smoothed.joined_four(&places);
+                    (sum, held) = (_mm_mul_ps(sum, joined), _mm_mul_ps(held, joined));
                 }
                 let shift = shift_of_four(self.smoothed.cells_four(&places));
                 let facing = self.smoothed.faced_four(shift, way, six, value);

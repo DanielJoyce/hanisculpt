@@ -587,7 +587,7 @@ impl Compound {
         // kept as Smooth's are. Any other has a frame's kept stamps' wider
         // move made first. See `brush/reach/frame.rs`.
         let only_smooths = SMOOTHS && actions.only_smooths();
-        scratch.begin_stamp(volume, only_smooths);
+        scratch.begin_stamp(volume, stamp, only_smooths);
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;

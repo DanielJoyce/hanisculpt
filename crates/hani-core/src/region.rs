@@ -103,11 +103,6 @@ impl FieldRegion {
         &mut self.values[..count]
     }
 
-    /// Inclusive voxel box the copy actually stores, padding included.
-    ///
-    /// A read outside it is answered by [`FieldRegion::get`]'s clamp rather
-    /// than from the copy, so a caller reasoning about what a sample can have
-    /// come from needs to know where that edge is rather than assume it.
     /// The values of one line of the region along X, from `from_x` to `to_x`
     /// inclusive, all of which must be inside it. For a pass over a box of
     /// the region that would otherwise ask [`FieldRegion::get`], with its
@@ -142,6 +137,11 @@ impl FieldRegion {
         (self.lo, self.size, &mut self.values)
     }
 
+    /// Inclusive voxel box the copy actually stores, padding included.
+    ///
+    /// A read outside it is answered by [`FieldRegion::get`]'s clamp rather
+    /// than from the copy, so a caller reasoning about what a sample can have
+    /// come from needs to know where that edge is rather than assume it.
     pub(crate) fn bounds(&self) -> (IVec3, IVec3) {
         (self.lo, self.hi)
     }

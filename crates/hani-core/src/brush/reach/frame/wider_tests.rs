@@ -119,6 +119,7 @@ proptest! {
         stamps in prop::collection::vec(stamp(), 1..=5),
         step in 0..=FURTHER,
         patterned in prop::bool::weighted(0.2),
+        parted in any::<bool>(),
     ) {
         let middle = Vec3::new(8.2, 7.9, 8.1);
         let volume = uneven_ball(middle, seed, rough);
@@ -138,7 +139,12 @@ proptest! {
         let group = &scratch.frame.groups[0];
         prop_assert_eq!(group.stamps.len(), stamps.len());
         let shape = scratch.kept.as_ref().expect("a copy").shape;
-        let smoothed = shape.over(&scratch.packed, &scratch.ways);
+        // Nothing there that is not joined, or a share a cell.
+        let joined: Vec<[f32; 1]> = (0..if parted { shape.count() } else { 0 })
+            .map(|cell| [f32::from(Noise::seeded(seed ^ cell as u64).byte()) / 255.0])
+            .collect();
+        let smoothed =
+            Smoothed { joined: &joined, ..shape.over(&scratch.packed, &scratch.ways) };
         let tall = (group.extent * super::super::TALL).ceil();
         let reach = IVec3::splat(tall as i32);
         let (lo, hi) = (group.lo - reach, group.hi + reach);
@@ -240,8 +246,7 @@ proptest! {
         prop_assert_eq!(group.stamps.len(), stamps.len());
         scratch.finish_frame(&mut volume, &mut FieldRegion::new());
 
-        let shape = scratch.kept.as_ref().expect("a copy").shape;
-        let smoothed = shape.over(&scratch.packed, &scratch.ways);
+        let smoothed = scratch.copy_with_what_is_joined(&group, size);
         let tall = (group.extent * super::super::TALL).ceil();
         let reach = IVec3::splat(tall as i32);
         let (lo, hi) = (group.lo - reach, group.hi + reach);

@@ -42,7 +42,10 @@ changes the numbers in the voxels under it:
   never how far. A lump that stands on ground under the brush comes down to
   that ground whole, its top with its sides, and a tall one faster than a low
   one. For that the brush moves what stands up to half its radius past its
-  edge, when the ground below is inside it. It is a blur, and it rounds
+  edge, when it is joined to the ground inside it. A shelf over that ground,
+  an arm beside it and the gap under a plate are left alone, unless the gap
+  is only a few voxels wide. A loose piece in the air no wider than the
+  brush's radius goes with the ground. It is a blur, and it rounds
   whatever is under it: a ball comes in a little with every pass, and so does
   a wall thinner than the brush's radius. One under about half the radius
   wears through in a pass or a few, as a ridge goes. One two thirds of the

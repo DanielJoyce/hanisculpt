@@ -45,6 +45,10 @@
 //!   ground is under the brush comes down whole, its top with its sides, and
 //!   its voxels past the ball move too, as far past as [`TALL`] of the
 //!   radius.
+//! - What only stands near that ground, a shelf over it or an arm beside it,
+//!   and the air on the far side of what is stroked, has none of the move:
+//!   the weight is times how much the foot is joined to the ground under the
+//!   stamps (`frame/joined.rs`).
 //! - `n` stamps that weigh `fᵢ` there have `1 - (1 - Σ fᵢ / n)ⁿ` of the way
 //!   to make: what `n` stamps one after another would, where their weights
 //!   are alike, as the weights of stamps a quarter of a radius apart are.
@@ -67,9 +71,10 @@
 //! Not the same to the letter. A frame of `n` stamps has `n` voxels and
 //! [`FURTHER`] more to go, where `n` frames of one have that `n` times over,
 //! so what a first pass leaves of a steep lump hangs on how the stamps fall
-//! into frames: 1.74 to 3.21 voxels of a horn 12 high, over frames of one to
-//! thirty, and 0.20 to 0.36 after the third pass (a brush of 20 at 0.8,
-//! measured with a probe for issue 274). Over ground that is not steep the two
+//! into frames: 2.15 to 4.37 voxels of a horn 12 high, over eight ways to
+//! fall, against 1.29 to 1.70 before issue 274, and within about 0.15 of that
+//! after the third pass (a brush of 20 at 0.8, measured by the review of pull
+//! request 712). Over ground that is not steep the two
 //! are within a fifth of the move (`frame_tests.rs`, `frames_table`).
 //!
 //! The copy is made at a group's first kept stamp, from the field before its
@@ -81,11 +86,12 @@
 //!
 //! # A few at a time, and before anything else
 //!
-//! A group holds [`MOST_KEPT`] stamps at most; the stamp after them ends the
-//! frame and is the first of the next. Any stamp of another brush ends the
-//! frame before it writes, and the application ends one on every way out of a
-//! frame and of a stroke. A voxel the frame's end leaves near nought with no
-//! crossing beside it is taken to its side's half voxel (`reach/tidy.rs`).
+//! A frame holds [`MOST_KEPT`] stamps at most, each with its mirrored twins;
+//! the stamp after them ends the frame and is the first of the next. Any
+//! stamp of another brush ends the frame before it writes, and the
+//! application ends one on every way out of a frame and of a stroke. A voxel
+//! the frame's end leaves near nought with no crossing beside it is taken to
+//! its side's half voxel (`reach/tidy.rs`).
 //! The copy and the kept stamps outlive only Smooth's own writes: see
 //! [`super::ReachScratch::stamped`].
 //!
@@ -112,8 +118,11 @@ use crate::pattern::Prepared;
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume, VoxelEdit};
 
+mod joined;
 mod wider;
 
+use joined::Cells;
+pub(super) use joined::Joined;
 use wider::{Changes, Wider, Worked, push_out_beside};
 
 /// A stamp of the frame, as much of it as its weight at a voxel needs, in
@@ -231,13 +240,16 @@ struct Group {
     stamps: Vec<Kept>,
 }
 
-/// The most kept stamps a group holds before its wider move is made: the
-/// stamp after them ends the frame. With no bound, a plate two voxels thick
-/// under 99 stamps in one frame broke its band (217 neighbours more than 1.5
-/// apart, the review of pull request 250). Three was chosen by the move that
-/// was before issue 274, as the steadiest of 1, 2, 3, 4, 6 and no bound
-/// (`frame_tests.rs`, `frames_table`). The others were not measured again
-/// with this one.
+/// The most stamps a frame holds before its wider move is made, a stamp and
+/// its mirrored twins one: the stamp after them ends the frame. Counted by
+/// the group, twins near the mirror's plane were parted, three in one frame
+/// and one in the next, and a horn of 10 voxels stood 1.06 voxels higher on
+/// one side of the plane than on the other (the review of pull request 712).
+/// With no bound, a plate two voxels thick under 99 stamps in one frame broke
+/// its band (217 neighbours more than 1.5 apart, the review of pull request
+/// 250). Three was chosen by the move that was before issue 274, as the
+/// steadiest of 1, 2, 3, 4, 6 and no bound (`frame_tests.rs`,
+/// `frames_table`). The others were not measured again with this one.
 pub(crate) const MOST_KEPT: usize = 3;
 
 /// What a debug build says of kept stamps that meet a field written since,
@@ -261,9 +273,11 @@ pub(crate) struct Frame {
     stroke: u64,
     groups: Vec<Group>,
     /// Each group's middle at the last frame's end, for which way the stroke
-    /// is going, and how many stamps the largest group had.
+    /// is going, and how many stamps it had, their twins not counted.
     last: Vec<Vec3>,
     last_stamps: u32,
+    /// How many stamps the frame has had, their twins not counted.
+    count: usize,
 }
 
 impl Frame {
@@ -279,15 +293,21 @@ impl Frame {
         !self.groups.is_empty()
     }
 
-    /// Whether a group holds as many kept stamps as one may: see
-    /// [`MOST_KEPT`].
-    pub(crate) fn full(&self) -> bool {
-        self.groups.iter().any(|group| group.stamps.len() >= MOST_KEPT)
+    /// Whether a stamp, or a mirrored `twin` of one, is one more than a
+    /// frame may have: see [`MOST_KEPT`].
+    pub(crate) fn full(&self, twin: bool) -> bool {
+        !twin && self.count >= MOST_KEPT
+    }
+
+    /// A stamp of Smooth is begun, or a mirrored `twin` of the last.
+    pub(crate) fn begins(&mut self, twin: bool) {
+        self.count += usize::from(!twin);
     }
 
     /// Forget the frame's stamps.
     fn forget(&mut self) {
         self.groups.clear();
+        self.count = 0;
     }
 
     /// Another stroke: where the last one's frames ended says nothing of
@@ -430,6 +450,7 @@ impl ReachScratch {
     /// documentation. Nothing if there were none.
     pub(crate) fn finish_frame(&mut self, volume: &mut Volume, region: &mut FieldRegion) {
         if self.frame.groups.is_empty() {
+            self.frame.forget();
             return;
         }
         let body = volume as *const Volume as usize;
@@ -450,13 +471,23 @@ impl ReachScratch {
                 heres.push(group.here / group.stamps.len() as f32);
             }
             self.frame.last = heres;
-            self.frame.last_stamps =
-                groups.iter().map(|group| group.stamps.len() as u32).max().unwrap_or(1);
+            self.frame.last_stamps = self.frame.count as u32;
             // The copy the frame used may serve the next.
             self.smoothing = true;
             self.stamped(volume);
         }
         self.frame.forget();
+    }
+
+    /// The kept copy, its ways known, with how much of the wider move of a
+    /// group's stamps each surface of it has.
+    fn copy_with_what_is_joined(&mut self, group: &Group, voxel_size: f32) -> Smoothed<'_> {
+        let shape = self.kept.as_ref().expect("a kept copy").shape;
+        let solid = &self.solid[..shape.count()];
+        let cells = Cells::new(shape.origin, 1.0 / shape.inverse_step, shape.dims, solid);
+        let middles = group.stamps.iter().map(|kept| kept.centre / voxel_size);
+        let joined = self.joined.find(&cells, middles, group.extent);
+        Smoothed { joined, ..shape.over(&self.packed, &self.ways) }
     }
 
     /// The wider move of one group of a frame's stamps.
@@ -502,17 +533,16 @@ impl ReachScratch {
         // Worked out already beside a stamp's blend, but where the copy was
         // made just now: a group far from the frame's first.
         self.find_ways();
-        let shape = self.kept.as_ref().expect("a kept copy").shape;
-        let smoothed: Smoothed = shape.over(&self.packed, &self.ways);
         let stamps = &group.stamps[..];
-        let smoothed = &smoothed;
         let voxel_size = volume.voxel_size();
+        let smoothed = &self.copy_with_what_is_joined(group, voxel_size);
         let tall = (group.extent * TALL).ceil();
         let reach = IVec3::splat(tall as i32);
         let (lo, hi) = (group.lo - reach, group.hi + reach);
         // The bricks the stamps reach that can move: holding detail, or one
         // value with a neighbour that holds another. A brick none of the
-        // stamps' weights is more than nought in is not read.
+        // stamps' weights is more than nought in is not read, nor one with
+        // no surface in it that is joined to the ground under them.
         let fill = |brick: IVec3| volume.brick_fill(BrickCoord(brick));
         let (b_lo, b_hi) = (BrickCoord::containing(lo).0, BrickCoord::containing(hi).0);
         let mut bricks = Vec::new();
@@ -531,7 +561,7 @@ impl ReachScratch {
                         kept.centre.clamp(low, high).distance(kept.centre) - tall * voxel_size
                             < kept.radius_squared.sqrt()
                     });
-                    if !reached {
+                    if !reached || !smoothed.any_joined(from, to) {
                         continue;
                     }
                     let moves = match fill(brick) {

@@ -245,6 +245,12 @@ pub(crate) struct ReachScratch {
     /// Which way the blurred surface lies from each of those cells, where
     /// the copy was made with its ways.
     ways: Vec<Way>,
+    /// Which of those cells hold more material than air, where the copy was
+    /// made with its ways: what a frame's end asks is joined to what
+    /// (`frame/joined.rs`).
+    solid: Vec<bool>,
+    /// What that is worked out in.
+    joined: frame::Joined,
     /// What `packed` is a copy of, while the next stamps may use it.
     kept: Option<Kept>,
     /// Where the last stamp was, in voxels, and of which body.
@@ -259,8 +265,10 @@ pub(crate) struct ReachScratch {
     /// The next copy, made a part a stamp while `kept` serves, ahead of
     /// where the stroke is going: see [`Further::of`].
     next: Option<Next>,
-    /// What the next copy is made into, and then swapped with `packed`.
+    /// What the next copy is made into, and then swapped with `packed` and
+    /// `solid`.
     next_packed: Vec<Cell>,
+    next_solid: Vec<bool>,
     /// The stamps of a frame whose wider move waits for its end, when the
     /// caller asks for that: see [`frame`].
     pub(crate) frame: Frame,
@@ -336,16 +344,22 @@ impl Shape {
         }
     }
 
+    /// How many cells it has.
+    fn count(&self) -> usize {
+        (self.dims.x * self.dims.y * self.dims.z) as usize
+    }
+
     /// The copy in `cells`, with its `ways` where it knows them.
     fn over<'a>(self, cells: &'a [Cell], ways: &'a [Way]) -> Smoothed<'a> {
         debug_assert!(!matches!(self.ways, Ways::Wanted { .. }), "a copy read before its ways");
-        let count = (self.dims.x * self.dims.y * self.dims.z) as usize;
+        let count = self.count();
         Smoothed {
             origin: self.origin,
             inverse_step: self.inverse_step,
             dims: self.dims,
             cells: &cells[..count],
             ways: if self.ways == Ways::Known { &ways[..count] } else { &[] },
+            joined: &[],
         }
     }
 }
@@ -463,6 +477,10 @@ pub(crate) struct Smoothed<'a> {
     cells: &'a [Cell],
     /// A way for each cell, or none at all: see [`Ways`].
     ways: &'a [Way],
+    /// How much of a frame's wider move a surface at each cell has, or
+    /// nothing where it has the whole of it at every one
+    /// (`frame/joined.rs`).
+    joined: &'a [[f32; 1]],
 }
 
 impl Smoothed<'_> {
@@ -486,6 +504,37 @@ impl Smoothed<'_> {
         let way =
             if self.ways.is_empty() { [0.0; 4] } else { self.between(self.ways, index, share) };
         (self.between(self.cells, index, share), way)
+    }
+
+    /// How much of a frame's wider move the surface at a point has.
+    #[inline]
+    fn joined_at(&self, point: Vec3) -> f32 {
+        if self.joined.is_empty() {
+            return 1.0;
+        }
+        let (index, share) = self.placed(point);
+        self.between(self.joined, index, share)[0]
+    }
+
+    /// Whether a surface in the voxels `from` to `to` has any of a frame's
+    /// wider move: a voxel's foot is within the band of it, and is read
+    /// between the cells round it.
+    fn any_joined(&self, from: IVec3, to: IVec3) -> bool {
+        if self.joined.is_empty() {
+            return true;
+        }
+        let band = Vec3::splat(OUTSIDE + 1.0);
+        let last = (self.dims - IVec3::ONE).as_vec3();
+        let grid = |at: Vec3| (at - self.origin) * self.inverse_step;
+        let lo = grid(from.as_vec3() - band).floor().clamp(Vec3::ZERO, last).as_ivec3();
+        let hi = grid(to.as_vec3() + band).ceil().clamp(Vec3::ZERO, last).as_ivec3();
+        (lo.z..=hi.z).any(|z| {
+            (lo.y..=hi.y).any(|y| {
+                let row = ((z * self.dims.y + y) * self.dims.x) as usize;
+                let cells = &self.joined[row + lo.x as usize..=row + hi.x as usize];
+                cells.iter().any(|&[share]| share > 0.0)
+            })
+        })
     }
 
     /// The first of the eight cells a point is read between, and the share
@@ -708,6 +757,26 @@ impl Smoothed<'_> {
             let (mut x, mut y, mut z, mut far) = (read(0), read(1), read(2), read(3));
             _MM_TRANSPOSE4_PS(&mut x, &mut y, &mut z, &mut far);
             [x, y, z, far]
+        }
+    }
+
+    /// [`Smoothed::joined_at`] at four places: a lane at a time, for only a
+    /// frame with something in it that is not joined asks.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    fn joined_four(&self, places: &Places) -> std::arch::x86_64::__m128 {
+        use std::arch::x86_64::*;
+        let mut share = [[0.0_f32; 4]; 3];
+        // SAFETY: SSE2, and stores into and a load of arrays of four.
+        unsafe {
+            for (share, along) in share.iter_mut().zip(places.share) {
+                _mm_storeu_ps(share.as_mut_ptr(), along);
+            }
+            let joined: [f32; 4] = std::array::from_fn(|lane| {
+                let along = [share[0][lane], share[1][lane], share[2][lane]];
+                self.between(self.joined, places.index[lane] as usize, along)[0]
+            });
+            _mm_loadu_ps(joined.as_ptr())
         }
     }
 
@@ -1106,6 +1175,7 @@ fn copy_for(
         // The next copy is whole and serves this stamp: it is the kept
         // one now.
         std::mem::swap(&mut scratch.packed, &mut scratch.next_packed);
+        std::mem::swap(&mut scratch.solid, &mut scratch.next_solid);
         scratch.kept = Some(Kept {
             body,
             sigma: sigma.to_bits(),
@@ -1233,7 +1303,7 @@ fn make_next(
             &mut scratch.blurred,
             &mut scratch.spare,
             &mut scratch.next_packed,
-            next.ways,
+            next.ways.then_some(&mut scratch.next_solid),
         );
         next.shape = Some(shape);
     }
@@ -1360,20 +1430,21 @@ fn made(
         &mut scratch.blurred,
         &mut scratch.spare,
         &mut scratch.packed,
-        ways,
+        ways.then_some(&mut scratch.solid),
     )
 }
 
 /// Blur the cells' means of `plan` into `blurred`, and pack the blur and its
 /// gradient into `packed`: how to read them comes back, with the ways wanted
-/// where `ways` asks for them.
+/// where `solid` is there, which then has which cells hold more material than
+/// air.
 fn finish(
     plan: &Plan,
     means: &[f32],
     blurred: &mut Vec<f32>,
     spare: &mut Vec<f32>,
     packed: &mut Vec<Cell>,
-    ways: bool,
+    solid: Option<&mut Vec<bool>>,
 ) -> Shape {
     let Plan { step, every, ref kernel, reach, dims, base, count } = *plan;
     let parallel = count >= PARALLEL_CELLS;
@@ -1414,6 +1485,20 @@ fn finish(
         cells.chunks_mut(inner_plane).enumerate().for_each(pack);
     }
 
+    let ways = match solid {
+        Some(solid) => {
+            solid.clear();
+            for z in 0..inner.z as usize {
+                for y in 0..inner.y as usize {
+                    let start = skip + (y + skip) * row + (z + skip) * plane;
+                    let means = &means[start..start + inner.x as usize];
+                    solid.extend(means.iter().map(|&mean| mean < 0.0));
+                }
+            }
+            Ways::Wanted { skip: skip as i32, step }
+        }
+        None => Ways::NotAsked,
+    };
     let (step_f, every_f) = (step as f32, every as f32);
     let inner_base = base + IVec3::splat(skip as i32 * step);
     Shape {
@@ -1423,7 +1508,7 @@ fn finish(
             + Vec3::new((step_f - 1.0) * 0.5, (step_f - every_f) * 0.5, (step_f - every_f) * 0.5),
         inverse_step: 1.0 / step_f,
         dims: inner,
-        ways: if ways { Ways::Wanted { skip: skip as i32, step } } else { Ways::NotAsked },
+        ways,
     }
 }
 
@@ -1809,6 +1894,8 @@ mod frame_tests;
 mod door_tests;
 
 #[cfg(test)]
+mod joined_tests;
+#[cfg(test)]
 mod lumps_tests;
 
 #[cfg(test)]
@@ -2009,7 +2096,8 @@ mod tests {
     /// first stamp was made whole). Not alike enough: the one side's copy is
     /// made at the frame's first kept stamp and the twin's at the frame's
     /// end, from the field the frame's blends have moved, and a copy's age
-    /// shows in where it puts the surface. Issue 271.
+    /// shows in where it puts the surface. Issue 271. These twins are far
+    /// apart: `joined_tests.rs` has a stroke whose twins' balls meet.
     #[test]
     fn a_mirrored_stroke_by_frames_moves_both_sides_alike() {
         let ball_radius = 60.0;
