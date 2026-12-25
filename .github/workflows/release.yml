@@ -543,8 +543,10 @@ jobs:
 
           From build 1215 on, a build updates itself: each one is signed with this
           project's own key, and the signature is checked before anything is
-          written. **An older one is never offered an update.** Download it once
-          more. *Help > About* says which build you have.
+          written. **An older one is never offered an update.** On Linux,
+          download it once more. The Windows and macOS packages of 30 November
+          2026 are older ones: download those again once newer ones are here.
+          *Help > About* says which build you have.
 
           *Check for updates* is on the welcome screen and in the Help menu. It is
           on to begin with; off, nothing is asked and nothing is offered.
