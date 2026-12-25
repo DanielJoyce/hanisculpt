@@ -28,24 +28,24 @@ use crate::similarity::Similarity;
 use crate::tally;
 use crate::transform::{Moved, forward_bounds};
 use crate::volume::Held;
-use crate::volume::side_write::SideBrick;
+use crate::volume::side_write::GridBrick;
 
 type Bricks<B> = FxHashMap<BrickCoord, B>;
 
 /// What the brick at `coord` holds, one that is not there among them.
 #[inline]
-fn look<B: SideBrick>(old: &Bricks<B>, coord: BrickCoord) -> Held<'_, B::Value> {
+fn look<B: GridBrick>(old: &Bricks<B>, coord: BrickCoord) -> Held<'_, B::Value> {
     old.get(&coord).map_or(Held::Uniform(B::ABSENT), B::held)
 }
 
 /// Every brick moved by whole bricks, which moves no voxel within one.
-pub(crate) fn translated<B: SideBrick>(old: &Bricks<B>, by_bricks: IVec3) -> Bricks<B> {
+pub(crate) fn translated<B: GridBrick>(old: &Bricks<B>, by_bricks: IVec3) -> Bricks<B> {
     old.iter().map(|(coord, brick)| (BrickCoord(coord.0 + by_bricks), brick.clone())).collect()
 }
 
 /// Turned by quarter turns, which take the lattice onto itself: a brick turns
 /// into a brick and a tile stays one.
-pub(crate) fn turned<B: SideBrick>(old: &Bricks<B>, rotation: AxisRotation) -> Bricks<B> {
+pub(crate) fn turned<B: GridBrick>(old: &Bricks<B>, rotation: AxisRotation) -> Bricks<B> {
     let map = rotation.axis_map();
     let last = BRICK_DIM - 1;
     old.par_iter()
@@ -77,7 +77,7 @@ pub(crate) fn turned<B: SideBrick>(old: &Bricks<B>, rotation: AxisRotation) -> B
 }
 
 /// Moved by whole voxels. Each new voxel is one old one, so nothing is lost.
-pub(crate) fn shifted<B: SideBrick>(old: &Bricks<B>, by_voxels: IVec3) -> Bricks<B> {
+pub(crate) fn shifted<B: GridBrick>(old: &Bricks<B>, by_voxels: IVec3) -> Bricks<B> {
     let dim = IVec3::splat(BRICK_DIM as i32);
     if by_voxels.rem_euclid(dim) == IVec3::ZERO {
         return translated(old, by_voxels / dim);
@@ -88,7 +88,7 @@ pub(crate) fn shifted<B: SideBrick>(old: &Bricks<B>, by_voxels: IVec3) -> Bricks
 
 /// On a lattice of another voxel, at the same places in the world. `told` as
 /// in [`crate::Volume::rebuild_into`], and nothing is told of an empty grid.
-pub(crate) fn resampled<B: SideBrick>(
+pub(crate) fn resampled<B: GridBrick>(
     old: &Bricks<B>,
     from_voxel: f32,
     to_voxel: f32,
@@ -115,7 +115,7 @@ pub(crate) fn resampled<B: SideBrick>(
 /// not from the field's bounds: protection over empty space is real, since it
 /// is what stops Draw growing material there, and a walk of the field would
 /// not see it.
-pub(crate) fn warped<B: SideBrick>(old: &Bricks<B>, by: Similarity, voxel_size: f32) -> Bricks<B> {
+pub(crate) fn warped<B: GridBrick>(old: &Bricks<B>, by: Similarity, voxel_size: f32) -> Bricks<B> {
     let pad = IVec3::splat(gather_pad(by.scale.max_element()));
     let wanted = reached(old, |lo, hi| {
         let (low, high) = forward_bounds(by, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
@@ -127,7 +127,7 @@ pub(crate) fn warped<B: SideBrick>(old: &Bricks<B>, by: Similarity, voxel_size: 
 
 /// Through any map onto the same lattice: each voxel of the `wanted` bricks
 /// takes the one `source_of` names. For a map that bends (`crate::deform`).
-pub(crate) fn through<B: SideBrick>(
+pub(crate) fn through<B: GridBrick>(
     old: &Bricks<B>,
     wanted: &[BrickCoord],
     source_of: impl Fn(IVec3) -> IVec3 + Sync,
@@ -142,7 +142,7 @@ pub(crate) fn through<B: SideBrick>(
 /// through, and so answered to the voxel. Of a larger one only the tiles and
 /// the bricks that are not there are asked, and an array in it is a `None`:
 /// to look through all of that would cost what it is there to spare.
-pub(crate) fn one_over<B: SideBrick>(old: &Bricks<B>, low: IVec3, high: IVec3) -> Option<B::Value> {
+pub(crate) fn one_over<B: GridBrick>(old: &Bricks<B>, low: IVec3, high: IVec3) -> Option<B::Value> {
     let small = FieldRegion::samples(low, high).is_some_and(|count| count <= BRICK_VOXELS as i64);
     let mut found = None;
     for coord in bricks_between(BrickCoord::containing(low).0, BrickCoord::containing(high).0) {
@@ -192,7 +192,7 @@ fn reached<B>(old: &Bricks<B>, goes: impl Fn(IVec3, IVec3) -> (IVec3, IVec3)) ->
 }
 
 /// The `wanted` bricks, each worked out by `make`, across the cores.
-fn gathered<B: SideBrick>(
+fn gathered<B: GridBrick>(
     old: &Bricks<B>,
     wanted: &[BrickCoord],
     make: impl Fn(BrickCoord) -> Option<B> + Sync,
@@ -204,6 +204,9 @@ fn gathered<B: SideBrick>(
     let shared = told.map(|(steps, of)| Shared::new(steps, of, wanted.len()));
     let built: Vec<(BrickCoord, B)> = wanted
         .par_iter()
+        // A stopped one goes through the rest with nothing done, and what it
+        // has is thrown away by whoever asked.
+        .filter(|_| shared.as_ref().is_none_or(Shared::goes_on))
         .map(|coord| make(*coord).map(|brick| (*coord, brick)))
         // One passed over is done as well.
         .inspect(|_| shared.iter().for_each(Shared::piece_done))
@@ -216,7 +219,7 @@ fn gathered<B: SideBrick>(
 /// saying which old voxel a new one takes along an axis. So where a row's
 /// voxels come from is worked out once for all the rows, and the voxels that
 /// come from one old brick are copied out of it after one look at the map.
-fn by_axes<B: SideBrick>(
+fn by_axes<B: GridBrick>(
     old: &Bricks<B>,
     coord: BrickCoord,
     from: impl Fn(usize, i32) -> i32,
@@ -280,7 +283,7 @@ fn runs(cells: &[i32; BRICK_DIM]) -> impl Iterator<Item = (usize, &[i32])> {
 /// A new brick of a map that may turn: what of it comes from one value alone
 /// is filled, a half of a half at a time ([`blocks`]), and the rest is read
 /// voxel by voxel.
-fn by_halves<B: SideBrick>(old: &Bricks<B>, coord: BrickCoord, moved: &Moved) -> Option<B> {
+fn by_halves<B: GridBrick>(old: &Bricks<B>, coord: BrickCoord, moved: &Moved) -> Option<B> {
     let voxel_size = moved.voxel_size;
     let source_of = |voxel: IVec3| nearest_voxel(moved.from(voxel) / voxel_size);
     let (lo, hi) = (coord.origin(), coord.max_voxel());
@@ -319,7 +322,7 @@ fn says_where(moved: &Moved, lo: IVec3, hi: IVec3) -> bool {
 }
 
 /// A new brick of any map, each voxel looked for by itself.
-fn by_voxels<B: SideBrick>(
+fn by_voxels<B: GridBrick>(
     old: &Bricks<B>,
     coord: BrickCoord,
     source_of: impl Fn(IVec3) -> IVec3,
@@ -341,12 +344,12 @@ fn by_voxels<B: SideBrick>(
 
 /// Reads old voxels one at a time, and keeps the brick the last was in: a
 /// look at the map for a run of them and not for each.
-struct Nearest<'a, B: SideBrick> {
+struct Nearest<'a, B: GridBrick> {
     old: &'a Bricks<B>,
     kept: Option<(BrickCoord, Held<'a, B::Value>)>,
 }
 
-impl<B: SideBrick> Nearest<'_, B> {
+impl<B: GridBrick> Nearest<'_, B> {
     #[inline(always)]
     fn at(&mut self, cell: IVec3) -> B::Value {
         let source = BrickCoord::containing(cell);
@@ -364,12 +367,12 @@ impl<B: SideBrick> Nearest<'_, B> {
 
 /// A brick of one value as it is stored, which one of what an absent brick
 /// reads as is not.
-fn tile<B: SideBrick>(value: B::Value) -> Option<B> {
+fn tile<B: GridBrick>(value: B::Value) -> Option<B> {
     (value != B::ABSENT).then(|| B::tile(value))
 }
 
 /// A brick worked out, as it is stored.
-fn settled<B: SideBrick>(brick: B) -> Option<B> {
+fn settled<B: GridBrick>(brick: B) -> Option<B> {
     let one = match brick.held() {
         Held::Uniform(value) => Some(value),
         Held::Dense(data) => data.iter().all(|value| *value == data[0]).then_some(data[0]),

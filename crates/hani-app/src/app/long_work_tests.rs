@@ -12,6 +12,7 @@ use hani_core::testing::{assert_same_bytes, mesh_bytes};
 use hani_core::{BrickCoord, PrimitiveKind};
 use iced::Vector;
 
+use super::super::pressing;
 use super::super::redraw::Why;
 use super::super::test_support::*;
 use super::super::workbench::Piece;
@@ -21,6 +22,7 @@ use crate::message::{
     ConfirmChoice, LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton,
     PointerEvent, SmoothBodyMessage, WorkbenchMessage,
 };
+use crate::viewport::DrawnForTests;
 
 /// The voxel the documents here are resampled to: twice their own, which is
 /// the least work there is that changes everything.
@@ -114,6 +116,15 @@ fn let_it_land(app: &mut Hani, hold: Hold) {
     settle_long_work(app);
 }
 
+/// The next frame ends the work and says why, with its worker still held.
+#[track_caller]
+fn it_ends_now(app: &mut Hani, says: &str) {
+    assert!(asks_for_frames(app), "no frame would come to end it");
+    update(app, Message::Frame);
+    assert!(!app.long_work.is_running(), "it goes on: {}", app.status);
+    assert!(app.status.ends_with(says), "{}", app.status);
+}
+
 /// Let the worker go and have its answer come, with a frame after it, while
 /// something it has to wait for is up: it is still to land, and asks for no
 /// frame till then.
@@ -121,7 +132,8 @@ fn let_it_come_and_wait(app: &mut Hani, hold: Hold) {
     drop(hold);
     app.long_work.wait_for_the_answer();
     update(app, Message::Frame);
-    assert!(app.long_work.is_running(), "it did not wait: {}", app.status);
+    let waits = app.long_work.is_running() || app.long_work.put_by.is_some();
+    assert!(waits, "it did not wait: {}", app.status);
     assert!(!asks_for_frames(app), "it asks for frames, which cannot end the wait");
 }
 
@@ -134,14 +146,15 @@ fn asks_for_frames(app: &Hani) -> bool {
 fn it_lands_now(app: &mut Hani) {
     assert!(asks_for_frames(app), "no frame would come to take it");
     update(app, Message::Frame);
-    assert!(!app.long_work.is_running(), "it still waits: {}", app.status);
+    let waits = app.long_work.is_running() || app.long_work.put_by.is_some();
+    assert!(!waits, "it still waits: {}", app.status);
 }
 
 /// Have the work that waits have taken so long, so that no test of what is
 /// said of it reads a clock.
 fn it_took(app: &mut Hani, time: Duration) {
-    let Some(Running { answer: Answer::Here(Some(done)), .. }) = &mut app.long_work.running else {
-        panic!("none waits: {}", app.status);
+    let Some(Running { answer: Answer::Here(Some(done)), .. }) = &mut app.long_work.put_by else {
+        panic!("none is put by: {}", app.status);
     };
     done.took = time;
 }
@@ -193,9 +206,81 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
     }
 }
 
-/// A change to anything the resample was made from, while it runs, and the
-/// result is not laid over it: the document is as the change left it, and
-/// the status line says so.
+/// A mesh of the old model that no frame has uploaded yet when the new one
+/// lands is not drawn after it. It is one at a place where the new model has
+/// no brick, as a model of some size has them; on this small one it is queued
+/// by hand. What is drawn is what the document is meshed to afresh.
+#[test]
+fn a_mesh_of_the_old_model_still_queued_is_not_drawn_after_it_lands() {
+    let mut app = two_bodies();
+    let mut now = DrawnForTests::new();
+    app.shared.apply_for_tests(&mut now);
+    let hold = resampling(&mut app);
+    let (body, coord) = *now.keys().next().expect("something is drawn");
+    let (mut queued, far) = (None, BrickCoord::new(900, coord.0.y, coord.0.z));
+    app.rebuild_view();
+    app.shared.drain_pending_for_tests(|_, _, mesh| {
+        if !mesh.is_empty() {
+            queued = Some(mesh.clone());
+        }
+    });
+    app.shared.publish(body, far, queued.expect("a mesh of the old model"));
+    let_it_land(&mut app, hold);
+    assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
+    app.shared.apply_for_tests(&mut now);
+    assert!(!now.contains_key(&(body, far)), "a brick of the old model is drawn over the new");
+
+    let mut afresh = DrawnForTests::new();
+    app.rebuild_everything();
+    app.shared.apply_for_tests(&mut afresh);
+    assert!(!afresh.is_empty() && now == afresh, "another mesh is drawn");
+}
+
+/// What a body keeps of its mask and its paint, so as not to read them all at
+/// every move (`hani_core`'s `volume/kept.rs`), is right in one that is set
+/// down from beside the window: the card says what it says of the same body
+/// read from a file, and a stroke of each folds what it kept, where the
+/// engine's contract counts it afresh.
+#[test]
+fn what_a_body_keeps_of_its_mask_and_paint_is_right_when_it_lands() {
+    let folder = Scratch::new("long-work-kept");
+    let path = folder.join("landed.hani");
+    let fills = |app: &Hani| -> Vec<f32> {
+        app.doc.bodies().map(|(_, volume)| volume.mask_fill()).collect()
+    };
+    for message in both() {
+        let mut app = two_bodies();
+        app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
+        app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+        update(&mut app, message.clone());
+        settle_long_work(&mut app);
+        assert!(!app.status.contains("not "), "{}", app.status);
+        app.save_project(&path);
+        let mut read = with_ball(5.0);
+        read.open_project(&path);
+        assert!(fills(&app).iter().all(|fill| *fill > 0.0), "{message:?}: no mask, so no test");
+        assert_eq!(fills(&app), fills(&read), "{message:?}");
+
+        for body in [app.doc.active(), another(&app)] {
+            // The two are in one place: alone, a press is this one's.
+            update(&mut app, Message::BodySelected(body));
+            update(&mut app, Message::SoloEntered(body));
+            update(&mut app, Message::ToolChanged(Tool::Mask));
+            stroke(&mut app, -30.0);
+            update(&mut app, Message::ToolChanged(Tool::Sculpt));
+            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+            update(&mut app, Message::Painting(PaintingMessage::Colour([10, 200, 30])));
+            stroke(&mut app, -30.0);
+        }
+        app.save_project(&path);
+        read.open_project(&path);
+        assert_eq!(fills(&app), fills(&read), "{message:?}, after a stroke of each");
+    }
+}
+
+/// A change to anything the resample was made from, while it runs, ends it in
+/// the next frame, with the worker still at it: the document is as the change
+/// left it, the status line says so, and another may be begun at once.
 #[test]
 fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
     type Change = fn(&mut Hani);
@@ -254,12 +339,18 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
         let changed = in_a_file(&app);
         assert!(changed != before, "{what}: nothing changed: {}", app.status);
         let (voxel, entries) = (app.doc.voxel_size(), app.history.stats());
-        let_it_land(&mut app, hold);
+        it_ends_now(&mut app, THROWN_AWAY);
 
-        assert_eq!(app.status, THROWN_AWAY, "{what}");
         assert_eq!(app.doc.voxel_size(), voxel, "{what}");
         assert_same_bytes(&in_a_file(&app), &changed, what);
         assert_eq!(app.history.stats(), entries, "{what}: the history went with it");
+        let _ = app.end_gestures();
+        let finer = voxel / 0.8;
+        update(&mut app, Message::Resample(finer));
+        assert!(app.long_work.is_running(), "{what}: {}", app.status);
+        drop(hold);
+        settle_long_work(&mut app);
+        assert_eq!(app.doc.voxel_size(), finer, "{what}: {}", app.status);
     }
 }
 
@@ -350,10 +441,10 @@ fn the_layer_chosen_while_it_runs_is_the_one_in_hand_after() {
     }
 }
 
-/// An answer that comes under a stroke waits for its end, and is then of a
-/// body that has changed: the stroke is whole, and one entry.
+/// A stroke begun while it runs, or when its answer is about to be taken, ends
+/// it, and is not ended by it: the stroke is whole, and one entry.
 #[test]
-fn an_answer_waits_for_the_stroke_in_hand() {
+fn a_stroke_ends_it_and_goes_on() {
     for message in [Message::Resample(COARSER), Message::SmoothBody(SmoothBodyMessage::Applied)] {
         let mut app = two_bodies();
         let hold = app.long_work.hold_the_next();
@@ -368,7 +459,7 @@ fn an_answer_waits_for_the_stroke_in_hand() {
             let position = middle + Vector::new(6.0 * step as f32, 0.0);
             pointer(&mut app, PointerEvent::Moved { position, size: SIZE });
             update(&mut app, Message::Frame);
-            assert!(app.long_work.is_running(), "{message:?} was put down under the stroke");
+            assert!(!app.long_work.is_running(), "{message:?} goes on under the stroke");
             assert!(app.drag.is_some(), "{message:?} ended the stroke");
         }
         button_up(&mut app);
@@ -496,7 +587,7 @@ fn a_worker_that_dies_behind_the_workbench_is_no_bar_there() {
     hold.have_it_die();
     settle_long_work(&mut app);
     assert!(app.on_the_bench());
-    assert_eq!(app.status, "not resampled: the resampling stopped");
+    assert!(app.status.ends_with("not resampled: the resampling stopped"), "{}", app.status);
     update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
     settle_long_work(&mut app);
     assert!(app.status.starts_with("smoothed "), "{}", app.status);
@@ -547,7 +638,7 @@ fn a_save_while_it_runs_is_of_the_document_as_it_is() {
 }
 
 /// New while it runs is a new document at once: what was being made is not
-/// put in it, and until its worker is done another is refused.
+/// put in it, and another may be begun though its worker has not ended.
 #[test]
 fn a_new_sculpt_while_it_runs_is_left_alone() {
     let mut app = two_bodies();
@@ -556,12 +647,15 @@ fn a_new_sculpt_while_it_runs_is_left_alone() {
     update(&mut app, Message::NewSculpt);
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
     let new = in_a_file(&app);
-    update(&mut app, Message::Resample(1.0));
-    assert_eq!(app.status, "still resampling to 0.500 mm");
-    let_it_land(&mut app, hold);
-    assert_eq!(app.status, THROWN_AWAY);
+    it_ends_now(&mut app, THROWN_AWAY);
     assert_same_bytes(&in_a_file(&app), &new, "the new document");
     assert!(!app.unsaved, "a work thrown away marked the new document");
+    update(&mut app, Message::Resample(1.0));
+    settle_long_work(&mut app);
+    assert!(app.status.starts_with("resampled to 1.000 mm"), "{}", app.status);
+    drop(hold);
+    update(&mut app, Message::Frame);
+    assert_eq!(app.doc.voxel_size(), 1.0, "the first came after all: {}", app.status);
 }
 
 /// Open while it runs, of a file with the same bodies under the same rows:
@@ -577,8 +671,9 @@ fn a_file_opened_while_it_runs_is_left_alone() {
     let hold = resampling(&mut app);
     app.open_project(&path);
     let opened = in_a_file(&app);
-    let_it_land(&mut app, hold);
-    assert_eq!(app.status, THROWN_AWAY);
+    it_ends_now(&mut app, THROWN_AWAY);
+    assert!(app.status.starts_with("opened "), "what Open said is gone: {}", app.status);
+    drop(hold);
     assert_same_bytes(&in_a_file(&app), &opened, "the document opened");
     assert!(!app.unsaved, "a work thrown away marked the document opened");
 }
@@ -616,7 +711,7 @@ fn it_shares_its_work_out_on_a_pool_of_its_own() {
     };
     let begun = app.begin_long_work(words, Of::Document, move |_| {
         send.send(workers()).expect("the test waits");
-        Box::new(|_, _| ())
+        Some(Box::new(|_, _| ()))
     });
     assert!(begun.is_some(), "{}", app.status);
     let theirs = waited_for("the work", move || theirs.recv()).expect("the work was done");
@@ -734,10 +829,10 @@ fn how_far_it_is_does_not_hide_what_was_said_meanwhile() {
 }
 
 /// The workbench sets the document aside. An answer that comes meanwhile is
-/// not judged against the piece on it: it waits, the piece is left alone,
-/// and it is put in the document when that is back. Another work asked for
-/// meanwhile is refused by saying that this one is done and waits, and what is
-/// said of it at last is how long it took to do, whatever it waited.
+/// not judged against the piece on it: it is put by, the piece is left alone,
+/// and it is put in the document when that is back. A work on the piece may
+/// be done meanwhile, and ends with the piece if the bench is left first; and
+/// what is said of the one put by is how long it took, whatever it waited.
 #[test]
 fn an_answer_waits_for_the_workbench_to_be_left() {
     for message in both() {
@@ -752,10 +847,15 @@ fn an_answer_waits_for_the_workbench_to_be_left() {
         assert!(app.on_the_bench(), "{}", app.status);
         let piece = in_a_file(&app);
         let_it_come_and_wait(&mut app, hold);
-        update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
-        assert!(app.status.ends_with(": done, waiting for the model"), "{}", app.status);
         assert_same_bytes(&in_a_file(&app), &piece, "the piece on the bench");
+        update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
+        settle_long_work(&mut app);
+        assert!(app.status.starts_with("smoothed "), "{}", app.status);
+        assert!(in_a_file(&app) != piece, "the piece was not smoothed");
         it_took(&mut app, Duration::from_secs(7));
+        let _unfinished = app.long_work.hold_the_next();
+        update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
+        assert!(app.long_work.is_running(), "{}", app.status);
         bench(&mut app, WorkbenchMessage::Left);
         it_lands_now(&mut app);
         assert!(!app.status.contains("not "), "{}", app.status);
@@ -775,7 +875,7 @@ fn a_change_made_before_the_workbench_is_one_after_it() {
     let_it_come_and_wait(&mut app, hold);
     bench(&mut app, WorkbenchMessage::Left);
     it_lands_now(&mut app);
-    assert_eq!(app.status, THROWN_AWAY);
+    assert!(app.status.ends_with(THROWN_AWAY), "{}", app.status);
     assert_same_bytes(&in_a_file(&app), &changed, "the document");
 }
 
@@ -864,4 +964,219 @@ fn a_save_from_the_workbench_is_of_the_model_as_it_is() {
     it_lands_now(&mut app);
     assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
     assert!(app.unsaved, "the resample is not marked to be saved");
+}
+
+/// Between leaving the bench and the frame that lands what was put by, no
+/// other work is begun: it would change the document under it, and lose it.
+#[test]
+fn what_was_put_by_is_not_lost_to_a_press_before_it_lands() {
+    let mut app = two_bodies();
+    let hold = resampling(&mut app);
+    bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
+    let_it_come_and_wait(&mut app, hold);
+    bench(&mut app, WorkbenchMessage::Left);
+    update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
+    assert!(app.status.ends_with(": done, waiting for the model"), "{}", app.status);
+    it_lands_now(&mut app);
+    assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
+}
+
+/// A work that a change has ended bars no other, though no frame has come to
+/// say that it is over.
+#[test]
+fn a_work_that_is_over_refuses_nothing_before_the_frame_that_says_so() {
+    let mut app = two_bodies();
+    let _held = resampling(&mut app);
+    update(&mut app, Message::MaskAllApplied);
+    assert!(app.long_work.is_running(), "a frame has come: {}", app.status);
+    update(&mut app, Message::Resample(1.0));
+    assert_eq!(app.status, "resampling to 1.000 mm");
+    settle_long_work(&mut app);
+    assert_eq!(app.doc.voxel_size(), 1.0, "{}", app.status);
+}
+
+/// Stop, on either: the document is as it was, the status line says so, what
+/// was copied is let go, and the next may be begun with the first worker still
+/// at its last piece. A stop that comes when the work is over does nothing.
+#[test]
+fn stop_ends_it_and_leaves_the_document() {
+    for message in both() {
+        let mut app = two_bodies();
+        app.unsaved = false;
+        let before = in_a_file(&app);
+        let hold = app.long_work.hold_the_next();
+        update(&mut app, message.clone());
+        update(&mut app, Message::Frame);
+        update(&mut app, Message::LongWorkStopped);
+        assert!(!app.long_work.is_running());
+        assert!(app.status.ends_with(": stopped"), "{}", app.status);
+        assert!(app.status.contains("not "), "{}", app.status);
+        assert_same_bytes(&in_a_file(&app), &before, "the document");
+        assert!(!app.unsaved && !asks_for_frames(&app), "{message:?}");
+
+        update(&mut app, message.clone());
+        settle_long_work(&mut app);
+        assert!(!app.status.contains("not "), "{}", app.status);
+        drop(hold);
+        let (landed, said) = (in_a_file(&app), app.status.clone());
+        update(&mut app, Message::LongWorkStopped);
+        update(&mut app, Message::Frame);
+        assert_eq!(app.status, said, "a stop with nothing to stop");
+        assert_same_bytes(&in_a_file(&app), &landed, "what landed");
+    }
+}
+
+/// A stop pressed when the answer has come, and no frame has taken it: it is
+/// stopped, and nothing lands.
+#[test]
+fn a_stop_as_the_work_ends_is_a_stop() {
+    let mut app = two_bodies();
+    let before = in_a_file(&app);
+    let hold = resampling(&mut app);
+    hold.let_it_work();
+    drop(hold);
+    update(&mut app, Message::LongWorkStopped);
+    update(&mut app, Message::Frame);
+    assert_eq!(app.status, "not resampled: stopped");
+    assert_same_bytes(&in_a_file(&app), &before, "the document");
+}
+
+/// What a stopped work holds is let go when its worker has heard, and it
+/// hears by its progress.
+#[test]
+fn a_stopped_work_hears_it_and_lets_go_of_what_it_holds() {
+    let mut app = two_bodies();
+    let (held, let_go) = mpsc::channel::<()>();
+    let words = Words {
+        doing: "waiting".into(),
+        not_done: "not waited".into(),
+        stopped: "it died",
+        changed: "it changed",
+    };
+    app.begin_long_work(words, Of::Document, move |progress| {
+        let _held = held;
+        while !progress.is_stopped() {
+            std::thread::yield_now();
+        }
+        None
+    });
+    update(&mut app, Message::LongWorkStopped);
+    let gone = waited_for("the worker to end", move || let_go.recv());
+    assert!(gone.is_err(), "nothing was sent");
+}
+
+/// A panic in the work is reported as a work's, whichever of its threads it is
+/// on: its own, or one of its pool.
+#[test]
+fn every_thread_of_it_has_the_name_a_report_goes_by() {
+    let mut app = two_bodies();
+    let (send, names) = mpsc::channel();
+    let words = Words {
+        doing: "naming".into(),
+        not_done: "not named".into(),
+        stopped: "it died",
+        changed: "it changed",
+    };
+    app.begin_long_work(words, Of::Document, move |_| {
+        let name = || std::thread::current().name().map(str::to_string);
+        let _ = send.send(name());
+        for theirs in rayon::broadcast(|_| name()) {
+            let _ = send.send(theirs);
+        }
+        None
+    });
+    let names: Vec<_> = waited_for("the names", move || names.iter().collect());
+    assert!(names.len() > 1, "only {} threads were asked", names.len());
+    for name in names {
+        assert_eq!(name.as_deref(), Some(crate::crash::OUTLIVED));
+    }
+}
+
+/// The button is beside the progress for as long as there is something to
+/// stop, sends the stop, and says of what in its tip.
+#[test]
+fn the_status_line_has_a_stop_while_it_runs() {
+    if pressing::stands_down("the status line's Stop") {
+        return;
+    }
+    let mut app = two_bodies();
+    assert!(!pressing::Screen::of(app.status_bar()).shows("Stop"));
+    let hold = resampling(&mut app);
+    {
+        let mut screen = pressing::Screen::of(app.status_bar());
+        assert!(screen.has_tip("Stop resampling to 0.500 mm"));
+        let said = screen.press("Stop");
+        assert!(matches!(said[..], [Message::LongWorkStopped]), "{said:?}");
+    }
+    let_it_land(&mut app, hold);
+    assert!(!pressing::Screen::of(app.status_bar()).shows("Stop"));
+}
+
+/// A body turned by the gizmo while a resample runs may yet be put back by
+/// Escape, and then it is the very body the work was of: it lands.
+#[test]
+fn a_gizmo_put_back_has_changed_nothing() {
+    for put_back in [true, false] {
+        let mut app = two_bodies();
+        update(&mut app, Message::ToolChanged(Tool::Transform));
+        let hold = resampling(&mut app);
+        let mut gizmo = app.gizmo.expect("the gizmo is armed");
+        gizmo.placement.translation += glam::Vec3::X * 5.0;
+        app.gizmo = Some(gizmo);
+        app.rebake_gizmo();
+        assert!(app.gizmo_base.is_some(), "nothing was baked: {}", app.status);
+        update(&mut app, Message::Frame);
+        assert!(app.long_work.is_running(), "it was not waited for: {}", app.status);
+        app.disarm_gizmo(!put_back);
+        if put_back {
+            let_it_land(&mut app, hold);
+            assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
+        } else {
+            it_ends_now(&mut app, THROWN_AWAY);
+        }
+    }
+}
+
+/// Meshes made for a window that has changed since, creases shown or a folder
+/// made to combine, are not drawn: what is drawn is what the document is
+/// meshed to there and then.
+#[test]
+fn meshes_made_ahead_are_not_drawn_where_they_are_no_longer_right() {
+    let combined = |app: &mut Hani| {
+        let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect("a folder").id;
+        update(app, Message::Boolean(super::super::BooleanMessage::Combine(folder)));
+        assert!(app.doc.has_booleans(), "{}", app.status);
+    };
+    let creases = |app: &mut Hani| update(app, Message::ShowCavityToggled);
+    type Change<'a> = &'a dyn Fn(&mut Hani);
+    let changes: [(&str, Change<'_>); 2] = [("creases", &creases), ("a folder", &combined)];
+    for (what, change) in changes {
+        for message in both() {
+            let mut app = two_bodies();
+            // A folder made while it runs would end a resample.
+            update(&mut app, Message::BodyGrouped);
+            let hold = app.long_work.hold_the_next();
+            update(&mut app, message.clone());
+            hold.let_it_work();
+            change(&mut app);
+            let was = drawn(&app);
+            let_it_land(&mut app, hold);
+            if app.status.contains("not smoothed") {
+                // The history is what a Smooth adds its entry to.
+                continue;
+            }
+            assert!(!app.status.contains("not "), "{what}, {message:?}: {}", app.status);
+            let mut now = was;
+            if app.shared.take_pool_reset_for_tests() {
+                now.clear();
+            }
+            now.extend(drawn(&app));
+            app.rebuild_everything();
+            let mut afresh = drawn(&app);
+            now.retain(|_, mesh| !mesh.is_empty());
+            afresh.retain(|_, mesh| !mesh.is_empty());
+            assert!(!afresh.is_empty(), "{what}, {message:?}");
+            assert!(now == afresh, "{what}, {message:?}: another mesh is drawn");
+        }
+    }
 }

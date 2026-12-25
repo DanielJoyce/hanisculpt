@@ -29,7 +29,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::body::{Document, Node, NodeId};
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::brick::{Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::tally::{self, Grid, Part};
 use crate::undo::Change;
 use crate::volume::Volume;
@@ -268,31 +268,35 @@ impl Tile {
         Tile(Brick::Uniform(OUTSIDE))
     }
 
-    fn of(brick: Option<&Brick>) -> TileView<'_> {
-        match brick {
-            None => TileView::Uniform(OUTSIDE),
-            Some(Brick::Uniform(value)) => TileView::Uniform(*value),
-            Some(Brick::Dense(data)) => TileView::Dense(data),
+    /// `self = op(self, operand)`, voxel by voxel, an absent operand being
+    /// one with nothing in it.
+    ///
+    /// **Where one of the two has nothing in it the voxels are not gone over
+    /// where the result is a brick there is**: what is added to nothing is the
+    /// operand's own brick, and nothing added or cut leaves what is held. The
+    /// voxels are shared and the same to the bit, since a soft join is hard
+    /// there ([`BoolOp::apply_soft`]). A shape set down on a body is a folder
+    /// of the two, and is nowhere near most of the body's bricks: each was
+    /// written out again, 4,610 of them on the body the operations are
+    /// measured on (issue 667).
+    fn apply(&mut self, op: BoolOp, soft: f32, operand: Option<&Brick>) {
+        let nothing = |brick: &Brick| matches!(brick, Brick::Uniform(value) if *value >= OUTSIDE);
+        let operand = operand.unwrap_or(&Brick::Uniform(OUTSIDE));
+        if op != BoolOp::Keep && nothing(operand) {
+            return;
         }
-    }
-
-    fn view(&self) -> TileView<'_> {
-        Tile::of(Some(&self.0))
-    }
-
-    /// `self = op(self, operand)`, voxel by voxel.
-    fn apply(&mut self, op: BoolOp, soft: f32, operand: TileView<'_>) {
         match (&mut self.0, operand) {
-            (Brick::Uniform(held), TileView::Uniform(value)) => {
-                *held = op.apply_soft(*held, value, soft);
+            (held, operand) if op == BoolOp::Add && nothing(held) => *held = operand.clone(),
+            (Brick::Uniform(held), Brick::Uniform(value)) => {
+                *held = op.apply_soft(*held, *value, soft);
             }
-            (held, TileView::Uniform(value)) => {
+            (held, Brick::Uniform(value)) => {
                 for held in held.make_dense() {
-                    *held = op.apply_soft(*held, value, soft);
+                    *held = op.apply_soft(*held, *value, soft);
                 }
             }
-            (held, TileView::Dense(data)) => {
-                for (held, value) in held.make_dense().iter_mut().zip(data) {
+            (held, Brick::Dense(data)) => {
+                for (held, value) in held.make_dense().iter_mut().zip(data.iter()) {
                     *held = op.apply_soft(*held, *value, soft);
                 }
             }
@@ -317,12 +321,6 @@ impl Tile {
             brick => Some(brick),
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum TileView<'a> {
-    Uniform(f32),
-    Dense(&'a [f32; BRICK_VOXELS]),
 }
 
 /// Why a boolean group was not baked.
@@ -490,7 +488,7 @@ impl Document {
     }
 
     /// Whether any folder combines, or a result is still held.
-    fn has_booleans(&self) -> bool {
+    pub fn has_booleans(&self) -> bool {
         !self.booleans.results.is_empty()
             || self.booleans.states.values().any(|state| state.combines)
     }
@@ -506,10 +504,10 @@ impl Document {
             return;
         };
         if let Some(volume) = node.volume() {
-            tile.apply(op, soft, Tile::of(volume.brick(coord)));
+            tile.apply(op, soft, volume.brick(coord));
         } else if self.combines(id) {
             let brick = self.booleans.results.get(&id).and_then(|result| result.brick(coord));
-            tile.apply(op, soft, Tile::of(brick));
+            tile.apply(op, soft, brick);
         } else {
             let mut plain = Tile::nothing();
             for child in self.children_of(id) {
@@ -517,7 +515,7 @@ impl Document {
                     self.join_operand(child, coord, BoolOp::Add, 0.0, &mut plain);
                 }
             }
-            tile.apply(op, soft, plain.view());
+            tile.apply(op, soft, Some(&plain.0));
         }
     }
 
@@ -786,7 +784,7 @@ impl Volume {
         for coord in coords {
             let mut tile =
                 self.brick(coord).map_or_else(Tile::nothing, |brick| Tile(brick.clone()));
-            tile.apply(op, soft, Tile::of(other.brick(coord)));
+            tile.apply(op, soft, other.brick(coord));
             self.put_brick_recording(coord, tile.into_brick());
         }
     }
@@ -797,7 +795,7 @@ mod tests {
     use glam::{IVec3, Vec3};
 
     use super::*;
-    use crate::brick::{INSIDE, OUTSIDE};
+    use crate::brick::BRICK_VOXELS;
     use crate::undo::{Entry, History};
 
     const VOXEL: f32 = 0.5;
@@ -841,6 +839,96 @@ mod tests {
     fn refresh(doc: &mut Document) {
         let mut dirty = Vec::new();
         doc.take_dirty(&mut dirty);
+    }
+
+    /// The voxels of a brick, by their bits.
+    fn bits(brick: &Brick) -> Vec<u32> {
+        let values = brick.clone().make_dense().to_vec();
+        values.into_iter().map(f32::to_bits).collect()
+    }
+
+    /// **A tile and an operand come to what each voxel's own join comes to,**
+    /// to the bit: nothing, a solid, a brick of one value and one of a surface
+    /// or of three, each with each, by each operation, hard and soft.
+    #[test]
+    fn a_brick_is_joined_as_its_voxels_are() {
+        let dense = |of: fn(usize) -> f32| {
+            let mut brick = Brick::Uniform(OUTSIDE);
+            for (index, value) in brick.make_dense().iter_mut().enumerate() {
+                *value = of(index).clamp(INSIDE, OUTSIDE);
+            }
+            brick
+        };
+        let bricks = [
+            Brick::Uniform(OUTSIDE),
+            Brick::Uniform(INSIDE),
+            Brick::Uniform(1.25),
+            dense(|index| (index % 32) as f32 * 0.4 - 5.0),
+            dense(|index| (index / 1024) as f32 * -0.3 + 4.0),
+            dense(|_| OUTSIDE),
+        ];
+        for op in BoolOp::ALL {
+            for soft in [0.0, 1.0, 3.0] {
+                for (one, held) in bricks.iter().enumerate() {
+                    for (other, operand) in bricks.iter().enumerate() {
+                        let mut tile = Tile(held.clone());
+                        tile.apply(op, soft, Some(operand));
+                        let each = |index| {
+                            op.apply_soft(at(held, index), at(operand, index), soft).to_bits()
+                        };
+                        let want: Vec<u32> = (0..BRICK_VOXELS).map(each).collect();
+                        assert!(bits(&tile.0) == want, "{op:?}, {soft}: {one} with {other}");
+                    }
+                }
+                let (mut absent, mut nothing) = (Tile(bricks[3].clone()), Tile(bricks[3].clone()));
+                absent.apply(op, soft, None);
+                nothing.apply(op, soft, Some(&bricks[0]));
+                assert!(bits(&absent.0) == bits(&nothing.0), "{op:?}, {soft}: absent");
+            }
+        }
+    }
+
+    fn at(brick: &Brick, index: usize) -> f32 {
+        match brick {
+            Brick::Uniform(value) => *value,
+            Brick::Dense(values) => values[index],
+        }
+    }
+
+    /// **A folder's result holds the body's own bricks where nothing else in
+    /// it is near**, and not a copy of each: a shape set down on a corner of a
+    /// large body is such a folder. So is a cut's.
+    #[test]
+    fn a_result_shares_the_bricks_only_one_row_reaches() {
+        for op in [BoolOp::Add, BoolOp::Cut] {
+            let mut doc = Document::from_volume(ball(Vec3::ZERO, 24.0));
+            let body = doc.active();
+            let shape = doc.insert_body(1, 0, "Shape", ball(Vec3::X * 24.0, 3.0));
+            let (folder, _) = doc.group(body, "Group").expect("room for a folder");
+            doc.move_to_folder(shape, Some(folder)).expect("moved");
+            doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 });
+            doc.set_bool_state(shape, BoolState { combines: false, op, blend: 2 });
+            refresh(&mut doc);
+            let volume = |id| doc.node(id).and_then(Node::volume).expect("a body");
+            let result = doc.boolean_result(folder).expect("a result");
+            let (mut shared, mut written) = (0, 0);
+            for coord in volume(body).brick_coords() {
+                let own = volume(body).brick(coord);
+                let (Some(Brick::Dense(own)), Some(Brick::Dense(shown))) =
+                    (own, result.brick(coord))
+                else {
+                    continue;
+                };
+                let same = std::ptr::eq(own.as_slice(), shown.as_slice());
+                if volume(shape).brick(coord).is_none() {
+                    assert!(same, "{op:?}: {coord:?} was written out again");
+                    shared += 1;
+                } else {
+                    written += usize::from(!same);
+                }
+            }
+            assert!(shared > 20 && written > 0, "{op:?}: {shared} shared, {written} written");
+        }
     }
 
     /// The order is the order applied: A + B − C cuts C out of both, and

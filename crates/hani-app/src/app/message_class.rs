@@ -843,6 +843,7 @@ impl Message {
             | Message::PreferencesClosed
             | Message::ShortcutsOpened
             | Message::ShortcutsClosed
+            | Message::LongWorkStopped
             | Message::Help(..)
             | Message::About(..)
             | Message::Boolean(..)
