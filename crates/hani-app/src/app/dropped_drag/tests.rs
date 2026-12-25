@@ -10,7 +10,8 @@
 
 use super::super::row_tests::{self, CENTRE, drag, held, line, moved, released};
 use super::super::test_support::{
-    BodyBytes, Scratch, body_bytes, digest, key_repeat_event, key_window_event, update, with_ball,
+    BodyBytes, Scratch, body_bytes, digest, field_kept, key_repeat_event, key_window_event, update,
+    with_ball,
 };
 use super::super::{DragKind, Hani, Tool};
 use crate::app::adding::Insert;
@@ -262,7 +263,7 @@ fn the_next_stroke_is_its_own(app: &mut Hani, case: &str) {
     assert_eq!(after.entries, before.entries + 1, "{case}: the next stroke is not one entry");
     update(app, Message::Undo);
     assert_eq!(
-        digest(app),
+        field_kept(app),
         before.body.field,
         "{case}: one undo of the next stroke took more or less"
     );
