@@ -6163,11 +6163,24 @@ largest frame of a stroke, of paint or of a Move is 2.2 to 5.3 MiB of the 8, and
 every operation on a whole body is one frame of 65 to 384 (the ticket has them
 all). Now
 a block that finds no part back goes by `write_buffer`, as every block did
-before, and the parts are taken up again as they come back. Not measured on a
-card yet: the machine it was written on has none. On its software adapter the
-ball takes 69.9 ms on the thread, and 75.0 with the wait, which are within each
-other's spread. The probe has a row for it, *upload_brick, the card asleep*,
-which leaves the card alone for 3 s before each run:
+before, and the parts are taken up again as they come back.
+
+Measured with `benches/uploads.rs` on a GTX 1650 Ti (Vulkan), the machine alone,
+one run of each: the whole ball, 21,654 blocks and 275.6 MB, in ms on the drawing
+thread, with the spread, and then until the card is done. The second row leaves
+the card alone for 3 s before each run:
+
+| Row | Before, with the wait | After |
+|---|---|---|
+| upload_brick | 54.23 (53.97 to 54.56), 55.40 | 53.19 (52.77 to 53.49), 57.63 |
+| upload_brick, the card asleep | 135.25 (133.64 to 138.26), 138.60 | 88.60 (69.73 to 93.61), 150.39 |
+| 293 blocks, 10.2 MB | 1.75, 2.65 | 1.69, 2.55 |
+| 681 blocks, 22.2 MB | 3.64, 4.88 | 3.67, 4.95 |
+
+So with the card awake it is level, and with the card asleep the thread is held
+89 ms where it was 135. The card is then done 12 ms later than before, which
+nothing on this thread waits for. The cuts and the other operations were not
+timed again.
 
 ```
 HANI_CARGO_ALONE=1 scripts/cargo-serial.sh bench -p hani-gpu --bench uploads
