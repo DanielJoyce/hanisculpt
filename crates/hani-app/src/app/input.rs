@@ -328,6 +328,7 @@ impl Hani {
             || self.about_open
             // See `app/shelf.rs`.
             || self.shelf.open
+            || self.shelf.taken.is_some()
             // See `app/snip.rs`.
             || self.snipping()
             || self.confirm.is_some()
@@ -371,11 +372,10 @@ impl Hani {
                     self.welcome = false;
                     return Task::none();
                 }
-                // The same for the two cards of the menus, which hold
-                // nothing typed either.
-                if self.shortcuts || self.preferences {
-                    self.shortcuts = false;
-                    self.preferences = false;
+                // Of two cards that are open, the one that is drawn: this is
+                // the order of `view` in `app/panel.rs`. The keys first,
+                // which hold nothing typed either.
+                if std::mem::take(&mut self.shortcuts) {
                     return Task::none();
                 }
                 // Help, as those. See `app/help.rs`.
@@ -386,8 +386,16 @@ impl Hani {
                 if self.about_escaped() {
                     return Task::none();
                 }
-                // And the browser's card. See `app/shelf.rs`.
+                // A taken name: back to it, which writes nothing. It is over
+                // the browser's card, which is next. See `app/shelf.rs`.
+                if self.shelf.taken.is_some() {
+                    return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
+                }
                 if self.shelf_escaped() {
+                    return Task::none();
+                }
+                // Preferences, under those two.
+                if std::mem::take(&mut self.preferences) {
                     return Task::none();
                 }
                 self.update(Message::MenuClosed)

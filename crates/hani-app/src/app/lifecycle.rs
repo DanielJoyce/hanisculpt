@@ -16,7 +16,7 @@ impl Hani {
         if let Some(kept) = &self.shelf.kept
             && !self.on_the_bench()
         {
-            return format!("{kept}.{PROJECT_EXTENSION}");
+            return format!("{}.{PROJECT_EXTENSION}", kept.name);
         }
         match &self.project_path {
             Some(path) => path
