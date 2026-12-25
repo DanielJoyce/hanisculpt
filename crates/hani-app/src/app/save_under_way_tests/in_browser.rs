@@ -820,6 +820,27 @@ fn a_replace_that_cannot_begin_drops_what_waited() {
     assert_eq!(browser.work(), work, "what was dropped went on");
 }
 
+/// *Cancel* drops what waited there and then, with another save still out: it
+/// does not go ahead once the name that was taken is saved to after all.
+#[test]
+fn cancel_drops_what_waited_with_another_save_still_out() {
+    let mut browser = Browser::new("cancel-with-one-out");
+    let work = browser.work();
+    browser.store("One");
+    browser.store("Two");
+    browser.it.send(Message::NewSculpt);
+    // Not `taken`, which would let the second store go by.
+    browser.tell(is_taken("One"));
+    browser.tell(Message::Shelf(ShelfMessage::NameAgain));
+    // Another tab has freed the name.
+    browser.store("One");
+    // Not run: the next store is begun by it, and there is no browser here.
+    browser.answer("Two", Ok(()));
+    browser.answer_and_run("One", Ok(()));
+    assert_eq!(browser.name(), Some("One"), "{}", browser.status());
+    assert_eq!(browser.work(), work, "what was dropped went on");
+}
+
 /// Two saves whose names are both taken are both asked about, one after the
 /// other, and what waits waits for both.
 #[test]

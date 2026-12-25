@@ -483,9 +483,12 @@ impl Hani {
         self.status = said.join("; ");
     }
 
-    /// The prompt's Save was given up: what the prompt asked about is not
-    /// done.
+    /// The save was given up: neither what the prompt asked about nor what
+    /// was held is done, now or after another save that is still out. The end
+    /// of an update is not dropped, for the reason [`Hani::after_the_saves`]
+    /// gives; no browser has one.
     pub(super) fn drop_what_goes_on(&mut self) -> Task<Message> {
+        self.saves.held.retain(|message| matches!(message, Message::UpdateInstalled(..)));
         if std::mem::take(&mut self.saves.go_on) {
             return self.answer_confirm(ConfirmChoice::Cancel);
         }

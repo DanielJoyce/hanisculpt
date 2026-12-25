@@ -19,11 +19,12 @@
 //!
 //! **A save goes unasked only over what this sculpt is kept as** (issue
 //! 696): [`Kept`], set by an open from here and by a save that went through,
-//! ended by a deletion and with the document. Under any other name the
-//! browser is told to write only if the name is free, and says so if it is
-//! not (`web::store`); then the question is up ([`Hani::taken_card`]). The
-//! store is what is asked, and not the list last drawn, so a name freed or
-//! taken meanwhile, by another tab too, is answered as it is.
+//! ended with the document. A deletion leaves it: what is kept under the
+//! name after one has another stamp. Under any other name the browser is
+//! told to write only if the name is free, and says so if it is not
+//! (`web::store`); then the question is up ([`Hani::taken_card`]). The store
+//! is what is asked, and not the list last drawn, so a name freed or taken
+//! meanwhile, by another tab too, is answered as it is.
 //!
 //! On the desktop none of this is offered: the menu has its own Save. The
 //! messages still run there, for the tests, and the storage answers that

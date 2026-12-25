@@ -1532,7 +1532,7 @@ pub(crate) enum PendingAction {
     /// Open a sculpt kept in the browser, by its name. See `app/shelf.rs`.
     OpenStored(String),
     /// Put the sculpt an [`PendingAction::OpenStored`] fetched in the
-    /// document's place, kept under that name if the store has it still.
+    /// document's place, unsaved if that name has changed in the store since.
     /// See `app/shelf.rs`.
     OpenFetched {
         name: String,

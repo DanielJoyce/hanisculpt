@@ -67,7 +67,7 @@ pub async fn stored() -> Result<Vec<Stored>, String> {
 }
 
 /// What tells a sculpt kept under a name from the next one kept under it:
-/// when it was kept, and always later than what it replaced.
+/// when it was kept, and later than what it replaced, if it replaced any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stamp(pub u64);
 
