@@ -59,8 +59,9 @@ from typing import NamedTuple
 # tests cost"). The engine's was not measured there: 321 s is worked out
 # from one job on an EPYC 9V74 by that model's factor. A runner has been 34 in
 # a hundred slower than its factor, which makes 430 of it, and the cap is that
-# with some room over. Every binary named here must have run. One that is not
-# named is held to OTHERS.
+# with some room over, and 20 s more for the Smooth of issue 274, whose stamps do
+# more in every test that smooths. Every binary named here must have run. One that
+# is not named is held to OTHERS.
 CAPS = {
     "hanisculpt": 1200,
     "hani_core": 475,

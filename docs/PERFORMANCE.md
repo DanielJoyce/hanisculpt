@@ -4681,6 +4681,14 @@ tests about 436, so 455 lets such a runner pass with some 4 in a hundred over
 (arithmetic). The price is that a suite has to grow by about two fifths to be
 seen on a common one.
 
+It went from 455 to 475 s on 2026-12-25, for the Smooth of issue 274. `main`'s
+last five jobs had taken 420 to 445 s of the 455, and one with the new Smooth
+took 470. Its own tests had been made cheaper by about 34 s on the i7 before
+that, and two oracles of the skipping, which smooth too, by about 12 s after:
+they end Smooth's wider move once a frame, as the application does, and find the
+same 16, 17 and 2 strokes with the verdict's reach cut to 0.8. What is left over
+is the brush's: a stamp of it is up to four or five times the work.
+
 No test is let over the limit of 35 s for one test any more. The two that were,
 the drag mirrored twice and the press, count 164 and 109 to 195 thousand million
 by themselves, and by what the first took on an EPYC 7763 when it counted 339
