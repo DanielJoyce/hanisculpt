@@ -413,11 +413,12 @@ impl Hani {
 
         for index in 0..self.stamp_centres.len() {
             let centre = self.stamp_centres[index];
-            let normal = lean_normal(self.doc.active_volume().gradient_world(centre), lean);
+            let normal = self.doc.active_volume().gradient_world(centre);
             // The direction a mask stamp carries is never read -- protection has
             // no add and subtract, the stroke's op says which way it goes -- so
             // `Add` is the value that cannot be wrong rather than a choice.
             let stamp = Stamp::new(centre, normal, BrushDirection::Add)
+                .leaned(lean)
                 .with_pressure(pressure)
                 .with_tangent(tangent);
             // By the stroke, so it fades to nothing at the radius rather
