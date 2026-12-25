@@ -114,6 +114,47 @@ impl HeldBack {
     }
 }
 
+/// A disk that takes the first bytes it is given and does not come back until
+/// the test says so, which is a slow one with no clock in it.
+pub(super) struct StuckDisk {
+    reached: std::sync::mpsc::Sender<()>,
+    let_go: std::sync::mpsc::Receiver<()>,
+}
+
+/// The test's hold on a [`StuckDisk`]: dropped, it lets the disk go.
+pub(super) struct Stuck {
+    reached: Option<std::sync::mpsc::Receiver<()>>,
+    _until: std::sync::mpsc::Sender<()>,
+}
+
+impl StuckDisk {
+    pub(super) fn new() -> (Self, Stuck) {
+        let (reached, is_reached) = std::sync::mpsc::channel();
+        let (until, let_go) = std::sync::mpsc::channel();
+        (Self { reached, let_go }, Stuck { reached: Some(is_reached), _until: until })
+    }
+}
+
+impl Stuck {
+    /// Once the first bytes have come to the disk.
+    pub(super) fn reached(mut self) -> Self {
+        let reached = self.reached.take().expect("it is waited for once");
+        waited_for("the first bytes", move || reached.recv()).expect("the disk was let go of");
+        self
+    }
+}
+
+impl std::io::Write for StuckDisk {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let _ = self.reached.send(());
+        let _ = self.let_go.recv();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Keep the writing thread busy for a moment, so that what has to wait for it
 /// can be seen to have waited: whether the moment is over. It is long beside
 /// what a caller that does not wait does before it looks, and no test passes

@@ -309,6 +309,7 @@ impl Hani {
                 self.mask_amount = 0.0;
                 return;
             }
+            self.make_room_to_change(self.doc.active_volume().mask().bytes() as u64);
             let snapshot = self.doc.active_volume_mut().take_mask();
             self.mask_grab = Some(MaskGrab { body, filter, snapshot });
         } else {
@@ -437,6 +438,7 @@ impl Hani {
             return;
         }
 
+        self.make_room_to_change(mask.bytes() as u64);
         let previous = self.doc.active_volume_mut().replace_mask(mask);
         self.commit_whole_mask(body, previous);
         self.status = format!("{} on {name}", recipe.done());

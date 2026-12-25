@@ -99,6 +99,10 @@ pub(crate) struct Net {
     /// Where this session's autosave writes: a name that held nothing, or
     /// none, when the folder takes no write or every name holds a net.
     writes: Option<PathBuf>,
+    /// Where it wrote until nothing there could be written any more, while
+    /// `writes` is none: the autosave settles its folder again at every
+    /// interval, and comes on when it can (issue 702).
+    lost: Option<PathBuf>,
     /// The nets earlier sessions left that read and are not yet recovered
     /// or discarded, the newest first. The first is offered.
     standing: Vec<PathBuf>,
@@ -108,25 +112,30 @@ impl Net {
     /// Nowhere written and nothing offered: no state folder (the browser
     /// has none).
     pub(crate) const fn off() -> Self {
-        Self { writes: None, standing: Vec::new() }
+        Self { writes: None, lost: None, standing: Vec::new() }
     }
 
     /// Written at `path`, nothing offered: before the start settles it, and
     /// in a test.
     pub(crate) fn at(path: PathBuf) -> Self {
-        Self { writes: Some(path), standing: Vec::new() }
+        Self { writes: Some(path), lost: None, standing: Vec::new() }
     }
 
     /// Nothing written, and the net at `path` offered: for a test of what
     /// Recover or Discard does with it.
     #[cfg(test)]
     pub(crate) fn offering(path: PathBuf) -> Self {
-        Self { writes: None, standing: vec![path] }
+        Self { writes: None, lost: None, standing: vec![path] }
     }
 
     /// Where the autosave writes, if anywhere.
     pub(crate) fn written(&self) -> Option<&Path> {
         self.writes.as_deref()
+    }
+
+    /// Where the autosave writes, or tries to again: what it is due for.
+    pub(super) fn tried(&self) -> Option<&Path> {
+        self.written().or(self.lost.as_deref())
     }
 
     /// Every net that stands, in the order it is offered.
@@ -209,6 +218,7 @@ impl Net {
         let on = freed.parent().is_some_and(crate::files::takes_a_part);
         if on {
             self.writes = Some(freed);
+            self.lost = None;
         }
         on
     }
@@ -340,9 +350,10 @@ pub(super) struct Settled {
 /// `found`, set aside what is refused with `set_aside`, and say where the
 /// autosave writes and what stands. `writing` is where this session's
 /// autosave writes already, if it does: its net is its own and not offered,
-/// and it is written there still while the name is not held. The
-/// application passes [`look`] and [`crate::files::set_aside`]; Recover and
-/// Discard pass a `found` that knows the net they were given was refused.
+/// and it is written there still while the name is not held. With nowhere to
+/// write, that is where it is tried again. The application passes [`look`] and
+/// [`crate::files::set_aside`]; Recover and Discard pass a `found` that knows
+/// the net they were given was refused.
 pub(super) fn settle(
     folder: &Path,
     writing: Option<&Path>,
@@ -384,7 +395,8 @@ pub(super) fn settle(
         let written = std::fs::metadata(path).and_then(|data| data.modified()).ok();
         (std::cmp::Reverse(written), number_of(path))
     });
-    Settled { net: Net { writes, standing }, refusals }
+    let lost = if writes.is_none() { writing.map(Path::to_path_buf) } else { None };
+    Settled { net: Net { writes, lost, standing }, refusals }
 }
 
 /// What `path`, the net name numbered `number`, holds once what `found`

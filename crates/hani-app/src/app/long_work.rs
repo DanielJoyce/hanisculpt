@@ -387,7 +387,7 @@ impl Hani {
             return;
         }
         // It changes the document, on a frame no message warned of.
-        self.give_up_a_crowded_autosave();
+        self.make_room_to_change(0);
         landing(self, took);
     }
 }
