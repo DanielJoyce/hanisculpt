@@ -3373,7 +3373,7 @@ impl Hani {
                 match outcome {
                     // What changed while the update was put in place is
                     // paid as the close pays it (`app/flush.rs`).
-                    Ok(_) => {
+                    Ok(build) => {
                         let flushed = self.flush_settings();
                         // Work unsaved, let go at the ask or done since: the
                         // net is left, to be offered at the next start
@@ -3383,7 +3383,15 @@ impl Hani {
                             // One still being written ends with the process,
                             // and a disk that does not answer is not waited
                             // for without end: the net before it stands.
-                            self.autosave.writer.settle_within(autosave::A_NETS_TIME);
+                            // The new build runs already and this window goes,
+                            // so the update's log is what can tell of it.
+                            if let Err(why) = self.wait_for_the_net() {
+                                crate::update::journal::failed_as_it_closes(
+                                    crate::update::journal::Step::Close,
+                                    Some(build),
+                                    format!("closed without the autosave of unsaved work: {why}"),
+                                );
+                            }
                             return flushed.chain(lifecycle::close_the_window());
                         }
                         return flushed.chain(self.close_for_good());
