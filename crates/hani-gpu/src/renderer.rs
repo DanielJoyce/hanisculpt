@@ -561,6 +561,13 @@ impl SculptRenderer {
         self.pool.upload(device, queue, key, mesh);
     }
 
+    /// Submits the uploads that are still waiting. [`Self::render`] and
+    /// [`Self::render_thumbnail`] do it by themselves: this is for an
+    /// instrument that times the uploads and draws nothing.
+    pub fn send_uploads(&self) {
+        self.pool.send_uploads();
+    }
+
     /// Drop every brick one body owns and give its pool space back.
     ///
     /// For a body that has left the document. The caller must have made sure
