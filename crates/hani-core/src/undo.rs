@@ -51,6 +51,10 @@
 //! no `forget_body`, and no pruning in the middle of the stack. It also
 //! constrains the byte policy: **eviction must stay a prefix or a suffix drop.**
 //!
+//! A resample and a turn of the whole model clear it. A new working size does
+//! not: no voxel changes, and what is held is resized with the document
+//! ([`Document::rescale`]).
+//!
 //! # Two counters, one deque
 //!
 //! A stroke and a deleted body are both bytes, and one number cannot answer
@@ -627,6 +631,29 @@ impl Change {
         }
     }
 
+    /// The change in a document made `factor` times its size: what it holds
+    /// in millimetres. A brick, a mask and a layer of paint are by voxel, and
+    /// their distances in voxels.
+    ///
+    /// Every change by name, so that a new one is asked what it holds.
+    fn rescale(&mut self, factor: f32) {
+        match self {
+            Change::NodeRemoved { node, .. } => node.rescale(factor),
+            Change::WholeVolume { volume, .. } => volume.rescale(factor),
+            Change::SymmetryFrame { frame, .. } => *frame = frame.rescaled(factor),
+            Change::Symmetry { symmetry, .. } => *symmetry = symmetry.rescaled(factor),
+            Change::Bricks { .. }
+            | Change::NodeAdded { .. }
+            | Change::WholeMask { .. }
+            | Change::Outline { .. }
+            | Change::Boolean { .. }
+            | Change::Layers { .. }
+            | Change::LayersAdded { .. }
+            | Change::LayerSettings { .. }
+            | Change::LayersTaken { .. } => {}
+        }
+    }
+
     /// The node this change is about.
     ///
     /// For an outline change that is the first row it actually moved or
@@ -1148,6 +1175,17 @@ impl History {
         keep(self, inverse);
         self.trim();
         UndoOutcome::Applied(touched)
+    }
+
+    /// What it holds, to undo and to redo, at `factor` times its size: called
+    /// by [`Document::rescale`], and by nothing else. What is held is kept on
+    /// the document's lattice, as the bodies in it are.
+    pub(crate) fn rescale(&mut self, factor: f32) {
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            for change in &mut entry.changes {
+                change.rescale(factor);
+            }
+        }
     }
 
     pub fn clear(&mut self) {
@@ -2389,6 +2427,74 @@ mod tests {
             entry.reclaim_bytes() >= resident,
             "the reclaim allowance is not counting the {resident} bytes it is holding"
         );
+    }
+
+    /// A new working size changes the voxel size and no voxel, and undo and
+    /// redo go on over it: whatever they put back is on the document's
+    /// lattice, its bounds and its symmetry's frame where the model has them
+    /// now. Resized between several of each, against the same document gone
+    /// through the same steps and resized after them (issue 769).
+    #[test]
+    fn what_undo_and_redo_put_back_is_at_the_size_the_document_is_now() {
+        fn told(doc: &Document) -> Vec<String> {
+            doc.bodies()
+                .map(|(id, volume)| {
+                    assert_eq!(volume.voxel_size(), doc.voxel_size(), "{id:?} is off the lattice");
+                    let bounds = doc.node(id).expect("a row").bounds();
+                    assert_eq!(bounds, volume.world_bounds(), "{id:?}: the bounds held");
+                    let symmetry = doc.symmetry(id);
+                    let on_lattice = symmetry.frame().origin / doc.voxel_size();
+                    format!(
+                        "{id:?} {:?} {on_lattice:.3?}",
+                        volume.surface_bounds().map(|(a, b)| {
+                            ((a / doc.voxel_size()).round(), (b / doc.voxel_size()).round())
+                        })
+                    )
+                })
+                .collect()
+        }
+        let frame = |x: f32| crate::SymmetryFrame {
+            origin: Vec3::new(x, 0.5, -1.0),
+            rotation: glam::Quat::IDENTITY,
+        };
+        let made = || {
+            let mut doc = Document::new(0.5);
+            let first = doc.active();
+            doc.active_volume_mut().seed_sphere(Vec3::ZERO, 6.0);
+            let mut other = Volume::new(0.5);
+            other.seed_sphere(Vec3::new(20.0, 0.0, 0.0), 4.0);
+            let second = doc.add_body("Body 2", other);
+            doc.set_active(first);
+            let mut history = History::new(DEFAULT_HISTORY_BUDGET);
+            // The first moved, its frame with it, then its frame twice more
+            // and its planes; then the second deleted.
+            let moved = doc.volume(first).expect("a body").shifted(glam::IVec3::new(9, 0, 0));
+            let was = doc.replace_volume(first, moved).expect("a body");
+            let mut changes = vec![Change::WholeVolume { body: first, volume: Box::new(was) }];
+            changes.extend(doc.set_symmetry_frame(first, frame(4.5)));
+            history.push(Entry::new(changes));
+            history
+                .push(Entry::new(doc.set_symmetry_frame(first, frame(2.0)).into_iter().collect()));
+            let planes = crate::Symmetry::OFF.with_axis(crate::MirrorAxis::X, true);
+            history
+                .push(Entry::new(doc.set_symmetry_settings(first, planes).into_iter().collect()));
+            let at = doc.index_of(second).expect("a row");
+            let node = doc.remove(at);
+            history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+            (doc, history)
+        };
+        let (mut doc, mut history) = made();
+        let (mut plain, mut unscaled) = made();
+        let steps = [true, true, true, true, false, false, false, false, true, true, true, true];
+        for (step, back) in steps.into_iter().enumerate() {
+            // Not powers of two, so that a second way to the size would show.
+            doc.rescale([0.7, 1.3, 0.9][step % 3], &mut history);
+            for (doc, history) in [(&mut doc, &mut history), (&mut plain, &mut unscaled)] {
+                let done = if back { undo(history, doc) } else { redo(history, doc) };
+                assert!(matches!(done, UndoOutcome::Applied(_)), "step {step}: {done:?}");
+            }
+            assert_eq!(told(&doc), told(&plain), "step {step}");
+        }
     }
 
     /// Undoing a bake has to give the field back bit for bit, because a bake is

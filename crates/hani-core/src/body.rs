@@ -192,6 +192,14 @@ impl BodyData {
     fn recompute_bounds(&mut self) {
         self.cache.bounds = self.volume.world_bounds();
     }
+
+    /// The body at `factor` times its size, no voxel changed.
+    fn rescale(&mut self, factor: f32) {
+        self.volume.rescale(factor);
+        // Every brick sits somewhere else in the world now, at the same
+        // coordinate, so the box has to be remeasured rather than grown.
+        self.recompute_bounds();
+    }
 }
 
 /// Everything about a node that is NOT its volume: the whole of what rename,
@@ -261,6 +269,14 @@ pub struct Node {
 }
 
 impl Node {
+    /// A row out of its document at `factor` times its size, as
+    /// [`Document::rescale`] has those in it.
+    pub(crate) fn rescale(&mut self, factor: f32) {
+        if let Some(data) = &mut self.body {
+            data.rescale(factor);
+        }
+    }
+
     /// A body row at a chosen depth.
     ///
     /// **The depth is a parameter and not a zero: folders are what had to stop
@@ -1658,14 +1674,22 @@ impl Document {
     /// Free and lossless, exactly as [`Volume::rescale`] is, and applied to
     /// **every** body because the lattice is shared: scaling one body alone
     /// would hand it a lattice its siblings do not have.
-    pub fn rescale(&mut self, factor: f32) {
+    ///
+    /// **And to `history`, the document's own**, which holds bodies and places
+    /// in millimetres that an undo puts back (issue 769). Asked for here so
+    /// that no caller can leave it behind: see [`History::rescale`]. Exact,
+    /// since what is held has the document's voxel size, and takes the same
+    /// product.
+    ///
+    /// [`History::rescale`]: crate::undo::History
+    #[contracts::debug_requires(factor.is_finite() && factor > 0.0)]
+    pub fn rescale(&mut self, factor: f32, history: &mut crate::undo::History) {
         for data in self.bodies_data_mut() {
-            data.volume.rescale(factor);
-            // Every brick sits somewhere else in the world now, at the same
-            // coordinate, so the box has to be remeasured rather than grown.
-            data.recompute_bounds();
+            data.rescale(factor);
         }
+        self.frames.rescale(factor);
         self.voxel_size *= factor;
+        history.rescale(factor);
         debug_assert!(self.lattice_agrees(), "rescale left the bodies on different lattices");
     }
 
@@ -2592,7 +2616,7 @@ mod tests {
     fn rescaling_moves_every_body_onto_the_new_lattice() {
         let mut doc = Document::new(0.5);
         doc.add_body("Body 2", Volume::new(0.5));
-        doc.rescale(2.0);
+        doc.rescale(2.0, &mut crate::undo::History::default());
         assert_eq!(doc.voxel_size(), 1.0);
         for (_, volume) in doc.bodies() {
             assert_eq!(volume.voxel_size(), 1.0, "a body was left on the old lattice");
