@@ -92,8 +92,8 @@ want a word here:
 
 ### 5. Publishing, by the maintainer
 
-- **The run is green.** A run that was cut short can leave a draft without all
-  its packages.
+- **Only a draft from a green run.** One that was cut short can leave a draft
+  without all its packages.
 - **The page has three files,** for Linux, Windows and macOS.
 - **Read the draft's text to its end:** the summary, the downloads and the
   commit, and nothing below that. A code block that is never closed in the
@@ -111,7 +111,8 @@ to `main` too.
 A pull request into `main` puts 0.1.0's packages above the beta's in the README
 (*Get it* and the links at the top), as
 `releases/latest/download/HaniSculpt-Linux-x86_64.tar.gz` and its fellows, which
-GitHub points at the newest release. `SECURITY.md` says which versions are
+GitHub points at the newest release, and the release above the beta on the
+beta's own page (`notes.md` in `release.yml`). `SECURITY.md` says which versions are
 supported, and has two then. Not before Publish: the links lead nowhere until it.
 
 ## A release of mends, 0.1.1
@@ -138,5 +139,9 @@ latest release* unticked when publishing 0.1.1.
   a release says so, under *Know before you start*.
 - **A draft's packages are not signed for the updater,** and the environment
   `release`, which has the key, is limited to `main`.
+- **Whether GitHub compares a commit's workflows with `main` as it is,** or with
+  where the branch left it, is not known: its reference does not say. In the
+  second case a branch that took `main`'s workflows over could still be refused
+  a draft. The first run for 0.1.0 shows it.
 - No release has been made this way. The commands of steps 1 to 3 and of a
   release of mends were tried on a copy of the repository; the draft was not.

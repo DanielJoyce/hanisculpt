@@ -504,25 +504,26 @@ jobs:
           Everything in the asset list below named `update-…` is for the
           built-in updater to fetch; you never need to download one by hand.
 
-          **An open beta, and unsigned.** Both matter to what you are about to see.
+          **This is an open beta,** and neither Microsoft nor Apple has signed it, so
+          Windows and macOS warn you about it.
 
           ## The dialog your OS will show you
 
-          Nothing here is signed by Apple or Microsoft, because those cost money
-          this project does not have yet. Neither warning is about anything being
+          No package has Apple's or Microsoft's signature, because those cost
+          money this project does not have yet. Neither warning is about anything being
           wrong with the download.
 
           - **macOS** will say *"HaniSculpt.app is damaged and can't be opened."*
-            It is not damaged; that is what Gatekeeper says about any unsigned app
-            from the internet. Move it to Applications, then in Terminal run
+            It is not damaged; that is what Gatekeeper says about any app from the
+            internet that Apple has not signed. Move it to Applications, then in Terminal run
             `xattr -dr com.apple.quarantine /Applications/HaniSculpt.app` and
             open it normally.
 
             Not Control+click then Open -- Sequoia removed that. The supported
             route is System Settings > Privacy & Security > **Open Anyway** after
             a failed launch, but it wants an admin password, only offers the
-            button for about an hour afterwards, and an app with no signature at
-            all may not appear there to be excused at all. The quarantine flag is
+            button for about an hour afterwards, and an app Apple has not signed
+            may not appear there to be excused at all. The quarantine flag is
             the one path that does not depend on any of that, and it turns off
             nothing system wide.
           - **Windows** will show *"Windows protected your PC"* from SmartScreen.
@@ -531,21 +532,22 @@ jobs:
 
           ## Known, and worth knowing before you file it
 
-          - **macOS masking renders wrong.** A masked body's tint spreads past the
-            mask and shows a seam between bricks. The geometry is correct and
-            everything else works; this is a difference in how the Metal backend
-            reads a vertex attribute and it is being chased. Linux and Windows are
-            unaffected.
-          - Windows and macOS have **no stylus pressure and no SpaceMouse**. Both
-            are read straight from the Linux kernel today; the other two platforms
-            fall back to full pressure and no puck.
+          - **A pen and a SpaceMouse are untried on Windows and macOS.** The code for
+            both is there and has never met the hardware. A pen that is not heard
+            draws at full pressure, as a mouse does. Preferences says whether one has
+            been heard.
+          - **macOS has been seen only on GitHub's test machine,** and not yet on a
+            Mac on a desk.
 
           ## Updates
 
-          This build can update itself. The tick is on the welcome screen and in
-          the Help menu, on by default, and turning it off stops the check as
-          well as the offer. Every update is signed and verified before anything
-          is written.
+          From build 1215 on, a build updates itself: each one is signed with this
+          project's own key, and the signature is checked before anything is
+          written. **An older one is never offered an update.** Download it once
+          more. *Help > About* says which build you have.
+
+          *Check for updates* is on the welcome screen and in the Help menu. It is
+          on to begin with; off, nothing is asked and nothing is offered.
 
           **The swap has only been run for real on Linux.** Windows and macOS
           share the same verified download and the same checks; what is untested
@@ -556,8 +558,9 @@ jobs:
 
           ## Reporting
 
-          Help > Report a bug sends straight from the app, anonymously unless you
-          have signed in.
+          *Help > Report a bug* opens a new issue on GitHub in your browser, filled
+          in. Nothing is sent until you press the button there, and the issue is
+          public.
           NOTES
           # What is new, so a user who downloads twice can tell what changed:
           # a line for each entry of changelog.d/, which is what no named
