@@ -6,6 +6,13 @@
 
 use super::*;
 
+/// Close the window there is. It may not be the one that was asked to close:
+/// that one is gone if the graphics card was lost while the question was up,
+/// and another is open in its place (`app/lost_card.rs`).
+pub(super) fn close_the_window() -> Task<Message> {
+    iced::window::latest().and_then(iced::window::close)
+}
+
 impl Hani {
     /// What the sculpt is called, for the window title and the header.
     ///
@@ -125,7 +132,7 @@ impl Hani {
                 self.leave_to_the_host();
                 Task::none()
             }
-            PendingAction::Quit(id) => self.close_for_good(id),
+            PendingAction::Quit(_) => self.close_for_good(),
             PendingAction::Restart(id) => self.install_and_restart(id),
         }
     }
@@ -143,9 +150,9 @@ impl Hani {
     /// net is left, the work let go at the ask with any done since, to be
     /// offered at the next start (`Message::UpdateInstalled`). A crash or
     /// a kill does not come here, and leaves the net.
-    pub(super) fn close_for_good(&mut self, id: iced::window::Id) -> Task<Message> {
+    pub(super) fn close_for_good(&mut self) -> Task<Message> {
         self.clear_autosave();
-        iced::window::close(id)
+        close_the_window()
     }
 
     /// Swap the binary and relaunch, or say why not.

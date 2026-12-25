@@ -83,6 +83,12 @@ impl Autosave {
         self.under_way.is_some()
     }
 
+    /// The one under way, for whoever may have to give it up from outside an
+    /// update (`app/lost_card.rs`).
+    pub(super) fn writing(&self) -> Option<Writing> {
+        self.under_way.as_ref().map(|under_way| under_way.writing.clone())
+    }
+
     /// What the copy of one under way may come to hold of its own
     /// ([`Writing::copy_held`]): nothing once it is all encoded, with only the
     /// disk and the reading back to wait for.
@@ -116,6 +122,13 @@ impl Autosave {
     pub(super) fn stop(&mut self) {
         self.give_up();
         self.writer.settle();
+    }
+
+    /// [`Self::stop`], waiting no longer than `most`: whether no thread is
+    /// writing.
+    pub(super) fn stop_within(&mut self, most: Duration) -> bool {
+        self.give_up();
+        self.writer.settle_within(most)
     }
 }
 
@@ -295,8 +308,7 @@ impl Hani {
     /// away would wait for that disk too (issue 747).
     pub(super) fn clear_autosave(&mut self) {
         // A write in flight is of a document that is saved or let go.
-        self.autosave.give_up();
-        if !self.autosave.writer.settle_within(PATIENCE) {
+        if !self.autosave.stop_within(PATIENCE) {
             log::warn!("the autosave given up is still being written, and is left");
             return;
         }

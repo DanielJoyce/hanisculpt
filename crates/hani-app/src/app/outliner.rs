@@ -3541,7 +3541,7 @@ mod body_panel_tests {
         let mut doc = Document::from_volume(large);
         let small_id = doc.add_body("Small", small);
         let large_id = doc.nodes()[0].id;
-        app.doc = doc;
+        app.doc = doc.into();
         app.rebuild_everything();
 
         let bytes = |app: &Hani, id| app.doc.volume(id).expect("the body").stats().resident_bytes;

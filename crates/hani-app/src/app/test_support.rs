@@ -62,14 +62,27 @@ pub(super) fn waited_for<T: Send + 'static>(
     }
 }
 
+/// The window there is, for a task that asks which it is.
+pub(super) fn the_window() -> iced::window::Id {
+    static ID: std::sync::OnceLock<iced::window::Id> = std::sync::OnceLock::new();
+    *ID.get_or_init(iced::window::Id::unique)
+}
+
 /// Everything `task` answers with, to its end, as the window's runtime would
-/// have it.
+/// have it. Asked for the window, it answers with [`the_window`].
 #[track_caller]
 pub(super) fn answers_of(task: Task<Message>) -> Vec<iced_runtime::Action<Message>> {
     use iced_runtime::futures::futures::StreamExt;
     let Some(answers) = iced_runtime::task::into_stream(task) else {
         return Vec::new();
     };
+    let answers = answers.filter_map(async |action| match action {
+        iced_runtime::Action::Window(iced_runtime::window::Action::GetLatest(asked)) => {
+            let _ = asked.send(Some(the_window()));
+            None
+        }
+        action => Some(action),
+    });
     waited_for("a task's answers", move || pollster::block_on(answers.collect()))
 }
 

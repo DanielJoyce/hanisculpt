@@ -691,6 +691,12 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   without saving, when you choose to let the work go, leaves no autosave
   of that session. A restart into an update on which you let unsaved work
   go keeps its last autosave, and the next start offers it.
+- If the graphics card stops, as it does when its driver is updated or
+  resets itself, your work is saved aside first. Mostly the window closes
+  and opens again as it was, undo included, and the status line says so.
+  Where it cannot, HaniSculpt starts again, and **File > Recover** brings
+  the work back; if the card had stopped less than a minute after the
+  start, HaniSculpt closes, and you start it yourself. Not in a browser.
 - The copy discarded last is kept as `autosave-discarded.hani`, one
   autosave's size on disk, until the next is discarded, in
   `~/.local/state/hanisculpt` on Linux,
