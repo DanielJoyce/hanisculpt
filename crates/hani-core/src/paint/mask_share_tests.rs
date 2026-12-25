@@ -64,7 +64,7 @@ fn ball(protection: u8, inverted: bool) -> Volume {
     let mut volume = Volume::new(VOXEL);
     volume.seed_sphere(Vec3::ZERO, RADIUS);
     let stored = if inverted { PROTECTED - protection } else { protection };
-    let mask = volume.mask_mut();
+    let mask = volume.mask_mut_unrecorded();
     let reach = (RADIUS / VOXEL) as i32 + 6;
     for z in -reach..=reach {
         for y in -reach..=reach {
@@ -89,10 +89,13 @@ fn share(tool: Tool, protection: u8) -> f32 {
     }
 }
 
-/// Lay `tool` once at [`FRONT`], as one undo stroke.
+/// Lay `tool` once at [`FRONT`], as one undo stroke; but a coat, which makes
+/// a layer, outside one, as its undo is of the layer.
 fn lay(volume: &mut Volume, tool: Tool) {
     let pigment = Pigment { opacity: 1.0, ..Pigment::default() };
-    volume.begin_stroke();
+    if !matches!(tool, Tool::Coat) {
+        volume.begin_stroke();
+    }
     match tool {
         Tool::Brush => {
             let brush = Brush { kind: BrushKind::Paint, radius: 3.0, ..Brush::default() };
@@ -220,7 +223,7 @@ fn ringed(voxel: f32, pressure: f32, inverted: bool) -> Volume {
     let mut volume = Volume::new(voxel);
     volume.seed_sphere(Vec3::ZERO, RADIUS);
     if inverted {
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         let reach = IVec3::splat((RADIUS / voxel) as i32 + 6);
         volume.edit_mask(-reach, reach, |_, _, _| UNMASKED);
     }

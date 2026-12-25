@@ -38,6 +38,12 @@
 //! the body, solid wherever the shape is, and what tells it from the plate,
 //! which goes on under the edge, is `leans_out`.
 //!
+//! Where the model ends under the shape there is no surface to measure, and
+//! the ground is taken to go on level from what there is beside it. What the
+//! map raises there stands out past the end as it would on a model that went
+//! on, with an underside about two voxels under that ground ([`Draped`]'s
+//! `displaced`), and where the map does nothing nothing is set down.
+//!
 //! # Up and down, and a difference
 //!
 //! A map can dig as well as raise, and where it does nothing the body
@@ -59,8 +65,8 @@
 //!
 //! The box of a stamp is the map's square by its height, and its height
 //! takes in how far the surface under the square is from the square's
-//! plane, which is as much as half the square wherever the square runs off
-//! the edge of the model: it grows as the cube of the drag that sizes it.
+//! plane, counted as half the square wherever the square runs off the edge
+//! of the model: it grows as the cube of the drag that sizes it.
 //! A box of more than [`crate::region::MAX_SAMPLES`] voxels is too big, and
 //! [`Join::stamp`] says so ([`TooBig`]) and leaves the body as it was.
 //! [`Draped::fits`] is the same question asked beforehand, for whatever
@@ -75,6 +81,8 @@
 //! a move of a drag may cost, and whether it is still wanted is issue 282's.
 
 mod coarse;
+#[cfg(test)]
+mod ending_tests;
 #[cfg(test)]
 mod leaning_tests;
 
@@ -560,13 +568,27 @@ pub struct Heights {
     /// `HEIGHT_CELLS + 1` a side, row by row from the bottom, in
     /// half-widths of the square.
     values: Vec<f32>,
+    /// Which of them have no surface under them, the model having ended:
+    /// each goes on from the ground beside it ([`go_on`]). Empty where every
+    /// one has.
+    bare: Vec<bool>,
+    /// The lowest and the highest of them as they were measured, one with no
+    /// surface under it taken as far down as was looked, and nought: what a
+    /// stamp's box is measured by, so that how big one may be does not turn
+    /// on where the ground is taken to go on.
+    span: (f32, f32),
 }
 
 impl Heights {
     /// A flat surface in the stamp's own plane: a stamp on nothing, as
     /// a body of its own is built.
     pub fn flat() -> Self {
-        Self { reach: 1.0, values: vec![0.0; (HEIGHT_CELLS + 1) * (HEIGHT_CELLS + 1)] }
+        Self {
+            reach: 1.0,
+            values: vec![0.0; (HEIGHT_CELLS + 1) * (HEIGHT_CELLS + 1)],
+            bare: Vec::new(),
+            span: (0.0, 0.0),
+        }
     }
 
     /// The surface of `volume` **as it was before the open stroke**,
@@ -577,7 +599,9 @@ impl Heights {
     /// From each point of the grid the surface is looked for along the
     /// plane's normal, the nearest to the plane, as far as the square is
     /// half across. Where there is none that near, off the edge of the
-    /// model, the height is that far down.
+    /// model, the ground goes on from what there is beside it ([`go_on`]).
+    /// It was taken to be that far down, and a shape over the end of a model
+    /// was draped down a cliff that is not there (issue 707).
     pub fn under(volume: &Volume, relief: &Relief, centre: Vec3, frame: Mat3, half: f32) -> Self {
         let reach = 1.0 + relief.lean.clamp(0.0, 1.0);
         let voxel = volume.voxel_size();
@@ -587,7 +611,7 @@ impl Heights {
         // beside the last's (`volume/sampler.rs`).
         let measured = |row: usize| {
             let mut sampler = volume.sampler_before();
-            let mut heights = [0.0; HEIGHT_CELLS + 1];
+            let mut heights = [(0.0, false); HEIGHT_CELLS + 1];
             for (column, height) in heights.iter_mut().enumerate() {
                 let (u, v) = (grid(column, HEIGHT_CELLS) * reach, grid(row, HEIGHT_CELLS) * reach);
                 let foot = centre + (frame.x_axis * u + frame.y_axis * v) * half;
@@ -597,7 +621,7 @@ impl Heights {
                 // above.
                 let way = if start > 0.0 { -1.0 } else { 1.0 };
                 let (mut along, mut last) = (0.0_f32, start);
-                let mut found = way * half;
+                let mut found = None;
                 while along.abs() < half {
                     // The field is in voxels and no more than three of
                     // them, so a step of most of what it says cannot pass
@@ -607,17 +631,43 @@ impl Heights {
                     let value = read(next);
                     if (value > 0.0) != (start > 0.0) {
                         let part = last / (last - value);
-                        found = along + (next - along) * if part.is_finite() { part } else { 0.5 };
+                        let part = if part.is_finite() { part } else { 0.5 };
+                        found = Some(along + (next - along) * part);
                         break;
                     }
                     (along, last) = (next, value);
                 }
-                *height = found / half;
+                // Inside the body with no way out that near is no end of it.
+                *height = (found.unwrap_or(way * half) / half, found.is_none() && way < 0.0);
             }
             heights
         };
         let rows: Vec<_> = (0..side).into_par_iter().map(measured).collect();
-        Self { reach, values: rows.into_flattened() }
+        let (mut values, mut bare): (Vec<f32>, Vec<bool>) =
+            rows.into_flattened().into_iter().unzip();
+        let span = (values.iter())
+            .fold((0.0_f32, 0.0_f32), |(least, most), at| (least.min(*at), most.max(*at)));
+        if bare.contains(&true) {
+            go_on(&mut values, &bare);
+        } else {
+            bare.clear();
+        }
+        Self { reach, values, bare, span }
+    }
+
+    /// Whether the model ends in the cell of the grid that holds a point of
+    /// the square: some corner of it has no surface under it.
+    fn ends(&self, u: f32, v: f32) -> bool {
+        if self.bare.is_empty() {
+            return false;
+        }
+        let side = HEIGHT_CELLS + 1;
+        let cell = |at: f32| {
+            let grid = (at + self.reach) / (2.0 * self.reach / HEIGHT_CELLS as f32);
+            (grid.max(0.0) as usize).min(HEIGHT_CELLS - 1)
+        };
+        let corners = &self.bare[cell(u) + cell(v) * side..][..side + 2];
+        corners[0] || corners[1] || corners[side] || corners[side + 1]
     }
 
     /// The height at a point of the square, and how steep the surface is
@@ -641,6 +691,37 @@ impl Heights {
             ((c - a) * (1.0 - tx) + (d - b) * tx) / cell,
         );
         (height, (1.0 + slope.length_squared()).sqrt())
+    }
+}
+
+/// Let the ground go on where a model ends: each of the heights that is
+/// `bare`, with no surface under it, is made the mean of those beside it, a
+/// ring at a time outward from those that have one. One that has is not
+/// touched, and where none has there is nothing to go on from.
+fn go_on(values: &mut [f32], bare: &[bool]) {
+    let side = HEIGHT_CELLS + 1;
+    let mut left = bare.to_vec();
+    loop {
+        let beside = |index: usize| {
+            let (x, y) = (index % side, index / side);
+            let (mut sum, mut count) = (0.0, 0);
+            for y in y.saturating_sub(1)..=(y + 1).min(side - 1) {
+                for x in x.saturating_sub(1)..=(x + 1).min(side - 1) {
+                    if !left[x + y * side] {
+                        (sum, count) = (sum + values[x + y * side], count + 1);
+                    }
+                }
+            }
+            (count > 0).then(|| (index, sum / count as f32))
+        };
+        let ring: Vec<_> =
+            (0..left.len()).filter(|index| left[*index]).filter_map(beside).collect();
+        if ring.is_empty() {
+            return;
+        }
+        for (index, height) in ring {
+            (values[index], left[index]) = (height, false);
+        }
     }
 }
 
@@ -843,6 +924,19 @@ impl<'a> Draped<'a> {
         // clamp the height over the surface it was measured as.
         let base = if before.abs() < OUTSIDE - 1.0e-3 { before } else { over * voxels * model };
         let moved = base + change;
+        // Where the model ends the body's field may say how far its side is
+        // and not how far its top, and past the end there is no body. What is
+        // raised there stands on itself: solid from the shape's surface down
+        // to two voxels of the level under the line of the ground, where the
+        // field, three voxels deep at the most, is a voxel under the line's.
+        // Where it is raised by less than a voxel there is nothing: a film
+        // thinning out in the air is specks (`solid/lifted.rs`). Where the
+        // body's surface is that line it is raised as anywhere.
+        if change < 0.0 && self.heights.ends(local.x, local.y) {
+            let stands = (field * model).max(1.0 + change);
+            let on_it = before < OUTSIDE - 1.0e-3 && before - over * voxels * model < 1.0;
+            return Some(value.min(if on_it { stands.min(moved) } else { stands }));
+        }
         Some(if change < 0.0 { value.min(moved) } else { value.max(moved) })
     }
 }
@@ -856,10 +950,7 @@ impl Draped<'_> {
     fn bounds(&self) -> (Vec3, Vec3) {
         let (low, high) = self.span();
         let (floor, top) = (low - MARGIN, high + MARGIN);
-        let (least, most) =
-            self.heights.values.iter().fold((0.0_f32, 0.0_f32), |(least, most), value| {
-                (least.min(*value), most.max(*value))
-            });
+        let (least, most) = self.heights.span;
         let wide = self.wide();
         let mut found = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         for corner in 0..8 {
@@ -1372,17 +1463,14 @@ mod tests {
 
     /// What it costs to make a map a shape and to set one down, printed: the
     /// three that come with the application, and one that leans past its
-    /// square. Each stamp is set down on a ball of 200 voxels and put back,
-    /// twenty times over, and the median is what is said. Run by hand, in
-    /// release: `cargo test --release -p hani-core -- --ignored
-    /// what_a_stamp_costs --nocapture`.
+    /// square. Each stamp is set down on a ball of 200 voxels, and on one of
+    /// 60 that ends short of the larger, and put back, twenty times over, and
+    /// the median is what is said. Run by hand, in release: `cargo test
+    /// --release -p hani-core -- --ignored what_a_stamp_costs --nocapture`.
     #[test]
     #[ignore = "a measurement, not a test"]
     fn what_a_stamp_costs() {
         let centre = Vec3::splat(256.0);
-        let mut volume = Volume::new(1.0);
-        volume.seed_sphere(centre, 200.0);
-        let top = centre + Vec3::Y * 200.0;
         let built_in = BuiltInMap::ALL.map(|kind| (format!("{kind:?}"), kind.map()));
         for (name, map) in
             built_in.into_iter().chain([("Leaning".into(), leaning_tests::leaning())])
@@ -1390,7 +1478,11 @@ mod tests {
             let started = web_time::Instant::now();
             let relief = Relief::of(&map).expect("a shape");
             println!("{name}: its shape at three sizes in {:?}", started.elapsed());
-            for half in [32.0, 90.0, 120.0] {
+            let stamps = [200.0, 60.0].map(|ball| [32.0, 90.0, 120.0].map(|half| (ball, half)));
+            for (ball, half) in stamps.into_iter().flatten() {
+                let mut volume = Volume::new(1.0);
+                volume.seed_sphere(centre, ball);
+                let top = centre + Vec3::Y * ball;
                 let heights = Heights::under(&volume, &relief, top, frame(), half);
                 let stamp =
                     Draped::on(&relief, &heights, top, frame(), half, 1.0, false).expect("a stamp");
@@ -1411,7 +1503,7 @@ mod tests {
                 drop(volume.end_stroke());
                 took.sort();
                 println!(
-                    "{name}: {:.0} voxels across in {:?}, {} blocks asked",
+                    "{name}: on a ball of {ball}, {:.0} voxels across in {:?}, {} blocks asked",
                     half * 2.0,
                     took[took.len() / 2],
                     coarse::Reached::by(&stamp, lo, hi).asked()

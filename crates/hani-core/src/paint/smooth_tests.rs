@@ -153,7 +153,7 @@ fn half_the_pressure_is_half_the_strength() {
 fn masked_paint_is_neither_written_nor_read() {
     for inverted in [false, true] {
         let mut volume = ball(RADIUS, |voxel| if voxel.x < 0 { RED } else { BLUE });
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for voxel in voxels().filter(|voxel| (voxel.x < 0) != inverted) {
             mask.write(voxel, PROTECTED);
         }
@@ -172,7 +172,7 @@ fn a_partial_mask_lets_its_share_through() {
     let two = |voxel: IVec3| if voxel.x < 0 { RED } else { BLUE };
     let (mut masked, mut weaker) = (ball(RADIUS, two), ball(RADIUS, two));
     for voxel in voxels() {
-        masked.mask_mut().write(voxel, 153);
+        masked.mask_mut_unrecorded().write(voxel, 153);
     }
     smooth(&mut masked, &brush(4.0, 1.0), &at(FRONT));
     smooth(&mut weaker, &brush(4.0, free(153)), &at(FRONT));
@@ -362,7 +362,7 @@ proptest! {
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_a_stamp_of_smooth_costs() {
     use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
-    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0), (0.1, 10.0)] {
+    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
         let mut volume = Volume::new(voxel);
         volume.seed_sphere(Vec3::ZERO, 30.0);
         volume.begin_stroke();
@@ -402,5 +402,35 @@ fn what_a_stamp_of_smooth_costs() {
              twin on top of it {mirrored:.2}, a loaded stamp {loaded:.2}",
             radius / voxel
         );
+    }
+}
+
+/// The mean under a twin is the mean under the stamp, to the bit, where the
+/// two sides are the same: on a lattice whose places are rounded, a twin
+/// that weighed each voxel from its own place would be off.
+#[test]
+fn the_mean_under_a_twin_is_the_mean_under_the_stamp() {
+    let voxel = 0.3;
+    let about = Vec3::X * 3.0;
+    let volume = crate::paint::mirror_tests::rough(voxel, about, Vec3::X);
+    let brush = Brush { radius: 3.0, ..Brush::default() };
+    for step in 0..240 {
+        let beside =
+            Vec3::new(1.0 + (step % 24) as f32 * 0.2, (step / 24) as f32 * 0.7 - 3.0, 14.0);
+        let from = about * voxel + beside;
+        let at = crate::raycast(&volume, from, -Vec3::Z, 30.0).expect("a hit").position;
+        let normal = volume.gradient_world(at);
+        let stamp = Stamp::new(at, normal, crate::brush::BrushDirection::Add);
+        let means: Vec<Film> = Symmetry::X
+            .twins(about * voxel)
+            .stamps(&stamp)
+            .map(|(flip, twin)| {
+                let asks = Asks::of(&stamp, &twin, flip, voxel);
+                volume.mean_paint_under(&brush, &twin, &asks, false).expect("paint")
+            })
+            .collect();
+        assert_eq!(means.len(), 2);
+        assert_eq!(means[0].coverage, means[1].coverage, "{beside}");
+        assert_eq!(means[0].light, means[1].light, "{beside}");
     }
 }

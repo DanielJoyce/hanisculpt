@@ -148,9 +148,7 @@ impl Hani {
                 None => Box::new(previous),
             };
             let mut baked = super::bake_placed(&base, gizmo.placement, route);
-            for coord in stale {
-                baked.mark_dirty(coord);
-            }
+            baked.mark_where_it_was(stale);
             self.doc.replace_volume(body, baked);
             self.group_gizmo.bases.push((body, base));
             // Released and not forgotten: see `rebake_gizmo`.
@@ -158,7 +156,7 @@ impl Hani {
             self.thumbs.geometry_changed(body);
         }
         self.group_gizmo.baked = Some(gizmo.placement);
-        self.doc.mark_everything_dirty();
+        self.offer_what_was_refused();
         self.refresh_model_radius();
         self.remesh_dirty();
         self.unsaved = true;
@@ -178,14 +176,13 @@ impl Hani {
                 continue;
             };
             let mut restored = *base;
-            for coord in baked.brick_coords() {
-                restored.mark_dirty(coord);
-            }
+            restored.mark_where_it_was(baked.brick_coords());
+            restored.mark_everything_dirty();
             self.doc.replace_volume(body, restored);
             self.shared.release_body(body);
             self.thumbs.geometry_changed(body);
         }
-        self.doc.mark_everything_dirty();
+        self.offer_what_was_refused();
         self.refresh_model_radius();
         self.remesh_dirty();
         true

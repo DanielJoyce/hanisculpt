@@ -592,10 +592,10 @@ impl Volume {
     ///
     /// What each corner is tinted by is what one dab lays, asked as the
     /// stroke asks it (`PaintStroke::stamp_symmetric`), voxel by voxel at
-    /// each voxel's [`surface::foot`]: the brush's falloff and pressure
-    /// (`stroke::dab_reach`), the mask, the pattern, what the surface
-    /// catches, and the pigment's opacity; at the eight corners of the
-    /// vertex's cell, blended as the mesh blends paint. What is shown is
+    /// each voxel's [`surface::foot`]: the brush's falloff and pressure and
+    /// which way the surface faces (`stroke::Pressed`), the mask, the
+    /// pattern, what the surface catches, and the pigment's opacity; at the
+    /// eight corners of the vertex's cell, blended as the mesh blends paint. What is shown is
     /// what the mesh would show after the dab. Until the third review of
     /// pull request 248 the falloff and the opacity were left out (as on
     /// main): a drybrush on a box's edge showed 0.41 at the ring's rim
@@ -623,7 +623,8 @@ impl Volume {
         if radius <= 0.0 || opacity <= 0.0 {
             return caught;
         }
-        let dab_reach = crate::paint::stroke::dab_reach(&brush, &stamp);
+        let stamp = crate::paint::facing::on_its_side(self, &stamp, radius);
+        let dab = crate::paint::stroke::Pressed::new(&brush, &stamp);
         let pattern = brush.pattern.prepare(voxel_size, &stamp);
         let mask = self.mask();
         let (lo, hi) =
@@ -654,7 +655,7 @@ impl Volume {
         );
         let last_cell = IVec3::splat(crate::brick::APRON_DIM as i32 - 2);
         for coord in crate::paint::field::bricks_between(first, last) {
-            let low = coord.origin() - IVec3::ONE;
+            let low = coord.apron_origin();
             let (from, to) = ((cells_lo - low).max(IVec3::ZERO), (cells_hi - low).min(last_cell));
             if from.cmpgt(to).any() {
                 continue;
@@ -718,7 +719,8 @@ impl Volume {
                                     && voxel.cmple(hi).all()
                                     && crate::paint::field::PaintField::paintable(sample(voxel))
                                 {
-                                    dab_reach(position) * free(mask.at(voxel))
+                                    dab.lays(position, || surface::gradient(sample, voxel))
+                                        * free(mask.at(voxel))
                                 } else {
                                     0.0
                                 };
@@ -991,9 +993,9 @@ mod tests {
     /// share is rounded to a 255th, twice); and every vertex the dab
     /// painted more than that is in the preview. For a drybrush without
     /// streaks and a smooth sponge, which lay the same wherever their
-    /// bristles and specks fall, on a box's edge, over a ball and over a
-    /// ball with horns, at full opacity and at half. A speckled sponge lays
-    /// specks: there each quarter of the radius with 30 vertices or more is
+    /// bristles and specks fall, on a box's edge, over a ball, over one
+    /// smaller than the brush and over a ball with horns, at full opacity and
+    /// at half. A speckled sponge lays specks: there each quarter of the radius with 30 vertices or more is
     /// held on average, to within 0.08.
     ///
     /// The third review of pull request 248 found the falloff and the
@@ -1078,6 +1080,8 @@ mod tests {
             pairs
         };
         let edge = || cube();
+        // Smaller than the brush: its far side is in reach, and takes none.
+        let small = || shapes::ball(Vec3::new(0.13, 0.31, 0.07), 2.0);
         let at_edge = Vec3::new(HALF, HALF, 0.0);
         let ball = || shapes::ball(Vec3::new(0.13, 0.31, 0.07), 6.0);
         let horns = shapes::horns;
@@ -1087,14 +1091,16 @@ mod tests {
                 .position
         };
         let on_ball = over(&ball(), 1.0, 0.5);
+        let on_small = over(&small(), 0.4, 0.2);
         let on_horns = over(&horns(), 2.6, 1.0);
         let dry = Catch::Raised(Drybrush { catch: 0.7, streak: 0.0, ..Drybrush::default() });
         let smooth = Catch::Specks(Sponge { foam: Foam::Smooth, edges: 0.6, ..Sponge::default() });
         let mut worst = 0.0_f32;
         for opacity in [1.0, 0.5] {
-            let cases: [Shape; 3] = [
+            let cases: [Shape; 4] = [
                 ("a box's edge", edge, at_edge),
                 ("a ball", ball, on_ball),
+                ("a ball smaller than the brush", small, on_small),
                 ("the horns", horns, on_horns),
             ];
             for (name, volume, centre) in cases {

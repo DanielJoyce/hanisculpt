@@ -174,7 +174,8 @@ release, it is
 files named `update-…` there are what the built-in updater fetches, and you
 never need one by hand.
 
-[`CHANGELOG.md`](CHANGELOG.md) says what moved since you last looked, which
+That page also says what moved since you last looked, under "What changed"
+([`CHANGELOG.md`](CHANGELOG.md) has the releases that have a name), which
 matters here: the download link never changes, so two people running "the beta"
 may not be running the same thing.
 

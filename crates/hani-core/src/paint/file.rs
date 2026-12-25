@@ -44,7 +44,9 @@ use glam::IVec3;
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::io::project::ProjectError;
 use crate::io::project::charge::{BrickOf, Charge, OverCeiling, Refused};
+use crate::io::project::streams::Wanted;
 
 const UNIFORM: u8 = 0;
 const RUNS: u8 = 1;
@@ -125,11 +127,22 @@ fn runs_of(data: &[Rgba; BRICK_VOXELS]) -> Option<Vec<u8>> {
     Some(framed)
 }
 
-/// The section for these bodies' paint, or `None` when none of them has
-/// any, which is a document that gains no bytes.
+/// [`encode_while`] of paint nobody gives up.
+#[cfg(test)]
 pub(crate) fn encode<'a>(bodies: impl Iterator<Item = &'a PaintField> + Clone) -> Option<Vec<u8>> {
+    encode_while(bodies, Wanted::ALWAYS).expect("nobody gives it up")
+}
+
+/// The section for these bodies' paint, or `None` when none of them has
+/// any, which is a document that gains no bytes. Given up at the next brick
+/// once it is not `wanted`: finding a brick's runs is most of the time a
+/// painted document takes to write.
+pub(crate) fn encode_while<'a>(
+    bodies: impl Iterator<Item = &'a PaintField> + Clone,
+    wanted: Wanted,
+) -> Result<Option<Vec<u8>>, ProjectError> {
     if bodies.clone().all(PaintField::is_empty) {
-        return None;
+        return Ok(None);
     }
     let mut out = Vec::new();
     out.extend_from_slice(&(bodies.clone().count() as u32).to_le_bytes());
@@ -138,6 +151,7 @@ pub(crate) fn encode<'a>(bodies: impl Iterator<Item = &'a PaintField> + Clone) -
         coords.sort_unstable();
         out.extend_from_slice(&(coords.len() as u32).to_le_bytes());
         for coord in coords {
+            wanted.still()?;
             for component in coord.0.to_array() {
                 out.extend_from_slice(&component.to_le_bytes());
             }
@@ -159,7 +173,7 @@ pub(crate) fn encode<'a>(bodies: impl Iterator<Item = &'a PaintField> + Clone) -
             }
         }
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 impl From<OverCeiling> for PaintFileError {

@@ -1092,7 +1092,7 @@ fn a_cut_a_mask_blocked_names_the_mask_and_the_body_it_is_on() {
     app.doc.set_meta(&meta);
     // Mask All: an empty map read inverted, so every voxel of the body is
     // protected and it costs nothing.
-    app.doc.active_volume_mut().mask_mut().set_inverted(true);
+    app.doc.active_volume_mut().mask_mut_unrecorded().set_inverted(true);
 
     let before = app.doc.active_volume().brick_coords().count();
     update(&mut app, Message::ToolChanged(Tool::Cut));

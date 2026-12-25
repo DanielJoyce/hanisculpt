@@ -240,6 +240,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use web_time::Instant;
 
+use contracts::debug_requires;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
@@ -979,7 +980,7 @@ pub struct Hani {
     /// Whether the field has changed since it was last written to a file.
     ///
     /// Named `unsaved` rather than `dirty` on purpose: `Hani::dirty` is the
-    /// remesh scratch list and `Volume` has its own `mark_dirty`/`take_dirty`
+    /// remesh scratch list and `Volume` has its own `mark_altered`/`take_dirty`
     /// vocabulary, so a second meaning for the word would cost a reader every
     /// time.
     ///
@@ -1027,9 +1028,11 @@ pub struct Hani {
     /// one smaller than a gibibyte (`test_support::with_ceiling`). See
     /// `app/ceiling.rs`.
     ceiling: u64,
-    /// When the crash net was last written. See [`Hani::maybe_autosave`].
+    /// When the crash net was last written, or could not be: what its
+    /// interval is counted from. One given up leaves it as it was. See
+    /// [`Hani::autosave_due`].
     last_autosave: Instant,
-    /// A crash net being written a piece a frame. See `app/autosave.rs`.
+    /// The crash net being written. See `app/autosave.rs`.
     autosave: autosave::Autosave,
     /// The saves being written, and what waits for them. See
     /// `app/saving.rs`.
@@ -1528,6 +1531,14 @@ pub(crate) enum PendingAction {
     OpenRecent(std::path::PathBuf),
     /// Open a sculpt kept in the browser, by its name. See `app/shelf.rs`.
     OpenStored(String),
+    /// Put the sculpt an [`PendingAction::OpenStored`] fetched in the
+    /// document's place, unsaved if that name has changed in the store since.
+    /// See `app/shelf.rs`.
+    OpenFetched {
+        name: String,
+        changes: u64,
+        found: crate::web::Found,
+    },
     /// Load the crash net. Its own variant rather than an `OpenRecent` of the
     /// autosave path, because the document that comes back must NOT be owned by
     /// that path -- see [`Hani::recover_autosave`].
@@ -1562,9 +1573,10 @@ impl PendingAction {
     pub(crate) fn describe(&self) -> &'static str {
         match self {
             PendingAction::NewSculpt => "Starting a new sculpt",
-            PendingAction::Open | PendingAction::OpenRecent(_) | PendingAction::OpenStored(_) => {
-                "Opening another file"
-            }
+            PendingAction::Open
+            | PendingAction::OpenRecent(_)
+            | PendingAction::OpenStored(_)
+            | PendingAction::OpenFetched { .. } => "Opening another file",
             PendingAction::RecoverAutosave => "Recovering the autosave",
             PendingAction::Import | PendingAction::ImportRead(_) => {
                 "Importing a mesh in place of every body"
@@ -2662,6 +2674,7 @@ impl Hani {
     /// cleared by open, resample and reset, so the marker would have to be
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
+    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn undo(&mut self) {
         if !self.settled_for_a_history_step() {
             return;
@@ -2679,6 +2692,7 @@ impl Hani {
         }
     }
 
+    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     fn redo(&mut self) {
         if !self.settled_for_a_history_step() {
             return;
@@ -2747,18 +2761,11 @@ impl Hani {
         // other changes, and whatever the next variant is; the diff is a
         // function of what actually happened and cannot drift from the enum.
         // It is a walk over at most 128 nodes, once per keystroke.
-        let mut forgot = false;
-        for id in bodies_before {
-            if self.doc.node(*id).is_none() {
-                self.shared.forget_body(*id);
-                forgot = true;
-            }
-        }
+        let gone: Vec<NodeId> =
+            bodies_before.iter().copied().filter(|id| self.doc.node(*id).is_none()).collect();
+        let forgot = !gone.is_empty();
         if forgot {
-            // The other half, for the reason `remove_body` records: freeing
-            // pool space without re-offering everything takes the pool-full
-            // banner down while leaving the geometry it refused missing.
-            self.doc.mark_everything_dirty();
+            self.let_go_of(gone);
         }
 
         self.history_stats = self.history.stats();
@@ -2845,8 +2852,7 @@ impl Hani {
             self.dock_let_go();
         }
         if let Message::Wake = message {
-            self.woken();
-            return Task::none();
+            return self.woken();
         }
         // How a pen was held, which is no action and passes every guard
         // below. See `app/pen.rs`.
@@ -2863,6 +2869,12 @@ impl Hani {
         {
             self.pen_button(button, pressed);
             return Task::none();
+        }
+        // Before anything below, which may change the document: past half the
+        // memory ceiling a crash net being written lets its copy go. See
+        // `app/autosave.rs`.
+        if self.may_change_the_document(&message) {
+            self.give_up_a_crowded_autosave();
         }
         // A number's slider and its field send what they set inside a
         // `FieldSet`, which says which draft to let go and what its release
@@ -2901,14 +2913,6 @@ impl Hani {
         // A browser warns before the page is left with work unsaved; on
         // the desktop this does nothing. See `app/shelf.rs`.
         self.warn_if_unsaved();
-        // **A crash net being written in pieces is of the document as it
-        // was when the first piece was made.** Anything but the frame tick
-        // may be about to change it, so the write is given up before the
-        // message is acted on and begun again at the next pause. See
-        // `app/autosave.rs`.
-        if self.autosave.in_flight() && !matches!(message, Message::Frame) {
-            self.give_up_autosave();
-        }
         // The pointer moves kept since the last frame come before whatever
         // this is, the frame tick included: they happened first. See
         // `pointer_in`. A key or the pen's Smooth or Invert changing in a
@@ -3086,7 +3090,7 @@ impl Hani {
                 // `app/airbrush.rs`.
                 self.airbrush_frame();
                 let timed = self.phases.enter(phases::Phase::Save);
-                self.maybe_autosave();
+                let autosaved = self.maybe_autosave();
                 self.phases.leave(timed);
                 self.request_a_thumbnail();
                 // The frame's timings are closed off, and a replay takes its
@@ -3105,6 +3109,7 @@ impl Hani {
                 // And the compositor for the pen, as that is asked: once.
                 // See `app/pen.rs`.
                 let tasks = Task::batch([
+                    autosaved,
                     self.ask_the_monitor(),
                     self.ask_for_the_pen(),
                     self.replay_frame(),
@@ -3351,6 +3356,8 @@ impl Hani {
                         // (issue 558). Taking it only for what was let go
                         // waits for the close to ask again (issue 568).
                         if self.document_unsaved() {
+                            // One still being written ends with the process.
+                            self.autosave.writer.settle();
                             return flushed.chain(iced::window::close(id));
                         }
                         return flushed.chain(self.close_for_good(id));
@@ -4268,7 +4275,7 @@ impl Hani {
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
             Message::SaveRequested => {
-                return self.shelf_save(crate::message::AfterSave::Stay);
+                return self.shelf_save();
             }
             #[cfg(target_arch = "wasm32")]
             Message::SaveAsRequested => {
@@ -4290,7 +4297,10 @@ impl Hani {
                     return self.begin_save(path);
                 }
             }
-            Message::SaveAnswered => return self.save_may_be_done(),
+            Message::SaveAnswered => {
+                self.hear_the_autosave();
+                return self.save_may_be_done();
+            }
             Message::ExportRequested(format) => {
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
@@ -4329,6 +4339,10 @@ mod help_menu_tests;
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
+// What is meshed again when a body leaves the document (issue 713). See
+// `app/let_go_tests.rs`.
+#[cfg(test)]
+mod let_go_tests;
 // What each guard of `update` answers for every message (issue 426). See
 // `app/message_class_tests.rs`.
 #[cfg(test)]
@@ -4372,6 +4386,10 @@ mod net_tests;
 // `app/offered_net_tests.rs`.
 #[cfg(test)]
 mod offered_net_tests;
+// LAYERS pressed in the middle of a stroke (issue 684). See
+// `app/layers_in_a_stroke_tests.rs`.
+#[cfg(test)]
+mod layers_in_a_stroke_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;

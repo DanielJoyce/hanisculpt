@@ -182,7 +182,7 @@ fn merge_a_voxel_at_a_time(into: &mut Volume, other: &Volume) {
         }
         let prior = parts.paint.brick(*coord).cloned();
         let mut brick = prior.clone().unwrap_or(PaintBrick::Uniform(BARE));
-        let mut moved = false;
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
         for (index, held) in brick.open().iter_mut().enumerate() {
             let rgba = theirs.rgba_at(index);
             if rgba != BARE
@@ -190,20 +190,21 @@ fn merge_a_voxel_at_a_time(into: &mut Volume, other: &Volume) {
                 && other.has_material_at(coord.origin() + local_of(index))
             {
                 *held = rgba;
-                moved = true;
+                lo = lo.min(coord.origin() + local_of(index));
+                hi = hi.max(coord.origin() + local_of(index));
             }
         }
-        if !moved {
+        if lo.x > hi.x {
             continue;
         }
         if let Some(recorder) = parts.recorder.as_mut() {
             recorder.entry(*coord).or_insert(prior);
         }
         parts.paint.insert(*coord, brick);
-        changed.push(*coord);
+        changed.push((lo, hi));
     }
-    for coord in changed {
-        into.paint_changed_in(coord);
+    for (lo, hi) in changed {
+        into.mark_dirty_voxel_range(lo, hi);
     }
 }
 
@@ -259,8 +260,6 @@ fn carry_a_voxel_at_a_time(volume: &mut Volume, lo: IVec3, hi: IVec3) -> usize {
             }
             found.get(&voxel).copied().unwrap_or(held)
         });
-        // The edit marked the whole of its box then.
-        volume.mark_dirty_voxel_range(lo, hi);
     });
     carried
 }

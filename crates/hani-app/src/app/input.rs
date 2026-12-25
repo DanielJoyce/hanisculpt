@@ -7,6 +7,7 @@
 use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
 use super::*;
+use contracts::debug_requires;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
@@ -48,10 +49,16 @@ impl Hani {
     }
 
     /// Handle the moves kept since the last frame. See [`Hani::pointer_in`].
+    ///
+    /// A crash net may have begun since they were kept (`Hani::woken` handles
+    /// no moves), and past half the memory ceiling it lets its copy go before
+    /// them. Asked here, whatever has them handled: a frame, the answer of a
+    /// write, a button of the pen.
     pub(super) fn handle_moves(&mut self) {
         if self.moves.is_empty() {
             return;
         }
+        self.give_up_a_crowded_autosave();
         let mut moves = std::mem::take(&mut self.moves);
         self.note_a_stroke();
         let last = moves.len() - 1;
@@ -131,8 +138,12 @@ impl Hani {
         // so it passes the guards every message meets (`update`). It is a
         // person's deed, so what a number owes is paid first, as a
         // message's deed pays it (`app/flush.rs`); and what a row of stamps
-        // still owes is laid before an undo sees it (`app/rows.rs`).
+        // still owes is laid before an undo sees it (`app/rows.rs`). Before
+        // either a crowded crash net lets its copy go: asked here and not as
+        // the frame begins, since a press comes from another thread and may
+        // come between.
         if action != ButtonAction::None {
+            self.give_up_a_crowded_autosave();
             self.pay_what_is_owed_for_a_button();
             self.finish_owed_rows();
         }
@@ -317,6 +328,7 @@ impl Hani {
             || self.about_open
             // See `app/shelf.rs`.
             || self.shelf.open
+            || self.shelf.asks()
             // See `app/snip.rs`.
             || self.snipping()
             || self.confirm.is_some()
@@ -360,11 +372,10 @@ impl Hani {
                     self.welcome = false;
                     return Task::none();
                 }
-                // The same for the two cards of the menus, which hold
-                // nothing typed either.
-                if self.shortcuts || self.preferences {
-                    self.shortcuts = false;
-                    self.preferences = false;
+                // Of two cards that are open, the one that is drawn: this is
+                // the order of `view` in `app/panel.rs`. The keys first,
+                // which hold nothing typed either.
+                if std::mem::take(&mut self.shortcuts) {
                     return Task::none();
                 }
                 // Help, as those. See `app/help.rs`.
@@ -375,8 +386,16 @@ impl Hani {
                 if self.about_escaped() {
                     return Task::none();
                 }
-                // And the browser's card. See `app/shelf.rs`.
+                // A taken name: back to it, which writes nothing. It is over
+                // the browser's card, which is next. See `app/shelf.rs`.
+                if self.shelf.asks() {
+                    return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
+                }
                 if self.shelf_escaped() {
+                    return Task::none();
+                }
+                // Preferences, under those two.
+                if std::mem::take(&mut self.preferences) {
                     return Task::none();
                 }
                 self.update(Message::MenuClosed)
@@ -438,6 +457,7 @@ impl Hani {
         }
     }
 
+    #[debug_requires(!self.autosave.is_crowded(), "its copy goes before the change")]
     pub(super) fn on_pointer(&mut self, event: PointerEvent) {
         // Fingers become the mouse's events, or the view's: `app/touch.rs`.
         if let PointerEvent::Touch { finger, phase, position, size } = event {

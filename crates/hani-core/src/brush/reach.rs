@@ -2475,6 +2475,23 @@ mod tests {
         assert!(again.smooth_all_over(0.0).edit.is_none());
     }
 
+    /// A light press goes [`press_gain`] of the way at each of its writes and
+    /// not its strength of it. A bump hardly tells the two apart and a thin
+    /// sheet does: this one keeps 42 in 100 of its voxels by the one and 23
+    /// by the other (measured).
+    #[test]
+    fn a_light_press_leaves_a_thin_sheet_standing() {
+        let mut volume = Volume::new(0.25);
+        let half = Vec3::new(6.0, 6.0, 0.5);
+        volume.edit_box(-half - Vec3::splat(1.5), half + Vec3::splat(1.5), |at, _| {
+            (((at - Vec3::splat(0.075)).abs() - half).max_element() / 0.25).clamp(INSIDE, OUTSIDE)
+        });
+        let first = crate::testing::solid_voxels(&volume);
+        drop(volume.smooth_all_over(0.3));
+        let left = crate::testing::solid_voxels(&volume);
+        assert!(left * 3 > first, "of {first} voxels a light press left {left}");
+    }
+
     /// A knob on a neck, a ball let into the top of a larger one with its
     /// middle above the surface: no click raises its top, and three take it
     /// down. The knob is the application's own fixture in voxels, and the

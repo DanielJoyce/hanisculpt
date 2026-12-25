@@ -58,6 +58,21 @@ jobs:
       - name: The caps on test time are held as they say
         run: python3 scripts/test_cost_test.py
 
+      # The gate's `changelog` step is the same command: the script that puts
+      # the entries of changelog.d/ together, and that each of them is one
+      # heading and its text, in a file named for its ticket (issue 720).
+      - name: The changelog's entries
+        run: python3 scripts/changelog_test.py
+
+      # The version being made on `main`, a release's on `release/0.N`
+      # (issue 728). A pull request is asked for the branch it goes into. Not
+      # in the gate, which cannot know that branch; its `changelog` step has
+      # the test of the rule.
+      - name: The version is one this branch may have
+        env:
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: python3 scripts/changelog.py version "$BRANCH"
+
       # winit and iced load X11 and Wayland at run time but still need the
       # development headers to build. mesa-vulkan-drivers brings lavapipe, the
       # software Vulkan device the tests that draw run on: without it they

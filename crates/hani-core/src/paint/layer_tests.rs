@@ -64,6 +64,51 @@ fn a_stroke_goes_to_the_active_layer_and_comes_off_it() {
     assert_eq!(at(&volume, ON), vec![[0, 200, 0, 255], BLUE]);
 }
 
+/// **No door changes the stack, or which layer is active, while a stroke is
+/// open** (issue 684): the stroke's record of the active layer would go on
+/// under the other's name, and an undo put one layer's bricks into another.
+/// Each does with the stroke over.
+#[test]
+#[cfg(debug_assertions)]
+fn the_stack_does_not_change_while_a_stroke_is_open() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    type Door = (&'static str, fn(&mut Volume));
+    let doors: [Door; 12] = [
+        ("restore_layers", |volume| drop(volume.restore_layers(two_layers().layer_state()))),
+        ("add_layer", |volume| assert!(volume.add_layer("Over", Blend::Normal).is_some())),
+        ("duplicate_layer", |volume| assert!(volume.duplicate_layer(0).is_some())),
+        ("take_layers", |volume| drop(volume.take_layers(&[1]))),
+        ("arrange_layers", |volume| {
+            let layers = volume.layers();
+            let (metas, active) = (layers.metas(), layers.active_id());
+            volume.arrange_layers(metas, active);
+        }),
+        ("put_layers_back", |volume| {
+            let taken = two_layers().take_layers(&[1]);
+            volume.put_layers_back(taken);
+        }),
+        ("set_active_layer", |volume| volume.set_active_layer(0)),
+        ("set_layer_meta", |volume| {
+            let meta = volume.layers().metas()[0].clone();
+            volume.set_layer_meta(0, LayerMeta { visible: false, ..meta });
+        }),
+        ("delete_layer", |volume| volume.delete_layer(0)),
+        ("reorder_layer", |volume| volume.reorder_layer(0, 1)),
+        ("merge_layer_down", |volume| assert!(volume.merge_layer_down(1).is_ok())),
+        ("flatten_layers", |volume| assert!(volume.flatten_layers().is_ok())),
+    ];
+    for (name, door) in doors {
+        let mut volume = two_layers();
+        volume.begin_stroke();
+        coat(&mut volume, [0, 200, 0, 255]);
+        let refused = catch_unwind(AssertUnwindSafe(|| door(&mut volume))).is_err();
+        assert!(refused, "{name} changed the layers under an open stroke");
+        assert_eq!(at(&volume, ON), vec![RED, [0, 200, 0, 255]], "{name} changed them first");
+        drop(volume.end_stroke());
+        door(&mut volume);
+    }
+}
+
 /// A stroke that reaches every layer, as a Move does, undoes on every
 /// layer, even with another made active between.
 #[test]
@@ -170,6 +215,89 @@ fn a_stack_is_saved_with_the_document() {
     write(&mut plain, &doc, &ProjectState::default()).expect("writing to memory");
     assert!(!has(&plain, Section::Layers));
     assert!(has(&plain, Section::Paint), "the flattened paint was not written");
+}
+
+/// The layer of a body that was never given one, with each of its fields in
+/// turn made something else, and the field's name.
+///
+/// Every field is taken apart by name, with no `..`, so that a field added to
+/// [`LayerMeta`] does not build until it is one of these.
+fn each_field_changed() -> Vec<(&'static str, LayerMeta)> {
+    let first = ball().layers().metas().remove(0);
+    let LayerMeta { id, name, blend, opacity, visible, locked, metal, chrome } = first.clone();
+    assert_ne!(blend, Blend::Wash);
+    vec![
+        ("id", LayerMeta { id: id + 1, ..first.clone() }),
+        ("name", LayerMeta { name: format!("{name} of mine"), ..first.clone() }),
+        ("blend", LayerMeta { blend: Blend::Wash, ..first.clone() }),
+        ("opacity", LayerMeta { opacity: opacity / 2.0, ..first.clone() }),
+        ("visible", LayerMeta { visible: !visible, ..first.clone() }),
+        ("locked", LayerMeta { locked: !locked, ..first.clone() }),
+        ("metal", LayerMeta { metal: !metal, ..first.clone() }),
+        // Chrome is a kind of metal, and means nothing without it.
+        ("chrome", LayerMeta { metal: true, chrome: !chrome, ..first }),
+    ]
+}
+
+/// Whatever is changed of a body's only layer comes back by every road that
+/// puts a stack together: a setting undone and redone, a whole stack put
+/// back, the layers over it taken off, and a file (issue 708).
+#[test]
+fn a_bodys_only_layer_keeps_each_of_its_fields() {
+    use crate::project::{ProjectState, read, write};
+    let mut lost = Vec::new();
+    for (field, meta) in each_field_changed() {
+        let painted = || {
+            let mut volume = ball();
+            coat(&mut volume, RED);
+            volume
+        };
+        let mut keeps = |road: &str, volume: &Volume| {
+            if volume.layers().metas() != [meta.clone()] {
+                lost.push(format!("{field}, {road}"));
+            }
+            assert_eq!(at(volume, ON), vec![RED], "{field}, {road}: the paint");
+        };
+
+        let mut whole = painted();
+        let mut state = whole.layer_state();
+        state.metas = vec![meta.clone()];
+        let before = whole.restore_layers(state);
+        keeps("put back whole", &whole);
+
+        let mut doc = Document::from_volume(whole);
+        let body = doc.active();
+        let mut history = History::new(1 << 30);
+        history.push(Entry::new(vec![Change::Layers { body, state: Box::new(before) }]));
+        history.undo(&mut doc, &[true]);
+        history.redo(&mut doc, &[true]);
+        keeps("a stack redone", doc.volume(body).expect("a body"));
+
+        // A setting is a change of the same layer, so its id is the one it had.
+        if field != "id" {
+            let mut doc = Document::from_volume(painted());
+            let body = doc.active();
+            let volume = doc.volume_mut(body).expect("a body");
+            let (metas, active) = (volume.layers().metas(), volume.layers().active_id());
+            volume.set_layer_meta(0, meta.clone());
+            let mut history = History::new(1 << 30);
+            history.push(Entry::new(vec![Change::LayerSettings { body, metas, active }]));
+            history.undo(&mut doc, &[true]);
+            history.redo(&mut doc, &[true]);
+            keeps("a setting redone", doc.volume(body).expect("a body"));
+        }
+
+        let mut bytes = Vec::new();
+        write(&mut bytes, &doc, &ProjectState::default()).expect("writing to memory");
+        let (back, _) = read(&mut &bytes[..]).expect("a file just written");
+        keeps("saved and opened", back.volume(back.active()).expect("the body"));
+
+        let under = doc.volume_mut(body).expect("a body");
+        let over = under.add_layer("Over", Blend::Normal).expect("room");
+        let _ = under.take_layers(&[over]);
+        keeps("a layer over it taken off", under);
+    }
+    assert!(lost.is_empty(), "lost: {lost:#?}");
 }
 
 /// One change to a stack.

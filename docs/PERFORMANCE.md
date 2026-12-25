@@ -103,7 +103,7 @@ cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_ta
 cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
 ```
 
-Fifteen common operations on one large model (issue 667), as two tables. The
+Twenty-eight common operations on one large model (issues 667 and 713), as two tables. The
 first is counts: voxels visited and changed, bricks marked and drawn
 differently, bytes copied and written. They come out the same on any machine,
 so it need not be alone. The second is times by cause, on the thread that
@@ -304,10 +304,10 @@ The autosave was one call on the thread that draws. Upstream's own figure was
 1.55 GB/s: 100 ms for a 159 MB model and about 430 ms for a 671 MB one, every
 two minutes.
 
-It is now encoded a piece of about 4 MB between two frames and written by
-another thread (`app/autosave.rs`, `hani-core/src/io/project/pieces.rs`). A
-write in pieces is given up the moment the document is wanted, and begun again
-at the next pause.
+It was then encoded a piece of about 4 MB between two frames and written by
+another thread, given up the moment the document was wanted, and begun again
+at the next pause. That lasted until 2026-12-24: it is written from a copy now,
+and work goes on beside it ("The autosave from a copy of the document", below).
 
 `what_an_autosave_costs`, a 327 MB document:
 
@@ -2258,9 +2258,10 @@ finger down, a camera flight, Explode's parts travelling, the airbrush
 held, the SpaceMouse pushed or a press of it not yet taken, the pen read
 from the kernel in range with Preferences up (its readout there), a
 body's picture to ask for or not yet drawn, the shape being read for
-paint on other threads, the crash net being written, a replay or a
-recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
-for every frame, as it did when every refresh was one.
+paint on other threads, a replay or a recording. (The crash net being
+written was one until 2026-12-24, issue 661: its own thread writes it now
+and says when it is down.) **A recording (`HANI_RECORD`) never idles**: it
+keeps a line for every frame, as it did when every refresh was one.
 
 What is kept for later is on a timer of the application's own, since
 iced's `time::every` is not there under the `thread-pool` feature: one
@@ -2391,8 +2392,8 @@ comparisons and a lock a body), which the replay's phases do not see.
    body's picture in the list after a stroke (it comes a moment after);
    a lighting slider moved and let go (kept in `lighting.conf` half a
    second later); the crash net (`autosave.hani` in the state directory
-   written two minutes after a change with the window idle; minimised, it
-   is begun and its pieces wait for the window to be shown).
+   written two minutes after a change with the window idle, minimised or
+   not).
 
 ### A sampler that keeps its brick (2026-11-30, issue 54)
 
@@ -3482,7 +3483,8 @@ The file is down 56.89 ms after the press for the small one (61.91 at the
 worst) and 463.52 ms for the large (609.82). A copy could take the
 document's own memory again while it is written, so a document over half the
 memory ceiling is saved as before, in one call on the drawing thread. (With
-all the bricks shared it takes only what is changed meanwhile: issue 661.)
+all the bricks shared it takes only what is changed meanwhile. Such a save goes
+by the same road since 2026-12-24, and the window waits for it: issue 661.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -4203,6 +4205,35 @@ finest level of up to 256 MB (arithmetic), which is kept until the library
 is read again; one that leans no further than its own half-width, about
 27 MB, and the Stud's is about 4.
 
+### A map over the end of a model (2026-12-24, issue 707)
+
+Where a model ends inside a map's square the ground is now taken to go on,
+and not to be half a square down. Not a change for speed: what is said here is
+that it costs none. Where the ground ends there is a little less to ask, since
+the shape is no longer draped down a cliff.
+
+Release, a cloud container of 4 processors (Xeon at 2.30 GHz), load 2.6 to
+3.2 with nothing else building, `main` (`3bfb9aa`) and the branch by turns,
+six runs of each. The median of the runs, each the median of 20 stamps
+(`what_a_stamp_costs`, which now has a ball of 60 voxels besides the one of
+200), milliseconds, at 240 voxels across:
+
+| | Ball | Before | After | Blocks asked, before | after |
+|---|---:|---:|---:|---:|---:|
+| Stud | 200 | 20.8 | 20.5 | 13,418 | the same |
+| Horn | 200 | 11.3 | 11.4 | 6,949 | the same |
+| Shingle | 200 | 15.3 | 15.2 | 9,880 | the same |
+| Leaning | 200 | 48.4 | 48.1 | 32,469 | 32,381 |
+| Stud | 60 | 24.8 | 22.7 | 16,790 | 15,162 |
+| Horn | 60 | 13.0 | 13.0 | 8,310 | 8,057 |
+| Shingle | 60 | 18.6 | 16.5 | 12,417 | 10,794 |
+| Leaning | 60 | 45.6 | 45.0 | 31,527 | 29,540 |
+
+A whole move in Sculpt at the map's largest, by `what_a_move_of_a_map_costs`,
+the median of three runs: Stud 44.1 before and 44.6 after, Horn 28.1 and 28.9,
+Shingle 43.0 (37.8 to 45.8) and 45.5 (44.6 to 45.6), which is within what the
+runs differ by.
+
 ### A map that leans past its square (2026-12-24, issue 670)
 
 Such a map was hollow past the square's edge, since a voxel deep in the
@@ -4323,8 +4354,9 @@ while it is shared and never too little.
 Not done: the mask and the paint, still copied whole, which is what a press of
 Save on a painted sculpt now costs; the autosave, which could write a copy on a
 thread of its own; and the save of a document past half the memory ceiling,
-which still holds the window (all issue 661). The first was done on 2026-12-24:
-"The mask and the paint shared between copies", below.
+which still holds the window (all issue 661). The first two were done on
+2026-12-24: "The mask and the paint shared between copies" and "The autosave
+from a copy of the document", below.
 
 ### A stroke laid over the frames after it (2026-12-23, issues 414 and 290)
 
@@ -4755,7 +4787,7 @@ cost the same.
    the paint's, 3,706 ms are the merge's union, which is a loop of its own and
    wants a mend of its own, 738 the resample's, and about 1,200 `edit_paint`'s.
    The marks (issue 664) are the last part of this step: at most 865 ms of the
-   whole table.
+   whole table. (Done since: "An edit marks what it changed", below.)
 2. **Step 4 next, long work off the drawing thread.** Seven operations hold it
    for over 100 ms in one message that is not copying: the merge, the resample,
    the revolve, the ball, the loop, the masked Move and the straight cut. The
@@ -5517,9 +5549,163 @@ voxel were read by turns in either, which is why they rest before each run.
 holds it, so no figure on screen and no ceiling has changed. It is too much while
 it is shared and never too little.
 
-Not done: the autosave, which could write a copy on a thread of its own, and the
-save of a document past half the memory ceiling, which still holds the window
-(both are issue 661).
+Not done: the autosave, which could write a copy on a thread of its own (done
+the same day, the next section), and the save of a document past half the memory
+ceiling, which still holds the window.
+
+### The autosave from a copy of the document (2026-12-24, issue 661)
+
+The autosave was encoded a piece a frame from the document, and given up at the
+first thing done to it. It is now written from a copy taken when it begins, on
+the thread a save is written on and by the same code (`app/writer.rs`), and what
+is done after that does not stop it.
+
+`what_an_autosave_costs`, release, the i7-10850H laptop, the machine to itself,
+two runs a side, the median and the worst of 11 in ms. The load was 6.7 falling
+to 2.5 (a build before it) and 3.1 to 2.9 before, 8.7 to 7.0 and 7.0 to 5.3
+after:
+
+| The starting ball, painted all over, 42,547,884 bytes | Before | After |
+|---|---:|---:|
+| The frame that begins it | 0.65 (1.55), 0.76 (1.73) | 0.32 (1.31), 0.51 (0.91) |
+| The longest frame until it is down | 11.4 (12.7), 11.5 (12.9) | **0.04 (0.06), 0.05 (0.05)** |
+| Until it is down, the hand still | 219 (220), 220 (220) | 67 (68), 84 (102) |
+| Until it is down, a dab every tenth of a second, of 5 | never in 3 s, five of five in both | **38 (38), 72 (83)** |
+| A dab at once after it began | 3.36 (4.12), 2.68 (2.92) | 2.12 (2.67), 2.38 (2.75) |
+| A dab with no autosave | 2.93 (3.88), 2.42 (2.66) | 1.92 (2.56), 2.08 (2.25) |
+
+| That ball at a third of the voxel, 350,766,026 bytes | Before | After |
+|---|---:|---:|
+| The frame that begins it | 1.27 (4.78), 1.27 (3.59) | 2.51 (3.05), 3.57 (8.67) |
+| The longest frame until it is down | 49.0 (66.4), 64.1 (71.9) | **0.02 (0.06), 0.06 (0.07)** |
+| Until it is down, the hand still | 1580 (1601), 1574 (1590) | 288 (304), 505 (542) |
+| Until it is down, a dab every tenth of a second, of 5 | never in 3 s, five of five in both | **474 (477), 472 (512)** |
+| A dab at once after it began | 7.30 (12.7), 7.07 (13.0) | 7.75 (9.87), 7.88 (11.9) |
+| A dab with no autosave | 6.88 (11.5), 6.73 (22.9) | 6.61 (7.47), 6.63 (22.2) |
+
+So the drawing thread is held for the copy, 2.5 to 3.6 ms on the large body, and
+for nothing after it. The first dab after the copy finds its bricks shared and
+copies them: 1.1 and 1.3 ms more than one with no autosave, where before it was
+0.4 and 0.3 more. In the second run after, the disk took nearly twice as long as
+in the first, for a save measured with it too.
+
+**What a shorter pause of the hand would cost** is those two, a frame that is
+2.5 to 3.6 ms longer (8.7 at the worst) and a first dab about 1 ms longer, and
+no more of the disk, since the interval and not the pause says how often the
+file is written. The pause was not changed.
+
+**A write given up** has to stop soon, since a save and the closing window wait
+for its thread. The thread looks at a flag at each megabyte and each painted
+brick. That was not enough: the sync at a file's end cannot be stopped, so the
+part is now synced every 16 MB. The wait, at 11 moments spread over a write, and
+what the same does to a save, which is written by the same code
+(`what_a_save_holds`), load 8.7 to 4.3:
+
+| | Synced at the end | Every 16 MB |
+|---|---:|---:|
+| Given up and waited for, 42.5 MB | 0.01 (11.9) | 0.47 (7.14), 2.12 (16.2) |
+| Given up and waited for, 350.8 MB | 86.0 (223) | **7.04 (18.0), 1.97 (14.3)** |
+| A save until it is down, 42.5 MB | 28.0 (49.5) | 30.7 (51.5), 54.8 (63.0) |
+| A save until it is down, 350.8 MB | 227 (231) | 252 (261), 475 (492) |
+
+The save's second figure is of the run in which the disk was slow. By the first
+it takes about 25 ms longer on the large body, on the thread that writes and
+not the one that draws.
+
+**The save of a document past half the memory ceiling** goes by the same road,
+and the window waits for it, as it did. It was not measured.
+
+Not done: that wait. To let the window live on, every road that changes the
+document would have to wait for the save, or the ceiling to allow for what is
+changed meanwhile. And a stroke taken back while a copy made in its middle
+shares its bricks still copies each once more than it need (item 3 of issue
+661).
+
+### An edit marks what it changed (2026-12-24, issues 508 and 664)
+
+An edit marked for the remesh every block its box reached, changed or not. It
+now marks by the box round the voxels it changed in each block, grown by what a
+mesh reads past them (`volume/altered.rs`), and so do undo, a stamp set down
+again, a cut and a merge. How many blocks the operations of the profile mark, by
+`what_the_operations_count`, which the load does not touch:
+
+| | Marked, before | After | Drawn differently |
+|---|---:|---:|---:|
+| Draw, 3 mm | 928 | 462 | 208 |
+| Draw, largest | 3,536 | 681 | 276 |
+| Smooth, largest | 3,536 | 620 | 279 |
+| Move, largest, over a mask | 7,352 | 3,932 | 974 |
+| Move, largest, no mask | 7,389 | 3,307 | 1,556 |
+| Paint, 3 mm | 772 | 425 | 191 |
+| A ball set down, 240 px | 43,355 | 42,521 | 11,534 |
+| A map set down, at its largest | 2,848 | 1,376 | 811 |
+| A straight cut | 7,498 | 5,485 | 2,029 |
+| A drawn cut, a loop | 3,064 | 2,100 | 1,016 |
+| A revolve | 4,960 | 4,960 | 1,379 |
+| A merge of two bodies | 23,293 | 23,293 | 4,223 |
+| A resample to half the voxel | 23,293 | 23,293 | 5,230 |
+| An undo of the wide Smooth | 315 | 159 | 65 |
+
+The ball, the revolve, the merge and the resample mark whole bodies, for reasons
+of their own, and are as they were. Without those four it is 5.0 marked for one
+drawn differently before and 2.5 after (arithmetic). What is left over is the
+grown box: a mesh reads two voxels past its block, and what is there does not
+always change its triangles.
+
+**The times**, by `what_the_operations_take`, in ms: `main` before the change and
+again after it, with the change between. The load at the beginning of the three
+runs was 6.7, 8.2 and 7.3. The six operations whose meshing moved most:
+
+| | Whole, before | After | Meshing, before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 85.8, 85.5 | 80.2 | 18.4, 18.3 | 14.0 |
+| Draw, largest | 166.3, 166.2 | 150.3 | 31.9, 32.5 | 16.5 |
+| Smooth, largest | 155.3, 153.5 | 137.6 | 32.5, 32.5 | 14.8 |
+| Move, largest, over a mask | 1,649.1, 1,669.0 | 1,670.7 | 87.5, 87.9 | 64.2 |
+| Move, largest, no mask | 712.8, 707.3 | 745.0 | 96.3, 96.8 | 69.8 |
+| A map set down, at its largest | 208.2, 208.0 | 207.6 | 38.1, 37.6 | 30.7 |
+
+The two Moves are no quicker as a whole: meshing is a small part of them, and the
+whole of the second went from 680 to 745 over four runs with the change in. The
+straight cut is even (118.0 and 119.4, then 121.6): it saves 6 ms of meshing and
+spends 10 on finding what it changed of blocks it used to drop unread. The merge
+is 398.6 and 399.4, then 405.8. The map copies for 8.7 ms where it was 3.4, and
+the undo for 6.0 where it was 4.3 and 4.4: they read what they put back. Meshing
+over the whole table is 940 and 956 before and 840 after (arithmetic).
+
+**A stroke**, by `what_a_stroke_costs` in the same three runs, edit and remesh
+over the stroke, in ms:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, the ball it opens with, 3 mm | 22.1 + 28.4, 22.4 + 30.7 | 23.8 + 30.4 |
+| The same, creases on | 21.1 + 59.8, 24.0 + 63.1 | 22.3 + 59.0 |
+| Smooth, the ball it opens with, 3 mm | 48.7 + 28.8, 49.0 + 27.0 | 49.9 + 30.1 |
+| Draw, four times the voxels across, 3 mm | 173.9 + 69.9, 174.3 + 70.0 | 175.4 + 58.1 |
+| Draw, four times the voxels across, 8 mm | 479.5 + 113.9, 449.2 + 107.6 | 418.3 + 77.5 |
+| Smooth, four times the voxels across, 8 mm | 438.3 + 114.7, 422.3 + 101.3 | 450.5 + 83.5 |
+
+On the smallest model the edit is about 1 ms longer over a stroke of 122 frames.
+Fewer blocks are meshed there (492 where it was 604), and what that saves is
+less than these rows differ by between runs of one build. With creases on, the
+review of pull request 698 found the stroke dearer, edit and remesh together:
+77.6 and 75.2 ms on `main`, 80.8 and 81.9 with the change, by turns, load 3.1 to
+7.5. That is about 0.04 ms a frame (arithmetic).
+
+**The first try was slower than what it saved.** It compared every voxel of
+every row that had changed. The merge went from 397 to 496 ms, the straight cut
+from 120 to 140, and the largest Draw from 168 to 185. Three things put that
+right. A block's box is looked for from its faces inward, no further than the
+first change. A brush does not look at a row that the box so far has in it. And a
+block that a merge brings where there was none is marked whole, not read.
+
+The instrument was at fault in one row: the strokes made before its undo left
+meshes the renderer was never given, and each counted as drawn differently by
+the undo. 120 was 65. It now also fails if an operation leaves a block drawn as
+it was that ought to be drawn differently.
+
+Not done: the merge, a split, a new body and the resample still have the
+application mark every body whole.
 
 ### Smooth that brings a lump down whole (2026-12-24, issue 274)
 
@@ -5792,3 +5978,66 @@ of the tables above. Least / median in ms:
 The sum of every bit is the same in every row. A ball gains nothing: its
 voxels fill the box of its bricks but for part of one, and what the twist
 costs there is the rebuild itself.
+
+### A deform's boxes, worked out and not sampled (issue 709, 2026-12-24)
+
+Which bricks a deform makes, and which of those are all one value, were judged
+from a few places in each box with a fixed number of voxels added round them.
+A hard twist steps over that. Both boxes are worked out from the deform now,
+and they are smaller than the padded ones, so more bricks are known to be of
+one value without a voxel of them being read. `rebuild_costs`, release, 7 runs
+of each row, before and after by turns and three times over, load 2.8 to 3.6 on
+a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
+
+| Row | Before | After |
+|---|---:|---:|
+| The ball of 30 mm, twisted by 90 degrees | 960 / 1,086, 859 / 870, 853 / 977 | 434 / 443, 437 / 464, 431 / 453 |
+| The same, painted and masked | 1,596 / 1,632, 1,506 / 1,515, 1,526 / 1,562 | 1,090 / 1,095, 1,095 / 1,113, 1,087 / 1,120 |
+| A plate 40 mm square and half a voxel thick, tapered to 0.5 | 171 / 181, 160 / 164, 159 / 162 | 75 / 78, 74 / 78, 76 / 81 |
+
+The sum of every bit is the same in every row. Not timed: a bend, and the whole
+of letting go of the gizmo in the application.
+
+### A body that goes, and the ones that stay (issue 713, 2026-12-25)
+
+Every brick of every body was marked for the remesh whenever a body left the
+document or was moved by the gizmo, in case the mesh pool had refused some of
+them while it was full. That is done only when the pool did refuse some now.
+`what_the_operations_count` and `what_the_operations_take`, with thirteen rows
+added: the ball at a quarter of its voxel, 4,610 dense bricks, painted all over
+and half masked. Release, one run of each, load 1.5 to 2.6 on a cloud container
+of four processors, which is not the machine of the first tables. There is no
+graphics card in it, so the upload is in none of the times.
+
+| Operation | Marked, before | After | Drawn differently | Whole, ms, before | After | Meshing, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A small body deleted beside the large | 21,626 | 0 | 0 | 321.5 | 26.9 | 290.9 | 0.0 |
+| An undo of a small body added | 21,626 | 0 | 0 | 296.5 | 0.4 | 292.3 | 0.0 |
+| A small body merged into the large | 21,962 | 596 | 212 | 337.7 | 83.1 | 277.6 | 16.0 |
+| The large body merged into a small one | 23,293 | 21,587 | 4,223 | 641.1 | 611.6 | 338.2 | 293.0 |
+
+The delete's 26.9 ms is a walk of the whole document, for its totals. In every
+other row the counts are the same to the last figure, and the times of a row
+that nothing changed differ by up to 28 in a hundred between the two runs.
+
+**Left as they are**, from the run before:
+
+| Operation | Marked | Drawn differently | By no body before | Whole, ms | Meshing, ms |
+|---|---:|---:|---:|---:|---:|
+| A split into loose parts | 22,522 | 4,459 | 2,179 | 2,217.0 | 305.7 |
+| Its undo | 22,658 | 4,459 | 2,179 | 307.3 | 276.2 |
+| A split along the mask | 25,267 | 6,114 | 4,128 | 1,447.9 | 415.9 |
+| Its undo | 21,626 | 4,175 | 2,189 | 285.0 | 253.6 |
+| A part, with keys | 43,252 | 5,595 | 3,719 | 1,167.4 | 401.4 |
+| Its undo | 21,626 | 4,175 | 2,299 | 315.0 | 282.0 |
+| A ring cut of an arm | 44,620 | 4,455 | 2,263 | 2,372.9 | 267.3 |
+| Its undo | 22,310 | 4,411 | 2,219 | 344.8 | 311.5 |
+| A resize | 21,626 | 4,175 | 4,175 | 351.5 | 289.8 |
+
+*By no body before* is the meshes that no body had at that brick: what would
+still be meshed if every mesh could go with its brick from one body to another.
+A resize changes every mesh, for they are in millimetres. The splits, the part
+and the ring cut are their own arithmetic: meshing is 11 to 34 in a hundred of
+them, and about half of that could go. It would save the undos, and a large
+body merged into a small one, 0.15 to 0.3 s each (arithmetic, from the counts),
+for passing the pool's slots between bodies in order with what is queued.

@@ -564,11 +564,11 @@ impl SculptRenderer {
     /// Drop every brick one body owns and give its pool space back.
     ///
     /// For a body that has left the document. The caller must have made sure
-    /// no upload for that body is still queued -- see `SharedFrame::apply` in
-    /// the application, which drains the forget list before the uploads and
-    /// throws away any pending upload that names a forgotten body. Applying
-    /// them in the other order re-uploads the meshes that were just released,
-    /// which draws a sliver of a deleted body forever with no counter moving.
+    /// no upload from before it left is still queued: `SharedFrame::forget_body`
+    /// in the application takes them out of the queue as it asks for this, and
+    /// `SharedFrame::apply` does this before it uploads what is queued. One left
+    /// in, or uploaded first, draws a sliver of a deleted body forever with no
+    /// counter moving.
     ///
     /// See [`MeshPool::forget_body`] for what it does to the allocator and to
     /// the overflow banner, and for the remesh the caller owes it afterwards.

@@ -361,16 +361,8 @@ impl Hani {
 
     /// Run the merge and put the renderer back in step with it.
     ///
-    /// **The three lines after the merge are the same unit `Hani::remove_body`
-    /// documents, and for the same reason**: a merge consumes a body, that
-    /// body's bricks are in nobody's dirty set any more, so
-    /// `SharedFrame::forget_body` is what releases its slots -- queued rather
-    /// than called -- and the whole-document remesh is the other half.
-    /// `MeshPool::forget_body` clears the pool-full banner when it frees space,
-    /// and a brick the pool refused while it was full was dropped with its
-    /// coordinate long gone from the dirty set; freeing the space without
-    /// re-offering everything takes the warning down and leaves the geometry
-    /// missing.
+    /// The source stops existing, and [`Hani::let_go_of`] is what releases its
+    /// meshes; the target has marked what the merge changed of it.
     ///
     /// # This is deliberately NOT `rebuild_everything`, and the plan asked for
     /// one
@@ -391,8 +383,7 @@ impl Hani {
         };
         let target_name =
             self.doc.node(outcome.target).map_or_else(String::new, |node| node.name.clone());
-        self.shared.forget_body(source);
-        self.doc.mark_everything_dirty();
+        self.let_go_of([source]);
 
         let before = self.history.stats();
         self.history.push(outcome.entry);
@@ -466,13 +457,8 @@ impl Hani {
 
     /// Run the split and put the renderer back in step with it.
     ///
-    /// The three lines after the split are the unit `Hani::remove_body` and
-    /// `Hani::apply_merge` both document, and for the same reason: the source
-    /// stops existing, its bricks are in nobody's dirty set any more, so
-    /// `SharedFrame::forget_body` is what releases its slots and the
-    /// whole-document remesh is the other half. Freeing pool space without
-    /// re-offering every brick takes the MESH POOL FULL banner down and leaves
-    /// the geometry that was refused while it was full missing.
+    /// The source stops existing, and [`Hani::let_go_of`] is what releases its
+    /// meshes; its parts are new bodies and marked whole.
     ///
     /// **Not `rebuild_everything`**, for the reason `apply_merge` gives: a
     /// rebuild clears solo, and a split is not a whole-document swap. Solo is
@@ -489,8 +475,7 @@ impl Hani {
         let Some(outcome) = self.doc.split(plan) else {
             return;
         };
-        self.shared.forget_body(source);
-        self.doc.mark_everything_dirty();
+        self.let_go_of([source]);
 
         let built = outcome.elapsed;
         let slow = outcome.is_slow(walked);
@@ -958,32 +943,21 @@ impl Hani {
     /// the order that makes undo put the FOLDER back before the bodies, and a
     /// folder the delete leaves empty is dissolved into the same entry.
     ///
-    /// **The three lines after the removal are one unit, and this is why.** A
-    /// removed body's bricks are in nobody's dirty set, so
-    /// `SharedFrame::forget_body` is what releases its slots -- queued rather
-    /// than called, because the pool lives inside the pipeline Iced owns and
-    /// releasing slots while that body's meshes still sit in `pending` would
-    /// re-upload them into fresh slices on the same frame. And the whole-document
-    /// remesh is the other half: `MeshPool::forget_body` clears the pool-full
-    /// banner when it frees space, and a brick the pool refused while it was
-    /// full was dropped on the floor with its coordinate long gone from the
-    /// dirty set. Freeing the space without re-offering everything takes the
-    /// warning down and leaves the geometry missing.
+    /// [`Hani::let_go_of`] is what releases the meshes of what went.
     pub(super) fn remove_body(&mut self, id: NodeId) {
         let name = self.doc.node(id).map_or_else(String::new, |node| node.name.clone());
         let Some(changes) = self.doc.delete_subtree(id) else {
             return;
         };
-        let mut bodies = 0usize;
-        for change in &changes {
-            if let Change::NodeRemoved { node, .. } = change
-                && node.is_body()
-            {
-                bodies += 1;
-                self.shared.forget_body(node.id);
-            }
-        }
-        self.doc.mark_everything_dirty();
+        let gone: Vec<NodeId> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::NodeRemoved { node, .. } if node.is_body() => Some(node.id),
+                _ => None,
+            })
+            .collect();
+        let bodies = gone.len();
+        self.let_go_of(gone);
 
         let before = self.history.stats();
         self.history.push(Entry::new(changes));
@@ -2825,7 +2799,6 @@ mod body_panel_tests {
         let mut app = app();
         update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
         let cube = app.doc.active();
-        let survivor = app.doc.nodes()[0].id;
         // Whatever the add queued is not what is being measured.
         let _ = app.shared.take_forgotten_for_tests();
 
@@ -2840,11 +2813,6 @@ mod body_panel_tests {
             vec![cube],
             "undo removed the body from the document and left its slots in the pool, so it is \
              still drawn with nothing in the BODIES list owning it"
-        );
-        assert!(
-            app.dirty.iter().any(|(body, _)| *body == survivor),
-            "the undo did not re-offer the surviving body, so a brick the pool refused while \
-             it was full stays missing with the banner gone"
         );
     }
 
@@ -2871,22 +2839,14 @@ mod body_panel_tests {
         );
     }
 
-    /// **A delete owes the renderer two things, and neither is visible on
-    /// screen if it is missing.**
-    ///
-    /// The forget releases the deleted body's slots -- without it a sliver of
-    /// it is drawn forever, holding pool space, with no counter moving. The
-    /// whole-document remesh is the other half: `MeshPool::forget_body` clears
-    /// the pool-full banner when it frees space, and a brick the pool refused
-    /// while it was full is long gone from the dirty set, so freeing the space
-    /// without re-offering everything takes the warning down and leaves the
-    /// geometry missing.
+    /// The forget releases the deleted body's slots: without it a sliver of
+    /// it is drawn forever, holding pool space, with no counter moving. What
+    /// is meshed again is held in `app/let_go_tests.rs`.
     #[test]
-    fn a_delete_tells_the_renderer_to_drop_the_body_and_re_offers_everything_left() {
+    fn a_delete_tells_the_renderer_to_drop_the_body() {
         let mut app = app();
         update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
         let cube = app.doc.active();
-        let survivor = app.doc.nodes()[0].id;
         // Whatever the add queued is not what is being measured.
         let _ = app.shared.take_forgotten_for_tests();
 
@@ -2896,11 +2856,6 @@ mod body_panel_tests {
             app.shared.take_forgotten_for_tests(),
             vec![cube],
             "the deleted body's slots were left in the pool"
-        );
-        assert!(
-            app.dirty.iter().any(|(body, _)| *body == survivor),
-            "the delete did not re-offer the surviving body, so a brick the pool refused while \
-             it was full stays missing with the banner gone"
         );
     }
 
@@ -3128,14 +3083,11 @@ mod body_panel_tests {
         assert_eq!(app.doc.body_count(), 1, "confirming did not merge");
     }
 
-    /// **A merge owes the renderer the same two things a delete does**, and for
-    /// the same reasons: the consumed body's slots have to be released, or a
-    /// sliver of it is drawn forever holding pool space, and everything left has
-    /// to be re-offered, or a brick the pool refused while it was full stays
-    /// missing after the banner comes down.
+    /// A merge owes the renderer what a delete does: the consumed body's slots
+    /// have to be released, or a sliver of it is drawn forever.
     #[test]
-    fn a_merge_tells_the_renderer_to_drop_the_consumed_body_and_re_offers_the_rest() {
-        let (mut app, upper, lower) = two_to_merge();
+    fn a_merge_tells_the_renderer_to_drop_the_consumed_body() {
+        let (mut app, upper, _) = two_to_merge();
         // Whatever the add and the selection queued is not what is measured.
         let _ = app.shared.take_forgotten_for_tests();
 
@@ -3145,10 +3097,6 @@ mod body_panel_tests {
             app.shared.take_forgotten_for_tests(),
             vec![upper],
             "the consumed body's slots were left in the pool"
-        );
-        assert!(
-            app.dirty.iter().any(|(body, _)| *body == lower),
-            "the merge did not re-offer the surviving body"
         );
     }
 
@@ -3805,7 +3753,7 @@ mod body_panel_tests {
             ("enter mask mode", |app| update(app, Message::ToolChanged(Tool::Mask))),
             ("paint a mask", |app| {
                 let volume = app.doc.active_volume_mut();
-                volume.mask_mut().write(glam::IVec3::ZERO, 128);
+                volume.mask_mut_unrecorded().write(glam::IVec3::ZERO, 128);
             }),
             ("undo", |app| update(app, Message::Undo)),
             ("redo", |app| update(app, Message::Redo)),
@@ -5588,21 +5536,11 @@ mod thumbnail_tests {
         assert_eq!(app.thumbs.cell(cube), None, "a deleted body kept its cell");
         assert_eq!(app.thumbs.cell(first), Some(first_cell), "the delete moved another picture");
 
-        // **A delete DOES redraw what is left, and that is the rule working
-        // rather than the rule leaking.** `remove_body` pairs the pool's forget
-        // with `mark_everything_dirty` -- it has to, or a brick the pool
-        // refused while it was full stays missing -- so every surviving body's
-        // bricks really were marked dirty and every surviving picture really is
-        // a guess. What must never happen is a request naming the body that has
-        // gone: its cell is back on the free list and may belong to someone
-        // else by the time the drain runs.
-        let mut asked_for = Vec::new();
-        while let Some(request) = quiet_frame(&mut app) {
-            assert_ne!(request.body, cube, "a picture was asked for of a deleted body");
-            asked_for.push(request.body);
-            assert!(asked_for.len() <= 4, "the delete never stopped asking for pictures");
+        // And no other picture is drawn again: the ball was not touched. It
+        // was until issue 713, every body being marked when one went.
+        if let Some(request) = quiet_frame(&mut app) {
+            panic!("the delete asked for a picture of {:?}", request.body);
         }
-        assert_eq!(asked_for, vec![first], "the delete redrew something other than what is left");
     }
 
     /// Turning the pictures off costs nothing and turning them back on redraws

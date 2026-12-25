@@ -36,9 +36,9 @@
 //! and whether it does nothing itself ([`does_nothing_itself`]).
 
 use crate::message::{
-    ConfirmChoice, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
-    ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage, TouchPhase,
-    TurnMessage,
+    AfterFetch, ConfirmChoice, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage,
+    PointerEvent, ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage,
+    TouchPhase, TurnMessage,
 };
 
 /// The facts about one message that the guards of `update` ask. Each is
@@ -202,7 +202,7 @@ const OPENS_ANOTHER: Class = Class {
 
 /// Keeping the document, or replacing or closing it: a request that may
 /// stop to ask about unsaved work (closing the window, installing an
-/// update, saving or opening from the shelf), or the step that comes
+/// update, saving from the shelf), or the step that comes
 /// after a choice or a question. About the document, so it leaves the
 /// workbench first.
 const ABOUT_THE_DOCUMENT: Class = Class {
@@ -222,8 +222,8 @@ const ABOUT_THE_DOCUMENT: Class = Class {
     waits_for_a_save: false,
 };
 
-/// Letting the document go, by closing the window or by a start again: about
-/// the document as the ones above, and it waits for a save under way, so
+/// Letting the document go, by closing the window, by a start again or for a
+/// sculpt off the shelf: about the document as the ones above, and it waits for a save under way, so
 /// that what is let go is known to be in its file or is asked about.
 const LETS_THE_DOCUMENT_GO: Class = Class {
     keeps_the_gizmo_armed: false,
@@ -487,8 +487,7 @@ impl Message {
             | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
             | Message::Shelf(
                 ShelfMessage::Listed(_)
-                | ShelfMessage::Saved { .. }
-                | ShelfMessage::Fetched { .. }
+                | ShelfMessage::Fetched { then: AfterFetch::Download, .. }
                 | ShelfMessage::Deleted { .. },
             ) => ANSWER,
             // The end of an update closes the window, and waits for a save
@@ -509,9 +508,10 @@ impl Message {
                 lets_a_stroke_go_on: true,
                 waits_for_a_save: true,
             },
-            // A save is down, or is not. Its line is said over a prompt, and
-            // it comes in the middle of whatever is being done, which goes on.
-            Message::SaveAnswered => Class {
+            // A save or an autosave is down, or is not, in a file or in a
+            // browser. Its line is said over a prompt, and it comes in the
+            // middle of whatever is being done, which goes on.
+            Message::SaveAnswered | Message::Shelf(ShelfMessage::Saved { .. }) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -547,8 +547,11 @@ impl Message {
                 lets_a_stroke_go_on: false,
                 waits_for_a_save: false,
             },
-            // And the ones that put another document in this one's place.
-            Message::OpenChosen(_) | Message::ImportLoaded(_) => Class {
+            // And the ones that put another document in this one's place: a
+            // file chosen, a mesh read, a sculpt a browser kept.
+            Message::OpenChosen(_)
+            | Message::ImportLoaded(_)
+            | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -769,10 +772,13 @@ impl Message {
             },
             Message::Export(_)
             | Message::FitTestRequested
-            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::ReplaceTaken) => {
+                ABOUT_THE_DOCUMENT
+            }
             Message::ResetSphere
             | Message::WindowClose
             | Message::CloseRequested(_)
+            | Message::Shelf(ShelfMessage::Open(_))
             // Installing an update closes the window, as closing it does.
             | Message::UpdateInstallRequested(_) => LETS_THE_DOCUMENT_GO,
             // The prompt answered with what lets the work go, which waits to
@@ -796,6 +802,7 @@ impl Message {
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
+                | ShelfMessage::NameAgain
                 | ShelfMessage::Download(_)
                 | ShelfMessage::Delete(_),
             ) => ACTION,

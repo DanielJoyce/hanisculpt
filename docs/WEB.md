@@ -155,8 +155,43 @@ is critical too."* Both are there.
   into the module (`web.rs`), so the page needs nothing of its own.
 - **The unsaved-work prompt's Save** keeps the sculpt in the browser, under
   the date and time if it has no name yet, and goes on to what was asked
-  only when the browser says it has the bytes. A refusal (a full disk, a
-  private window) leaves the work unsaved and the prompt up.
+  only when the browser says it has the bytes, and only if nothing has
+  changed since the press. A refusal (a full disk, a private window) leaves
+  the work unsaved and the prompt up.
+- **A sculpt being kept is unsaved until the browser says it has it** (issue
+  660). A save in a browser is one of the application's saves
+  (`app/saving.rs`), kept one after another; New, Open, Import, a sculpt off
+  the shelf and Close wait for it, and do not go ahead if it is refused. A
+  kept sculpt that arrives goes in by the door a chosen file does
+  (`app/let_go.rs`): it leaves the workbench and asks about work done since.
+  Deleting the kept copy of the sculpt on the screen makes that sculpt
+  unsaved, from the second press on and not from the browser's answer, and it
+  stays so if the browser cannot delete it. With a store of it under another
+  name out, that store is what has it: refused, the sculpt is unsaved.
+- **A kept sculpt goes by its name, which is not a path**
+  (`ShelfState::kept`). A slash in it is part of it: "1/2" is "1/2" in the
+  title, in the card, at the next *Save* and at a deletion. Spaces at its
+  ends and `.hani` are taken off; `a` and `A` are two names.
+- **A name that is taken is asked about** (issue 696). A save goes unasked
+  only over the kept sculpt this one was opened from or last kept as; a file
+  opened from the computer is kept as nothing yet, and one whose copy was
+  deleted no longer is. Under any other name the browser is told to write
+  only if the name is free, and looks in the same transaction as it writes,
+  so another tab cannot come between. If it is taken, a card asks: *Replace*,
+  or *Cancel*, which goes back to the name and drops what waited for the
+  save. What waits for the save waits for the answer too, and two names that
+  are taken are asked about one after the other.
+- **Which sculpt has a name is told by its stamp** (`web::Stamp`, issue 710):
+  the entry's `saved`, always later than that of what it replaced. A document
+  keeps the stamp of the one it was read from or stored as, and the store
+  writes over that one and no other: one another tab has kept under the name
+  since is asked about.
+- **A copy is the stored sculpt only while the store has it** (issue 710). A
+  fetch notes how often its name had changed in the store
+  (`ShelfState::changes`): a save that went through, a deletion asked for. If
+  that has moved on when the copy is opened, it opens unsaved. A change made
+  by another tab is not known until the next *Save*, so the sculpt may be
+  marked saved here though that tab replaced or deleted it.
 - **Leaving the page** with work not saved makes the browser ask first.
 
 Seen in headless Chromium on 2026-11-26, the site from
@@ -167,6 +202,11 @@ bytes, "watertight"), that `.hani` opened through *Open…* and that STL
 imported through *Import and replace…* (542,556 triangles, 5.6 s on one
 core), and the browser asking before the page was left after a stroke and
 not before it.
+
+Seen in headless Chromium on 2026-12-24, a build of the dev profile: a
+sculpt saved under the name of another, the question, Escape back to the
+name with the other's bytes as they were, and *Replace*. The question fits a
+window of 480 and of 320 pixels with a name of 120 letters and no space.
 
 ## The window's buttons, and a page in a webview
 
@@ -188,7 +228,8 @@ Then the three buttons are drawn, and pressing one tells the host and
 leaves the page as it is. Close asks about unsaved work first, as on the
 desktop, and tells the host only once it has been saved or let go (the
 leave warning is taken down at the same moment, so the host can close
-the page without the browser asking again). The message is
+the page without the browser asking again). If the page stays open, the
+warning comes back with the next change. The message is
 `{ source: "hanisculpt", action }`, `action` being `close`, `minimise` or
 `maximise`, sent every way a webview listens:
 

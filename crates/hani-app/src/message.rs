@@ -168,16 +168,19 @@ pub enum ShelfMessage {
     SaveHere,
     Saved {
         name: String,
-        result: Result<(), String>,
-        then: AfterSave,
+        result: Result<crate::web::Stamp, crate::web::NotStored>,
     },
+    /// The name was taken: write over the sculpt that has it.
+    ReplaceTaken,
+    /// The name was taken: back to the name, and nothing is written.
+    NameAgain,
     /// Open a kept sculpt, asking first if there is work to lose.
     Open(String),
     /// A kept sculpt to the computer.
     Download(String),
     Fetched {
         name: String,
-        result: Result<Option<std::sync::Arc<Vec<u8>>>, String>,
+        result: Result<Option<crate::web::Found>, String>,
         then: AfterFetch,
     },
     /// Asked once, which arms it; asked again, which carries it out.
@@ -190,18 +193,14 @@ pub enum ShelfMessage {
     ToComputer,
 }
 
-/// What follows a save in the browser.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AfterSave {
-    Stay,
-    /// The unsaved-work prompt asked, and its action goes ahead.
-    Continue,
-}
-
 /// What a kept sculpt was fetched for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterFetch {
-    Open,
+    /// With how often the name had changed in the store when it was asked
+    /// for (`ShelfState::changes`).
+    Open {
+        changes: u64,
+    },
     Download,
 }
 
@@ -1844,8 +1843,8 @@ pub enum Message {
     SaveRequested,
     SaveAsRequested,
     SaveChosen(Option<std::path::PathBuf>),
-    /// The thread that writes a save is done with one: what it came to is
-    /// waiting. See `app/saving.rs`.
+    /// The thread that writes projects is done with a save or an autosave:
+    /// what it came to is waiting. See `app/writer.rs`.
     SaveAnswered,
     /// Export, in two halves for the same reason: ask, then write.
     ExportRequested(ExportFormat),

@@ -20,7 +20,7 @@ use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::paint::layers::Blend;
 use crate::testing::tally::{Grid, Tally, counted};
-use crate::testing::{assert_marked_where_drawn_differently, meshes, same_grids};
+use crate::testing::{Marks, same_grids};
 use crate::volume::without_settled;
 
 const CENTRE: Vec3 = Vec3::splat(48.0);
@@ -76,7 +76,7 @@ fn body(masking: Masking, inverted: bool) -> Volume {
         }
     });
     // As a stroke leaves them: a brick of one value is one.
-    volume.mask_mut().collapse();
+    volume.mask_mut_unrecorded().collapse();
     volume.edit_each_layer(|volume, _| volume.paint_mut().collapse());
     volume.take_dirty(&mut Vec::new());
     volume
@@ -190,7 +190,9 @@ proptest! {
     }
 
     /// After each event of such a drag, every brick drawn differently is
-    /// marked, whichever of the three grids it is drawn differently for.
+    /// marked, whichever of the three grids it is drawn differently for, what
+    /// the last event moved and this one puts back with it; and none is that
+    /// reads nothing either changed.
     #[test]
     fn each_drag_of_a_move_marks_what_is_drawn_differently(
         masking in masking(),
@@ -203,18 +205,14 @@ proptest! {
         let mut volume = body(masking, false);
         let brush = Brush { kind: BrushKind::Move, radius, strength: 0.9, ..Brush::default() };
         let out = Vec3::from_array(out);
-        let mut before = meshes(&volume);
+        let mut marks = Marks::of(&mut volume);
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
         let mut scratch = BrushScratch::new();
         stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry.0, symmetry.1);
         for drag in [out, out * back] {
             stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
-            let mut marked = Vec::new();
-            volume.take_dirty(&mut marked);
-            let after = meshes(&volume);
-            assert_marked_where_drawn_differently(&before, &after, &marked, "a drag of a Move");
-            before = after;
+            marks.hold_step(&mut volume, "a drag of a Move");
         }
     }
 }

@@ -667,8 +667,7 @@ impl Hani {
         match self.doc.sever_keyed(source, &disc, &keys) {
             Ok(outcome) => {
                 self.ring_cut.proposal = None;
-                self.shared.forget_body(source);
-                self.doc.mark_everything_dirty();
+                self.let_go_of([source]);
                 let before = self.history.stats();
                 self.history.push(outcome.entry);
                 self.unsaved = true;
@@ -1044,7 +1043,7 @@ fn contour(volume: &hani_core::Volume, disc: &Disc, width: f32) -> Vec<[Vec3; 4]
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
@@ -1052,7 +1051,7 @@ mod tests {
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
 
     /// Set `disc` as the cut proposed on `body`, as a ring would.
-    fn set_proposal(app: &mut Hani, body: NodeId, disc: &Disc) {
+    pub(in crate::app) fn set_proposal(app: &mut Hani, body: NodeId, disc: &Disc) {
         let ring = Ring {
             centre: disc.centre,
             normal: disc.normal,
