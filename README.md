@@ -633,7 +633,8 @@ true of it too, and what it adds is this.
 - **Decals and stamps.** The *Decal* touch presses a picture onto the
   model along the view: drag to size it and turn it, seeing it drawn
   on the model as you go, and it is pressed on, wrapping the surface it
-  lands on, when you let go. As a decal it keeps its own colours; as a stamp
+  lands on, when you let go. With symmetry on it goes on every side, each
+  the mirror image of the other. As a decal it keeps its own colours; as a stamp
   it is a stencil in the paint in hand. It goes on a decal layer of its
   own, so you can paint over it or wash it. Six pictures come with the
   application, and *Picture…* takes in a PNG or JPEG of up to 64 MB,

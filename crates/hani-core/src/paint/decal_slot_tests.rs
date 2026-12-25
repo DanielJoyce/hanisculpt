@@ -275,11 +275,11 @@ fn laid_as_filed_a_slotted_dab_is_the_dab_of_the_picture() {
     let slots = Slots::read(&picture).expect("slotted");
     let mut plain = ball();
     plain.begin_stroke();
-    plain.dab(&picture, &front(12.0), None);
+    plain.dab(&picture, &[front(12.0)], None);
     let mut slotted = ball();
     let layer = slotted.layers().active_id();
     slotted.begin_stroke();
-    slotted.dab_slots(&slots, &as_filed(&slots, layer), &front(12.0));
+    slotted.dab_slots(&slots, &as_filed(&slots, layer), &[front(12.0)]);
     let mut compared = 0;
     for z in 10..=22 {
         for y in -14..=14 {
@@ -321,7 +321,7 @@ fn a_metallic_slot_lays_metal_there_and_not_elsewhere() {
     let mut inks = as_filed(&slots, own);
     inks[red] = SlotInk { colour: [212, 175, 55], layer: metal };
     volume.begin_stroke();
-    volume.dab_slots(&slots, &inks, &front(8.0));
+    volume.dab_slots(&slots, &inks, &[front(8.0)]);
     let edit = volume.end_stroke().expect("a stroke");
     volume.drain_dirty(|_| {});
     let (left, right) = (IVec3::new(-4, 0, 19), IVec3::new(4, 0, 19));

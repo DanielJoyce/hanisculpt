@@ -5213,7 +5213,7 @@ fn decal_ball(
             * MODEL_RADIUS;
         let dab = Dab { at, along, right, up, size: *size, turn: 0.0, soft, stamp: None };
         volume.begin_stroke();
-        volume.dab_slots(&slots, &inks, &dab);
+        volume.dab_slots(&slots, &inks, &[dab]);
         drop(volume.end_stroke());
         // The next picture's layer over this one's.
         let top = volume.layers().len() - 1;

@@ -11,7 +11,8 @@
 //! maintainer on 2026-11-25 ("render as decal before actually stamping
 //! onto paint layer"): it was dabbed again at every move, which grew with
 //! the cube of its size, 50 ms a move at 21 mm across. A click dabs it at
-//! the brush's size. It goes on the active layer if that is a decal layer, or on a new
+//! the brush's size. Under the body's symmetry it is drawn and dabbed at
+//! every twin's place too (issue 448). It goes on the active layer if that is a decal layer, or on a new
 //! one over it named for the picture, and the new layer and the dab are
 //! one undo entry.
 //!
@@ -62,25 +63,34 @@ static BUILT_IN: LazyLock<Vec<Held>> = LazyLock::new(|| {
         .collect()
 });
 
+/// A triangle of what is drawn of a dab, and its colour.
+type Drawn = ([glam::Vec3; 3], [f32; 4]);
+
 /// A dab under way.
 #[derive(Debug, Clone)]
 struct Gesture {
     pressed: Vec2,
     dab: Dab,
+    /// The dab and its twins, as they are drawn and will be laid.
+    dabs: Vec<Dab>,
     /// Whether it stamps a varnish's finish on the Varnish layer, and not
     /// a colour on a decal layer ([`Hani::stamps_a_finish`]).
     finish: bool,
     /// What is drawn of it until it is laid: triangles on the surface, each
     /// with its colour.
-    preview: Vec<([glam::Vec3; 3], [f32; 4])>,
+    preview: Vec<Drawn>,
 }
 
 /// What a stamp of a finish is drawn in while it is dragged: a pale sheen,
 /// for a finish has no colour of its own.
 const FINISH_SHOWN: [u8; 3] = [226, 232, 238];
 
-/// How many cells across the preview's grid is.
+/// How many cells across the preview's grid is, of the dab in hand and of
+/// a single twin of it.
 const PREVIEW_CELLS: usize = 48;
+
+/// The fewest cells across a twin's preview is, however many there are.
+const FEWEST_CELLS: usize = 8;
 
 /// The Decal touch's settings, and a dab under way.
 #[derive(Debug)]
@@ -424,8 +434,9 @@ impl Hani {
                 soft: self.painting.decal.soft,
                 stamp,
             };
-            let preview = self.decal_preview(&dab);
-            self.painting.decal.gesture = Some(Gesture { pressed: pixel, dab, finish, preview });
+            let (dabs, preview) = self.decal_and_twins(&dab);
+            self.painting.decal.gesture =
+                Some(Gesture { pressed: pixel, dab, dabs, finish, preview });
             self.refresh_overlay();
             return;
         }
@@ -443,8 +454,8 @@ impl Hani {
             turn: (-pulled.y).atan2(pulled.x),
             ..gesture.dab
         };
-        let preview = self.decal_preview(&dab);
-        self.painting.decal.gesture = Some(Gesture { dab, preview, ..gesture });
+        let (dabs, preview) = self.decal_and_twins(&dab);
+        self.painting.decal.gesture = Some(Gesture { dab, dabs, preview, ..gesture });
         self.refresh_overlay();
     }
 
@@ -455,10 +466,10 @@ impl Hani {
         let Some(gesture) = self.painting.decal.gesture.as_ref() else {
             return;
         };
-        let (dab, finish) = (gesture.dab, gesture.finish);
+        let (dabs, finish) = (gesture.dabs.clone(), gesture.finish);
         #[cfg(test)]
         {
-            self.painting.decal.last_size = dab.size;
+            self.painting.decal.last_size = gesture.dab.size;
         }
         let held = self.painting.decal.held().clone();
         if self.no_room_for_the_decals_layers(&held, finish) {
@@ -492,8 +503,8 @@ impl Hani {
         self.arm_recorder();
         let volume = self.doc.active_volume_mut();
         let _ = match slotted {
-            Some((slots, inks)) => volume.dab_slots(&slots, &inks, &dab),
-            None => volume.dab(&held.picture, &dab, None),
+            Some((slots, inks)) => volume.dab_slots(&slots, &inks, &dabs),
+            None => volume.dab(&held.picture, &dabs, None),
         };
         if let Some(gesture) = self.painting.decal.gesture.as_mut() {
             gesture.preview.clear();
@@ -502,10 +513,24 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// The picture on a grid laid along the view onto the surface, each
-    /// cell in the colour the dab would lay there: what is drawn while the
-    /// dab is dragged.
-    fn decal_preview(&self, dab: &Dab) -> Vec<([glam::Vec3; 3], [f32; 4])> {
+    /// `dab` and its twins under the body's symmetry, and what is drawn of
+    /// them all while it is dragged.
+    fn decal_and_twins(&self, dab: &Dab) -> (Vec<Dab>, Vec<Drawn>) {
+        let dabs = dab.twins(&self.framed_symmetry().twins(super::MIRROR_CENTRE));
+        // The twins share the casts of one grid between them, as far as they
+        // can still be made out: there can be 119 of them.
+        let twins = (dabs.len() - 1).max(1) as f32;
+        let coarser = ((PREVIEW_CELLS as f32 / twins.sqrt()) as usize).max(FEWEST_CELLS);
+        let mut preview = self.decal_preview(dab, PREVIEW_CELLS);
+        for twin in &dabs[1..] {
+            preview.extend(self.decal_preview(twin, coarser));
+        }
+        (dabs, preview)
+    }
+
+    /// The picture on a grid of `cells` across laid along the view onto the
+    /// surface, each cell in the colour the dab would lay there.
+    fn decal_preview(&self, dab: &Dab, cells: usize) -> Vec<Drawn> {
         let held = self.painting.decal.held();
         let picture = &held.picture;
         // In the slots' colours as they are set, as the dab lays it.
@@ -516,7 +541,6 @@ impl Hani {
         let volume = self.doc.active_volume();
         let voxel = volume.voxel_size();
         let along = dab.along.normalize_or_zero();
-        let cells = PREVIEW_CELLS;
         // Each corner of the grid, cast along the view from in front of the
         // picture's plane onto the surface, and lifted a voxel toward the
         // eye so the surface does not hide it.
@@ -839,6 +863,56 @@ mod tests {
         }
     }
 
+    /// Under a mirror a decal is drawn on both sides while it is dragged
+    /// and laid on both when it is let go, the one the image of the other
+    /// to a level, where the two meet at the plane as well, in its slots
+    /// and as a stamp; and one undo takes both back (issue 448).
+    #[test]
+    fn a_decal_is_mirrored_as_it_is_drawn() {
+        use hani_core::paint::field::BARE;
+        // Looked at along the plane, 12 px aside of it the two sides
+        // overlap; from 0.2 of a radian round they overlap unevenly.
+        for (which, yaw, across) in [
+            (BuiltInPicture::Star, 0.6, 90.0),
+            (BuiltInPicture::Star, 0.0, 12.0),
+            (BuiltInPicture::Hazard, 0.0, 12.0),
+            (BuiltInPicture::Hazard, 0.2, 0.0),
+        ] {
+            let mut app = app();
+            app.camera.yaw = yaw;
+            let body = app.doc.active();
+            let _ = app.doc.set_symmetry_settings(body, hani_core::Symmetry::X);
+            update(&mut app, Message::Decal(DecalMessage::Chosen(DecalPick::BuiltIn(which))));
+            let position = CENTRE + Vector::new(across, 0.0);
+            let to = position + Vector::new(40.0, -15.0);
+            let button = PointerButton::Left;
+            let press = PointerEvent::Pressed { button, position, size: SIZE };
+            update(&mut app, Message::Pointer(press));
+            update(&mut app, Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }));
+            update(&mut app, Message::Frame);
+            let drawn = &app.painting.decal.gesture.as_ref().expect("a decal in hand").preview;
+            let left = drawn.iter().filter(|(corners, _)| corners[0].x < 0.0).count();
+            assert_eq!(
+                left * 2,
+                drawn.len(),
+                "{which:?}, {yaw}, {across}: not on both sides alike"
+            );
+            update(&mut app, Message::Pointer(PointerEvent::Released { button }));
+            let way = format!("{which:?} pressed {across} px aside, yaw {yaw}");
+            let painted = crate::app::test_support::painted_cells(&app);
+            assert!(painted.iter().any(|(at, rgba)| at.x > 0 && rgba[3] > 0), "{way}: nothing");
+            let paint = app.doc.active_volume().paint();
+            for (at, rgba) in &painted {
+                let image = paint.at(glam::IVec3::new(-at.x, at.y, at.z));
+                let apart = rgba.iter().zip(image).map(|(a, b)| a.abs_diff(b)).max();
+                assert!(apart <= Some(2), "{way}: {at} is {rgba:?} and its image {image:?}");
+            }
+            update(&mut app, Message::Undo);
+            let paint = app.doc.active_volume().paint();
+            assert!(painted.iter().all(|(at, _)| paint.at(*at) == BARE), "{way}: not one undo");
+        }
+    }
+
     /// The pictures that come with the application are drawn once a run, and
     /// a slot set in one application is set in no other, open already or
     /// opened after (issue 631).
@@ -894,12 +968,24 @@ mod tests {
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn what_a_decal_costs() {
-        // In its slots as the file gave them, and with its white given a
-        // metallic, which lays on a layer of its own.
-        for (way, metal) in [("own colours", false), ("a metallic slot", true)] {
+        // In its slots as the file gave them, with its white given a
+        // metallic, which lays on a layer of its own, under one mirror, and
+        // under the most twins there are.
+        let most = hani_core::Symmetry::X
+            .with_axis(hani_core::MirrorAxis::Y, true)
+            .with_axis(hani_core::MirrorAxis::Z, true)
+            .with_radial(15, hani_core::MirrorAxis::Y);
+        for (way, metal, symmetry) in [
+            ("own colours", false, hani_core::Symmetry::OFF),
+            ("a metallic slot", true, hani_core::Symmetry::OFF),
+            ("own colours, one mirror", false, hani_core::Symmetry::X),
+            ("own colours, 120 places", false, most),
+        ] {
             eprintln!("{way}:");
             for pulled in [20.0, 60.0, 120.0, 240.0] {
                 let mut app = app();
+                let body = app.doc.active();
+                let _ = app.doc.set_symmetry_settings(body, symmetry);
                 if metal {
                     app.painting.metal = super::super::layers::Metal::Flakes;
                     update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));

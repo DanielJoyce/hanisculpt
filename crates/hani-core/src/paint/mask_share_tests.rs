@@ -118,7 +118,7 @@ fn lay(volume: &mut Volume, tool: Tool) {
                 soft: 0.25,
                 stamp: None,
             };
-            volume.dab(&picture, &dab, None);
+            volume.dab(&picture, &[dab], None);
         }
         Tool::Coat => {
             volume.base_coat([200, 20, 20]);

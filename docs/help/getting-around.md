@@ -217,8 +217,8 @@ Rest the pointer on a button to see what it does.
     the mirror planes.
   - The airbrush: the falloff, the pattern, *Size from pressure* and the
     mirror planes.
-  - A decal: the falloff, the pattern, *Size from pressure* and the
-    mirror planes, and the opacity unless it lays the paint in hand.
+  - A decal: the falloff, the pattern and *Size from pressure*, and the
+    opacity unless it lays the paint in hand.
   - A stamp pressed once: it is its picture's own size, so the size,
     strength, falloff, pattern, *Lazy* and *Size from pressure*. Pressed
     along the stroke, the strength, falloff, pattern and *Size from
