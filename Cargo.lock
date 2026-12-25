@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "hani-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "contracts",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "hani-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "contracts",
@@ -1186,14 +1186,14 @@ dependencies = [
 
 [[package]]
 name = "hani-evdev"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "hani-gpu"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "glam 0.33.3",
