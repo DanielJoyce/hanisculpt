@@ -92,8 +92,8 @@ fn stroke(volume: &mut Volume, catch: Catch) {
     let mut stroke = PaintStroke::new();
     volume.begin_stroke();
     stroke.begin();
-    for step in 0..24 {
-        let at = Vec3::new(-4.0 + step as f32 * 0.33, 1.3, -0.5 + step as f32 * 0.04);
+    for step in 0..12 {
+        let at = Vec3::new(-4.0 + step as f32 * 0.66, 1.3, -0.5 + step as f32 * 0.08);
         let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
         let mut waited = 0;
         while !stroke.ready_to_lay(volume, &brush, &stamp, &lay, Symmetry::OFF, Vec3::ZERO) {

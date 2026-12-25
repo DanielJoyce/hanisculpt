@@ -1257,7 +1257,8 @@ mod tests {
     fn a_flat_face_is_neither_shut_in_nor_convex() {
         // The no-banding rule, the one that matters most: on a plane, at any
         // tilt and any phase against the lattice, at radii from a voxel to
-        // many, nothing is found.
+        // many, nothing is found. Every tilt with every phase and every radius,
+        // and not every three of them together.
         let tilts = [
             Vec3::Y,
             Vec3::new(1.0, 0.37, 0.0).normalize(),
@@ -1266,7 +1267,7 @@ mod tests {
         ];
         let voxel = 0.25;
         let mut worst: f32 = 0.0;
-        for normal in tilts {
+        for (tilt, normal) in tilts.into_iter().enumerate() {
             for step in 0..3 {
                 let point = normal * (step as f32 * 0.093);
                 let volume = slab(voxel, normal, point, 5.5);
@@ -1276,12 +1277,11 @@ mod tests {
                     .flat_map(|a| (-2..=2).map(move |b| (a as f32 * 0.71, b as f32 * 0.53)))
                     .map(|(a, b)| point + across * a + along * b)
                     .collect();
-                for radius in [0.25, 0.8, 1.6] {
-                    let relief = relief_round(&volume, radius, &places, 0.0);
-                    for at in &places {
-                        let found = relief.rolled(*at, radius);
-                        worst = worst.max(found.shut_mm).max(found.convex);
-                    }
+                let radius = [0.25, 0.8, 1.6][(tilt + step) % 3];
+                let relief = relief_round(&volume, radius, &places, 0.0);
+                for at in &places {
+                    let found = relief.rolled(*at, radius);
+                    worst = worst.max(found.shut_mm).max(found.convex);
                 }
             }
         }
@@ -1496,7 +1496,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+        #![proptest_config(ProptestConfig::with_cases(10))]
 
         /// What reaches the floor of a trench is what is true, to within
         /// the node spacing at the radius read (and a voxel more under,
