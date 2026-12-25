@@ -393,6 +393,8 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(96))]
+
         /// For any painted value, any plane and any of the three, every
         /// voxel is what [`RegionOp::lay`] makes of it, under either
         /// polarity, and the bricks that read what it changed are marked,

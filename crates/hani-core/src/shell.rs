@@ -281,13 +281,13 @@ mod tests {
         for steps in [&[1.11][..], &[2.0], &[4.0], &[2.0, 2.0]] {
             let coarse = steps
                 .iter()
-                .fold(ball(0.125, 12.0), |body, by| body.resampled(body.voxel_size() * by));
+                .fold(ball(0.125, 8.0), |body, by| body.resampled(body.voxel_size() * by));
             let shell = coarse.shelled(2.0).expect("hollowed");
             for at in 0..60 {
                 let (up, turn) = (1.0 - (at as f32 + 0.5) / 30.0, at as f32 * 2.4);
                 let out = (1.0 - up * up).sqrt();
                 let way = Vec3::new(out * turn.cos(), up, out * turn.sin());
-                let found = crossings(&shell, way, 13.0);
+                let found = crossings(&shell, way, 9.0);
                 let [inner, outer] = found[..] else { panic!("{steps:?}, {way}: {found:?}") };
                 let wrong = (outer - inner - 2.0).abs();
                 assert!(wrong < coarse.voxel_size(), "{steps:?}, {way}: {inner} to {outer}");

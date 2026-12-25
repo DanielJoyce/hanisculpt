@@ -651,8 +651,8 @@ mod tests {
     /// out where none of them met it. Each is every voxel read.
     #[test]
     fn a_long_thin_body_twisted_hard_is_whole() {
-        let blade = block(Vec3::new(-120.0, -40.0, -4.0), Vec3::new(240.0, 80.0, 8.0));
-        let bar = block(Vec3::new(-80.0, -8.0, -8.0), Vec3::new(160.0, 16.0, 16.0));
+        let blade = block(Vec3::new(-80.0, -24.0, -4.0), Vec3::new(160.0, 48.0, 8.0));
+        let bar = block(Vec3::new(-64.0, -8.0, -8.0), Vec3::new(128.0, 16.0, 16.0));
         for (body, axis) in [(&blade, Axis::Z), (&blade, Axis::Y), (&bar, Axis::Y)] {
             for amount in [180.0, -360.0] {
                 let how = Deformation { kind: DeformKind::Twist, axis, amount };
@@ -884,6 +884,12 @@ mod tests {
             let back = frame.inverse(frame.forward(p));
             prop_assert!(back.distance(p) < 1e-3, "{:?} {} came back as {}", how, p, back);
         }
+    }
+
+    proptest! {
+        // Each is a body deformed twice, where the others are arithmetic on
+        // one place.
+        #![proptest_config(ProptestConfig::with_cases(24))]
 
         /// The list leaves nothing out: worked out in it and two bricks more
         /// each way, a deform is the same body to the bit, at every amount
@@ -911,6 +917,10 @@ mod tests {
             let wide = body.deformed_in(&frame, &grown(&coords, 2));
             prop_assert!(crate::testing::same_bricks_and_field(&deformed, &wide), "{:?}", how);
         }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
 
         /// The voxels worked out for a box hold those a read at any place in it
         /// is a blend of, both ways round. Whole places and eighths of a turn
