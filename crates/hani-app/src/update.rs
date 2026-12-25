@@ -201,6 +201,11 @@ pub struct Manifest {
     pub seq: u64,
     /// Build space. The ordinal of the payload this manifest offers.
     pub build: u64,
+    /// The version of that build, to name it by. Never compared: the version
+    /// is the same for every build between two releases. `None` when the
+    /// manifest gives none, or one that is not a version's few characters: a
+    /// name is no reason to refuse an update.
+    pub version: Option<String>,
     /// Which key signed it, cross-checked against the key that actually verified.
     pub key_epoch: u32,
     /// Build space. A running build strictly below this gets a stronger warning.
@@ -486,6 +491,7 @@ fn parse_manifest(text: &str, _signed_by: u32) -> Result<Manifest, Refusal> {
     let minimum_build = number("minimum_build")?;
     let key_epoch = u32::try_from(number("key_epoch")?)
         .map_err(|_| Refusal::BadField("`key_epoch` is out of range".into()))?;
+    let version = get("version").filter(|name| valid_version(name)).map(str::to_string);
     // Required rather than optional-defaulting-to-zero, for the same reason as
     // `minimum_build`: a field that silently disables itself when omitted is
     // discovered on the release where it mattered.
@@ -527,7 +533,14 @@ fn parse_manifest(text: &str, _signed_by: u32) -> Result<Manifest, Refusal> {
         }
     };
 
-    Ok(Manifest { seq, build, key_epoch, minimum_build, requires_reinstall, payload })
+    Ok(Manifest { seq, build, version, key_epoch, minimum_build, requires_reinstall, payload })
+}
+
+/// Whether a version is short enough for a button, and of a version's
+/// characters. `scripts/sign-release.sh` signs no other.
+fn valid_version(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
 }
 
 /// Whether a manifest-supplied name is a plain filename and nothing else.
@@ -681,6 +694,8 @@ pub struct Offer {
     /// rollback publishes a higher `seq` naming an older `build`, and the UI
     /// must not call that an upgrade.
     pub build: u64,
+    /// The version of it, where the manifest gives one.
+    pub version: Option<String>,
     /// The ordinal actually running, so the message can name both.
     pub running: u64,
     /// The running build is below `minimum_build`. Shown even when the user has
@@ -707,14 +722,25 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// Worded without claiming a direction unless one is known.
+    /// What the build on offer is called: `0.2.0-beta (build 1018)`, or
+    /// `build 1018` where its version is not known.
+    pub fn name(&self) -> String {
+        match &self.version {
+            Some(version) => format!("{version} (build {})", self.build),
+            None => format!("build {}", self.build),
+        }
+    }
+
+    /// Worded without claiming a direction unless one is known, and short: it
+    /// is a button's, in a row with others.
     pub fn headline(&self) -> String {
+        let name = self.name();
         if self.known_bad {
-            format!("build {} has a known problem; build {} fixes it", self.running, self.build)
+            format!("build {} has a known problem; {name} fixes it", self.running)
         } else if self.build > self.running {
-            format!("Build {} is out; you are on {}", self.build, self.running)
+            format!("{name} is out")
         } else {
-            format!("Build {} is being republished; you are on {}", self.build, self.running)
+            format!("{name} is being republished; you are on {}", self.running)
         }
     }
 }
@@ -1189,6 +1215,7 @@ pub fn check(
     }
     Ok(Some(Offer {
         build: manifest.build,
+        version: manifest.version,
         running,
         known_bad,
         requires_reinstall: manifest.requires_reinstall,
@@ -1525,9 +1552,28 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_ignored_so_the_format_can_grow() {
-        let extended = format!("{BODY}display_version = 0.2.0\nsomething_from_2027 = yes\n");
+        let extended = format!("{BODY}something_from_2027 = yes\n");
         let manifest = parse_manifest(&extended, 0).expect("unknown keys must not be fatal");
         assert_eq!(manifest.build, 1018);
+    }
+
+    /// A build is offered by its version where the manifest gives one, and by
+    /// its number alone where it gives none or something else: an update is
+    /// not refused for want of a name.
+    #[test]
+    fn a_build_is_named_by_its_version_where_there_is_one() {
+        assert_eq!(parse_manifest(BODY, 0).expect("no version").version, None);
+        for (given, read) in [
+            ("0.2.0-beta", Some("0.2.0-beta")),
+            ("0.1.1", Some("0.1.1")),
+            ("two words", None),
+            ("", None),
+            ("0.0.000000000000000000000000000001", None),
+        ] {
+            let manifest = parse_manifest(&format!("{BODY}version = {given}\n"), 0)
+                .unwrap_or_else(|refusal| panic!("{given:?} was refused: {refusal:?}"));
+            assert_eq!(manifest.version.as_deref(), read, "{given:?}");
+        }
     }
 
     #[test]
@@ -1881,6 +1927,7 @@ mod tests {
     fn accepting_an_offer_with_no_payload_refuses_without_touching_the_network() {
         let offer = Offer {
             build: 1018,
+            version: None,
             running: 1012,
             known_bad: false,
             requires_reinstall: false,
@@ -2176,6 +2223,7 @@ mod tests {
     fn the_offer_wording_never_claims_a_direction_it_does_not_have() {
         let up = Offer {
             build: 1018,
+            version: None,
             running: 1012,
             known_bad: false,
             requires_reinstall: false,
@@ -2183,12 +2231,14 @@ mod tests {
             seq: 1,
             key_epoch: 0,
         };
-        assert!(up.headline().contains("1018"));
-        assert!(up.headline().starts_with("Build 1018 is out"));
+        assert_eq!(up.headline(), "build 1018 is out");
+        let named = Offer { version: Some("0.2.0-beta".to_string()), ..up };
+        assert_eq!(named.headline(), "0.2.0-beta (build 1018) is out");
 
         // A rollback offers a LOWER ordinal. It must not read as an upgrade.
         let down = Offer {
             build: 1012,
+            version: None,
             running: 1018,
             known_bad: false,
             requires_reinstall: false,
@@ -2200,6 +2250,7 @@ mod tests {
 
         let bad = Offer {
             build: 1031,
+            version: Some("0.2.0-beta".to_string()),
             running: 1012,
             known_bad: true,
             requires_reinstall: false,

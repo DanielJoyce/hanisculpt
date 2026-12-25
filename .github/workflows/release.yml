@@ -469,6 +469,14 @@ jobs:
         shell: bash
         run: echo "HANI_BUILD=$((HANI_BUILD_BASE + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
+      # What the release and the copies call the build by, beside its ordinal.
+      - name: Read the version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          grep -qxE '[0-9]+\.[0-9]+\.[0-9]+(-beta)?' <<<"$version"
+          echo "HANI_VERSION=$version" >> "$GITHUB_ENV"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -595,10 +603,10 @@ jobs:
           # destroys.
           if gh release view beta --repo "$R" >/dev/null 2>&1; then
             gh release edit beta --repo "$R" --prerelease \
-              --title "HaniSculpt open beta" --notes-file notes.md --target "$SHA"
+              --title "HaniSculpt ${HANI_VERSION:?} (build ${HANI_BUILD:?})" --notes-file notes.md --target "$SHA"
           else
             gh release create beta --repo "$R" --prerelease \
-              --title "HaniSculpt open beta" --notes-file notes.md --target "$SHA"
+              --title "HaniSculpt ${HANI_VERSION:?} (build ${HANI_BUILD:?})" --notes-file notes.md --target "$SHA"
           fi
 
           # **One-time migration, 2026-08-31: drop the pre-rename human
@@ -829,6 +837,7 @@ jobs:
           # the epoch rotation, after the fact, is what remains.
           HANI_RELEASE_REPO="$R" ./scripts/sign-release.sh \
             "${HANI_BUILD:?}" \
+            --version "${HANI_VERSION:?}" \
             --requires-reinstall 0 \
             --key-epoch 0 \
             --secret-key "$key" \

@@ -30,6 +30,8 @@
 #
 #   <build>                     the build ordinal to publish, e.g. 1005
 #   --requires-reinstall 0|1    REQUIRED, see below
+#   --version V                 the version of that build, which copies call it
+#                               by; without it they give its number alone
 #   --minimum-build N           warn every client below N (default 0, no floor)
 #   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
 #                               and declare epoch N (default 0, the live key)
@@ -64,6 +66,7 @@ scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
 
   <build>                     the build ordinal to publish, e.g. 1005
   --requires-reinstall 0|1    required; no default, deliberately
+  --version V                 the version of that build, to call it by
   --minimum-build N           warn every client below N (default 0, no floor)
   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
                               and declare epoch N (default 0, the live key)
@@ -79,6 +82,7 @@ USAGE
 
 BUILD=""
 REQUIRES_REINSTALL=""
+VERSION=""
 MINIMUM_BUILD=0
 KEY_EPOCH=0
 ATTEST=1
@@ -92,6 +96,10 @@ SECRET_KEY_OVERRIDE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --requires-reinstall) REQUIRES_REINSTALL="${2:-}"; shift 2 ;;
+        --version)            VERSION="${2:-}"; shift 2
+                              # What a copy shows: `valid_version` in update.rs.
+                              [[ "$VERSION" =~ ^[A-Za-z0-9.+-]{1,32}$ ]] \
+                                  || die "--version must be a version, got '$VERSION'" ;;
         --minimum-build)      MINIMUM_BUILD="${2:-}"; shift 2 ;;
         --key-epoch)          KEY_EPOCH="${2:-}"; shift 2 ;;
         --no-attestation)     ATTEST=0; shift ;;
@@ -321,6 +329,7 @@ manifest="$work/latest.conf"
     printf 'key_epoch = %s\n' "$KEY_EPOCH"
     printf 'minimum_build = %s\n' "$MINIMUM_BUILD"
     printf 'requires_reinstall = %s\n' "$REQUIRES_REINSTALL"
+    [ -z "$VERSION" ] || printf 'version = %s\n' "$VERSION"
 } > "$manifest"
 
 found=0
