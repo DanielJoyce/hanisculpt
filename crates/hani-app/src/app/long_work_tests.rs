@@ -755,49 +755,43 @@ fn in_two_pieces() -> Hani {
     app
 }
 
-/// Split's card holds the parts it found, of the body as it was. An answer
-/// that comes under it waits: confirmed, the parts are the ones of a split
-/// with nothing running, and the work is of a body that is gone; cancelled,
-/// the work lands, and a split asked for then is of what it made.
+/// Split's card holds the parts it found, of the body as it was. While
+/// another work runs none are looked for. An answer that comes under the card
+/// waits, and the parts are not made meanwhile; cancelled, the work lands, and
+/// a split asked for then is of what it made.
 #[test]
 fn an_answer_waits_for_the_split_card() {
-    let mut alone = in_two_pieces();
-    update(&mut alone, Message::BodySplit);
-    update(&mut alone, Message::BodySplitConfirmed);
-    assert_eq!(alone.doc.body_count(), 2, "{}", alone.status);
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
     for message in [Message::Resample(COARSER / 2.0), Message::Resample(COARSER * 2.0), smooth] {
         let mut after = in_two_pieces();
         update(&mut after, message.clone());
         settle_long_work(&mut after);
         let landed = in_a_file(&after);
-        update(&mut after, Message::BodySplit);
-        update(&mut after, Message::BodySplitConfirmed);
+        split_into_parts(&mut after);
         assert_eq!(after.doc.body_count(), 2, "{}", after.status);
 
-        for confirmed in [true, false] {
-            let mut app = in_two_pieces();
-            let before = in_a_file(&app);
-            let hold = app.long_work.hold_the_next();
-            update(&mut app, message.clone());
-            update(&mut app, Message::BodySplit);
-            assert!(app.pending_split.is_some(), "{}", app.status);
-            let_it_come_and_wait(&mut app, hold);
-            assert_same_bytes(&in_a_file(&app), &before, "the document under the card");
-            if confirmed {
-                update(&mut app, Message::BodySplitConfirmed);
-                it_lands_now(&mut app);
-                assert!(app.status.contains("changed while it was being"), "{}", app.status);
-                assert_same_bytes(&in_a_file(&app), &in_a_file(&alone), "the parts");
-            } else {
-                update(&mut app, Message::BodySplitCancelled);
-                it_lands_now(&mut app);
-                assert_same_bytes(&in_a_file(&app), &landed, "what landed");
-                update(&mut app, Message::BodySplit);
-                update(&mut app, Message::BodySplitConfirmed);
-                assert_same_bytes(&in_a_file(&app), &in_a_file(&after), "the parts after it");
-            }
-        }
+        let mut app = in_two_pieces();
+        let hold = app.long_work.hold_the_next();
+        update(&mut app, message.clone());
+        update(&mut app, Message::BodySplit);
+        assert!(app.pending_split.is_none() && app.status.starts_with("still "), "{}", app.status);
+        update(&mut app, Message::LongWorkStopped);
+        drop(hold);
+
+        look_for_parts(&mut app);
+        assert!(app.pending_split.is_some(), "{}", app.status);
+        let before = in_a_file(&app);
+        let hold = app.long_work.hold_the_next();
+        update(&mut app, message);
+        let_it_come_and_wait(&mut app, hold);
+        update(&mut app, Message::BodySplitConfirmed);
+        assert!(app.pending_split.is_some(), "the card went unanswered: {}", app.status);
+        assert_same_bytes(&in_a_file(&app), &before, "the document under the card");
+        update(&mut app, Message::BodySplitCancelled);
+        it_lands_now(&mut app);
+        assert_same_bytes(&in_a_file(&app), &landed, "what landed");
+        split_into_parts(&mut app);
+        assert_same_bytes(&in_a_file(&app), &in_a_file(&after), "the parts after it");
     }
 }
 

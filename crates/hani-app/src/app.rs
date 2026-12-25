@@ -9,6 +9,7 @@ mod at_pointer;
 // The graphics adapter, for the About card. See `app/adapter.rs`.
 mod adapter;
 mod adding;
+mod apart;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
 // A project written in the background, by the crash net and by a save, and
@@ -1460,6 +1461,8 @@ pub(crate) struct PendingMerge {
 /// because `view()` runs at display rate and a lookup there is a scan of the
 /// node list per frame.
 pub(crate) struct PendingSplit {
+    /// The body the plan is of.
+    pub(crate) source: NodeId,
     pub(crate) name: String,
     pub(crate) plan: hani_core::SplitPlan,
 }
@@ -3942,8 +3945,9 @@ impl Hani {
             }
             Message::BodySplit => self.split_active_body(),
             Message::BodySplitConfirmed => {
-                if let Some(pending) = self.pending_split.take() {
-                    self.apply_split(pending);
+                // A card is answered once there is nothing else at work.
+                if self.pending_split.is_some() && !self.still_at_long_work() {
+                    self.apply_split();
                 }
             }
             Message::BodySplitCancelled => {

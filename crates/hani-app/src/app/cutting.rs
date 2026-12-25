@@ -95,17 +95,12 @@ pub(super) enum Refusal {
 
 /// Bricks a cut may walk looking for loose pieces before it gives up.
 ///
-/// **Sized from a time budget rather than from a memory one.**
-/// `Document::split_plan` measures 13 to 17 microseconds per brick, 423
-/// bricks in 7.2 ms, 7,665 in 103 ms, close to linear, so a brick ceiling IS
-/// a time ceiling once the slope is known. At 14 us a brick, 1,200 bricks is
-/// about one 16 ms frame, which is the right order for something appended to a
-/// status line.
-///
-/// The number this replaced was 24,000, chosen to sound like "a large model".
-/// At the measured slope that is roughly 320 milliseconds, twenty frames --
-/// spent deciding whether to add five words to a sentence, on top of a cut that
-/// costs five.
+/// **Sized from a time budget rather than from a memory one.** The walk
+/// measures 13 to 17 microseconds per brick, 423 bricks in 7.2 ms, 7,665 in
+/// 103 ms, close to linear, so a brick ceiling IS a time ceiling once the
+/// slope is known. At 14 us a brick, 1,200 bricks is about one 16 ms frame.
+/// It holds no window since issue 667, and it still puts the cut off by as
+/// long, for five words at the end of a sentence.
 const MOST_BRICKS_TO_WALK: usize = 1_200;
 
 /// How much of a cut, in thousandths, is the cutting: the rest is the meshes.
@@ -118,6 +113,15 @@ struct CutSaid {
     region: String,
     mirrored: String,
     depth: String,
+}
+
+/// The loose pieces a cut left behind, as the end of its status line.
+fn loose_pieces_note(pieces: usize) -> String {
+    match pieces {
+        0 => String::new(),
+        1 => ", 1 loose piece".to_string(),
+        many => format!(", {many} loose pieces"),
+    }
 }
 
 /// Where a closed cut stops, or why it does not.
@@ -459,68 +463,6 @@ impl Hani {
         Capped::At { depth, thickness: depth - shallowest_enter }
     }
 
-    /// How many loose pieces the cut left behind, as a phrase to append to the
-    /// status, or nothing.
-    ///
-    /// **A cut that severs a body leaves two shells inside one `Volume` with
-    /// nothing anywhere saying so.** The user gets a model that looks right,
-    /// exports as one object, and arrives at the slicer in two pieces -- which
-    /// is precisely the failure the research identified in the tools this one
-    /// is meant to beat.
-    ///
-    /// `Document::split_plan` is read-only, parallel and already tested, so
-    /// this is a report and not a second connectivity walk. It is specifically
-    /// NOT a brick-level walk: `split.rs` measures one finding a single
-    /// component on the reference dragon where the voxel walk finds 29, 47, 85
-    /// and 182 at four voxel sizes, and fusing parts of a real four-part model.
-    ///
-    /// # It is expensive, so it is bounded three ways
-    ///
-    /// `split_plan` is a per-voxel union-find and costs roughly 13 to 17
-    /// microseconds per brick -- more, on the bench fixture, than the entire
-    /// cut that preceded it. Left unbounded this one status-line suffix is the
-    /// most expensive thing on the commit path by a wide margin. So:
-    ///
-    /// 1. **Only bodies the cut actually changed.** They come from the outcome
-    ///    rather than from asking each body whether anything is dirty, which
-    ///    would be reading an answer off a set that merely has not been drained
-    ///    yet. Walking a body the cutter never reached costs full price and can
-    ///    only ever find what was already there before the gesture.
-    /// 2. **One budget across all of them**, not one each: eight small bodies
-    ///    are eight walks, and a per-body gate lets them through.
-    /// 3. **A budget sized in bricks from a time target.** See
-    ///    [`MOST_BRICKS_TO_WALK`].
-    ///
-    /// Going over budget stops and reports what was found so far rather than
-    /// reporting nothing: pieces already counted are true, and throwing them
-    /// away because a later body was large would hide a real severance behind
-    /// an unrelated body's size.
-    fn loose_pieces_note(&self, changed: &[NodeId]) -> String {
-        let mut pieces = 0usize;
-        let mut walked = 0usize;
-        for body in changed {
-            let Some(volume) = self.doc.volume(*body) else {
-                continue;
-            };
-            // `brick_count` and not `brick_coords().count()`: the second walks
-            // the map to answer a question the map already knows.
-            walked += volume.brick_count();
-            if walked > MOST_BRICKS_TO_WALK {
-                break;
-            }
-            let Some(plan) = self.doc.split_plan(*body) else {
-                continue;
-            };
-            // One part is the body itself and is not news.
-            pieces += plan.parts.len().saturating_sub(1);
-        }
-        match pieces {
-            0 => String::new(),
-            1 => ", 1 loose piece".to_string(),
-            many => format!(", {many} loose pieces"),
-        }
-    }
-
     /// The DRAWN bodies, by node id -- the same set the cut acts on.
     pub(super) fn drawn_bodies(&self) -> Vec<NodeId> {
         let visible = self.drawn_nodes();
@@ -692,14 +634,15 @@ impl Hani {
         self.begin_long_work(words, Of::Document, move |progress| {
             let (carving, meshing) = made_then_meshed(ahead, CUTTING);
             let away = cutting.cut(progress.stretch(carving))?;
+            let loose = loose_pieces_note(away.loose_pieces(MOST_BRICKS_TO_WALK));
             let away = away.meshed(ahead, progress.stretch(meshing))?;
-            Some(Box::new(move |app: &mut Hani, _| app.put_cut_in_place(away, &how)))
+            Some(Box::new(move |app: &mut Hani, _| app.put_cut_in_place(away, &how, &loose)))
         });
     }
 
     /// Put a finished cut in place, as one undo entry, or say why it took
     /// nothing.
-    fn put_cut_in_place(&mut self, away: hani_core::CutAway, how: &CutSaid) {
+    fn put_cut_in_place(&mut self, away: hani_core::CutAway, how: &CutSaid, loose: &str) {
         let (outcome, taken) = self.doc.take_cut(away);
         if outcome.bricks > 0 {
             let before = self.history.stats();
@@ -714,9 +657,8 @@ impl Hani {
             };
             let CutSaid { region, mirrored, depth } = how;
             self.status = format!(
-                "cut {} bricks {region}{body_count}{mirrored}{depth}{}",
+                "cut {} bricks {region}{body_count}{mirrored}{depth}{loose}",
                 outcome.bricks,
-                self.loose_pieces_note(&outcome.bodies_cut)
             );
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.

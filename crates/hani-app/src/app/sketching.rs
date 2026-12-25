@@ -558,8 +558,8 @@ impl Hani {
                 // and what was drawn for it stays up in Edit.
                 let is_long_work = match what {
                     CutDrag::Carve => !self.control,
-                    CutDrag::Revolve => true,
-                    CutDrag::Line | CutDrag::Ring | CutDrag::Mask | CutDrag::Stroke => false,
+                    CutDrag::Revolve | CutDrag::Line => true,
+                    CutDrag::Ring | CutDrag::Mask | CutDrag::Stroke => false,
                 };
                 if is_long_work && self.still_at_long_work() {
                     if self.sketch_edit(what) {

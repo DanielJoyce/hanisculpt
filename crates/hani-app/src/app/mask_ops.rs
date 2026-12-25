@@ -4,7 +4,11 @@
 //! filters, the generated masks, the mask cutter, and splitting or parting a
 //! body along a mask or a line. Moved out of `app.rs` (issue 189).
 
+use super::long_work::Words;
 use super::*;
+
+/// Past this, a generator is slow enough to be worth saying so out loud.
+const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
 
 impl Hani {
     /// Tell the renderer how to draw the mask: the active body's polarity, the
@@ -412,10 +416,9 @@ impl Hani {
     /// is about 265 ms, and if that becomes the complaint the answer is to move
     /// the remesh and the pass together, not the pass alone.
     ///
-    /// The elapsed time goes to stderr past [`hani_core::SLOW_SPLIT`], which
-    /// is the same instrument `apply_split` uses and for the same reason: the
-    /// status bar is already carrying the result, and the perf readout cannot
-    /// see a frame that never came.
+    /// The elapsed time goes to stderr past [`SLOW`]: the status bar is
+    /// already carrying the result, and the perf readout cannot see a frame
+    /// that never came.
     pub(super) fn generate_mask(&mut self, which: MaskGenerator) {
         let body = self.doc.active();
         let recipe = self.recipe_for(which);
@@ -442,7 +445,7 @@ impl Hani {
         let previous = self.doc.active_volume_mut().replace_mask(mask);
         self.commit_whole_mask(body, previous);
         self.status = format!("{} on {name}", recipe.done());
-        if elapsed > hani_core::SLOW_SPLIT {
+        if elapsed > SLOW {
             eprintln!("{} on {name} took {} ms", recipe.verb(), elapsed.as_millis());
         }
     }
@@ -572,9 +575,11 @@ impl Hani {
     /// parts is this -- is already answered, and the tint on screen is a better
     /// preview than any card could be.
     ///
-    /// The source stops existing, and [`Hani::let_go_of`] is what releases its
-    /// meshes, as after every split, merge and delete.
+    /// Beside the window, as every split is: see `app/apart.rs`.
     pub(super) fn split_the_mask_off(&mut self) {
+        if self.still_at_long_work() {
+            return;
+        }
         let source = self.doc.active();
         let name = self.active_body_name();
 
@@ -594,28 +599,23 @@ impl Hani {
             return;
         }
 
-        let started = web_time::Instant::now();
-        let Some(outcome) = self.doc.split_masked(source) else {
+        let words = Words {
+            doing: format!("splitting {name} along its mask"),
+            not_done: format!("{name} not split"),
+            stopped: "the split stopped",
+            changed: "the model changed while it was being split",
+        };
+        self.begin_taking_apart(source, words, move |taking, telling| {
+            let divided = taking.by_mask(telling)?;
             // The guard covers the two O(1) cases; this is the third, and it
             // needs the pass to find out: a mask that is neither empty nor
             // total can still sit entirely off the material.
-            self.status = format!("the mask on {name} does not divide it");
-            return;
-        };
-        self.let_go_of([source]);
-
-        let before = self.history.stats();
-        self.history.push(outcome.entry);
-        self.unsaved = true;
-        self.status = format!("split {name} along its mask");
-        self.record_history(before);
-        if started.elapsed() > hani_core::SLOW_SPLIT {
-            eprintln!("masked split of {name} took {} ms", outcome.elapsed.as_millis());
-        }
-
-        self.refresh_model_radius();
-        self.remesh_dirty();
-        self.refresh_overlay();
+            Some(
+                divided
+                    .map(|apart| (apart, format!("split {name} along its mask")))
+                    .map_err(|_| format!("the mask on {name} does not divide it")),
+            )
+        });
     }
 
     /// Part the active body in two along a drawn line, with keys.
@@ -630,9 +630,8 @@ impl Hani {
     /// what its two halves are called, where their keys go, what its
     /// neighbours do not get done to them. Every refusal names the body.
     ///
-    /// The shape of everything after the plan is `split_the_mask_off`'s, for
-    /// that function's reasons: the source's slots are released in the frame
-    /// its halves are marked dirty, and the whole gesture is one undo entry.
+    /// Whether the line meets the body at all is found beside the window too,
+    /// with the plan (`app/apart.rs`).
     pub(super) fn part_along(&mut self, plane: hani_core::ClipPlane) {
         let source = self.doc.active();
         let name = self.active_body_name();
@@ -652,36 +651,32 @@ impl Hani {
             self.status = format!("could not part {name}: {why}");
             return;
         }
-        let Some(volume) = self.doc.volume(source) else {
-            return;
-        };
 
-        // The plan first, and read only: it is what says whether the line
-        // meets the body at all, and what goes in the status line about the
-        // faces that could not be keyed.
-        let plan = volume.part_plan(plane, self.key_spec);
-        if !plan.cuts() {
-            self.status = format!("not parted: the line misses {name}");
-            return;
-        }
-        let summary = plan.summary();
-        let Some(outcome) = self.doc.part(source, &plan) else {
+        let words = Words {
+            doing: format!("parting {name}"),
+            not_done: format!("{name} not parted"),
+            stopped: "the parting stopped",
+            changed: "the model changed while it was being parted",
+        };
+        let spec = self.key_spec;
+        self.begin_taking_apart(source, words, move |taking, telling| {
+            // The plan first, and read only: it is what says whether the line
+            // meets the body at all, and what goes in the status line about the
+            // faces that could not be keyed.
+            let plan = taking.body().part_plan(plane, spec);
+            if !plan.cuts() {
+                return Some(Err(format!("not parted: the line misses {name}")));
+            }
+            let summary = plan.summary();
             // The plan found a face and the cut left one side empty, which a
             // plane grazing the body can do.
-            self.status = format!("not parted: the line only grazes {name}");
-            return;
-        };
-        self.let_go_of([source]);
-
-        let before = self.history.stats();
-        self.history.push(outcome.entry);
-        self.unsaved = true;
-        self.status = format!("parted {name} in two: {summary}");
-        self.record_history(before);
-
-        self.refresh_model_radius();
-        self.remesh_dirty();
-        self.refresh_overlay();
+            Some(
+                taking
+                    .by_plane(&plan, telling)?
+                    .map(|apart| (apart, format!("parted {name} in two: {summary}")))
+                    .map_err(|_| format!("not parted: the line only grazes {name}")),
+            )
+        });
     }
 }
 
@@ -2259,7 +2254,7 @@ mod mask_verb_tests {
 #[cfg(test)]
 mod mask_generator_tests {
     use super::*;
-    use crate::app::test_support::{digest, stored_mask};
+    use crate::app::test_support::{digest, split_the_mask_off, stored_mask};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -2502,7 +2497,7 @@ mod mask_generator_tests {
         let bodies = app.doc.body_count();
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::BodySplitMasked);
+        split_the_mask_off(&mut app);
 
         assert_eq!(app.doc.body_count(), bodies + 1, "a masked split did not make a second body");
         assert!(app.doc.index_of(source).is_none(), "the source was not consumed");
@@ -2528,7 +2523,7 @@ mod mask_generator_tests {
     fn splitting_off_a_mask_that_is_not_there_is_refused_by_name() {
         let mut app = app();
         let bodies = app.doc.body_count();
-        update(&mut app, Message::BodySplitMasked);
+        split_the_mask_off(&mut app);
         assert_eq!(app.doc.body_count(), bodies, "an unmasked body was split anyway");
         assert!(app.status.contains("no mask"), "the refusal does not say why: {}", app.status);
         assert!(!app.unsaved, "a refusal marked the document unsaved");

@@ -65,11 +65,10 @@ pub mod coupon;
 
 use glam::{IVec3, Vec2, Vec3};
 
-use crate::body::{Document, NodeId};
+use crate::apart::{Division, TakingApart, Undivided};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
-use crate::project::name_that_fits;
-use crate::undo::{Change, Entry};
+use crate::progress::{Stretch, Told};
 use crate::volume::Volume;
 
 /// The narrowest key the lattice can hold, in voxels across.
@@ -268,16 +267,6 @@ impl PartPlan {
         }
         line
     }
-}
-
-/// The two parts of a body, as nodes of the document.
-pub struct PartOutcome {
-    /// The part behind the plane, which carries the pegs.
-    pub first: NodeId,
-    /// The part in front of it, which carries the sockets.
-    pub second: NodeId,
-    /// One entry for the whole gesture, in [`crate::split`]'s order.
-    pub entry: Entry,
 }
 
 /// A frame on a plane: a point of it and two unit vectors across it.
@@ -806,6 +795,12 @@ impl Volume {
     /// veto on change, and a part that kept one would have refused the cut
     /// that made it.
     pub fn parted(&self, plan: &PartPlan) -> (Volume, Volume) {
+        self.parted_telling(plan, None)
+    }
+
+    /// [`Volume::parted`], half of the steps for each cut. Stopped, what it
+    /// gives is not to be used.
+    fn parted_telling(&self, plan: &PartPlan, told: Told<'_>) -> (Volume, Volume) {
         let voxel = self.voxel_size();
         let reversed = ClipPlane { point: plan.plane.point, normal: -plan.plane.normal };
         let half = |plane: ClipPlane| {
@@ -816,7 +811,7 @@ impl Volume {
             // out of the first version of this as two whole copies of itself.
             let unmasked = volume.mask().cleared(false);
             drop(volume.replace_mask(unmasked));
-            volume.clip(plane);
+            volume.clip_convex_telling(&[plane], told.map(|(steps, of)| (steps, of / 2)));
             volume
         };
         let mut first = half(plan.plane);
@@ -826,48 +821,30 @@ impl Volume {
     }
 }
 
-impl Document {
-    /// Part a body in two along a plan, as one gesture.
+impl TakingApart {
+    /// Divide it in two along a plan made of it. `None` if it was stopped.
     ///
-    /// The two parts take the source's place in the list, and the source goes
-    /// into the entry, so undoing puts back exactly the body that was there.
-    /// `None` when the id names no body or the plane misses it.
-    ///
-    /// Ask [`Document::split_guard`] first: like every split, this holds the
-    /// source while it builds both parts.
-    pub fn part(&mut self, source: NodeId, plan: &PartPlan) -> Option<PartOutcome> {
-        if !plan.cuts() {
-            return None;
-        }
-        let at = self.index_of(source)?;
-        let depth = self.nodes()[at].depth();
-        let name = self.node(source)?.name.clone();
-        let (first, second) = self.volume(source)?.parted(plan);
-        if first.brick_count() == 0 || second.brick_count() == 0 {
-            return None;
-        }
-
-        let mut changes = Vec::with_capacity(3);
-        let mut bodies = Vec::with_capacity(2);
-        for (offset, (label, volume)) in
-            [(format!("{name} A"), first), (format!("{name} B"), second)].into_iter().enumerate()
-        {
-            let position = at + 1 + offset;
-            let id = self.insert_body(position, depth, name_that_fits(&label), volume);
-            changes.push(Change::NodeAdded { at: position, id });
-            bodies.push(id);
-        }
-        let node = self.remove(at);
-        changes.push(Change::NodeRemoved { at, node: Box::new(node) });
-
-        self.set_active(bodies[0]);
-        Some(PartOutcome { first: bodies[0], second: bodies[1], entry: Entry::new(changes) })
+    /// The part behind the plane is first, and carries the pegs; the one in
+    /// front of it carries the sockets. [`Undivided::Misses`] when the plane
+    /// leaves one side of it empty, which one that grazes it can do.
+    pub fn by_plane(self, plan: &PartPlan, telling: Stretch<'_>) -> Option<Division> {
+        self.divided(telling, |taking, told| {
+            if !plan.cuts() {
+                return Err(Undivided::Misses);
+            }
+            let (first, second) = taking.volume.parted_telling(plan, told);
+            if first.brick_count() == 0 || second.brick_count() == 0 {
+                return Err(Undivided::Misses);
+            }
+            Ok(vec![("A".to_string(), first), ("B".to_string(), second)])
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::body::Document;
     use crate::testing::assert_same_field;
     use crate::undo::{History, UndoOutcome};
 
@@ -1423,7 +1400,7 @@ mod tests {
         let outcome = doc.part(body, &plan).expect("the plane passes through the ball");
         assert_eq!(doc.body_count(), 2);
         assert!(doc.volume(body).is_none(), "the source is still in the document");
-        assert_eq!(doc.active(), outcome.first);
+        assert_eq!(doc.active(), outcome.bodies[0]);
         let names: Vec<String> = doc.nodes().iter().map(|node| node.name.clone()).collect();
         assert!(names[0].ends_with(" A") && names[1].ends_with(" B"), "{names:?}");
         history.push(outcome.entry);
@@ -1442,7 +1419,7 @@ mod tests {
         let redone = history.redo(&mut doc, &visible);
         assert!(matches!(redone, UndoOutcome::Applied(_)), "there was nothing to redo");
         assert_eq!(doc.body_count(), 2);
-        assert!(doc.volume(outcome.first).is_some() && doc.volume(outcome.second).is_some());
+        assert!(doc.volume(outcome.bodies[0]).is_some() && doc.volume(outcome.bodies[1]).is_some());
     }
 
     #[test]

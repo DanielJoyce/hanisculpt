@@ -38,9 +38,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, OUTSIDE, brick_index};
 
-use crate::body::{Document, NodeId};
-use crate::project::name_that_fits;
-use crate::undo::{Change, Entry};
+use crate::apart::{Division, TakingApart, Undivided};
+use crate::part::{Key, put_keys};
+use crate::progress::{Progress, Shared, Stretch, Told, goes_on};
 use crate::volume::Volume;
 
 /// A cut that stops: a plane through `centre` square to `normal`, within
@@ -718,6 +718,14 @@ impl Volume {
     /// Sever the piece `disc` cuts off, if it cuts one off. See the module
     /// documentation.
     pub fn sever(&self, disc: &Disc) -> Severed {
+        self.sever_telling(disc, None)
+    }
+
+    /// [`Volume::sever`], half of the steps for each body as it is built. The
+    /// walk before them tells none: it ends where the smaller side does, and
+    /// nothing says beforehand where that is. Stopped, what it gives is not to
+    /// be used.
+    fn sever_telling(&self, disc: &Disc, told: Told<'_>) -> Severed {
         let voxel = self.voxel_size();
         let disc = Disc { normal: disc.normal.normalize_or(Vec3::Z), ..disc.clone() };
         let solid = |at: IVec3| self.sample_voxel(at) < 0.0;
@@ -811,6 +819,9 @@ impl Volume {
         ];
         let piece = 'walk: loop {
             for side in [FRONT, BACK] {
+                if !goes_on(told) {
+                    break 'walk side;
+                }
                 let queue = &mut steps[usize::from(side - 1)];
                 for _ in 0..TURN {
                     let Some(step) = queue.pop_front() else {
@@ -869,8 +880,9 @@ impl Volume {
         // The other walk was stopped part way: what it had not reached of
         // its own side is the rest's anyway, as is any solid neither reached.
         let sign = if piece == FRONT { 1.0 } else { -1.0 };
-        let piece_body = self.severed_side(&disc, &labels, piece, sign, true);
-        let rest_body = self.severed_side(&disc, &labels, piece, -sign, false);
+        let half = told.map(|(steps, of)| (steps, of / 2));
+        let piece_body = self.severed_side(&disc, &labels, piece, sign, true, half);
+        let rest_body = self.severed_side(&disc, &labels, piece, -sign, false, half);
         Severed::Apart {
             piece: Box::new(piece_body),
             rest: Box::new(rest_body),
@@ -946,6 +958,7 @@ impl Volume {
         piece: u8,
         keep: f32,
         own: bool,
+        told: Told<'_>,
     ) -> Volume {
         let voxel = self.voxel_size();
         let mut body = self.duplicated(IVec3::ZERO);
@@ -962,7 +975,11 @@ impl Volume {
             (labels.at(coord, index) == piece) == own
         };
         let mut holding: FxHashSet<BrickCoord> = FxHashSet::default();
+        let telling = Shared::of(told, 2 * self.brick_count());
         for coord in self.brick_coords() {
+            if !Shared::takes_the_next(&telling) {
+                return body;
+            }
             let holds = match self.brick(coord) {
                 None => false,
                 Some(Brick::Uniform(value)) => {
@@ -991,6 +1008,9 @@ impl Volume {
 
         let coords: Vec<BrickCoord> = body.brick_coords().collect();
         for coord in coords {
+            if !Shared::takes_the_next(&telling) {
+                return body;
+            }
             if !kept(coord) {
                 drop(body.take_brick(coord));
                 continue;
@@ -1051,94 +1071,52 @@ impl Volume {
     }
 }
 
-/// Why a body was not severed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unsevered {
-    /// No such body.
-    NoBody,
-    /// The disc meets no solid on one side or the other.
-    Misses,
-    /// The disc does not go all the way round.
-    NotRound,
-}
-
-/// A body severed in two: the piece, the rest, and the one undo entry.
-pub struct SeverOutcome {
-    pub piece: NodeId,
-    pub rest: NodeId,
-    /// How many pieces were severed: two for a ring round two legs.
-    pub pieces: usize,
-    pub entry: Entry,
-}
-
-impl Document {
-    /// Sever the piece a disc cuts off a body into a body of its own, as one
-    /// gesture: the piece and the rest take the source's place in the list,
-    /// the piece made active, and the source goes into the entry so that
-    /// undoing puts back exactly the body that was there.
+impl TakingApart {
+    /// Divide it into the piece `disc` cuts off and the rest, and the two keyed
+    /// to each other by `keys` ([`Volume::plan_keys`], or moved from there): a
+    /// peg on the body behind the cut's plane, its socket in the one in front,
+    /// as a parting keys its halves (`part.rs`). `None` if it was stopped.
     ///
-    /// Ask [`Document::split_guard`] first, as for every split.
-    pub fn sever(&mut self, source: NodeId, disc: &Disc) -> Result<SeverOutcome, Unsevered> {
-        self.sever_keyed(source, disc, &[])
+    /// The piece is first. A ring round two legs severs both, one piece in two
+    /// parts: each is then a body of its own, before the rest.
+    pub fn by_disc(self, disc: &Disc, keys: &[Key], telling: Stretch<'_>) -> Option<Division> {
+        self.divided(telling, |taking, told| taking.cut_by(disc, keys, told))
     }
 
-    /// [`Document::sever`], and the two bodies keyed to each other by
-    /// `keys` ([`Volume::plan_keys`], or moved from there): a peg on the
-    /// body behind the cut's plane, its socket in the one in front, as a
-    /// parting keys its halves (`part.rs`).
-    pub fn sever_keyed(
-        &mut self,
-        source: NodeId,
+    fn cut_by(
+        &self,
         disc: &Disc,
-        keys: &[crate::part::Key],
-    ) -> Result<SeverOutcome, Unsevered> {
-        let at = self.index_of(source).ok_or(Unsevered::NoBody)?;
-        let depth = self.nodes()[at].depth();
-        let name = self.node(source).ok_or(Unsevered::NoBody)?.name.clone();
-        let voxel = self.voxel_size();
-        let (piece, rest) = match self.volume(source).ok_or(Unsevered::NoBody)?.sever(disc) {
-            Severed::Apart { piece, rest, piece_in_front } => {
-                let (mut piece, mut rest) = (*piece, *rest);
-                if !keys.is_empty() {
-                    let (first, second) = if piece_in_front {
-                        (&mut rest, &mut piece)
-                    } else {
-                        (&mut piece, &mut rest)
-                    };
-                    crate::part::put_keys(first, second, keys, voxel);
-                }
-                (piece, rest)
+        keys: &[Key],
+        told: Told<'_>,
+    ) -> Result<Vec<(String, Volume)>, Undivided> {
+        let Self { source, volume, room } = self;
+        let (piece, rest) = match volume.sever_telling(disc, told) {
+            Severed::Apart { mut piece, mut rest, piece_in_front } => {
+                let (first, second) =
+                    if piece_in_front { (&mut rest, &mut piece) } else { (&mut piece, &mut rest) };
+                put_keys(first, second, keys, volume.voxel_size());
+                (*piece, *rest)
             }
-            Severed::NotRound => return Err(Unsevered::NotRound),
-            Severed::Misses => return Err(Unsevered::Misses),
+            Severed::NotRound => return Err(Undivided::NotRound),
+            Severed::Misses => return Err(Undivided::Misses),
         };
-        let mut changes = Vec::with_capacity(3);
-        let mut bodies = Vec::with_capacity(2);
-        for (offset, (label, volume)) in
-            [(format!("{name} A"), piece), (format!("{name} B"), rest)].into_iter().enumerate()
-        {
-            let position = at + 1 + offset;
-            let id = self.insert_body(position, depth, name_that_fits(&label), volume);
-            changes.push(Change::NodeAdded { at: position, id });
-            bodies.push(id);
+        if !goes_on(told) {
+            return Err(Undivided::Misses);
         }
-        let node = self.remove(at);
-        changes.push(Change::NodeRemoved { at, node: Box::new(node) });
-        self.set_active(bodies[0]);
-        let mut entry = Entry::new(changes);
-        // A ring round two legs severs both, one piece in two parts: each is
-        // made a body of its own, in the same entry. See `split.rs`.
-        let mut pieces = 1;
         // Only for two real parts or more: a speck is no leg, and its own
-        // "fragments" body would only be clutter.
-        if let Some(plan) = self.split_plan(bodies[0])
-            && plan.bodies() - usize::from(plan.has_fragments()) >= 2
-            && let Some(outcome) = self.split(plan)
-        {
-            pieces = outcome.bodies.len();
-            entry = entry.followed_by(outcome.entry);
+        // "fragments" body would only be clutter. The rest has a row of the
+        // room there is.
+        let taking = Self { source: *source, volume: piece, room: room.saturating_sub(1) };
+        let plan = taking.walked(Progress::default().whole()).expect("nobody stopped it");
+        let mut parts = Vec::new();
+        if plan.bodies() - usize::from(plan.has_fragments()) >= 2 {
+            let legs = taking.emit(&plan, None)?;
+            parts.extend(legs.into_iter().map(|(label, leg)| (format!("A {label}"), leg)));
+        } else {
+            parts.push(("A".to_string(), taking.volume));
         }
-        Ok(SeverOutcome { piece: self.active(), rest: bodies[1], pieces, entry })
+        parts.push(("B".to_string(), rest));
+        Ok(parts)
     }
 }
 
@@ -1251,6 +1229,7 @@ impl Labels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::body::Document;
 
     /// A body and an arm: a big ball, and a rod standing out of it along X
     /// with a smaller ball on its end.
@@ -1283,14 +1262,14 @@ mod tests {
         let disc = Disc::round(Vec3::new(10.0, 0.0, 0.0), Vec3::X, 3.0);
         let outcome = document.sever(source, &disc).expect("severed");
         assert_eq!(document.bodies().count(), 2);
-        assert_eq!(document.active(), outcome.piece);
+        assert_eq!(document.active(), outcome.bodies[0]);
         let mut history = History::default();
         history.push(outcome.entry);
         let visible = vec![true; document.nodes().len()];
         let _ = history.undo(&mut document, &visible);
         assert_eq!(document.bodies().count(), 1);
         let small = Disc { radius: 1.0, ..disc.clone() };
-        assert!(matches!(document.sever(source, &small).err(), Some(Unsevered::NotRound)));
+        assert!(matches!(document.sever(source, &small).err(), Some(Undivided::NotRound)));
     }
 
     fn solid_voxels(volume: &Volume) -> usize {
@@ -1404,7 +1383,7 @@ mod tests {
         let mut document = Document::from_volume(volume);
         let source = document.active();
         let outcome = document.sever_keyed(source, &disc, &keys).expect("severed");
-        for id in [outcome.piece, outcome.rest] {
+        for id in [outcome.bodies[0], outcome.bodies[1]] {
             let (_, report) = document.volume(id).expect("a body").export_mesh();
             assert!(report.is_printable(), "not printable: {}", report.summary());
         }
@@ -1466,7 +1445,7 @@ mod tests {
         let mut document = Document::from_volume(volume);
         let source = document.active();
         let outcome = document.sever(source, &fitted).expect("severed");
-        assert_eq!(outcome.pieces, 2, "the two legs are not two bodies");
+        assert_eq!(outcome.bodies.len(), 3, "the two legs are not two bodies");
         assert_eq!(document.bodies().count(), 3);
         let mut history = History::default();
         history.push(outcome.entry);
@@ -1607,8 +1586,8 @@ mod tests {
         let peg_tip = key.centre + key.axis * (key.depth_mm * 0.5);
         let behind = key.centre - key.axis * (key.depth_mm * 0.5);
         let (piece, rest) = (
-            document.volume(outcome.piece).expect("the piece"),
-            document.volume(outcome.rest).expect("the rest"),
+            document.volume(outcome.bodies[0]).expect("the piece"),
+            document.volume(outcome.bodies[1]).expect("the rest"),
         );
         // The arm is in front of the plane (+X), so the body behind it has
         // the peg, standing out into where the arm's socket is.

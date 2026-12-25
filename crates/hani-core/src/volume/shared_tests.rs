@@ -427,10 +427,10 @@ fn a_merges_paint_that_is_there_already_copies_no_brick() {
 fn a_half_of_a_split_shares_the_paint_that_is_all_its_own() {
     let mut source = ball();
     // Bared outside the surface first, where a split keeps no paint.
-    source.adopt_rgba(&source.paint().clone());
+    source.adopt_rgba(&source.paint().clone(), None);
     let mut half = source.shape_only();
     push(&mut half, ON_IT, ON_IT, 8.0);
-    half.adopt_rgba(source.paint());
+    half.adopt_rgba(source.paint(), None);
     let cut = BrickCoord::containing(ON_IT);
     for (coord, theirs) in source.paint().bricks() {
         let Some(PaintBrick::Dense(mine)) = half.paint().brick(*coord) else {
