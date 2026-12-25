@@ -144,7 +144,10 @@ below the highest it has ever accepted. That is what lets a leaked key actually
 be revoked, rather than merely joined on the list by its replacement. There are
 two keys from the first signed release onwards, a live one and a standby whose
 secret half is kept off the machine that builds and publishes, because a
-rotation path cannot be added to copies that are already installed. Signing a
+rotation path cannot be added to copies that are already installed. Both are
+minisign 2 keys, of the post-quantum scheme SLH-DSA (SLH-DSA-SHA2-128s), and a
+copy takes no other kind of signature: an Ed25519 one, minisign's older kind, is
+refused. Signing a
 manifest with the standby is the recovery path, and every client that takes it
 refuses the old epoch from then on.
 
@@ -161,11 +164,15 @@ previously published builds**, because every digest in a manifest they sign
 still has to match bytes we published. It is not arbitrary code execution. That
 bound is the reason the design is shaped this way, and it costs nothing.
 
-The signing key is not in CI and will not be. The signing script downloads each
-payload and hashes it locally rather than reading digests back from the GitHub
-API, because keeping the key off CI protects the *key* and not the *artefact*:
-if the digests came from the API, a compromised runner could upload a
-backdoored payload that then got faithfully signed.
+The live key is in CI: the release workflow signs each build it publishes, with
+the key and its passphrase held as two secrets of one environment. So a
+compromised runner could sign what it built, and could publish it too. What
+stands against that is the build provenance attestation, which the signing
+script checks before it signs, and the standby, which is never in CI and whose
+first manifest revokes the live key. The script also downloads each payload and
+hashes it itself rather than reading digests back from the GitHub API, and it
+checks its own signature against the key compiled into the client before
+anything is uploaded.
 
 ### Stopping a bad build
 
@@ -181,14 +188,15 @@ Four mechanisms, in the order they should be reached for:
 3. **`minimum_build`.** Warns every client below a named build, naming both
    numbers. It never blocks launching: refusing to start a sculpting
    application that someone already has installed is worse than the bug.
-4. **The human signing gate.** Nothing reaches anyone until a manifest is
-   signed by hand, so nothing spreads on autopilot.
+4. **Take the key away from the release workflow.** With no key in its
+   environment it still publishes builds, unsigned, and no copy is offered
+   them. This stops the next one, not the one already signed.
 
 ### If it refuses to update
 
 An update can be refused permanently and entirely correctly (that is what the
-anti-rollback floor is for), and when it happens the status line says so, with
-the number. The documented reset is to **delete `update.state`** from the
+anti-rollback floor is for), and nothing on the screen says why: no update is
+offered, and About says that none is available. The documented reset is to **delete `update.state`** from the
 application's state directory (`$XDG_STATE_HOME` on Linux, `%LOCALAPPDATA%` on
 Windows, Application Support on macOS). That clears the floor this install
 recorded for itself. It disables no signature check.

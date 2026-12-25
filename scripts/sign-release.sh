@@ -3,17 +3,23 @@
 #
 # Sign the update manifest for a build that has already been published.
 #
-# This runs on Thomas's machine and nowhere else. The minisign secret key never
-# enters CI, because a key that authorises pushing code to every tester's
-# machine has no business in a runner -- runner-memory credential theft is a
-# live attack, not a theory.
+# The release workflow (`release.yml`) runs it after each build, with the live
+# key, epoch 0, out of the `release` environment's secrets. The maintainer runs
+# it by hand for what a workflow should not decide: a rollback to an older
+# build, and a manifest signed with the standby, epoch 1, which is never in CI.
 #
-# But keeping the key local protects the KEY, not the ARTEFACT. If the digests
-# in the manifest came back from `gh release view --json assets`, the maintainer
-# would never hold the bytes, and a compromised runner or token could upload a
-# backdoored payload that this script then faithfully signed. So every payload
-# is DOWNLOADED and hashed here, locally, with sha256sum. That is the whole
-# reason this file exists rather than four lines in release.yml.
+# Every payload is DOWNLOADED and hashed here, with sha256sum, rather than its
+# digest being taken from `gh release view --json assets`: what is signed is
+# what is published. By hand, that also means a runner or a token that uploaded
+# a backdoored payload cannot have it signed on the word of an API. In CI the
+# runner is the signer, and what stands against that is the attestation checked
+# below and the standby, which revokes the live key.
+#
+# **Nothing is published that a copy would refuse.** A copy trusts the keys
+# compiled into `crates/hani-app/src/update.rs` and no others, and it refuses in
+# silence. So the public half is read out of that file, never from a `.pub`
+# beside the secret one, and every signature is checked against it: first one
+# over a line of no meaning, before anything is downloaded, then the manifest's.
 #
 # Usage:
 #   scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
@@ -117,7 +123,9 @@ is_number "$KEY_EPOCH" || die "--key-epoch must be a number, got '$KEY_EPOCH'"
 # step 2d -- not as an attack, but because it would otherwise persist a
 # floor_epoch that no key can ever satisfy again.
 SECRET_KEY="${SECRET_KEY_OVERRIDE:-$HOME/.minisign/hanisculpt-${KEY_EPOCH}.key}"
-PUBLIC_KEY="$HOME/.minisign/hanisculpt-${KEY_EPOCH}.pub"
+
+# What the client trusts at that epoch, from the list the client is built with.
+UPDATER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/crates/hani-app/src/update.rs"
 
 # --- preflight ---------------------------------------------------------------
 
@@ -125,10 +133,17 @@ for tool in gh minisign sha256sum; do
     command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 
-# The DISTRIBUTION minisign, not `cargo install rsign2`. `cargo install` in the
-# presence of the signing key means building an external crate tree, with
-# arbitrary build-script execution, next to the secret material.
+# minisign 2, from its author's release (`release.yml` has the address and the
+# checksum): the keys are SLH-DSA, which 0.12 and older, as most distributions
+# still have it, cannot sign with. Not `cargo install` of anything: that builds
+# an external crate tree, with arbitrary build-script execution, next to the
+# secret material.
 [ -f "$SECRET_KEY" ] || die "no secret key at $SECRET_KEY"
+
+[ -f "$UPDATER" ] || die "no $UPDATER, so there is no telling what a copy would accept"
+public_key=$(sed -n '/^const TRUSTED_KEYS/,/^];/s|^ *('"$KEY_EPOCH"', "\([A-Za-z0-9+/=]*\)"),$|\1|p' "$UPDATER")
+[[ "$public_key" =~ ^[A-Za-z0-9+/=]+$ ]] \
+    || die "found no one key for epoch $KEY_EPOCH in TRUSTED_KEYS of $UPDATER; no copy would accept this"
 
 # A signing script that cannot ask a question must not sign.
 [ "$ASSUME_YES" -eq 1 ] || [ -t 0 ] \
@@ -136,6 +151,41 @@ done
 
 work=$(mktemp -d /tmp/hani-sign-XXXXXX)
 trap 'rm -rf "$work"' EXIT
+
+# --- the key, tried before anything else --------------------------------------
+
+# Sign FILE, into FILE.minisig2, and check it as a copy will.
+#
+# The passphrase comes from the environment when there is one, so this can run
+# unattended; minisign reads it from standard input (seen with 2.0.1). When
+# MINISIGN_PASSWORD is unset -- a human at a terminal -- minisign prompts, once
+# for each of the two signatures.
+#
+# Deliberately NOT a passphrase-less key for CI: the encrypted key and its
+# passphrase are two separate secrets, so a runner compromise has to take both.
+sign() {
+    local file=$1 alg
+    if [ -n "${MINISIGN_PASSWORD:-}" ]; then
+        printf '%s\n' "$MINISIGN_PASSWORD" \
+            | minisign -S -s "$SECRET_KEY" -m "$file" -x "$file.minisig2"
+    else
+        minisign -S -s "$SECRET_KEY" -m "$file" -x "$file.minisig2"
+    fi || die "minisign did not sign with $SECRET_KEY; nothing was uploaded"
+
+    # The first two bytes of the signature are its algorithm: "SL" is SLH-DSA,
+    # the one kind the client takes. An Ed25519 key gives "ED".
+    alg=$(sed -n 2p "$file.minisig2" | base64 -d 2>/dev/null | head -c 2 || true)
+    [ "$alg" = "SL" ] \
+        || die "the signature is '$alg', not 'SL' (SLH-DSA) -- every copy would refuse it; nothing was uploaded"
+
+    minisign -V -q -P "$public_key" -m "$file" -x "$file.minisig2" \
+        || die "$SECRET_KEY is not the secret half of the key update.rs trusts at epoch $KEY_EPOCH
+($public_key) -- every copy would refuse what it signs; nothing was uploaded"
+}
+
+echo "trying the key of epoch $KEY_EPOCH against the one in update.rs"
+echo "a line signed to try the key, and nothing else" > "$work/key-check"
+sign "$work/key-check"
 
 # --- the seq, read out of the live manifest ----------------------------------
 #
@@ -299,48 +349,8 @@ fi
 [ "$reply" = "sign" ] || die "aborted; nothing was uploaded"
 
 # --- sign --------------------------------------------------------------------
-#
-# `-H` is prehashed, and it is passed explicitly rather than relied on. The
-# client passes allow_legacy = false and refuses a legacy `Ed` signature, and
-# getting that wrong once means every release is rejected on every install --
-# reported by the client as a verification failure it deliberately treats as
-# transient, so it would look like a flaky network for as long as it lasted.
-#
-# Measured on this machine, 2026-08-30: minisign 0.12's default is ALREADY
-# prehashed, so `-H` changes nothing here today. The plan says the tool default
-# is legacy; that is true of `cargo install rsign2` and of older minisign, not
-# of the distribution binary at this version. Passing it explicitly is what
-# makes the output independent of which of those is on PATH -- which is the
-# reason to keep both the flag and the readback below.
-# The passphrase comes from the environment when there is one, so this can run
-# unattended; minisign reads it from stdin, verified against 0.12. When
-# MINISIGN_PASSWORD is unset -- a human at a terminal -- minisign prompts as
-# usual and nothing about the interactive path changes.
-#
-# Deliberately NOT a passphrase-less key for CI: the encrypted key and its
-# passphrase are two separate secrets, so a runner compromise has to take both.
-if [ -n "${MINISIGN_PASSWORD:-}" ]; then
-    printf '%s\n' "$MINISIGN_PASSWORD" \
-        | minisign -S -H -s "$SECRET_KEY" -m "$manifest" -x "$manifest.minisig"
-else
-    minisign -S -H -s "$SECRET_KEY" -m "$manifest" -x "$manifest.minisig"
-fi
 
-# Read the algorithm back out of the signature we just wrote rather than
-# trusting the flag. The two bytes at the head of the base64 payload are the
-# algorithm: "ED" is prehashed, "Ed" is the legacy mode the client refuses.
-# Verified against both variants produced by minisign 0.12.
-alg=$(sed -n 2p "$manifest.minisig" | base64 -d 2>/dev/null | head -c 2 || true)
-[ "$alg" = "ED" ] || die "the signature is '$alg', not the prehashed 'ED' -- every client would refuse it"
-
-# And verify it here, with the public half, before it goes anywhere. A release
-# night is the wrong time to discover that the key pair does not match.
-if [ -f "$PUBLIC_KEY" ]; then
-    minisign -V -p "$PUBLIC_KEY" -m "$manifest" -x "$manifest.minisig" \
-        || die "the signature does not verify against $PUBLIC_KEY"
-else
-    echo "no $PUBLIC_KEY, so the signature was not verified locally" >&2
-fi
+sign "$manifest"
 
 # --- upload ------------------------------------------------------------------
 #
@@ -349,6 +359,6 @@ fi
 # fetches one new and one old. That is why a failed verification is a transient
 # outcome on the client and not an alarm -- it writes no floor, says nothing,
 # and retries at the next check.
-gh release upload "$TAG" "$manifest" "$manifest.minisig" --repo "$REPO" --clobber
+gh release upload "$TAG" "$manifest" "$manifest.minisig2" --repo "$REPO" --clobber
 
 echo "published seq $new_seq for build $BUILD"

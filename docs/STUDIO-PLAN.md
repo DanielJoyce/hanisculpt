@@ -145,10 +145,13 @@ open names its ticket, here and under "What the open stages still need".
   WebGPU only.
 - **Performance** (`PERFORMANCE.md`, issue 62) and **test time**
   (issues 199, 195): their tickets.
-- **Signing and distribution** (issue 181): no key is configured to sign
-  the update manifest in CI, so every build is published unsigned and no
-  installed copy is offered an update; the keys the application trusts
-  are the upstream author's. The packages are not signed by Apple or
+- **Signing and distribution** (issue 181): the application trusts the
+  maintainer's two keys since 2026-12-25, and `scripts/sign-release.sh`
+  signs with the live one and publishes nothing the application would
+  refuse. The release workflow has that key, so every build from this one
+  on is signed; a copy from before it is never offered one. Not done:
+  the standby's copies tried, and one update watched on a desktop. The
+  packages are not signed by Apple or
   Microsoft; what was weighed is the Microsoft Store (MSIX), SignPath's
   free signing for open source, and Apple's developer programme at 99 USD
   a year, and nothing is chosen.

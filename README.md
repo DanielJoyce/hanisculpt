@@ -46,7 +46,7 @@ open by one person.
   <a href="https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz">Linux</a> ·
   <a href="https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Windows-x86_64.zip">Windows</a> ·
   <a href="https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip">macOS</a><br>
-  <sub>Free, no account. Nothing is signed yet, so Windows and macOS will both
+  <sub>Free, no account. Not signed by Microsoft or Apple yet, so Windows and macOS will both
   warn you about it: <a href="#get-it">Get it</a> says exactly what to do.
   <a href="#what-works-on-which-platform">What works on which platform</a> says
   where each of the three builds actually stands.</sub>
@@ -165,10 +165,10 @@ without a menu of every combination.
 | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
 Those links always point at the newest build, which is rebuilt from `main` on
-every change. The app is built to update itself after that, but no build
-is signed yet, so no copy is offered an update
-([issue 181](https://github.com/DanielJoyce/hanisculpt/issues/181)); until
-then a newer build is a new download. If you would rather see the whole
+every change. The app updates itself after that: each build is signed with this
+project's own key, which the app holds the public half of. A copy from before
+2026-12-25 trusts other keys and is never offered an update: download it once
+more. If you would rather see the whole
 release, it is
 [here](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta): the
 files named `update-…` there are what the built-in updater fetches, and you
@@ -179,7 +179,8 @@ That page also says what moved since you last looked, under "What changed"
 matters here: the download link never changes, so two people running "the beta"
 may not be running the same thing.
 
-Nothing is signed, so both Windows and macOS will warn you about it. Read
+Nothing is signed by Microsoft or Apple, so both Windows and macOS will warn you
+about it. Read
 [What works on which platform](#what-works-on-which-platform) before you start:
 the three builds are not equally finished, and it says so specifically. Signing
 is the thing waiting on funding.
