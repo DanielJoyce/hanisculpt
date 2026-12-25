@@ -957,7 +957,7 @@ mod tests {
             ("finer", |doc| doc.resample(doc.voxel_size() / 2.0)),
             ("coarser", |doc| doc.resample(doc.voxel_size() * 2.0)),
             ("meshed ahead", ahead),
-            ("resized", |doc| doc.rescale(3.0)),
+            ("resized", |doc| doc.rescale(3.0, &mut History::default())),
             ("turned", |doc| {
                 doc.rotate(crate::AxisRotation::taking(crate::Facing::Front, crate::Facing::Up));
             }),

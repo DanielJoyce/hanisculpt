@@ -140,6 +140,11 @@ impl SymmetryFrame {
             rotation: (placement.rotation * self.rotation).normalize(),
         }
     }
+
+    /// The frame in a document made `factor` times its size.
+    pub(crate) fn rescaled(self, factor: f32) -> Self {
+        Self { origin: self.origin * factor, ..self }
+    }
 }
 
 impl Default for SymmetryFrame {
@@ -335,6 +340,11 @@ impl Symmetry {
         self
     }
 
+    /// The same in a document made `factor` times its size.
+    pub(crate) fn rescaled(self, factor: f32) -> Self {
+        self.in_frame(self.frame.rescaled(factor))
+    }
+
     /// Every place a stamp goes, each once: the stamp's own first, as
     /// [`Flip::IDENTITY`] to the bit, then each copy, in the frame, its
     /// origin moved by `centre`: `frame * turn_k * mirror_c * frame^-1`, for
@@ -446,6 +456,15 @@ pub const MOST_SECTION_BYTES: u64 = 4 + ROW_BYTES as u64 * crate::body::MAX_NODE
 #[derive(Debug, Clone, Default)]
 pub struct Frames {
     frames: FxHashMap<NodeId, Symmetry>,
+}
+
+impl Frames {
+    /// Every frame in a document made `factor` times its size.
+    pub(crate) fn rescale(&mut self, factor: f32) {
+        for symmetry in self.frames.values_mut() {
+            *symmetry = symmetry.rescaled(factor);
+        }
+    }
 }
 
 /// Whether a symmetry is the one a body starts with. The radial axis

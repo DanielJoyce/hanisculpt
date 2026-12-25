@@ -98,6 +98,13 @@ impl MeasureState {
         }
     }
 
+    /// The points where they are on a model made `factor` times its size.
+    pub(super) fn rescale(&mut self, factor: f32) {
+        for point in [&mut self.from, &mut self.to, &mut self.hover].into_iter().flatten() {
+            *point *= factor;
+        }
+    }
+
     /// The distance measured, once both points are down.
     pub(super) fn distance(&self) -> Option<f32> {
         Some(self.from?.distance(self.to?))

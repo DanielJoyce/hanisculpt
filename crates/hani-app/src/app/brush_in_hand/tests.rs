@@ -667,7 +667,7 @@ fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
     let directory = Scratch::new("brush-kept-fine");
     let path = directory.join("fine.hani");
     let mut fine = app();
-    fine.doc.rescale(0.125);
+    fine.doc.rescale(0.125, &mut fine.history);
     fine.save_project(&path);
     let most = fine.max_radius();
     assert!(most < 4.0, "{most}");

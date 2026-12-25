@@ -245,7 +245,13 @@ impl Hani {
         let previous_radius = self.model_radius;
         // Every body, because they share the lattice: scaling one alone would
         // hand it a lattice its siblings do not have.
-        self.doc.rescale(factor);
+        // The history too: what an undo puts back is on the lattice then.
+        self.doc.rescale(factor, &mut self.history);
+        // What is up over the model, in its millimetres. A picture to work
+        // from is not: it has a size of its own, set beside it.
+        self.drop_the_ring();
+        self.measure.rescale(factor);
+        self.explode.rescale(factor);
         // The brush is in millimetres, so without this a resize leaves it the
         // wrong size relative to the model it is about to be used on.
         self.brush.radius = (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
@@ -358,6 +364,38 @@ mod working_size_tests {
         }
     }
 
+    /// What was measured, and the parts drawn apart, are the model's at its
+    /// new size.
+    #[test]
+    fn what_is_up_over_the_model_is_resized_with_it() {
+        let mut app = app();
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        let ball = app.doc.bodies().next().expect("a ball").0;
+        update(&mut app, Message::BodySelected(ball));
+        app.measure.from = Some(Vec3::new(1.0, 2.0, 3.0));
+        app.measure.to = Some(Vec3::new(1.0, 2.0, 7.0));
+        app.toggle_explode();
+        app.settle_explode();
+        let boxes = app.explode.boxes.clone();
+        assert_eq!(boxes.len(), 2, "nothing was drawn apart");
+        let before = app.explode.view_before.expect("a view to go back to");
+
+        let was = app.doc.voxel_size();
+        let bounds = app.doc.active_volume().surface_bounds().expect("a surface");
+        app.set_working_size((bounds.1 - bounds.0).max_element() * 0.5);
+        let factor = app.doc.voxel_size() / was;
+        assert!((factor - 0.5).abs() < 1.0e-6, "resized by {factor}");
+
+        let measured = app.measure.distance().expect("a measurement");
+        assert!((measured - 2.0).abs() < 1.0e-5, "{measured} mm");
+        for ((_, was), (_, now)) in boxes.iter().zip(&app.explode.boxes) {
+            assert!(now.0.distance(was.0 * factor) < 1.0e-4, "{was:?} became {now:?}");
+            assert!(now.1.distance(was.1 * factor) < 1.0e-4, "{was:?} became {now:?}");
+        }
+        let after = app.explode.view_before.expect("a view to go back to");
+        assert!((after.1 - before.1 * factor).abs() < 1.0e-3, "{before:?} became {after:?}");
+    }
+
     /// The detail did NOT improve, and the interface must not imply it did.
     #[test]
     fn resizing_buys_no_extra_detail() {
@@ -436,7 +474,7 @@ mod working_size_tests {
     #[test]
     fn the_voxel_rule_caps_the_brush_at_a_resin_lattice() {
         let mut app = app();
-        app.doc.rescale(0.125);
+        app.doc.rescale(0.125, &mut app.history);
         assert!(
             (app.max_radius() - 3.125).abs() < 1.0e-6,
             "expected 100 voxels of radius, got {} mm",

@@ -57,6 +57,9 @@ impl Screen {
     /// were meshed for it.
     fn draws(&mut self, app: &mut Hani, after: &str) -> BTreeSet<NodeId> {
         let meshed = app.shared.apply_for_tests(&mut self.0);
+        for (id, volume) in app.doc.bodies() {
+            assert_eq!(volume.voxel_size(), app.doc.voxel_size(), "after {after}, {id:?}");
+        }
         let whole = meshed_whole(app);
         let keys = self.0.keys().chain(whole.keys());
         let wrong: BTreeSet<_> =
@@ -265,9 +268,7 @@ enum Step {
     /// The whole model at this many times the voxel, up to twice the voxel it
     /// began with and down to half.
     Resample(f32),
-    /// The working size, this many times the body in hand's. Not among the
-    /// steps of the property: an undo after it puts a body back at the old
-    /// voxel size (issue 769).
+    /// The working size, this many times the body in hand's.
     Resize(f32),
     /// The whole model a quarter turn over.
     Over,
@@ -363,8 +364,9 @@ fn with_the_gizmo(app: &mut Hani, does: impl FnOnce(&mut Hani)) {
     update(app, Message::ToolChanged(Tool::Sculpt));
 }
 
-/// A body added, cut up and merged, each undone and done again, drawn after
-/// every one: the steps the property below may not come to in a run.
+/// A body added, cut up and merged, each undone and done again, at a new
+/// working size too, drawn after every one: the steps the property below may
+/// not come to in a run.
 #[test]
 fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
     for creases in [false, true] {
@@ -408,7 +410,9 @@ fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
             take(&mut app, way);
             assert_ne!(app.doc.nodes().len(), rows, "{way:?} did nothing: {}", app.status);
             screen.draws(&mut app, &format!("{way:?}"));
-            for again in [Step::Undo, Step::Redo, Step::Undo] {
+            // With a new working size between them (issue 769).
+            let sized = [Step::Resize(0.5), Step::Redo, Step::Resize(1.5), Step::Undo];
+            for again in [Step::Undo, Step::Redo, Step::Undo].into_iter().chain(sized) {
                 take(&mut app, again);
                 screen.draws(&mut app, &format!("{again:?} of {way:?}"));
             }
@@ -501,6 +505,7 @@ fn any_step() -> impl Strategy<Value = Step> {
         1 => prop::sample::select(vec![20.0, 90.0]).prop_map(Step::Turn),
         1 => Just(Step::Creases),
         2 => prop::sample::select(vec![0.5, 2.0]).prop_map(Step::Resample),
+        2 => prop::sample::select(vec![0.5, 1.5]).prop_map(Step::Resize),
         1 => Just(Step::Over),
         5 => Just(Step::Undo),
         3 => Just(Step::Redo),
