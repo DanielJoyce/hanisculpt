@@ -179,7 +179,19 @@ is critical too."* Both are there.
   only if the name is free, and looks in the same transaction as it writes,
   so another tab cannot come between. If it is taken, a card asks: *Replace*,
   or *Cancel*, which goes back to the name and drops what waited for the
-  save.
+  save. What waits for the save waits for the answer too, and two names that
+  are taken are asked about one after the other.
+- **Which sculpt has a name is told by its stamp** (`web::Stamp`, issue 710):
+  the entry's `saved`, always later than that of what it replaced. A document
+  keeps the stamp of the one it was read from or stored as, and the store
+  writes over that one and no other: one another tab has kept under the name
+  since is asked about.
+- **A copy is the stored sculpt only while the store has it** (issue 710). A
+  fetch notes how often its name had changed in the store
+  (`ShelfState::changes`): a save that went through, a deletion asked for. If
+  that has moved on when the copy is opened, it opens unsaved. A change made
+  by another tab is not known until the next *Save*, so the sculpt may be
+  marked saved here though that tab replaced or deleted it.
 - **Leaving the page** with work not saved makes the browser ask first.
 
 Seen in headless Chromium on 2026-11-26, the site from

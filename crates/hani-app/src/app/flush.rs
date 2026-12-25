@@ -98,7 +98,7 @@ impl PendingAction {
             | PendingAction::Open
             | PendingAction::OpenRecent(_)
             | PendingAction::OpenStored(_)
-            | PendingAction::OpenFetched(..)
+            | PendingAction::OpenFetched { .. }
             | PendingAction::RecoverAutosave
             | PendingAction::Import
             | PendingAction::ImportRead(_) => false,

@@ -1906,8 +1906,11 @@ mod mask_verb_tests {
         the_gesture_is_asked_about_and_stays_behind(|app| {
             let fetched = crate::message::ShelfMessage::Fetched {
                 name: "496-shelf".to_string(),
-                result: Ok(Some(std::sync::Arc::new(bytes))),
-                then: crate::message::AfterFetch::Open,
+                result: Ok(Some(crate::web::Found {
+                    bytes: std::sync::Arc::new(bytes),
+                    stamp: crate::web::Stamp(1),
+                })),
+                then: crate::message::AfterFetch::Open { changes: 0 },
             };
             update(app, Message::Shelf(fetched));
         });
