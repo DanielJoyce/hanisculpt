@@ -255,8 +255,11 @@ jobs:
       - name: Build
         run: cargo build --workspace --all-targets
 
+      # To the end, whatever fails on the way: these platforms run seldom,
+      # and a run that stopped at the first program with a failure in it said
+      # nothing of the engine and the renderer (issue 779).
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
   budget:
     name: Performance budget
