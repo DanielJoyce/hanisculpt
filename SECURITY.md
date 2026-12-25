@@ -183,9 +183,9 @@ Four mechanisms, in the order they should be reached for:
 
 1. **Delete `latest.conf.minisig2` from the release.**
    No key, no command line, no build: a browser and thirty seconds. Clients get
-   a 404 for the signature and fall silent. The next manifest's number does not
-   depend on what is left there: it is never below the build's own, and an
-   unsigned `latest.conf` is not counted from. The stop lasts until
+   a 404 for the signature and fall silent. An unsigned `latest.conf` is not
+   counted from: the next manifest has its build's number. Only after a rollback
+   (2) can the signing stop there, and it says what to do. The stop lasts until
    the next build is signed, at the next merge that changes code, unless the key
    is taken away too (4). This is the emergency stop, it is the only one a
    co-maintainer can perform, and it is the only one available when I am
