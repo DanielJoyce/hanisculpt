@@ -361,7 +361,8 @@ fn the_kept_fill_follows_every_write() {
     volume.seed_sphere(Vec3::ZERO, 20.0);
     let afresh = |volume: &Volume| volume.duplicated(glam::IVec3::ZERO).mask_fill();
     let mut before = volume.mask_fill();
-    let writes: [(&str, fn(&mut Volume)); 3] = [
+    type Write = fn(&mut Volume);
+    let writes: [(&str, Write); 3] = [
         ("the mask", |volume| {
             volume.mask_mut_unrecorded().write(glam::IVec3::new(20, 0, 0), 200);
         }),

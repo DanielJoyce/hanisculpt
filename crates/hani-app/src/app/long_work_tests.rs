@@ -1062,7 +1062,8 @@ fn meshes_made_ahead_are_not_drawn_where_they_are_no_longer_right() {
         assert!(app.doc.has_booleans(), "{}", app.status);
     };
     let creases = |app: &mut Hani| update(app, Message::ShowCavityToggled);
-    let changes: [(&str, &dyn Fn(&mut Hani)); 2] = [("creases", &creases), ("a folder", &grouped)];
+    type Change<'a> = &'a dyn Fn(&mut Hani);
+    let changes: [(&str, Change<'_>); 2] = [("creases", &creases), ("a folder", &grouped)];
     for (what, change) in changes {
         for message in both() {
             let mut app = two_bodies();
