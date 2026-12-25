@@ -261,6 +261,18 @@ jobs:
       - name: Test
         run: cargo test --workspace --no-fail-fast
 
+      # PROBE, taken out before this goes in (issue 779).
+      - name: Probe one
+        if: always()
+        env:
+          RUST_LOG: wgpu_hal=debug,wgpu_core=info
+        run: cargo test -p hani-app probe_alone -- --ignored --nocapture
+      - name: Probe two
+        if: always()
+        env:
+          RUST_LOG: wgpu_hal=debug,wgpu_core=info
+        run: cargo test -p hani-app probe_after_iced -- --ignored --nocapture
+
   budget:
     name: Performance budget
     runs-on: ubuntu-latest

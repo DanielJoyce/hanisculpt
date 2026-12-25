@@ -128,6 +128,35 @@ fn renderer() -> MutexGuard<'static, iced::Renderer> {
     held
 }
 
+// PROBES, taken out before this goes in (issue 779). Each in a process of
+// its own.
+#[cfg(test)]
+mod probes {
+    fn log() {
+        let _ = env_logger::builder().is_test(false).try_init();
+    }
+
+    #[test]
+    #[ignore = "a probe"]
+    fn probe_alone() {
+        log();
+        let debugging = wgpu::InstanceFlags::debugging();
+        hani_gpu::testing::probe("alone", debugging);
+        hani_gpu::testing::probe("alone, again", wgpu::InstanceFlags::empty());
+        hani_gpu::testing::probe("alone, a third", debugging);
+    }
+
+    #[test]
+    #[ignore = "a probe"]
+    fn probe_after_iced() {
+        log();
+        eprintln!("PROBE iced has a renderer: {}", super::shared().is_some());
+        hani_gpu::testing::probe("after iced", wgpu::InstanceFlags::empty());
+        hani_gpu::testing::probe("after iced", wgpu::InstanceFlags::debugging());
+        hani_gpu::testing::probe("after iced and that", wgpu::InstanceFlags::empty());
+    }
+}
+
 /// The application's renderer, made once, off screen, or none on a
 /// machine with no graphics adapter.
 fn shared() -> Option<&'static Mutex<iced::Renderer>> {

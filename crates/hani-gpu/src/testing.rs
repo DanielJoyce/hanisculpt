@@ -227,6 +227,28 @@ pub fn device() -> Option<TestDevice> {
     .map(TestDevice)
 }
 
+// PROBE, taken out before this goes in (issue 779).
+#[allow(clippy::disallowed_methods, clippy::disallowed_types, clippy::print_stderr)]
+pub fn probe(when: &str, flags: wgpu::InstanceFlags) {
+    let _turn = turn();
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { flags, ..Default::default() });
+    for adapter in instance.enumerate_adapters(wgpu::Backends::all()) {
+        eprintln!("PROBE {when} {flags:?}: there is {:?}", adapter.get_info());
+    }
+    match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) {
+        Err(why) => eprintln!("PROBE {when} {flags:?}: no adapter: {why:?}"),
+        Ok(adapter) => {
+            let device =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()));
+            eprintln!(
+                "PROBE {when} {flags:?}: {} gives {:?}",
+                adapter.get_info().name,
+                device.map(|_| "a device")
+            );
+        }
+    }
+}
+
 /// A device, or `None` on a machine that has no adapter, where the test
 /// returns: see [`no_adapter`] for when it fails instead.
 pub fn device_or_skip(what: &str) -> Option<TestDevice> {
