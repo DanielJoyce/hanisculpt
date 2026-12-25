@@ -232,6 +232,7 @@ fn main() {
         let key = SlotKey { body: THE_ONLY_BODY, coord: *coord };
         renderer.upload_brick(&device, &queue, key, mesh);
     }
+    renderer.send_uploads();
     let upload_ms = millis(upload_start.elapsed());
 
     let stats = renderer.stats();
