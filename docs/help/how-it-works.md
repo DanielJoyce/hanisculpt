@@ -201,7 +201,8 @@ main light does not reach, as it has always been drawn.
 
 Before a stroke changes a brick, a copy of the brick as it was is kept, packed
 small, so undoing puts back exactly the bricks a stroke touched. A `.hani` file
-holds the bricks, the mask, the paint and the history of the session.
+holds the bricks, the mask, the paint and its layers, and the reference
+pictures. It does not hold the undo history, which ends with the session.
 
 ## In a browser
 

@@ -26,7 +26,7 @@ use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, brick_index};
+use crate::brick::{BRICK_VOXELS, Block, Brick, BrickCoord, OUTSIDE, Parts, brick_index};
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
 use crate::tally::{self, Grid, voxels_between};
@@ -38,8 +38,7 @@ use super::plan::Visit;
 
 /// A brick of one of a body's three grids, the field, the mask and the paint:
 /// a tile of one value, or a value a voxel.
-pub(crate) trait GridBrick: Clone + Send + Sync {
-    type Value: Copy + PartialEq + Send + Sync + bytemuck::NoUninit;
+pub(crate) trait GridBrick: Block + Clone + Send + Sync {
     const GRID: Grid;
     /// What a voxel of a brick that is not there holds.
     const ABSENT: Self::Value;
@@ -53,9 +52,14 @@ pub(crate) trait GridBrick: Clone + Send + Sync {
     /// take a run of voxels at a time.
     const ACROSS_FROM: i64;
 
-    fn tile(value: Self::Value) -> Self;
     /// All of it as a read sees it, for a reader of many of its voxels.
-    fn held(&self) -> Held<'_, Self::Value>;
+    #[inline]
+    fn held(&self) -> Held<'_, Self::Value> {
+        match self.parts() {
+            Parts::Tile(value) => Held::Uniform(value),
+            Parts::Dense(voxels) => Held::Dense(voxels),
+        }
+    }
     fn at(&self, index: usize) -> Self::Value;
     /// The brick's voxels to write some of, made dense if it was a tile.
     fn open(&mut self) -> &mut [Self::Value; BRICK_VOXELS];
@@ -97,19 +101,9 @@ impl<B: GridBrick> Bricks<B> for FxHashMap<BrickCoord, B> {
 }
 
 impl GridBrick for Brick {
-    type Value = f32;
     const GRID: Grid = Grid::Field;
     const ABSENT: f32 = OUTSIDE;
     const ACROSS_FROM: i64 = super::plan::PARALLEL_VOXEL_THRESHOLD;
-
-    fn tile(value: f32) -> Self {
-        Brick::Uniform(value)
-    }
-
-    #[inline]
-    fn held(&self) -> Held<'_, f32> {
-        Held::of(Some(self))
-    }
 
     #[inline]
     fn at(&self, index: usize) -> f32 {
@@ -129,23 +123,10 @@ impl GridBrick for Brick {
 }
 
 impl GridBrick for MaskBrick {
-    type Value = u8;
     const GRID: Grid = Grid::Mask;
     const ABSENT: u8 = crate::mask::UNMASKED;
     /// A stamp of 8 voxels of radius loses by the cores and one of 12 gains.
     const ACROSS_FROM: i64 = BRICK_VOXELS as i64 / 4;
-
-    fn tile(value: u8) -> Self {
-        MaskBrick::Uniform(value)
-    }
-
-    #[inline]
-    fn held(&self) -> Held<'_, u8> {
-        match self {
-            MaskBrick::Uniform(value) => Held::Uniform(*value),
-            MaskBrick::Dense(data) => Held::Dense(data),
-        }
-    }
 
     #[inline]
     fn at(&self, index: usize) -> u8 {
@@ -182,23 +163,10 @@ impl SideBrick for MaskBrick {
 }
 
 impl GridBrick for PaintBrick {
-    type Value = Rgba;
     const GRID: Grid = Grid::Paint;
     const ABSENT: Rgba = BARE;
     /// A stamp of 4 voxels of radius loses by the cores and one of 6 gains.
     const ACROSS_FROM: i64 = BRICK_VOXELS as i64 / 16;
-
-    fn tile(value: Rgba) -> Self {
-        PaintBrick::Uniform(value)
-    }
-
-    #[inline]
-    fn held(&self) -> Held<'_, Rgba> {
-        match self {
-            PaintBrick::Uniform(value) => Held::Uniform(*value),
-            PaintBrick::Dense(data) => Held::Dense(data),
-        }
-    }
 
     #[inline]
     fn at(&self, index: usize) -> Rgba {

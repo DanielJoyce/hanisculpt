@@ -407,6 +407,39 @@ fn a_link_at_a_nets_name_is_not_written_through() {
     assert_file_holds(&theirs, &bytes, "written through a link");
 }
 
+/// An autosave an older build wrote is said to be that, not to be damaged:
+/// it is whole, and the build before still opens it. It is one of this
+/// build's with either of its version numbers put back by one, which is what
+/// an older build's file differs by where it is read. It is kept to the byte
+/// and not offered.
+#[test]
+fn an_older_builds_autosave_is_said_to_be_older() {
+    // Bytes 8..10 are the container's version and 10..12 the field's.
+    for at in [8, 10] {
+        let scratch = Scratch::new("net-older");
+        let places = scratch.places();
+        let net = places.state_file("autosave.hani").expect("a state folder");
+        std::fs::create_dir_all(net.parent().expect("a folder")).expect("the state folder");
+        app_with_unsaved_work().save_project(&net);
+        let mut bytes = std::fs::read(&net).expect("the fixture saved nothing");
+        let version = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        bytes[at..at + 2].copy_from_slice(&(version - 1).to_le_bytes());
+        std::fs::write(&net, &bytes).expect("write failed");
+
+        let app = app_over(places);
+        let kept = net.with_file_name("autosave-unreadable-1.hani");
+        assert_eq!(
+            app.status,
+            format!(
+                "an autosave from a previous session was made by an older build; kept as {}",
+                crate::files::shown_path(&kept)
+            )
+        );
+        assert_file_holds(&kept, &bytes, "the kept copy is not the net");
+        assert!(!app.offers_a_net(), "a net this build cannot open is offered");
+    }
+}
+
 /// A net whose own name stays after a copy is kept (`SetAside::Linked`) is
 /// known for that copy at the next start, and the next: one name, and the
 /// same words, over three starts.

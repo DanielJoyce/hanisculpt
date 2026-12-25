@@ -31,7 +31,7 @@
 //! ```text
 //!  0..8    MAGIC        b"HANISC\x00\x01"
 //!  8..10   container    u16 = 5        exactly: lower is OlderFile, higher NewerFile
-//! 10..12   field        u16 = 2        exactly
+//! 10..12   field        u16 = 3        exactly, and refused in the same two ways
 //! 12..16   BRICK_DIM    u32 = 32       refused on mismatch
 //! 16..20   NARROW_BAND  f32 = 3.0      refused on mismatch
 //! 20..24   voxel_size   f32            a normal float above 0; every body shares it
@@ -49,9 +49,11 @@
 //!          only where the document has some. The file ends after the last.
 //! ```
 //!
-//! A brick record is its coordinate (3 x i32) and a tag: 0 and one f32, or 1
-//! and `BRICK_VOXELS` f32. A mask record is its coordinate and a tag: 0 and one
-//! byte, or 1 and `BRICK_VOXELS` bytes.
+//! A brick record is its coordinate (3 x i32), a tag, and the brick in the
+//! smallest of three forms: tag 0 and one f32, tag 1 and a block packed by the
+//! line (`brick/lines.rs`), or tag 2 and `BRICK_VOXELS` f32. A mask record is
+//! the same of bytes, its tag 1 a block packed as runs (`brick/runs.rs`).
+//! Undo history holds the same three forms (`brick/stored.rs`).
 //!
 //! **Exactly one pair of versions is read: this one.** Nothing converts an
 //! older layout, and nothing steps over what an older build wrote (issue 436).
@@ -86,12 +88,16 @@
 //! `mark_everything_dirty` on load, which its own documentation already
 //! describes as a load time operation.
 
+use std::cmp::Ordering;
 use std::io::{Read, Write};
 
 use glam::{IVec3, Vec3};
 
 use crate::body::{Document, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId, NodeMeta};
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
+use crate::brick::{
+    BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, Kind, Malformed, NARROW_BAND, OUTSIDE,
+    read_stored,
+};
 use crate::mask::{MaskBrick, MaskField};
 use crate::volume::{Volume, VolumeStats};
 
@@ -112,9 +118,10 @@ const MAGIC: &[u8; 8] = b"HANISC\x00\x01";
 /// Version of the file's *layout*: the header, the node table, the order of
 /// the streams and the sections after them.
 ///
-/// **Exactly this one is read.** A file with a lower number was made by an
-/// older build and is refused as one ([`ProjectError::OlderFile`]), and one
-/// with a higher number by a newer build ([`ProjectError::NewerFile`]). The
+/// **Exactly this one is read** ([`this_version`]). A file with a lower
+/// number was made by an older build and is refused as one
+/// ([`ProjectError::OlderFile`]), and one with a higher number by a newer
+/// build ([`ProjectError::NewerFile`]). The
 /// maintainer, 2026-12-15: "we have no users, no customers" (issue 436), so
 /// nothing converts an older layout. 5 is the first whose sections are read
 /// and written by one table (`project/sections.rs`).
@@ -123,8 +130,9 @@ const CONTAINER_VERSION: u16 = 5;
 /// Version of how each body's streams are *encoded*: its bricks, then its
 /// mask. Kept apart from the container version because the two change for
 /// different reasons: a new header field is not a new encoding, and a new
-/// encoding is not a new layout. Exactly this one is read.
-const FIELD_VERSION: u16 = 2;
+/// encoding is not a new layout. Exactly this one is read, as with the
+/// container's. 3 is the first whose dense bricks are packed (issue 674).
+const FIELD_VERSION: u16 = 3;
 
 /// Largest sculpt this will read, as a guard against a corrupt or hostile
 /// header asking for an allocation the machine cannot serve.
@@ -219,11 +227,6 @@ const RESERVED_FLAGS: u16 = !(FLAG_VISIBLE | FLAG_COLLAPSED);
 /// happy, because they measure the same wrong thing.
 const _: () = assert!(NODE_RECORD_BYTES == 4 + 2 + 1 + 1 + MAX_NAME_BYTES);
 
-/// Read one distance and hold it to what every writer here guarantees.
-fn read_distance(input: &mut impl Read) -> Result<f32> {
-    checked_distance(read_f32(input)?)
-}
-
 /// Refuse a distance that no writer in this build could have produced.
 ///
 /// Every value reaching a brick has been clamped to the narrow band --
@@ -247,18 +250,8 @@ fn checked_distance(value: f32) -> Result<f32> {
     Ok(value)
 }
 
-/// Bytes a dense brick occupies in the file.
+/// Bytes a dense brick occupies in memory, and the most it does in the file.
 const BRICK_BYTES: usize = BRICK_VOXELS * 4;
-
-/// Tag for a brick stored as a single value.
-const TAG_UNIFORM: u8 = 0;
-/// Tag for a brick stored as a full array.
-const TAG_DENSE: u8 = 1;
-
-/// Tag for a mask brick stored as a single byte.
-const TAG_MASK_UNIFORM: u8 = 0;
-/// Tag for a mask brick stored as a full byte array.
-const TAG_MASK_DENSE: u8 = 1;
 
 /// `mask_flags` bit 0: this body's mask is read inverted.
 ///
@@ -385,18 +378,15 @@ pub enum ProjectError {
     Io(std::io::Error),
     /// Not a `.hani` file at all.
     NotAHaniFile,
-    /// Made by an older build, whose layout this build does not read.
+    /// Made by an older build, whose layout, or whose encoding of a body's
+    /// bricks, this build does not read.
     OlderFile {
         found: u16,
         wanted: u16,
     },
-    /// Made by a newer build, whose layout this build does not know.
+    /// Made by a newer build, whose layout or encoding this build does not
+    /// know.
     NewerFile {
-        found: u16,
-        wanted: u16,
-    },
-    /// Written with a field encoding other than the one this build reads.
-    FieldVersion {
         found: u16,
         wanted: u16,
     },
@@ -464,9 +454,9 @@ pub enum ProjectError {
     /// "which body is active", and the first thing to touch the active body
     /// would panic on a file that had otherwise loaded cleanly.
     NoBodies,
-    /// A brick tag that is neither uniform nor dense.
+    /// A brick tag that names none of the forms a brick is kept in.
     UnknownBrickTag(u8),
-    /// A mask brick tag that is neither uniform nor dense. On the geometry side
+    /// The same of a mask brick's tag. On the geometry side
     /// of the refuse/repair line for the same reason
     /// [`ProjectError::UnknownBrickTag`] is: the tag decides how many bytes to
     /// consume, so repairing it misaligns every stream after it -- and a mask
@@ -477,6 +467,8 @@ pub enum ProjectError {
     ReservedMaskFlags {
         found: u8,
     },
+    /// A packed brick, of a field or a mask, whose bytes do not make a brick.
+    MalformedBrick,
     /// A distance value that is not a finite number.
     NonFiniteValue,
     /// A distance value outside the narrow band, which every writer in this
@@ -538,6 +530,12 @@ impl From<std::io::Error> for ProjectError {
         } else {
             ProjectError::Io(error)
         }
+    }
+}
+
+impl From<Malformed> for ProjectError {
+    fn from(Malformed: Malformed) -> Self {
+        ProjectError::MalformedBrick
     }
 }
 
@@ -982,28 +980,24 @@ struct Header {
     view: View,
 }
 
+/// One of the file's two version numbers, refused unless it is this build's.
+fn this_version(found: u16, wanted: u16) -> Result<()> {
+    match found.cmp(&wanted) {
+        Ordering::Less => Err(ProjectError::OlderFile { found, wanted }),
+        Ordering::Equal => Ok(()),
+        Ordering::Greater => Err(ProjectError::NewerFile { found, wanted }),
+    }
+}
+
 /// The first sixty bytes: everything before the node table.
-///
-/// Each version is checked for being exactly this build's: a lower container
-/// number is a file an older build made, and is refused by its number so that
-/// the application can say so, never read as though it were this layout.
 fn read_header(input: &mut impl Read) -> Result<Header> {
     let magic: [u8; 8] = read_exact(input)?;
     if &magic != MAGIC {
         return Err(ProjectError::NotAHaniFile);
     }
 
-    let container = read_u16(input)?;
-    if container < CONTAINER_VERSION {
-        return Err(ProjectError::OlderFile { found: container, wanted: CONTAINER_VERSION });
-    }
-    if container > CONTAINER_VERSION {
-        return Err(ProjectError::NewerFile { found: container, wanted: CONTAINER_VERSION });
-    }
-    let field = read_u16(input)?;
-    if field != FIELD_VERSION {
-        return Err(ProjectError::FieldVersion { found: field, wanted: FIELD_VERSION });
-    }
+    this_version(read_u16(input)?, CONTAINER_VERSION)?;
+    this_version(read_u16(input)?, FIELD_VERSION)?;
 
     // The check this format exists to make. See the module documentation: a
     // mismatch here is not a load error, it is a sculpt made of misread numbers.
@@ -1249,7 +1243,7 @@ fn read_within(
 
     let mut doc = Document::from_table(header.voxel_size, loaded, active);
     // The sections, by the one table there is. See `project/sections.rs`.
-    // They carry on the same charge: a run-length paint brick is 23 bytes
+    // They carry on the same charge: a packed paint brick may be 23 bytes
     // here and 131,072 in memory (issue 529).
     sections::read(input, &mut doc, &mut state, charge)?;
     // Nothing has been meshed yet, and the renderer holds whatever the previous
@@ -1267,6 +1261,7 @@ fn read_bricks(
     progress: &mut Progress,
 ) -> Result<Volume> {
     let mut volume = Volume::new(voxel_size);
+    let mut scratch = Vec::new();
     for _ in 0..count {
         // Counted here rather than after the insert, so that a file whose very
         // first brick is corrupt still reports the geometry as reached. See
@@ -1274,27 +1269,15 @@ fn read_bricks(
         progress.bricks += 1;
         let coord = read_brick_coord(input)?;
 
-        let tag: [u8; 1] = read_exact(input)?;
+        let [tag] = read_exact(input)?;
+        let kind = Kind::of(tag).ok_or(ProjectError::UnknownBrickTag(tag))?;
         // Charged before the array is allocated rather than after it is
         // inserted, so the ceiling bounds what this build asks the allocator
         // for and not merely what it ends up holding.
         charge
-            .bricks(BrickOf::Field, tag[0] == TAG_DENSE, 1)
+            .bricks(BrickOf::Field, kind != Kind::Uniform, 1)
             .map_err(|over| over.at(Charged::Bodies))?;
-        let brick = match tag[0] {
-            TAG_UNIFORM => Brick::Uniform(read_distance(input)?),
-            TAG_DENSE => {
-                let mut brick = Brick::dense_filled(0.0);
-                let mut bytes = vec![0u8; BRICK_BYTES];
-                input.read_exact(&mut bytes)?;
-                for (slot, chunk) in brick.make_dense().iter_mut().zip(bytes.as_chunks::<4>().0) {
-                    let value = f32::from_le_bytes(*chunk);
-                    *slot = checked_distance(value)?;
-                }
-                brick
-            }
-            other => return Err(ProjectError::UnknownBrickTag(other)),
-        };
+        let brick: Brick = read_stored(kind, input, &mut scratch, checked_distance)?;
         volume.insert_brick(coord, brick);
     }
     Ok(volume)
@@ -1346,26 +1329,18 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -
     // Not charged, because the floor is a prediction about records that have
     // not arrived and each one is charged what it really costs below.
     charge.could_hold(BrickOf::Mask, count).map_err(|over| over.at(Charged::Bodies))?;
+    let mut scratch = Vec::new();
 
     for _ in 0..count {
         let coord = read_brick_coord(input)?;
-        let tag: [u8; 1] = read_exact(input)?;
+        let [tag] = read_exact(input)?;
+        let kind = Kind::of(tag).ok_or(ProjectError::UnknownMaskTag(tag))?;
         charge
-            .bricks(BrickOf::Mask, tag[0] == TAG_MASK_DENSE, 1)
+            .bricks(BrickOf::Mask, kind != Kind::Uniform, 1)
             .map_err(|over| over.at(Charged::Bodies))?;
-        let brick = match tag[0] {
-            TAG_MASK_UNIFORM => MaskBrick::Uniform(read_exact::<1>(input)?[0]),
-            TAG_MASK_DENSE => {
-                // One byte a voxel, so they are read into the brick itself.
-                let mut brick = MaskBrick::dense_filled(0);
-                input.read_exact(brick.make_dense())?;
-                brick
-            }
-            other => return Err(ProjectError::UnknownMaskTag(other)),
-        };
         // Every byte in 0..=255 is a legal protection value, so unlike a
-        // distance there is nothing here to refuse or repair -- which is why
-        // this stream has two refusals and not three.
+        // distance there is nothing here to refuse or repair.
+        let brick: MaskBrick = read_stored(kind, input, &mut scratch, Result::Ok)?;
         mask.restore_brick(coord, Some(brick));
     }
     Ok(())
@@ -1375,6 +1350,7 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -
 mod tests {
     use super::*;
     use crate::body::NodeId;
+    use crate::brick::{Packs, Stored};
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
     use crate::testing::{Noise, assert_same_bytes};
 
@@ -1620,11 +1596,14 @@ mod tests {
             let mut other_field = bytes.clone();
             other_field[at + 2..at + 4].copy_from_slice(&found.to_le_bytes());
             match read(&mut other_field.as_slice()) {
-                Err(ProjectError::FieldVersion { found: got, wanted }) => {
+                Err(ProjectError::OlderFile { found: got, wanted }) if found < wanted => {
+                    assert_eq!((got, wanted), (found, FIELD_VERSION));
+                }
+                Err(ProjectError::NewerFile { found: got, wanted }) if found > wanted => {
                     assert_eq!((got, wanted), (found, FIELD_VERSION));
                 }
                 Ok(_) => panic!("a field {found} file was read"),
-                Err(other) => panic!("field {found}: expected a field refusal, got {other:?}"),
+                Err(other) => panic!("field {found}: expected a refusal by age, got {other:?}"),
             }
         }
     }
@@ -1707,7 +1686,8 @@ mod tests {
     }
 
     /// Empty and solid space cost one value per brick in memory, and the file
-    /// must not undo that by writing them out in full.
+    /// must not undo that by writing them out in full; and a dense brick costs
+    /// what undo history would pay for it, which is less than its voxels.
     ///
     /// Asserted as the exact size the encoding implies rather than as a ratio.
     /// A ratio depends on how much of the model happens to straddle the surface
@@ -1715,7 +1695,7 @@ mod tests {
     /// bricks were nearly all boundary bricks, which said nothing about the
     /// encoding at all.
     #[test]
-    fn a_uniform_brick_costs_seventeen_bytes_and_not_a_hundred_and_thirty_kilobytes() {
+    fn a_uniform_brick_costs_seventeen_bytes_and_a_dense_one_what_undo_holds() {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(Vec3::ZERO, 60.0);
         let stats = volume.stats();
@@ -1723,7 +1703,8 @@ mod tests {
         assert!(stats.dense_bricks > 0, "this model has no dense bricks to test with");
 
         let mut bytes = Vec::new();
-        write(&mut bytes, &Document::from_volume(volume), &ProjectState::default()).unwrap();
+        let doc = Document::from_volume(volume);
+        write(&mut bytes, &doc, &ProjectState::default()).unwrap();
 
         // An empty volume is exactly the header plus the brick count, which is
         // how the fixed part is measured rather than counted by hand.
@@ -1731,11 +1712,18 @@ mod tests {
         write(&mut empty, &Document::new(1.0), &ProjectState::default()).unwrap();
 
         // Per brick: twelve bytes of coordinate, one tag byte, then either one
-        // value or the whole array.
+        // value or the brick packed.
         const PER_BRICK: usize = 12 + 1;
+        let volume = doc.active_volume();
+        let packed: usize = volume
+            .brick_coords()
+            .filter_map(|coord| volume.brick(coord))
+            .map(|brick| Stored::of(brick).heap_bytes())
+            .sum();
         let expected = empty.len()
             + stats.uniform_bricks * (PER_BRICK + 4)
-            + stats.dense_bricks * (PER_BRICK + BRICK_BYTES);
+            + stats.dense_bricks * PER_BRICK
+            + packed;
         assert_eq!(
             bytes.len(),
             expected,
@@ -1744,10 +1732,8 @@ mod tests {
             stats.dense_bricks
         );
 
-        // And the saving is real: written out in full they would cost this much.
-        let all_dense =
-            empty.len() + (stats.uniform_bricks + stats.dense_bricks) * (PER_BRICK + BRICK_BYTES);
-        assert!(bytes.len() < all_dense, "uniform bricks cost as much as dense ones");
+        // And the saving is real: a ball's shell packs to well under a third.
+        assert!(packed * 3 < stats.dense_bricks * BRICK_BYTES, "{packed} bytes packed");
     }
 
     #[test]
@@ -1930,25 +1916,17 @@ mod tests {
         volume
     }
 
-    /// **The corpus that aims at the node table**, which the four-megabyte
+    /// **The corpus that aims at the node table**, which the large
     /// sculpt below structurally cannot.
     ///
     /// Measured on this build, from the counters and not from the error
-    /// variants: of 1800 mutants, **1490** get at least one record out of the
-    /// table, **1040** reach the brick loop and **178** load whole. The 310 that
-    /// never reach a record are the header refusals -- the header is 63 of 586
-    /// bytes here, a ninth of the file, where in the sculpt corpus it is
-    /// 1.4e-5 of it. The 450 that read a record and never reach a brick are the
-    /// folder reader doing its job: a `kind` outside `{0, 1}`, a reserved flag
-    /// bit, a duplicate id or a truncation inside the table, on a file where
-    /// the table is 208 of 586 bytes.
-    ///
-    /// **Re-measured when the mask stream went in**, which took the corpus from
-    /// 503 bytes to 586 and every counter up with it: 1444 to 1490, 944 to
-    /// 1040, 158 to 178. The direction is the one to expect -- 83 bytes of mask
-    /// stream is 83 more bytes a mutant can land in and still be answered --
-    /// and the previous numbers are recorded here so that a future regrowth
-    /// has two points to reason from rather than one.
+    /// variants: of 1800 mutants, **1506** get at least one record out of the
+    /// table, **1058** reach the brick loop and **162** load whole. The 294 that
+    /// never reach a record are the header refusals -- the header is a tenth of
+    /// the file's 579 bytes. The 448 that read a record and never reach a brick
+    /// are the folder reader doing its job: a `kind` outside `{0, 1}`, a
+    /// reserved flag bit, a duplicate id or a truncation inside the table, on a
+    /// file where the table is 208 bytes of them.
     ///
     /// Both floors are the same ones the sculpt corpus is held to, deliberately
     /// unnudged: over a quarter reaching the geometry, and at least one loading.
@@ -2007,8 +1985,8 @@ mod tests {
         // anything parsing bytes from disk gets a mutation fuzz, and a corpus
         // with no mask stream in it would leave the two new refusals -- the
         // reserved flag bits and the unknown tag -- covered only by the
-        // targeted tests. This is also the corpus that carries the DENSE mask
-        // records: 32 KB apiece is nothing here and would wreck the small tree.
+        // targeted tests. This is also the corpus that carries the dense
+        // bricks, packed and whole, which would wreck the small tree.
         let mut valid = Vec::new();
         write(&mut valid, &masked_doc(), &ProjectState::default()).expect("write failed");
 
@@ -2025,38 +2003,16 @@ mod tests {
         //
         // Measured on this build, from the counters rather than from the error
         // variants: **1800 of 1800** mutants reach the brick loop, of which
-        // **96** load whole. All 1800 is not a surprise once counted -- the
-        // header and table together are 111 of 4,457,114 bytes, so a handful of
-        // flipped bits, a cut at a random offset or a 256-byte overwrite lands
-        // in the geometry essentially every time.
-        //
-        // **Re-measured when the mask went into this corpus, and the "loaded
-        // whole" figure moved for a reason worth naming.** It was 22 against an
-        // unmasked 4,194,843-byte file and is 96 against this one. The mask is
-        // 262,271 of the extra bytes, and **every byte of a mask record is a
-        // legal protection value** -- there is no band to fall outside of, the
-        // way a distance has -- so a mutation that lands in the mask stream
-        // corrupts the protection and the file still loads. That is the design
-        // and not a hole in it: a wrong protection value is a wrong shade of
-        // grey on the model, where a wrong distance is a surface where there is
-        // none. What is refused in that stream is what decides how many bytes
-        // to consume: the tag, and the reserved flag bits.
+        // **398** load whole. All 1800 is not a surprise once counted: the
+        // header and the table are about a hundred of 739,672 bytes, so nearly
+        // every mutation lands in the geometry. What loads is mostly what
+        // landed in the mask, where every byte is a legal value and only a
+        // run's length can be wrong, or changed a distance for another that
+        // is in the band: a packed block's heads are a small part of it.
         //
         // **That is also exactly why this corpus says nothing about the node
         // table**, and why `a_corrupted_folder_tree_is_answered_rather_than_survived`
-        // exists beside it. The table counter here is **1800 of 1800** as well,
-        // and it is worthless: every mutant gets the first record out before it
-        // dies somewhere in four megabytes of bricks, because this document's
-        // whole table is 48 of 4,457,114 bytes -- 1.1e-5 of the file -- and
-        // almost nothing ever lands IN it. The small corpus reads 1490 and 1040
-        // on the same two counters, and the 450 between them is the folder
-        // reader actually refusing something.
-        //
-        // The previously recorded "1200 of 1800" was wrong in both directions
-        // and must not be treated as a floor: it over-counted header refusals
-        // (`NonFiniteValue` from byte 20) and under-counted every mutant that
-        // died inside the loop with a variant the match did not list, chiefly
-        // `Truncated`, which is the whole of strategy 1.
+        // exists beside it.
         eprintln!(
             "sculpt, {} bytes: {} of {} corrupted projects read a node record, {} reached the \
              brick loop, {} loaded whole",
@@ -3034,7 +2990,11 @@ mod tests {
         let mut at = count_at + 8;
         for _ in 0..count {
             at += 12;
-            let payload = if bytes[at] == TAG_DENSE { BRICK_BYTES } else { 4 };
+            let payload = match Kind::of(bytes[at]).expect("a form this build writes") {
+                Kind::Uniform => 4,
+                Kind::Packed => f32::claimed(bytes[at + 1..at + 5].try_into().unwrap()) as usize,
+                Kind::Whole => BRICK_BYTES,
+            };
             at += 1 + payload;
         }
         at

@@ -42,6 +42,9 @@
 
 use std::path::{Path, PathBuf};
 
+use hani_core::ProjectError;
+
+use super::refused_project::BY_AN_OLDER_BUILD;
 use crate::files::SetAside;
 
 /// The first net's name, in the state folder.
@@ -261,20 +264,23 @@ pub(super) enum Why {
     /// It opens, and its outline, or at Recover the whole of it, does not
     /// read.
     WillNotRead,
+    /// An older build wrote it, which is no damage: that build opens it still.
+    IsOlder,
 }
 
 impl Why {
     /// What is said of a net refused for this.
     pub(super) fn words(self) -> String {
-        format!(
-            "an autosave from a previous session {}",
-            match self {
-                Self::WillNotOpen => "could not be opened",
-                Self::WillNotRead => "could not be read",
-                Self::IsALink => "is a link",
-                Self::IsAFolder => "is a folder",
+        let what = match self {
+            Self::WillNotOpen => "could not be opened",
+            Self::WillNotRead => "could not be read",
+            Self::IsALink => "is a link",
+            Self::IsAFolder => "is a folder",
+            Self::IsOlder => {
+                return format!("an autosave from a previous session was {BY_AN_OLDER_BUILD}");
             }
-        )
+        };
+        format!("an autosave from a previous session {what}")
     }
 }
 
@@ -297,6 +303,7 @@ pub(super) fn look(path: &Path) -> Found {
         Err(_) => Found::Refused(Why::WillNotOpen),
         Ok(file) => match hani_core::project::read_outline(&mut std::io::BufReader::new(file)) {
             Ok(_) => Found::Reads,
+            Err(ProjectError::OlderFile { .. }) => Found::Refused(Why::IsOlder),
             Err(_) => Found::Refused(Why::WillNotRead),
         },
     }
