@@ -96,6 +96,11 @@ impl Side {
         if by_footprint >= 1.0 { by_footprint } else { by_footprint.max(takes(slope, self.point)) }
     }
 
+    /// The way the surface under the whole footprint faces.
+    pub(crate) fn way(self) -> Vec3 {
+        self.footprint
+    }
+
     /// Its two ways, each of length one or nought.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn ways(self) -> [Vec3; 2] {

@@ -119,7 +119,7 @@ impl Hani {
         if let DragKind::Masking(op) = kind {
             // At the press and not at its first stamp, which a press off the
             // model has none of.
-            self.mask_stroke = Some(MaskStroke::new(op));
+            self.mask_stroke = Some(MaskStroke::new(op).reaching(self.mask_reach()));
             self.mask_to(position, true);
         }
         self.phases.leave(timed);

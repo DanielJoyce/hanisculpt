@@ -33,15 +33,20 @@
 //! While a stamp was given its op, a stroke could turn in the middle, and
 //! left a step of up to 255 where it did.
 //!
-//! Blur has no target and is left to [`Brush::blur_mask_symmetric`], which
-//! is here too, as is the [`MaskOp`] a stroke is given.
+//! Blur has no target and is stamped by itself, here too
+//! (`Brush::blur_mask`), as is the [`MaskOp`] a stroke is given.
+//!
+//! **A stroke reaches through or stays on one side** ([`MaskReach`], asked for
+//! by the maintainer in issue 695), and does so from its first stamp to its
+//! last. Which voxels are on the stamp's side is `mask/one_side.rs`.
 
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
+use crate::mask::one_side::{BESIDE, OneSide, Share, SharesRound};
 use crate::mask::{PROTECTED, UNMASKED};
 use crate::volume::plan::Visit;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
@@ -70,6 +75,19 @@ pub enum MaskOp {
     Blur,
 }
 
+/// How far into the model a stroke of the mask's brush goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MaskReach {
+    /// All of the brush's ball, the far side of a thin part with the near one:
+    /// a wing in one stroke.
+    #[default]
+    Through,
+    /// The side of the model the stamp is pressed on, as paint is laid
+    /// (`brush/facing.rs`): round an edge and into a groove, and not through a
+    /// wall.
+    OneSide,
+}
+
 /// What one stroke has done to the voxels of one brick.
 struct Held {
     /// What each voxel held when the stroke first reached it.
@@ -91,17 +109,32 @@ impl Held {
 /// Another stroke is another of these. See the module documentation.
 pub struct MaskStroke {
     op: MaskOp,
+    reach: MaskReach,
     held: HashMap<BrickCoord, Held>,
 }
 
 impl MaskStroke {
-    /// A stroke that is to do `op`, and has reached nothing yet.
+    /// A stroke that is to do `op`, through the model, and has reached
+    /// nothing yet.
     pub fn new(op: MaskOp) -> Self {
-        Self { op, held: HashMap::new() }
+        Self { op, reach: MaskReach::Through, held: HashMap::new() }
+    }
+
+    /// The stroke, before its first stamp, going as far into the model as
+    /// `reach` says.
+    pub fn reaching(self, reach: MaskReach) -> Self {
+        debug_assert!(self.held.is_empty(), "a stroke has one reach");
+        Self { reach, ..self }
     }
 
     /// Mask under one stamp of the stroke, and under its mirrors when
-    /// symmetry is on, as [`Brush::blur_mask_symmetric`] does.
+    /// symmetry is on, each on its own side of the model.
+    ///
+    /// Mirroring was not in the mask's first plan and is here on
+    /// purpose: the three mirror toggles stay lit in the tool strip while the
+    /// mask tool is live, and the mirror planes stay drawn in the viewport, so
+    /// a mask that ignored them would be the interface saying one thing and
+    /// the tool doing another.
     pub fn stamp(
         &mut self,
         brush: &Brush,
@@ -115,16 +148,21 @@ impl MaskStroke {
         // were laid under: their wider move is made before the mask changes.
         // See `brush/door.rs`.
         scratch.finish_frame(volume);
-        if self.op == MaskOp::Blur {
-            brush.blur_mask_symmetric(volume, stamp, symmetry, centre, scratch);
-            return;
-        }
+        let stamp = &match self.reach {
+            MaskReach::Through => *stamp,
+            MaskReach::OneSide => OneSide::found(volume, stamp, brush.radius),
+        };
         for (_, twin) in symmetry.twins(centre).stamps(stamp) {
-            self.one(brush, volume, &twin);
+            let side = (self.reach == MaskReach::OneSide)
+                .then(|| OneSide::of(&twin, brush.radius, volume.voxel_size()));
+            match self.op {
+                MaskOp::Blur => brush.blur_mask(volume, &twin, side.as_ref(), scratch),
+                MaskOp::Raise | MaskOp::Lower => self.one(brush, volume, &twin, side.as_ref()),
+            }
         }
     }
 
-    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp) {
+    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp, side: Option<&OneSide>) {
         let op = self.op;
         if brush.radius <= 0.0 || brush.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
@@ -145,26 +183,46 @@ impl MaskStroke {
         // by a later stamp, which lays the same.
         let whole = if op == MaskOp::Raise { PROTECTED } else { UNMASKED };
         let target = f32::from(whole);
-        let mut visits: Vec<Visit<Option<Held>>> = volume
-            .plan_mask(lo, hi, None, |preview| {
-                if out_of_the_ball(preview, middle, brush.radius, voxel_size)
-                    || preview.uniform == Some(whole)
-                {
-                    BrickVerdict::Skip
-                } else {
-                    BrickVerdict::Whole
-                }
-            })
+        let planned = volume.plan_mask(lo, hi, None, |preview| {
+            if out_of_the_ball(preview, middle, brush.radius, voxel_size)
+                || preview.uniform == Some(whole)
+            {
+                BrickVerdict::Skip
+            } else {
+                BrickVerdict::Whole
+            }
+        });
+        // And what of each is on the stamp's side, all of it to a stamp that
+        // goes through.
+        let shares = match side {
+            None => vec![Share::All(255); planned.len()],
+            Some(side) => {
+                let bricks: Vec<BrickCoord> = planned.iter().map(|visit| visit.coord).collect();
+                side.of_bricks(volume, &bricks)
+            }
+        };
+        let mut visits: Vec<Visit<(Option<Held>, Share)>> = planned
             .into_iter()
-            .map(|visit| visit.with(self.held.remove(&visit.coord)))
+            .zip(shares)
+            .filter(|(_, share)| *share != Share::All(0))
+            .map(|(visit, share)| {
+                let held = self.held.remove(&visit.coord);
+                visit.with((held, share))
+            })
             .collect();
-        volume.edit_mask_bricks(&mut visits, |held, _, index, position, protection| {
+        volume.edit_mask_bricks(&mut visits, |(held, share), _, index, position, protection| {
             let offset = position - middle;
             if offset.length_squared() >= radius_squared {
                 return protection;
             }
-            let weight =
-                falloff.weight(offset.length() * inverse_radius) * gain * pattern.weight(position);
+            let share = share.at(index);
+            if share == 0 {
+                return protection;
+            }
+            let weight = falloff.weight(offset.length() * inverse_radius)
+                * gain
+                * pattern.weight(position)
+                * (f32::from(share) / 255.0);
             let weight = (weight.clamp(0.0, 1.0) * 255.0).round() as u8;
             if weight == 0 {
                 return protection;
@@ -206,7 +264,7 @@ impl MaskStroke {
             next.clamp(f32::from(UNMASKED), f32::from(PROTECTED)) as u8
         });
         for visit in visits {
-            if let Some(held) = visit.state {
+            if let Some(held) = visit.state.0 {
                 self.held.insert(visit.coord, held);
             }
         }
@@ -217,36 +275,18 @@ impl MaskStroke {
 /// `radius` of the stamp's middle. Grown by a voxel, so that this bounds the
 /// test each voxel makes and does not race the last bit of its rounding.
 fn out_of_the_ball(preview: &BrickPreview<u8>, middle: Vec3, radius: f32, voxel_size: f32) -> bool {
+    box_out_of_the_ball(preview.lo, preview.hi, middle, radius, voxel_size)
+}
+
+/// [`out_of_the_ball`] of the box of voxels from `lo` to `hi`.
+fn box_out_of_the_ball(lo: IVec3, hi: IVec3, middle: Vec3, radius: f32, voxel_size: f32) -> bool {
     let slack = Vec3::splat(voxel_size);
-    let low = preview.lo.as_vec3() * voxel_size - slack;
-    let high = preview.hi.as_vec3() * voxel_size + slack;
+    let low = lo.as_vec3() * voxel_size - slack;
+    let high = hi.as_vec3() * voxel_size + slack;
     middle.clamp(low, high).distance_squared(middle) >= radius * radius
 }
 
 impl Brush {
-    /// Blur the mask under one stamp, plus its mirrors when symmetry is on:
-    /// the mask tool's Blur, which [`crate::mask::stroke::MaskStroke`] sends
-    /// here. Raise and Lower are the stroke's own.
-    ///
-    /// Mirroring was not in the mask's first plan and is here on
-    /// purpose: the three mirror toggles stay lit in the tool strip while the
-    /// mask tool is live, and the mirror planes stay drawn in the viewport, so a
-    /// mask that ignored them would be the interface saying one thing and the
-    /// tool doing another. It costs the same twin loop the field already runs
-    /// and no new concept.
-    pub fn blur_mask_symmetric(
-        &self,
-        volume: &mut Volume,
-        stamp: &Stamp,
-        symmetry: Symmetry,
-        centre: Vec3,
-        scratch: &mut BrushScratch,
-    ) {
-        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
-            self.blur_mask(volume, &twin, scratch);
-        }
-    }
-
     /// Blur the mask under one stamp.
     ///
     /// # Why this is not a `BrushKind`
@@ -277,7 +317,20 @@ impl Brush {
     /// added to remove capability.
     ///
     /// [`BrushKind::ALL`]: crate::brush::BrushKind::ALL
-    fn blur_mask(&self, volume: &mut Volume, stamp: &Stamp, scratch: &mut BrushScratch) {
+    ///
+    /// # On one side
+    ///
+    /// With a `side`, the average is of the neighbours on it, each by its
+    /// share: a wall of a few voxels has the far side's a voxel or two under
+    /// the near one's, and stamp after stamp the bare far side would wash the
+    /// near one's protection out.
+    fn blur_mask(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        side: Option<&OneSide>,
+        scratch: &mut BrushScratch,
+    ) {
         if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
@@ -314,20 +367,56 @@ impl Brush {
                 BrickVerdict::Whole
             }
         };
-        volume.edit_mask_where(lo, hi, Some(1), decide, |voxel, position, protection| {
+        let planned = volume.plan_mask(lo, hi, Some(1), decide);
+        let shares = side.map(|side| {
+            let bricks: Vec<BrickCoord> = planned.iter().map(|visit| visit.coord).collect();
+            side.and_beside(volume, &bricks, |coord| {
+                let (low, high) = (coord.origin(), coord.max_voxel());
+                !box_out_of_the_ball(low, high, centre, self.radius, voxel_size)
+            })
+        });
+        let mut visits: Vec<Visit<Option<SharesRound<'_>>>> = planned
+            .into_iter()
+            .map(|visit| {
+                let around = shares.as_ref().map(|shares| SharesRound::new(shares, visit.coord));
+                visit.with(around)
+            })
+            .filter(|visit| visit.state.as_ref().is_none_or(|around| *around.own != Share::All(0)))
+            .collect();
+        volume.edit_mask_bricks(&mut visits, |around, voxel, index, position, protection| {
             let offset = position - centre;
             if offset.length_squared() >= radius_squared {
                 return protection;
             }
             let distance = offset.length() * inverse_radius;
-            let weight = falloff.weight(distance) * gain * pattern.weight(position);
+            let mut weight = falloff.weight(distance) * gain * pattern.weight(position);
             if weight <= 0.0 {
                 return protection;
             }
             // The kernel Smooth already uses on the field, over a snapshot of
             // the mask instead of a snapshot of the distances.
-            let target = region.neighbour_average(voxel);
             let held = protection as f32;
+            let target = match around {
+                Some(around) => {
+                    weight *= f32::from(around.own.at(index)) / 255.0;
+                    if weight <= 0.0 {
+                        return protection;
+                    }
+                    match around.beside(index) {
+                        None => region.neighbour_average(voxel),
+                        Some(beside) => {
+                            let all: u32 = beside.iter().map(|share| u32::from(*share)).sum();
+                            let sum: f32 = BESIDE
+                                .iter()
+                                .zip(beside)
+                                .map(|(step, share)| f32::from(share) * region.get(voxel + step))
+                                .sum();
+                            if all > 0 { sum / all as f32 } else { held }
+                        }
+                    }
+                }
+                None => region.neighbour_average(voxel),
+            };
             // To nearest, and snapped toward neither end: Blur has no exact
             // target, and rounding its step away from the value would make a
             // settled region dither one level either side of its own

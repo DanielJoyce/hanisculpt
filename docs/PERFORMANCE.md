@@ -5904,3 +5904,31 @@ a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
 
 The sum of every bit is the same in every row. Not timed: a bend, and the whole
 of letting go of the gizmo in the application.
+
+### The mask's brush on one side, beside through (issue 695, 2026-12-25)
+
+With *Through* off a stamp of the mask works out which voxels are on its side:
+the slope of each voxel of the surface, and for those on no surface the nearest
+one along a line. `what_one_side_costs` (`mask/one_side_tests.rs`), release,
+the middle one of 13 stamps of each, by turns, voxels of 0.25 mm, three runs, a
+cloud container of 4 processors at a load of 2.2 to 2.7. Through / one side, in
+ms:
+
+| Stamp | Ball, 20 voxels | Ball, 100 | Wall of 12, 20 | Wall of 12, 100 |
+|---|---|---|---|---|
+| Raise | 0.7 / 1.3, 0.8 / 1.6, 0.8 / 1.6 | 42.8 / 48.1, 45.6 / 52.0, 43.8 / 53.7 | 0.7 / 1.5, 0.8 / 2.0, 0.8 / 2.7 | 40.8 / 33.9, 40.8 / 34.0, 46.5 / 39.2 |
+| Lower | 0.5 / 0.9, 0.6 / 1.1, 0.6 / 1.1 | 27.9 / 32.2, 28.2 / 31.4, 29.6 / 34.1 | 0.7 / 1.9, 0.7 / 2.0, 0.8 / 1.9 | 24.4 / 19.8, 25.6 / 21.5, 27.2 / 22.5 |
+| Soften | 0.7 / 1.6, 0.8 / 1.7, 1.0 / 2.0 | 47.3 / 51.6, 48.1 / 56.4, 55.8 / 66.9 | 0.8 / 2.2, 0.9 / 2.4, 1.1 / 2.4 | 44.2 / 48.8, 49.6 / 50.7, 50.3 / 52.6 |
+
+At 100 voxels one side is at most 11 ms the dearer, and on a wall raising and
+lowering are the quicker for it, since the far half's bricks are left out.
+Softening on the ball was 59 ms the dearer at first. Two things were in it, both
+of them asking the same again. Each brick followed its lines out to the surface
+a voxel at a time, where every brick of a column asks one surface brick the
+same: the first and the last surface along each line of a brick are worked out
+once a stamp, when first asked for. And each voxel at the face of a brick looked
+the brick beside it up in a map: a brick has its six at hand.
+
+Through lays what it laid before there was a choice, to the bit: the mask after
+13 stamps, by its hash at every third voxel, in these six cases at both sizes,
+against `main` at cb7edb81.
