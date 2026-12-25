@@ -14,7 +14,7 @@
 //! staging of several kinds. `docs/PERFORMANCE.md` has what they came to.
 
 use std::cell::RefCell;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use hani_core::{
@@ -35,6 +35,10 @@ const BATCHES: [(f32, usize, f32); 3] = [(3.0, 64, 0.0), (6.25, 276, 0.6), (6.25
 const RUNS: usize = 21;
 /// The same for the whole ball.
 const WHOLE_RUNS: usize = 7;
+/// Runs after the card was left alone for [`SLEEP`], which is as long as a
+/// ring cut computes: a card in a laptop slows its clocks in it.
+const RUNS_FROM_SLEEP: usize = 5;
+const SLEEP: Duration = Duration::from_secs(3);
 /// What the pool hands room out in, vertices or indices.
 const GRANULARITY: u64 = 256;
 const MB: u64 = 1024 * 1024;
@@ -294,12 +298,18 @@ fn ways(card: &Card, blocks: &[BrickCoord], meshes: &[BrickMesh], whole: bool) {
         });
     }
     let mut renderer = SculptRenderer::new(&card.device, queue, TARGET_FORMAT);
-    let the_pool = || {
+    let mut the_pool = || {
         uploaded(card, &mut renderer, blocks, meshes);
         renderer.send_uploads();
         queue.submit([]);
     };
-    card.timed(runs, "upload_brick", the_pool, || {});
+    card.timed(runs, "upload_brick", &mut the_pool, || {});
+    if whole {
+        card.timed(RUNS_FROM_SLEEP, "upload_brick, the card asleep", the_pool, || {
+            card.wait();
+            std::thread::sleep(SLEEP);
+        });
+    }
 
     // A `write_buffer` a run, in its parts.
     let mut packed: Vec<Vec<u8>> = all.iter().map(|b| vec![0; b.bytes() as usize]).collect();

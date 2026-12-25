@@ -279,10 +279,58 @@ fn a_block_too_large_for_a_part_keeps_its_turn() {
     }
 }
 
-/// However much is uploaded in one frame, the staging held is the parts. With
-/// one part and not two: a part comes back in the poll that a submission
-/// makes, so of two the older is often back before the bound is asked, and of
-/// one it never is.
+/// A card that is slow to answer, as one is that has slept, is not waited for:
+/// a body is handed over while the only part is still with the card, and is
+/// there in the end.
+///
+/// What makes the card slow goes in that part's own submission. One before it
+/// would not do: lavapipe holds a second `submit` until the first is done.
+#[test]
+fn an_upload_does_not_wait_for_the_card() {
+    let Some(gpu) = device_or_skip("upload to a busy card") else {
+        return;
+    };
+    let (device, queue) = (gpu.device(), gpu.queue());
+    let mut pool = pool_by(device, Road::Parts, 1);
+    let mut blocks = (0..12).map(|x| {
+        let key = SlotKey { body: NodeId(1), coord: BrickCoord::new(x, 0, 0) };
+        (key, mesh_of(700, 900, x as u32, true))
+    });
+    let mut expected = FxHashMap::default();
+
+    let (key, first) = blocks.next().expect("a first block");
+    pool.upload(device, queue, key, &first);
+    expected.insert(key, first);
+    // About a second of work for a software adapter.
+    let size = 64 << 20;
+    let [from, into] = [wgpu::BufferUsages::COPY_SRC, wgpu::BufferUsages::COPY_DST].map(|usage| {
+        let label = Some("something to copy");
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label,
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    });
+    let copies = pool.staging.copies().expect("the first block is in the part");
+    for _ in 0..100 {
+        copies.copy_buffer_to_buffer(&from, 0, &into, 0, size);
+    }
+    pool.send_uploads();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let says = done.clone();
+    queue.on_submitted_work_done(move || says.store(true, Ordering::Relaxed));
+
+    for (key, mesh) in blocks {
+        pool.upload(device, queue, key, &mesh);
+        expected.insert(key, mesh);
+    }
+    let _ = device.poll(wgpu::PollType::Poll);
+    assert!(!done.load(Ordering::Relaxed), "the upload waited for the card");
+    holds(device, queue, &pool, &expected);
+}
+
+/// However much is uploaded in one frame, the staging kept is the parts.
 #[test]
 fn a_whole_body_goes_through_the_parts_there_are() {
     let Some(gpu) = device_or_skip("parts of the pool") else {

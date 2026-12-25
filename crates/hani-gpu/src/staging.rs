@@ -20,10 +20,11 @@
 //! grow between two of them.
 //!
 //! What does not go in a part goes by `write_buffer`: a block larger than a
-//! part, one for which no part came back, and in the browser every one. See
-//! [`Road`].
+//! part, one that finds every part still with the card, and in the browser
+//! every one. See [`Road`]. **Nothing here waits for the card**, since this is
+//! the thread that draws, and a card that has slept through a long
+//! computation is slow to answer (issue 739).
 
-use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -36,8 +37,9 @@ use crate::mesh_pool::ATTRIBUTE_BYTES;
 /// the rest are packed. Measured beside other sizes: `docs/PERFORMANCE.md`.
 const PART_BYTES: u64 = 2 << 20;
 
-/// The most parts there are at once, so the most memory held here is 8 MiB. When all
-/// of them are with the card, the next block waits for the oldest.
+/// The most parts there are at once, so the most memory held here between
+/// frames is 8 MiB. When all of them are with the card, the next block goes by
+/// `write_buffer`, whose memory `wgpu` holds until the card is done with it.
 const MOST_PARTS: usize = 4;
 
 /// The two ways a block's bytes can go.
@@ -119,8 +121,6 @@ struct Filling {
 #[derive(Debug)]
 struct Parts {
     filling: Option<Filling>,
-    /// The submissions that the parts not yet back went with, oldest first.
-    away: VecDeque<wgpu::SubmissionIndex>,
     /// How many buffers there are.
     made: usize,
     /// Where the card's answer brings a part back: mapped, or `None` for one
@@ -151,7 +151,7 @@ impl Staging {
     /// For the tests, which take either road and parts small enough to fill.
     pub fn with(road: Road, part_bytes: u64, most_parts: usize) -> Self {
         let (sender, back) = channel();
-        let parts = Parts { filling: None, away: VecDeque::new(), made: 0, sender, back };
+        let parts = Parts { filling: None, made: 0, sender, back };
         Self { road, part_bytes, most_parts, parts: Mutex::new(parts), packed: Vec::new() }
     }
 
@@ -184,6 +184,14 @@ impl Staging {
     /// Submits what is waiting. For whatever is about to read the pool.
     pub fn send(&self) {
         self.parts.lock().expect("the parts' lock is poisoned").send();
+    }
+
+    /// The copies of the part that is being filled, for a test to give the
+    /// card more to do with it.
+    #[cfg(test)]
+    pub fn copies(&mut self) -> Option<&mut wgpu::CommandEncoder> {
+        let parts = self.parts.get_mut().expect("the parts' lock is poisoned");
+        parts.filling.as_mut().map(|part| &mut part.copies)
     }
 
     #[cfg(test)]
@@ -230,33 +238,29 @@ impl Filling {
 
 impl Parts {
     /// A mapped part: one that is back, a new one while there are fewer than
-    /// `most`, or the oldest that is away, waited for. `None` if even that
-    /// one did not come back mapped.
+    /// `most`, or `None`.
     fn next(&mut self, device: &wgpu::Device, bytes: u64, most: usize) -> Option<wgpu::Buffer> {
         if let Some(part) = self.returned() {
             return Some(part);
         }
-        if self.made < most {
-            self.made += 1;
-            return Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("hani brick upload part"),
-                size: bytes,
-                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: true,
-            }));
+        if self.made == most {
+            // Asks what the card is done with, and does not wait. Its answers
+            // come to the callbacks and not in what is returned.
+            let _ = device.poll(wgpu::PollType::Poll);
+            return self.returned();
         }
-        let oldest = self.away.front().cloned();
-        let wait = wgpu::PollType::Wait { submission_index: oldest, timeout: None };
-        if let Err(error) = device.poll(wait) {
-            log::warn!("waiting for a part of the meshes' upload: {error}");
-        }
-        self.returned()
+        self.made += 1;
+        Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hani brick upload part"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        }))
     }
 
     /// The next part that the card is done with, if one is back.
     fn returned(&mut self) -> Option<wgpu::Buffer> {
         while let Ok(part) = self.back.try_recv() {
-            self.away.pop_front();
             if part.is_some() {
                 return part;
             }
@@ -270,7 +274,7 @@ impl Parts {
             return;
         };
         buffer.unmap();
-        self.away.push_back(queue.submit([copies.finish()]));
+        queue.submit([copies.finish()]);
         let sender = self.sender.clone();
         let part = buffer.clone();
         buffer.map_async(wgpu::MapMode::Write, .., move |mapped| {

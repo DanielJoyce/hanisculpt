@@ -311,14 +311,14 @@ mod tests {
 
     /// Frames until nothing waits for the shape.
     fn settle(app: &mut Hani) {
-        for _ in 0..20_000 {
+        let patience = hani_core::testing::Patience::with("the shape");
+        loop {
             update(app, Message::Frame);
             if app.painting.waiting.is_empty() && !app.doc.active_volume().relief_busy() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            patience.wait();
         }
-        panic!("the shape was never read");
     }
 
     /// The sponge's stroke laid at once: what the others are held to.
