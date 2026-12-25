@@ -11,7 +11,7 @@ use super::{Brush, FalloffCurve, Skipping, Symmetry, Writable};
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::paint::drift::{DriftRegion, STRAY};
-use crate::paint::field::{BARE, PaintRegion, Rgba, bricks_between};
+use crate::paint::field::{BARE, PaintField, PaintRegion, Rgba, bricks_between};
 use crate::region::FieldRegion;
 use crate::volume::plan::Plan;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
@@ -277,6 +277,17 @@ struct Locked {
     /// the gesture can drag, so that what an event leaves does not hang on
     /// the events before it.
     drifting: FxHashSet<BrickCoord>,
+}
+
+impl Locked {
+    /// The share of the drag that the mask left `voxel` at the lock.
+    ///
+    /// The lock holds resolved protection as whole bytes
+    /// (`Volume::snapshot_mask`), so it is asked of the one rule,
+    /// `mask::free`, as every other brush and paint tool asks it.
+    fn free(&self, voxel: IVec3) -> f32 {
+        if self.masked { crate::mask::free(self.mask.get(voxel) as u8) } else { 1.0 }
+    }
 }
 
 /// A Move gesture, holding the field as it stood when the button went down.
@@ -550,14 +561,7 @@ impl MoveStroke {
         }
         self.applied = drag;
 
-        let warp = Warp {
-            anchors: &self.anchors,
-            drag,
-            inverse_radius: 1.0 / self.brush.radius,
-            falloff: self.brush.falloff,
-            cap: self.max_drag,
-            voxel_size,
-        };
+        let warp = self.warp(voxel_size);
 
         for (anchor, locked) in self.anchors.iter().zip(&self.locked) {
             let field = &locked.field;
@@ -566,10 +570,6 @@ impl MoveStroke {
             // about the brick's neighbours in the volume.
             let masked = locked.masked;
             let locked_mask = &locked.mask;
-            // The lock holds resolved protection as whole bytes
-            // (`Volume::snapshot_mask`), so a voxel's share is asked of the one
-            // rule, `mask::free`, as every other brush and paint tool asks it.
-            let locked_free = |voxel: IVec3| crate::mask::free(locked_mask.get(voxel) as u8);
             // `use_mask` stays ON, and what is protected is nevertheless read
             // from the LOCKED mask and not the live one, here and in
             // `Warp::verdict`: the second pass below moves the mask, and a live
@@ -584,7 +584,7 @@ impl MoveStroke {
                 crate::Settled::NONE,
                 |preview| warp.verdict(skipping, locked, &locked.fills, 0, preview),
                 |voxel, position, value, _| {
-                    let free = if masked { locked_free(voxel) } else { 1.0 };
+                    let free = locked.free(voxel);
                     // Explicitly, and not by way of a zero displacement. A zero
                     // displacement makes the warp resample the LOCKED COPY at
                     // the voxel, which is the value at lock time rather than the
@@ -650,7 +650,7 @@ impl MoveStroke {
                     None,
                     |preview| warp.verdict(skipping, locked, &locked.mask_fills, 0, preview),
                     |voxel, position, current| {
-                        let free = locked_free(voxel);
+                        let free = locked.free(voxel);
                         if free <= 0.0 {
                             // Protected voxels do not move, so their protection
                             // does not either. Leaving them is not an
@@ -683,7 +683,7 @@ impl MoveStroke {
                         anchor.hi,
                         |preview| warp.verdict(skipping, locked, fills, stray, preview),
                         |voxel, position, held, _| {
-                            let free = if masked { locked_free(voxel) } else { 1.0 };
+                            let free = locked.free(voxel);
                             if free <= 0.0 {
                                 return held;
                             }
@@ -718,7 +718,7 @@ impl MoveStroke {
                 );
                 volume.edit_drift(&mut plan.visits, |voxel| {
                     let position = voxel.as_vec3() * voxel_size;
-                    let free = if masked { locked_free(voxel) } else { 1.0 };
+                    let free = locked.free(voxel);
                     let shift = warp.displacement(position)? * free;
                     if free <= 0.0 {
                         return None;
@@ -735,6 +735,52 @@ impl MoveStroke {
                 });
             }
         }
+    }
+
+    /// The displacement that stands in the volume.
+    fn warp(&self, voxel_size: f32) -> Warp<'_> {
+        Warp {
+            anchors: &self.anchors,
+            drag: self.applied,
+            inverse_radius: 1.0 / self.brush.radius,
+            falloff: self.brush.falloff,
+            cap: self.max_drag,
+            voxel_size,
+        }
+    }
+
+    /// Give the paint of the surface it lies on to what this lock brought into
+    /// the band from outside it, which came with none.
+    ///
+    /// A voxel takes its paint from the nearest one and its field from the
+    /// eight round the place, so at the band's edge it can be in the band by
+    /// seven of them and handed the paint of the one that is out of it and
+    /// holds none. That voxel may have been in the band before, so what is new
+    /// here is the material and not the place. Left bare, it is drawn inward
+    /// by later moves until the clay shows (issue 754).
+    ///
+    /// Called once a lock, when it is done with and before [`Self::end`] or
+    /// the next [`Self::begin`]: a drag that goes on would write over it. The
+    /// number of voxels given paint, over every layer.
+    pub fn carry_paint(&self, mut volume: Writable<'_>) -> usize {
+        let volume: &mut Volume = &mut volume;
+        if self.applied == Vec3::ZERO {
+            return 0;
+        }
+        let voxel_size = volume.voxel_size();
+        let warp = self.warp(voxel_size);
+        let coloured = self.anchors.iter().zip(&self.locked).filter(|(_, locked)| locked.coloured);
+        let carried = coloured.map(|(anchor, locked)| {
+            volume.carry_paint_where(anchor.lo, anchor.hi, |voxel| {
+                let position = voxel.as_vec3() * voxel_size;
+                warp.displacement(position).is_some_and(|displacement| {
+                    let from = (position - displacement * locked.free(voxel)) / voxel_size;
+                    let source = locked.drift.source(from).0;
+                    !PaintField::paintable(locked.field.get(source))
+                })
+            })
+        });
+        carried.sum()
     }
 
     /// Release the lock, keeping the buffers for the next gesture.

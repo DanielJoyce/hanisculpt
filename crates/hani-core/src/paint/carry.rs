@@ -20,14 +20,20 @@
 //! in the band before the stroke keeps what it held, bare or not. Along the
 //! normal only, so the paint comes from the column of the band the new
 //! voxel stands on, which is where the material it is made of came from.
+//!
+//! A Move takes its paint along, and what it asks is the same of the material
+//! in place of the voxel: a voxel is given paint if what is in it now came
+//! from out of the band, though the voxel itself was in the band before
+//! (`carry_paint_where`, and `brush/move_stroke.rs`).
 
 use glam::{IVec3, Vec3};
+use rayon::prelude::*;
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba, bricks_between, local_of};
 use crate::brick::{BrickCoord, NARROW_BAND};
 use crate::tally::{self, Part};
 use crate::volume::plan::Visit;
-use crate::volume::{Held, Near, Volume, voxels};
+use crate::volume::{Bits, Held, Near, Volume, voxels};
 
 /// How far along the normal a new voxel looks for paint, in voxels: the
 /// band's depth either way and one over, so a voxel at the band's far side
@@ -69,7 +75,35 @@ impl Volume {
         &mut self,
         lo: IVec3,
         hi: IVec3,
-        goes_on: impl Fn() -> bool,
+        goes_on: impl Fn() -> bool + Sync,
+    ) -> usize {
+        let new = |volume: &Volume, coord| volume.new_in_band(coord, lo, hi);
+        self.carry_paint_to(lo, hi, new, |_| true, goes_on)
+    }
+
+    /// Carry paint onto the voxels in `lo..=hi` that are in the band, hold
+    /// none, and whose material the open stroke brought from out of the band,
+    /// as `from_outside` says of each. For a stroke that carries the paint it
+    /// moves (`brush/move_stroke.rs`).
+    pub(crate) fn carry_paint_where(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        from_outside: impl Fn(IVec3) -> bool + Sync,
+    ) -> usize {
+        let band = |volume: &Volume, coord| volume.band_of(coord, lo, hi);
+        self.carry_paint_to(lo, hi, band, from_outside, || true)
+    }
+
+    /// Carry paint onto those voxels of each brick from `lo` to `hi` that `of`
+    /// hands out and `wanted` agrees to.
+    fn carry_paint_to(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        of: impl Fn(&Volume, BrickCoord) -> Option<Bits> + Sync,
+        wanted: impl Fn(IVec3) -> bool + Sync,
+        goes_on: impl Fn() -> bool + Sync,
     ) -> usize {
         let fields = self.layer_fields();
         if fields.iter().all(|field| field.is_empty()) {
@@ -78,11 +112,13 @@ impl Volume {
         let _scanning = tally::during(Part::Scanning);
         // All of it is found before any is written, so that nothing is
         // carried twice in one pass.
-        let found: Vec<Carried> =
-            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
-                .take_while(|_| goes_on())
-                .flat_map(|coord| self.carried_into(coord, lo, hi, &fields))
-                .collect();
+        let coords: Vec<_> =
+            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
+        let found: Vec<Carried> = coords
+            .par_iter()
+            .filter(|_| goes_on())
+            .flat_map_iter(|coord| self.carried_into(*coord, &of, &wanted, &fields))
+            .collect();
         if found.is_empty() || !goes_on() {
             return 0;
         }
@@ -108,8 +144,8 @@ impl Volume {
     fn carried_into(
         &self,
         coord: BrickCoord,
-        lo: IVec3,
-        hi: IVec3,
+        of: impl Fn(&Volume, BrickCoord) -> Option<Bits>,
+        wanted: impl Fn(IVec3) -> bool,
         fields: &[&PaintField],
     ) -> Vec<Carried> {
         if !self.changed_by_stroke(coord) {
@@ -127,7 +163,7 @@ impl Volume {
         if layers.is_empty() {
             return Vec::new();
         }
-        let Some(new) = self.new_in_band(coord, lo, hi) else {
+        let Some(new) = of(self, coord) else {
             return Vec::new();
         };
         let field = self.field_near(coord);
@@ -139,7 +175,9 @@ impl Volume {
                 if paint_at(near, voxel)[3] != 0 {
                     continue;
                 }
-                let out = *out.get_or_insert_with(|| way_out(&field, voxel));
+                let out = *out.get_or_insert_with(|| {
+                    if wanted(voxel) { way_out(&field, voxel) } else { Vec3::ZERO }
+                });
                 if out == Vec3::ZERO {
                     break;
                 }
@@ -275,24 +313,31 @@ mod tests {
         let _ = volume.end_stroke();
     }
 
-    /// Told at the third brick that nobody wants the body, it looks at no
-    /// fourth, and writes nothing.
+    /// Told at the third brick that nobody wants the body, it looks into no
+    /// more than were asked of before, and writes nothing.
     #[test]
     fn a_carry_that_is_stopped_asks_at_each_brick() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let mut volume = slab(0.0);
         let (lo, hi) = (IVec3::splat(-24), IVec3::splat(24));
         volume.edit_paint(lo, hi, |_, _, _, _| RED);
         volume.begin_stroke();
         raise(&mut volume, 4.0, 4.0);
-        let asked = std::cell::Cell::new(0);
-        let goes_on = || {
-            asked.set(asked.get() + 1);
-            asked.get() < 3
+        let mut carried = |stop_at: usize| {
+            let (asked, looked) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let of = |volume: &Volume, coord| {
+                looked.fetch_add(1, Ordering::Relaxed);
+                volume.new_in_band(coord, lo, hi)
+            };
+            let goes_on = || asked.fetch_add(1, Ordering::Relaxed) + 1 < stop_at;
+            let given = volume.carry_paint_to(lo, hi, of, |_| true, goes_on);
+            (given, looked.into_inner())
         };
-        assert_eq!(volume.carry_paint_while(lo, hi, goes_on), 0);
-        // Once more before it would write, if it found any.
-        assert!((3..=4).contains(&asked.get()), "asked {} times", asked.get());
-        assert!(volume.carry_paint_onto_new_surface(lo, hi) > 0, "the fixture carries none");
+        let (given, looked) = carried(3);
+        assert_eq!(given, 0);
+        assert!(looked <= 2, "looked into {looked}");
+        let (given, looked) = carried(usize::MAX);
+        assert!(given > 0 && looked > 2, "the fixture carries {given}, of {looked} bricks");
         let _ = volume.end_stroke();
     }
 

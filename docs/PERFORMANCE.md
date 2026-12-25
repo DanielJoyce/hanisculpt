@@ -6732,3 +6732,42 @@ All as on 173e4732. A displacement map was not among them.
 places, for the rows before the first change and for those after. A map's
 visiting went from 212 to 252 ms to 400 to 421 (three runs), most likely since
 its arithmetic was no longer made part of the loop. One call mended it.
+
+### A Move ends with its paint whole (issue 754, 2026-12-25)
+
+A Move copies paint from the nearest voxel and blends the field from the eight
+round the place, so at the band's edge a voxel can come into the band with the
+paint of one that is out of it, which is none. Later Moves draw it inward. Each
+lock of a Move now ends with a carry of paint onto that material, once, at the
+release or before the next lock.
+
+**What it leaves bare**, by a probe that is not kept: a flat body painted all
+over, voxel 1, Move at radius 20, 100 drags of up to 8 voxels at one place. Bare
+voxels within 0.75 of the surface, of about 3,500, for two seeds:
+
+| | Seed 1 | Seed 2 |
+|---|---:|---:|
+| No carry, as it was | 209 | 525 |
+| The stamping brushes' carry, at the end of each drag | 41 | 75 |
+| This one | 0 | 0 |
+
+**What it costs**, on the large painted ball of `what_the_operations_take` (Move
+at its largest, with a mask and without), release, 4 processors, in ms, by a
+clock round the two calls that is not kept. The lowest and the highest, of as
+many as the number in brackets:
+
+| | On one core, load 3.4 | Across the cores, load 3.3 | Again, load 2.0 |
+|---|---|---|---|
+| The carry, with a mask, 3 a drag | 11.7 to 19.0 (9) | 6.1 to 10.9 (9) | 5.0 to 9.5 (18) |
+| The carry, no mask, 1 a drag | 18.0 to 20.3 (3) | 8.2 to 12.6 (3) | 7.3 to 13.2 (6) |
+| The remesh at the release | 4.9 to 6.1 (6) | 4.7 to 8.3 (6) | 4.5 to 7.3 (12) |
+| **The two at a release** | 21.3 to 26.4 (6) | 12.7 to 20.9 (6) | 10.5 to 19.6 (12) |
+
+One release of those 18 is over 20 ms, at 20.9. A lock made in the middle of a
+drag has the carry in its event, and what that marks is meshed with the event's
+own bricks.
+
+So the search for what takes paint runs across the cores, for the stamping
+brushes too, which share it. For those it is level: `what_carrying_paint_costs`,
+two runs of each, 0.04 ms an event on one core and 0.08 across them at 3 mm, and
+0.10 against 0.06 and 0.09 at 10 mm.
