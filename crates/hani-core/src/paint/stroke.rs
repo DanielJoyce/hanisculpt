@@ -56,6 +56,7 @@ use rustc_hash::FxHashMap;
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
+use crate::paint::facing::{self, Side, on_its_side};
 use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 
@@ -340,6 +341,8 @@ struct Sweep {
     /// nothing for a stamp that has not moved.
     per_length: f32,
     axis: Vec3,
+    /// The side of the model it is on ([`on_its_side`]).
+    side: Side,
     radius: f32,
 }
 
@@ -354,8 +357,8 @@ impl Sweep {
     fn between(one: End, other: End, radius: f32) -> Self {
         let key = |end: End| end.at.abs().to_array();
         let (first, second) = if key(other) < key(one) { (other, one) } else { (one, other) };
-        let axis = (first.facing.normalize_or_zero() + second.facing.normalize_or_zero())
-            .normalize_or_zero();
+        let axis = facing::between(first.facing, second.facing);
+        let side = first.side.and(second.side);
         let path = second.at - first.at;
         let along = path - axis * path.dot(axis);
         let length_squared = along.length_squared();
@@ -368,7 +371,7 @@ impl Sweep {
         } else {
             (pressed.0.max(pressed.1), pressed.0.max(pressed.1))
         };
-        Self { from: first.at, to: second.at, pressed, along, per_length, axis, radius }
+        Self { from: first.at, to: second.at, pressed, along, per_length, axis, side, radius }
     }
 
     /// Whether any voxel of the brick at `coord` can be within reach.
@@ -446,25 +449,45 @@ impl Sweep {
     }
 }
 
-/// What one stamp set down by itself, the first of a stroke, reaches at a
-/// world position, 0..=1, before the mask, the pattern and what the surface
-/// catches: the brush's falloff across the surface times how hard it is
-/// pressed, as [`PaintStroke::stamp_symmetric`] lays it, from the same
-/// sweep. A stamp set down by itself deposits nothing beyond that (its
-/// sweep has no length), so a full touch times this is what it leaves,
-/// before the pigment's opacity. The catch preview asks it
-/// (`paint/catch.rs`, issue 240).
-pub(crate) fn dab_reach(brush: &Brush, stamp: &Stamp) -> impl Fn(Vec3) -> f32 + Sync + use<> {
-    let here = End::of(stamp);
-    let sweep = Sweep::between(here, here, brush.radius);
-    let falloff = brush.falloff;
-    move |position| {
-        let (across, pressed) = sweep.reach(position);
-        falloff.weight(across) * pressed
+/// One stamp set down by itself, the first of a stroke, as
+/// [`PaintStroke::stamp_symmetric`] lays it, from the same sweep. A stamp set
+/// down by itself deposits nothing beyond that (its sweep has no length), so
+/// a full touch times [`Pressed::lays`] is what it leaves, before the mask,
+/// the pattern, what the surface catches and the pigment's opacity. The catch
+/// preview asks it (`paint/catch.rs`, issue 240), and Smooth
+/// (`paint/smooth.rs`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pressed {
+    sweep: Sweep,
+    falloff: crate::brush::FalloffCurve,
+}
+
+impl Pressed {
+    pub fn new(brush: &Brush, stamp: &Stamp) -> Self {
+        let here = End::of(stamp);
+        Self { sweep: Sweep::between(here, here, brush.radius), falloff: brush.falloff }
+    }
+
+    /// How far the brush reaches a world position, 0..=1, whichever way the
+    /// surface there faces: the brush's falloff across the surface times how
+    /// hard it is pressed.
+    #[inline]
+    pub fn reach(&self, position: Vec3) -> f32 {
+        let (across, pressed) = self.sweep.reach(position);
+        self.falloff.weight(across) * pressed
+    }
+
+    /// What of a full touch goes on the voxel at `position`, 0..=1: the
+    /// reach, and none of it on a surface turned away from the stamp. The
+    /// `slope` of the field is asked for only within reach.
+    #[inline]
+    pub fn lays(&self, position: Vec3, slope: impl FnOnce() -> Vec3) -> f32 {
+        let reach = self.reach(position);
+        if reach <= 0.0 { 0.0 } else { reach * self.sweep.side.takes(slope()) }
     }
 }
 
-/// The bricks [`dab_reach`] can be more than nought in, each with the box
+/// The bricks [`Pressed::reach`] can be more than nought in, each with the box
 /// of its voxels that is under the brush.
 pub(super) fn dab_bricks(
     volume: &Volume,
@@ -475,23 +498,35 @@ pub(super) fn dab_bricks(
     Sweep::between(here, here, brush.radius).bricks(volume).collect()
 }
 
-/// One end of a sweep: where a stamp was, which way the surface faced
-/// there, and how hard the pen was pressed.
+/// One end of a sweep: where a stamp was, which way the brush faced there,
+/// which way the side of the model it was on did, and how hard the pen was
+/// pressed.
 #[derive(Debug, Clone, Copy)]
 struct End {
     at: Vec3,
     facing: Vec3,
+    side: Side,
     pressure: f32,
 }
 
 impl End {
     fn of(stamp: &Stamp) -> Self {
-        Self { at: stamp.centre, facing: stamp.normal, pressure: stamp.pressure }
+        Self {
+            at: stamp.centre,
+            facing: stamp.normal,
+            side: stamp.surface,
+            pressure: stamp.pressure,
+        }
     }
 
     /// The end as a twin's copy sees it.
     fn flipped(self, flip: Flip) -> Self {
-        Self { at: flip.point(self.at), facing: flip.direction(self.facing), ..self }
+        Self {
+            at: flip.point(self.at),
+            facing: flip.direction(self.facing),
+            side: self.side.turned(flip),
+            ..self
+        }
     }
 }
 
@@ -586,6 +621,7 @@ impl PaintStroke {
         symmetry: Symmetry,
         centre: Vec3,
     ) {
+        let stamp = &on_its_side(volume, stamp, brush.radius);
         let here = End::of(stamp);
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
@@ -629,7 +665,7 @@ impl PaintStroke {
         let sweep = Sweep::between(from, here, radius);
         // A stamp that has not moved or turned is swept from itself, and
         // the sweep is the brush set down already.
-        let moved = from.at != here.at || from.facing != here.facing;
+        let moved = from.at != here.at || from.facing != here.facing || from.side != here.side;
         let dab = moved.then(|| Sweep::between(here, here, radius));
         // What this stamp deposits on a voxel the sweep reaches fully, in
         // coats: the distance moved across the surface over what one
@@ -678,19 +714,29 @@ impl PaintStroke {
             .bricks(volume)
             .map(|(coord, lo, hi)| Visit { coord, lo, hi, state: coverage.remove(&coord) })
             .collect();
-        volume.edit_paint_bricks(
+        volume.edit_paint_by_slope(
             &mut visits,
-            |cover, voxel, index, position, held, before, protection| {
+            |cover, voxel, index, position, held, before, protection, slope| {
                 let free = free(protection);
                 let (across, pressed) = sweep.reach(position);
-                let swept = falloff.weight(across) * pressed * free;
-                let mut reach = swept;
-                if let Some(dab) = &dab {
+                let mut swept = falloff.weight(across) * pressed * free;
+                let mut dabbed = dab.as_ref().map_or(0.0, |dab| {
                     let (across, pressed) = dab.reach(position);
-                    reach = reach.max(falloff.weight(across) * pressed * free);
-                }
+                    falloff.weight(across) * pressed * free
+                });
                 // Outside the brush, or wholly protected. Only for speed:
                 // nothing would be laid here further down either.
+                if swept.max(dabbed) <= 0.0 {
+                    return held;
+                }
+                // Nothing on a surface turned away from the brush, the path
+                // and the stamp at its end each asked by its own way.
+                let slope = slope.read();
+                swept *= sweep.side.takes(slope);
+                if let Some(dab) = &dab {
+                    dabbed *= dab.side.takes(slope);
+                }
+                let reach = swept.max(dabbed);
                 if reach <= 0.0 {
                     return held;
                 }
@@ -1905,7 +1951,7 @@ mod timing {
     #[test]
     #[ignore = "a measurement, not a claim: run by hand, in release"]
     fn what_a_stamp_of_paint_costs() {
-        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0)] {
+        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
             let mut volume = Volume::new(voxel);
             volume.seed_sphere(Vec3::ZERO, 30.0);
             let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };

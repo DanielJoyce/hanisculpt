@@ -505,9 +505,11 @@ impl Hani {
 
         for index in 0..self.stamp_centres.len() {
             let centre = self.stamp_centres[index];
-            let normal = lean_normal(self.doc.active_volume().gradient_world(centre), lean);
-            let stamp =
-                Stamp::new(centre, normal, direction).with_pressure(pressure).with_tangent(tangent);
+            let normal = self.doc.active_volume().gradient_world(centre);
+            let stamp = Stamp::new(centre, normal, direction)
+                .leaned(lean)
+                .with_pressure(pressure)
+                .with_tangent(tangent);
             // Smooth lays no colour, so none of what a colour is laid by.
             if touch == PaintTouch::Smooth {
                 let symmetry = self.framed_symmetry();

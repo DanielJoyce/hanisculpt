@@ -41,6 +41,8 @@ on:
       # of it is in a build.
       - '!.claude/**'
       - '!scripts/cargo-serial.sh'
+      - '!scripts/changelog.py'
+      - '!scripts/changelog_test.py'
       - '!scripts/gate.sh'
       - '!scripts/gate_reach.py'
       - '!scripts/gate_reach_test.py'
@@ -481,25 +483,16 @@ jobs:
           Help > Report a bug sends straight from the app, anonymously unless you
           have signed in.
           NOTES
-          # The changelog's own Unreleased section, so a user who downloads
-          # twice can tell what changed. Section 1 is Unreleased; when it is
-          # EMPTY -- which happens on the build carrying a release cut, since
-          # the cut is its own commit -- fall back to section 2, the newest
-          # named version. Without that fallback the cut would replace real
-          # notes with none, on a tag that is rewritten every build.
-          if [ -f CHANGELOG.md ]; then
-            section() { awk -v want="$1" '/^## /{n++} n==want && !/^## /' CHANGELOG.md | sed -e '/./,$!d'; }
-            section 1 > changes.md
-            if [ ! -s changes.md ]; then
-              echo "Unreleased is empty (a release was just cut) -- using the newest named section"
-              section 2 > changes.md
-            fi
-            if [ -s changes.md ]; then
-              printf '\n## What changed\n\n' >> notes.md
-              cat changes.md >> notes.md
-            fi
+          # What is new, so a user who downloads twice can tell what changed:
+          # the entries of changelog.d/, and on the build that carries a
+          # release, which has none, the newest named section of CHANGELOG.md.
+          # `scripts/changelog.py` says which and in what order (issue 720).
+          python3 scripts/changelog.py notes > changes.md
+          if [ -s changes.md ]; then
+            printf '\n## What changed\n\n' >> notes.md
+            cat changes.md >> notes.md
           else
-            echo "WARNING: no CHANGELOG.md, publishing boilerplate notes only"
+            echo "WARNING: the changelog is empty, publishing boilerplate notes only"
           fi
 
           printf '\n---\nBuilt from `%s`.\n' "$SHA" >> notes.md

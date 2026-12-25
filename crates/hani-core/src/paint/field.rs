@@ -66,7 +66,7 @@ use contracts::{debug_ensures, debug_requires};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, Voxels, brick_index};
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::progress::Steps;
@@ -691,6 +691,49 @@ pub(crate) struct PaintParts<'a> {
     pub recorder: &'a mut Option<Recorded<PaintBrick>>,
 }
 
+/// The slope of the field at one voxel of an edit of the paint, not worked
+/// out until [`Slope::read`] asks for it.
+#[derive(Clone, Copy)]
+pub(crate) struct Slope<'a> {
+    bricks: &'a FxHashMap<BrickCoord, Brick>,
+    /// The voxel's own brick, and where in it the voxel is.
+    field: &'a Brick,
+    voxel: IVec3,
+    index: usize,
+}
+
+impl Slope<'_> {
+    /// [`crate::surface::gradient`] at the voxel: out of the voxel's own
+    /// brick where its six neighbours are in it, which is five in six of
+    /// them (arithmetic: 30 cubed of 32 cubed).
+    #[inline]
+    pub fn read(&self) -> Vec3 {
+        if let Brick::Dense(values) = self.field {
+            const ROW: usize = BRICK_DIM;
+            const PLANE: usize = BRICK_DIM * BRICK_DIM;
+            let inner = |at: usize| (1..BRICK_DIM - 1).contains(&(at % BRICK_DIM));
+            let index = self.index;
+            if inner(index) && inner(index / ROW) && inner(index / PLANE) {
+                return Vec3::new(
+                    values[index + 1] - values[index - 1],
+                    values[index + ROW] - values[index - ROW],
+                    values[index + PLANE] - values[index - PLANE],
+                ) * 0.5;
+            }
+        }
+        crate::surface::gradient(
+            |voxel| {
+                let coord = BrickCoord::containing(voxel);
+                self.bricks.get(&coord).map_or(OUTSIDE, |brick| {
+                    let local = voxel - coord.origin();
+                    brick.get(local.x as usize, local.y as usize, local.z as usize)
+                })
+            },
+            self.voxel,
+        )
+    }
+}
+
 /// Whether a brick of the field has a voxel that can hold paint, or may: one
 /// saturated throughout has none.
 fn can_hold_paint(field: &Brick) -> bool {
@@ -788,6 +831,22 @@ impl Volume {
         visits: &mut [Visit<T>],
         edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8) -> Rgba + Sync,
     ) {
+        self.edit_paint_by_slope(
+            visits,
+            |state, voxel, index, position, held, before, protection, _| {
+                edit(state, voxel, index, position, held, before, protection)
+            },
+        );
+    }
+
+    /// [`Volume::edit_paint_bricks`] for an edit that asks which way the
+    /// surface faces: it is handed besides the [`Slope`] at the voxel, which
+    /// is read only if it is asked.
+    pub(crate) fn edit_paint_by_slope<T: Send>(
+        &mut self,
+        visits: &mut [Visit<T>],
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8, Slope<'_>) -> Rgba + Sync,
+    ) {
         let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let PaintParts { bricks, mask, paint, recorder } = self.paint_parts();
@@ -806,7 +865,8 @@ impl Volume {
                 let (held, before) = (brick.held(index), brick.before(index));
                 let protection = mask.resolve(slab.byte_at(index));
                 let position = voxel.as_vec3() * voxel_size;
-                let next = edit(state, voxel, index, position, held, before, protection);
+                let slope = Slope { bricks, field, voxel, index };
+                let next = edit(state, voxel, index, position, held, before, protection, slope);
                 brick.put(index, stored(next));
             })
         });
