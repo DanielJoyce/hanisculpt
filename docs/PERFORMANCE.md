@@ -4815,9 +4815,11 @@ cost the same.
 - **The mask card reads the whole mask at every move of a masked Move,** about
   590 ms of it (arithmetic: the scanning of the two Moves, one less the other).
   `Volume::mask_fill` says of itself that it cannot be afforded each frame. The
-  revision that guards it changes at each move.
+  revision that guards it changes at each move. (Done since: "No whole grid read
+  at a move or a release", below.)
 - **The end of a stroke reads the body's whole mask and paint** to fold bricks
   of one value, whatever the stroke touched: about 11 ms at each release here.
+  (Done since, in the same section.)
 - **A shape set down has the whole body meshed again while it is held, as a
   boolean's result, and again when it is baked:** 43,355 bricks marked on a body
   of 4,610, and 11,534 drawn differently.
@@ -5442,6 +5444,82 @@ from the body again, would.
 
 - **Not done.** All of it is still on the drawing thread. What is left of a twist
   is the making anew, a second on this body.
+
+### No whole grid read at a move or a release (2026-12-25, issue 667)
+
+Three things read every voxel of a grid for a small answer: the per cent on the
+mask card, at each move that changes the mask; the fold at a release, over the
+whole mask and each layer of paint; and the model's lowest point, at a release
+while overhangs are shown, which no ticket had. The doors that write a mask or a
+layer now note which bricks they wrote (`volume/kept.rs`). The card adds up only
+those and what is kept of the rest, and a release folds only those.
+`surface_bounds`, and the lowest point through it, reads bricks from the outside
+in and stops at the first layer with surface in it.
+
+Release, a cloud container of four processors (Intel Xeon, 2.1 GHz), before
+(473a635f) and after by turns.
+
+**The common operations**, by `what_the_operations_take`, three runs of each,
+medians in ms, load 1.4 to 3.1:
+
+| Operation | Whole, before | After | Scanning, before | After |
+|---|---:|---:|---:|---:|
+| Draw, 3 mm | 124.4 | 92.3 | 34.1 | 11.9 |
+| Draw, largest | 236.1 | 202.6 | 46.6 | 23.4 |
+| Smooth, largest | 193.0 | 174.1 | 37.1 | 15.5 |
+| Move, largest, over a mask | 2,394.1 | 1,669.7 | 684.5 | 11.4 |
+| Move, largest, no mask | 1,143.5 | 1,125.0 | 17.6 | 0.4 |
+| Paint, 3 mm | 91.9 | 68.9 | 20.6 | 0.2 |
+| A ball set down, 240 px | 1,470.4 | 1,401.8 | 64.2 | 0.0 |
+| A map set down, at its largest | 366.4 | 315.8 | 20.8 | 0.0 |
+| A straight cut | 194.2 | 157.4 | 19.9 | 0.0 |
+| A drawn cut, a loop | 290.0 | 292.3 | 20.9 | 0.0 |
+| A revolve | 261.6 | 258.9 | 0.0 | 0.0 |
+| A merge of two bodies | 610.7 | 585.1 | 48.2 | 23.2 |
+| A resample to half the voxel | 597.0 | 514.0 | 57.2 | 0.1 |
+| An undo of the wide Smooth | 15.5 | 16.5 | 0.0 | 0.0 |
+| A save | 814.2 | 829.2 | 0.0 | 0.0 |
+
+The last two do not reach what changed, and their runs overlap (15 to 18 and 15
+to 17; 787 to 836 and 794 to 836). So do the loop's. The scanning a Draw and a
+Smooth still have is the search for new surface to carry paint on to.
+
+**Each by itself**, by a probe that is not kept: a ball painted all over and half
+masked. The large one is 60 mm across at 0.0625 mm, three runs, load 1.3 to 2.1.
+The small one is 20 mm across at 0.5 mm, eight dense bricks, 33 runs, load 2.1 to
+3.9. Medians, in microseconds. A stroke is eight stamps and its release.
+
+| | Large, before | After | Small, before | After |
+|---|---:|---:|---:|---:|
+| `mask_fill` | 33,421 | 33 | 90 | 0.1 |
+| A stroke that does nothing | 16,846 | 0.1 | 9 | 0.1 |
+| `lowest_point` | 27,867 | 966 | 83 | 44 |
+| `surface_bounds` | 24,695 | 907 | 55 | 36 |
+| A mask stroke, radius 3 voxels | 15,835 | 33 | 54 | 43 |
+| Radius 12 | 15,280 | 841 | 819 | 808 |
+| Radius 48 | 24,271 | 7,375 | 7,683 | 8,030 |
+| Radius 160 | 231,219 | 211,018 | 215,970 | 216,745 |
+| A paint stroke, radius 3 voxels | 14,897 | 66 | 16 | 0.6 |
+| Radius 12 | 17,193 | 720 | 30 | 1.1 |
+| Radius 48 | 21,173 | 3,781 | 1,148 | 1,105 |
+| Radius 160 | 46,434 | 27,362 | 2,952 | 2,276 |
+
+(The small columns are the medians of the last 24 of those runs.) On the small
+body the wide mask strokes are level: run against the one beside it, after is
+0.998, 1.007 and 1.012 of before for radius 12, 48 and 160, and is the slower in
+16, 18 and 21 of the 33.
+
+**The first try was slower there.** It added a brick up at each write of it, and
+a mask stroke of 12 voxels on the small body took 1,037 us for 898. A write now
+only notes its brick, and what it adds up to is read when it is asked.
+
+**Nothing else changed.** 150 random plans, 731 steps of edits, strokes, undos,
+filters, inversions, copies, turns, resamples and files, gave the same project
+file, statistics, bounds and undo bytes before and after.
+
+Not done: `stats` and `world_bounds` still go over the list of bricks, without
+reading a voxel (0.16 and 0.07 ms on the large body); and what a person's one
+action reads whole, a merge or a filter, is as it was.
 
 ### The mask and the paint shared between copies (2026-12-24, issue 661)
 
