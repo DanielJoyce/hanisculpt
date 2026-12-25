@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::app::pressing::{Screen, stands_down};
 use crate::app::workbench::Piece;
 use crate::message::{AfterFetch, ShelfMessage, WorkbenchMessage};
 use crate::web::NotStored;
@@ -644,6 +645,74 @@ fn two_stores_to_one_name_ask_once() {
             assert!(!browser.unsaved() && browser.asked().is_none());
         }
     }
+}
+
+/// A save that takes the place of one waiting for the same name is no answer
+/// to the question, which nobody was asked. And a name that is taken is
+/// nothing to a save that waits for another name.
+#[test]
+fn a_save_that_waits_is_asked_about_for_itself() {
+    let mut browser = Browser::new("overtaken-is-no-answer");
+    browser.store("One");
+    browser.store("Two");
+    browser.store("Two");
+    browser.answer("One", Ok(()));
+    assert!(!browser.writes_over(), "overtaking was taken for Replace");
+    browser.answer("Two", Ok(()));
+
+    browser.store("Three");
+    browser.store("Four");
+    browser.store("Three");
+    browser.tell(is_taken("Three"));
+    assert_eq!(browser.asked(), Some("Three"));
+    assert!(browser.it.app.saves.under_way(), "the save to Four was dropped");
+    browser.answer("Four", Ok(()));
+    assert_eq!(browser.name(), Some("Four"));
+}
+
+/// The question up over the shelf's card and Preferences.
+fn asked_over_two_cards(name: &str) -> Browser {
+    let mut browser = Browser::new(name);
+    browser.tell(Message::Shelf(ShelfMessage::Opened));
+    browser.store("Mine");
+    browser.tell(Message::PreferencesOpened);
+    browser.taken("Mine");
+    assert!(browser.it.app.shelf.open && browser.it.app.preferences, "the fixture needs both");
+    browser
+}
+
+/// The question is what is drawn, names the sculpt, and its buttons send what
+/// they say.
+#[test]
+fn the_question_is_on_top_and_its_buttons_do_what_they_say() {
+    if stands_down("the buttons of the question about a taken name") {
+        return;
+    }
+    let browser = asked_over_two_cards("question-on-screen");
+    let mut screen = Screen::of(browser.it.app.view());
+    assert!(screen.shows("Name taken"));
+    assert!(screen.shows("Saving will replace the sculpt kept as Mine."));
+    let replace = screen.press("Replace");
+    assert!(matches!(replace[..], [Message::Shelf(ShelfMessage::ReplaceTaken)]), "{replace:?}");
+    let cancel = screen.press("Cancel");
+    assert!(matches!(cancel[..], [Message::Shelf(ShelfMessage::NameAgain)]), "{cancel:?}");
+}
+
+/// Escape answers the card that is drawn, and then the one under it.
+#[test]
+fn escape_answers_the_question_before_the_cards_under_it() {
+    let mut browser = asked_over_two_cards("escape-at-the-question");
+    let mut escape = || {
+        browser.tell(Message::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            modifiers: iced::keyboard::Modifiers::empty(),
+        });
+        let app = &browser.it.app;
+        (app.shelf.taken.is_some(), app.shelf.open, app.preferences)
+    };
+    assert_eq!(escape(), (false, true, true), "it closed what is under the question");
+    assert_eq!(escape(), (false, false, true), "it closed what is under the shelf");
+    assert_eq!(escape(), (false, false, false));
 }
 
 /// *Replace* pressed with another save still under way, and *Save* again

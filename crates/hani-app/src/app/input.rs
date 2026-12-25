@@ -361,11 +361,10 @@ impl Hani {
                     self.welcome = false;
                     return Task::none();
                 }
-                // The same for the two cards of the menus, which hold
-                // nothing typed either.
-                if self.shortcuts || self.preferences {
-                    self.shortcuts = false;
-                    self.preferences = false;
+                // Of two cards that are open, the one that is drawn: this is
+                // the order of `view` in `app/panel.rs`. The keys first,
+                // which hold nothing typed either.
+                if std::mem::take(&mut self.shortcuts) {
                     return Task::none();
                 }
                 // Help, as those. See `app/help.rs`.
@@ -382,6 +381,10 @@ impl Hani {
                     return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
                 }
                 if self.shelf_escaped() {
+                    return Task::none();
+                }
+                // Preferences, under those two.
+                if std::mem::take(&mut self.preferences) {
                     return Task::none();
                 }
                 self.update(Message::MenuClosed)
