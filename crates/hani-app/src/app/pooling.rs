@@ -239,6 +239,29 @@ mod tests {
         drop(app.film_block());
     }
 
+    /// A body made from another pools as set from the message that makes it,
+    /// and not from the frame after: drawn before that frame it was drawn with
+    /// the usual pooling, and its films were put together twice (issue 703).
+    #[test]
+    fn a_deformed_body_pools_as_set_before_the_next_frame() {
+        use crate::message::DeformMessage;
+        let mut app = app_of_its_own();
+        update(&mut app, Message::Painting(PaintingMessage::Pooling(2.5)));
+        update(&mut app, Message::Painting(PaintingMessage::PoolingReach(2.0)));
+        let before = app.doc.active_volume().brick_count();
+        update(&mut app, Message::Deform(DeformMessage::Amount(0.5)));
+        update(
+            &mut app,
+            Message::Deform(DeformMessage::Kind(hani_core::deform::DeformKind::Taper)),
+        );
+        update(&mut app, Message::Deform(DeformMessage::Amount(0.5)));
+        update(&mut app, Message::Deform(DeformMessage::Applied));
+        assert!(app.status.starts_with("tapered"), "{}", app.status);
+        let volume = app.doc.active_volume();
+        assert_ne!(volume.brick_count(), before, "the body is as it was");
+        assert_eq!((volume.pooling(), volume.pooling_reach()), (2.5, 2.0));
+    }
+
     /// *Sparkle* sets the flake size the viewport is handed, within its
     /// range, and is drawn.
     #[test]

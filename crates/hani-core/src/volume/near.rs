@@ -52,6 +52,11 @@ impl<T: Copy> Near<T> {
         }
     }
 
+    /// All twenty-seven, in the order `settled::settled_lines` takes them.
+    pub(crate) fn all(&self) -> &[T; 27] {
+        &self.around
+    }
+
     pub(crate) fn any(&self, test: impl Fn(T) -> bool) -> bool {
         self.around.iter().any(|one| test(*one))
     }

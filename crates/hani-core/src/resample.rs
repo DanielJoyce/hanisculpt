@@ -129,7 +129,7 @@ impl Volume {
 
         let weights = Weights::of(self);
 
-        let mut resampled = Volume::new(voxel_size);
+        let mut resampled = self.made_into(voxel_size);
         // Before the empty-field return, not after it: a mask can protect empty
         // space -- that is what stops Draw growing material there -- so a body
         // with no bricks at all can still have one to carry.
