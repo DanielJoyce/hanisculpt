@@ -166,7 +166,7 @@ impl Ball {
 /// One brick as bits: for each of its lines, which voxels hold [`INSIDE`]
 /// and which hold [`OUTSIDE`].
 #[derive(Clone)]
-pub(super) struct Lines {
+pub(crate) struct Lines {
     pub inside: Bits,
     pub outside: Bits,
 }
@@ -182,6 +182,22 @@ impl Lines {
             self.inside[index] = inside;
             self.outside[index] = outside;
         }
+    }
+
+    /// The lines of a brick whose ends are `short` of the band's, the inside
+    /// first: a voxel at one or past it is at that end. For a field rescaled
+    /// to a larger voxel (`crate::rebuild::ends`).
+    pub(crate) fn at_or_past(data: &[f32; BRICK_VOXELS], (inside, outside): (f32, f32)) -> Lines {
+        let mut lines = Lines::EMPTY;
+        for (index, line) in data.as_chunks::<DIM>().0.iter().enumerate() {
+            lines.inside[index] = line_of(line, |four_of| {
+                four(four_of, Is::Below, inside) | four(four_of, Is::Equal, inside)
+            });
+            lines.outside[index] = line_of(line, |four_of| {
+                four(four_of, Is::Above, outside) | four(four_of, Is::Equal, outside)
+            });
+        }
+        lines
     }
 
     #[cfg(test)]
@@ -330,7 +346,7 @@ impl Surroundings<'_> {
 
 /// What is known of one brick of the 27 round a brick being edited.
 #[derive(Clone, Copy)]
-pub(super) enum Around<'a> {
+pub(crate) enum Around<'a> {
     /// One value throughout, or not there, which reads as [`OUTSIDE`].
     Fill(f32),
     Detail(&'a Lines),
@@ -360,7 +376,7 @@ impl Around<'_> {
 /// `around` is the brick and its 26 neighbours, `around[(dx + 1) + (dy + 1) *
 /// 3 + (dz + 1) * 9]`. `reach` is how far the edit reads past the voxel it
 /// writes, in voxels, and must be within [`MOST_REACH`].
-pub(super) fn settled_lines(around: &[Around<'_>; 27], reach: i32, claim: Settled, out: &mut Bits) {
+pub(crate) fn settled_lines(around: &[Around<'_>; 27], reach: i32, claim: Settled, out: &mut Bits) {
     debug_assert!((0..=MOST_REACH).contains(&reach));
     out.fill(0);
     if claim.inside {

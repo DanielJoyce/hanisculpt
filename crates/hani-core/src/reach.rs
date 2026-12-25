@@ -11,9 +11,10 @@
 //!
 //! # The method
 //!
-//! Seeds first: every band voxel within one voxel of the surface gives the
-//! point on the surface nearest it, `x - d * grad d / |grad d|^2`, which is
-//! exact for a true distance field and close for a drifted one. Then each
+//! Seeds first: every band voxel within one voxel of the surface, and with a
+//! neighbour on the other side of it, gives the point on the surface nearest
+//! it, `x - d * grad d / |grad d|^2`, which is exact for a true distance
+//! field and close for a drifted one. Then each
 //! seed's ownership spreads outward through the voxel lattice, nearest
 //! first, a voxel keeping whichever seed is nearest of those its 26
 //! neighbours offer. That is the propagated closest point transform; its
@@ -45,6 +46,12 @@ const UNSET: u32 = u32::MAX;
 /// Buckets a voxel: a quarter of one.
 const BUCKETS_PER_VOXEL: f32 = 4.0;
 
+/// The least slope, in voxels a voxel, of a seed whose only neighbours on the
+/// other side are over an edge or a corner. Measured on issue 681's pull request:
+/// at 0.5 a ball made 3 times coarser hollows a little thicker, and at 0.7 the
+/// inner corner of a turned box hollows as thin as with no such seed.
+const SLOPE_OVER_AN_EDGE: f32 = 0.6;
+
 /// The 26 neighbours of a voxel.
 fn neighbours() -> [IVec3; 26] {
     let mut out = [IVec3::ZERO; 26];
@@ -72,13 +79,24 @@ pub(crate) struct Seed {
 /// The surface of `volume` as points, one or more a surface voxel.
 ///
 /// Every stored voxel within one voxel of the zero set gives one, so a
-/// surface is covered at about the lattice's own spacing.
+/// surface is covered at about the lattice's own spacing. It is one with a
+/// neighbour on the other side, so that nothing is taken for surface that only
+/// slopes: in a body made more than 3 times coarser the old ends are less than a
+/// voxel from nought and step to the new ones deep inside it (issue 681).
+///
+/// With a face neighbour there, any slope will do. With only one over an edge or
+/// a corner, the slope must be near a distance's own ([`SLOPE_OVER_AN_EDGE`]).
+/// Such a voxel cannot be left out: at an inner edge of a body it is the one that
+/// finds the edge, and without it a wall there is thinner than asked. Nor can
+/// each be taken: beside the surface of a coarser body are some whose value was
+/// cut short, and those slope little.
 ///
 /// In the order of the bricks' places and not of the map's, which is the
 /// order they were made in: a voxel as near to two seeds keeps the one
 /// [`Reach::spread`] gave it first, so the order of the seeds is in a plate
 /// and a shell (issue 686).
 pub(crate) fn surface_seeds(volume: &Volume) -> Vec<Seed> {
+    let around = neighbours();
     let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
     coords.sort_unstable();
     coords
@@ -106,6 +124,18 @@ pub(crate) fn surface_seeds(volume: &Volume) -> Vec<Seed> {
                         // A flat spot, a crease or a sheet thinner than a
                         // voxel: no direction to the surface worth having.
                         if length_squared < 0.0625 {
+                            continue;
+                        }
+                        let furthest = if length_squared < SLOPE_OVER_AN_EDGE * SLOPE_OVER_AN_EDGE {
+                            1
+                        } else {
+                            3
+                        };
+                        let crossed = around.iter().any(|step| {
+                            step.length_squared() <= furthest
+                                && (volume.sample_voxel(voxel + *step) < 0.0) != (d < 0.0)
+                        });
+                        if !crossed {
                             continue;
                         }
                         let point = voxel.as_vec3() - gradient * (d / length_squared);
