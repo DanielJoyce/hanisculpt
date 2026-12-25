@@ -7,7 +7,7 @@
 //! The history packs them when it is next asked ([`History::go_on_packing`],
 //! once a frame), on a thread of its own, and files what comes back. Packed
 //! by the stroke itself, on every core, the end of one mask stroke of 7,800
-//! bricks went from 9 ms to 68 and its undo from 28 ms to 605
+//! bricks went from 9 ms to 69 and its undo from 30 ms to 610
 //! (`docs/PERFORMANCE.md`, under issue 674).
 //!
 //! The field is not left so: it has always been packed as the stroke ends,

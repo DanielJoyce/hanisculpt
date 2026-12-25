@@ -5,7 +5,7 @@ paths:
 ---
 # The engine: `hani-core`
 
-Brushes and paint have their own guides.
+Brushes, paint and files have their own guides.
 
 - **The engine knows nothing of the application.** CI fails on a UI, windowing or GPU dependency. It returns typed outcomes and refusals. (114 `format!` calls break this: issue 463.)
 - **It prints nothing** (issue 532): `lib.rs` denies print macros and `dbg!` save in `#[test]` and `#[cfg(test)]` code, which `testing.rs` is not (there, a reasoned `expect`). A hand write to `stderr()` is unseen by the lint; refused too.
@@ -16,9 +16,8 @@ Brushes and paint have their own guides.
 - **A formula is written once.** Protection is a byte against `mask::PROTECTED`; the share a voxel leaves free is `mask::free(protection)`, where a masked region ends (half) is `mask::masked`, and an inverted mask's byte becomes protection by `mask::resolved` (issue 431). A voxel's place in a brick is `brick::brick_index`.
 - **Modules that share an idea live in one module named for it:** `brush/`, `mask/`, `paint/`, `io/`, `cut/`, `volume/`, `mesh/`. A new module goes in its group; three in the root on one idea are one. A moved module keeps its old path by a `pub use` in `lib.rs` until issue 470: write the new one. The rest is a flat list (issue 462).
 - **Look for the idea's earlier generations first.** "Replace one body with two" is written in `cut/part.rs`, `cut/sever.rs` and `cut/split.rs` (issue 191). Extend the nearest.
-- **An undo entry's masks and paints are packed after it is filed** (`undo/packing.rs`, issue 674): an entry holds its bricks shared, the history packs them on a thread of its own (in a browser, a few a frame), and `History::go_on_packing` is asked once a frame while `is_packing`. The field is packed at the end of the stroke. What an entry is charged is what it holds then.
-- **An operation that changes the document returns its undo entry** in its outcome, as `MergeOutcome` does (`entry`). The application builds no `Change` list for it.
+- **An undo entry's masks and paints are packed after it is filed,** off the drawing thread (`undo/packing.rs`); each frame asks `History::go_on_packing`.
+- **An operation that changes the document returns its undo entry** in its outcome, as `MergeOutcome` does (`entry`).
 - **Contracts on what an entry needs and promises** (`debug_requires`, `debug_ensures`): a radius above nothing, a finite centre, a strength in its range.
-- **Nothing older than the current format is read.** A format changes with no reader of the old one (issue 436).
 - **Tests:** `hani_core::testing` has a seeded generator, `assert_same_field`, `assert_same_bits`, `same_field`, readings of a body one lookup a brick (`testing/readings.rs`), `relief_round`, and `Marks` (an edit marks what reads what it changed, no less and no more); the application's tests reach it through the `test-support` feature.
 - **Speed is measured.** A change that could alter it quotes before and after from `benches/budget.rs` or `what_a_stroke_costs` (`docs/PERFORMANCE.md`). A cost operations share is mended here (`what_the_operations_count`).

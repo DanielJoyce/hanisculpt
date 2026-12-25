@@ -264,9 +264,17 @@ mod tests {
     fn a_write_given_up_ends_at_the_next_look() {
         let (mut doc, mut state) = document_with(31);
         // A body and a picture of more than two chunks each, or one look
-        // before all of either would be a look a chunk.
+        // before all of either would be a look a chunk. The body is of
+        // bricks that do not pack: every value is near and its own.
         let mut larger = Volume::new(0.5);
-        larger.seed_sphere(Vec3::splat(8.0), 14.0);
+        for index in 0..20 {
+            let mut brick = Brick::dense_filled(0.0);
+            for (at, value) in brick.make_dense().iter_mut().enumerate() {
+                *value = at as f32 / 65536.0;
+            }
+            assert_eq!(Stored::of(&brick).heap_bytes(), 4 * BRICK_VOXELS, "it packs");
+            larger.insert_brick(BrickCoord::new(index, 0, 0), brick);
+        }
         doc.add_body("a larger one", larger);
         let picture = vec![7u8; 5 * CHUNK / 2];
         state.references.planes[0] =
