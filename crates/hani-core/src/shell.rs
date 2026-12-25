@@ -210,17 +210,25 @@ mod tests {
         }
     }
 
-    /// A body made coarser hollows as any other does. The inside of one was a
-    /// value short of solid, and each brick of it out of the wall's reach was
-    /// left standing in the hollow (issue 681).
+    /// A body made coarser hollows to the wall asked for, and to nothing within
+    /// it. A little coarser, each brick out of the wall's reach was left
+    /// standing in the hollow; more than 3 times, the old end of the band was
+    /// taken for surface, and the wall came out over twice as thick (issue 681).
     #[test]
-    fn a_body_made_coarser_is_hollow_all_through() {
-        let coarse = ball(0.125, 20.0).resampled(0.125 * 1.11);
-        let shell = coarse.shelled(2.0).expect("hollowed");
-        for step in 0..=170 {
-            let depth = step as f32 * 0.1;
-            for way in [Vec3::X, Vec3::NEG_Y, Vec3::ONE.normalize()] {
-                assert!(shell.sample_world(way * depth) > 0.0, "solid {depth} mm from the middle");
+    fn a_body_made_coarser_is_hollow_to_the_wall_asked_for() {
+        for steps in [&[1.11][..], &[2.0], &[4.0], &[2.0, 2.0]] {
+            let coarse = steps
+                .iter()
+                .fold(ball(0.125, 12.0), |body, by| body.resampled(body.voxel_size() * by));
+            let shell = coarse.shelled(2.0).expect("hollowed");
+            for at in 0..60 {
+                let (up, turn) = (1.0 - (at as f32 + 0.5) / 30.0, at as f32 * 2.4);
+                let out = (1.0 - up * up).sqrt();
+                let way = Vec3::new(out * turn.cos(), up, out * turn.sin());
+                let found = crossings(&shell, way, 13.0);
+                let [inner, outer] = found[..] else { panic!("{steps:?}, {way}: {found:?}") };
+                let wrong = (outer - inner - 2.0).abs();
+                assert!(wrong < coarse.voxel_size(), "{steps:?}, {way}: {inner} to {outer}");
             }
         }
     }

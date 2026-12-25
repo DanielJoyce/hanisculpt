@@ -18,6 +18,10 @@
 //! paint, so that what is timed is the field; the same one painted all over
 //! and half masked, the rows that begin "painted"; and one of 3 mm painted and
 //! masked the same way, "small". And a taper of a plate half a voxel thick
+//! On three balls at 0.125 mm a voxel: one 30 mm in radius with no mask and no
+//! paint, so that what is timed is the field; the same one painted all over
+//! and half masked, the rows that begin "painted"; and one of 3 mm painted and
+//! masked the same way, "small". And a taper of a plate half a voxel thick
 //! (issue 682). The rows that begin "coarser" take the first ball, and the same
 //! one sculpted, to a larger voxel, and smooth what came of it (issue 681).
 //! Each row is the least and the median of the

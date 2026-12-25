@@ -252,13 +252,16 @@ impl Volume {
         if let Some(value) = self.one_end_in(lo, hi) {
             let becomes = held(placed, value);
             // An end that falls short is an end again where all round the
-            // brick is at it too, which is asked here to spare most of the
-            // inside its voxels: `ends` would find the same of them.
+            // brick is at it too. `ends` would find the same of its voxels:
+            // it is asked here to spare most of the inside that, where it
+            // does.
             let clear = IVec3::splat(ends::CLEAR);
-            let is_end = becomes == value || {
-                let (lo, hi) = placed.reads(origin - clear, end + clear);
-                self.one_end_in(lo, hi) == Some(value)
-            };
+            let spares = becomes.abs() > ends::WORTH_ASKING;
+            let is_end = becomes == value
+                || spares && {
+                    let (lo, hi) = placed.reads(origin - clear, end + clear);
+                    self.one_end_in(lo, hi) == Some(value)
+                };
             return match is_end {
                 true if value == OUTSIDE => None,
                 true => Some(Brick::Uniform(INSIDE)),

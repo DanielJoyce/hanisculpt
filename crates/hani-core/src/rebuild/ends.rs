@@ -40,6 +40,13 @@ use crate::volume::{Around, Lines, NO_BITS, Near, Settled, settled_lines};
 /// far from anything else is read by one.
 pub(super) const CLEAR: i32 = MESH_REACH as i32 + 1;
 
+/// What an old end has to be more than on the new lattice for a brick to be
+/// asked, before its voxels are made, whether all round it is at that end too:
+/// what it is at twice the voxel. From there the box of old voxels to be read
+/// for it costs what [`put_back`] is spared, or more (measured, both in
+/// `docs/PERFORMANCE.md`). The answer is the same to the bit.
+pub(super) const WORTH_ASKING: f32 = NARROW_BAND / 2.0;
+
 // And nothing is nearer than the end of the band says.
 const _: () = assert!(CLEAR as f32 >= NARROW_BAND, "a ray would step past what is nearer");
 

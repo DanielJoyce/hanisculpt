@@ -11,7 +11,8 @@
 //!
 //! # The method
 //!
-//! Seeds first: every band voxel within one voxel of the surface gives the
+//! Seeds first: every band voxel within one voxel of the surface, and with a
+//! face neighbour on the other side of it, gives the
 //! point on the surface nearest it, `x - d * grad d / |grad d|^2`, which is
 //! exact for a true distance field and close for a drifted one. Then each
 //! seed's ownership spreads outward through the voxel lattice, nearest
@@ -72,7 +73,12 @@ pub(crate) struct Seed {
 /// The surface of `volume` as points, one or more a surface voxel.
 ///
 /// Every stored voxel within one voxel of the zero set gives one, so a
-/// surface is covered at about the lattice's own spacing.
+/// surface is covered at about the lattice's own spacing. It is one with a
+/// face neighbour on the other side: every edge of the lattice the surface
+/// crosses gives both its ends, and nothing is taken for surface that only
+/// slopes. That is not the same thing in a body made more than 3 times coarser,
+/// whose old ends are less than a voxel from nought and step to the new ones
+/// deep inside it (issue 681).
 ///
 /// In the order of the bricks' places and not of the map's, which is the
 /// order they were made in: a voxel as near to two seeds keeps the one
@@ -97,6 +103,14 @@ pub(crate) fn surface_seeds(volume: &Volume) -> Vec<Seed> {
                             continue;
                         }
                         let voxel = origin + IVec3::new(x as i32, y as i32, z as i32);
+                        let crossed = [IVec3::X, IVec3::Y, IVec3::Z].iter().any(|axis| {
+                            [*axis, -*axis]
+                                .iter()
+                                .any(|step| (volume.sample_voxel(voxel + *step) < 0.0) != (d < 0.0))
+                        });
+                        if !crossed {
+                            continue;
+                        }
                         let along = |axis: IVec3| {
                             (volume.sample_voxel(voxel + axis) - volume.sample_voxel(voxel - axis))
                                 * 0.5
