@@ -65,6 +65,71 @@ fn a_write_that_fails_leaves_the_old_file_whole() {
     assert!(why.contains(&format!(": {} is in the way: ", last.name())), "{why}");
 }
 
+/// Windows says "access denied" both of a new file where a folder stands
+/// and of one in a folder that cannot be written. The first is a part in
+/// the way: it is passed over, and the last one is named when every slot is
+/// taken. The second names the folder, once, though a part made earlier
+/// stands in it.
+#[test]
+fn a_part_in_the_way_is_told_from_a_folder_that_cannot_be_written() {
+    let folder = folder("denied");
+    let path = folder.join("Inks.rack");
+    let as_windows = |part: &Path| {
+        if part.exists() {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        std::fs::File::create_new(part)
+    };
+    let slot = |slot| Part { process: this_process(), thread: this_thread(), slot };
+
+    // Something at the first slot alone: the second is taken.
+    std::fs::create_dir(part_of(&path)).unwrap();
+    let (file, part, _held) = open_part_by(&path, as_windows).unwrap();
+    assert_eq!(part, path.with_file_name(slot(1).name()));
+    drop((file, _held));
+    std::fs::remove_file(&part).unwrap();
+
+    // At every slot: the last is named, and the folder is not blamed.
+    let blocked = InTheWay::of(&path);
+    let refused = open_part_by(&path, as_windows).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    let refused = refused.to_string();
+    assert!(
+        refused.starts_with(&format!("{} is in the way: ", slot(SLOTS - 1).name())),
+        "{refused}"
+    );
+    drop(blocked);
+
+    // At none, and refused all the same: it is the folder.
+    let shut = |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let refused = open_part_by(&path, shut).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    let refused = refused.to_string();
+    assert!(refused.starts_with("the folder replacing-denied cannot be written: "), "{refused}");
+}
+
+/// Two files of the same bytes are two files, and a hard link to one is
+/// that one, on every system: what tells a net already kept from another
+/// that is to be kept too. A symbolic link is not what it names.
+#[test]
+fn two_files_of_the_same_bytes_are_not_one() {
+    let folder = folder("same-file");
+    let (one, other, link) = (folder.join("one"), folder.join("other"), folder.join("link"));
+    std::fs::write(&one, "the same bytes").unwrap();
+    std::fs::write(&other, "the same bytes").unwrap();
+    std::fs::hard_link(&one, &link).unwrap();
+    assert!(same_file(&one, &one));
+    assert!(same_file(&one, &link), "a hard link is not known for the file");
+    assert!(!same_file(&one, &other), "two files of the same bytes are taken for one");
+    assert!(!same_file(&one, &folder.join("nothing")));
+    #[cfg(unix)]
+    {
+        let soft = folder.join("soft");
+        std::os::unix::fs::symlink(&one, &soft).unwrap();
+        assert!(!same_file(&one, &soft), "a symbolic link is taken for what it names");
+    }
+}
+
 /// A rename that fails, because a folder is where the file goes, takes its
 /// part away.
 #[test]
