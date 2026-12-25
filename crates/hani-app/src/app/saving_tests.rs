@@ -634,10 +634,10 @@ fn an_explicit_save_throws_the_crash_net_away() {
 /// document is written -- so a failure part way through left the work in
 /// neither place.
 ///
-/// The failure is forced by putting a DIRECTORY where the one writer puts
-/// its part, which is the cheapest way to make the write fail without
-/// depending on permissions (root may write anywhere), a full disk or a
-/// mocked filesystem.
+/// The failure is forced by a memory ceiling the document is past, which
+/// is met with the part made and the document to be encoded: the cheapest way
+/// to make the write fail without depending on permissions (root may write
+/// anywhere), a full disk or a mocked filesystem.
 #[test]
 fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     let directory = Scratch::new("save-atomic");
@@ -650,13 +650,12 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     app.write_autosave();
     assert!(wrote_a_net(&app), "the fixture needs a crash net to protect");
 
-    // Where `save_project` will try to put its part.
-    let blocked = crate::files::InTheWay::of(&path);
-
+    let past = charged(&app) - 1;
+    with_ceiling(&mut app, past);
     app.save_project(&path);
 
     assert!(app.status.starts_with("could not write"), "a failed save reported: {}", app.status);
-    assert!(app.status.contains(".part is in the way: "), "{}", app.status);
+    assert!(app.status.contains("ceiling"), "{}", app.status);
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"the previous save, which must survive",
@@ -665,8 +664,19 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     assert!(app.unsaved, "a failed save cleared the unsaved marker");
     assert!(app.project_path.is_none(), "a failed save adopted the path anyway");
     assert!(wrote_a_net(&app), "a failed save deleted the crash net");
-    drop(blocked);
     assert!(no_part_in(&directory), "a failed save left its part");
+}
+
+/// A save whose file cannot even be begun, its folder being gone, fails by
+/// the same answer as any other, and puts the marker back.
+#[test]
+fn a_save_into_a_folder_that_is_gone_says_so() {
+    let directory = Scratch::new("save-folder-gone");
+    let mut app = app_with_unsaved_work();
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
+    app.save_project(&directory.join("gone").join("sculpt.hani"));
+    assert!(app.status.starts_with("could not write"), "{}", app.status);
+    assert!(app.unsaved && app.project_path.is_none());
 }
 
 /// A save over a file its person marked read-only is refused, as a write
@@ -743,12 +753,13 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     let first = open("first-recent");
     assert!(same_field(&first, &working), "the first save did not hold the work");
 
-    // More work, and a Save that cannot put its part down.
+    // More work, and a Save that is past the memory ceiling.
     press(&mut working, centre_of_viewport());
     release(&mut working);
     assert!(working.unsaved, "the second stroke changed nothing");
     assert!(!same_field(&first, &working), "the second stroke carved nothing");
-    let blocked = crate::files::InTheWay::of(&path);
+    let past = charged(&working) - 1;
+    with_ceiling(&mut working, past);
     update(&mut working, Message::SaveRequested);
     let _ = working.settle_saves();
 
@@ -758,7 +769,6 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
         working.status
     );
     assert!(working.unsaved, "a failed save cleared the unsaved marker");
-    drop(blocked);
     assert!(no_part_in(&directory), "the failed save left its part");
 
     assert!(same_field(&open("opened-recent"), &first), "the file is not the first save's work");

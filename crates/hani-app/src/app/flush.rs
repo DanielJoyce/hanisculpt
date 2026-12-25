@@ -51,7 +51,7 @@
 //! and whatever the settings store is still owed (a write that failed
 //! earlier is tried once more).
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
-//! the two actions that close the window (`PendingAction::closes_the_window`),
+//! the two actions that close the window (`PendingAction::closes`),
 //! by the restart once an update is installed, and by a replay that quits.
 //!
 //! **A gesture ends on the document it was made on.** Every swap of the
@@ -89,11 +89,11 @@ pub(super) fn done_by_a_person(message: &Message) -> bool {
 }
 
 impl PendingAction {
-    /// Whether carrying it out closes the window, so that what a close owes
+    /// The window that carrying it out closes, if it does: what a close owes
     /// is paid first. A match and not a list, so a new action is asked.
-    pub(super) fn closes_the_window(&self) -> bool {
+    pub(super) fn closes(&self) -> Option<iced::window::Id> {
         match self {
-            PendingAction::Quit(_) | PendingAction::Restart(_) => true,
+            PendingAction::Quit(id) | PendingAction::Restart(id) => Some(*id),
             PendingAction::NewSculpt
             | PendingAction::Open
             | PendingAction::OpenRecent(_)
@@ -101,7 +101,7 @@ impl PendingAction {
             | PendingAction::OpenFetched { .. }
             | PendingAction::RecoverAutosave
             | PendingAction::Import
-            | PendingAction::ImportRead(_) => false,
+            | PendingAction::ImportRead(_) => None,
         }
     }
 }

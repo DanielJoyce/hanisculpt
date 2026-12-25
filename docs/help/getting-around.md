@@ -708,8 +708,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   *saving* until it is down, and the `*` in the title, which marks work in
   no file, goes only then, and stays if you have changed something since.
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
-  the save; if it fails, they do not go ahead. A sculpt that takes more
-  than half the memory ceiling (below) is saved with the window held until
+  the save; if it fails, they do not go ahead. If the disk has not
+  answered within five seconds of your quitting, a card names what is not
+  written, and you can *Keep waiting* or *Close without waiting*; closing
+  leaves the last autosave, if there is one, to be offered at the next start.
+  A sculpt that takes more than half the memory ceiling (below) is saved with the window held until
   the file is down, and a change that would take the sculpt and the copy
   being written past the ceiling waits for the save first.
 - *Open* and *Import* ask about work not saved before you choose a file,

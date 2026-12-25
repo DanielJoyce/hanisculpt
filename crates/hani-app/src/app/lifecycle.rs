@@ -306,7 +306,7 @@ impl Hani {
     /// (`app/flush.rs`), before the question is asked: a release paid can
     /// make an undo entry, which is work to lose.
     pub(super) fn guard(&mut self, action: PendingAction) -> Task<Message> {
-        let flushed = if action.closes_the_window() { self.flush_settings() } else { Task::none() };
+        let flushed = if action.closes().is_some() { self.flush_settings() } else { Task::none() };
         if self.would_lose_work(&action) {
             // The prompt is about to draw over the viewport, and a menu left
             // open would sit on top of it.
