@@ -189,22 +189,64 @@ fn blur_on_one_side_leaves_the_wall_between() {
 }
 
 /// Of a wall masked through, one side taken off leaves the other, and the
-/// near half has nothing left in it for a carve to stop at.
+/// near half has nothing left in it for a carve to stop at. Whichever face is
+/// pressed, the voxels half way are its own.
 #[test]
 fn a_mask_through_is_taken_off_one_side() {
-    for thick in [2.0_f32, 3.0, 12.0] {
+    for (thick, up) in [2.0_f32, 3.0, 12.0].into_iter().flat_map(|thick| [(thick, 1), (thick, -1)])
+    {
         let mut volume = wall(thick);
-        let near = on(Vec3::Z * thick * 0.5, Vec3::Z);
+        let way = Vec3::Z * up as f32;
+        let near = on(way * thick * 0.5, way);
         volume.edit_mask(IVec3::splat(-OUT), IVec3::splat(OUT), |_, _, _| PROTECTED);
         full(&mut volume, MaskOp::Lower, MaskReach::OneSide, &near);
         for voxel in voxels().filter(|voxel| voxel.truncate().as_vec2().length() < 1.5) {
             let held = volume.mask().at(voxel);
-            if voxel.z < 0 {
-                assert_eq!(held, PROTECTED, "a wall of {thick}: the far side at {voxel}");
-            } else if (voxel.z as f32) <= thick * 0.5 {
-                assert!(held < 20, "a wall of {thick}: {held} left at {voxel}");
+            let above = voxel.z * up;
+            if above < 0 {
+                assert_eq!(held, PROTECTED, "a wall of {thick}, up {up}: the far side at {voxel}");
+            } else if above as f32 <= thick * 0.5 {
+                assert!(held < 20, "a wall of {thick}, up {up}: {held} left at {voxel}");
             }
         }
+    }
+}
+
+/// Where a surface has just turned away from the stamp, what is laid and what
+/// is taken off fades with the voxel's share of it, and does not end at once.
+#[test]
+fn a_mask_fades_where_the_surface_turns_away() {
+    let bare = solid(|at| at.length() - 18.0);
+    let stamp = on(Vec3::Z * 18.0, Vec3::Z);
+    let radius = 40.0;
+    let side = OneSide::found(&bare, &stamp, radius * VOXEL);
+    let one = OneSide::of(&side, radius * VOXEL, VOXEL);
+    let bricks: Vec<BrickCoord> =
+        crate::paint::field::bricks_between(IVec3::splat(-1), IVec3::splat(0)).collect();
+    let shares = one.of_bricks(&bare, &bricks);
+    for (op, first) in [(MaskOp::Raise, UNMASKED), (MaskOp::Lower, PROTECTED)] {
+        let [through, one] = [MaskReach::Through, MaskReach::OneSide].map(|reach| {
+            let mut volume = bare.duplicated(IVec3::ZERO);
+            volume.edit_mask(IVec3::splat(-OUT), IVec3::splat(OUT), |_, _, _| first);
+            stroke(&mut volume, op, reach, radius, &[stamp]);
+            volume
+        });
+        let laid = |volume: &Volume, voxel| f32::from(volume.mask().at(voxel).abs_diff(first));
+        let mut faded = 0;
+        for (coord, share) in bricks.iter().zip(&shares) {
+            for index in 0..BRICK_VOXELS {
+                let share = f32::from(share.at(index)) / 255.0;
+                let voxel = coord.origin() + crate::paint::field::local_of(index);
+                let all = laid(&through, voxel);
+                if !(0.1..=0.9).contains(&share) || all < 40.0 {
+                    continue;
+                }
+                let (is, want) = (laid(&one, voxel), all * share);
+                assert!((is - want).abs() <= 2.0, "{op:?} at {voxel}: {is}, not {want}");
+                faded += 1;
+            }
+        }
+        assert!(faded > 100, "{op:?}: {faded} voxels in the fade");
     }
 }
 

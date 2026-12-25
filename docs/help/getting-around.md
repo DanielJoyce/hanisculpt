@@ -246,9 +246,9 @@ Rest the pointer on a button to see what it does.
   round an edge and into a groove but not the back, so the back can be
   sculpted while the front stays. Unmasking and Shift's softening go by it
   too, and so does each side of a mirror. A stroke keeps what it began with.
-  A wall about one voxel thick has the same voxels on both its sides, so
-  masking one side of it holds some of the other: *finer*, in RESOLUTION,
-  gives it more.
+  A wall thinner than two voxels has too few to tell its sides apart: part
+  of the side masked may move, and some of the other is held. *Finer*, in
+  RESOLUTION, gives it more.
 - **Masking with a shape.** With the mask in hand, in Sculpt or Paint, the
   bar over the view offers **Brush**, **Line**, **Polyline**, **Curve**
   and **Freehand**. Brush paints the mask. The others are drawn
