@@ -722,7 +722,7 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// What the build on offer is called: `0.2.0-beta (build 1018)`, or
+    /// What the build on offer is called: `0.2.0 (build 1018)`, or
     /// `build 1018` where its version is not known.
     pub fn name(&self) -> String {
         match &self.version {
@@ -1564,7 +1564,7 @@ mod tests {
     fn a_build_is_named_by_its_version_where_there_is_one() {
         assert_eq!(parse_manifest(BODY, 0).expect("no version").version, None);
         for (given, read) in [
-            ("0.2.0-beta", Some("0.2.0-beta")),
+            ("0.2.0", Some("0.2.0")),
             ("0.1.1", Some("0.1.1")),
             ("two words", None),
             ("", None),
@@ -2232,8 +2232,8 @@ mod tests {
             key_epoch: 0,
         };
         assert_eq!(up.headline(), "build 1018 is out");
-        let named = Offer { version: Some("0.2.0-beta".to_string()), ..up };
-        assert_eq!(named.headline(), "0.2.0-beta (build 1018) is out");
+        let named = Offer { version: Some("0.2.0".to_string()), ..up };
+        assert_eq!(named.headline(), "0.2.0 (build 1018) is out");
 
         // A rollback offers a LOWER ordinal. It must not read as an upgrade.
         let down = Offer {
@@ -2250,7 +2250,7 @@ mod tests {
 
         let bad = Offer {
             build: 1031,
-            version: Some("0.2.0-beta".to_string()),
+            version: Some("0.2.0".to_string()),
             running: 1012,
             known_bad: true,
             requires_reinstall: false,

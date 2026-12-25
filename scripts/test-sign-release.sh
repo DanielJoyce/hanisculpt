@@ -164,8 +164,8 @@ rule "the next build has its own number after a rollback" signs 1007 live 10070 
 rule "a run that is run again takes the next number" signs 1007 live 10071 0
 rule "with no version given the manifest has none" lacks "version = "
 keep
-rule "a version that is given is in the manifest" signs 1007 live 10072 0 --version 0.2.0-beta
-rule "as it was given" grep -qx "version = 0.2.0-beta" "$live"
+rule "a version that is given is in the manifest" signs 1007 live 10072 0 --version 0.2.0
+rule "as it was given" grep -qx "version = 0.2.0" "$live"
 rule "a version that is none is refused" refuses "must be a version" 1007 live 0 --version "two words"
 again
 rule "a key of another epoch is refused" refuses "not the secret half" 1007 live 1
