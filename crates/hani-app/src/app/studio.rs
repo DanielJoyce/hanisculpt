@@ -276,19 +276,6 @@ impl StudioState {
         Brush { radius: brush.radius * share, ..brush }
     }
 
-    /// Keep what the stamps' copies of the field cost, for a timing. See
-    /// `what_a_row_of_stamps_costs` in `app/replay.rs`.
-    #[cfg(test)]
-    pub(super) fn measure_stamps(&mut self) {
-        self.gesture.measure(true);
-    }
-
-    /// What the stamps' copies cost since this was last asked.
-    #[cfg(test)]
-    pub(super) fn take_stamp_cost(&mut self) -> hani_core::brush::stamp::StampCost {
-        self.gesture.take_cost()
-    }
-
     /// Back to the classic brush: no amounts of its own, no flat middle,
     /// no stamp. The Round shape stays, which is the falloff the tool in
     /// hand was set to and its own (issue 446, `app/tool_own.rs`).

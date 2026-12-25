@@ -16,7 +16,7 @@
 
 use glam::IVec3;
 
-use super::side_write::SideBrick;
+use super::side_write::GridBrick;
 use super::{Held, Volume};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, brick_index};
 
@@ -136,7 +136,7 @@ impl Altered {
     }
 
     /// The same of a brick of the mask or of the paint.
-    pub(crate) fn of_side<B: SideBrick>(
+    pub(crate) fn of_side<B: GridBrick>(
         coord: BrickCoord,
         was: Option<&B>,
         is: Option<&B>,
@@ -186,6 +186,12 @@ impl<'a, T: Copy> Rows<'a, T> {
 #[inline]
 pub(crate) fn row_at<T>(values: &[T], index: usize) -> &Row<T> {
     values[index..].first_chunk().expect("a row is whole in its brick")
+}
+
+/// The same row, to write.
+#[inline]
+pub(super) fn row_to_write<T>(values: &mut [T], index: usize) -> &mut Row<T> {
+    values[index..].first_chunk_mut().expect("a row is whole in its brick")
 }
 
 impl Volume {

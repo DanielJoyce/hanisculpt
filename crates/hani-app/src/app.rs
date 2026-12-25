@@ -2556,7 +2556,7 @@ impl Hani {
             renaming: None,
             row_drag: None,
         };
-        app.remesh_dirty();
+        app.draw_the_starting_ball();
         // Otherwise the overlay reports a zero byte budget until the first
         // stroke happens to refresh it.
         app.history_stats = app.history.stats();

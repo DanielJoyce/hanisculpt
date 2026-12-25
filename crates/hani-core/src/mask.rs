@@ -15,11 +15,11 @@
 //! **Not inside `Brick`**, and each of these three is fatal on its own.
 //! `Volume::record_for_undo` clones the whole brick, so a mask carried inside
 //! one would ride every ordinary sculpt stroke's undo entry whether or not the
-//! mask changed. `Volume::undo_promotion` removes a brick entirely when no
-//! DISTANCE changed, so a stamp that touched a brick without moving the surface
-//! would silently delete its mask. And a mask over empty space is exactly what
-//! stops Draw growing material there, so the mask has to exist where no field
-//! brick does -- inside `Brick` that would mean a 128 KB field allocation per
+//! mask changed. A field brick that holds one DISTANCE throughout is one number,
+//! and a stamp that leaves it so leaves it a number, so a mask over it would
+//! have nowhere to be. And a mask over empty space is exactly what stops Draw
+//! growing material there, so the mask has to exist where no field brick does
+//! -- inside `Brick` that would mean a 128 KB field allocation per
 //! masked empty brick, appearing in the brick census, the memory guard and the
 //! save file as geometry that is not there.
 //!
@@ -83,7 +83,7 @@ use crate::tally::{self, Grid};
 use crate::volume::corners::{corner_weights, corners_at_cells};
 use crate::volume::kept::KeptBricks;
 use crate::volume::plan::Visit;
-use crate::volume::side_write::{Recorded, write_bricks};
+use crate::volume::side_write::{Bricks, Recorded, write_bricks};
 use crate::volume::{Altered, VolumeStats};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
@@ -626,8 +626,8 @@ impl MaskField {
     /// **A brick the box clipped but never changed is left exactly as it was**,
     /// promotion included. Without that rollback a stroke's bounding cube turns
     /// the rim of empty bricks it grazes into 32 KB allocations and undo entries
-    /// for bricks nothing touched -- which is the same trap
-    /// [`crate::Volume::undo_promotion`] exists for on the field side, and it
+    /// for bricks nothing touched -- the trap the field's writers keep out of by
+    /// opening a brick at its first change (`volume/side_write.rs`), and it
     /// bites harder here because a mask brush is normally painting over empty
     /// space.
     pub(crate) fn edit_brick(

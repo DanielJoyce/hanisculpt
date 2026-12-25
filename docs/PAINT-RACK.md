@@ -151,6 +151,19 @@ resample, a copy, a split (each half keeps its own share of each layer).
 A merge of two bodies takes the other body's stack, flattened, into this
 one's active layer: two stacks do not line up layer for layer.
 
+**A Move copies the paint and does not blend it,** so that an edge stays an
+edge and a finish's code a code. Each lock of one leaves the paint of a voxel
+up to half a voxel, on each axis, from where its material went. That is kept
+beside the layers, one for all of them (`paint/drift.rs`), and the next lock
+takes the paint whose place with it is nearest. So after any number of small
+moves the paint is close to where one copy would leave it, but where the
+material was squeezed and then stretched again: what is squeezed onto fewer
+voxels is lost there. What is kept is of the paint that drifted. Any other
+stroke that changes the paint of a layer, whatever tool it is, puts it back to
+none there and two voxels round, at its end and in its own undo entry. It is
+not in the project file, a turn or a resample starts without, and taking a
+layer away leaves it as it was.
+
 **Undo.** A stroke records the bricks of each layer it changed, by the
 layer's id. A change to the stack (add, duplicate, delete, move, merge,
 flatten, a name, blend, opacity, eye or lock) is one entry holding the

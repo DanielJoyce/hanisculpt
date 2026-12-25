@@ -77,6 +77,7 @@ use rustc_hash::FxHashMap;
 use crate::body::{Document, Node, NodeId, NodeMeta};
 use crate::brick::{Brick, BrickCoord, StoredBrick};
 use crate::mask::{MaskBrick, MaskField};
+use crate::paint::drift::PriorDrifts;
 use crate::paint::field::PaintBrick;
 use crate::volume::Volume;
 
@@ -155,6 +156,9 @@ pub struct StrokeEdit {
     /// two and not among `from_parts`' arguments: see
     /// [`StrokeEdit::with_paints`].
     paints: PriorPaints,
+    /// The prior drift of each brick whose drift changed
+    /// ([`crate::paint::drift`]), on the same terms.
+    drifts: PriorDrifts,
     polarity: Option<bool>,
     bytes: usize,
 }
@@ -234,7 +238,7 @@ impl StrokeEdit {
     ) -> Self {
         let bytes = bricks.iter().map(|(_, brick)| prior_bytes(brick.as_ref())).sum::<usize>()
             + masks.iter().map(|(_, brick)| mask_prior_bytes(brick.as_ref())).sum::<usize>();
-        Self { bricks, masks, paints: Vec::new(), polarity, bytes }
+        Self { bricks, masks, paints: Vec::new(), drifts: Vec::new(), polarity, bytes }
     }
 
     /// This edit, holding the prior paint of the bricks whose paint changed
@@ -259,6 +263,24 @@ impl StrokeEdit {
     /// [`StrokeEdit::into_parts`].
     pub(crate) fn take_paints(&mut self) -> PriorPaints {
         std::mem::take(&mut self.paints)
+    }
+
+    /// This edit, holding the prior drift of the paint as well.
+    pub(crate) fn with_drifts(mut self, drifts: PriorDrifts) -> Self {
+        self.bytes += drifts
+            .iter()
+            .map(|(_, brick)| {
+                size_of::<(BrickCoord, Option<PaintBrick>)>()
+                    + brick.as_ref().map_or(0, PaintBrick::heap_bytes)
+            })
+            .sum::<usize>();
+        self.drifts = drifts;
+        self
+    }
+
+    /// Take the prior drift out, as [`StrokeEdit::take_paints`] the paint.
+    pub(crate) fn take_drifts(&mut self) -> PriorDrifts {
+        std::mem::take(&mut self.drifts)
     }
 
     /// How many bricks' paint this edit holds.
