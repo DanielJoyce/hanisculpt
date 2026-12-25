@@ -181,18 +181,21 @@ before anything is uploaded.
 
 Four mechanisms, in the order they should be reached for:
 
-1. **Delete `latest.conf.minisig2` from the release, and leave `latest.conf`.**
+1. **Delete `latest.conf.minisig2` from the release.**
    No key, no command line, no build: a browser and thirty seconds. Clients get
-   a 404 for the signature and fall silent. Leave `latest.conf`: the next
-   manifest counts on from the number in it, and without it the count starts
-   again at 1, which every updated copy refuses in silence. The stop lasts until
+   a 404 for the signature and fall silent. The next manifest's number does not
+   depend on what is left there: it is never below the build's own, and an
+   unsigned `latest.conf` is not counted from. The stop lasts until
    the next build is signed, at the next merge that changes code, unless the key
    is taken away too (4). This is the emergency stop, it is the only one a
    co-maintainer can perform, and it is the only one available when I am
    unreachable.
 2. **Publish the next manifest naming the last good build.** Everyone walks
    backwards. This works only because payloads are stamped with their build
-   ordinal and five sets of them are retained.
+   ordinal and five sets of them are retained. After 1 there is no signed
+   manifest to count on from, and the script asks for the last number:
+   `--after-seq N`, with the N of "published seq N" in the log of the last
+   run that signed.
 3. **`minimum_build`.** Warns every client below a named build, naming both
    numbers. It never blocks launching: refusing to start a sculpting
    application that someone already has installed is worse than the bug.

@@ -421,6 +421,9 @@ jobs:
           echo "attaching:"; echo "$files"
           echo "payloads:"; echo "${payloads:-none}"
 
+          # Before anything on the release is changed: an old run, run again.
+          HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh check "$HANI_BUILD"
+
           cat > notes.md <<'NOTES'
           ## Download
 
@@ -561,10 +564,12 @@ jobs:
           # republishing an ordinal that already exists -- which is a bug worth
           # failing on, not something to overwrite. It is also what lets the
           # signed manifest name an immutable object: `latest.conf` is then the
-          # only mutable thing in the release.
+          # only mutable thing in the release. The script takes one that is
+          # there already with the same bytes, so that a run whose signing
+          # failed can be run again ("Re-run failed jobs"; issue 734).
           if [ -n "$payloads" ]; then
             # shellcheck disable=SC2086
-            gh release upload beta $payloads --repo "$R"
+            HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh upload "$HANI_BUILD" $payloads
           fi
 
           # **Move the `beta` tag to the commit these assets were built from.**
@@ -615,6 +620,9 @@ jobs:
           live_build=$(gh release download beta --repo "$R" --pattern latest.conf \
                          --output - 2>/dev/null | sed -n 's/^build *= *//p' | head -1 || true)
           echo "live manifest names build: ${live_build:-none}"
+          # Not read is not "none": what must be kept is then not known, so
+          # nothing is swept. The next run that can read it catches up.
+          [ -n "$live_build" ] || KEEP=1000
 
           # Every build-stamped payload, newest ordinal first. **Both spellings**
           # -- `update-<n>-…` is what this workflow publishes now, and

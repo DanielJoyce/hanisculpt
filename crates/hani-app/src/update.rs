@@ -426,9 +426,6 @@ fn verify_against(
     if manifest.key_epoch != signed_by {
         return Err(Refusal::EpochDisagrees { declared: manifest.key_epoch, signed_by });
     }
-    if manifest.seq > MAX_SEQ {
-        return Err(Refusal::SeqImplausible(manifest.seq));
-    }
     Ok(manifest)
 }
 
@@ -483,6 +480,9 @@ fn parse_manifest(text: &str, _signed_by: u32) -> Result<Manifest, Refusal> {
     };
 
     let seq = number("seq")?;
+    if seq > MAX_SEQ {
+        return Err(Refusal::SeqImplausible(seq));
+    }
     let build = number("build")?;
     let minimum_build = number("minimum_build")?;
     let key_epoch = u32::try_from(number("key_epoch")?)
@@ -1663,10 +1663,11 @@ mod tests {
 
     #[test]
     fn an_implausible_seq_is_refused() {
-        let text = BODY.replace("seq = 7", &format!("seq = {}", MAX_SEQ + 1));
-        // Parsing alone does not enforce it; the check lives in the verify path.
-        let parsed = parse_manifest(&text, 0).unwrap();
-        assert!(parsed.seq > MAX_SEQ);
+        let saying =
+            |seq: u64| parse_manifest(&BODY.replace("seq = 7", &format!("seq = {seq}")), 0);
+        assert_eq!(saying(MAX_SEQ).expect("the largest there may be").seq, MAX_SEQ);
+        let refusal = saying(MAX_SEQ + 1).expect_err("one more than that");
+        assert!(matches!(refusal, Refusal::SeqImplausible(_)), "got {refusal:?}");
     }
 
     #[test]

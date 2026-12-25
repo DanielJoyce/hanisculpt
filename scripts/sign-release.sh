@@ -21,6 +21,10 @@
 # beside the secret one, and every signature is checked against it: first one
 # over a line of no meaning, before anything is downloaded, then the manifest's.
 #
+# **"Not there" and "no answer" are two things.** What is on the release is
+# asked once, as a list. What the list names and cannot be fetched stops the
+# script; only what it does not name counts as absent.
+#
 # Usage:
 #   scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
 #
@@ -30,6 +34,7 @@
 #   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
 #                               and declare epoch N (default 0, the live key)
 #   --no-attestation            skip `gh attestation verify` -- see below
+#   --after-seq N               count from N, and not from the live manifest
 #
 # `--requires-reinstall` has no default on purpose. It is the manifest field
 # that says "this build cannot be reached by replacing one file", and forgetting
@@ -49,11 +54,6 @@ set -euo pipefail
 REPO="${HANI_RELEASE_REPO:-DanielJoyce/hanisculpt}"
 TAG=beta
 
-# The client rejects any seq above this (a compiled-in constant, so that it
-# bounds a poisoned floor even on a fresh install). Signing one above it would
-# publish a manifest that every copy in the field refuses, silently.
-MAX_SEQ=1000000
-
 die() { echo "$*" >&2; exit 1; }
 is_number() { [[ "$1" =~ ^[0-9]+$ ]]; }
 
@@ -67,6 +67,8 @@ scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
                               and declare epoch N (default 0, the live key)
   --no-attestation            skip `gh attestation verify`
+  --after-seq N               count from N, the last seq known to be ours, and
+                              not from the live manifest
   --yes                       do not ask; for CI, which has nobody to ask
   --secret-key PATH           sign with this key instead of ~/.minisign/...
 USAGE
@@ -79,6 +81,7 @@ REQUIRES_REINSTALL=""
 MINIMUM_BUILD=0
 KEY_EPOCH=0
 ATTEST=1
+AFTER_SEQ=""
 # Non-interactive, for the release workflow. A human running this still gets the
 # manifest printed and the typed confirmation; only CI skips it, and only
 # because there is nobody there to type.
@@ -92,6 +95,8 @@ while [ $# -gt 0 ]; do
         --key-epoch)          KEY_EPOCH="${2:-}"; shift 2 ;;
         --no-attestation)     ATTEST=0; shift ;;
         --yes)                ASSUME_YES=1; shift ;;
+        --after-seq)          AFTER_SEQ="${2:-}"; shift 2
+                              is_number "$AFTER_SEQ" || die "--after-seq must be a number, got '$AFTER_SEQ'" ;;
         --secret-key)         SECRET_KEY_OVERRIDE="${2:-}"; shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         -*)                   usage >&2; die "unknown option: $1" ;;
@@ -141,9 +146,16 @@ done
 [ -f "$SECRET_KEY" ] || die "no secret key at $SECRET_KEY"
 
 [ -f "$UPDATER" ] || die "no $UPDATER, so there is no telling what a copy would accept"
-public_key=$(sed -n '/^const TRUSTED_KEYS/,/^];/s|^ *('"$KEY_EPOCH"', "\([A-Za-z0-9+/=]*\)"),$|\1|p' "$UPDATER")
+# Each trusted key, as "epoch key".
+trusted_keys=$(sed -n '/^const TRUSTED_KEYS/,/^];/s|^ *(\([0-9]*\), "\([A-Za-z0-9+/=]*\)"),$|\1 \2|p' "$UPDATER")
+public_key=$(awk -v epoch="$KEY_EPOCH" '$1 == epoch { print $2 }' <<<"$trusted_keys")
 [[ "$public_key" =~ ^[A-Za-z0-9+/=]+$ ]] \
     || die "found no one key for epoch $KEY_EPOCH in TRUSTED_KEYS of $UPDATER; no copy would accept this"
+
+# The client rejects any seq above this, so signing one would publish a manifest
+# that every copy in the field refuses, silently.
+MAX_SEQ=$(sed -n 's/^const MAX_SEQ: u64 = \([0-9_]*\);$/\1/p' "$UPDATER" | tr -d _)
+is_number "$MAX_SEQ" || die "found no MAX_SEQ in $UPDATER"
 
 # A signing script that cannot ask a question must not sign.
 [ "$ASSUME_YES" -eq 1 ] || [ -t 0 ] \
@@ -187,30 +199,95 @@ echo "trying the key of epoch $KEY_EPOCH against the one in update.rs"
 echo "a line signed to try the key, and nothing else" > "$work/key-check"
 sign "$work/key-check"
 
-# --- the seq, read out of the live manifest ----------------------------------
-#
-# `seq` counts MANIFESTS. `build` counts CI runs. They are different number
-# spaces and are deliberately allowed to diverge: a rollback publishes seq+1
-# naming an older build, which is legal and is mechanism 2 for stopping a bad
-# build. The client refuses a lower seq and accepts a lower build.
+# --- what is on the release --------------------------------------------------
 
-live_seq=0
-if gh release download "$TAG" --repo "$REPO" --pattern latest.conf \
-        --dir "$work/live" >/dev/null 2>&1; then
-    # Only a numeric seq is accepted. A latest.conf that exists but does not
-    # parse must NOT fall back to "there is no live manifest, start at 1" --
-    # that would publish a seq below the floor every installed copy has already
-    # persisted, and every one of them would refuse it for ever, silently.
-    live_seq=$(sed -n 's/^[[:space:]]*seq[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' \
+assets=$(gh api "repos/$REPO/releases/tags/$TAG" \
+    --jq '.assets[] | select(.state == "uploaded") | .name') \
+    || die "GitHub did not say what is on $REPO@$TAG; nothing was signed. Run this again"
+listed() { grep -qxF -- "$1" <<<"$assets"; }
+fetch() { # NAME DIR
+    gh release download "$TAG" --repo "$REPO" --pattern "$1" --dir "$2" >/dev/null \
+        || die "$1 is on $REPO@$TAG and could not be fetched; nothing was signed. Run this again"
+}
+
+# --- the seq -----------------------------------------------------------------
+#
+# `seq` counts MANIFESTS and only rises: a copy refuses one that is not above
+# the last it took. A rollback publishes a higher seq naming an older build,
+# which is legal and is mechanism 2 for stopping a bad build.
+#
+# It is the greater of the last one + 1 and the build's number. The number only
+# rises too, so the count goes on without a live manifest to read: after one was
+# deleted, or after an upload that died between deleting and writing.
+#
+# **The live manifest is counted from only when one of our keys signed it.**
+# Whoever can write to the release can put a number there without a key, and
+# counting from it would sign that number + 1, up to MAX_SEQ and the end of the
+# channel.
+
+stop_counting() { # WHY
+    die "$1
+Nothing was signed. The release workflow gets past this once latest.conf and
+latest.conf.minisig2 are deleted from the release. By hand, --after-seq N
+counts from N: the last that was ours is in the log of the last run that
+signed, as \"published seq N\"."
+}
+
+last_seq=0
+believed=0
+if [ -n "$AFTER_SEQ" ]; then
+    last_seq=$AFTER_SEQ
+    believed=1
+    echo "counting from seq $last_seq, as told"
+elif listed latest.conf; then
+    fetch latest.conf "$work/live"
+    live_seq=$(sed -n 's/^[[:space:]]*seq[[:space:]]*=[[:space:]]*\([0-9]\{1,9\}\)[[:space:]]*$/\1/p' \
         "$work/live/latest.conf" | head -1)
-    [ -n "$live_seq" ] || die "the live latest.conf has no readable 'seq' line; refusing to guess one"
-    echo "live manifest: seq = $live_seq"
+    [ -n "$live_seq" ] || stop_counting "the live latest.conf has no readable 'seq' line"
+    live_seq=$((10#$live_seq))
+
+    live_epoch=""
+    if listed latest.conf.minisig2; then
+        fetch latest.conf.minisig2 "$work/live"
+        while read -r epoch key; do
+            if minisign -V -q -P "$key" -m "$work/live/latest.conf" \
+                    -x "$work/live/latest.conf.minisig2" >/dev/null 2>&1; then
+                live_epoch=$epoch
+            fi
+        done <<<"$trusted_keys"
+    fi
+
+    if [ -z "$live_epoch" ]; then
+        # Two halves of two manifests, after an upload that died; the signature
+        # deleted, to stop a bad build; or somebody else's.
+        [ "$live_seq" -lt "$BUILD" ] \
+            || stop_counting "the live latest.conf says seq $live_seq, not below build $BUILD, and no key of ours signed that"
+        echo "::warning::no key of ours signed the live manifest (seq $live_seq), so it is not counted from"
+    elif [ "$live_epoch" -gt "$KEY_EPOCH" ]; then
+        die "the live manifest is signed at epoch $live_epoch: a copy that took it refuses epoch $KEY_EPOCH for ever; nothing was signed"
+    elif [ "$live_epoch" -lt "$KEY_EPOCH" ]; then
+        # A copy drops its floor at a new epoch. What a leaked key signed must
+        # not have a say in the count of the key that replaces it.
+        believed=1
+        echo "live manifest: seq = $live_seq at epoch $live_epoch; the count starts anew at epoch $KEY_EPOCH"
+    else
+        last_seq=$live_seq
+        believed=1
+        echo "live manifest: seq = $live_seq"
+    fi
 else
-    echo "no live latest.conf on $REPO@$TAG -- treating this as the first signed release"
+    echo "no live latest.conf on $REPO@$TAG: the seq is the build's number"
 fi
 
-new_seq=$((live_seq + 1))
-[ "$new_seq" -gt "$live_seq" ] || die "new seq $new_seq would not be greater than the live $live_seq"
+# An older build's number may be below what copies have already taken.
+if [ "$believed" -eq 0 ]; then
+    newest=$(sed -nE 's/^update-([0-9]+)-.*$/\1/p' <<<"$assets" | sort -rn | head -1)
+    [ "${newest:-0}" -le "$BUILD" ] \
+        || stop_counting "build $BUILD is older than build $newest on the release, and there is no live manifest of ours to count from"
+fi
+
+new_seq=$((last_seq + 1))
+[ "$new_seq" -ge "$BUILD" ] || new_seq=$BUILD
 [ "$new_seq" -le "$MAX_SEQ" ] || die "new seq $new_seq exceeds MAX_SEQ ($MAX_SEQ); every client would refuse it"
 
 # --- payloads: download, attest, hash locally --------------------------------
@@ -246,10 +323,8 @@ for slug in linux-x86_64 windows-x86_64 macos-arm64; do
     # release matrix has fail-fast off precisely so a two-platform release is
     # publishable while the third is fixed. The client reads a missing block
     # the same way.
-    if ! gh release download "$TAG" --repo "$REPO" --pattern "$name" \
-            --dir "$work" >/dev/null 2>&1; then
-        if gh release download "$TAG" --repo "$REPO" --pattern "$legacy" \
-                --dir "$work" >/dev/null 2>&1; then
+    if ! listed "$name"; then
+        if listed "$legacy"; then
             echo "found $legacy (pre-rename build)"
             name="$legacy"
         else
@@ -258,6 +333,7 @@ for slug in linux-x86_64 windows-x86_64 macos-arm64; do
             continue
         fi
     fi
+    fetch "$name" "$work"
 
     file="$work/$name"
 
@@ -334,7 +410,7 @@ echo
 sed 's/^/    /' "$manifest"
 echo
 echo "  key:                $SECRET_KEY"
-echo "  seq:                $live_seq -> $new_seq"
+echo "  seq:                $last_seq -> $new_seq"
 echo "  platforms:          $found of 3"
 [ "$ATTEST" -eq 1 ] || echo "  provenance:         NOT CHECKED (--no-attestation)"
 [ "$REQUIRES_REINSTALL" -eq 0 ] || echo "  requires_reinstall: 1 -- clients will NOT self-update to this build"
