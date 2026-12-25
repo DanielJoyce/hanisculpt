@@ -123,6 +123,8 @@ walk! {
     Message::BugReportDismissed => Message::BugReportDismissed,
     Message::Frame => Message::Frame,
     Message::Wake => Message::Wake,
+    Message::CardLost => Message::CardLost,
+    Message::CardBack => Message::CardBack,
     Message::BrushKindChanged(_) => Message::BrushKindChanged(hani_core::BrushKind::Clay),
     Message::BrushRadiusChanged(_) => Message::BrushRadiusChanged(10.0),
     Message::BrushStrengthChanged(_) => Message::BrushStrengthChanged(0.5),
@@ -507,6 +509,8 @@ fn by_itself(message: &Message) -> bool {
         message,
         Message::Frame
             | Message::Wake
+            | Message::CardLost
+            | Message::CardBack
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
@@ -637,6 +641,8 @@ fn what_lets_rows_wait() {
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Wake
+                | Message::CardLost
+                | Message::CardBack
                 | Message::UpdateChecked(_)
                 | Message::GraphicsNamed(_)
                 | Message::Scale(
@@ -799,6 +805,8 @@ fn what_a_stroke_goes_on_past() {
                 // The clock, a device and the window.
                 | Message::Frame
                 | Message::Wake
+                | Message::CardLost
+                | Message::CardBack
                 | Message::GraphicsNamed(_)
                 | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
                 // An answer that changes nothing in hand.

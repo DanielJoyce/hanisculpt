@@ -131,9 +131,9 @@ impl Hani {
 
     /// The card, answered.
     pub(super) fn close_answered(&mut self, choice: CloseChoice) -> Task<Message> {
-        let Some(id) = self.window_waiting_to_close() else {
+        if self.window_waiting_to_close().is_none() {
             return Task::none();
-        };
+        }
         match choice {
             CloseChoice::Wait => {
                 self.saves.close = CloseWaits::AsTold;
@@ -150,7 +150,7 @@ impl Hani {
                     self.leave_to_the_host();
                     return flushed;
                 }
-                flushed.chain(iced::window::close(id))
+                flushed.chain(super::lifecycle::close_the_window())
             }
         }
     }

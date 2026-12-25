@@ -27,6 +27,7 @@
 mod app;
 mod breadcrumbs;
 mod camera;
+mod card;
 mod crash;
 mod cursor;
 mod curve;
@@ -97,12 +98,22 @@ const TABLET_LISTEN: std::time::Duration = std::time::Duration::from_secs(8);
 /// The window: no system title bar, Haniko's badge as its icon where the
 /// system shows one (`logo.rs`), and on Linux the app id the desktop entry
 /// is found by, which is how Wayland shows the badge (`desktop_entry.rs`).
+/// The window, at the start and when it is opened again (`app/lost_card.rs`).
 fn window_settings() -> iced::window::Settings {
     // Changed after it is made only on Linux.
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut settings = iced::window::Settings {
+        // No compositor title bar: the application draws its own, the way
+        // SindriCAD does, so there is one bar instead of two. `panel.rs`'s
+        // `header` carries the move, maximise, minimise and close that the
+        // decoration would have provided.
         decorations: false,
         icon: logo::window_icon(),
+        // The close button must not end the process on its own: unsaved work
+        // needs a prompt first. `Hani::subscription` picks the request up as
+        // `Message::CloseRequested` and is the only thing that closes the
+        // window from here on, so the two must be changed together.
+        exit_on_close_request: false,
         ..Default::default()
     };
     #[cfg(target_os = "linux")]
@@ -222,15 +233,6 @@ fn main() -> iced::Result {
         // The interface's own size over the system's: `app/ui_scale.rs`.
         .scale_factor(Hani::interface_scale)
         .antialiasing(true)
-        // The close button must not end the process on its own: unsaved work
-        // needs a prompt first. `Hani::subscription` picks the request up as
-        // `Message::CloseRequested` and is the only thing that closes the
-        // window from here on, so the two must be changed together.
-        .exit_on_close_request(false)
-        // No compositor title bar: the application draws its own, the way
-        // SindriCAD does, so there is one bar instead of two. `panel.rs`'s
-        // `header` carries the move, maximise, minimise and close that the
-        // decoration would have provided.
         .window(window_settings())
         .run()
 }

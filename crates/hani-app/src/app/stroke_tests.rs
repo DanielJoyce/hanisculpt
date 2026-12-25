@@ -1295,7 +1295,7 @@ fn a_mirror_restored_from_a_file_the_body_does_not_straddle_is_turned_off() {
     let mut off_centre = Volume::new(app.doc.voxel_size());
     off_centre.seed_sphere(Vec3::new(80.0, 0.0, 0.0), 10.0);
     off_centre.mark_everything_dirty();
-    app.doc = Document::from_volume(off_centre);
+    app.doc = Document::from_volume(off_centre).into();
     app.publish_visibility();
     app.remesh_dirty();
 

@@ -405,6 +405,8 @@ impl Message {
             // the turn picture are nobody's doing either: a hover is the
             // pointer moving, and writes nothing.
             Message::Wake
+            | Message::CardLost
+            | Message::CardBack
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
