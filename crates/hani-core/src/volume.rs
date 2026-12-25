@@ -13,7 +13,7 @@ use crate::brick::{
     NARROW_BAND, OUTSIDE, StoredBrick, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
@@ -53,6 +53,10 @@ pub(crate) mod kept;
 // See `volume/side_write.rs`.
 pub(crate) mod side_write;
 
+// How a vertex reads the mask, the paint and the finish round it. See
+// `volume/corners.rs`.
+pub(crate) mod corners;
+
 // The doors an edit of the mask goes through. See `volume/mask_edit.rs`.
 mod mask_edit;
 
@@ -83,6 +87,10 @@ mod marks_tests;
 // `volume/mask_edit_tests.rs`.
 #[cfg(test)]
 mod mask_edit_tests;
+
+// The mask is drawn where it is held. See `volume/mask_drawn_tests.rs`.
+#[cfg(test)]
+mod mask_drawn_tests;
 
 // A body made from another keeps what was set on it. See
 // `volume/made_into_tests.rs`.
@@ -1364,7 +1372,7 @@ impl Volume {
     /// **It marks NOTHING dirty, and that is the payoff of resolving polarity
     /// in the shader rather than baking it into the mesh.** The vertex
     /// attribute carries the STORED byte -- see
-    /// [`crate::MaskField::bytes_at_cells`] -- and `Uniforms::mask_inverted`
+    /// [`crate::MaskField::bytes_weighted_at_cells`] -- and `Uniforms::mask_inverted`
     /// resolves it per draw, so an Invert is one word written to the GPU
     /// instead of a whole-body remesh: 71 ms on the reference dragon and
     /// roughly 475 ms at the brick count the mesh pool is sized for.
@@ -1656,10 +1664,12 @@ impl Volume {
     /// **It also fills [`BrickMesh::mask`], and that is the whole reason the
     /// mask lives inside the volume** rather than beside it: this function
     /// takes only `&self`, so there is no expression that could hand one body's
-    /// mesher another body's mask. The apron is not widened to carry it -- the
-    /// lookup is by world cell, which is an exact identity for a vertex and is
-    /// shared by both bricks either side of a seam, so there is no halo to
-    /// gather and no step at a brick boundary. See [`crate::mask`].
+    /// mesher another body's mask. The apron does not carry it: the eight
+    /// voxels round a vertex are looked up by where they are in the world, so
+    /// both bricks either side of a seam read the same eight and there is no
+    /// step there. They are in the apron's box, no further out than the field
+    /// is read, so what an edit marks for the remesh covers them
+    /// ([`crate::mesh::MESH_REACH`]). See `volume/corners.rs`.
     pub fn mesh_brick(&self, coord: BrickCoord, scratch: &mut MeshScratch, out: &mut BrickMesh) {
         if self.neighbourhood_has_no_surface(coord) {
             out.clear();
@@ -1680,7 +1690,18 @@ impl Volume {
             return;
         }
         mesh_apron(&scratch.apron, coord, self.voxel_size, &mut scratch.surface_nets, out);
-        self.mask.bytes_at_cells(coord, &out.cells, &mut out.mask);
+        if out.vertices.is_empty() {
+            return;
+        }
+        let finishing = self.layers.has_varnish() && !self.layers.finish().is_empty();
+        let painted = !self.display_paint().is_empty();
+        // Where each vertex is in its cell, which a body with no mask and no
+        // paint has no use for.
+        scratch.within.clear();
+        if painted || finishing || !self.mask.stores_nothing() {
+            within_cells(scratch.apron.samples(), &scratch.surface_nets, &mut scratch.within);
+        }
+        self.mask.bytes_weighted_at_cells(coord, &out.cells, &scratch.within, &mut out.mask);
         // The paint, free for a body with none.
         // The stack put together, which for one plain layer is that layer.
         // See `paint/layers.rs`.
@@ -1688,16 +1709,9 @@ impl Volume {
         // the cell, so a boundary between two paints is a blend and not a
         // staircase of triangles, and a soft edge is drawn where it was
         // laid. See `PaintField::rgba_weighted_at_cells`.
-        let finishing = self.layers.has_varnish() && !self.layers.finish().is_empty();
-        if self.display_paint().is_empty() && !finishing {
+        if !painted && !finishing {
             out.paint.resize(out.vertices.len(), crate::paint::field::BARE);
         } else {
-            let voxel_size = self.voxel_size;
-            scratch.within.clear();
-            scratch.within.extend(out.vertices.iter().zip(&out.cells).map(|(vertex, cell)| {
-                (Vec3::from_array(vertex.position) / voxel_size - cell.as_vec3())
-                    .clamp(Vec3::ZERO, Vec3::ONE)
-            }));
             self.display_paint().rgba_weighted_at_cells(
                 coord,
                 &out.cells,
@@ -4080,15 +4094,16 @@ mod tests {
         }
     }
 
-    /// One mask byte per vertex, taken from that vertex's own lattice cell.
+    /// One mask byte per vertex, blended from the eight voxels round it by how
+    /// near each is.
     ///
-    /// The attribute is what the viewport tints with, so a mesher that sampled
-    /// the wrong cell -- or sampled the brick's origin, or the position rather
-    /// than the cell -- would put the tint somewhere other than the protection
+    /// The attribute is what the viewport tints with, so a mesher that read
+    /// the wrong voxels would put the tint somewhere other than the protection
     /// it is reporting, and every gesture downstream would still behave
-    /// correctly. Nothing else in the workspace can see that.
+    /// correctly. That two bricks agree at a seam is
+    /// `volume/mask_drawn_tests.rs`'s to hold.
     #[test]
-    fn every_vertex_carries_the_stored_mask_byte_of_its_own_lattice_cell() {
+    fn every_vertex_carries_the_stored_mask_round_it() {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(Vec3::ZERO, 20.0);
         // Half the ball, so the meshed bricks straddle the mask's own edge.
@@ -4101,65 +4116,32 @@ mod tests {
 
         let mut protected = 0;
         let mut free = 0;
+        let mut mixed = 0;
         for coord in &coords {
             volume.mesh_brick(*coord, &mut scratch, &mut mesh);
             assert_eq!(mesh.mask.len(), mesh.vertices.len(), "brick {coord:?} is a byte short");
-            for (cell, byte) in mesh.cells.iter().zip(&mesh.mask) {
-                assert_eq!(
-                    *byte,
-                    volume.mask().byte_at(*cell),
-                    "brick {coord:?} sampled the wrong cell for {cell:?}"
+            for ((vertex, cell), byte) in mesh.vertices.iter().zip(&mesh.cells).zip(&mesh.mask) {
+                // The eight voxels of its cell, each by how near it is.
+                let near = Vec3::ONE - (Vec3::from_array(vertex.position) - cell.as_vec3());
+                let mut blend = 0.0;
+                for corner in 0..8 {
+                    let corner = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2 & 1);
+                    let weight = (corner.as_vec3() - near).abs().element_product();
+                    blend += weight * f32::from(volume.mask().byte_at(*cell + corner));
+                }
+                assert!(
+                    (f32::from(*byte) - blend).abs() < 0.51,
+                    "brick {coord:?} drew {byte} at {cell:?} where {blend} is held"
                 );
                 match *byte {
                     PROTECTED => protected += 1,
                     UNMASKED => free += 1,
-                    _ => {}
+                    _ => mixed += 1,
                 }
             }
         }
         assert!(protected > 0 && free > 0, "the fixture masked all or none of the surface");
-    }
-
-    /// **The tint is continuous across a brick seam**, and this is that claim at
-    /// the byte where the pixels can only agree or disagree with it.
-    ///
-    /// Two bricks that both emit a vertex at a shared seam derive its cell from
-    /// the same world coordinate, so they look up the same voxel. Sampling by
-    /// POSITION instead would split the pair -- the two bricks compute the same
-    /// seam vertex at different intermediate magnitudes and the results differ
-    /// in the last bits -- and the visible result is a hard line of mismatched
-    /// tint every 32 voxels.
-    #[test]
-    fn two_bricks_agree_about_the_mask_at_every_seam_cell_they_share() {
-        let mut volume = Volume::new(1.0);
-        volume.seed_sphere(Vec3::ZERO, 40.0);
-        // A gradient rather than a block, so a wrong cell by one voxel is a
-        // wrong byte rather than the same byte from the same flat region.
-        volume.edit_mask(IVec3::splat(-50), IVec3::splat(50), |cell, _, _| {
-            (cell.x.rem_euclid(255)) as u8
-        });
-
-        let mut scratch = MeshScratch::new();
-        let mut here = BrickMesh::default();
-        let mut next = BrickMesh::default();
-
-        let mut shared = 0;
-        for x in -1..=0 {
-            let coord = BrickCoord::new(x, 0, 0);
-            volume.mesh_brick(coord, &mut scratch, &mut here);
-            volume.mesh_brick(BrickCoord::new(x + 1, 0, 0), &mut scratch, &mut next);
-
-            let held: FxHashMap<IVec3, u8> =
-                here.cells.iter().copied().zip(here.mask.iter().copied()).collect();
-            for (cell, byte) in next.cells.iter().zip(&next.mask) {
-                let Some(other) = held.get(cell) else {
-                    continue;
-                };
-                assert_eq!(other, byte, "the two bricks disagree about cell {cell:?}");
-                shared += 1;
-            }
-        }
-        assert!(shared > 0, "the fixture found no seam vertex at all, so it proved nothing");
+        assert!(mixed > 0, "no vertex was between the two");
     }
 
     /// The STORED byte and never the resolved one, which is what makes Invert a
