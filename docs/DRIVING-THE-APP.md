@@ -198,6 +198,23 @@ back to Sculpt after one drag, so a second drag in the same script is a sculpt
 stroke on the model. That is easy to misread as the tool misbehaving. Re-arm
 between gestures.
 
+## Losing the graphics card on purpose
+
+A debug build started with `HANI_LOSE_CARD` set destroys its graphics device
+once, when it has drawn forty frames; draw a stroke or two to get there. No
+other build reads it.
+
+- `HANI_LOSE_CARD=between`: five seconds after that. Leave the window at
+  rest until then. It closes, opens again at the same size, and the status
+  line says "the graphics card stopped and was started again". The stroke is
+  there, and undo takes it back.
+- `HANI_LOSE_CARD=frame`: while that frame is drawn. The process ends with
+  the work in the crash net. Started a minute or more before, it starts again
+  by itself, says so on the status line, and *File > Recover* has the work.
+
+It writes the crash net and a report where the settings are, so give it a
+`HOME` and `XDG_*` folders of its own.
+
 ## What has been driven this way, and worked
 
 Arming the gizmo; dragging an axis arrow; dragging a per-axis scale box;

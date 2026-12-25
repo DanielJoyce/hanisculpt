@@ -75,6 +75,7 @@
 use iced::Task;
 
 use super::dropped_drag::Ending;
+use super::lost_card::Lendable;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
@@ -220,8 +221,8 @@ impl Hani {
     /// with it. Hands back the document put aside, and what the ending paid.
     pub(super) fn replace_document(
         &mut self,
-        next: impl FnOnce(&Self) -> Document,
-    ) -> (Document, Task<Message>) {
+        next: impl FnOnce(&Self) -> Lendable,
+    ) -> (Lendable, Task<Message>) {
         let paid = self.end_gestures();
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
@@ -247,7 +248,7 @@ impl Hani {
     pub(super) fn put_document(&mut self, doc: Document) {
         // Nobody wants a crash net of what goes. See `app/autosave.rs`.
         self.give_up_autosave();
-        let (_, paid) = self.replace_document(|_| doc);
+        let (_, paid) = self.replace_document(|_| doc.into());
         // An answer that let the document go was about the one that went.
         self.let_go = None;
         // And so was what it is kept as, and a question about its name.

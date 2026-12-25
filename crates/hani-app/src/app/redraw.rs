@@ -325,6 +325,7 @@ impl Hani {
             clock::rings(&self.redraw.clock).map(|()| Message::Wake),
             self.spacemouse.wakes().map(|()| Message::Wake),
             self.tablet.wakes().map(|()| Message::Wake),
+            crate::card::losses().map(|()| Message::CardLost),
         ];
         if frames {
             subscriptions.push(iced::window::frames().map(|_| Message::Frame));

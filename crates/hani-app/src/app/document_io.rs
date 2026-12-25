@@ -1013,7 +1013,7 @@ mod export_tests {
             volume.seed_sphere(Vec3::new(index as f32 * 48.0, 0.0, 0.0), 8.0);
             doc.add_body(format!("Body {}", index + 1), volume);
         }
-        app.doc = doc;
+        app.doc = doc.into();
         app.rebuild_everything();
         app
     }

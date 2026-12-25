@@ -1596,6 +1596,10 @@ pub enum Message {
     /// was drawing nothing. Not the user's doing: it passes every guard of
     /// `Hani::update`. See `app/redraw.rs`.
     Wake,
+    /// The graphics device is gone. See `app/lost_card.rs`.
+    CardLost,
+    /// The window is open again, on a new device.
+    CardBack,
     BrushKindChanged(BrushKind),
     BrushRadiusChanged(f32),
     BrushStrengthChanged(f32),

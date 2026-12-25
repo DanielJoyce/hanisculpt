@@ -825,7 +825,8 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
     assert!(app.verify_written(&path).is_ok(), "a file just written failed its own check");
 
     // One more body than the file on disk knows about.
-    app.doc.add_body("Body 2", hani_core::Volume::new(app.doc.voxel_size()));
+    let second = hani_core::Volume::new(app.doc.voxel_size());
+    app.doc.add_body("Body 2", second);
     let problem = app.verify_written(&path).expect_err("a stale file passed the check");
     assert!(problem.contains("2"), "the mismatch did not say what it found: {problem}");
 }
