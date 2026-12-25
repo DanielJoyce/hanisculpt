@@ -30,7 +30,8 @@
 //! 32 voxels, and "holds `INSIDE`" is a bit for each voxel, so a line is a
 //! `u32` ([`Lines`]). "And so does everything within reach" is that bit
 //! pattern worn away by the reach along each axis in turn, which along a line
-//! is shifts and ANDs of one word and across lines is ANDs of words. The 26
+//! is shifts and ANDs of one word and across lines is ANDs of words, each step
+//! taking in twice what the one before did ([`all_of`]). The 26
 //! bricks round it supply the voxels past its faces. For a brick that is a
 //! few thousand operations, against the thirty-two thousand voxels it can
 //! spare.
@@ -352,21 +353,17 @@ pub(crate) enum Around<'a> {
     Detail(&'a Lines),
 }
 
-impl Around<'_> {
-    #[inline]
-    fn line(&self, inside: bool, index: usize) -> u32 {
+impl<'a> Around<'a> {
+    /// The bits of its voxels that hold one end of the band, a line at a time.
+    fn bits(self, inside: bool) -> &'a Bits {
+        const ALL_BITS: &Bits = &[u32::MAX; DIM * DIM];
         match self {
             Around::Fill(value) => {
                 let end = if inside { INSIDE } else { OUTSIDE };
-                if *value == end { u32::MAX } else { 0 }
+                if value == end { ALL_BITS } else { &NO_BITS }
             }
-            Around::Detail(lines) => {
-                if inside {
-                    lines.inside[index]
-                } else {
-                    lines.outside[index]
-                }
-            }
+            Around::Detail(lines) if inside => &lines.inside,
+            Around::Detail(lines) => &lines.outside,
         }
     }
 }
@@ -379,11 +376,30 @@ impl Around<'_> {
 pub(crate) fn settled_lines(around: &[Around<'_>; 27], reach: i32, claim: Settled, out: &mut Bits) {
     debug_assert!((0..=MOST_REACH).contains(&reach));
     out.fill(0);
-    if claim.inside {
-        worn(reach as usize, out, |brick, line| around[brick].line(true, line));
+    for (claimed, inside) in [(claim.inside, true), (claim.outside, false)] {
+        // Most bricks of a body hold one of the two ends and not the other.
+        if claimed && around[13].bits(inside).iter().any(|bits| *bits != 0) {
+            let bits = around.map(|around| around.bits(inside));
+            worn(reach as usize, out, |brick, line| bits[brick][line]);
+        }
     }
-    if claim.outside {
-        worn(reach as usize, out, |brick, line| around[brick].line(false, line));
+}
+
+/// AND each of `lines` with the ones after it, so that it says what all of a
+/// `window` of them say, itself the first. The windows double: seven lines
+/// take three steps and not six. The last of `lines` have no whole window
+/// after them and are left as they come. `apart` is how many are between one
+/// and the next of its window.
+#[inline]
+fn all_of(lines: &mut [u32], window: usize, apart: usize) {
+    let mut whole = 1;
+    while whole < window {
+        let step = whole.min(window - whole);
+        let (to, by) = (lines.len() - step * apart, step * apart);
+        for at in 0..to {
+            lines[at] &= lines[at + by];
+        }
+        whole += step;
     }
 }
 
@@ -397,6 +413,7 @@ pub(super) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u
     // The brick's own lines and `reach` more on every side, which the
     // neighbours supply.
     let span = DIM + 2 * reach;
+    let window = 2 * reach + 1;
 
     // Which neighbour a line past the brick's own belongs to, and which of
     // that neighbour's lines it is.
@@ -412,7 +429,8 @@ pub(super) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u
 
     // Along the line first. Three bricks' lines side by side in one word,
     // voxel `x` at bit `x + reach`, then the AND of every window of
-    // `2 * reach + 1` bits, which leaves voxel `x`'s answer at bit `x`.
+    // `2 * reach + 1` bits, doubled as [`all_of`] does it, which leaves voxel
+    // `x`'s answer at bit `x`.
     let mut along = [0u32; MOST_SPAN * MOST_SPAN];
     for z in 0..span {
         let (brick_z, line_z) = across(z);
@@ -429,8 +447,11 @@ pub(super) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u
                 (left >> (DIM - reach)) | (own << reach) | (right << (DIM + reach))
             };
             let mut all = wide;
-            for shift in 1..=2 * reach {
-                all &= wide >> shift;
+            let mut whole = 1;
+            while whole < window {
+                let step = whole.min(window - whole);
+                all &= all >> step;
+                whole += step;
             }
             along[y + z * span] = all as u32;
         }
@@ -439,23 +460,15 @@ pub(super) fn worn(reach: usize, out: &mut Bits, row: impl Fn(usize, usize) -> u
     // Then across the lines of a plane, for the brick's own lines only, and
     // then across the planes.
     let mut plane = [0u32; DIM * MOST_SPAN];
-    for z in 0..span {
-        for y in 0..DIM {
-            let mut all = u32::MAX;
-            for line in &along[y + z * span..y + z * span + 2 * reach + 1] {
-                all &= *line;
-            }
-            plane[y + z * DIM] = all;
-        }
+    let plane = &mut plane[..DIM * span];
+    for (own, along) in plane.as_chunks_mut::<DIM>().0.iter_mut().zip(along.chunks_exact_mut(span))
+    {
+        all_of(along, window, 1);
+        own.copy_from_slice(&along[..DIM]);
     }
-    for z in 0..DIM {
-        for y in 0..DIM {
-            let mut all = u32::MAX;
-            for step in 0..=2 * reach {
-                all &= plane[y + (z + step) * DIM];
-            }
-            out[y + z * DIM] |= all;
-        }
+    all_of(plane, window, DIM);
+    for (out, all) in out.iter_mut().zip(&*plane) {
+        *out |= all;
     }
 }
 

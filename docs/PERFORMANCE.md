@@ -6182,11 +6182,12 @@ sculpted ball to 1.5 from 117 to 185 and from 4,511 to 3,192.
   ms: to 1.11 times 171, 172, 160 to 319, 323, 325, to 2 times 106, 96, 124 to
   143, 161, 140, to 3 times 101, 99, 107 to 116, 110, 116; on one thread 601,
   847 to 1,315, 1,277, then 366, 376 to 627, 461, then 322, 358 to 440, 370.
-  Rows of bits of the old field, made once, are issue 729. Finer, nothing is
+  Most of that is mended: the next section. Finer, nothing is
   done and nothing changed: the bricks kept and the sum of every bit are the
   same.
-- **A brick is asked whether all round it is at one end, before its voxels are
-  made, below twice the voxel only.** With the question and without it, least
+- **A brick was asked whether all round it is at one end, before its voxels were
+  made, below twice the voxel only.** It is not asked any more (the next
+  section). With the question and without it, least
   in ms on four threads, a throwaway switch on that ball: 295 and 377 to 1.11,
   195 and 200 to 1.5, 163 and 170 to 1.75, 125 and 124 to 2, 104 and 104 to 3.
   The review of pull request 722 measured it dearer than what it spares from 2
@@ -6198,6 +6199,53 @@ sculpted ball to 1.5 from 117 to 185 and from 4,511 to 3,192.
   and `surface_bounds`. A plate and a hollow do not, up to twice the voxel; from
   about 2.9 times both are up to a voxel or so too thick, their seeds being
   found from values cut short.
+
+### Which voxels are settled, found in fewer steps (2026-12-25, issue 729)
+
+Issue 729 took what a coarser resample had come to cost for its reading: the
+rows of bits, and the writing of the ends. Timers round the parts of it said
+otherwise. To 1.11 times on one thread, in ms summed over the bricks, of about
+1,100: the old field copied out 155, the new voxels worked out 265, their memory
+78, the rows of bits 37, the ends written under 1, and **467 in `settled_lines`**
+(`volume/settled.rs`), which says of each voxel whether all within a reach of it
+is at the same end. Every brush asks the same of each full brick under it. So it
+is the engine's to mend, and not the resample's (issue 667).
+
+- It looked at each of the `2 * reach` neighbours along each axis in turn. It
+  doubles what it has looked at now, so a reach of 3 takes three steps an axis
+  and not six, and one of 16 six and not 32; and a brick with nothing at one end
+  of the band is not asked about that end. 467 to 122 ms.
+- In the resample itself, the bits of a new brick are taken as it is made, and
+  one that came from one end of the band stays one value until some of its
+  voxels are known to differ. Before the first of these two this was worth
+  little (285 to 261 ms on four threads, within the noise on one). It is kept
+  for what it takes out: a second pass over every brick, and the question asked
+  round a brick with the bound on when it was worth asking.
+
+The rows "coarser: rippled" of `rebuild_costs`, new: a rippled ball of 30 mm at
+0.0625 mm, 4,686 full bricks. Release, before (dd4cc5ef) and after by turns, the
+least of seven runs on four threads and of five on one, in ms, load 2.0 to 2.8
+left by the runs before, on a cloud container of four processors:
+
+| Made coarser | Four threads, before | After | One thread, before | After |
+|---|---|---|---|---|
+| to 1.11 times | 299, 326, 308 | 211, 221, 211 | 1,132, 1,134 | 793, 775 |
+| to 1.5 times | 195, 214, 213 | 141, 165, 140 | 694, 729 | 533, 564 |
+| to 2 times | 138, 142, 145 | 104, 110, 116 | 511, 509 | 356, 413 |
+| to 3 times | 101, 107, 99 | 101, 98, 91 | 370, 364 | 312, 321 |
+
+The sum of every bit is the same in every row, and in those of the other two
+balls.
+
+**The brushes gain little.** `stroke_profile`, two runs of each by turns, ms a
+stamp: a Draw of 40 voxels 2.79 and 2.80 to 2.60 and 2.56. A Draw and a Smooth of
+12, a Smooth of 40, an Inflate and a Crease of 24 are within the noise.
+
+- **Tried and dropped:** the lines taken 32 at a time, for the compiler to do
+  several at once along them too. 128 ms against 122.
+- **Not done.** The resample still works out every voxel of a brick with any
+  surface in it, though most are at an end: copying and working out are now
+  more than half of it.
 
 ### A long work that stops, and lands in a frame (issue 679, 2026-12-25)
 
