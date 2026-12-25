@@ -18,7 +18,8 @@
 //!
 //! **What a recording holds**: the pointer events of the viewport, where the
 //! frames fell between them, and at every press of the left button the
-//! camera and the brush in hand by its name, its size and its strength.
+//! camera, its lens among it, and the brush in hand by its name, its size
+//! and its strength.
 //! Events a frame are kept as they were, because how many events arrive
 //! between two frames is part of what is being measured.
 //!
@@ -39,10 +40,11 @@ use iced::{Task, Vector};
 
 use super::phases::{self, Frame};
 use super::{DragKind, Hani};
+use crate::camera::Lens;
 use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
 
 /// The first line of a recording.
-const HEADING: &str = "hani-stroke 1";
+const HEADING: &str = "hani-stroke 2";
 
 /// Frames drawn before a replay begins, so that the model it plays on has
 /// been meshed, taken in by the renderer and drawn.
@@ -61,6 +63,7 @@ pub(super) enum Step {
         yaw: f32,
         pitch: f32,
         roll: f32,
+        lens: Lens,
     },
     /// The brush in hand at a press.
     Brush {
@@ -207,9 +210,13 @@ impl Step {
                 size[0],
                 size[1]
             ),
-            Step::Camera { target, distance, yaw, pitch, roll } => format!(
-                "camera {} {} {} {distance} {yaw} {pitch} {roll}",
-                target.x, target.y, target.z
+            Step::Camera { target, distance, yaw, pitch, roll, lens } => format!(
+                "camera {} {} {} {distance} {yaw} {pitch} {roll} {} {}",
+                target.x,
+                target.y,
+                target.z,
+                lens.fov_y,
+                flag(lens.orthographic)
             ),
             Step::Brush { radius, strength, name } => format!("brush {radius} {strength} {name}"),
         }
@@ -265,8 +272,16 @@ impl Step {
                 Step::Pointer(Pointed::Touch { finger, phase, at: [x, y], size: [w, h] })
             }
             "camera" => {
-                let [x, y, z, distance, yaw, pitch, roll] = numbers(&mut words)?;
-                Step::Camera { target: Vec3::new(x, y, z), distance, yaw, pitch, roll }
+                let [x, y, z, distance, yaw, pitch, roll, fov_y, orthographic] =
+                    numbers(&mut words)?;
+                Step::Camera {
+                    target: Vec3::new(x, y, z),
+                    distance,
+                    yaw,
+                    pitch,
+                    roll,
+                    lens: Lens { fov_y, orthographic: orthographic != 0.0 },
+                }
             }
             "brush" => {
                 let [radius, strength] = numbers(&mut words)?;
@@ -474,6 +489,7 @@ impl Hani {
                         yaw: self.camera.yaw,
                         pitch: self.camera.pitch,
                         roll: self.camera.roll,
+                        lens: self.camera.lens(),
                     },
                     Step::Brush {
                         radius: self.brush.radius,
@@ -580,8 +596,10 @@ impl Hani {
         match step {
             Step::Frame => {}
             Step::Pointer(pointed) => self.pointer_in(pointed.into()),
-            Step::Camera { target, distance, yaw, pitch, roll } => {
+            Step::Camera { target, distance, yaw, pitch, roll, lens } => {
                 self.flight = None;
+                // Before the distance, which a change of angle moves.
+                self.camera.set_lens(lens);
                 self.camera.target = target;
                 self.camera.distance = distance;
                 self.camera.yaw = yaw;
@@ -665,6 +683,7 @@ mod tests {
                     yaw: 0.5,
                     pitch: -0.25,
                     roll: 0.0,
+                    lens: Lens::of_degrees(30.0).orthographic(true),
                 },
                 Step::Brush { radius: 3.5, strength: 0.25, name: "CLAY STRIPS".to_string() },
                 Step::Pointer(Pointed::Modifiers { shift: true, control: false, alt: true }),
@@ -847,6 +866,7 @@ mod tests {
     /// The camera and the brush of a recording are taken up before its press.
     #[test]
     fn a_replay_takes_up_the_camera_and_the_brush() {
+        let lens = Lens::of_degrees(30.0).orthographic(true);
         let mut recording = Recording::drag(&ring(4, 30.0), SIZE, 1);
         let press = recording
             .steps
@@ -862,6 +882,7 @@ mod tests {
                     yaw: 0.75,
                     pitch: 0.25,
                     roll: 0.0,
+                    lens,
                 },
                 Step::Brush { radius: 4.5, strength: 0.25, name: "INFLATE".to_string() },
             ],
@@ -870,6 +891,7 @@ mod tests {
         let _ = app.replay_now(recording);
         assert_eq!(app.camera.yaw, 0.75);
         assert_eq!(app.camera.distance, 70.0);
+        assert_eq!(app.camera.lens(), lens);
         assert_eq!(app.brush.kind, BrushKind::Inflate);
         assert_eq!(app.brush.radius, 4.5);
         assert_eq!(app.brush.strength, 0.25);

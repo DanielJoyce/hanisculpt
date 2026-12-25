@@ -62,8 +62,9 @@ HANI_RECORD=stroke.txt hanisculpt
 ```
 
 Sculpt, then quit. The file holds the viewport's pointer events, where the
-frames fell between them, and at each press of the left button the camera and
-the brush in hand by name, size and strength. It is lines of text and can be
+frames fell between them, and at each press of the left button the camera with
+its field of view and projection, and the brush in hand by name, size and
+strength. It is lines of text and can be
 trimmed by hand.
 
 ```bash

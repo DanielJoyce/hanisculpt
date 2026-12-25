@@ -599,7 +599,7 @@ mod tests {
         dab(&mut app, BrushKind::Draw);
         let charged = hani_core::project::charged(&app.doc);
         with_ceiling(&mut app, charged * 2 - 1);
-        let recording = "hani-stroke 1\nframe\npress left 400 300 800 600\n\
+        let recording = "hani-stroke 2\nframe\npress left 400 300 800 600\n\
                          move 410 300 800 600\nframe\nrelease left\nframe\nframe\n";
         let recording = crate::app::replay::Recording::parse(recording).expect("a recording");
         app.begin_replay(recording, 0, false);

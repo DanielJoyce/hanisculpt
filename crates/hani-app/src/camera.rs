@@ -84,6 +84,11 @@ fn reference_tan() -> f32 {
     (REFERENCE_FOV_DEGREES.to_radians() * 0.5).tan()
 }
 
+/// How far from the origin what is drawn beside the model reaches, in
+/// millimetres: a reference picture goes 1000 mm along each axis
+/// (`app/references.rs`), and has a size of its own.
+const SCENERY_MM: f32 = 3000.0;
+
 /// A camera that orbits a target point.
 #[derive(Debug, Clone, Copy)]
 pub struct OrbitCamera {
@@ -107,9 +112,10 @@ pub struct OrbitCamera {
     /// radians. Changed through [`OrbitCamera::set_lens`], which keeps what
     /// is at the target the size it was.
     pub fov_y: f32,
-    /// An orthographic view and not a perspective one; see [`Lens`]. Read
-    /// in this module only: everything else asks the camera for a sight
-    /// line, a depth or a size, which is where the two differ.
+    /// An orthographic view and not a perspective one; see [`Lens`].
+    /// Outside this module only the switch reads it (`app/view_lens.rs`):
+    /// everything else asks the camera for a sight line, a depth or a
+    /// size, which is where the two differ.
     pub orthographic: bool,
     /// The lattice the model is stored on. Sets how close the camera may get.
     ///
@@ -288,38 +294,55 @@ impl OrbitCamera {
     ///
     /// # Orthographic, it is in front of the content
     ///
-    /// The same allowance in front of the target as the far plane has
-    /// behind it, `4 r`, and so behind [`Self::eye`] when the camera is
-    /// closer than that: an orthographic view has no point its sight lines
-    /// meet, so nothing is gained by starting them at one, and a view zoomed
-    /// in to a detail still holds the whole model along the view. The depth
-    /// buffer then spans `8 r` at every zoom, a ratio of nothing.
+    /// As far in front of the target as the far plane is behind it
+    /// ([`Self::drawn_reach`]), and so behind [`Self::eye`] when the camera
+    /// is closer than that: an orthographic view has no point its sight
+    /// lines meet, so nothing is gained by starting them at one, and a view
+    /// zoomed in to a detail still holds the whole model along the view.
     pub fn near(&self) -> f32 {
         if self.orthographic {
-            return self.distance - self.content_radius * 4.0;
+            return self.distance - self.drawn_reach();
         }
         (self.distance * 0.01).max(self.content_radius * 1.0e-4).max(1.0e-5)
     }
 
     /// The far plane: eye to target plus a generous allowance for the
-    /// content around it, in either projection.
+    /// content around it, and orthographic for what is drawn beside it.
     pub fn far(&self) -> f32 {
-        self.distance + self.content_radius * 4.0
+        let beyond = if self.orthographic { self.drawn_reach() } else { self.content_reach() };
+        self.distance + beyond
+    }
+
+    /// How far either side of the target the content is allowed for. The
+    /// target is kept inside the content's own ball
+    /// (`Hani::contain_target`), so all of it is well within.
+    fn content_reach(&self) -> f32 {
+        self.content_radius * 4.0
+    }
+
+    /// How far either side of the target an orthographic view draws: to the
+    /// far side of the floor's grid, which always takes in the origin, of a
+    /// reference picture moved as far as it goes ([`SCENERY_MM`]), and of a
+    /// gizmo, which keeps its size on the screen however far out the view
+    /// is. Depth is linear in this view, so room costs nothing that shows:
+    /// a box 6 m deep is told apart to under a thousandth of a millimetre
+    /// (arithmetic).
+    fn drawn_reach(&self) -> f32 {
+        self.content_radius * 6.0 + self.target.length() * 3.0 + self.half_height() + SCENERY_MM
     }
 
     /// The depth along the view at which sight lines start: the eye in
-    /// perspective, where they all meet, and the near plane orthographic,
-    /// in front of all the content.
+    /// perspective, where they all meet, and in front of all the content
+    /// orthographic.
     pub fn front(&self) -> f32 {
-        if self.orthographic { self.near() } else { 0.0 }
+        if self.orthographic { self.distance - self.content_reach() } else { 0.0 }
     }
 
-    /// How far a pick ray goes from where [`Self::ray`] starts it, which is
-    /// as far as the far plane. The two must not be split apart: a pick ray
-    /// shorter than the far plane would fail to find surface the user can
-    /// plainly see.
+    /// How far a pick ray goes from where [`Self::ray`] starts it: past the
+    /// back of all the content. No shorter, or it would fail to find surface
+    /// the user can plainly see.
     pub fn reach(&self) -> f32 {
-        self.far() - self.front()
+        self.distance + self.content_reach() - self.front()
     }
 
     /// The point the view is built from: on the view's axis, [`Self::distance`]
@@ -592,15 +615,26 @@ impl OrbitCamera {
     }
 
     /// The world space ray through a point given in normalised device
-    /// coordinates, where x and y both run from -1 to 1 and y points up.
+    /// coordinates, where x and y both run from -1 to 1 and y points up:
+    /// where it starts, and its direction, a unit vector. In perspective it
+    /// starts on the near plane; orthographic at [`Self::front`], and its
+    /// direction is the view's own, to the bit, for every point.
+    ///
+    /// Made of the camera's own axes and not by unprojecting through the
+    /// inverse of the whole matrix, which single precision does not hold
+    /// near the zoom's floor: the ray was off its pixel there by up to
+    /// 3 px in perspective, and orthographic each had a direction of its
+    /// own by a rounding (issue 421), which laid a decal askew (issue 786).
     pub fn ray(&self, ndc: Vec2, aspect: f32) -> (Vec3, Vec3) {
-        let inverse = self.view_projection(aspect).inverse();
-        // wgpu's near plane is at depth 0 and the far plane at depth 1.
-        let near = inverse * glam::Vec4::new(ndc.x, ndc.y, 0.0, 1.0);
-        let far = inverse * glam::Vec4::new(ndc.x, ndc.y, 1.0, 1.0);
-        let near = near.truncate() / near.w;
-        let far = far.truncate() / far.w;
-        (near, (far - near).normalize())
+        let half = if self.orthographic { self.half_height() } else { (self.fov_y * 0.5).tan() };
+        let across = self.right() * (ndc.x * aspect.max(1.0e-3) * half);
+        let aside = across + self.up() * (ndc.y * half);
+        let forward = self.forward();
+        if self.orthographic {
+            return (self.target - forward * self.content_reach() + aside, forward);
+        }
+        let through = forward + aside;
+        (self.eye() + through * self.near(), through.normalize())
     }
 
     /// The world space ray through `pixel` of a viewport of `size`, in
