@@ -5594,8 +5594,8 @@ in the first, for a save measured with it too.
 no more of the disk, since the interval and not the pause says how often the
 file is written. The pause was not changed.
 
-**A write given up** has to stop soon, since a save and the closing window wait
-for its thread. The thread looks at a flag at each megabyte and each painted
+**A write given up** has to stop soon, since a save's thread and the closing
+window wait for its thread; what draws does not (issue 702, below). The thread looks at a flag at each megabyte and each painted
 brick. That was not enough: the sync at a file's end cannot be stopped, so the
 part is now synced every 16 MB. The wait, at 11 moments spread over a write, and
 what the same does to a save, which is written by the same code
@@ -5611,6 +5611,23 @@ what the same does to a save, which is written by the same code
 The save's second figure is of the run in which the disk was slow. By the first
 it takes about 25 ms longer on the large body, on the thread that writes and
 not the one that draws.
+
+**Giving one up holds nobody** (2026-12-25, issue 702). A change the memory
+ceiling had no room for beside the copy waited for the thread to leave it, which
+is the wait in the table above. It now tells the thread and goes on; what is
+changed until the thread has left the copy is there twice for that time. That is
+shown with a writer a test holds still and not by a clock.
+What it costs the thread that draws, at 11 moments spread over a write, by
+`what_an_autosave_costs`, release, a cloud machine of 4 cores (Xeon, 2.30 GHz),
+load 3.1 falling to 2.2, two runs, the median and the worst in ms:
+
+| | 42.5 MB | 350.8 MB |
+|---|---:|---:|
+| Given up and waited for, as before | 2.79 (9.30), 2.91 (8.12) | 38.3 (58.2), 26.4 (60.6) |
+| Given up and not waited for | **0.00 (0.01), 0.00 (0.01)** | **0.01 (0.13), 0.01 (0.26)** |
+
+While a copy is held each change asks the census of the document, 0.12 ms for
+one of 1.8 GB (measured, "Press" in the table of what the ceiling asks costs).
 
 **The save of a document past half the memory ceiling** goes by the same road,
 and the window waits for it, as it did. It was not measured.
