@@ -43,6 +43,10 @@ pub mod cut;
 pub mod deform;
 pub mod extract;
 pub mod form;
+// Which bricks of a boolean result are drawn with a row's mesh. See
+// `handed_on.rs`.
+mod handed_on;
+pub use handed_on::HandedOn;
 mod result_paint;
 // The project file, the mesh readers and the mesh writers. See `io.rs`.
 pub mod io;

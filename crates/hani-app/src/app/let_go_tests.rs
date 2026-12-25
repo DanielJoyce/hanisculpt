@@ -20,16 +20,23 @@ use super::gizmo_ops::gizmo_tests::{arm, drag_the_x_arrow, turn_a_ring};
 use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
-use crate::message::{PointerButton, PointerEvent};
+use crate::message::{AddMessage, PointerButton, PointerEvent};
 use crate::viewport::DrawnForTests;
 
-/// Everything of the document meshed again, onto nothing.
+/// Everything of the document meshed afresh, each brick of a folder's result
+/// too, and none handed on from a row ([`hani_core::HandedOn`]).
 fn meshed_whole(app: &mut Hani) -> DrawnForTests {
-    let mut whole = DrawnForTests::new();
+    let mut work = Vec::new();
     app.doc.mark_everything_dirty();
-    app.remesh_dirty();
-    app.shared.apply_for_tests(&mut whole);
-    whole
+    app.doc.take_dirty(&mut work);
+    let mut meshes = vec![hani_core::BrickMesh::default(); work.len()];
+    if app.show_cavity {
+        app.doc.mesh_dirty_with_cavity(&work, &mut meshes);
+    } else {
+        app.doc.mesh_dirty(&work, &mut meshes);
+    }
+    let drawn = work.into_iter().zip(&meshes).filter(|(_, mesh)| !mesh.is_empty());
+    drawn.map(|(brick, mesh)| (brick, hani_core::testing::mesh_bytes(mesh))).collect()
 }
 
 /// The renderer's side: what it has drawn so far.
@@ -62,9 +69,18 @@ impl Screen {
     }
 }
 
+/// The radius of a ball of some hundred bricks, most of which a shape set down
+/// on it is nowhere near.
+const LARGE: f32 = 20.0;
+
 /// The starting ball, small, painted all over, with a cube or none beside it.
 fn ball(creases: bool) -> (Hani, NodeId) {
-    let mut app = with_ball(6.0);
+    ball_of(6.0, creases)
+}
+
+/// [`ball`], of another size.
+fn ball_of(radius_mm: f32, creases: bool) -> (Hani, NodeId) {
+    let mut app = with_ball(radius_mm);
     app.show_cavity = creases;
     let ball = app.doc.active();
     let volume = app.doc.active_volume_mut();
@@ -230,6 +246,14 @@ enum Step {
     Ring,
     Delete,
     Combine(BoolOp),
+    /// The operation of the row in hand, the next one.
+    Op,
+    Eye,
+    Ungroup,
+    /// A shape dragged out on the model, and left there to be joined.
+    SetDown,
+    /// What was set down joined, its brush put away.
+    PutAway,
     Bake,
     Stroke,
     Move(f32),
@@ -268,6 +292,19 @@ fn take(app: &mut Hani, step: Step) {
             update(app, Message::BodyDeleteConfirmed);
         }
         Step::Combine(op) => update(app, Message::Boolean(BooleanMessage::WithBelow(op))),
+        Step::Op => update(app, Message::Boolean(BooleanMessage::Op(app.doc.active()))),
+        Step::Eye => update(app, Message::ActiveBodyVisibilityToggled),
+        Step::Ungroup => update(app, Message::BodyUngrouped),
+        Step::SetDown => {
+            let ball = super::adding::Insert::Shape(hani_core::solid::Form::Ball);
+            update(app, Message::Add(AddMessage::Chosen(Some(ball))));
+            let (button, from, size) = (PointerButton::Left, centre_of_viewport(), SIZE);
+            let position = from + iced::Vector::new(12.0, 0.0);
+            update(app, Message::Pointer(PointerEvent::Pressed { button, position: from, size }));
+            update(app, Message::Pointer(PointerEvent::Moved { position, size }));
+            update(app, Message::Pointer(PointerEvent::Released { button }));
+        }
+        Step::PutAway => update(app, Message::Add(AddMessage::Chosen(None))),
         Step::Bake => update(app, Message::Boolean(BooleanMessage::Bake)),
         Step::Stroke => {
             let (button, position, size) = (PointerButton::Left, centre_of_viewport(), SIZE);
@@ -304,6 +341,9 @@ fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
             Step::Part,
             Step::Delete,
             Step::Combine(BoolOp::Cut),
+            Step::SetDown,
+            Step::PutAway,
+            Step::Ungroup,
             Step::Bake,
             Step::SplitLoose,
             Step::Ring,
@@ -311,13 +351,21 @@ fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
             let (mut app, _) = ball(creases);
             take(&mut app, Step::Add(PrimitiveKind::Cube));
             match way {
-                Step::Merge | Step::Combine(_) | Step::Bake => take(&mut app, Step::Select(0)),
+                Step::Merge
+                | Step::Combine(_)
+                | Step::Bake
+                | Step::Ungroup
+                | Step::SetDown
+                | Step::PutAway => take(&mut app, Step::Select(0)),
                 Step::SplitMasked => take(&mut app, Step::Mask),
                 Step::Ring => an_arm(&mut app),
                 _ => {}
             }
-            if matches!(way, Step::Bake) {
+            if matches!(way, Step::Bake | Step::Ungroup) {
                 take(&mut app, Step::Combine(BoolOp::Add));
+            }
+            if matches!(way, Step::PutAway) {
+                take(&mut app, Step::SetDown);
             }
             if matches!(way, Step::SplitLoose) {
                 loose_part(&mut app);
@@ -333,6 +381,39 @@ fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
             }
             assert_eq!(app.doc.nodes().len(), rows);
         }
+    }
+}
+
+/// A shape set down on a body, and one of its rows sculpted: what a folder
+/// shows of the body and nothing else is drawn with the body's meshes.
+#[test]
+fn a_shape_set_down_is_drawn_with_the_meshes_the_body_has() {
+    for creases in [false, true] {
+        let (mut app, body) = ball_of(LARGE, creases);
+        let had = app.doc.volume(body).expect("the ball").brick_coords().count();
+        let mut screen = Screen::of(&mut app);
+        take(&mut app, Step::SetDown);
+        let folder = app.doc.parent_of(body).expect("it was set down");
+
+        let (mut made, mut handed_on) = (0, 0);
+        app.shared.drain_queue_for_tests(|key, with| match with {
+            Ok(mesh) => made += usize::from(key.body == folder && !mesh.is_empty()),
+            Err(row) => {
+                assert_eq!((key.body, row), (folder, body));
+                handed_on += 1;
+            }
+        });
+        assert!(handed_on > made && handed_on < had, "{handed_on} handed on, {made} made: {had}");
+
+        // Drawn again from the start, since the queue was read above.
+        screen.0 = meshed_whole(&mut app);
+        take(&mut app, Step::Select(0));
+        take(&mut app, Step::Undo);
+        screen.draws(&mut app, "the undo");
+        take(&mut app, Step::Redo);
+        screen.draws(&mut app, "the redo");
+        take(&mut app, Step::PutAway);
+        screen.draws(&mut app, "the bake");
     }
 }
 
@@ -376,8 +457,13 @@ fn any_step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Delete),
         1 => prop::sample::select(vec![BoolOp::Add, BoolOp::Cut, BoolOp::Keep])
             .prop_map(Step::Combine),
+        2 => Just(Step::SetDown),
+        1 => Just(Step::PutAway),
+        1 => Just(Step::Op),
+        1 => Just(Step::Eye),
+        1 => Just(Step::Ungroup),
         1 => Just(Step::Bake),
-        1 => Just(Step::Stroke),
+        2 => Just(Step::Stroke),
         1 => prop::sample::select(vec![-60.0, 25.0, 90.0]).prop_map(Step::Move),
         1 => prop::sample::select(vec![20.0, 90.0]).prop_map(Step::Turn),
         1 => Just(Step::Creases),
@@ -396,8 +482,9 @@ proptest! {
     fn what_is_marked_is_the_picture_of_everything(
         steps in prop::collection::vec((any_step(), prop::bool::weighted(0.7)), 1..14),
         creases in any::<bool>(),
+        radius in prop::sample::select(vec![6.0, LARGE]),
     ) {
-        let (mut app, _) = ball(creases);
+        let (mut app, _) = ball_of(radius, creases);
         take(&mut app, Step::Add(PrimitiveKind::Cube));
         let mut screen = Screen::of(&mut app);
         for (at, (step, drawn)) in steps.iter().enumerate() {

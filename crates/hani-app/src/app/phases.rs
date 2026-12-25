@@ -109,6 +109,8 @@ pub(super) struct Frame {
     pub redone: u32,
     /// Bricks meshed.
     pub meshed: u32,
+    /// Bricks of a folder's result drawn with a row's mesh.
+    pub handed_on: u32,
     /// Bricks the renderer took in, and their bytes.
     pub uploaded: u32,
     pub uploaded_bytes: u64,
@@ -304,7 +306,7 @@ fn heading() -> String {
         text.push(',');
         text.push_str(phase.label());
     }
-    text.push_str(",events,stamps,redone,meshed,uploaded,uploaded_bytes");
+    text.push_str(",events,stamps,redone,meshed,handed_on,uploaded,uploaded_bytes");
     text
 }
 
@@ -314,11 +316,12 @@ fn line(frame: &Frame) -> String {
         text.push_str(&format!(",{ms:.3}"));
     }
     text.push_str(&format!(
-        ",{},{},{},{},{},{}",
+        ",{},{},{},{},{},{},{}",
         frame.events,
         frame.stamps,
         frame.redone,
         frame.meshed,
+        frame.handed_on,
         frame.uploaded,
         frame.uploaded_bytes
     ));
@@ -358,11 +361,12 @@ pub(super) fn table(frames: &[Frame]) -> String {
     let sum = |of: fn(&Frame) -> u64| counted.iter().map(|frame| of(frame)).sum::<u64>();
     text.push_str(&format!(
         "{} pointer events, {} stamps, {} gestures set down again, {} bricks meshed, {} \
-         uploaded ({:.1} MB)\n",
+         handed on, {} uploaded ({:.1} MB)\n",
         sum(|frame| u64::from(frame.events)),
         sum(|frame| u64::from(frame.stamps)),
         sum(|frame| u64::from(frame.redone)),
         sum(|frame| u64::from(frame.meshed)),
+        sum(|frame| u64::from(frame.handed_on)),
         sum(|frame| u64::from(frame.uploaded)),
         sum(|frame| frame.uploaded_bytes) as f64 / (1024.0 * 1024.0),
     ));

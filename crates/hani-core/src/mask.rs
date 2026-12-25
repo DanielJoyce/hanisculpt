@@ -446,6 +446,12 @@ impl MaskField {
         self.bricks.is_empty()
     }
 
+    /// Whether no byte but nought is stored in one brick, whatever the
+    /// polarity.
+    pub(crate) fn stores_nothing_in(&self, coord: BrickCoord) -> bool {
+        matches!(self.bricks.get(&coord), None | Some(MaskBrick::Uniform(0)))
+    }
+
     /// How many times this mask has changed. See the field's own documentation.
     #[inline]
     pub fn revision(&self) -> u64 {

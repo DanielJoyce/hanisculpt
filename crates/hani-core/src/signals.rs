@@ -268,7 +268,7 @@ impl Document {
             |body: NodeId, coord: BrickCoord, scratch: &mut MeshScratch, mesh: &mut BrickMesh| {
                 match self.volume(body) {
                     Some(volume) => volume.mesh_drawn(coord, true, scratch, mesh),
-                    None => mesh.clear(),
+                    None => self.mesh_result(body, coord, true, scratch, mesh),
                 }
             };
 

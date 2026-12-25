@@ -1649,7 +1649,7 @@ impl Document {
             Some(volume) => volume.mesh_brick(coord, scratch, out),
             // A boolean group's result, painted from its rows. See
             // `result_paint.rs`.
-            None => self.mesh_result(body, coord, scratch, out),
+            None => self.mesh_result(body, coord, false, scratch, out),
         }
     }
 
