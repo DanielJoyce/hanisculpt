@@ -22,6 +22,7 @@ use crate::message::{
     ConfirmChoice, LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton,
     PointerEvent, SmoothBodyMessage, WorkbenchMessage,
 };
+use crate::viewport::DrawnForTests;
 
 /// The voxel the documents here are resampled to: twice their own, which is
 /// the least work there is that changes everything.
@@ -203,6 +204,36 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
         assert!(app.unsaved, "it is not marked to be saved");
         assert!(!app.history.can_undo(), "the history is of another lattice");
     }
+}
+
+/// A mesh of the old model that no frame has uploaded yet when the new one
+/// lands is not drawn after it. It is one at a place where the new model has
+/// no brick, as a model of some size has them; on this small one it is queued
+/// by hand. What is drawn is what the document is meshed to afresh.
+#[test]
+fn a_mesh_of_the_old_model_still_queued_is_not_drawn_after_it_lands() {
+    let mut app = two_bodies();
+    let mut now = DrawnForTests::new();
+    app.shared.apply_for_tests(&mut now);
+    let hold = resampling(&mut app);
+    let (body, coord) = *now.keys().next().expect("something is drawn");
+    let (mut queued, far) = (None, BrickCoord::new(900, coord.0.y, coord.0.z));
+    app.rebuild_view();
+    app.shared.drain_pending_for_tests(|_, _, mesh| {
+        if !mesh.is_empty() {
+            queued = Some(mesh.clone());
+        }
+    });
+    app.shared.publish(body, far, queued.expect("a mesh of the old model"));
+    let_it_land(&mut app, hold);
+    assert_eq!(app.doc.voxel_size(), COARSER, "{}", app.status);
+    app.shared.apply_for_tests(&mut now);
+    assert!(!now.contains_key(&(body, far)), "a brick of the old model is drawn over the new");
+
+    let mut afresh = DrawnForTests::new();
+    app.rebuild_everything();
+    app.shared.apply_for_tests(&mut afresh);
+    assert!(!afresh.is_empty() && now == afresh, "another mesh is drawn");
 }
 
 /// What a body keeps of its mask and its paint, so as not to read them all at
