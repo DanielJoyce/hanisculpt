@@ -23,6 +23,17 @@ before it, see the
 
 ## Unreleased
 
+### Changed: deleting or merging a small body no longer redraws the large one
+
+On a detailed model, deleting a body, merging a small one into it, or undoing
+a body you added held the window while every other body was drawn again. Only
+what changed is drawn again now.
+
+### Fixed: a body deleted and at once brought back could be missing on screen
+
+Undo pressed before the screen had caught up with a delete put the body back
+in the list and could leave it out of the view until something redrew it.
+
 ### Changed: your work is saved aside while you go on working
 
 The copy kept against a crash was given up at whatever you did while it was
