@@ -34,7 +34,8 @@
 use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, OUTSIDE, brick_index};
 
@@ -950,7 +951,9 @@ impl Volume {
     }
 
     /// One of the two bodies: the piece's (`own` true) or the rest's.
-    /// `keep` is the sign of the side of the plane this body keeps.
+    /// `keep` is the sign of the side of the plane this body keeps. Its
+    /// bricks across the cores, and one the cut leaves as it was is the
+    /// source's own, shared.
     fn severed_side(
         &self,
         disc: &Disc,
@@ -967,103 +970,112 @@ impl Volume {
         let unmasked = body.mask().cleared(false);
         drop(body.replace_mask(unmasked));
 
-        // Which bricks hold solid of this body's own, for which are kept.
-        let is_own = |coord: BrickCoord, index: usize, value: f32| -> bool {
-            if value >= 0.0 {
-                return false;
-            }
-            (labels.at(coord, index) == piece) == own
-        };
-        let mut holding: FxHashSet<BrickCoord> = FxHashSet::default();
-        let telling = Shared::of(told, 2 * self.brick_count());
-        for coord in self.brick_coords() {
-            if !Shared::takes_the_next(&telling) {
-                return body;
-            }
-            let holds = match self.brick(coord) {
-                None => false,
-                Some(Brick::Uniform(value)) => {
+        let coords: Vec<BrickCoord> = self.brick_coords().collect();
+        let telling = Shared::of(told, 2 * coords.len());
+        // Whether a brick holds solid of this body's own, and solid of the
+        // other's.
+        let holds: FxHashMap<BrickCoord, (bool, bool)> = coords
+            .par_iter()
+            .filter(|_| Shared::takes_the_next(&telling))
+            .filter_map(|&coord| {
+                let labels = labels.of(coord);
+                let is_own = |index: usize| (labels.at(index) == piece) == own;
+                let found = match self.brick(coord)? {
                     // A uniform brick the walk went through is wholly one
                     // side's; one it did not is the rest's.
-                    *value < 0.0 && (labels.at(coord, 0) == piece) == own
-                }
-                Some(Brick::Dense(data)) => {
-                    (0..BRICK_VOXELS).any(|index| is_own(coord, index, data[index]))
-                }
-            };
-            if holds {
-                holding.insert(coord);
-            }
-        }
+                    Brick::Uniform(value) => {
+                        let solid = *value < 0.0;
+                        (solid && is_own(0), solid && !is_own(0))
+                    }
+                    Brick::Dense(data) => {
+                        let mut found = (false, false);
+                        for index in (0..BRICK_VOXELS).filter(|index| data[*index] < 0.0) {
+                            if is_own(index) {
+                                found.0 = true;
+                            } else {
+                                found.1 = true;
+                            }
+                        }
+                        found
+                    }
+                };
+                Some((coord, found))
+            })
+            .collect();
         let near_disc = |coord: BrickCoord| near_disc(disc, coord, voxel);
+        let holds_own = |coord: BrickCoord| holds.get(&coord).is_some_and(|found| found.0);
         let kept = |coord: BrickCoord| {
             near_disc(coord)
                 || (-1..=1).any(|z| {
                     (-1..=1).any(|y| {
-                        (-1..=1)
-                            .any(|x| holding.contains(&BrickCoord(coord.0 + IVec3::new(x, y, z))))
+                        (-1..=1).any(|x| holds_own(BrickCoord(coord.0 + IVec3::new(x, y, z))))
                     })
                 })
         };
 
-        let coords: Vec<BrickCoord> = body.brick_coords().collect();
-        for coord in coords {
-            if !Shared::takes_the_next(&telling) {
-                return body;
-            }
-            if !kept(coord) {
-                drop(body.take_brick(coord));
-                continue;
-            }
-            let Some(mut brick) = body.take_brick(coord) else {
-                continue;
-            };
-            // A uniform brick away from the disc is kept or dropped whole:
-            // made dense, a solid interior is 128 KB a brick for nothing.
-            if let Brick::Uniform(value) = brick
-                && !near_disc(coord)
-            {
-                if value >= 0.0 || (labels.at(coord, 0) == piece) == own {
-                    body.insert_brick(coord, brick);
+        // The bricks that are not the source's: another, or none.
+        let changed: Vec<(BrickCoord, Option<Brick>)> = coords
+            .par_iter()
+            .filter(|_| Shared::takes_the_next(&telling))
+            .filter_map(|&coord| {
+                if !kept(coord) {
+                    return Some((coord, None));
                 }
-                continue;
-            }
-            let data = brick.make_dense();
-            let origin = coord.origin();
-            let mut all_outside = true;
-            for (index, value) in data.iter_mut().enumerate() {
-                let local = IVec3::new(
-                    (index % BRICK_DIM) as i32,
-                    ((index / BRICK_DIM) % BRICK_DIM) as i32,
-                    (index / (BRICK_DIM * BRICK_DIM)) as i32,
-                );
-                let at = (origin + local).as_vec3() * voxel;
-                let original = *value;
-                let side = disc.side(at) / voxel;
-                // Within a few voxels of the disc, the face: exactly on the
-                // plane, and what is past it outside. Elsewhere the other
-                // body's solid is outside.
-                let out = if side.abs() <= FACE_BAND && disc.within(at) {
-                    if original < 0.0 && !is_own(coord, index, original) {
-                        // The other's solid: past the face, at its distance
-                        // from the plane; on this side, a sliver of something
-                        // the walk did not reach, which kept was a loose speck
-                        // (seen as a fragments body on the screen).
-                        let past = -keep * side;
-                        if past > 0.0 { past.min(OUTSIDE) } else { OUTSIDE }
-                    } else {
-                        original.max(-keep * side).min(OUTSIDE)
+                let brick = self.brick(coord)?;
+                if !near_disc(coord) {
+                    if !holds.get(&coord)?.1 {
+                        return None;
                     }
-                } else if original < 0.0 && !is_own(coord, index, original) {
-                    OUTSIDE
-                } else {
-                    original
-                };
-                *value = out;
-                all_outside &= out >= OUTSIDE;
-            }
-            if !all_outside {
-                body.insert_brick(coord, brick);
+                    // Kept or dropped whole: made dense, a solid interior is
+                    // 128 KB a brick for nothing.
+                    if matches!(brick, Brick::Uniform(_)) {
+                        return Some((coord, None));
+                    }
+                }
+                let labels = labels.of(coord);
+                let mut brick = brick.clone();
+                let data = brick.make_dense();
+                let origin = coord.origin();
+                let mut all_outside = true;
+                for (index, value) in data.iter_mut().enumerate() {
+                    let local = IVec3::new(
+                        (index % BRICK_DIM) as i32,
+                        ((index / BRICK_DIM) % BRICK_DIM) as i32,
+                        (index / (BRICK_DIM * BRICK_DIM)) as i32,
+                    );
+                    let at = (origin + local).as_vec3() * voxel;
+                    let original = *value;
+                    let is_others = original < 0.0 && (labels.at(index) == piece) != own;
+                    let side = disc.side(at) / voxel;
+                    // Within a few voxels of the disc, the face: exactly on the
+                    // plane, and what is past it outside. Elsewhere the other
+                    // body's solid is outside.
+                    let out = if side.abs() <= FACE_BAND && disc.within(at) {
+                        if is_others {
+                            // The other's solid: past the face, at its distance
+                            // from the plane; on this side, a sliver of something
+                            // the walk did not reach, which kept was a loose speck
+                            // (seen as a fragments body on the screen).
+                            let past = -keep * side;
+                            if past > 0.0 { past.min(OUTSIDE) } else { OUTSIDE }
+                        } else {
+                            original.max(-keep * side).min(OUTSIDE)
+                        }
+                    } else if is_others {
+                        OUTSIDE
+                    } else {
+                        original
+                    };
+                    *value = out;
+                    all_outside &= out >= OUTSIDE;
+                }
+                Some((coord, (!all_outside).then_some(brick)))
+            })
+            .collect();
+        for (coord, brick) in changed {
+            match brick {
+                Some(brick) => body.insert_brick(coord, brick),
+                None => drop(body.take_brick(coord)),
             }
         }
         body.mark_everything_dirty();
@@ -1196,6 +1208,22 @@ fn near_disc(disc: &Disc, coord: BrickCoord, voxel: f32) -> bool {
     }
 }
 
+/// The labels of one brick.
+#[derive(Clone, Copy)]
+enum BrickLabels<'a> {
+    Whole(u8),
+    Each(&'a [u8; BRICK_VOXELS]),
+}
+
+impl BrickLabels<'_> {
+    fn at(self, index: usize) -> u8 {
+        match self {
+            Self::Whole(label) => label,
+            Self::Each(labels) => labels[index],
+        }
+    }
+}
+
 impl Labels {
     fn get(&self, at: IVec3) -> u8 {
         let coord = BrickCoord::containing(at);
@@ -1208,12 +1236,12 @@ impl Labels {
         })
     }
 
-    /// The label of voxel `index` of a brick.
-    fn at(&self, coord: BrickCoord, index: usize) -> u8 {
+    /// The labels of a brick, looked up once.
+    fn of(&self, coord: BrickCoord) -> BrickLabels<'_> {
         if let Some(label) = self.whole.get(&coord) {
-            return *label;
+            return BrickLabels::Whole(*label);
         }
-        self.bricks.get(&coord).map_or(UNSEEN, |brick| brick[index])
+        self.bricks.get(&coord).map_or(BrickLabels::Whole(UNSEEN), |brick| BrickLabels::Each(brick))
     }
 
     fn set(&mut self, at: IVec3, label: u8) {
@@ -1270,6 +1298,34 @@ mod tests {
         assert_eq!(document.bodies().count(), 1);
         let small = Disc { radius: 1.0, ..disc.clone() };
         assert!(matches!(document.sever(source, &small).err(), Some(Undivided::NotRound)));
+    }
+
+    /// A brick the cut leaves as it was is the source's own in the body it goes
+    /// to: of the two, only those near the
+    /// cut, or with some of both in them, are copied.
+    #[test]
+    fn a_ring_cut_shares_the_bricks_it_does_not_change() {
+        let volume = figure();
+        let disc = Disc::round(Vec3::new(10.0, 0.0, 0.0), Vec3::X, 3.0);
+        let Severed::Apart { piece, rest, .. } = volume.sever(&disc) else {
+            panic!("not severed");
+        };
+        let mut shared = 0;
+        for half in [&piece, &rest] {
+            for coord in half.brick_coords() {
+                let (Some(Brick::Dense(mine)), Some(Brick::Dense(theirs))) =
+                    (half.brick(coord), volume.brick(coord))
+                else {
+                    continue;
+                };
+                if near_disc(&disc, coord, volume.voxel_size()) || mine[..] != theirs[..] {
+                    continue;
+                }
+                assert!(mine.shares(theirs), "{coord:?} was copied");
+                shared += 1;
+            }
+        }
+        assert!(shared > 0, "nothing was shared");
     }
 
     fn solid_voxels(volume: &Volume) -> usize {

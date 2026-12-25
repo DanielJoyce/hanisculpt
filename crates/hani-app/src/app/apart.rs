@@ -90,9 +90,9 @@ impl Hani {
         // After the split's own line, so an eviction wins the status.
         self.record_history(before);
 
-        // A ring proposed on the body went with it, and Part with the ring.
+        // Part with a ring proposed on the body, and the ring goes with it
+        // (`Hani::drop_the_ring`).
         if self.ring_cut.proposal.as_ref().is_some_and(|proposal| proposal.body == source) {
-            self.ring_cut.proposal = None;
             self.put_part_down();
         }
         self.refresh_model_radius();
