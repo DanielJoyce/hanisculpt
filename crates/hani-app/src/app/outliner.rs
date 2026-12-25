@@ -1254,8 +1254,8 @@ impl Hani {
     ///
     /// # What it costs, and when it is allowed to run
     ///
-    /// [`Volume::surface_bounds`] scans every dense brick and its own
-    /// documentation forbids calling it per frame, so this asks only at a user
+    /// [`Volume::surface_bounds`] reads the body's outermost bricks and is not
+    /// for each frame, so this asks only at a user
     /// action and only while a mirror is actually enabled: the `is_off` check
     /// is what keeps the common case free. The two call sites are enabling an
     /// axis and choosing a different body, which are the two ways the pairing
@@ -1263,9 +1263,9 @@ impl Hani {
     ///
     /// **The residual, said out loud:** sculpting a body across the plane while
     /// the axis is off does not turn it back on by itself. The user toggles the
-    /// axis and it is re-measured. Re-measuring per stroke would put a
-    /// full-model scan on every button release, which is the thing the cache in
-    /// `hani-core` refuses to hold for exactly this reason.
+    /// axis and it is re-measured. Re-measuring at each
+    /// release was refused when it read the whole model, which it no longer
+    /// does (issue 667).
     pub(super) fn refuse_mirrors_the_body_does_not_straddle(&mut self, verb: &str) {
         if self.symmetry_settings().is_off() {
             return;

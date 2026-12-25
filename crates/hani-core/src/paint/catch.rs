@@ -624,7 +624,7 @@ impl Volume {
         if radius <= 0.0 || opacity <= 0.0 {
             return caught;
         }
-        let stamp = crate::paint::facing::on_its_side(self, &stamp, radius);
+        let stamp = crate::brush::facing::on_its_side(self, &stamp, radius);
         let dab = crate::paint::stroke::Pressed::new(&brush, &stamp);
         let pattern = brush.pattern.prepare(voxel_size, &stamp);
         let mask = self.mask();

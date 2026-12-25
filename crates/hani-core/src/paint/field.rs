@@ -66,7 +66,8 @@ use contracts::{debug_ensures, debug_requires};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, Voxels, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, Voxels, brick_index};
+use crate::brush::facing::Slope;
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::progress::Steps;
@@ -74,6 +75,7 @@ use crate::rebuild::sides;
 use crate::similarity::Similarity;
 use crate::tally::{self, Grid, Part};
 use crate::volume::corners::{corner_weights, corners_at_cells};
+use crate::volume::kept::KeptBricks;
 use crate::volume::plan::{Plan, Visit};
 use crate::volume::side_write::{Opened, Recorded, write_bricks};
 use crate::volume::{Altered, Bits, BrickPreview, BrickVerdict, Volume, VolumeStats, voxels};
@@ -191,7 +193,7 @@ impl PaintSlab<'_> {
 
 #[derive(Debug, Default, Clone)]
 pub struct PaintField {
-    bricks: FxHashMap<BrickCoord, PaintBrick>,
+    bricks: KeptBricks<PaintBrick>,
     revision: u64,
 }
 
@@ -307,18 +309,7 @@ impl PaintField {
         let local = cell - coord.origin();
         let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
         self.touch();
-        match self.bricks.get_mut(&coord) {
-            // What the voxel holds already is no write: a tile stays one, and
-            // voxels another body shares are not copied.
-            Some(brick) if brick.rgba_at(index) == rgba => {}
-            Some(brick) => brick.open()[index] = rgba,
-            None if rgba == BARE => {}
-            None => {
-                let mut brick = PaintBrick::Uniform(BARE);
-                brick.open()[index] = rgba;
-                self.bricks.insert(coord, brick);
-            }
-        }
+        self.bricks.write(coord, index, rgba);
     }
 
     /// Rewrite the visited bricks, each as `edit` writes it, and say what
@@ -358,7 +349,7 @@ impl PaintField {
                 self.bricks.insert(coord, brick);
             }
             None => {
-                self.bricks.remove(&coord);
+                self.bricks.remove(coord);
             }
         }
     }
@@ -494,19 +485,22 @@ impl PaintField {
         });
     }
 
-    #[debug_ensures(
-        self.bricks.values().all(|brick| *brick != PaintBrick::Uniform(BARE)),
-        "a brick of nothing is no brick"
-    )]
+    /// For the tests: whether what the grid keeps of itself is what reading
+    /// every voxel finds, and how many bricks its next fold looks at.
+    #[cfg(test)]
+    pub(crate) fn is_kept_right(&self) -> bool {
+        self.bricks.is_as_counted_afresh()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_to_fold(&self) -> usize {
+        self.bricks.waiting_to_fold()
+    }
+
+    /// Fold the bricks of one paint into tiles and drop the bare ones:
+    /// [`KeptBricks::fold`].
     pub(crate) fn collapse(&mut self) {
-        self.bricks.retain(|_, brick| match brick.is_collapsible() {
-            Some(BARE) => false,
-            Some(rgba) => {
-                *brick = PaintBrick::Uniform(rgba);
-                true
-            }
-            None => true,
-        });
+        self.bricks.fold();
     }
 
     /// Add this field to the stats as paint a file holds: its bricks and
@@ -535,12 +529,12 @@ impl PaintField {
     }
 
     /// A field made from this one, of `bricks`.
-    fn successor(&self, bricks: FxHashMap<BrickCoord, PaintBrick>) -> PaintField {
-        PaintField { bricks, revision: self.revision + 1 }
+    fn successor(&self, bricks: impl Into<KeptBricks<PaintBrick>>) -> PaintField {
+        PaintField { bricks: bricks.into(), revision: self.revision + 1 }
     }
 
     pub(crate) fn translated(&self, offset_bricks: IVec3) -> PaintField {
-        self.successor(sides::translated(&self.bricks, offset_bricks))
+        self.successor(self.bricks.translated(offset_bricks))
     }
 
     pub(crate) fn rotated(&self, rotation: AxisRotation) -> PaintField {
@@ -635,49 +629,6 @@ pub(crate) struct PaintParts<'a> {
     pub mask: &'a MaskField,
     pub paint: &'a mut PaintField,
     pub recorder: &'a mut Option<Recorded<PaintBrick>>,
-}
-
-/// The slope of the field at one voxel of an edit of the paint, not worked
-/// out until [`Slope::read`] asks for it.
-#[derive(Clone, Copy)]
-pub(crate) struct Slope<'a> {
-    bricks: &'a FxHashMap<BrickCoord, Brick>,
-    /// The voxel's own brick, and where in it the voxel is.
-    field: &'a Brick,
-    voxel: IVec3,
-    index: usize,
-}
-
-impl Slope<'_> {
-    /// [`crate::surface::gradient`] at the voxel: out of the voxel's own
-    /// brick where its six neighbours are in it, which is five in six of
-    /// them (arithmetic: 30 cubed of 32 cubed).
-    #[inline]
-    pub fn read(&self) -> Vec3 {
-        if let Brick::Dense(values) = self.field {
-            const ROW: usize = BRICK_DIM;
-            const PLANE: usize = BRICK_DIM * BRICK_DIM;
-            let inner = |at: usize| (1..BRICK_DIM - 1).contains(&(at % BRICK_DIM));
-            let index = self.index;
-            if inner(index) && inner(index / ROW) && inner(index / PLANE) {
-                return Vec3::new(
-                    values[index + 1] - values[index - 1],
-                    values[index + ROW] - values[index - ROW],
-                    values[index + PLANE] - values[index - PLANE],
-                ) * 0.5;
-            }
-        }
-        crate::surface::gradient(
-            |voxel| {
-                let coord = BrickCoord::containing(voxel);
-                self.bricks.get(&coord).map_or(OUTSIDE, |brick| {
-                    let local = voxel - coord.origin();
-                    brick.get(local.x as usize, local.y as usize, local.z as usize)
-                })
-            },
-            self.voxel,
-        )
-    }
 }
 
 /// Whether a brick of the field has a voxel that can hold paint, or may: one
@@ -811,7 +762,7 @@ impl Volume {
                 let (held, before) = (brick.held(index), brick.before(index));
                 let protection = mask.resolve(slab.byte_at(index));
                 let position = voxel.as_vec3() * voxel_size;
-                let slope = Slope { bricks, field, voxel, index };
+                let slope = Slope::new(bricks, field, voxel, index);
                 let next = edit(state, voxel, index, position, held, before, protection, slope);
                 brick.put(index, stored(next));
             })

@@ -627,6 +627,10 @@ impl Hani {
             SketchMessage::MaskEdit(on) => self.sketch.settings.mask_edit = on,
             SketchMessage::MaskFlip(on) => self.sketch.mask_flip = on,
             SketchMessage::MaskThrough(on) => self.sketch.settings.mask_through = on,
+            SketchMessage::MaskBrushThrough(on) => {
+                self.settings.set(&crate::settings::MASK_THROUGH, on);
+                self.keep_settings();
+            }
             SketchMessage::RevolveShape(shape) => {
                 self.sketch.settings.revolve_shape = shape;
                 // What was being drawn was drawn as the other shape.
