@@ -99,28 +99,35 @@ fn the_ticket_s_loops_are_cut_as_shaded_in_perspective() {
     }
 }
 
-/// The body of `app` made a rod of 8 mm radius and 90 mm long through the
-/// point the view turns round, lying 12 degrees off the line of sight: its
-/// side is seen at a grazing angle, and its far end is behind its near one.
-fn a_rod_nearly_end_on(app: &mut Hani) {
+/// A rod of 8 mm radius and 90 mm long through the point the view turns
+/// round, lying 12 degrees off the line of sight: its side is seen at a
+/// grazing angle, and its far end is behind its near one.
+fn a_rod_nearly_end_on(app: &Hani) -> hani_core::Volume {
     let toward_camera = (app.camera.eye() - app.camera.target).normalize();
     let (across, _) = toward_camera.any_orthonormal_pair();
     let along = (toward_camera + across * 12.0_f32.to_radians().tan()).normalize();
     let target = app.camera.target;
-    {
-        let volume = app.doc.active_volume_mut();
-        *volume = hani_core::Volume::new(volume.voxel_size());
-        volume.seed_sphere(target - along * 45.0, 8.0);
-        for step in 0..=45 {
-            super::cut_tests::union_sphere(
-                volume,
-                target + along * (step as f32 * 2.0 - 45.0),
-                8.0,
-            );
-        }
-        volume.mark_everything_dirty();
+    let mut volume = hani_core::Volume::new(app.doc.voxel_size());
+    volume.seed_sphere(target - along * 45.0, 8.0);
+    for step in 0..=45 {
+        let middle = target + along * (step as f32 * 2.0 - 45.0);
+        super::cut_tests::union_sphere(&mut volume, middle, 8.0);
     }
+    volume
+}
+
+/// The body of `app` made `body`, which is made once for all the lines drawn
+/// over it.
+fn given_the_body(app: &mut Hani, body: &hani_core::Volume) {
+    *app.doc.active_volume_mut() = body.shape_only();
     app.rebuild_everything();
+}
+
+/// `app` looking straight along -Z.
+fn straight_on(app: &mut Hani) {
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
 }
 
 /// **A body seen at a grazing angle is cut as it is shaded**: a rod lying
@@ -134,33 +141,28 @@ fn a_body_seen_at_a_grazing_angle_is_cut_as_shaded() {
         ("over the rod's side", circle(middle() + Vec2::new(50.0, 20.0), 45.0)),
         ("a figure of eight", figure_of_eight(middle(), 300.0, 140.0)),
     ];
+    let mut rod = None;
     for (case, path) in &loops {
         for how in Drawn::in_perspective() {
             let mut app = cut_armed(Shape::Freehand);
             armed_as(&mut app, how);
-            a_rod_nearly_end_on(&mut app);
+            let rod = rod.get_or_insert_with(|| a_rod_nearly_end_on(&app));
+            given_the_body(&mut app, rod);
             closed_loop_cut_as_shaded_in(app, case, path, how).unwrap();
         }
     }
 }
 
-/// The body of `app` made the cut's spur in front of a wall, seen straight
-/// on: a ball of 30 mm 34 mm behind the point the view turns round, and one
-/// of 7 mm 6 mm in front of it, both `aside` mm to the right of it.
-fn a_spur_before_a_wall(app: &mut Hani, aside: f32) {
-    app.camera.yaw = 0.0;
-    app.camera.pitch = 0.0;
-    app.publish_camera();
+/// The cut's spur in front of a wall, for `app` looking [`straight_on`]: a
+/// ball of 30 mm 34 mm behind the point the view turns round, and one of 7 mm
+/// 6 mm in front of it, both `aside` mm to the right of it.
+fn a_spur_before_a_wall(app: &Hani, aside: f32) -> hani_core::Volume {
     let axes = app.view_axes().expect("the view has no direction");
     let (toward_camera, right) = (-axes.forward, axes.right * aside);
-    {
-        let volume = app.doc.active_volume_mut();
-        *volume = hani_core::Volume::new(volume.voxel_size());
-        volume.seed_sphere(right - toward_camera * 34.0, 30.0);
-        super::cut_tests::union_sphere(volume, right + toward_camera * 6.0, 7.0);
-        volume.mark_everything_dirty();
-    }
-    app.rebuild_everything();
+    let mut volume = hani_core::Volume::new(app.doc.voxel_size());
+    volume.seed_sphere(right - toward_camera * 34.0, 30.0);
+    super::cut_tests::union_sphere(&mut volume, right + toward_camera * 6.0, 7.0);
+    volume
 }
 
 /// What is seen through each pixel of the middle row of `app`'s view: how
@@ -194,11 +196,14 @@ fn a_body_partly_behind_itself_is_cut_as_shaded() {
         ("round the spur and the wall", circle(middle(), 120.0)),
         ("half over the spur", circle(middle() + Vec2::new(40.0, 0.0), 40.0)),
     ];
+    let mut spur = None;
     for (case, path) in &loops {
         for how in Drawn::in_perspective() {
             let mut app = cut_armed(Shape::Freehand);
             armed_as(&mut app, how);
-            a_spur_before_a_wall(&mut app, 0.0);
+            straight_on(&mut app);
+            let spur = spur.get_or_insert_with(|| a_spur_before_a_wall(&app, 0.0));
+            given_the_body(&mut app, spur);
             closed_loop_cut_as_shaded_in(app, case, path, how).unwrap();
         }
     }
@@ -214,9 +219,12 @@ fn a_body_partly_behind_itself_is_cut_as_shaded() {
 /// of it were shaded and not cut.
 #[test]
 fn with_through_off_what_is_seen_behind_the_cut_s_depth_is_not_shaded() {
+    let mut spur = None;
     for how in Drawn::in_perspective() {
         let mut app = cut_armed(Shape::Freehand);
-        a_spur_before_a_wall(&mut app, 36.0);
+        straight_on(&mut app);
+        let spur = spur.get_or_insert_with(|| a_spur_before_a_wall(&app, 36.0));
+        given_the_body(&mut app, spur);
         armed_as(&mut app, how);
         let edge = the_middle_row_seen(&app)
             .iter()

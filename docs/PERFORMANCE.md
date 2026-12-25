@@ -4636,6 +4636,23 @@ What is left is in the tests themselves: 34 of the 2,209 are 338 s of the 814
 that they take by the clock, summed. On the runner's reference processor the
 suite took 794 to 813 s over four jobs before this.
 
+**The dearest tests, one at a time (2026-12-25, issue 631).** Six in pull
+request 771, 82 s of processor time to 35, and then the twelve of the sketches,
+92.8 s to 59.0 (the middle of three runs of each, alone in a process, dev
+profile, a cloud container of four processors, a load of 2 to 3). On the
+runner's reference processor the suite took 637 s in one job before the six and
+581 s in one after them. The cap is 800 s: the 581 s with room for a runner 34
+in a hundred slower, and some 20 s over (arithmetic).
+
+What the sketch tests spent was not the ball's size. A case with a closed line
+took some 0.6 s, of which 0.18 s was 19,000 rays cast to find the points it is
+judged at, the same ones each time; 0.06 s the distance of each point to each
+of hundreds of edges, most of them far away; and in the mask's tests 0.07 s two
+hashes of the whole field, to say that it had not changed. The points are now
+kept with the bodies and the view they were found in, an edge whose box is far
+off is not measured, and a field is kept, its bricks shared, and compared
+(`field_kept` in `app/test_support.rs`).
+
 Part of the engine's saving is the engine, to the same bits as before:
 
 - The brick of a voxel is found by a shift, and the mask's filter does less for
