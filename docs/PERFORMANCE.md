@@ -5967,8 +5967,28 @@ for that.
 
 Not done: the browser keeps `write_buffer`, a call a run as before. There `wgpu`
 copies a mapped range into the program's memory and out again, and a thread may
-not wait for the card (read, not run). A frame that uploads more than the four
-parts hold waits on this thread for the card to give one back.
+not wait for the card (read, not run).
+
+**No wait for the card** (2026-12-25, issue 739). As first built, a frame of more
+than the four parts hold waited on this thread for the card to give one back,
+which a card that had slept took long to do: the ring cut's 140.5 ms above. By the
+bytes of each frame of `what_the_operations_take`, which no machine changes, the
+largest frame of a stroke, of paint or of a Move is 2.2 to 5.3 MiB of the 8, and
+every operation on a whole body is one frame of 65 to 384 (the ticket has them
+all). Now
+a block that finds no part back goes by `write_buffer`, as every block did
+before, and the parts are taken up again as they come back. Not measured on a
+card yet: the machine it was written on has none. On its software adapter the
+ball takes 69.9 ms on the thread, and 75.0 with the wait, which are within each
+other's spread. The probe has a row for it, *upload_brick, the card asleep*,
+which leaves the card alone for 3 s before each run:
+
+```
+HANI_CARGO_ALONE=1 scripts/cargo-serial.sh bench -p hani-gpu --bench uploads
+```
+
+While the card sleeps, the bytes that do not go in the parts are held by `wgpu` a
+second time until it is done, as all of them were before the parts (from reading).
 
 ### Paint that follows a small Move, and what it costs (2026-12-25, issue 503)
 
