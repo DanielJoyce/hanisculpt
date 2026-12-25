@@ -100,8 +100,8 @@ impl Hani {
 
     /// When the crash net is next to be begun, or `None` if there is none
     /// to begin: one being written or given up and not yet let go, a save being
-    /// written, nowhere to write
-    /// it, nothing unsaved, a stroke down, a replay playing. One answer for
+    /// written, nowhere to write it, nothing unsaved, a stroke down, a replay
+    /// playing. One answer for
     /// [`Hani::maybe_autosave`] and for the timer that wakes a window drawing
     /// nothing to call it, so that the two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {

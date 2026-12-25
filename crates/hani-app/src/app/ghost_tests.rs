@@ -114,7 +114,7 @@ fn sponge_preview(app: &mut Hani, hover: Vec3, radius: f32) -> hani_core::paint:
 /// not triangles of the mesh, to the bit, and the triangles of the mesh
 /// wholly within the ring and two voxels in from it that it does not show,
 /// but for those turned away from the brush, which takes no paint there
-/// (issue 648, `paint/facing.rs` of the core). And how many it shows.
+/// (issue 648, `brush/facing.rs` of the core). And how many it shows.
 fn preview_against_mesh(app: &mut Hani, hover: Vec3, radius: f32) -> (usize, usize, usize) {
     let caught = sponge_preview(app, hover, radius);
     let volume = app.doc.active_volume();

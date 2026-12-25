@@ -255,13 +255,15 @@ impl Hani {
     }
 
     /// Whether `message` may change the document: any may but the answer of a
-    /// write and the frame, and a frame by what is under way
+    /// write, a pointer that only moves ([`Hani::only_hovers`]) and the frame,
+    /// and a frame by what is under way
     /// ([`Hani::a_frame_may_change_the_document`]). The moves of the pointer
     /// kept for the frame say so for themselves (`Hani::handle_moves`).
     pub(super) fn may_change_the_document(&self, message: &Message) -> bool {
         match message {
             Message::Frame => self.a_frame_may_change_the_document(),
             Message::SaveAnswered => false,
+            Message::Pointer(event) => !self.only_hovers(event),
             _ => true,
         }
     }
@@ -504,11 +506,11 @@ mod tests {
     }
 
     /// A move of the pointer kept for the frame, and past half the ceiling a
-    /// net begun by the clock before that frame comes: whichever message has
-    /// the move handled gives the net up first, the two of the pen's buttons
-    /// that end before anything else is done among them.
+    /// net begun by the clock before that frame comes: the move only hovers,
+    /// since none is begun with a drag under way, and whichever message has it
+    /// handled leaves the net to go on.
     #[test]
-    fn past_half_the_ceiling_a_move_kept_gives_up_a_net_begun_since() {
+    fn past_half_the_ceiling_a_hover_leaves_a_net_begun_since() {
         let (mut app, _directory) = app("kept-move");
         let charged = hani_core::project::charged(&app.doc);
         with_ceiling(&mut app, charged * 2 - 1);
@@ -524,13 +526,14 @@ mod tests {
             let position = centre_of_viewport();
             update(&mut app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
             assert!(!app.moves.is_empty(), "the fixture needs a move kept");
-            let _held = HeldBack::of(&app);
+            let held = HeldBack::of(&app);
             update(&mut app, Message::Wake);
             assert!(app.autosave.in_flight(), "the clock began none");
             assert!(!app.moves.is_empty(), "the clock handled the move");
             update(&mut app, next.clone());
             assert!(app.moves.is_empty(), "{next:?} did not handle the move");
-            assert!(!app.autosave.in_flight(), "{next:?}: the net went on beside the move");
+            assert!(app.autosave.in_flight(), "{next:?}: a hover gave the net up");
+            ended(&mut app, held);
         }
     }
 

@@ -29,10 +29,10 @@ use rustc_hash::FxHashSet;
 use contracts::debug_requires;
 
 use super::decal_slots::{SlotInk, Slots};
-use super::facing::speaks;
 use super::field::{PaintField, Rgba, bricks_between};
 use super::stroke::{Lays, Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
+use crate::brush::facing::speaks;
 use crate::mask::free;
 use crate::volume::Volume;
 use crate::volume::plan::{Visit, visits_of};

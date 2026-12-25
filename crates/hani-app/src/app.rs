@@ -822,13 +822,12 @@ pub struct Hani {
     pub(crate) working_size_field: String,
     /// The cached one-line readout of what the current resolution means.
     ///
-    /// CACHED because computing it walks every dense brick, and the widget tree
-    /// is rebuilt every frame. Refreshed only when something that changes the
+    /// CACHED because computing it reads the body's outermost bricks, and the
+    /// widget tree is rebuilt every frame. Refreshed only when something that changes the
     /// answer happens -- import, open, resample, resize, re-orient. Sculpting
     /// moves the model's extent slightly and deliberately does NOT refresh it:
-    /// a per-stroke scan of the whole volume is exactly the shape of work this
-    /// engine exists to avoid, and a millimetre of drift in a readout that
-    /// exists to answer "is 0.25 mm fine enough" changes nothing.
+    /// a millimetre of drift in a readout that exists to answer "is 0.25 mm fine
+    /// enough" changes nothing.
     pub(crate) detail_advice: String,
     /// Stored views on the strip above the viewport, and the state of
     /// scrubbing through them.

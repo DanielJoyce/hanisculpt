@@ -625,6 +625,43 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
     }
 }
 
+/// A pointer that only moves waits for no save, though there is no room left
+/// beside its copy: a mouse, and a pen over the screen, which comes as a finger
+/// that is not down. A move with a stroke under way does.
+#[test]
+fn a_hover_waits_for_no_save_and_a_stroke_does() {
+    let position = centre_of_viewport();
+    let moved = PointerEvent::Moved { position, size: SIZE };
+    let phase = crate::message::TouchPhase::Moved;
+    let pen = PointerEvent::Touch { finger: 7, phase, position, size: SIZE };
+    for (what, event, waits) in
+        [("a mouse", moved, false), ("a pen", pen, false), ("a stroke", moved, true)]
+    {
+        let mut it = Running::new("save-hovered-over");
+        if waits {
+            press(&mut it.app, position);
+            assert!(it.app.drag.is_some(), "the fixture needs a stroke");
+        }
+        let _over = a_moment_at_the_writer(&it.app);
+        // Not by its message, which would end the stroke.
+        let saved = it.app.begin_save(it.path.clone());
+        it.tasks.push_back(saved);
+        let no_room = charged(&it.app);
+        with_ceiling(&mut it.app, no_room);
+        update(&mut it.app, Message::Pointer(event));
+        // Before the frame, which asks for a stroke under way too.
+        assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited at once");
+        update(&mut it.app, Message::Frame);
+        assert!(it.app.moves.is_empty(), "{what}: the move was not handled");
+        // Under way until its answer is taken, however soon it is written,
+        // and what waits for it takes the answer.
+        assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited");
+        release(&mut it.app);
+        it.run();
+        assert!(it.path.is_file(), "{what}: {}", it.app.status);
+    }
+}
+
 /// A save that a change waited for and that failed says so, over whatever the
 /// change said, and what waited for the save is not done, nor is what comes
 /// before it was told.

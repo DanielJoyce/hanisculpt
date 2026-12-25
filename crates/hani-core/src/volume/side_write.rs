@@ -33,6 +33,7 @@ use crate::tally::{self, Grid, voxels_between};
 
 use super::Held;
 use super::altered::{Altered, Row, row_at};
+use super::kept::KeptBricks;
 use super::plan::Visit;
 
 /// A brick of a grid beside the field: a tile of one value, or a value a
@@ -60,6 +61,11 @@ pub(crate) trait SideBrick: Clone + Send + Sync {
     fn open(&mut self) -> &mut [Self::Value; BRICK_VOXELS];
     /// The brick as it is, for the record of the stroke about to write it.
     fn before_a_write(&self) -> Self;
+    /// The one value every voxel of the brick holds, if there is one.
+    fn one_value(&self) -> Option<Self::Value>;
+    /// Every voxel of the brick added up, for what is asked of the whole grid
+    /// ([`KeptBricks::sum`]).
+    fn sum(&self) -> u64;
 }
 
 impl SideBrick for MaskBrick {
@@ -92,6 +98,24 @@ impl SideBrick for MaskBrick {
 
     fn before_a_write(&self) -> Self {
         MaskBrick::before_a_write(self)
+    }
+
+    fn one_value(&self) -> Option<u8> {
+        self.is_collapsible()
+    }
+
+    /// The bytes as they are stored: [`crate::MaskField`] applies the polarity
+    /// to the sum.
+    fn sum(&self) -> u64 {
+        match self {
+            MaskBrick::Uniform(value) => u64::from(*value) * BRICK_VOXELS as u64,
+            // In runs that a `u16` cannot overflow in, so that the compiler
+            // does several bytes at once.
+            MaskBrick::Dense(data) => data
+                .chunks(128)
+                .map(|run| u64::from(run.iter().map(|byte| u16::from(*byte)).sum::<u16>()))
+                .sum(),
+        }
     }
 }
 
@@ -126,6 +150,16 @@ impl SideBrick for PaintBrick {
     fn before_a_write(&self) -> Self {
         PaintBrick::before_a_write(self)
     }
+
+    fn one_value(&self) -> Option<Rgba> {
+        self.is_collapsible()
+    }
+
+    /// Nothing asks what paint adds up to.
+    #[inline]
+    fn sum(&self) -> u64 {
+        0
+    }
 }
 
 /// What the open stroke has recorded of a grid: each brick it changed as it
@@ -148,21 +182,15 @@ struct Lifted<B> {
 }
 
 impl<B: SideBrick> Lifted<B> {
-    /// Lift the brick at `coord` out of `bricks`.
-    ///
-    /// A tile is left in its place and not a gap: thousands of removals a
-    /// stroke leave enough deletion markers in the table to cost 20 percent
-    /// of it, measured on the field's.
+    /// Lift the brick at `coord` out of `bricks`: [`KeptBricks::lift`].
     fn out_of(
-        bricks: &mut FxHashMap<BrickCoord, B>,
+        bricks: &mut KeptBricks<B>,
         recorder: Option<&Recorded<B>>,
         coord: BrickCoord,
     ) -> Self {
-        let absent = B::tile(B::ABSENT);
-        let (brick, there) = match bricks.get_mut(&coord) {
-            Some(held) => (std::mem::replace(held, absent), true),
-            None => (absent, false),
-        };
+        let lifted = bricks.lift(coord);
+        let there = lifted.is_some();
+        let brick = lifted.unwrap_or_else(|| B::tile(B::ABSENT));
         let unrecorded = recorder.is_some_and(|recorder| !recorder.contains_key(&coord));
         Lifted { brick, there, unrecorded, prior: None, changed: false }
     }
@@ -188,12 +216,12 @@ impl<B: SideBrick> Lifted<B> {
     /// record.
     fn put_back(
         self,
-        bricks: &mut FxHashMap<BrickCoord, B>,
+        bricks: &mut KeptBricks<B>,
         recorder: Option<&mut Recorded<B>>,
         coord: BrickCoord,
     ) {
         if self.there || self.changed {
-            bricks.insert(coord, self.brick);
+            bricks.put_back(coord, self.brick, self.changed);
         }
         if let (Some(prior), Some(recorder)) = (self.prior, recorder) {
             recorder.insert(coord, prior);
@@ -312,7 +340,7 @@ impl<B: SideBrick> Opened<'_, B> {
 /// Across the cores from [`SideBrick::ACROSS_FROM`] voxels, and one brick
 /// after another below it or where there is one brick.
 pub(crate) fn write_bricks<B: SideBrick, T: Send>(
-    bricks: &mut FxHashMap<BrickCoord, B>,
+    bricks: &mut KeptBricks<B>,
     recorder: &mut Option<Recorded<B>>,
     visits: &mut [Visit<T>],
     edit: impl Fn(&mut Visit<T>, &mut Opened<'_, B>) -> Altered + Sync,
