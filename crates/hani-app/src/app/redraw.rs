@@ -272,7 +272,8 @@ impl Hani {
     /// **Each source must move on once it has woken the window**: the crash
     /// net begun (none is due while it is written), and then heard of or put
     /// off (`last_autosave`, `last_activity`), the lights kept (`changed`
-    /// cleared), a close offered that waits for a save (`app/close_waits.rs`),
+    /// cleared), a close that waits for a save offered, and then answerable
+    /// (`app/close_waits.rs`),
     /// a lit row gone out (only rows still to come count), a
     /// picture settled (then a frame's to ask for). The clock does not ring
     /// twice for one deadline (`app/clock.rs`, `rung`), so a source that

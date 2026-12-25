@@ -12,6 +12,10 @@
 //! [`Hani::woken`]), and the save's answer takes it away: the close then goes
 //! on as it would have.
 //!
+//! The card comes up where the unsaved-work prompt was, and its *Close
+//! without waiting* may be where the prompt's *Save* is pressed again on a
+//! slow disk. So that button is greyed for [`READING`] first.
+//!
 //! *Keep waiting* puts the card away until the window is asked to close
 //! again. *Close without waiting* asks nothing more, waits for no thread and
 //! touches no autosave: the crash net of before the save stands, and the
@@ -33,6 +37,10 @@ use crate::theme;
 /// anybody wants is still to be written, before it goes on.
 pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
+/// How long the card is up before it can close the window: a press meant for
+/// what was there before it is over, and the card can have been read.
+pub(super) const READING: Duration = Duration::from_millis(1500);
+
 /// How far a close that waits for a save has come.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CloseWaits {
@@ -40,8 +48,11 @@ pub(super) enum CloseWaits {
     #[default]
     Not,
     Since(Instant),
-    /// It has waited long, and the card is up.
-    Offered,
+    /// It has waited long, and the card is up since then, *Close without
+    /// waiting* greyed.
+    Offered(Instant),
+    /// The card has been up for [`READING`], and that button is live.
+    Answerable,
     /// The card was answered with *Keep waiting*.
     AsTold,
 }
@@ -73,29 +84,40 @@ impl Hani {
         }
         self.saves.close = match self.saves.close {
             CloseWaits::Not => CloseWaits::Since(Instant::now()),
-            CloseWaits::Since(since) if since.elapsed() < PATIENCE => CloseWaits::Since(since),
-            _ => CloseWaits::Offered,
+            CloseWaits::Since(since) if since.elapsed() >= PATIENCE => {
+                CloseWaits::Offered(Instant::now())
+            }
+            CloseWaits::AsTold => CloseWaits::Offered(Instant::now()),
+            as_it_is => as_it_is,
         };
     }
 
-    /// When a close will have waited long, for the window's timer.
+    /// When the card is to come up, or once it is up when its button is to
+    /// come alive, for the window's timer.
     pub(super) fn close_offered_at(&self) -> Option<Instant> {
-        match self.saves.close {
-            CloseWaits::Since(since) => self.window_waiting_to_close().map(|_| since + PATIENCE),
-            _ => None,
-        }
+        let due = match self.saves.close {
+            CloseWaits::Since(since) => since + PATIENCE,
+            CloseWaits::Offered(up) => up + READING,
+            CloseWaits::Not | CloseWaits::Answerable | CloseWaits::AsTold => return None,
+        };
+        self.window_waiting_to_close().map(|_| due)
     }
 
-    /// Put the card up if a close has waited long at `now`.
+    /// Put the card up if a close has waited long at `now`, or make its
+    /// button live if it has been up long enough.
     pub(super) fn offer_to_close(&mut self, now: Instant) {
         if self.close_offered_at().is_some_and(|due| due <= now) {
-            self.saves.close = CloseWaits::Offered;
+            self.saves.close = match self.saves.close {
+                CloseWaits::Since(_) => CloseWaits::Offered(now),
+                _ => CloseWaits::Answerable,
+            };
         }
     }
 
     /// Whether the card is up.
     pub(super) fn offers_to_close(&self) -> bool {
-        self.saves.close == CloseWaits::Offered && self.window_waiting_to_close().is_some()
+        matches!(self.saves.close, CloseWaits::Offered(_) | CloseWaits::Answerable)
+            && self.window_waiting_to_close().is_some()
     }
 
     /// Escape: keep waiting, if the card is up.
@@ -135,23 +157,26 @@ impl Hani {
 
     pub(super) fn close_offer_card(&self) -> Option<Element<'_, Message>> {
         self.offers_to_close().then(|| {
+            let live = self.saves.close == CloseWaits::Answerable;
+            // Lowered at the press of Save, so it is what came after.
+            let since = if self.unsaved { " Changes made since are not saved." } else { "" };
             question_card(
                 "Still saving",
                 format!(
-                    "Not written yet: {}. Closing now may lose that work.",
+                    "Not written yet: {}. Closing now may lose that work.{since}",
                     self.saves.not_written()
                 ),
                 [
                     Reply {
                         label: "Keep waiting",
                         what: "Close once it is written",
-                        sends: Message::CloseAnswered(CloseChoice::Wait),
+                        sends: Some(Message::CloseAnswered(CloseChoice::Wait)),
                         style: theme::tool_button_active,
                     },
                     Reply {
                         label: "Close without waiting",
                         what: "Close now, written or not",
-                        sends: Message::CloseAnswered(CloseChoice::Close),
+                        sends: live.then_some(Message::CloseAnswered(CloseChoice::Close)),
                         style: theme::danger_button,
                     },
                 ],

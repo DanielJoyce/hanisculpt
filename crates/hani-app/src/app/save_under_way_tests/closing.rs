@@ -6,12 +6,19 @@
 //! giving up on a disk waits for it.
 
 use super::*;
-use crate::app::close_waits::{CloseWaits, PATIENCE};
-use crate::app::pressing::{Screen, stands_down};
+use crate::app::close_waits::{CloseWaits, PATIENCE, READING};
+use crate::app::pressing::{Screen, Window, stands_down};
 use crate::message::CloseChoice;
 
-/// The timer rings, as long after the close was asked for as it waits.
+/// The timer rings as long after the close was asked for as it waits, and
+/// again once the card can have been read.
 fn a_long_wait(it: &mut Running) {
+    until_the_card(it);
+    until_it_is_read(it);
+}
+
+/// The timer rings, and the card comes up.
+fn until_the_card(it: &mut Running) {
     // A picture of a row waits for the hand to be still, by the same timer.
     it.app.thumbnails = false;
     let CloseWaits::Since(since) = it.app.saves.close else {
@@ -23,15 +30,33 @@ fn a_long_wait(it: &mut Running) {
     it.app.saves.close = CloseWaits::Since(since - PATIENCE);
     update(&mut it.app, Message::Wake);
     assert!(it.app.offers_to_close() && it.app.modal_open(), "nothing was offered");
+}
+
+/// The timer rings, and the card can close the window.
+fn until_it_is_read(it: &mut Running) {
+    let CloseWaits::Offered(up) = it.app.saves.close else {
+        panic!("the card is not just up: {:?}", it.app.saves.close);
+    };
+    assert_eq!(it.app.next_due(), Some(up + READING), "nothing draws the button live");
+    update(&mut it.app, Message::Wake);
+    assert_eq!(it.app.saves.close, CloseWaits::Offered(up), "live at once");
+    it.app.saves.close = CloseWaits::Offered(up - READING);
+    update(&mut it.app, Message::Wake);
+    assert_eq!(it.app.saves.close, CloseWaits::Answerable);
+    assert!(it.app.offers_to_close());
     assert_eq!(it.app.next_due(), None, "it wakes the window again");
+}
+
+/// Whether what was done ends by closing the window.
+fn closes(task: iced::Task<Message>) -> bool {
+    answers_of(task)
+        .iter()
+        .any(|action| matches!(action, Action::Window(iced_runtime::window::Action::Close(_))))
 }
 
 /// Answer the card, and whether that closes the window.
 fn answered(it: &mut Running, choice: CloseChoice) -> bool {
-    let task = it.app.update(Message::CloseAnswered(choice));
-    answers_of(task)
-        .iter()
-        .any(|action| matches!(action, Action::Window(iced_runtime::window::Action::Close(_))))
+    closes(it.app.update(Message::CloseAnswered(choice)))
 }
 
 /// What the window left to be written is written, before its folder goes.
@@ -119,6 +144,74 @@ fn the_card_says_what_is_not_written() {
         assert!(matches!(sent[..], [Message::CloseAnswered(sent)] if sent == choice), "{sent:?}");
     }
     drop(screen);
+    the_disk_is_back(&it, held);
+}
+
+/// *Save* pressed over and over at the prompt, on a disk that is slow, does
+/// not close the window as the card comes up under the pointer: the button
+/// there is greyed at first. Once it is live, the same press closes it.
+#[test]
+fn save_pressed_again_is_not_a_close_as_the_card_comes_up() {
+    if stands_down("Save pressed as the card comes up") {
+        return;
+    }
+    let mut it = Running::new("close-pressed-again");
+    // The card is as wide as its words, and with these its button is where
+    // the prompt's was. The folder is not there, so nothing is written.
+    it.app.project_path = Some("/home/anna/Documents/cup.hani".into());
+    let held = HeldBack::of(&it.app);
+    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    let size = iced::Size::new(1600.0, 1000.0);
+    let spot = {
+        let mut screen = Screen::sized(it.app.view(), size);
+        let words = screen.words();
+        words.iter().find(|(word, _)| word == "Save").expect("no Save at the prompt").1.center()
+    };
+    let mut window = Window::new(size);
+    let mut press = |it: &mut Running| {
+        let mut closed = false;
+        let update = |app: &mut Hani, message: Message| {
+            // The task of a save under way ends with the disk.
+            let answers = matches!(message, Message::CloseAnswered(_));
+            let task = app.update(message);
+            closed |= answers && closes(task);
+        };
+        let sent = window.press_at(&mut it.app, Hani::view, update, spot);
+        (sent, closed)
+    };
+    for _ in 0..2 {
+        let (sent, closed) = press(&mut it);
+        assert!(matches!(sent[..], [Message::ConfirmAnswered(ConfirmChoice::Save)]), "{sent:?}");
+        assert!(!closed);
+    }
+    until_the_card(&mut it);
+    let (sent, closed) = press(&mut it);
+    let answers =
+        |sent: &Message| matches!(sent, Message::CloseAnswered(_) | Message::ConfirmAnswered(_));
+    assert!(!sent.iter().any(answers) && !closed && it.app.offers_to_close(), "{sent:?}");
+    until_it_is_read(&mut it);
+    let (sent, closed) = press(&mut it);
+    assert!(matches!(sent[..], [Message::CloseAnswered(CloseChoice::Close)]), "{sent:?}");
+    assert!(closed, "the window did not close");
+    the_disk_is_back(&it, held);
+}
+
+/// Work done after the press of *Save* is in no file, and the card says so.
+#[test]
+fn the_card_tells_of_work_done_since_the_save() {
+    if stands_down("the card, with work done since") {
+        return;
+    }
+    let mut it = Running::new("close-work-since");
+    let path = it.path.clone();
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.send(Message::BodyDuplicated);
+    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    until_the_card(&mut it);
+    let words = Screen::of(it.app.view()).words();
+    let told = |(word, _): &(String, _)| word.ends_with("Changes made since are not saved.");
+    assert!(words.iter().any(told), "{words:?}");
     the_disk_is_back(&it, held);
 }
 
