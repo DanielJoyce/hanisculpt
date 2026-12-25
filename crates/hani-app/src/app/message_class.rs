@@ -551,7 +551,7 @@ impl Message {
             // file chosen, a mesh read, a sculpt a browser kept.
             Message::OpenChosen(_)
             | Message::ImportLoaded(_)
-            | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open, .. }) => Class {
+            | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
