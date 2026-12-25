@@ -514,7 +514,8 @@ fn key(key: iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Messag
 /// What neither reads the body nor changes it leaves what is owed for the
 /// frames: a key held for the next one, one that stands for nothing, a wake
 /// of the clock. A shortcut's letter does what it stands for to a finished
-/// row: the undo it asks for takes off the whole of it.
+/// row: the undo it asks for (Cmd+Z on macOS, Ctrl+Z elsewhere) takes off
+/// the whole of it.
 #[test]
 fn what_reads_nothing_leaves_a_row_waiting() {
     use iced::keyboard::{Key, Modifiers, key::Named};
@@ -532,7 +533,7 @@ fn what_reads_nothing_leaves_a_row_waiting() {
         update(&mut app, message.clone());
         assert_eq!(app.studio.rows.owed.len(), owed, "{message:?} had what is owed laid");
     }
-    update(&mut app, key(Key::Character("z".into()), Modifiers::CTRL));
+    update(&mut app, key(Key::Character("z".into()), Modifiers::COMMAND));
     assert!(!app.rows_owed(), "an undo by its key left a row owed");
     assert_eq!(digest(&app), fresh, "an undo by its key took off part of a row");
     update(&mut app, Message::Redo);

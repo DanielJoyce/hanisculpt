@@ -393,6 +393,13 @@ one crate as before, MIT, with no dependencies, so no count above changes
 tests, Ed25519 and Blake2b among them for the older format, which none of our
 keys is. Pinned exactly, as it was.
 
+**`same-file`, added for Windows**, 2026-12-25 (issue 779): whether two names
+are one file, by the volume and the file's index, which the standard library
+does not give there. `windows-sys`, which we have, gives them too, by calls
+that are `unsafe` to make. It brings `winapi-util`; both were in the lock file
+already, for `walkdir`, and are Unlicense or MIT. Counted as at the head of
+this file: Windows 209 to 211, the others as they were.
+
 ## Not done
 
 Compile time and binary size per crate were not measured. The Windows and macOS numbers are counts from the
