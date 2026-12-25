@@ -19,8 +19,12 @@ makes no release or tag, and never starts `release.yml` on a branch to try it.
 
 | Where | Version | What moves it |
 |---|---|---|
-| `main` | `0.2.0-beta` while 0.2.0 is being made | the pull request that makes 0.2.0's notes: to `0.3.0-beta` |
+| `main` | `0.2.0` while 0.2.0 is being made | the pull request that makes 0.2.0's notes: to `0.3.0` |
 | `release/0.2` | `0.2.0`, then `0.2.1` | a release of mends moves the last number |
+
+So the rolling beta has the number of the release it is on the way to, and the
+build number tells them apart. The maintainer, 2026-12-25: *"If it's 0.2 there is
+no reason to call it beta."*
 
 CI refuses a version the branch may not have. It does not see that `main` was
 left on the version that has just been released: step 1 is where that is done.
@@ -44,7 +48,7 @@ and removes the files. Then, in the same pull request:
   the summary there. It is the text of the release's page. **Until the updater
   has a line for releases it must say,** under *Know before you start*, that
   this version is offered every beta that follows (*What is not so yet*).
-- **Move `main` on:** `version = "0.2.0-beta"` in `Cargo.toml`, and
+- **Move `main` on:** `version = "0.2.0"` in `Cargo.toml`, and
   `cargo update --workspace --offline` for `Cargo.lock`.
 - `scripts/changelog.py check` has no fault.
 

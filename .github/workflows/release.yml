@@ -320,10 +320,9 @@ jobs:
           set -euo pipefail
           APP="stage/HaniSculpt.app"
           # What the executable says of itself, so that no version is written
-          # here. macOS wants three numbers and no more, so `-beta` goes, and
-          # the build is the second of the two that the package has.
+          # here. macOS wants three numbers and no more; the build is the
+          # second of the two that the package has.
           version=$(target/release/hanisculpt --version | sed -n 's/^version = //p')
-          version=${version%-beta}
           grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/hanisculpt "$APP/Contents/MacOS/HaniSculpt"
@@ -474,7 +473,7 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          grep -qxE '[0-9]+\.[0-9]+\.[0-9]+(-beta)?' <<<"$version"
+          grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"
           echo "HANI_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Publish

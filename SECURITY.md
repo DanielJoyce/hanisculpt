@@ -24,8 +24,9 @@ Two are supported, on Linux, Windows and macOS:
 
 A fix lands on `main` first and is taken over to the release from there. An
 older release, or an older build of the beta, gets none: take the newest.
-A build says its version and its build number in Help > About: `0.2.0-beta` is
-any build made on the way to 0.2.0, and the build number says which.
+A build says its version and its build number in Help > About. The rolling beta
+has the version of the release it is on the way to: the build number says which
+build it is.
 
 Neither is signed by Apple or Microsoft. That is a cost
 decision rather than an oversight, and the release notes say what each
