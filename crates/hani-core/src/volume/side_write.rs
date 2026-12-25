@@ -26,18 +26,19 @@ use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_VOXELS, BrickCoord, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
 use crate::tally::{self, Grid, voxels_between};
 
 use super::Held;
+use super::altered::{Altered, Row, row_at};
 use super::plan::Visit;
 
 /// A brick of a grid beside the field: a tile of one value, or a value a
 /// voxel.
 pub(crate) trait SideBrick: Clone + Send + Sync {
-    type Value: Copy + PartialEq + Send + Sync;
+    type Value: Copy + PartialEq + Send + Sync + bytemuck::NoUninit;
     const GRID: Grid;
     /// What a voxel of a brick that is not there holds.
     const ABSENT: Self::Value;
@@ -184,20 +185,19 @@ impl<B: SideBrick> Lifted<B> {
     }
 
     /// Put the brick back into its map, and what it was into the stroke's
-    /// record. Whether it changed.
+    /// record.
     fn put_back(
         self,
         bricks: &mut FxHashMap<BrickCoord, B>,
         recorder: Option<&mut Recorded<B>>,
         coord: BrickCoord,
-    ) -> bool {
+    ) {
         if self.there || self.changed {
             bricks.insert(coord, self.brick);
         }
         if let (Some(prior), Some(recorder)) = (self.prior, recorder) {
             recorder.insert(coord, prior);
         }
-        self.changed
     }
 }
 
@@ -260,8 +260,21 @@ impl<B: SideBrick> Opened<'_, B> {
         }
     }
 
+    /// The row that begins at `index`, as it is.
+    #[inline]
+    fn row(&self, index: usize) -> Row<B::Value> {
+        match &self.voxels {
+            Writing::ToWrite(voxels) => *row_at(voxels, index),
+            Writing::AsItWas(lifted) => match lifted.brick.held() {
+                Held::Uniform(value) => [value; BRICK_DIM],
+                Held::Dense(voxels) => *row_at(voxels, index),
+            },
+        }
+    }
+
     /// Every voxel of the inclusive box `lo..=hi` of the brick at `coord`,
-    /// X fastest, with its index in the brick.
+    /// X fastest, with its index in the brick; and what `each` changed of
+    /// them.
     #[inline]
     pub(crate) fn each_voxel(
         &mut self,
@@ -269,24 +282,32 @@ impl<B: SideBrick> Opened<'_, B> {
         lo: IVec3,
         hi: IVec3,
         mut each: impl FnMut(&mut Self, IVec3, usize),
-    ) {
+    ) -> Altered {
         tally::visited(B::GRID, || voxels_between(lo, hi));
         let origin = coord.origin();
+        let mut altered = Altered::NONE;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
+                let row = brick_index(0, (y - origin.y) as usize, (z - origin.z) as usize);
+                let known = altered.holds(IVec3::new(lo.x, y, z), IVec3::new(hi.x, y, z));
+                let was = (!known).then(|| self.row(row));
                 for x in lo.x..=hi.x {
                     let voxel = IVec3::new(x, y, z);
                     let local = voxel - origin;
                     let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
                     each(self, voxel, index);
                 }
+                if let (Writing::ToWrite(voxels), Some(was)) = (&self.voxels, &was) {
+                    altered.row(IVec3::new(origin.x, y, z), was, row_at(voxels, row));
+                }
             }
         }
+        altered
     }
 }
 
-/// Write the visited bricks of one grid with `edit`, and say which of the
-/// visits changed anything.
+/// Write the visited bricks of one grid with `edit`, which says what it
+/// changed of each, and hand that on.
 ///
 /// Across the cores from [`SideBrick::ACROSS_FROM`] voxels, and one brick
 /// after another below it or where there is one brick.
@@ -294,8 +315,8 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     bricks: &mut FxHashMap<BrickCoord, B>,
     recorder: &mut Option<Recorded<B>>,
     visits: &mut [Visit<T>],
-    edit: impl Fn(&mut Visit<T>, &mut Opened<'_, B>) + Sync,
-) -> Vec<bool> {
+    edit: impl Fn(&mut Visit<T>, &mut Opened<'_, B>) -> Altered + Sync,
+) -> Vec<Altered> {
     debug_assert!(
         {
             let mut seen: Vec<[i32; 3]> =
@@ -316,15 +337,18 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     let across = visits.len() > 1 && voxels >= B::ACROSS_FROM;
     let write = |visit: &mut Visit<T>, lifted: &mut Lifted<B>, recorder: Option<&Recorded<B>>| {
         let recorded = recorder.and_then(|recorder| recorder.get(&visit.coord));
-        edit(visit, &mut Opened { voxels: Writing::AsItWas(lifted), recorded });
+        let altered = edit(visit, &mut Opened { voxels: Writing::AsItWas(lifted), recorded });
+        debug_assert_eq!(altered.is_none(), !lifted.changed, "opened at its first change");
+        altered
     };
     if !across || super::shortcuts_off() {
         return visits
             .iter_mut()
             .map(|visit| {
                 let mut lifted = Lifted::out_of(bricks, recorder.as_ref(), visit.coord);
-                write(visit, &mut lifted, recorder.as_ref());
-                lifted.put_back(bricks, recorder.as_mut(), visit.coord)
+                let altered = write(visit, &mut lifted, recorder.as_ref());
+                lifted.put_back(bricks, recorder.as_mut(), visit.coord);
+                altered
             })
             .collect();
     }
@@ -334,13 +358,13 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     let recorded = recorder.as_ref();
     let mut lifted: Vec<Lifted<B>> =
         visits.iter().map(|visit| Lifted::out_of(bricks, recorded, visit.coord)).collect();
-    visits
+    let altered = visits
         .par_iter_mut()
         .zip(lifted.par_iter_mut())
-        .for_each(|(visit, lifted)| write(visit, lifted, recorded));
-    visits
-        .iter()
-        .zip(lifted)
-        .map(|(visit, lifted)| lifted.put_back(bricks, recorder.as_mut(), visit.coord))
-        .collect()
+        .map(|(visit, lifted)| write(visit, lifted, recorded))
+        .collect();
+    for (visit, lifted) in visits.iter().zip(lifted) {
+        lifted.put_back(bricks, recorder.as_mut(), visit.coord);
+    }
+    altered
 }

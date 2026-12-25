@@ -83,7 +83,6 @@ impl Volume {
                     .map_or(held, |at| paint[at].1)
             });
         });
-        self.mark_dirty_voxel_range(lo, hi);
         found.iter().map(|found| found.paint.len()).sum()
     }
 

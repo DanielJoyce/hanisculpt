@@ -1420,20 +1420,25 @@ mod tests {
 
     /// A form thinner than the ball has crests: a rod 2 mm thick standing
     /// on a slab, under a ball of 2 mm. (By the ball rolled inside, which
-    /// such a rod cannot hold, it had none.)
+    /// such a rod cannot hold, it had none.) And it has them in a close row,
+    /// 0.2 mm from the rod on either side: the convexity's own ball, a
+    /// quarter the size, leaves the crests standing where a ball of 1.2 mm
+    /// lies across them (read with that one, the middle crest is 0.49).
     #[test]
     fn a_thin_rod_has_a_crest_under_a_large_ball() {
         let voxel = 0.1;
-        let mut volume = Volume::new(voxel);
-        let (lo, hi) = (Vec3::new(-4.0, -2.0, -3.0), Vec3::new(4.0, 4.0, 3.0));
-        volume.edit_box(lo, hi, move |p, _| {
-            let rod = Vec3::new(p.x, p.y - 2.0, 0.0).length() - 1.0;
-            (p.y.min(rod) / voxel).clamp(INSIDE, OUTSIDE)
-        });
-        volume.take_dirty(&mut Vec::new());
-        let (top, _) = on_surface(&volume, Vec3::new(0.0, 3.1, 0.0));
-        let found = rolled_at(&volume, 2.0, top);
-        assert!(found.convex > 0.8, "the rod's crest reads {}", found.convex);
+        for rods in [&[0.0_f32][..], &[-2.2, 0.0, 2.2]] {
+            let mut volume = Volume::new(voxel);
+            let (lo, hi) = (Vec3::new(-4.0, -2.0, -3.0), Vec3::new(4.0, 4.0, 3.0));
+            volume.edit_box(lo, hi, move |p, _| {
+                let rod = |x: f32| Vec3::new(p.x - x, p.y - 2.0, 0.0).length() - 1.0;
+                (rods.iter().fold(p.y, |d, x| d.min(rod(*x))) / voxel).clamp(INSIDE, OUTSIDE)
+            });
+            volume.take_dirty(&mut Vec::new());
+            let (top, _) = on_surface(&volume, Vec3::new(0.0, 3.1, 0.0));
+            let found = rolled_at(&volume, 2.0, top);
+            assert!(found.convex > 0.8, "the crest reads {} of rods at {rods:?}", found.convex);
+        }
     }
 
     /// The reading is continuous across a cell's face: on a trench's

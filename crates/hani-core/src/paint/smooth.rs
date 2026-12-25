@@ -10,36 +10,45 @@
 //!
 //! 1. The mean of the active layer's paint under the brush, colour as light
 //!    weighed by its coverage, and the coverage itself. A voxel counts by
-//!    how far the brush reaches it (`stroke::dab_reach`), by what the mask
+//!    how far the brush reaches it (`stroke::Pressed`), by what the mask
 //!    leaves free of it ([`free`]), and by whether the surface there faces
 //!    the stamp, so that the far side of a thin wall and masked paint are
 //!    not mixed in.
 //! 2. Each voxel under the brush goes some of the way to that mean: by the
 //!    brush's reach, its strength and pressure ([`crate::brush::gain`]), its
-//!    pattern, and what the mask leaves free.
+//!    pattern, and what the mask leaves free, and not at all where the
+//!    surface is turned away from the stamp (`paint/facing.rs`).
 //!
 //! So a stamp never adds a colour the brush was not over, stamps converge
 //! on the mean and do not overshoot it, and a layer of one paint, or of
 //! none, is left as it is to the bit. The bareness under the brush counts as
-//! coverage of nought: an edge of paint goes soft, and does not grow.
+//! coverage of nought: an edge of paint goes soft, and reaches a little on
+//! to the bare model beside it. The amount of paint does not grow and the
+//! area it is on does: one stroke along an edge took 566 painted voxels to
+//! 732 (measured in the review of pull request 646).
 //!
 //! The mean and not a local blur of each voxel's neighbourhood: one number
 //! a stamp, which costs one pass over what the brush covers whatever its
 //! size. What it does not do is keep a broad gradient under a wide brush.
 //!
 //! Every twin's mean is taken before any is written, and what a voxel takes
-//! of several is rounded to bytes once: a mirrored pair of stamps that
-//! overlap on the plane leaves the same paint on both sides of it.
+//! of several is rounded to bytes once. A mirrored pair of stamps that
+//! overlap on the plane leaves the same paint on both sides of it only where
+//! the paint was its own mirror image: a voxel goes toward one mean and then
+//! the other, and which is second differs between the sides. On other paint
+//! the two sides came out up to 63 levels of 255 apart at a strength of 1
+//! (measured in the same review).
 
 use contracts::*;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Finish;
+use super::facing::{on_its_side, speaks};
 use super::field::{PaintField, PaintSlab, Rgba, stored};
 use super::layers::Blend;
 use super::mirror::Asks;
-use super::stroke::{dab_box, dab_bricks, dab_reach, encode, light};
+use super::stroke::{Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
@@ -154,13 +163,6 @@ impl Sums {
     }
 }
 
-/// How far a voxel whose surface faces `normal` counts under a stamp whose
-/// surface faces `towards`: all of it when they agree, none of it side on
-/// or turned away. The ramp is the one a decal fades by (`paint/decal.rs`).
-fn faces(normal: Vec3, towards: Vec3) -> f32 {
-    ((normal.dot(towards) - 0.05) / 0.25).clamp(0.0, 1.0)
-}
-
 impl Volume {
     /// The mean of the active layer's paint under one stamp of `brush`, or
     /// `None` where it reaches nothing that counts. The bricks are read
@@ -175,7 +177,7 @@ impl Volume {
         asks: &Asks,
         varnish: bool,
     ) -> Option<Film> {
-        let reach = dab_reach(brush, &asks.stamp);
+        let pressed = Pressed::new(brush, &asks.stamp);
         let towards = stamp.normal.normalize_or_zero();
         let voxel_size = self.voxel_size();
         let sums: Vec<Sums> = dab_bricks(self, brush, stamp, asks)
@@ -204,13 +206,13 @@ impl Volume {
                                 continue;
                             }
                             let position = voxel.as_vec3() * voxel_size;
-                            let weight = reach(asks.position(voxel, position, voxel_size))
+                            let weight = pressed.reach(asks.position(voxel, position, voxel_size))
                                 * free(self.mask().resolve(mask.byte_at(index)));
                             if weight <= 0.0 {
                                 continue;
                             }
                             // The dearest of the three, so asked last.
-                            let weight = weight * faces(self.surface_at(voxel).normal, towards);
+                            let weight = weight * speaks(self.surface_at(voxel).normal, towards);
                             if weight <= 0.0 {
                                 continue;
                             }
@@ -238,13 +240,13 @@ struct Reached {
     shares: Vec<(f32, usize)>,
 }
 
-/// One place the brush is set down: how it reaches, and the mean there.
-struct Place<R, P> {
+/// One place the brush is set down: what it lays where, and the mean there.
+struct Place<P> {
     asks: Asks,
     /// Its own voxels: a brick two places reach is walked over the box round
     /// both, and where the bricks lie is not the same either side of a mirror.
     within: (IVec3, IVec3),
-    reach: R,
+    pressed: Pressed,
     pattern: P,
     mean: Film,
 }
@@ -278,7 +280,7 @@ impl Brush {
         let varnish =
             layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish);
         // Pressure is in the gain, once, and not in the reach as well.
-        let stamp = Stamp { pressure: 1.0, ..*stamp };
+        let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, self.radius);
         let voxel_size = volume.voxel_size();
 
         // Every mean before any of them is written.
@@ -302,15 +304,15 @@ impl Brush {
             places.push(Place {
                 asks,
                 within: dab_box(volume, self, &asks),
-                reach: dab_reach(self, &asks.stamp),
+                pressed: Pressed::new(self, &asks.stamp),
                 pattern: self.pattern.prepare(voxel_size, &asks.stamp),
                 mean,
             });
         }
 
-        volume.edit_paint_bricks(
+        volume.edit_paint_by_slope(
             &mut visits,
-            |reached, voxel, _, position, held, _, protection| {
+            |reached, voxel, _, position, held, _, protection, slope| {
                 let free = free(protection) * gain;
                 if free <= 0.0 {
                     return held;
@@ -322,7 +324,8 @@ impl Brush {
                         return None;
                     }
                     let position = place.asks.position(voxel, position, voxel_size);
-                    let share = (place.reach)(position) * free;
+                    let slope = || place.asks.slope(slope.read());
+                    let share = place.pressed.lays(position, slope) * free;
                     (share > 0.0).then(|| (share * place.pattern.weight(position)).clamp(0.0, 1.0))
                 };
                 let mut film = None;

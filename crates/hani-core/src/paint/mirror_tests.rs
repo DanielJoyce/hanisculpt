@@ -176,19 +176,22 @@ fn all_four_sides_of_two_planes_take_the_same_paint() {
     both_sides_are_the_same(VOXEL, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), xz, 6.0);
 }
 
-/// A block that is its own mirror image but for a pit in the side at -x.
+/// A block that is its own mirror image but for a shallow pit in the side at
+/// -x.
 static PITTED: LazyLock<Volume> = LazyLock::new(|| {
     let mut volume = rough(VOXEL, Vec3::ZERO, Vec3::X);
-    let pit = Vec3::new(-4.0, 0.0, 5.0);
+    let pit = Vec3::new(-4.0, 0.0, 6.0);
     volume.edit_box(pit - Vec3::splat(2.0), pit + Vec3::splat(2.0), |at, held| {
-        held.max(((1.2 - at.distance(pit)) / VOXEL).clamp(INSIDE, OUTSIDE))
+        held.max(((1.6 - at.distance(pit)) / VOXEL).clamp(INSIDE, OUTSIDE))
     });
     volume
 });
 
 /// Where the two sides are not the same model, a twin reads the shape of its
 /// own side: what it leaves is what the same stroke leaves there by itself.
-/// With touches that have no pattern, which is the stamp's side's.
+/// With touches that have no pattern, which is the stamp's side's, and on what
+/// plainly faces up: of what is side on, a twin takes as much as its stamp's
+/// footprint says (`facing.rs`), and by itself as much as its own.
 #[test]
 fn a_twin_over_another_shape_reads_its_own() {
     let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
@@ -204,7 +207,11 @@ fn a_twin_over_another_shape_reads_its_own() {
         let mut alone = PITTED.duplicated(IVec3::ZERO);
         stroke(&mut alone, 1.5, Some(&lay), &images, Symmetry::OFF, Vec3::ZERO);
         let mut unlike = 0;
-        for at in voxels().filter(|at| at.x < 0) {
+        let up = |at: IVec3| {
+            let slope = crate::surface::gradient(|voxel| PITTED.sample_voxel(voxel), at);
+            slope.normalize_or_zero().z > 0.5
+        };
+        for at in voxels().filter(|at| at.x < 0 && up(*at)) {
             let paint = mirrored.paint().at(at);
             assert_eq!(paint, alone.paint().at(at), "{catch:?} at {at}");
             unlike += usize::from(paint != mirrored.paint().at(at * IVec3::new(-1, 1, 1)));
@@ -230,6 +237,44 @@ fn what_is_not_the_image_is_found_as_far_as_it_is_asked() {
     assert_eq!(alike.round(&volume, flip, &bricks, 0), [true, true, false]);
     assert_eq!(alike.round(&volume, flip, &bricks, 8), [true, false, false]);
     assert_eq!(alike.round(&volume, flip, &bricks, 33), [false; 3]);
+}
+
+/// A twin asks which side of a thin wall it is on as its stamp does: of two
+/// walls either side of the plane, stroked on the faces turned away from it,
+/// both take the paint there and neither on the face behind, voxel for voxel.
+#[test]
+fn a_twin_is_on_the_side_of_a_wall_its_stamp_is_on() {
+    let mut walls = Volume::new(VOXEL);
+    walls.edit_box(Vec3::splat(-9.0), Vec3::splat(9.0), |at, _| {
+        // With bumps, or a drybrush has nothing to catch on.
+        let bumps = (at.y * 2.3).sin() * (at.z * 1.9).cos() * 0.4;
+        let out = Vec3::new(at.x.abs() - 5.0, at.y, at.z).abs() - Vec3::new(0.8, 7.0, 7.0);
+        ((out.max_element() + bumps) * 0.7 / VOXEL).clamp(INSIDE, OUTSIDE)
+    });
+    walls.edit_paint(IVec3::splat(-36), IVec3::splat(36), |at, _, _, _| {
+        if at.y.rem_euclid(5) < 2 { [200, 60, 20, 255] } else { [20, 90, 180, 160] }
+    });
+    let stamps: Vec<Stamp> = (0..6)
+        .map(|step| {
+            let at = Vec3::new(5.8, step as f32 * 0.7 - 2.0, 0.4);
+            Stamp::new(at, Vec3::X, BrushDirection::Add).with_tangent(Vec3::Y)
+        })
+        .collect();
+    let flip = VoxelFlip::of(Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO), VOXEL)
+        .expect("voxels to voxels");
+    for (touch, lay) in touches() {
+        let mut volume = walls.duplicated(IVec3::ZERO);
+        stroke(&mut volume, 3.0, lay.as_ref(), &stamps, Symmetry::X, Vec3::ZERO);
+        let mut changed = [0, 0];
+        for (at, paint) in painted_cells(&volume, volume.paint()) {
+            assert_eq!(paint, volume.paint().at(flip.image(at)), "{touch}: {at} and its image");
+            if paint != walls.paint().at(at) {
+                assert!(at.x.abs() >= 20, "{touch}: {at} is on the face behind");
+                changed[usize::from(at.x > 0)] += 1;
+            }
+        }
+        assert!(changed[0] > 100 && changed[0] == changed[1], "{touch}: {changed:?} changed");
+    }
 }
 
 /// A twin asks at the very place the stamp does, to the bit, on a lattice

@@ -126,6 +126,14 @@ impl Asks {
             None => position,
         }
     }
+
+    /// The slope of the field, read where the paint goes, as the stamp asked
+    /// of would have read it: for its own side of the model
+    /// (`paint/facing.rs`).
+    #[inline]
+    pub(super) fn slope(&self, slope: Vec3) -> Vec3 {
+        self.flip.map_or(slope, |flip| flip.turn.transpose() * slope)
+    }
 }
 
 /// Which bricks of the field are the image of the field on the other side,

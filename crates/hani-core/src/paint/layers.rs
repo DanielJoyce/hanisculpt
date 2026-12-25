@@ -21,9 +21,10 @@
 //! layer in turn into the volume's paint field with its recorder, runs, and
 //! swaps it back. The code that moves one field's paint moves all of them.
 //!
-//! A body that has never had a second layer holds nothing here at all: an
-//! empty `metas` is one implicit layer, "Paint", normal, fully opaque and
-//! shown, and costs what the paint field cost before there were layers.
+//! A body whose only layer was never changed holds nothing here at all: an
+//! empty `metas` is one implicit layer, "Paint", normal, fully opaque,
+//! shown and not locked, and costs what the paint field cost before there
+//! were layers.
 //!
 //! # The composite
 //!
@@ -342,7 +343,14 @@ impl LayerMeta {
         }
     }
 
+    /// The one layer of a body that was never given one.
+    fn implicit() -> Self {
+        Self::plain(0, "Paint")
+    }
+
     /// Whether a layer lying like this over nothing is its paint as it is.
+    /// A question of how it looks alone, which a name and a lock are not:
+    /// whether a layer may be dropped is [`says_nothing`].
     fn is_plain(&self) -> bool {
         self.blend == Blend::Normal && self.opacity >= 1.0 && self.visible && !self.metal
     }
@@ -473,6 +481,18 @@ fn plain(metas: &[LayerMeta]) -> bool {
     metas.len() <= 1 && metas.first().is_none_or(LayerMeta::is_plain)
 }
 
+/// Whether a stack of these layers says nothing that the paint alone does
+/// not: it is the implicit layer, in every field, and may be dropped.
+///
+/// The one place that says so, for an undo and for the project file. It
+/// compares the whole layer, so that a field added to [`LayerMeta`] is asked
+/// about too. [`plain`] is the other question, whether the paint is what is
+/// seen, and was asked here until issue 708: a layer locked or renamed is
+/// plain.
+fn says_nothing(metas: &[LayerMeta]) -> bool {
+    metas.is_empty() || *metas == [LayerMeta::implicit()]
+}
+
 /// The most bricks a stack of these layers can be put together into, colour
 /// and finish together, each a full array: what [`Layers::composed`] can make
 /// of them, with every layer shown, whatever is shown now.
@@ -536,7 +556,7 @@ impl LayerState {
 impl Layers {
     /// The layers, bottom to top. The implicit one when there are none.
     pub fn metas(&self) -> Vec<LayerMeta> {
-        if self.metas.is_empty() { vec![LayerMeta::plain(0, "Paint")] } else { self.metas.clone() }
+        if self.metas.is_empty() { vec![LayerMeta::implicit()] } else { self.metas.clone() }
     }
 
     /// How many layers there are, the implicit one counted.
@@ -562,6 +582,23 @@ impl Layers {
     /// Whether the stack is one plain layer, whose paint is the composite.
     pub fn is_plain(&self) -> bool {
         plain(&self.metas)
+    }
+
+    /// Whether the paint alone, with no stack kept or written beside it, is
+    /// this stack whole. See [`says_nothing`].
+    pub(crate) fn is_implicit(&self) -> bool {
+        says_nothing(&self.metas)
+    }
+
+    /// Hold nothing for a stack that says nothing. The active layer's paint
+    /// is the volume's already.
+    fn drop_if_it_says_nothing(&mut self) {
+        if says_nothing(&self.metas) {
+            self.metas.clear();
+            self.fields.clear();
+            self.recorders.clear();
+            self.active = 0;
+        }
     }
 
     /// The most bricks this stack can be put together into, the active
@@ -601,7 +638,7 @@ impl Layers {
     /// Make the implicit layer a real one, so it can be named and stacked.
     fn realise(&mut self) {
         if self.metas.is_empty() {
-            self.metas.push(LayerMeta::plain(0, "Paint"));
+            self.metas.push(LayerMeta::implicit());
             self.fields.push(PaintField::default());
             self.recorders.push(None);
             self.active = 0;
@@ -634,15 +671,10 @@ impl Layers {
         let active_paint = std::mem::take(&mut fields[active]);
         self.next_id = metas.iter().map(|meta| meta.id + 1).max().unwrap_or(1).max(self.next_id);
         self.recorders = vec![None; metas.len()];
-        if metas.len() == 1 && metas[0].is_plain() && metas[0].name == "Paint" && metas[0].id == 0 {
-            self.metas.clear();
-            self.fields.clear();
-            self.recorders.clear();
-        } else {
-            self.metas = metas;
-            self.fields = fields;
-        }
-        self.active = if self.metas.is_empty() { 0 } else { active };
+        self.metas = metas;
+        self.fields = fields;
+        self.active = active;
+        self.drop_if_it_says_nothing();
         self.composite = PaintField::default();
         self.finish = PaintField::default();
         active_paint
@@ -702,8 +734,8 @@ impl Layers {
 
     /// Take the layers with these ids out of the stack, with their places,
     /// and the id of the layer active before. The one that was active stays
-    /// so if it is left, or the one nearest it below. A stack left with one
-    /// plain layer named "Paint" is the implicit one again.
+    /// so if it is left, or the one nearest it below. A stack left with
+    /// nothing to say is the implicit layer again ([`says_nothing`]).
     pub(crate) fn take(&mut self, ids: &[LayerId], active_paint: &mut PaintField) -> TakenLayers {
         let active = self.active_id();
         if self.metas.is_empty() {
@@ -729,7 +761,7 @@ impl Layers {
         }
         layers.reverse();
         if self.metas.is_empty() {
-            self.metas.push(LayerMeta::plain(0, "Paint"));
+            self.metas.push(LayerMeta::implicit());
             self.fields.push(PaintField::default());
             self.recorders.push(None);
         }
@@ -740,16 +772,7 @@ impl Layers {
             .position(|meta| meta.id == active)
             .unwrap_or(was.saturating_sub(below).min(self.metas.len() - 1));
         std::mem::swap(&mut self.fields[self.active], active_paint);
-        if self.metas.len() == 1
-            && self.metas[0].is_plain()
-            && self.metas[0].id == 0
-            && self.metas[0].name == "Paint"
-        {
-            self.metas.clear();
-            self.fields.clear();
-            self.recorders.clear();
-            self.active = 0;
-        }
+        self.drop_if_it_says_nothing();
         self.composite = PaintField::default();
         self.finish = PaintField::default();
         TakenLayers { layers, active }
@@ -790,16 +813,7 @@ impl Layers {
         self.recorders = recorders;
         self.active = self.metas.iter().position(|meta| meta.id == active).unwrap_or(0);
         std::mem::swap(&mut self.fields[self.active], active_paint);
-        if self.metas.len() == 1
-            && self.metas[0].is_plain()
-            && self.metas[0].id == 0
-            && self.metas[0].name == "Paint"
-        {
-            self.metas.clear();
-            self.fields.clear();
-            self.recorders.clear();
-            self.active = 0;
-        }
+        self.drop_if_it_says_nothing();
         self.composite = PaintField::default();
         self.finish = PaintField::default();
         had

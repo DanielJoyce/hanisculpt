@@ -98,12 +98,12 @@ use crate::volume::{Volume, VolumeStats};
 pub(crate) mod charge;
 #[cfg(test)]
 mod charge_tests;
-mod pieces;
 mod sections;
+pub(crate) mod streams;
 pub use charge::MAX_DOCUMENT_BYTES;
 use charge::{BrickOf, Charge, OverCeiling};
-pub use pieces::Pieces;
 pub use sections::Section;
+use streams::Wanted;
 
 /// Magic bytes. Long enough that a truncated or mistyped file is rejected
 /// immediately rather than part way through a brick.
@@ -509,6 +509,8 @@ pub enum ProjectError {
     UnreadableSection(Section),
     /// The file ended in the middle of something.
     Truncated,
+    /// Nobody wants the file being written any more ([`write_while`]).
+    GivenUp,
 }
 
 /// Where in a document its running memory total passed the ceiling.
@@ -670,17 +672,25 @@ pub fn write_under(
     state: &ProjectState,
     ceiling: u64,
 ) -> Result<()> {
-    // A piece at a time, by the one encoder there is: `project/pieces.rs`.
-    let mut pieces = Pieces::begin(doc, ceiling)?;
-    let mut piece = Vec::new();
-    loop {
-        piece.clear();
-        let done = pieces.next(&mut piece, doc, state, pieces::WHOLE_PIECE)?;
-        out.write_all(&piece)?;
-        if done {
-            break;
-        }
-    }
+    write_while(out, doc, state, ceiling, &|| true)
+}
+
+/// [`write_under`] for as long as `wanted` says the file is wanted, which it
+/// is asked about every megabyte that goes out and every painted brick.
+/// Once it says no the write ends with [`ProjectError::GivenUp`], and what
+/// went out is no file.
+pub fn write_while(
+    out: &mut impl Write,
+    doc: &Document,
+    state: &ProjectState,
+    ceiling: u64,
+    wanted: &dyn Fn() -> bool,
+) -> Result<()> {
+    let wanted = Wanted(wanted);
+    refuse_what_could_not_be_read_back(doc, ceiling)?;
+    write_head(out, doc, state)?;
+    streams::write(out, doc, wanted)?;
+    sections::write(out, doc, state, wanted)?;
     out.flush()?;
     Ok(())
 }
@@ -694,7 +704,7 @@ pub fn write_under(
 /// stream follows its bricks immediately, so the two are one
 /// section per body rather than two sections over the document. That is what
 /// lets the reader take them in one forward pass, and it is why the mask
-/// could never have been a trailer. See `project/pieces.rs` for the streams.
+/// could never have been a trailer. See `project/streams.rs` for the streams.
 fn write_head(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
     out.write_all(MAGIC)?;
     write_u16(out, CONTAINER_VERSION)?;
@@ -758,7 +768,7 @@ fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()
 /// Summed from the census rather than from a second walk of the maps, and
 /// charged at exactly the rates [`Charge`] applies on the way back in and in
 /// the order the reader meets them: every body's bricks and mask, then the
-/// paint of each body whose paint is one plain layer ([`Section::Paint`]),
+/// paint of each body whose one layer was never changed ([`Section::Paint`]),
 /// then each stack's layers and the most they can be put together into
 /// ([`Section::Layers`]). A writer that counted this any other way would let
 /// a document out that the reader then refuses.
@@ -771,8 +781,7 @@ fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()
 /// suite still green. That is the exact shape of the save gate this file's
 /// history is about. `GrowthGuard::of` in `body.rs` is a `#[cfg(test)]`
 /// constructor for the same reason and says so. The application's tests
-/// reach it by [`write_under`] and [`Pieces::begin`] with a ceiling of
-/// their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
+/// reach it by [`write_under`] with a ceiling of their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
 fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
     let mut charge = Charge::under(limit);
     let censuses: Vec<(&Volume, VolumeStats)> =
@@ -799,10 +808,10 @@ fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
             .and_then(|()| charge.bricks(BrickOf::Paint, false, uniform as u64))
             .map_err(|over| over.at(Charged::Section(section)))
     };
-    for (_, stats) in censuses.iter().filter(|(volume, _)| volume.layers().is_plain()) {
+    for (_, stats) in censuses.iter().filter(|(volume, _)| volume.layers().is_implicit()) {
         paint(&mut charge, stats, Section::Paint)?;
     }
-    for (volume, stats) in censuses.iter().filter(|(volume, _)| !volume.layers().is_plain()) {
+    for (volume, stats) in censuses.iter().filter(|(volume, _)| !volume.layers().is_implicit()) {
         paint(&mut charge, stats, Section::Layers)?;
         charge
             .bricks(BrickOf::Paint, true, volume.most_composed())
@@ -1887,7 +1896,7 @@ mod tests {
         // A tile per brick on one body, and an inverted polarity on another, so
         // that both halves of `mask_flags` and the uniform record are in front
         // of the mutants.
-        let mask = doc.volume_mut(second).expect("a body has a volume").mask_mut();
+        let mask = doc.volume_mut(second).expect("a body has a volume").mask_mut_unrecorded();
         for step in 0..4 {
             let origin = BrickCoord::new(8 + step, 0, 0).origin();
             for x in 0..BRICK_DIM as i32 {
@@ -1899,7 +1908,10 @@ mod tests {
             }
         }
         mask.collapse();
-        doc.volume_mut(third).expect("a body has a volume").mask_mut().set_inverted(true);
+        doc.volume_mut(third)
+            .expect("a body has a volume")
+            .mask_mut_unrecorded()
+            .set_inverted(true);
 
         let (inner, _) = doc.group(first, "Inner").expect("the inner group");
         doc.move_to_folder(second, Some(inner)).expect("the second body in");
@@ -2964,7 +2976,7 @@ mod tests {
     /// material there, and it is why `mask_count` cannot be bounded by the
     /// body's own brick count.
     fn masked(mut volume: Volume) -> Volume {
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for x in 0..48 {
             for y in 0..48 {
                 for z in 0..48 {
@@ -3033,7 +3045,7 @@ mod tests {
     #[test]
     fn a_mask_survives_a_round_trip_byte_for_byte_and_keeps_its_polarity() {
         let mut volume = masked(sculpted());
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         let doc = Document::from_volume(volume);
 
         let (loaded, _) = round_trip(&doc, &ProjectState::default());
@@ -3144,7 +3156,7 @@ mod tests {
     #[test]
     fn an_inverted_mask_with_no_bricks_at_all_keeps_its_polarity() {
         let mut volume = sculpted();
-        volume.mask_mut().set_inverted(true);
+        volume.mask_mut_unrecorded().set_inverted(true);
         assert_eq!(volume.mask().brick_coords().count(), 0);
         let doc = Document::from_volume(volume);
 
@@ -3161,7 +3173,7 @@ mod tests {
     #[test]
     fn a_mask_over_empty_space_survives_a_save_and_outnumbers_the_bricks() {
         let mut volume = Volume::new(0.5);
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for brick in 0..40 {
             let origin = BrickCoord::new(brick, 0, 0).origin();
             mask.write(origin, 128);
@@ -3385,8 +3397,8 @@ mod tests {
 
     // ---------------------------------------------------------------------
     // The sections, read and written by the table in `project/sections.rs`.
-    // Every one of the five round trips to the bit in the property of
-    // `project/pieces.rs`; these are the files no writer makes.
+    // Every set of the five round trips to the bit in the tests of
+    // `project/streams.rs`; these are the files no writer makes.
     // ---------------------------------------------------------------------
 
     /// `bytes` with one more section on the end: its tag, the length given,
@@ -3659,7 +3671,7 @@ mod tests {
     /// document of tens of thousands of bricks.
     fn paint_a_mask_over(volume: &mut Volume) {
         let anchor = volume.brick_coords().min().unwrap_or(BrickCoord::new(0, 0, 0)).origin();
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for x in 0..128 {
             for y in 0..128 {
                 for z in 0..128 {

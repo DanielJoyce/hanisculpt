@@ -786,27 +786,8 @@ impl Volume {
         for coord in coords {
             let mut tile =
                 self.brick(coord).map_or_else(Tile::nothing, |brick| Tile(brick.clone()));
-            let before = tile.view_value();
             tile.apply(op, soft, Tile::of(other.brick(coord)));
-            if before.is_some() && before == tile.view_value() {
-                continue;
-            }
-            self.record_for_undo(coord);
-            match tile.into_brick() {
-                Some(brick) => self.insert_brick(coord, brick),
-                None => drop(self.take_brick(coord)),
-            }
-            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
-        }
-    }
-}
-
-impl Tile {
-    /// The one value of a uniform tile.
-    fn view_value(&self) -> Option<f32> {
-        match &self.0 {
-            Brick::Uniform(value) => Some(*value),
-            Brick::Dense(_) => None,
+            self.put_brick_recording(coord, tile.into_brick());
         }
     }
 }

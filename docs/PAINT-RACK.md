@@ -128,8 +128,9 @@ flatten. Pressing a layer makes it active.
 volume's own paint field, so every tool, touch, stroke record and undo
 that wrote the paint before writes the active layer now, unchanged. The
 other layers sit beside it. A body with one plain layer (Normal, full
-opacity, shown) is exactly what a body was before: no composite, no
-extra bytes in the file, nothing extra in a frame. Sixteen layers a body.
+opacity, shown) is exactly what a body was before: no composite, nothing
+extra in a frame, and, until it is renamed or locked, no extra bytes in
+the file. Sixteen layers a body.
 
 **The composite.** Put together in `Volume::drain_dirty`, brick by brick,
 in the bricks anything marked dirty, before they are meshed; the mesher
@@ -160,9 +161,10 @@ LAYERS ends a stroke in hand first, as one entry, and then acts, and
 `Volume`'s doors to the stack hold it by a contract (issue 684).
 
 **The file.** A section of its own, `HANILAYR`, after the paint's
-(`paint/layer_file.rs`), written only where a body has more than one
-plain layer. A body whose paint is one plain layer is in the paint
-section, `HANIPAIN`, and opens as one layer, "Paint".
+(`paint/layer_file.rs`), written only where a body's layers say something
+its paint alone does not: a second layer, or anything changed of the only
+one, its name and its lock too (issue 708). Any other body's paint is in
+the paint section, `HANIPAIN`, and opens as one layer, "Paint".
 
 **What reads which.** The renderer, the exports (PLY colours, the
 texture bake, the 3MF filament choice) and Pick from model read what is
@@ -742,7 +744,11 @@ real one, and then painted over or washed like anything else.
 
 (A ninth touch, **Smooth**, which blends the paint that is there and lays
 none, came with issue 575 on 2026-12-22, `paint/smooth.rs`; the touches
-are three rows of three since.)
+are three rows of three since. Since issue 648 a stamp of any touch lays
+nothing on a surface turned away from it, `paint/facing.rs`: turned away
+both from the surface at the point it is pressed on and from the surface
+under the whole brush, as seen from that side. Where a pen points has no
+say in it.)
 
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a
@@ -957,41 +963,43 @@ triangles under the ring, from the mesher itself a brick at a time
 part of each brick under the ring), each corner tinted by what a stroke
 would leave there. So there is no ghost, no hole and no gap by construction:
 the triangles shown are the mesh's, to the bit, and every triangle of the
-mesh under the ring is shown. What a corner shows is what one dab at the
-pointer leaves, set down as a press sets down the first stamp of a stroke,
-asked as the stroke asks it (`PaintStroke::stamp_symmetric`): voxel by voxel
-at each voxel's step down the gradient, the brush's falloff and pressure
-(`stroke::dab_reach`, the stroke's own sweep), the mask, the pattern, what
-the ball catches and the paint's opacity; at the eight corners of the
-vertex's cell, blended by where the vertex is in the cell as the mesh
-blends paint (`PaintField::rgba_weighted_at_cells`). A sponge's specks fall
-where a seed each stroke draws afresh puts them, so for a speckled sponge
-what is shown is what they leave on average (`Sponge::expected`, worked out
-over specks falling evenly, arithmetic). Until the third review of pull
-request 248 the falloff and the opacity were left out, as they were on
-main: the reviewer laid a dab after the preview and found a drybrush on a
-box's edge showing 0.41 at the ring's rim where the dab left 0.03, and a
-sponge a flat 0.48 over a ball where the dab left 0.66 falling to 0.12.
-Held now (`the_preview_is_what_one_dab_lays`): a preview, then the dab, and
-the mesh's paint at each vertex shown against what was shown, for a
-drybrush without streaks and a smooth sponge over a box's edge, a ball and
-a ball with three horns, at full opacity and at half: at worst 0.0039
-apart (measured), and no vertex the dab painted left out. A speckled
-sponge, a quarter of the radius at a time with 30 vertices or more: the
-means within 0.08 (0.077 at the worst, over the ball). The asking is the most of the cost (on the edge of a
-box at 0.25 mm, 0.37 ms a 2 mm brush with it and 0.19 without, 1.86 and
-0.98 at 5 mm; measured), so each voxel is asked once across the bricks, and
-on every core. Two cheaper questions were tried and dropped: asked once at
-the vertex itself with the mesh's normal, it showed nothing on a box's edge,
-since the mesher cuts the edge's corner and on the cut the ball finds
-nothing raised, where the voxels' feet are on the edge the field holds;
-and asked at the nearest corner of the cell, what an edge showed hung on
-which of two corners as near as each other won. The tint is drawn by an
-overlay pipeline of its own (`OverlayBatch::on_surface`) that takes the
-ring's depth bias toward the viewer, so it lies on the surface and is not
-z-fought into it, with no lift. For a time the whole translucent pipeline
-took the bias, which pulled the floor, the mirror planes and the cut's fill
-toward the viewer with it (the third review); they keep their depth.
+mesh under the ring that is not turned away from the brush is shown. What a
+corner shows is what one dab at the pointer leaves, set down as a press sets
+down the first stamp of a stroke, asked as the stroke asks it
+(`PaintStroke::stamp_symmetric`): voxel by voxel at each voxel's step down
+the gradient, the brush's falloff and pressure (`stroke::Pressed`, the
+stroke's own sweep), the mask, the pattern, what the ball catches and the
+paint's opacity; at the eight corners of the vertex's cell, blended by where
+the vertex is in the cell as the mesh blends paint
+(`PaintField::rgba_weighted_at_cells`). A sponge's specks fall where a seed
+each stroke draws afresh puts them, so for a speckled sponge what is shown
+is what they leave on average (`Sponge::expected`, worked out over specks
+falling evenly, arithmetic). Until the third review of pull request 248 the
+falloff and the opacity were left out, as they were on main: the reviewer
+laid a dab after the preview and found a drybrush on a box's edge showing
+0.41 at the ring's rim where the dab left 0.03, and a sponge a flat 0.48
+over a ball where the dab left 0.66 falling to 0.12. Held now
+(`the_preview_is_what_one_dab_lays`): a preview, then the dab, and the
+mesh's paint at each vertex shown against what was shown, for a drybrush
+without streaks and a smooth sponge over a box's edge, a ball and a ball
+with three horns, at full opacity and at half: at worst 0.0039 apart
+(measured), and no vertex the dab painted left out. A speckled sponge, a
+quarter of the radius at a time with 30 vertices or more: the means within
+0.08 (0.077 at the worst, over the ball). The asking is the most of the cost
+(on the edge of a box at 0.25 mm, 0.37 ms a 2 mm brush with it and 0.19
+without, 1.86 and 0.98 at 5 mm; measured), so each voxel is asked once
+across the bricks, and on every core. Two cheaper questions were tried and
+dropped: asked once at the vertex itself with the mesh's normal, it showed
+nothing on a box's edge, since the mesher cuts the edge's corner and on the
+cut the ball finds nothing raised, where the voxels' feet are on the edge
+the field holds; and asked at the nearest corner of the cell, what an edge
+showed hung on which of two corners as near as each other won. The tint is
+drawn by an overlay pipeline of its own (`OverlayBatch::on_surface`) that
+takes the ring's depth bias toward the viewer, so it lies on the surface and
+is not z-fought into it, with no lift. For a time the whole translucent
+pipeline took the bias, which pulled the floor, the mirror planes and the
+cut's fill toward the viewer with it (the third review); they keep their
+depth.
 
 Held, through the application, against the mesh the viewport is sent
 (`app/ghost_tests.rs`): every triangle shown is one of the mesh's, and every

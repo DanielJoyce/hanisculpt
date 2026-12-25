@@ -76,7 +76,7 @@ fn ball(masking: usize) -> Volume {
                         _ => PROTECTED,
                     };
                     if value != 0 {
-                        volume.mask_mut().write(cell, value);
+                        volume.mask_mut_unrecorded().write(cell, value);
                     }
                 }
             }

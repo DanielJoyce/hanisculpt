@@ -153,7 +153,7 @@ fn half_the_pressure_is_half_the_strength() {
 fn masked_paint_is_neither_written_nor_read() {
     for inverted in [false, true] {
         let mut volume = ball(RADIUS, |voxel| if voxel.x < 0 { RED } else { BLUE });
-        let mask = volume.mask_mut();
+        let mask = volume.mask_mut_unrecorded();
         for voxel in voxels().filter(|voxel| (voxel.x < 0) != inverted) {
             mask.write(voxel, PROTECTED);
         }
@@ -172,7 +172,7 @@ fn a_partial_mask_lets_its_share_through() {
     let two = |voxel: IVec3| if voxel.x < 0 { RED } else { BLUE };
     let (mut masked, mut weaker) = (ball(RADIUS, two), ball(RADIUS, two));
     for voxel in voxels() {
-        masked.mask_mut().write(voxel, 153);
+        masked.mask_mut_unrecorded().write(voxel, 153);
     }
     smooth(&mut masked, &brush(4.0, 1.0), &at(FRONT));
     smooth(&mut weaker, &brush(4.0, free(153)), &at(FRONT));
@@ -362,7 +362,7 @@ proptest! {
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_a_stamp_of_smooth_costs() {
     use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
-    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0), (0.1, 10.0)] {
+    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
         let mut volume = Volume::new(voxel);
         volume.seed_sphere(Vec3::ZERO, 30.0);
         volume.begin_stroke();
