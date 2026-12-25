@@ -473,6 +473,7 @@ impl Document {
             return None;
         }
         let at = self.index_of(source)?;
+        let in_hand = self.active() == source;
         let taken = self.take_written(written);
         let mut changes = Vec::with_capacity(2);
         if let Some(edit) = edit {
@@ -483,11 +484,12 @@ impl Document {
         // moves into the entry, as it is now: not a copy of it.
         changes.push(Change::NodeRemoved { at, node: Box::new(self.remove(at)) });
 
-        // The result is selected. `Document::remove` has already moved the
-        // selection here when the source was the active row, which it always is
-        // from the panel; saying it outright costs one comparison and makes the
-        // guarantee this function's rather than the caller's.
-        self.set_active(target);
+        // The result is in hand if what went into it was. Another body taken
+        // up since the merge was begun stays in hand: the next thing pressed is
+        // meant for that one.
+        if in_hand {
+            self.set_active(target);
+        }
         Some((MergeOutcome { target, bricks, entry: Entry::new(changes) }, taken))
     }
 }

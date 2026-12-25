@@ -354,7 +354,7 @@ impl Hani {
             doing: "revolving".to_string(),
             not_done: "nothing revolved".to_string(),
             stopped: "the revolve stopped",
-            changed: "the document is another one now",
+            changed: "the whole model was replaced, turned or scaled",
         };
         self.begin_long_work(words, Of::NewBody, move |progress| {
             let (filling, meshing) = made_then_meshed(ahead, FILLING);

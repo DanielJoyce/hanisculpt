@@ -104,7 +104,7 @@ impl Work {
             Work::StraightCut | Work::DrawnCut => {
                 "not cut: the model changed while it was being cut"
             }
-            Work::Revolve => "nothing revolved: the document is another one now",
+            Work::Revolve => "nothing revolved: the whole model was replaced, turned or scaled",
         }
     }
 }
@@ -325,6 +325,45 @@ fn a_revolve_lands_beside_what_was_done_meanwhile() {
     update(&mut app, Message::BodyDeleted);
     let_it_land(&mut app, hold);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+}
+
+/// A merge puts its body in hand if what went into it is in hand still: another
+/// body taken up meanwhile stays there, for the Delete that comes next.
+#[test]
+fn a_merge_leaves_in_hand_what_was_taken_up_meanwhile() {
+    for taken_up in [false, true] {
+        let mut app = two_bodies();
+        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        let [upper, lower, third] = [0, 1, 2].map(|at| app.doc.nodes()[at].id);
+        update(&mut app, Message::BodySelected(upper));
+        let hold = app.long_work.hold_the_next();
+        Work::Merge.press(&mut app);
+        if taken_up {
+            update(&mut app, Message::BodySelected(third));
+        }
+        let_it_land(&mut app, hold);
+        assert!(app.doc.node(upper).is_none(), "{}", app.status);
+        assert_eq!(app.doc.active(), if taken_up { third } else { lower });
+        update(&mut app, Message::BodyDeleted);
+        assert_eq!(app.doc.node(lower).is_some(), taken_up, "the wrong body was deleted");
+    }
+}
+
+/// A Dynamic brush goes by the model's size, and a merge is no change of it to
+/// the hand: the target, in hand as it lands, is larger by what went into it.
+#[test]
+fn a_merge_leaves_a_dynamic_brush_the_size_it_was() {
+    let mut app = Work::Merge.ready();
+    app.doc.active_volume_mut().seed_sphere(glam::Vec3::X * 12.0, 6.0);
+    update(&mut app, Message::DynamicRadiusToggled(true));
+    let hold = app.long_work.hold_the_next();
+    Work::Merge.press(&mut app);
+    let target = another(&app);
+    update(&mut app, Message::BodySelected(target));
+    let (radius, size) = (app.brush.radius, app.model_radius);
+    let_it_land(&mut app, hold);
+    assert!(app.model_radius > size, "the fixture's merge makes it no larger: {}", app.status);
+    assert_eq!(app.brush.radius, radius);
 }
 
 /// The new body is asked room for beside a save's copy, by what it holds: with
