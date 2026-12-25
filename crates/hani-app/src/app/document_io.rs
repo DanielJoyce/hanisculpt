@@ -45,11 +45,9 @@ impl Hani {
     /// How long between crash-net writes.
     ///
     /// Two minutes was a compromise against the write itself, when the write
-    /// was on the thread that draws: often enough to be worth having and
-    /// rare enough that the hitch was not something you sculpted against.
-    /// The write is off that thread now (`app/autosave.rs`) and this could
-    /// be shorter. It has been left, because a write still has to find the
-    /// document holding still for as long as it takes.
+    /// was on the thread that draws. That thread pays only for a copy now,
+    /// and the hand need not stop for the write (`app/autosave.rs`), so what
+    /// a shorter one would cost is the disk: the whole file each time.
     pub(super) const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
 
     /// How long the pointer must have been still before the crash net is
@@ -61,12 +59,12 @@ impl Hani {
     /// twenty six dropped frames, every two minutes, in the middle of
     /// sculpting. Waiting for a pause put the hitch where it was not seen.
     ///
-    /// There is no hitch to hide now: the encoding is a piece a frame and the
-    /// file is written by another thread. See `app/autosave.rs`. The pause is
-    /// kept for a different reason: a write in pieces is given up the moment
-    /// the document is wanted, so one begun while the hand is still moving is
-    /// work thrown away.
-    const AUTOSAVE_IDLE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
+    /// There is next to no hitch to hide now: a copy of the document, 2.5 to
+    /// 3.6 ms for a file of 350 MB (measured, `docs/PERFORMANCE.md`), and the
+    /// rest is another thread's (`app/autosave.rs`). The pause is kept, and
+    /// with it that a net is of work the hand had finished. What is done after
+    /// it began no longer gives it up.
+    pub(super) const AUTOSAVE_IDLE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
     /// Where the crash net lives.
     ///
@@ -90,43 +88,23 @@ impl Hani {
     ///
     /// What used to be the known limitation here, that frames stop when the
     /// compositor stops asking and so the crash net stalled on a minimised
-    /// or covered window, is half lifted. The timer does not stop, so the
-    /// write is begun; its pieces go a piece a frame, and those wait for
-    /// the window to be drawn again. The document cannot change while it is
-    /// not drawn, and the first thing the user does on coming back gives
-    /// that write up and begins another at the next pause, so nothing is
-    /// lost but the work of the first piece.
-    pub(super) fn maybe_autosave(&mut self) {
+    /// or covered window, is lifted: the timer does not stop, and nothing of
+    /// the write waits for a frame.
+    pub(super) fn maybe_autosave(&mut self) -> Task<Message> {
         self.hear_the_autosave();
-        // One in flight goes on a piece, whatever else is so: the checks
-        // below are about beginning one. See `app/autosave.rs`.
-        if self.autosave.in_flight() {
-            self.advance_autosave();
-            return;
-        }
         if self.autosave_due().is_none_or(|due| Instant::now() < due) {
-            return;
+            return Task::none();
         }
-        if self.begin_autosave() {
-            self.advance_autosave();
-        } else {
-            // So that a write that cannot begin is not tried again on every
-            // frame after it. One that begins and is given up is another
-            // matter: it is tried again at the next pause.
-            self.last_autosave = Instant::now();
-        }
+        self.begin_autosave()
     }
 
     /// When the crash net is next to be begun, or `None` if there is none
-    /// to begin: one being written or not yet heard of, a save being
-    /// written, nowhere to write it, nothing unsaved, a stroke down. One
-    /// answer for
+    /// to begin: one being written, a save being written, nowhere to write
+    /// it, nothing unsaved, a stroke down, a replay playing. One answer for
     /// [`Hani::maybe_autosave`] and for the timer that wakes a window drawing
     /// nothing to call it, so that the two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {
         if self.autosave.in_flight()
-            // One that failed is not tried again at once.
-            || self.autosave.awaited()
             // It takes the net away when it is down.
             || self.saves.under_way()
             || self.net.written().is_none()
@@ -134,14 +112,16 @@ impl Hani {
             // is in the document's place is not it.
             || self.on_the_bench()
             || !self.document_unsaved()
-            // Never mid-stroke: the document has to hold still while it is
-            // written.
+            // Never mid-stroke: what would come back is half of one.
             || self.stroke.is_active()
             || self.drag.is_some()
             // Nor while a row of stamps let go, or a stroke along a sketched
             // line, is still being laid, which is a stroke not yet ended.
             // See `app/rows.rs`.
             || self.rows_owed()
+            // Nor into a replay: its events are played later in the frame
+            // that would begin one, and what it measures is the stroke.
+            || self.replay.playing()
         {
             return None;
         }
@@ -385,8 +365,7 @@ impl Hani {
         self.recent.forget(&path);
         // A write in flight is of what the recovery let go, to the name
         // this session wrote at, which is taken away.
-        self.autosave.abandon();
-        self.autosave.settle();
+        self.autosave.stop();
         let on = self.net.recovered();
         self.status =
             said_with_what_stands("recovered the autosave; save it somewhere", on, &self.net);
@@ -417,8 +396,7 @@ impl Hani {
         }
         // A write in flight may be to the name this session's net is
         // moved from.
-        self.autosave.abandon();
-        self.autosave.settle();
+        self.autosave.stop();
         match super::net::keep_discarded(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

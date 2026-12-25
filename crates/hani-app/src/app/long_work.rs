@@ -386,6 +386,8 @@ impl Hani {
             self.say(format!("{}: {}", words.not_done, words.changed));
             return;
         }
+        // It changes the document, on a frame no message warned of.
+        self.give_up_a_crowded_autosave();
         landing(self, took);
     }
 }
