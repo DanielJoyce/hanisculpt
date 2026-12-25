@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The merge, the cuts and the revolve as long works (issue 679): what each
+//! The merge, the cuts, the splits and the revolve as long works (issue 679): what each
 //! leaves, and what may happen to the document between the press and the
 //! landing. What holds of every long work, whichever it is, is in
 //! `long_work_tests.rs`, whose document and helpers these use.
 
 use hani_core::PrimitiveKind;
+use hani_core::sever::Disc;
 use hani_core::testing::assert_same_bytes;
 use iced::Vector;
 
+use super::super::ring_cut::CutWay;
+use super::super::ring_cut::tests::{set_proposal, take_up_part};
 use super::super::test_support::*;
 use super::super::workbench::Piece;
 use super::super::{Hani, Tool};
 use super::long_work_tests::*;
 use super::*;
 use crate::message::{
-    Message, PointerEvent, RevolveMessage, SketchMessage, SmoothBodyMessage, WorkbenchMessage,
+    Message, PointerEvent, RevolveMessage, RingMessage, SketchMessage, SmoothBodyMessage,
+    WorkbenchMessage, Workspace,
 };
 use crate::sketch::Shape;
 
@@ -26,17 +30,45 @@ enum Work {
     Merge,
     StraightCut,
     DrawnCut,
+    /// From its card's Yes: the walk that raises the card is a work of its
+    /// own, and puts nothing in the document.
+    Split,
+    SplitMasked,
+    Part,
+    RingCut,
     Revolve,
 }
 
-const ALL: [Work; 4] = [Work::Merge, Work::StraightCut, Work::DrawnCut, Work::Revolve];
 /// Those a change to any body ends.
-const OF_BODIES: [Work; 3] = [Work::Merge, Work::StraightCut, Work::DrawnCut];
+const OF_BODIES: [Work; 7] = [
+    Work::Merge,
+    Work::StraightCut,
+    Work::DrawnCut,
+    Work::Split,
+    Work::SplitMasked,
+    Work::Part,
+    Work::RingCut,
+];
+const ALL: [Work; 8] = [
+    Work::Merge,
+    Work::StraightCut,
+    Work::DrawnCut,
+    Work::Split,
+    Work::SplitMasked,
+    Work::Part,
+    Work::RingCut,
+    Work::Revolve,
+];
 
 impl Work {
     /// The two bodies, with all that the press needs in hand.
     fn ready(self) -> Hani {
         let mut app = two_bodies();
+        if self == Work::Split {
+            // Another part, clear of the ball that is there.
+            app.doc.active_volume_mut().seed_sphere(glam::Vec3::X * 16.0, 4.0);
+            app.remesh_dirty();
+        }
         self.take_up(&mut app);
         app
     }
@@ -49,6 +81,21 @@ impl Work {
             }
             Work::StraightCut => cut_with(app, Shape::Line),
             Work::DrawnCut => cut_with(app, Shape::Freehand),
+            Work::Split => look_for_parts(app),
+            Work::SplitMasked => {}
+            Work::Part => {
+                if app.tool != Tool::Part {
+                    take_up_part(app);
+                }
+                update(app, Message::Ring(RingMessage::Way(CutWay::Line)));
+            }
+            Work::RingCut => {
+                if app.tool != Tool::Part {
+                    take_up_part(app);
+                }
+                let (body, across) = (app.doc.active(), glam::Vec3::X);
+                set_proposal(app, body, &Disc::round(across * 2.0, across, 9.0));
+            }
             Work::Revolve => {
                 update(app, Message::Revolve(RevolveMessage::Armed(true)));
                 update(app, Message::Sketch(SketchMessage::RevolveEdit(false)));
@@ -61,7 +108,10 @@ impl Work {
         let middle = centre_of_viewport();
         match self {
             Work::Merge => update(app, Message::BodyMergedDown),
-            Work::StraightCut => {
+            Work::Split => update(app, Message::BodySplitConfirmed),
+            Work::SplitMasked => update(app, Message::BodySplitMasked),
+            Work::RingCut => update(app, Message::Ring(RingMessage::Split)),
+            Work::StraightCut | Work::Part => {
                 drag(app, &[Vector::new(80.0, middle.y), Vector::new(720.0, middle.y)]);
             }
             Work::DrawnCut => {
@@ -93,6 +143,8 @@ impl Work {
         match self {
             Work::Merge => "merged ",
             Work::StraightCut | Work::DrawnCut => "cut ",
+            Work::Split | Work::SplitMasked | Work::RingCut => "split ",
+            Work::Part => "parted ",
             Work::Revolve => "revolved ",
         }
     }
@@ -104,6 +156,10 @@ impl Work {
             Work::StraightCut | Work::DrawnCut => {
                 "not cut: the model changed while it was being cut"
             }
+            Work::Split | Work::SplitMasked | Work::RingCut => {
+                " not split: the model changed while it was being split"
+            }
+            Work::Part => " not parted: the model changed while it was being parted",
             Work::Revolve => "nothing revolved: the whole model was replaced, turned or scaled",
         }
     }
@@ -274,6 +330,8 @@ fn a_stroke_goes_on_whatever_lands() {
         }
         let hold = app.long_work.hold_the_next();
         work.press(&mut app);
+        // From Transform, where a parted line leaves the gizmo in hand.
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
         let entries = app.history.stats().undo_entries;
         let middle = centre_of_viewport();
@@ -427,12 +485,14 @@ fn each_waits_for_the_workbench_to_be_left() {
 fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
     for work in ALL {
         for edit in [false, true] {
-            if edit && work == Work::Merge {
+            let drawn = [Work::StraightCut, Work::DrawnCut, Work::Part, Work::Revolve];
+            if edit && !drawn.contains(&work) {
                 continue;
             }
             let mut app = work.ready();
             update(&mut app, Message::Sketch(SketchMessage::Edit(edit)));
             update(&mut app, Message::Sketch(SketchMessage::RevolveEdit(edit)));
+            update(&mut app, Message::Sketch(SketchMessage::PartEdit(edit)));
             let hold = app.long_work.hold_the_next();
             update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
             work.press(&mut app);
@@ -441,6 +501,11 @@ fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
                 assert!(app.sketch.sketcher.editing(), "{work:?}: the line went");
             }
             assert!(app.status.starts_with("still smoothing "), "{work:?}: {}", app.status);
+            if work == Work::Split {
+                // Its card stays up, and the answer waits for it.
+                assert!(app.pending_split.is_some());
+                update(&mut app, Message::BodySplitCancelled);
+            }
             let_it_land(&mut app, hold);
             assert!(app.status.starts_with("smoothed "), "{work:?}: {}", app.status);
             if edit {
@@ -472,4 +537,91 @@ fn what_cannot_be_done_is_said_at_the_press() {
     Work::Revolve.press(&mut app);
     assert!(!app.long_work.is_running());
     assert!(app.status.starts_with("could not add Revolved: "), "{}", app.status);
+}
+
+/// Split's walk puts nothing in the document: it raises the card when it lands,
+/// and stopped, or with the body changed meanwhile, it raises none.
+#[test]
+fn the_walk_for_parts_raises_the_card_when_it_lands() {
+    let ready = || {
+        let mut app = Work::Split.ready();
+        update(&mut app, Message::BodySplitCancelled);
+        app.unsaved = false;
+        app
+    };
+    for ends in ["landed", "stopped", "changed"] {
+        let mut app = ready();
+        let (before, entries) = (in_a_file(&app), app.history.stats());
+        let hold = app.long_work.hold_the_next();
+        update(&mut app, Message::BodySplit);
+        assert!(app.long_work.is_running() && app.pending_split.is_none(), "{}", app.status);
+        match ends {
+            "landed" => let_it_land(&mut app, hold),
+            "stopped" => {
+                hold.let_it_work();
+                update(&mut app, Message::LongWorkStopped);
+                update(&mut app, Message::Frame);
+            }
+            _ => {
+                update(&mut app, Message::MaskAllApplied);
+                it_ends_now(&mut app, "the model changed while its parts were looked for");
+                assert!(app.pending_split.is_none());
+                continue;
+            }
+        }
+        assert_eq!(app.pending_split.is_some(), ends == "landed", "{ends}: {}", app.status);
+        assert_same_bytes(&in_a_file(&app), &before, "the document");
+        assert_eq!(app.history.stats(), entries, "{ends}");
+        assert!(!app.unsaved, "{ends}");
+    }
+}
+
+/// What only the work finds out is said when it lands, with the document as it
+/// was: and a ring that does not go round is there still, to be moved.
+#[test]
+fn a_body_that_cannot_be_divided_is_left_whole() {
+    for work in [Work::RingCut, Work::Part] {
+        let mut app = work.ready();
+        if work == Work::RingCut {
+            let (body, across) = (app.doc.active(), glam::Vec3::X);
+            set_proposal(&mut app, body, &Disc::round(across * 2.0, across, 2.0));
+        } else {
+            app.camera.distance *= 4.0;
+            app.publish_camera();
+        }
+        app.unsaved = false;
+        let (before, entries) = (in_a_file(&app), app.history.stats());
+        if work == Work::RingCut {
+            work.press(&mut app);
+        } else {
+            drag(&mut app, &[Vector::new(80.0, 10.0), Vector::new(720.0, 10.0)]);
+        }
+        settle_long_work(&mut app);
+        let says = match work {
+            Work::RingCut => "not split: the ring does not go all the way round",
+            _ => "not parted: the line misses",
+        };
+        assert!(app.status.starts_with(says), "{}", app.status);
+        assert_same_bytes(&in_a_file(&app), &before, "the document");
+        assert_eq!(app.history.stats(), entries, "{work:?}");
+        assert!(!app.unsaved, "{work:?}");
+        assert_eq!(app.ring_cut.proposal.is_some(), work == Work::RingCut, "{work:?}");
+    }
+}
+
+/// The parts are in hand if what they are of was, and another body taken up
+/// meanwhile stays there.
+#[test]
+fn a_split_leaves_in_hand_what_was_taken_up_meanwhile() {
+    for taken_up in [false, true] {
+        let (mut app, hold) = Work::SplitMasked.begun();
+        let other = another(&app);
+        if taken_up {
+            update(&mut app, Message::BodySelected(other));
+        }
+        let_it_land(&mut app, hold);
+        let first = app.doc.nodes()[0].id;
+        assert!(app.doc.node(first).expect("a row").name.ends_with(" masked"));
+        assert_eq!(app.doc.active(), if taken_up { other } else { first }, "{}", app.status);
+    }
 }

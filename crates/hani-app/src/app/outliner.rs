@@ -465,6 +465,9 @@ impl Hani {
     /// body is worth splitting is not a property a row can display: an imported
     /// scan is one row whether it is one shell or four thousand.
     pub(super) fn split_active_body(&mut self) {
+        if self.still_at_long_work() {
+            return;
+        }
         let source = self.doc.active();
         let name = self.doc.node(source).map_or_else(String::new, |node| node.name.clone());
 
@@ -487,71 +490,53 @@ impl Hani {
             return;
         }
 
-        let Some(plan) = self.doc.split_plan(source) else {
+        let Some(taking) = self.doc.taking_apart(source) else {
             return;
         };
-        if plan.is_one_piece() {
-            self.status = format!("{name} is one connected part -- there is nothing to split");
-            return;
-        }
-        self.pending_split = Some(PendingSplit { name, plan });
+        let words = Words {
+            doing: format!("looking for the parts of {name}"),
+            not_done: format!("{name} not split"),
+            stopped: "the split stopped",
+            changed: "the model changed while its parts were looked for",
+        };
+        self.begin_long_work(words, Of::Document, move |progress| {
+            let plan = taking.walked(progress.whole())?;
+            Some(Box::new(move |app: &mut Hani, _| {
+                if plan.is_one_piece() {
+                    app.status =
+                        format!("{name} is one connected part -- there is nothing to split");
+                    return;
+                }
+                app.status = format!("{name} is in {} parts", plan.found());
+                app.pending_split = Some(PendingSplit { source, name, plan });
+            }))
+        });
     }
 
-    /// Run the split and put the renderer back in step with it.
-    ///
-    /// The source stops existing, and [`Hani::let_go_of`] is what releases its
-    /// meshes; its parts are new bodies and marked whole.
-    ///
-    /// **Not `rebuild_everything`**, for the reason `apply_merge` gives: a
-    /// rebuild clears solo, and a split is not a whole-document swap. Solo is
-    /// dropped anyway when it named the source, but that happens in
-    /// `Hani::forget_a_vanished_solo`, which rides the visibility pass and
-    /// therefore covers every route a row can vanish by.
-    pub(super) fn apply_split(&mut self, pending: PendingSplit) {
-        let PendingSplit { name, plan } = pending;
-        let source = plan.source;
-        let found = plan.found();
-        let swept = plan.swept();
-        let walked = plan.elapsed;
-
-        let Some(outcome) = self.doc.split(plan) else {
+    /// Run the split the card was asked about.
+    pub(super) fn apply_split(&mut self) {
+        let Some(PendingSplit { source, name, plan }) = self.pending_split.take() else {
             return;
         };
-        self.let_go_of([source]);
-
-        let built = outcome.elapsed;
-        let slow = outcome.is_slow(walked);
-        let bodies = outcome.bodies.len();
-
-        let before = self.history.stats();
-        self.history.push(outcome.entry);
-        self.unsaved = true;
-        self.status = if swept == 0 {
+        let (found, swept) = (plan.found(), plan.swept());
+        let says = if swept == 0 {
             format!("split {name} into {found} parts")
         } else {
             format!(
                 "split {name}: {} parts, and {swept} of {found} swept into {name} fragments",
-                bodies - 1
+                plan.kept
             )
         };
-        // After the split's own line, so an eviction wins the status.
-        self.record_history(before);
-
-        // Not a status line: a slow operation is a fact about this machine and
-        // this model, and the status bar is already carrying the result. The
-        // perf readout's `worst_frame_ms` is the only instrument that can see
-        // the frame this cost, and it cannot see a frame that never came.
-        if slow {
-            eprintln!(
-                "split of {name} took {} ms to walk and {} ms to build",
-                walked.as_millis(),
-                built.as_millis(),
-            );
-        }
-
-        self.refresh_model_radius();
-        self.remesh_dirty();
-        self.refresh_overlay();
+        let words = Words {
+            doing: format!("splitting {name}"),
+            not_done: format!("{name} not split"),
+            stopped: "the split stopped",
+            changed: "the model changed while it was being split",
+        };
+        self.begin_taking_apart(source, words, move |taking, telling| {
+            let divided = taking.by_plan(&plan, telling)?;
+            Some(divided.map(|apart| (apart, says)).map_err(|_| format!("{name} not split")))
+        });
     }
 
     /// Begin renaming a row: hold its current name as the field's text, and
@@ -2356,7 +2341,7 @@ mod body_panel_tests {
     use super::*;
     use hani_core::{MAX_BODIES, NodeMeta, PrimitiveKind};
 
-    use crate::app::test_support::{land_what_was_begun, merge_down};
+    use crate::app::test_support::{land_what_was_begun, look_for_parts, merge_down};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -4676,7 +4661,7 @@ mod body_panel_tests {
         let source = app.doc.active();
         let entries = app.history_stats.undo_entries;
 
-        update(&mut app, Message::BodySplit);
+        look_for_parts(&mut app);
         let pending = app.pending_split.as_ref().expect("split raised no card");
         assert_eq!(pending.plan.found(), 2, "the walk did not find the two parts");
         assert!(!pending.plan.has_fragments(), "a cube and a ball are not debris");
@@ -4685,6 +4670,7 @@ mod body_panel_tests {
         assert!(app.modal_open(), "the split card is not modal, so a press behind it sculpts");
 
         update(&mut app, Message::BodySplitConfirmed);
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.body_count(), 2, "confirming did not split: {}", app.status);
         assert!(app.doc.node(source).is_none(), "the source row survived its own split");
         assert!(app.unsaved, "splitting did not mark the document unsaved");
@@ -4705,7 +4691,7 @@ mod body_panel_tests {
         for cancel in [Message::BodySplitCancelled, Message::MenuClosed] {
             let mut app = one_body_of_two_parts();
             let entries = app.history_stats.undo_entries;
-            update(&mut app, Message::BodySplit);
+            look_for_parts(&mut app);
             assert!(app.pending_split.is_some(), "split raised no card");
 
             update(&mut app, cancel);
@@ -4723,7 +4709,7 @@ mod body_panel_tests {
         let mut app = one_body_of_two_parts();
         update(&mut app, Message::ToolChanged(Tool::Cut));
         assert_eq!(app.tool, Tool::Cut, "the fixture did not arm the cut");
-        update(&mut app, Message::BodySplit);
+        look_for_parts(&mut app);
 
         update(
             &mut app,
@@ -4741,7 +4727,7 @@ mod body_panel_tests {
     #[test]
     fn a_body_that_is_one_piece_says_so_and_raises_no_card() {
         let mut app = app();
-        update(&mut app, Message::BodySplit);
+        look_for_parts(&mut app);
         assert!(app.pending_split.is_none(), "one connected ball raised a card");
         assert_eq!(app.doc.body_count(), 1);
         assert!(!app.unsaved, "a refused split dirtied the document");
@@ -4766,7 +4752,7 @@ mod body_panel_tests {
         assert_eq!(app.doc.active(), source, "the fixture did not select the hidden row");
         app.unsaved = false;
 
-        update(&mut app, Message::BodySplit);
+        look_for_parts(&mut app);
         assert!(app.pending_split.is_none(), "a hidden body raised a card");
         assert_eq!(app.doc.body_count(), 2, "a hidden body was split anyway");
         assert!(
@@ -4784,8 +4770,9 @@ mod body_panel_tests {
     fn every_part_is_offered_to_the_renderer_and_the_source_is_forgotten() {
         let mut app = one_body_of_two_parts();
         let source = app.doc.active();
-        update(&mut app, Message::BodySplit);
+        look_for_parts(&mut app);
         update(&mut app, Message::BodySplitConfirmed);
+        land_what_was_begun(&mut app);
 
         assert!(
             app.shared.take_forgotten_for_tests().contains(&source),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the common operations spend on what the engine does for all of them
-//! (issue 667, step 1): twenty-eight operations on one large model, through the
+//! (issue 667, step 1): thirty-five operations on one large model, through the
 //! application's own messages and pointer events, as two tables.
 //!
 //! **Counts first, and times apart.** The counts come from the engine's doors
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use iced::Vector;
 
 use hani_core::combine::BoolOp;
+use hani_core::deform::DeformKind;
 use hani_core::solid::{BuiltInMap, Form};
 use hani_core::testing::{Changed, Kept, digest_of, mesh_bytes, tally};
 use hani_core::{BrickCoord, NodeId, PrimitiveKind};
@@ -36,8 +37,9 @@ use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
 use crate::message::{
-    AddMessage, MeasureMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent,
-    RevolveMessage, RingMessage, SketchMessage, SmoothBodyMessage,
+    AddMessage, DeformMessage, FormMessage, HollowMessage, MeasureMessage, PaintTouch,
+    PaintingMessage, PointerButton, PointerEvent, RevolveMessage, RingMessage, SketchMessage,
+    SmoothBodyMessage,
 };
 use crate::sketch::Shape;
 
@@ -607,7 +609,7 @@ fn operations() -> Vec<Operation> {
             },
             undoes,
         ),
-        on("A split into loose parts", |app| joined_by(app, loose_ball), splits),
+        on("A split into loose parts", loose, splits),
         on(
             "An undo of that split",
             |app| {
@@ -635,6 +637,46 @@ fn operations() -> Vec<Operation> {
                 unread(app, cuts_the_arm_off);
             },
             undoes,
+        ),
+        on("A twist", |_| {}, |app, meter| deforms(app, meter, DeformKind::Twist)),
+        on("A bend", |_| {}, |app, meter| deforms(app, meter, DeformKind::Bend)),
+        on("A taper", |_| {}, |app, meter| deforms(app, meter, DeformKind::Taper)),
+        on(
+            "A bulk",
+            |_| {},
+            |app, meter| {
+                reshapes(app, meter, Message::Form(FormMessage::BulkApplied), "bulked");
+            },
+        ),
+        on(
+            "A detail gain",
+            |_| {},
+            |app, meter| {
+                reshapes(app, meter, Message::Form(FormMessage::DetailGainApplied), "detail at");
+            },
+        ),
+        on(
+            "A shell",
+            |_| {},
+            |app, meter| {
+                reshapes(app, meter, Message::Hollow(HollowMessage::ShellApplied), "hollowed");
+            },
+        ),
+        on(
+            "An extract",
+            |_| {},
+            |app, meter| {
+                reshapes(app, meter, Message::Hollow(HollowMessage::ExtractApplied), "extracted");
+            },
+        ),
+        on(
+            "An extract, peeled off",
+            |app| {
+                update(app, Message::Hollow(HollowMessage::PeelChosen(true)));
+            },
+            |app, meter| {
+                reshapes(app, meter, Message::Hollow(HollowMessage::ExtractApplied), "peeled");
+            },
         ),
         on(
             "A resize",
@@ -758,14 +800,33 @@ fn merges(app: &mut Hani, meter: &mut Meter) {
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
 }
 
+fn loose(app: &mut Hani) {
+    joined_by(app, loose_ball);
+}
+
 fn splits(app: &mut Hani, meter: &mut Meter) {
     meter.say(app, Message::BodySplit);
+    meter.lands(app);
     meter.say(app, Message::BodySplitConfirmed);
+    meter.lands(app);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+}
+
+fn deforms(app: &mut Hani, meter: &mut Meter, kind: DeformKind) {
+    update(app, Message::Deform(DeformMessage::Kind(kind)));
+    let does = ["twisted", "bent", "tapered"];
+    let at = DeformKind::ALL.iter().position(|each| *each == kind).expect("one of them");
+    reshapes(app, meter, Message::Deform(DeformMessage::Applied), does[at]);
+}
+
+fn reshapes(app: &mut Hani, meter: &mut Meter, message: Message, says: &str) {
+    meter.say(app, message);
+    assert!(app.status.starts_with(says), "{}", app.status);
 }
 
 fn splits_by_the_mask(app: &mut Hani, meter: &mut Meter) {
     meter.say(app, Message::BodySplitMasked);
+    meter.lands(app);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
 
@@ -777,16 +838,26 @@ fn part_taken_up(app: &mut Hani) {
     assert!(app.tool == Tool::Part && !app.measure.armed, "{}", app.status);
 }
 
-fn parts(app: &mut Hani, meter: &mut Meter) {
+fn part_begun(app: &mut Hani, meter: &mut Meter) {
     meter.drags(app, &moves((80.0, 300.0), (64.0, 0.0), 10));
+}
+
+fn parts(app: &mut Hani, meter: &mut Meter) {
+    part_begun(app, meter);
+    meter.lands(app);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
 
-fn cuts_the_arm_off(app: &mut Hani, meter: &mut Meter) {
+fn ring_cut_begun(app: &mut Hani, meter: &mut Meter) {
     let (body, volume) = (app.doc.active(), app.doc.active_volume());
     let disc = volume.propose_cut(Vec3::new(40.0, 0.0, 5.0), -Vec3::Z, Vec3::Z, 8.0);
     set_proposal(app, body, &disc.expect("a cut round the arm"));
     meter.say(app, Message::Ring(RingMessage::Split));
+}
+
+fn cuts_the_arm_off(app: &mut Hani, meter: &mut Meter) {
+    ring_cut_begun(app, meter);
+    meter.lands(app);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
 
@@ -1005,7 +1076,7 @@ fn what_a_stop_takes() {
     type Step = fn(&mut Hani);
     type Press = fn(&mut Hani, &mut Meter);
     let nothing: Step = |_| {};
-    let works: [(&str, f32, Step, Press); 7] = [
+    let works: [(&str, f32, Step, Press); 12] = [
         ("A resample to half the voxel", 2.0 * FINE, nothing, |app, meter| {
             meter.say(app, Message::Resample(FINE));
         }),
@@ -1026,6 +1097,21 @@ fn what_a_stop_takes() {
         ),
         ("A straight cut", FINE, |app| cut_taken_up(app, Shape::Line), cuts_straight),
         ("A revolve", FINE, a_revolve_armed, revolves),
+        ("The walk for loose parts", FINE, loose, |app, meter| meter.say(app, Message::BodySplit)),
+        (
+            "A split into loose parts",
+            FINE,
+            |app| {
+                loose(app);
+                look_for_parts(app);
+            },
+            |app, meter| meter.say(app, Message::BodySplitConfirmed),
+        ),
+        ("A split along the mask", FINE, nothing, |app, meter| {
+            meter.say(app, Message::BodySplitMasked);
+        }),
+        ("A part, with keys", FINE, part_taken_up, part_begun),
+        ("A ring cut of an arm", FINE, |app| joined_by(app, arm), ring_cut_begun),
     ];
     for (name, voxel, ready, press) in works {
         // Each on a model of its own: some put down the tool they are begun by.

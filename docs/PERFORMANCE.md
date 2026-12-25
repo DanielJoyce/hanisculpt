@@ -6621,6 +6621,58 @@ half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
 to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
 is weighed with it.
 
+### A body taken apart beside the window (issue 667, 2026-12-25)
+
+Split into loose parts, the split along the mask, Part with its keys and the
+ring cut were each done in the press. They go the way of the merge now, above:
+the press copies the body, the worker divides it and meshes the parts, one frame
+puts them in its place (`hani-core/src/cut/apart.rs`, `app/apart.rs`). Split is
+two such works, the walk that finds the parts and, once its card is answered,
+the split. `what_the_operations_take` with these rows alone, release, before and
+after by turns and three times over, load 2.1 to 2.8 on a cloud container of four
+threads (Xeon, 2.1 GHz). Each figure's three runs are from least to most:
+
+| | Longest message, before, ms | After | Whole, before, ms | After |
+|---|---:|---:|---:|---:|
+| A split into loose parts, the walk with it | 1815, 1903, 2362 | 5.9, 6.0, 7.1 | 2422, 2606, 3102 | 1779, 1996, 2071 |
+| A split along the mask | 1601, 1644, 1659 | 5.9, 6.1, 6.2 | 1601, 1644, 1659 | 702, 727, 910 |
+| A part, with keys | 1054, 1104, 1143 | 6.7, 6.8, 9.8 | 1055, 1105, 1144 | 1059, 1086, 1144 |
+| A ring cut of an arm | 2838, 3131, 3244 | 6.2, 6.9, 9.5 | 2838, 3131, 3244 | 975, 1043, 1052 |
+
+What is left of the longest message is nearly all the copy at the press. The two
+splits are quicker as a whole because each part's paint was taken from the body
+on one core, a brick after another, and is taken across the cores now
+(`Volume::adopt_rgba`). The ring
+cut's row is of three turns of its own, later the same day, against `main` with
+the packed brick in it, load 2.0 to 2.6. Four fifths of it was the building of
+its two bodies, on one core, with a look into a map for every voxel and a copy of
+every brick (`Volume::severed_side`; a probe that is not kept, which took as long
+on the window's thread, on another and on the long work's pool). It is across the
+cores now, looks once a brick, and shares the bricks the cut leaves as they were.
+
+`what_a_stop_takes`, the same machine, two runs, a stop at each tenth of the way
+and the longest of the nine:
+
+| The work | Whole, ms | From the stop to the worker's end, ms, at most |
+|---|---:|---:|
+| The walk for loose parts | 563, 632 | 5.1, 4.2 |
+| A split into loose parts | 1199, 953 | 42.0, 26.7 |
+| A split along the mask | 728, 843 | 20.8, 21.2 |
+| A part, with keys | 1045, 1171 | 399.4, 375.1 |
+| A ring cut of an arm | 1159, 1014 | 35.5, 36.6 |
+
+Before the paint was asked in as well the two splits went on for 1,217 and 678 ms
+(one run). Part does not ask while it looks for where its keys go, which is its
+first third, and says 0 per cent for as long. The ring's walk asks, but nothing
+says beforehand how far it has to go: it says 0 per cent for the first
+half.
+
+**Still in the press**, one run of each, the longest message, ms: a twist 5,038,
+a bend 5,274, a taper 2,493, a bulk 11,137, a detail gain 2,965, a resize 292; a
+shell 106,025, an extract 115,461, and one peeled off 117,298, nearly all of
+these three their own arithmetic. The undo of a split, a part or a ring cut is
+250 to 305, nearly all of it meshing.
+
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 
 A vertex reads the mask from the eight voxels round it, as it reads the paint,

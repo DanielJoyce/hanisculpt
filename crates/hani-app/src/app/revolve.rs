@@ -361,9 +361,8 @@ impl Hani {
             let mut volume = spinning.spun(progress.stretch(filling))?;
             let drawn = match ahead {
                 Some(cavity) => {
-                    // By any body's name: its own comes with its row.
-                    let mut bodies = [(begun_with.0, &mut volume)];
-                    Some(MeshedAhead::of(&mut bodies, cavity, progress.stretch(meshing))?)
+                    let telling = progress.stretch(meshing);
+                    Some(MeshedAhead::of_unnamed(&mut [&mut volume], cavity, telling)?)
                 }
                 None => None,
             };
@@ -378,7 +377,7 @@ impl Hani {
                 if let Some(body) = app.add_made_body(name, volume, note, chosen)
                     && let Some(drawn) = drawn
                 {
-                    app.publish_meshed(drawn.of_body(body));
+                    app.publish_meshed(drawn.named(&[body]));
                 }
             }))
         });

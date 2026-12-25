@@ -110,7 +110,7 @@ These stand, and `app/cutting.rs` is where each is done:
 - **The depth cap** for a closed shape with Through off, measured by rays
   (5.3), and said when it cannot help: *nothing behind it to spare, the cut
   went through*.
-- **Loose pieces are counted** after a cut (`Document::split_plan`, within a
+- **Loose pieces are counted** after a cut (`CutAway::loose_pieces`, within a
   ceiling of bricks set from its measured cost) and appended to the status
   line: *, 2 loose pieces*.
 - **What the status line says, in this order**: the mask that blocked the
