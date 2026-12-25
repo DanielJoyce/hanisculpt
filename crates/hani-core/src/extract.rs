@@ -603,14 +603,14 @@ mod tests {
     fn a_plate_of_a_body_made_coarser_is_as_thick_as_asked() {
         for times in [1.0, 1.11, 1.5, 2.0] {
             let mut ball = Volume::new(0.125);
-            ball.seed_sphere(Vec3::ZERO, 12.0);
+            ball.seed_sphere(Vec3::ZERO, 8.0);
             let mut coarse = ball.resampled(0.125 * times);
             mask_where(&mut coarse, |world| world.y > 0.0);
             let how =
                 Extraction { thickness_mm: 1.5, inward: 0.5, offset_mm: 0.0, feathered: false };
             let plate = coarse.extracted(how).expect("extracted");
             for way in ways_up() {
-                let faces = faces_along(&plate, way, 12.0);
+                let faces = faces_along(&plate, way, 8.0);
                 let [low, high] = faces[..] else { panic!("{times} times, {way}: {faces:?}") };
                 let out = (high - low - 1.5).abs();
                 assert!(out < 0.5 * coarse.voxel_size(), "{times} times, {way}: {faces:?}");

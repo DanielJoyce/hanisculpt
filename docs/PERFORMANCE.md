@@ -4708,6 +4708,73 @@ the drag mirrored twice and the press, count 164 and 109 to 195 thousand million
 by themselves, and by what the first took on an EPYC 7763 when it counted 339
 (49.6 s) that is 17 s and up to 20 on the reference (arithmetic).
 
+**And again (2026-12-25, issue 753).** The engine's tests had grown from 3,106
+to 4,080 thousand million instructions in the days since, 814 of it in 107 new
+tests, and CI took 410 to 438 s for them on the reference, under the cap of 455:
+a slow runner went over it with no test failed. Tests only, and nothing that
+ships. On the Intel Core i7-10850H:
+
+| | Before | After |
+|---|---:|---:|
+| Each test alone, added up, thousand million instructions in user space | 4,080 | 3,279 |
+| The whole suite as CI runs it, seconds of processor time, a load of 7 to 14 | 891.7 | 718.5 |
+| The same by the clock, 16 threads | 86.4 | 69.0 |
+
+Pull request 752 came into `main` meanwhile and made it 3,355, mostly in
+`brush/stamp.rs`, which it had been changing and which was left alone until
+then. Ten of the 24 cases of its dearest test came out after that, which makes
+it about 3,260 (the 3,355 less that test's difference, not counted whole again).
+
+On the reference that is about 340 s where it was about 420 (arithmetic, by the
+321 s of the 3,106; no job of it had run when this was written).
+
+- **The shared cause was the shape a map is stamped by.** `Relief::of` builds it
+  at three sizes, and the finest, 128 voxels across, is about seven tenths of
+  that. No stamp of these tests was large enough to read it. They now ask for
+  `Relief::for_small_stamps`, which leaves it out, and one test still asks
+  that there are three.
+- **The mirror tests of paint rolled a body's relief again for each touch.** The
+  touches now go one after another over one body, whose relief paint does not
+  change.
+- **The rest is smaller bodies and fewer cases,** in the tests that cost the
+  most. In thousands of millions:
+
+| Test | Before | After | What it no longer does |
+|---|---:|---:|---|
+| `passing_over_bricks_changes_nothing_of_a_press` (its cases are random) | 189 | 85 to 112 | 10 of its 24 cases |
+| `whatever_the_map_what_is_lifted_is_what_it_added` | 143 | 33 | build the finest size, and 6 of its 20 cases |
+| `the_verdict_leaves_..._under_a_layer` | 92 | 35 | draw three strokes for each road (a layer's one now) |
+| `a_long_thin_body_twisted_hard_is_whole` | 87 | 35 | twist a blade of 240 voxels (160 now) |
+| `all_four_sides_of_two_planes_take_the_same_paint` | 84 | 41 | roll a relief for each touch, and lay eight stamps (four now) |
+| `every_voxel_is_laid_for_any_plane_and_paint` | 65 | 26 | 160 of its 256 cases |
+| `a_map_over_the_end_of_a_slab_is_...` | 61 | 35 | look each voxel up by itself, and flood a hash set |
+| `both_sides_of_a_plane_between_voxels_...` | 51 | 15 | roll a relief for each touch |
+| `a_low_relief_on_a_flat_face_is_kept_...` | 50 | 22 | build the finest size |
+
+Every test whose body, cases or way of asking changed was run, as it was and as
+it is, with the thing it guards broken in the code. They are listed in the pull
+request with what each was seen to fail by.
+
+**Tried and dropped.** The contracts and debug assertions are 6 in a hundred of
+the whole (3,827 with none), spread thin, so they are not the cause. One
+thread of rayon in place of four, on four of its processors, before: 387 s of
+processor time for 443, and 231 s by the clock for 120, which CI would wait for.
+Voxelising a brick by only the triangles near it gave the same bits and saved 3
+in a hundred of the tests that use it, which is not worth a change to code that
+ships.
+
+The cap went from 455 to 450 s: some 340 for these tests, some 35 for the new
+Smooth of pull request 712, and a fifth over the two. So these tests on a runner
+34 in a hundred slower than its model, the slowest seen, would take 456 and go over by
+1 in a hundred, and with the new Smooth's there is room for one 20 in a hundred
+slower (all arithmetic). Issue 650 has the way out of that: to time the runner
+and not go by its model alone.
+
+What is dearest now, in thousands of millions: `brush/stamp.rs`, some 575
+(`a_drag_mirrored_twice_...` 171, `a_drag_mirrored_in_all_three_...` 122, and
+the test above), `rebuild/sides/tests.rs` 101 and `brush/move_grids_tests.rs`
+98. None of these but that test was changed.
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared

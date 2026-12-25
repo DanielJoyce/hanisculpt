@@ -427,9 +427,15 @@ impl Relief {
         Self::at(map, &LEVELS)
     }
 
-    /// The shape of `map` at the sizes of `levels` alone: for a test, whose
-    /// stamps are smaller than the finest, which is most of what the three
-    /// cost to build.
+    /// [`Relief::of`] for a test whose stamps are all under 128 voxels
+    /// across: without the finest level, which none of them reads and which
+    /// is most of what the three cost to build.
+    #[cfg(test)]
+    pub(super) fn for_small_stamps(map: &VectorMap) -> Result<Self, MapError> {
+        Self::at(map, &LEVELS[..2])
+    }
+
+    /// The shape of `map` at the sizes of `levels` alone.
     fn at(map: &VectorMap, levels: &[usize]) -> Result<Self, MapError> {
         // What the map does, read on the finest grid a shape is built on.
         let finest = LEVELS[LEVELS.len() - 1];
@@ -1188,11 +1194,13 @@ mod tests {
     /// the plate under it, which a height cannot say.
     #[test]
     fn the_maps_that_come_with_it_lean_over_themselves() {
+        let whole = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
+        assert_eq!(whole.levels.len(), LEVELS.len());
         for kind in BuiltInMap::ALL {
-            let relief = Relief::of(&kind.map()).expect("a shape");
+            // Read at its middle size alone.
+            let relief = Relief::for_small_stamps(&kind.map()).expect("a shape");
             let (low, high) = relief.span();
             assert!(low > -0.01 && high > 0.2, "{kind:?} is between {low} and {high}");
-            assert_eq!(relief.levels.len(), LEVELS.len());
             let level = &relief.levels[1];
             let half = level.across as i32 / 2;
             let mut hangs = 0;
@@ -1224,7 +1232,7 @@ mod tests {
     /// voxels.
     #[test]
     fn a_stamp_is_draped_on_the_surface() {
-        let relief = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
+        let relief = Relief::for_small_stamps(&BuiltInMap::Stud.map()).expect("a shape");
         let volume = stamped(&relief, false);
         let (_, high) = relief.span();
         let top = top_at(&volume, 0.0, 0.0);
@@ -1284,7 +1292,7 @@ mod tests {
             let dome = (1.0 - (u * u + v * v) / 0.36).max(0.0);
             Vec3::new(0.0, 0.0, -0.2 * dome)
         });
-        let relief = Relief::of(&pit).expect("a shape");
+        let relief = Relief::for_small_stamps(&pit).expect("a shape");
         let (low, high) = relief.span();
         assert!((low + 0.2).abs() < 0.01 && high.abs() < 1.0e-4);
         let dug = top_at(&stamped(&relief, false), 0.0, 0.0);
@@ -1308,7 +1316,7 @@ mod tests {
     /// (issue 281).
     #[test]
     fn a_stamp_is_one_stroke() {
-        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
+        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
         let untouched = ball();
         let same = |one: &Volume, other: &Volume| {
             (0..130).all(|z| {
@@ -1350,7 +1358,7 @@ mod tests {
         for kind in BuiltInMap::ALL {
             // Its finest level is not what makes a stamp too big, and is most
             // of what a relief costs to make.
-            let relief = Relief::at(&kind.map(), &LEVELS[..2]).expect("a shape");
+            let relief = Relief::for_small_stamps(&kind.map()).expect("a shape");
             let untouched = ball();
             let mut volume = ball();
             let mut join = Join::new();
@@ -1443,7 +1451,7 @@ mod tests {
     /// test noticed.
     #[test]
     fn the_heights_are_of_the_surface_before_the_stroke() {
-        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
+        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
         let mut volume = ball();
         let top = CENTRE + Vec3::Y * RADIUS;
         let bits =

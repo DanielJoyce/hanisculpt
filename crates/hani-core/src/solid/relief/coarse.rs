@@ -487,7 +487,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::leaning_tests::{MIDDLE, bumps, flat, held_out, slab};
-    use super::super::{BuiltInMap, LEVELS, Relief, VectorMap};
+    use super::super::{BuiltInMap, Relief, VectorMap};
     use super::*;
     use crate::MaskOp;
     use crate::brush::{Brush, BrushDirection, Stamp};
@@ -539,7 +539,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(16))]
+        #![proptest_config(ProptestConfig::with_cases(10))]
 
         /// Whatever the map, however it is turned and wherever it is set
         /// down, off the edge of the model too, in a mirror and in a second
@@ -547,9 +547,8 @@ mod tests {
         /// that are reached is what was with every voxel asked, to the bit,
         /// kept in the same bricks.
         ///
-        /// About two seconds, seven and a half of processor time: sixteen
-        /// maps, each made a shape at two sizes, and every voxel of two
-        /// stamps asked.
+        /// About six and a half seconds of processor time: ten maps, each made
+        /// a shape at two sizes, and every voxel of two stamps asked.
         #[test]
         fn a_stamp_is_what_it_was_with_every_voxel_asked(
             map in map(),
@@ -559,8 +558,7 @@ mod tests {
             turned in any::<bool>(),
             masked in prop::option::of([float_in(-1.0..1.0), float_in(-1.0..1.0)]),
         ) {
-            // No stamp here is wide enough to read the finest level.
-            let Ok(relief) = Relief::at(&map, &LEVELS[..2]) else {
+            let Ok(relief) = Relief::for_small_stamps(&map) else {
                 return Ok(());
             };
             let out = Vec3::from_array(way).normalize_or(Vec3::Y);
@@ -605,7 +603,7 @@ mod tests {
     #[test]
     fn a_shape_that_leans_out_of_a_turned_stamp_stops_at_the_edge() {
         let map = bumps(&[([0.7, 0.0, 1.0], [0.9, 0.0, 1.2])]);
-        let relief = Relief::at(&map, &LEVELS[..2]).expect("a shape");
+        let relief = Relief::for_small_stamps(&map).expect("a shape");
         let (mut volume, mut plain) = (flat(), flat());
         volume.begin_stroke();
         plain.begin_stroke();
@@ -625,7 +623,7 @@ mod tests {
     #[test]
     fn a_shape_that_leans_past_its_square_is_filled_by_its_blocks() {
         let map = VectorMap::from_fn(33, |_, _| Vec3::new(1.0, 0.0, 1.0));
-        let relief = Relief::at(&map, &LEVELS[..2]).expect("a shape");
+        let relief = Relief::for_small_stamps(&map).expect("a shape");
         let (mut volume, mut plain) = (flat(), flat());
         volume.begin_stroke();
         plain.begin_stroke();
@@ -654,7 +652,7 @@ mod tests {
     /// are asked and not passed over.
     #[test]
     fn a_shape_held_out_past_the_plate_is_filled_by_its_blocks() {
-        let relief = Relief::at(&held_out(), &LEVELS[..2]).expect("a shape");
+        let relief = Relief::for_small_stamps(&held_out()).expect("a shape");
         let (mut volume, mut plain) = (Volume::new(1.0), Volume::new(1.0));
         volume.begin_stroke();
         plain.begin_stroke();
@@ -680,7 +678,7 @@ mod tests {
             let wider = 1.0 + 1.4 * (moved.z / 0.42).clamp(0.0, 1.0);
             (at + moved) * Vec3::new(wider, wider, 1.2) - at
         });
-        let relief = Relief::at(&map, &LEVELS[..2]).expect("a shape");
+        let relief = Relief::for_small_stamps(&map).expect("a shape");
         assert!(relief.lean > 0.2, "the cap leans out by {}", relief.lean);
         for body in [flat, || slab(0, 80)] {
             let (mut volume, mut plain) = (body(), body());
@@ -700,7 +698,7 @@ mod tests {
     /// one it changes, and passes over nine parts in ten of the box.
     #[test]
     fn a_stamp_asks_only_near_what_it_changes() {
-        let relief = Relief::at(&BuiltInMap::Stud.map(), &LEVELS[..2]).expect("a shape");
+        let relief = Relief::for_small_stamps(&BuiltInMap::Stud.map()).expect("a shape");
         let (before, mut volume) = (flat(), flat());
         let heights = Heights::flat();
         let stamp = Draped::on(&relief, &heights, MIDDLE, Mat3::IDENTITY, 32.0, 1.0, false)
