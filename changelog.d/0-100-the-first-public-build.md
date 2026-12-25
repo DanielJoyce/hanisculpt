@@ -1,4 +1,4 @@
-### The first public build
+### Added: the first public build
 
 HaniSculpt is now downloadable for **Linux, Windows and macOS**. Nothing is
 signed yet, so both Windows and macOS will warn you about the download, and the

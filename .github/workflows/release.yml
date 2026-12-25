@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Rolling `beta` prerelease, unsigned. Linux on every code merge into `main`;
-# Windows and macOS only when the workflow is started by hand with "all
-# platforms" ticked (see the `plan` job).
+# Two things, by the branch it runs on (issue 728):
+#
+# - **On `main`, the rolling `beta` prerelease,** unsigned. Linux on every code
+#   merge; Windows and macOS only when the workflow is started by hand with
+#   "all platforms" ticked (see the `plan` job).
+# - **On `release/0.N`, started by hand, a draft of a named release,** with all
+#   three platforms, for the maintainer to publish (`scripts/draft_release.py`).
+#
+# On any other branch or tag it is refused before anything is built.
 #
 # **Unsigned is a decision, not an omission.** Apple enrolment is $99/yr and
 # Microsoft's is its own process, and neither is affordable yet; SindriCAD ships
@@ -24,7 +30,8 @@ name: Release
 # updater defect.
 #
 # `paths` skips the run entirely rather than producing a skipped one, so
-# `run_number` does not advance and the build ordinals stay gapless. A push
+# `run_number` does not advance for it. The ordinals have gaps all the same: a
+# release branch's run and a refused one each use a number (issue 728). A push
 # touching code AND documentation still releases: one changed file that is let
 # through is enough, which is the behaviour we want. A release with no
 # code change at all is still one `workflow_dispatch` away.
@@ -43,6 +50,8 @@ on:
       - '!scripts/cargo-serial.sh'
       - '!scripts/changelog.py'
       - '!scripts/changelog_test.py'
+      - '!scripts/draft_release.py'
+      - '!scripts/draft_release_test.py'
       - '!scripts/gate.sh'
       - '!scripts/gate_reach.py'
       - '!scripts/gate_reach_test.py'
@@ -59,7 +68,7 @@ on:
   workflow_dispatch:
     inputs:
       all_platforms:
-        description: Package Windows and macOS as well as Linux
+        description: Package Windows and macOS as well as Linux (a release branch always does)
         type: boolean
         default: false
 
@@ -69,8 +78,12 @@ on:
 # deleting the payloads the other's manifest names. `cancel-in-progress: false`
 # rather than true: a half-finished publish is worse than a queued one, and the
 # expensive part is the build, not the wait.
+#
+# A group for each branch: of the runs that wait in a group GitHub keeps the
+# newest alone, so a merge into `main` would drop a release that was waiting.
+# A release branch's run shares nothing with the beta's to race for.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -103,8 +116,12 @@ env:
   HANI_BUILD_BASE: "1000"
 
 jobs:
-  # **Which platforms this run packages.** Linux always. Windows and macOS
-  # only when the run was started by hand with `all_platforms` ticked.
+  # **What this run is for, and which platforms it packages.** On a release
+  # branch all three, once the commit is one that may be released: asked here,
+  # before some twenty minutes of building, and again by the `draft` job. On
+  # `main` Linux always, and Windows and macOS only when the run was started by
+  # hand with `all_platforms` ticked. Anywhere else nothing: until issue 728 a
+  # run started by hand on any branch wrote over the beta.
   #
   # Since 2026-11-30, at the maintainer's word: "We are probably running out of
   # mac runner minutes. Same with windows they eat up our minutes at 10x and 5x
@@ -126,7 +143,10 @@ jobs:
   plan:
     name: Which platforms
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
+      # What CI said of the commit, for a release.
+      actions: read
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
@@ -136,6 +156,14 @@ jobs:
           ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.all_platforms }}
         run: |
           set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main) ;;
+            refs/heads/release/*) ALL=true ;;
+            *)
+              echo "::error::nothing is published from $GITHUB_REF: the beta is made on main, and a release on release/0.N"
+              exit 1
+              ;;
+          esac
           linux='{"os":"ubuntu-latest","asset":"HaniSculpt-Linux-x86_64.tar.gz","slug":"linux-x86_64"}'
           windows='{"os":"windows-latest","asset":"HaniSculpt-Windows-x86_64.zip","slug":"windows-x86_64"}'
           macos='{"os":"macos-latest","asset":"HaniSculpt-macOS-arm64.zip","slug":"macos-arm64"}'
@@ -145,6 +173,17 @@ jobs:
             echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        if: startsWith(github.ref, 'refs/heads/release/')
+        with:
+          persist-credentials: false
+
+      - name: May this commit be released
+        if: startsWith(github.ref, 'refs/heads/release/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/draft_release.py check
 
   build:
     name: Package (${{ matrix.os }})
@@ -281,8 +320,8 @@ jobs:
           set -euo pipefail
           APP="stage/HaniSculpt.app"
           # What the executable says of itself, so that no version is written
-          # here. macOS wants three numbers and no more, so `-beta` goes; the
-          # build is the second number in Finder's "0.1.0 (1160)".
+          # here. macOS wants three numbers and no more, so `-beta` goes, and
+          # the build is the second of the two that the package has.
           version=$(target/release/hanisculpt --version | sed -n 's/^version = //p')
           version=${version%-beta}
           grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"
@@ -355,19 +394,48 @@ jobs:
             payload/
           if-no-files-found: error
 
+  # The named release, on a release branch. It needs every platform's package:
+  # with one that failed this job is skipped, and the script asks again. No
+  # environment, so it cannot reach the signing key.
+  draft:
+    name: Draft the release
+    needs: build
+    if: startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/draft_release.py make dist
+
+  # **On `main` and nowhere else.** Everything that touches the `beta` release,
+  # its tag, its sweep or its manifest is in this job.
   publish:
     name: Publish the rolling beta
     needs: build
     # `always()` so two good platforms still publish when the third fails to
     # build. `needs.build.result` is checked in the step instead, which is what
     # lets the notes say which ones are actually attached.
-    if: always() && github.event_name != 'pull_request'
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # **The signing key lives here, scoped to an environment.** An environment
     # keeps the secret out of every other job and workflow in the repository and
     # gives the release its own audit trail, which a bare repo secret does not.
-    # Add a branch protection rule on it limiting deployments to `main`; this
-    # workflow has no tag trigger, so there is nothing else to reach it.
+    # It is limited to `main` in the repository's settings since 2026-12-25: a
+    # run started by hand is of the `release.yml` of its own branch, and an old
+    # one has a `publish` that goes on from any branch.
     environment: release
     permissions:
       contents: write
@@ -664,9 +732,15 @@ jobs:
           if [ -z "${live_build:-}" ]; then
             echo "::warning::no signed manifest is published yet, so no client will see build ${HANI_BUILD} unless the signing step below succeeds."
           elif [ "${live_build}" != "${HANI_BUILD}" ]; then
-            behind=$(( HANI_BUILD - live_build ))
+            # Of the builds that were published, and not of the numbers: a run
+            # that published nothing uses one too. At most the sets that stood
+            # before the sweep.
+            behind=0
+            for ordinal in "${ordinals[@]}"; do
+              if [ "$ordinal" -gt "$live_build" ]; then behind=$((behind + 1)); fi
+            done
             if [ "$behind" -gt 1 ]; then
-              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} builds behind, so signing has been failing. Check the step below."
+              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} published builds behind, so signing has been failing. Check the step below."
             else
               echo "the signed manifest names build ${live_build}; the signing step below should take it to ${HANI_BUILD}"
             fi
