@@ -164,7 +164,12 @@ without a menu of every combination.
 | **macOS** (Apple silicon) | [HaniSculpt-macOS-arm64.zip](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip) |
 | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
-Those links always point at the newest build of each platform. The Linux one is
+**This is the rolling beta.** A release with a number, tested on all three
+platforms before it goes out and never changed after, has
+[a page of its own](https://github.com/DanielJoyce/hanisculpt/releases/latest).
+The first will be 0.1.0; until it is out, that link shows the beta.
+
+The links above always point at the newest beta of each platform. The Linux one is
 rebuilt from `main` on every change to the code, the Windows and macOS ones only
 now and then. The app updates itself after that: each build is signed with this
 project's own key, which the app holds the public half of. A copy built before
