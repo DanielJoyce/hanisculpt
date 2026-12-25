@@ -294,6 +294,11 @@ file made and taken away again meanwhile is not seen by either.
   (issue 301) and the pull request changed no code, but that was luck. The
   hook now runs `gh pr checks` before every `gh pr merge` and puts the merge
   to the person when they are not green.
+- **A release run from before pull request 748 is not run again.** GitHub
+  repeats a run with the scripts of its own commit. Those of run 215 and
+  after, up to that merge, sign whatever build they are given above the live
+  manifest, and every copy would go back to it. A later run that is old stops
+  by itself.
 - **A ticket is read against `main` before it is picked.** A ticket here
   is often left open after the fault in its title was mended (277 stayed
   open after pull request 280 merged), and many were read from the code as

@@ -184,8 +184,8 @@ Four mechanisms, in the order they should be reached for:
 1. **Delete `latest.conf.minisig2` from the release.**
    No key, no command line, no build: a browser and thirty seconds. Clients get
    a 404 for the signature and fall silent. An unsigned `latest.conf` is not
-   counted from: the next manifest has its build's number. Only after a rollback
-   (2) can the signing stop there, and it says what to do. The stop lasts until
+   counted from: the next build has numbers of its own, above those of every
+   build before it. The stop lasts until
    the next build is signed, at the next merge that changes code, unless the key
    is taken away too (4). This is the emergency stop, it is the only one a
    co-maintainer can perform, and it is the only one available when I am
@@ -195,7 +195,8 @@ Four mechanisms, in the order they should be reached for:
    ordinal and five sets of them are retained. After 1 there is no signed
    manifest to count on from, and the script asks for the last number:
    `--after-seq N`, with the N of "published seq N" in the log of the last
-   run that signed.
+   run that signed, or, if that was a rollback, in the terminal it was made in.
+   A live manifest that is signed and further on is counted from all the same.
 3. **`minimum_build`.** Warns every client below a named build, naming both
    numbers. It never blocks launching: refusing to start a sculpting
    application that someone already has installed is worse than the bug.

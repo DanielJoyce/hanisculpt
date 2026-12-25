@@ -65,10 +65,15 @@ case "$1 $2" in
                 echo "HTTP 422: ReleaseAsset.name already exists" >&2
                 exit 1
             fi
+            rm -f "$there.starter"
             cp "$file" "$there"
         done ;;
     "release delete-asset") rm -f "$TOY_RELEASE/$4" "$TOY_RELEASE/$4.starter" ;;
-    "attestation verify") ;;
+    "attestation verify")
+        case " $* " in
+            *" --signer-workflow "*"/.github/workflows/release.yml --source-ref refs/heads/main "*) ;;
+            *) echo "attested for no workflow or no branch: $*" >&2; exit 1 ;;
+        esac ;;
     *) echo "gh stand-in: $*" >&2; exit 1 ;;
 esac
 GH
@@ -137,21 +142,26 @@ refuses() { # WHY BUILD KEY EPOCH: stopped for WHY, with gh never asked
     rm -f "$TOY_RELEASE.asked"
     stops "$@" && [ ! -e "$TOY_RELEASE.asked" ]
 }
+lacks() { ! grep -q -- "$1" "$toy/said"; }
 live="$TOY_RELEASE/latest.conf"
 claims() { sed -i "s/^seq = .*/seq = $1/" "$live"; } # a number put there with no key
 keep() { rm -rf "$toy/kept"; cp -r "$TOY_RELEASE" "$toy/kept"; }
 again() { rm -rf "$TOY_RELEASE"; cp -r "$toy/kept" "$TOY_RELEASE"; }
 
-rm "$TOY_RELEASE"/update-100[67]-*
-rule "the first manifest has the build's number, with the passphrase from the environment" signs 1005 live 1005 0
-for build in 1006 1007; do
+payloads_of() { # BUILD
+    local name
     for name in linux-x86_64 windows-x86_64.exe macos-arm64.zip; do
-        echo "build $build for $name" > "$TOY_RELEASE/update-$build-$name"
+        echo "build $1 for $name" > "$TOY_RELEASE/update-$1-$name"
     done
-done
-rule "so has the next" signs 1006 live 1006 0
-rule "a rollback names the older build at a higher seq" signs 1005 live 1007 0
-rule "the count goes on from a rollback" signs 1007 live 1008 0
+}
+rm "$TOY_RELEASE"/update-100[67]-*
+rule "the first manifest has its build's first number, with the passphrase from the environment" signs 1005 live 10050 0
+payloads_of 1006
+payloads_of 1007
+rule "so has the next" signs 1006 live 10060 0
+rule "a rollback names the older build at a higher seq" signs 1005 live 10061 0
+rule "the next build has its own number after a rollback" signs 1007 live 10070 0
+rule "a run that is run again takes the next number" signs 1007 live 10071 0
 rule "a key of another epoch is refused" refuses "not the secret half" 1007 live 1
 rule "a key update.rs does not trust is refused" refuses "not the secret half" 1007 standby 0
 rule "an epoch update.rs does not have is refused" refuses "found no one key" 1007 live 7
@@ -167,29 +177,54 @@ for name in latest.conf latest.conf.minisig2 update-1007-linux-x86_64; do
     TOY_DOWN=$name rule "$name that is there and does not come stops it" stops "$name is on .* could not be fetched" 1007 live 0
 done
 
-# The live manifest without a signature of ours. It says 1008 here.
+# The live manifest without a signature of ours. It says 10071 here, one more
+# than its build's first number.
 keep
 rm "$live" "$live.minisig2"
-rule "with no live manifest the seq is the build's number" signs 1007 live 1007 0
+rule "with no live manifest the seq is the build's first number" signs 1007 live 10070 0
 again; rm "$live" "$live.minisig2"
 rule "an older build with no live manifest is stopped" stops "older than build 1007" 1006 live 0
-rule "and goes on from a seq that is given" signs 1006 live 1009 0 --after-seq 1008
+rule "with no word of deleting what is not there" lacks "delete"
+rule "and goes on from a seq that is given" signs 1006 live 10072 0 --after-seq 10071
+again; rm "$live" "$live.minisig2"; : > "$live.starter"
+rule "a manifest whose upload died is not there" signs 1007 live 10070 0
 again; claims 999999
 rule "a number put there without a key is not counted from" stops "no key of ours signed" 1007 live 0
-rule "nor does it stop a person who gives the last one" signs 1007 live 1009 0 --after-seq 1008
-again; rm "$live.minisig2"; claims 1006
-rule "the emergency stop is ended by the next build" signs 1007 live 1007 0
+rule "nor does it stop a person who gives the last one" signs 1007 live 10072 0 --after-seq 10071
 again; claims 99999999999999999999
-rule "a number of any length is an answer" stops "no readable 'seq'" 1007 live 0
+rule "a number of any length is an answer" stops "nothing readable" 1007 live 0
 
+# A signing that died half way: its manifest is there and its signature is not,
+# or is the last one's.
+again; rm "$live.minisig2"; claims 10070
+rule "a signing that died half way can be run again" signs 1007 live 10070 0
+again; claims 10070
+rule "and beside the signature of the manifest before it" signs 1007 live 10070 0
+again; rm "$live.minisig2"
+rule "one number more stops it" stops "the next" 1007 live 0
+
+# After a rollback, whatever is lost, the next build is above what is out.
+payloads_of 1008
+rule "the emergency stop after a rollback is ended by the next build" signs 1008 live 10080 0
+rule "two rollbacks" signs 1006 live 10081 0
+rule "two rollbacks, the second" signs 1006 live 10082 0
+payloads_of 1009
+rm "$live" "$live.minisig2"
+rule "and both files lost: the next build is above them" signs 1009 live 10090 0
+
+# --after-seq does not hide a live manifest of ours.
+rule "a seq given that is behind the live one is not counted from" signs 1008 live 10091 0 --after-seq 129
+rule "one given with a nought before it is the same number" signs 1008 live 10099 0 --after-seq 010098
 again
-rule "the standby starts the count anew at epoch 1" signs 1007 standby 1007 1
-rule "and goes on from its own" signs 1006 standby 1008 1
+
+rule "the standby starts the count anew at epoch 1" signs 1007 standby 10070 1
+rule "and goes on from its own" signs 1006 standby 10071 1
 rule "the old epoch is refused from then on" stops "refuses epoch 0 for ever" 1007 live 0
+rule "whatever seq is given" stops "refuses epoch 0 for ever" 1007 live 0 --after-seq 20000
 again
 rule "the largest seq is signed" signs 1007 live 1000000 0 --after-seq 999999
 rule "and none after it" stops "exceeds MAX_SEQ" 1007 live 0
-rule "but by the standby" signs 1007 standby 1007 1
+rule "but by the standby" signs 1007 standby 10070 1
 
 # publish-payloads.sh
 again
@@ -209,6 +244,8 @@ rule "its payload is put there" puts 1008
 rule "and once more, when the run is run again" puts 1008
 built 1008 other
 rule "other bytes under a published name are refused" quiet "other bytes" upload 1008
+TOY_DOWN=update-1008-linux-x86_64 rule "a published payload that does not come is not taken for the same" \
+    quiet "could not be fetched to compare" upload 1008
 rule "the newest build may be run again" payloads check 1008
 rule "an older one may not" quiet "an old run, run again" check 1007
 built 1009 whole; : > "$TOY_RELEASE/update-1009-linux-x86_64.starter"

@@ -34,7 +34,8 @@
 #   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
 #                               and declare epoch N (default 0, the live key)
 #   --no-attestation            skip `gh attestation verify` -- see below
-#   --after-seq N               count from N, and not from the live manifest
+#   --after-seq N               count from N, or from the live manifest if it is
+#                               ours and further on
 #
 # `--requires-reinstall` has no default on purpose. It is the manifest field
 # that says "this build cannot be reached by replacing one file", and forgetting
@@ -55,7 +56,7 @@ REPO="${HANI_RELEASE_REPO:-DanielJoyce/hanisculpt}"
 TAG=beta
 
 die() { echo "$*" >&2; exit 1; }
-is_number() { [[ "$1" =~ ^[0-9]+$ ]]; }
+is_number() { [[ "$1" =~ ^[0-9]{1,9}$ ]]; }
 
 usage() {
     cat <<'USAGE'
@@ -67,8 +68,8 @@ scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
                               and declare epoch N (default 0, the live key)
   --no-attestation            skip `gh attestation verify`
-  --after-seq N               count from N, the last seq known to be ours, and
-                              not from the live manifest
+  --after-seq N               count from N, the last seq known to be ours, or
+                              from the live manifest if it is ours and further on
   --yes                       do not ask; for CI, which has nobody to ask
   --secret-key PATH           sign with this key instead of ~/.minisign/...
 USAGE
@@ -96,7 +97,8 @@ while [ $# -gt 0 ]; do
         --no-attestation)     ATTEST=0; shift ;;
         --yes)                ASSUME_YES=1; shift ;;
         --after-seq)          AFTER_SEQ="${2:-}"; shift 2
-                              is_number "$AFTER_SEQ" || die "--after-seq must be a number, got '$AFTER_SEQ'" ;;
+                              is_number "$AFTER_SEQ" || die "--after-seq must be a number, got '$AFTER_SEQ'"
+                              AFTER_SEQ=$((10#$AFTER_SEQ)) ;;
         --secret-key)         SECRET_KEY_OVERRIDE="${2:-}"; shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         -*)                   usage >&2; die "unknown option: $1" ;;
@@ -212,41 +214,36 @@ fetch() { # NAME DIR
 
 # --- the seq -----------------------------------------------------------------
 #
-# `seq` counts MANIFESTS and only rises: a copy refuses one that is not above
-# the last it took. A rollback publishes a higher seq naming an older build,
-# which is legal and is mechanism 2 for stopping a bad build.
+# `seq` puts the MANIFESTS in order and only rises: a copy refuses one that is
+# not above the last it took. A rollback publishes a higher seq naming an older
+# build, which is legal and is mechanism 2 for stopping a bad build.
 #
-# It is the greater of the last one + 1 and the build's number. The number only
-# rises too, so the count goes on without a live manifest to read: after one was
-# deleted, or after an upload that died between deleting and writing.
+# **Each build has ten numbers of its own**, from its number x 10. The new seq
+# is that, or the live one + 1 if that is greater: a rollback, or a run that is
+# run again, takes the next number, and the next build is above up to nine of
+# those. So the order goes on when there is no live manifest to read: after one
+# was deleted, or after an upload that died between deleting and writing. With
+# one number a build, a single rollback put the live seq ahead of the builds for
+# good, and a build's number could be one that copies already had. What is left:
+# the SAME build signed once more after a rollback from it, with both files gone,
+# has its first number again, and copies wait for the next build.
 #
 # **The live manifest is counted from only when one of our keys signed it.**
 # Whoever can write to the release can put a number there without a key, and
 # counting from it would sign that number + 1, up to MAX_SEQ and the end of the
-# channel.
+# channel. It is read whatever --after-seq says: an N that is behind it, or an
+# epoch that copies have left, is then seen.
 
-stop_counting() { # WHY
-    die "$1
-Nothing was signed. The release workflow gets past this once latest.conf and
-latest.conf.minisig2 are deleted from the release. By hand, --after-seq N
-counts from N: the last that was ours is in the log of the last run that
-signed, as \"published seq N\"."
-}
-
+own_seq=$((10#$BUILD * 10))
 last_seq=0
 believed=0
-if [ -n "$AFTER_SEQ" ]; then
-    last_seq=$AFTER_SEQ
-    believed=1
-    echo "counting from seq $last_seq, as told"
-elif listed latest.conf; then
+live_epoch=""
+live_seq=""
+if listed latest.conf; then
     fetch latest.conf "$work/live"
     live_seq=$(sed -n 's/^[[:space:]]*seq[[:space:]]*=[[:space:]]*\([0-9]\{1,9\}\)[[:space:]]*$/\1/p' \
         "$work/live/latest.conf" | head -1)
-    [ -n "$live_seq" ] || stop_counting "the live latest.conf has no readable 'seq' line"
-    live_seq=$((10#$live_seq))
-
-    live_epoch=""
+    [ -z "$live_seq" ] || live_seq=$((10#$live_seq))
     if listed latest.conf.minisig2; then
         fetch latest.conf.minisig2 "$work/live"
         while read -r epoch key; do
@@ -256,38 +253,63 @@ elif listed latest.conf; then
             fi
         done <<<"$trusted_keys"
     fi
+else
+    echo "no live latest.conf on $REPO@$TAG"
+fi
 
-    if [ -z "$live_epoch" ]; then
-        # Two halves of two manifests, after an upload that died; the signature
-        # deleted, to stop a bad build; or somebody else's.
-        [ "$live_seq" -lt "$BUILD" ] \
-            || stop_counting "the live latest.conf says seq $live_seq, not below build $BUILD, and no key of ours signed that"
-        echo "::warning::no key of ours signed the live manifest (seq $live_seq), so it is not counted from"
-    elif [ "$live_epoch" -gt "$KEY_EPOCH" ]; then
-        die "the live manifest is signed at epoch $live_epoch: a copy that took it refuses epoch $KEY_EPOCH for ever; nothing was signed"
-    elif [ "$live_epoch" -lt "$KEY_EPOCH" ]; then
+if [ -n "$live_epoch" ]; then
+    [ "$live_epoch" -le "$KEY_EPOCH" ] \
+        || die "the live manifest is signed at epoch $live_epoch: a copy that took it refuses epoch $KEY_EPOCH for ever; nothing was signed"
+    [ -n "$live_seq" ] || die "the live manifest is signed by our key and has no readable 'seq'; nothing was signed"
+    believed=1
+    if [ "$live_epoch" -lt "$KEY_EPOCH" ]; then
         # A copy drops its floor at a new epoch. What a leaked key signed must
         # not have a say in the count of the key that replaces it.
-        believed=1
         echo "live manifest: seq = $live_seq at epoch $live_epoch; the count starts anew at epoch $KEY_EPOCH"
     else
         last_seq=$live_seq
-        believed=1
         echo "live manifest: seq = $live_seq"
     fi
-else
-    echo "no live latest.conf on $REPO@$TAG: the seq is the build's number"
+elif [ -n "$AFTER_SEQ" ]; then
+    :
+elif listed latest.conf; then
+    # Two halves of two manifests, after an upload that died; the signature
+    # deleted, to stop a bad build; or somebody else's. Up to this build's own
+    # first number it does not matter which: what is signed here is above
+    # every build before this one.
+    { [ -n "$live_seq" ] && [ "$live_seq" -le "$own_seq" ]; } \
+        || die "the live latest.conf says seq ${live_seq:-(nothing readable)}, build $BUILD begins at seq $own_seq, and no key of ours signed that.
+Nothing was signed. If a rollback or a repeated run left that number, the next
+build gets past it: change nothing. If it is not ours, delete latest.conf and
+latest.conf.minisig2 from the release, and the next build gets past that too.
+Not to wait for one: by hand, --after-seq N, with the last N that was ours. It
+is in \"published seq N\", in the log of the last run that signed, or for a
+rollback in the terminal it was made in."
+    echo "::warning::no key of ours signed the live manifest (seq $live_seq), so it is not counted from"
 fi
 
-# An older build's number may be below what copies have already taken.
+if [ -n "$AFTER_SEQ" ]; then
+    believed=1
+    if [ "$AFTER_SEQ" -gt "$last_seq" ]; then
+        last_seq=$AFTER_SEQ
+        echo "counting from seq $last_seq, as told"
+    else
+        echo "counting from the live seq $last_seq, which is not below the $AFTER_SEQ given"
+    fi
+fi
+
+# An older build's numbers are below what copies have already taken.
 if [ "$believed" -eq 0 ]; then
     newest=$(sed -nE 's/^update-([0-9]+)-.*$/\1/p' <<<"$assets" | sort -rn | head -1)
     [ "${newest:-0}" -le "$BUILD" ] \
-        || stop_counting "build $BUILD is older than build $newest on the release, and there is no live manifest of ours to count from"
+        || die "build $BUILD is older than build $newest on the release, and there is no live manifest of ours to count from.
+Nothing was signed. By hand, --after-seq N counts from N: \"published seq N\" is
+in the log of the last run that signed, or for a rollback in the terminal it
+was made in."
 fi
 
 new_seq=$((last_seq + 1))
-[ "$new_seq" -ge "$BUILD" ] || new_seq=$BUILD
+[ "$new_seq" -ge "$own_seq" ] || new_seq=$own_seq
 [ "$new_seq" -le "$MAX_SEQ" ] || die "new seq $new_seq exceeds MAX_SEQ ($MAX_SEQ); every client would refuse it"
 
 # --- payloads: download, attest, hash locally --------------------------------
