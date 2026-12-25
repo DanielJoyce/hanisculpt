@@ -4,6 +4,7 @@ paths:
   - docs/
   - README.md
   - CHANGELOG.md
+  - changelog.d/
 ---
 # Documents and prose
 
@@ -14,7 +15,7 @@ paths:
 - **A decision is recorded in the maintainer's words, with the date.** A paraphrase of a rule drifts; a quotation does not.
 - **A document that describes code names the file and the function,** so that the next change to that code can find the sentence. When the code changes, the sentence changes in the same pull request. A document whose subject has gone goes with it (issue 466 cleared what had drifted).
 - **`docs/help/*.md` are the application's Help,** compiled in by `app/help.rs`. They are for the user: what the interface does not say on screen goes here, with a ticket, and a new page is added to the list in `app/help.rs`.
-- **The CHANGELOG is what a user can see.** A change nobody at the screen could notice has no line there.
+- **The changelog is what a user can see,** and an entry is a file of its own: `changelog.d/<ticket>.md`, a heading (`### Fixed: what it was`), a blank line and the text, nothing else. A second entry of one ticket is `<ticket>-<words>.md`. Nothing is written to `CHANGELOG.md` by hand: `scripts/changelog.py release` puts the entries there and removes them, and the `beta` shows them until then. A change nobody at the screen could notice has no entry.
 - **Each fact has one home.** The state of a stage: `docs/STUDIO-PLAN.md`. Speed: `docs/PERFORMANCE.md`. Dependencies and why each is kept: `docs/DEPENDENCIES.md`. How to launch and drive it: `docs/DRIVING-THE-APP.md`. How agents work: `docs/AGENT-WORKFLOW.md`. What holds in one component: `docs/guidelines/`. Other documents link to it and do not repeat it.
 - **The repository is public.** No path on anyone's machine, no name or address that is not already in the history, in a document, a ticket or a pull request.
 - **A guide in `docs/guidelines/` is short enough to be shown whole** (under 4,500 characters), states what is so and what to use, and cites a ticket for what is not yet so. When a ticket it cites lands, the sentence is rewritten to say what is there.
