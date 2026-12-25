@@ -17,7 +17,8 @@ import changelog
 
 HEAD = "# Changelog\n\nWhat it is.\n\n"
 TOP = f"{HEAD}{changelog.UNRELEASED}\n\n{changelog.THE_LINE}\n"
-OLD = "\n## 0.1.7 (2026-01-02)\n\n### Added: old\n\nOld text.\n"
+OLD = "\n## 0.1.7 (2026-01-02)\n\nWhat is good in it.\n\n**New**\n- Old.\n\n### Added: old\n\nOld text.\n"
+FULL = f"([in full]({changelog.IN_FULL})):\n\n"
 
 
 def entry(what: str) -> str:
@@ -60,32 +61,99 @@ class AChangelog(unittest.TestCase):
             with mock.patch.object(os, "listdir", return_value=list(listed)):
                 self.assertEqual(changelog.names(self.root), [f"{name}.md" for name in wanted])
 
-    def test_the_notes_are_the_entries_with_a_blank_line_between(self):
+    def test_the_notes_are_a_line_an_entry(self):
         self.entries("7", "720")
-        self.assertEqual(self.run_it("notes"), (0, f"{entry('720')}\n{entry('7')}", ""))
+        said = f"2 changes since 0.1.7 {FULL}- Fixed: 720\n- Fixed: 7\n"
+        self.assertEqual(self.run_it("notes"), (0, said, ""))
+        os.remove(os.path.join(self.root, changelog.FOLDER, "7.md"))
+        self.assertEqual(self.run_it("notes")[1], f"1 change since 0.1.7 {FULL}- Fixed: 720\n")
+        self.write(changelog.LOG, TOP)
+        self.assertEqual(self.run_it("notes")[1], f"1 change so far {FULL}- Fixed: 720\n")
 
-    def test_with_no_entry_the_notes_are_the_newest_named_section(self):
-        self.assertEqual(self.run_it("notes")[1], "### Added: old\n\nOld text.\n")
+    def test_with_no_entry_there_is_nothing_since_the_release(self):
+        self.assertEqual(self.run_it("notes"), (0, "Nothing since 0.1.7.\n", ""))
         self.write(changelog.LOG, TOP)
         self.assertEqual(self.run_it("notes"), (0, "", ""))
 
+    def test_older_files_come_first_in_the_notes_and_in_a_release(self):
+        self.entries("7", "720")
+        older = "### Older files: these do not open\n\nWhich.\n"
+        self.write(f"{changelog.FOLDER}/99.md", older)
+        lines = self.run_it("notes")[1].splitlines()[2:]
+        self.assertEqual(lines, ["- Older files: these do not open", "- Fixed: 720", "- Fixed: 7"])
+        self.run_it("release", "0.1.8", "2026-12-25")
+        self.assertIn(f"(2026-12-25)\n\n{older}\n{entry('720')}\n{entry('7')}", self.log())
+
+    def test_the_notes_stop_at_a_whole_line_and_say_what_is_left(self):
+        self.entries(*(str(at) for at in range(10, 40)))
+        whole = self.run_it("notes")[1]
+        head, lines = whole.split("\n\n")
+        lines = lines.splitlines(keepends=True)
+        with mock.patch.object(changelog, "MOST", len(whole)):
+            self.assertEqual(self.run_it("notes")[1], whole)
+        shown = set()
+        for most in range(len(head) + 40, len(whole)):
+            with mock.patch.object(changelog, "MOST", most):
+                said = self.run_it("notes")[1]
+            self.assertLessEqual(len(said), most)
+            got = said.split("\n\n")[1].splitlines(keepends=True)
+            self.assertEqual(got, [*lines[: len(got) - 1], f"- and {31 - len(got)} more\n"])
+            shown.add(len(got))
+        self.assertGreater(len(shown), 20)
+
     def test_an_entry_that_is_badly_made_still_gets_into_the_notes(self):
         self.write(f"{changelog.FOLDER}/new.md", "no heading\n")
-        self.assertEqual(self.run_it("notes")[:2], (0, "no heading\n"))
+        self.assertEqual(self.run_it("notes")[:2], (0, f"1 change since 0.1.7 {FULL}- no heading\n"))
 
     def test_a_release_puts_the_entries_in_and_removes_their_files(self):
         self.entries("7", "720")
-        notes = self.run_it("notes")[1]
         self.assertEqual(self.run_it("release", "0.1.8", "2026-12-25")[0], 0)
-        self.assertEqual(self.log(), f"{TOP}\n## 0.1.8 (2026-12-25)\n\n{notes}{OLD}")
+        put = f"## 0.1.8 (2026-12-25)\n\n{entry('720')}\n{entry('7')}"
+        self.assertEqual(self.log(), f"{TOP}\n{put}{OLD}")
         self.assertEqual(changelog.names(self.root), [])
         self.assertEqual(sorted(os.listdir(self.root)), [changelog.LOG, changelog.FOLDER])
-        # The build that carries the release shows what the last one did, and
-        # the next entry begins again.
-        self.assertEqual(self.run_it("notes")[1], notes)
-        self.assertEqual(self.run_it("check")[0], 0)
+        self.assertEqual(self.run_it("notes")[1], "Nothing since 0.1.8.\n")
         self.entries("721")
-        self.assertEqual(self.run_it("notes")[1], entry("721"))
+        self.assertEqual(self.run_it("notes")[1], f"1 change since 0.1.8 {FULL}- Fixed: 721\n")
+
+    def test_a_release_wants_a_summary(self):
+        self.entries("720")
+        self.run_it("release", "0.1.8", "2026-12-25")
+        status, _, said = self.run_it("check")
+        self.assertEqual((status, "no summary under 0.1.8" in said), (1, True), said)
+        self.assertEqual(self.run_it("notes", "0.1.8")[:2], (1, ""))
+        day = "## 0.1.8 (2026-12-25)\n\n"
+        self.write(changelog.LOG, self.log().replace(day, f"{day}Clay.\n\n**New**\n- More clay.\n\n"))
+        self.assertEqual(self.run_it("check")[0], 0)
+        self.assertEqual(self.run_it("notes", "0.1.8"), (0, "Clay.\n\n**New**\n- More clay.\n", ""))
+        self.assertEqual(self.run_it("notes", "0.1.7")[1], "What is good in it.\n\n**New**\n- Old.\n")
+        self.assertEqual(self.run_it("notes", "0.1")[:2], (1, ""))
+
+    def test_a_heading_in_a_code_block_cuts_nothing(self):
+        text = "Before.\n\n```\n## not a release\n### not an entry\n```\n"
+        self.write(changelog.LOG, f"{TOP}\n## 0.1.8 (2026-12-25)\n\n{text}{OLD}")
+        self.assertEqual(self.run_it("notes", "0.1.8"), (0, text, ""))
+        self.assertEqual([name for name, _ in changelog.releases(self.root)], ["0.1.8", "0.1.7"])
+
+    def test_a_version_is_the_one_its_branch_may_have(self):
+        for version, branch, may in (
+            ("0.2.0-beta", "main", True),
+            ("0.2.0-beta", "claude/some-work", True),
+            ("0.2.0", "main", False),
+            ("0.2-beta", "main", False),
+            ("0.2.0-beta.1", "main", False),
+            ("0.1.0", "release/0.1", True),
+            ("0.1.12", "release/0.1", True),
+            ("0.1.0-beta", "release/0.1", False),
+            ("0.2.0", "release/0.1", False),
+            ("0.11.0", "release/0.1", False),
+            ("0.1.0", "release/0.1.0", False),
+            ("0.1.0-beta", "release/next", False),
+        ):
+            self.write(changelog.CARGO, f'[workspace.package]\nversion = "{version}"\n')
+            status, out, err = self.run_it("version", branch)
+            self.assertEqual(status, 0 if may else 1, (version, branch))
+            self.assertIn(branch, out if may else err)
 
     def test_a_release_that_is_refused_changes_nothing(self):
         self.assertEqual(self.run_it("release", "0.1.8", "2026-12-25")[0], 1, "with no entry")
@@ -103,6 +171,7 @@ class AChangelog(unittest.TestCase):
             self.run_it("release", "0.1.8", "2026-12-25")
         self.assertIn(entry("7"), self.log())
         self.assertEqual(self.run_it("release", "0.1.8", "2026-12-25")[0], 1)
+        self.assertEqual(self.log().count("## 0.1.8"), 1)
 
     def test_a_well_made_entry_has_no_fault(self):
         for text in (
@@ -136,13 +205,16 @@ class AChangelog(unittest.TestCase):
         self.assertIn("changelog.d/<ticket>.md", said)
 
     def test_a_command_it_does_not_know_is_refused(self):
-        for arguments in ((), ("cut",), ("check", "more"), ("release", "0.1.8")):
+        for arguments in ((), ("cut",), ("check", "more"), ("release", "0.1.8"), ("version",)):
             self.assertEqual(self.run_it(*arguments)[0], 64, arguments)
 
 
 class ThisCheckout(unittest.TestCase):
     def test_its_entries_and_its_changelog_have_no_fault(self):
         self.assertEqual(changelog.faults(changelog.ROOT), [])
+
+    def test_its_version_is_one_that_is_being_made_or_one_that_is_released(self):
+        self.assertRegex(changelog.version_of(changelog.ROOT), r"^\d+\.\d+\.\d+(-beta)?$")
 
 
 if __name__ == "__main__":
