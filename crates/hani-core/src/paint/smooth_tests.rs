@@ -362,7 +362,7 @@ proptest! {
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_a_stamp_of_smooth_costs() {
     use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
-    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 10.0), (0.1, 5.0), (0.1, 10.0)] {
+    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
         let mut volume = Volume::new(voxel);
         volume.seed_sphere(Vec3::ZERO, 30.0);
         volume.begin_stroke();
