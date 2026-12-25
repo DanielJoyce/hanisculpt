@@ -118,11 +118,15 @@ fn a_ball_is_counted_as_often_as_the_edit_is_asked() {
 }
 
 /// The record a stroke undoes by: the brick once however often it is edited,
-/// and then encoded. The brick is one run of `OUTSIDE`, cut into by a hundred
-/// lines of ten: 201 runs of six bytes.
+/// and then packed. The brick is `OUTSIDE` with a hundred lines cut into by
+/// ten voxels of `INSIDE`, the same ten, so it holds no distance and packs to
+/// its heads: four bytes of heading; nine for the 330 lines before the cut;
+/// eleven for its first line, which is of three stretches; three to the next
+/// layer's cut; four for each of the nine layers after; and six groups more
+/// to the block's end.
 #[test]
-fn a_stroke_copies_a_brick_once_and_encodes_it_once() {
-    const ENCODED: u64 = 201 * 6;
+fn a_stroke_copies_a_brick_once_and_packs_it_once() {
+    const PACKED: u64 = 4 + 9 + 11 + 3 + 9 * 4 + 6;
     let mut volume = one_brick();
     let ((), tally) = counted(|| {
         volume.begin_stroke();
@@ -132,11 +136,12 @@ fn a_stroke_copies_a_brick_once_and_encodes_it_once() {
     assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(2_000) });
 
     let (edit, tally) = counted(|| volume.end_stroke().expect("it changed the brick"));
-    assert_eq!(tally, Tally { copied_bytes: ENCODED, ..Tally::default() });
+    assert_eq!(tally, Tally { copied_bytes: PACKED, ..Tally::default() });
 
-    // Decoded on the way in, and what was there encoded on the way out.
+    // Unpacked on the way in, and what was there packed on the way out: ten
+    // distances now, in a line that is of one stretch of them.
     let (_, tally) = counted(|| volume.apply_edit(edit));
-    assert_eq!(tally, Tally { copied_bytes: FIELD + ENCODED, ..Tally::default() });
+    assert_eq!(tally, Tally { copied_bytes: FIELD + PACKED - 8 + 10 * 4, ..Tally::default() });
 }
 
 #[test]

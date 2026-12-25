@@ -22,7 +22,7 @@
 //!   any grid at the first write that finds its voxels shared, which is where
 //!   it is copied ([`crate::brick::Voxels`]), or for the stroke's record; a
 //!   box gathered for a brush to read; a brick put back from that record; and
-//!   a brick encoded for the history or decoded out of it. What the mesher
+//!   a brick packed, for the history or a file, or unpacked out of history. What the mesher
 //!   gathers to mesh a brick is meshing and is not here.
 //! - **Voxels visited**: the voxels an edit's loop went to, whether it changed
 //!   them or not. A field edit counts each line it walks, less what it passes
