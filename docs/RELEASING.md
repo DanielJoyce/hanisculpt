@@ -95,8 +95,8 @@ and two want a word here:
   of a commit whose `.github/workflows` differs from the default branch's.
   `git fetch origin main`, then `git rm -rq .github/workflows` (so that a file
   `main` has removed goes too) and `git checkout origin/main -- .github/workflows`;
-  commit, push, and wait for CI again. 0.1.1 will need this, since step 6 of
-  0.1.0 changes `release.yml`. Where `main`'s `ci.yml` calls a script the branch
+  commit, push, and wait for CI again. 0.1.1 will need this, since `release.yml`
+  was changed after 0.1.0. Where `main`'s `ci.yml` calls a script the branch
   has not got, take over the commit that brought it.
 - **"There may be two drafts":** start the run again. Publish neither.
 
@@ -120,14 +120,15 @@ A change to the text is made in `CHANGELOG.md` on the branch, and step 4 run
 again: what is changed on GitHub is lost with the next draft. Take that commit
 to `main` too, by pull request.
 
-### 6. After the first one
+### 6. After Publish
 
-A pull request into `main` puts 0.1.0's packages above the beta's in the README
-(*Get it* and the links at the top), as
-`releases/latest/download/HaniSculpt-Linux-x86_64.tar.gz` and its fellows, which
-GitHub points at the newest release, and the release above the beta on the
-beta's own page (`notes.md` in `release.yml`). `SECURITY.md` says which versions are
-supported, and has two then. Not before Publish: the links lead nowhere until it.
+No link has to be changed. The README (*Get it* and the links at the top), the
+beta's own page (`notes.md` in `release.yml`) and `SECURITY.md` point at
+`releases/latest`, which GitHub takes to the newest release: look that it does.
+
+Two of them also say that a beta does not open a project saved in 0.1.0: the
+README under *Get it*, and the top of the beta's page. That goes, or gets the
+new number, by pull request into `main`.
 
 ## A release of mends, 0.1.1
 
@@ -153,9 +154,6 @@ latest release* unticked when publishing 0.1.1.
   a release says so, under *Know before you start*.
 - **A draft's packages are not signed for the updater,** and the environment
   `release`, which has the key, is limited to `main`.
-- **Whether GitHub compares a commit's workflows with `main` as it is,** or with
-  where the branch left it, is not known: its reference does not say. In the
-  second case a branch that took `main`'s workflows over could still be refused
-  a draft. The first run for 0.1.0 shows it.
-- No release has been made this way. The commands of steps 1 to 3 and of a
-  release of mends were tried on a copy of the repository; the draft was not.
+- No release of mends has been made. Its commands were tried on a copy of the
+  repository. 0.1.0 was made by the steps above on 2026-12-25; its branch had
+  taken over a change of `main`'s `ci.yml`, and GitHub did not refuse the draft.

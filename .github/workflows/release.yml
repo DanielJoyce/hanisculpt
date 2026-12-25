@@ -493,7 +493,13 @@ jobs:
           HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh check "$HANI_BUILD"
 
           cat > notes.md <<'NOTES'
-          ## Download
+          **New here? Take the
+          [newest release](https://github.com/DanielJoyce/hanisculpt/releases/latest),**
+          which passed its tests on all three platforms. This is the rolling beta:
+          it has what came after that, and changes with every build. It does not
+          open a project saved in 0.1.0.
+
+          ## Download the beta
 
           | | |
           |---|---|

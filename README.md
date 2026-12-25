@@ -42,10 +42,11 @@ It is free, open source, and **honestly not finished**. It is being built in the
 open by one person.
 
 <p align="center">
-  <strong><a href="https://github.com/DanielJoyce/hanisculpt/releases/tag/beta">⬇ Download the open beta</a></strong><br>
-  <a href="https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz">Linux</a> ·
-  <a href="https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Windows-x86_64.zip">Windows</a> ·
-  <a href="https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip">macOS</a><br>
+  <strong><a href="https://github.com/DanielJoyce/hanisculpt/releases/latest">⬇ Download the newest release</a></strong><br>
+  <a href="https://github.com/DanielJoyce/hanisculpt/releases/latest/download/HaniSculpt-Linux-x86_64.tar.gz">Linux</a> ·
+  <a href="https://github.com/DanielJoyce/hanisculpt/releases/latest/download/HaniSculpt-Windows-x86_64.zip">Windows</a> ·
+  <a href="https://github.com/DanielJoyce/hanisculpt/releases/latest/download/HaniSculpt-macOS-arm64.zip">macOS</a><br>
+  or <a href="#the-rolling-beta">the rolling beta</a>, which has what came after it<br>
   <sub>Free, no account. Not signed by Microsoft or Apple yet, so Windows and macOS will both
   warn you about it: <a href="#get-it">Get it</a> says exactly what to do.
   <a href="#what-works-on-which-platform">What works on which platform</a> says
@@ -160,16 +161,33 @@ without a menu of every combination.
 
 | Platform | Download |
 |---|---|
+| **Windows** (64-bit) | [HaniSculpt-Windows-x86_64.zip](https://github.com/DanielJoyce/hanisculpt/releases/latest/download/HaniSculpt-Windows-x86_64.zip) |
+| **macOS** (Apple silicon) | [HaniSculpt-macOS-arm64.zip](https://github.com/DanielJoyce/hanisculpt/releases/latest/download/HaniSculpt-macOS-arm64.zip) |
+| **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/latest/download/HaniSculpt-Linux-x86_64.tar.gz) |
+
+**This is the newest release.** It has a number, passed its tests on all three
+platforms before it went out, and is never changed after. What is in it is on
+[its page](https://github.com/DanielJoyce/hanisculpt/releases/latest).
+
+For now a copy of it is offered every beta that follows, and a beta made after
+0.1.0 does not open a project saved in 0.1.0. *Check for updates* in the Help
+menu turns the offers off.
+
+Nothing is signed by Microsoft or Apple, so both Windows and macOS will warn you
+about it. Read
+[What works on which platform](#what-works-on-which-platform) before you start:
+the three builds are not equally finished, and it says so specifically. Signing
+is the thing waiting on funding.
+
+### The rolling beta
+
+| Platform | Download |
+|---|---|
 | **Windows** (64-bit) | [HaniSculpt-Windows-x86_64.zip](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Windows-x86_64.zip) |
 | **macOS** (Apple silicon) | [HaniSculpt-macOS-arm64.zip](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip) |
 | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
-**This is the rolling beta.** A release with a number, tested on all three
-platforms before it goes out and never changed after, has
-[a page of its own](https://github.com/DanielJoyce/hanisculpt/releases/latest).
-The first will be 0.1.0; until it is out, that link shows the beta.
-
-The links above always point at the newest beta of each platform. The Linux one is
+These links always point at the newest beta of each platform. The Linux one is
 rebuilt from `main` on every change to the code, the Windows and macOS ones only
 now and then. The app updates itself after that: each build is signed with this
 project's own key, which the app holds the public half of. A copy built before
@@ -187,13 +205,9 @@ That page also says what moved since you last looked, under "What changed"
 matters here: the download link never changes, so two people running "the beta"
 may not be running the same thing.
 
-Nothing is signed by Microsoft or Apple, so both Windows and macOS will warn you
-about it. Read
-[What works on which platform](#what-works-on-which-platform) before you start:
-the three builds are not equally finished, and it says so specifically. Signing
-is the thing waiting on funding.
+### Or build it
 
-Or build it, which is what Linux development does anyway. You need a
+This is what Linux development does anyway. You need a
 **Vulkan-capable GPU** and a Rust toolchain at least as new as the
 `rust-version` in the workspace manifest.
 

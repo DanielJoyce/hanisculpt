@@ -15,15 +15,19 @@ advisory is credited to you (unless you prefer otherwise).
 
 ## Supported versions
 
-There is a **public open beta** on Linux, Windows and macOS: the rolling
-[`beta` release](https://github.com/DanielJoyce/hanisculpt/releases), rebuilt
-and republished on every push to `main`. So there is exactly one supported
-version and it is whatever `beta` currently points at. Fixes land on `main` and
-reach that release on the next push; there is nothing older to backport to.
+Two are supported, on Linux, Windows and macOS:
+
+| Version | How a fix reaches it |
+|---|---|
+| **The newest release**, [on its own page](https://github.com/DanielJoyce/hanisculpt/releases/latest) | in a release of mends with the next number: one that is out is never changed |
+| **The rolling [`beta`](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta)** | at the next merge into `main` that changes code. Its Windows and macOS packages are made less often, and can be some builds behind |
+
+A fix lands on `main` first and is taken over to the release from there. An
+older release, or an older build of the beta, gets none: take the newest.
 A build says its version and its build number in Help > About: `0.2.0-beta` is
 any build made on the way to 0.2.0, and the build number says which.
 
-Nothing in that release is signed by Apple or Microsoft. That is a cost
+Neither is signed by Apple or Microsoft. That is a cost
 decision rather than an oversight, and the release notes say what each
 operating system will show you and what to do about it. Building `main` from
 source remains supported and is the same code.
