@@ -10,6 +10,10 @@
 
 use hani_core::{Charged, Gigabytes, ProjectError, Section};
 
+/// What a file is that an older build wrote. An autosave of one's says it too
+/// (`app/net.rs`).
+pub(crate) const BY_AN_OLDER_BUILD: &str = "made by an older build";
+
 /// The words for a refused or failed project file, after "could not read
 /// <file>: " or "could not write <file>: ". A refusal both a read and a
 /// write can give says what a file may hold, not what this build reads.
@@ -18,12 +22,9 @@ pub(crate) fn words(error: &ProjectError) -> String {
         ProjectError::Io(error) => error.to_string(),
         ProjectError::NotAHaniFile => "this is not a HaniSculpt file".into(),
         ProjectError::OlderFile { .. } => {
-            "made by an older build; this build cannot open it".into()
+            format!("{BY_AN_OLDER_BUILD}; this build cannot open it")
         }
         ProjectError::NewerFile { .. } => "made by a newer build; this build cannot open it".into(),
-        ProjectError::FieldVersion { found, wanted } => {
-            format!("its field is written as version {found}, and this build reads {wanted}")
-        }
         ProjectError::LatticeMismatch { field, found, expected } => format!(
             "it was written with {field} of {found}, and this build uses {expected}; \
              loading it would misread every value"
@@ -66,6 +67,7 @@ pub(crate) fn words(error: &ProjectError) -> String {
         ProjectError::ReservedMaskFlags { found } => {
             format!("a mask sets a reserved flag bit: {found:#010b}")
         }
+        ProjectError::MalformedBrick => "it holds a packed brick that does not unpack".into(),
         ProjectError::NonFiniteValue => "it holds a distance that is not a finite number".into(),
         ProjectError::OutsideTheBand { found } => {
             format!("it holds a distance of {found}, outside the narrow band")

@@ -86,6 +86,7 @@ fn reference_tan() -> f32 {
 
 /// A camera that orbits a target point.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct OrbitCamera {
     pub target: Vec3,
     pub distance: f32,
