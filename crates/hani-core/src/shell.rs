@@ -210,6 +210,68 @@ mod tests {
         }
     }
 
+    /// The wall is as thick at an inner edge and an inner corner as elsewhere: a
+    /// box with a smaller one taken out of its corner, whose depth is known. The
+    /// voxel over the edge from it is what finds the edge, and with only those
+    /// over a face a wall of 2 voxels came out 1.58 thick here (issue 681).
+    #[test]
+    fn a_wall_is_as_thick_as_asked_at_an_inner_corner() {
+        // In voxels: a box's distance, from its middle and half its size.
+        let boxed = |at: Vec3, middle: Vec3, half: Vec3| {
+            let past = (at - middle).abs() - half;
+            past.max(Vec3::ZERO).length() + past.max_element().min(0.0)
+        };
+        let field = |at: Vec3| {
+            boxed(at, Vec3::splat(0.3), Vec3::splat(20.0)).max(-boxed(
+                at,
+                Vec3::splat(20.3),
+                Vec3::splat(20.0),
+            ))
+        };
+        let mut volume = Volume::new(0.25);
+        for (z, y, x) in
+            (-4..4).flat_map(|z| (-4..4).flat_map(move |y| (-4..4).map(move |x| (z, y, x))))
+        {
+            let coord = BrickCoord(IVec3::new(x, y, z));
+            let mut brick = Brick::dense_filled(OUTSIDE);
+            let data = brick.make_dense();
+            for (z, y, x) in (0..BRICK_DIM).flat_map(|z| {
+                (0..BRICK_DIM).flat_map(move |y| (0..BRICK_DIM).map(move |x| (z, y, x)))
+            }) {
+                let at = voxel_of(coord.origin(), x, y, z).as_vec3();
+                data[brick_index(x, y, z)] = field(at).clamp(INSIDE, OUTSIDE);
+            }
+            if let Some(brick) = settled(brick) {
+                volume.insert_brick(coord, brick);
+            }
+        }
+        for wall in [2.0f32, 4.0, 8.0] {
+            let shell = volume.shelled(wall * 0.25).expect("hollowed");
+            // Where the lattice's lines cross the inner wall.
+            let mut thinnest = f32::MAX;
+            for z in -24..24 {
+                for y in -24..24 {
+                    for x in -24..24 {
+                        let voxel = IVec3::new(x, y, z);
+                        let here = shell.sample_voxel(voxel);
+                        for step in [IVec3::X, IVec3::Y, IVec3::Z] {
+                            let there = shell.sample_voxel(voxel + step);
+                            if (here < 0.0) == (there < 0.0) {
+                                continue;
+                            }
+                            let share = here / (here - there);
+                            let depth = -field(voxel.as_vec3() + step.as_vec3() * share);
+                            if depth > 0.5 {
+                                thinnest = thinnest.min(depth);
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(thinnest > wall - 0.3 && thinnest < wall + 0.1, "{thinnest} for {wall}");
+        }
+    }
+
     /// A body made coarser hollows to the wall asked for, and to nothing within
     /// it. A little coarser, each brick out of the wall's reach was left
     /// standing in the hollow; more than 3 times, the old end of the band was

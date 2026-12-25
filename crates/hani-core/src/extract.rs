@@ -127,8 +127,8 @@ impl std::fmt::Display for ExtractError {
 
 /// How much further off than the stored value says, in voxels, the reach may
 /// find the surface for the value to be believed. More than the reach is out
-/// by in a body whose field is a distance: its plates are the same to the bit
-/// with this asked and without.
+/// by in a body whose field is a distance and which has no inner corners: its
+/// plates are the same to the bit with this asked and without.
 const MOST_SHORT: f32 = 0.5;
 
 /// Whether `stored` is the distance to the surface, where the reach makes it
