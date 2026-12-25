@@ -394,9 +394,9 @@ impl PaintField {
     ///
     /// Weighing the eight alike came first, which is the paint at the cell's
     /// middle. A vertex is anywhere in its cell, so across a soft edge each
-    /// one read the paint up to half a voxel from where it is, the next one off by another amount, and the edge
-    /// drawn wandered either side of where it was laid by up to half a
-    /// voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
+    /// one read the paint up to half a voxel from where it is, the next one
+    /// off by another amount, and the edge drawn wandered either side of where
+    /// it was laid by up to half a voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
     /// the finish's staircase (`paint/finish.rs`). Weighed by where the
     /// vertex is, a ramp laid across the lattice is drawn as a ramp.
     ///
