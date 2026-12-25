@@ -5831,8 +5831,10 @@ The upload is outside the other columns, as it is outside the message in the
 application. "Blocks" are meshes made, those with no surface left among them. The
 merge is of before issue 713, since which it meshes 21,587 blocks, 275 MB, and
 their upload is 54.7 / 55.9 (one run, load 7.4). Of the rows that issue added, the
-longest is the ring cut's: 140.5 / 143.8 for 293 MB, and why it is more than
-twice the undo's 62.4 / 63.8 for as much was not looked into.
+longest is the ring cut's: 140.5 / 143.8 for 293 MB, where its undo, with as
+much, takes 62.4 / 63.8. The card had gone to sleep in the 3 s the cut computes:
+kept awake, it takes 62.3 / 63.6, and the undo after 3 s of sleep 143.2 / 146.2
+(the review of pull request 735, one run each).
 
 **Memory.** Kept between frames: the parts, made as they are needed, 8 MiB at most
 (arithmetic). In flight before: every byte of the frame a second time, so 276 MB
