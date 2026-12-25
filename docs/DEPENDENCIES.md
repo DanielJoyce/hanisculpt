@@ -386,6 +386,13 @@ the browser. The release binary on Linux, `cargo build --release -p
 hani-app --bin hanisculpt`, 37,388,456 bytes to 37,702,440 (0.3 MB, 0.8 %),
 at a load of 3.8 to 4.6.
 
+**`minisign-verify` 0.2.5 to 0.3.2**, 2026-12-25 (issue 181): the keys the
+updater trusts are minisign 2's, of SLH-DSA, a format 0.2 does not know. The
+one crate as before, MIT, with no dependencies, so no count above changes
+(`Cargo.lock`: one version and one checksum). It is 3,841 lines with its
+tests, Ed25519 and Blake2b among them for the older format, which none of our
+keys is. Pinned exactly, as it was.
+
 ## Not done
 
 Compile time and binary size per crate were not measured. The Windows and macOS numbers are counts from the

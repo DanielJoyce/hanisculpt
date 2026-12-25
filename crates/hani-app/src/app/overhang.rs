@@ -15,9 +15,9 @@
 //!
 //! The shader needs the height nothing is an overhang below, which is a
 //! first layer above the model's lowest point. Finding the lowest point is
-//! a scan of every dense brick of every visible body
-//! (`Volume::lowest_point`), which is a user-action cost and this is
-//! asked for every frame. So it is kept, and found again only when the
+//! a read of the outermost bricks of every visible body
+//! (`Volume::lowest_point`), which is a cost for the end of a stroke, and this
+//! is asked for every frame. So it is kept, and found again only when the
 //! undo history's counters or the document's rough bounds have changed:
 //! every finished edit, undo, redo, hide and show moves the first, and a
 //! new document moves the second. In the middle of a stroke it is the

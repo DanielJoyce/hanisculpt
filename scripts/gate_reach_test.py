@@ -115,7 +115,7 @@ BY_HAND = {
     ("crates/hani-app/src/update.rs", '"../../etc/passwd",'): [],
     (
         "crates/hani-app/src/update.rs",
-        '"linux-x86_64.name = ../../../home/thomash/.bashrc",',
+        '"linux-x86_64.name = ../../../home/someone/.bashrc",',
     ): [],
 }
 

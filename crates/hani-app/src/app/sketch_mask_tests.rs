@@ -737,6 +737,64 @@ fn the_mask_s_flip_is_not_kept_and_through_greys_as_the_cut_s() {
     assert!(!app.sketch.mask_flip, "Flip outlived the mask");
 }
 
+// --- the brush's Through --------------------------------------------------
+
+/// A wall 2 mm thick across the view, with the mask's brush in hand, and
+/// the middle of its near face and of its far one.
+fn before_a_wall() -> (Hani, Vec3, Vec3) {
+    let mut app = mask_straight_on(None);
+    let near = (app.camera.eye() - app.camera.target).normalize();
+    let volume = app.doc.active_volume_mut();
+    let voxel = volume.voxel_size();
+    *volume = hani_core::Volume::new(voxel);
+    volume.edit_box(Vec3::splat(-20.0), Vec3::splat(20.0), |at, _| {
+        let half = Vec3::splat(18.0) - near.abs() * 17.0;
+        ((at.abs() - half).max_element() / voxel).clamp(hani_core::INSIDE, hani_core::OUTSIDE)
+    });
+    volume.mark_everything_dirty();
+    app.rebuild_everything();
+    (app, near, -near)
+}
+
+/// **The brush's Through**: on, as it comes, a stroke masks both sides of a
+/// wall; off, the one it is pressed on; and Ctrl takes it off one side of a
+/// wall masked through. A stroke has what it was pressed with, whatever the
+/// toggle is put to before it is let go, and is one entry to undo.
+#[test]
+fn the_brush_s_through_masks_both_sides_and_off_only_the_one_pressed_on() {
+    let through = |on| Message::Sketch(SketchMessage::MaskBrushThrough(on));
+    let middle = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
+    let path = [middle, middle + Vector::new(12.0, 0.0), middle + Vector::new(24.0, 0.0)];
+    let held = |app: &Hani, near, far| (protection(app, near), protection(app, far));
+    for on in [true, false] {
+        let (mut app, near, far) = before_a_wall();
+        update(&mut app, through(on));
+        let entries = app.history_stats.undo_entries;
+        drawn(&mut app, &path[..2]);
+        update(&mut app, through(!on));
+        app.on_pointer(PointerEvent::Moved { position: path[2], size: SIZE });
+        release(&mut app);
+        let (front, back) = held(&app, near, far);
+        assert!(front > 200, "Through {on}: {front} in front");
+        assert_eq!(back > 0, on, "Through {on}: {back} behind");
+        assert_eq!(app.history_stats.undo_entries, entries + 1);
+        app.undo();
+        assert_eq!(held(&app, near, far), (0, 0), "undone");
+    }
+
+    let (mut app, near, far) = before_a_wall();
+    drawn(&mut app, &path);
+    release(&mut app);
+    let (_, behind) = held(&app, near, far);
+    update(&mut app, through(false));
+    app.control = true;
+    drawn(&mut app, &path);
+    release(&mut app);
+    let (front, back) = held(&app, near, far);
+    assert!(front < 60, "{front} in front, lowered");
+    assert!(behind > 0 && back == behind, "{behind} behind, and then {back}");
+}
+
 // --- kept -----------------------------------------------------------------
 
 /// **The mask's settings are kept and read back**, nonsense reads as the
@@ -792,12 +850,13 @@ fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
 }
 
 /// **The mask's bar**: Brush and the four shapes on its strip, each with a
-/// tip; with a shape, Edit, Flip and Through; with Brush, none of them.
+/// tip; with a shape, Edit, Flip and Through; with Brush, its own Through.
 #[test]
 fn the_mask_s_bar_has_its_strip_and_with_a_shape_edit_flip_and_through() {
     let app = mask_armed(None);
     let tips = tips_of(|| app.sketch_bar());
-    assert_eq!(tips.len(), 1 + Shape::ALL.len(), "the strip alone with Brush: {tips:?}");
+    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 1, "the strip and Through: {tips:?}");
+    assert!(tips.last().is_some_and(|tip| tip.contains("thin part")), "{tips:?}");
     let app = mask_armed(Some(Shape::Curve));
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), 1 + Shape::ALL.len() + 3, "Edit, Flip and Through: {tips:?}");
