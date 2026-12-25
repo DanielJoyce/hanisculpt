@@ -312,6 +312,70 @@ mod tests {
         assert!(!same_field(&upright, &leaning), "Draw took no notice of the pen's lean");
     }
 
+    /// A stroke of paint along the edge of a cube goes round it with a
+    /// leaned pen as with an upright one (issue 648): the lean steers how
+    /// far the brush reaches, and not which side of the model it is on.
+    #[test]
+    fn a_leaning_pen_paints_round_an_edge() {
+        let laid = |tilt: Vec2| {
+            let mut app = crate::app::test_support::with_ball(10.0);
+            app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
+            let body = app.doc.active_volume_mut();
+            let voxel = body.voxel_size();
+            body.edit_box(Vec3::splat(-14.0), Vec3::splat(14.0), move |at, _| {
+                let out = at.abs() - 8.0;
+                let gap = out.max(Vec3::ZERO).length() + out.max_element().min(0.0);
+                (gap / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+            });
+            drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Paint)));
+            drop(app.update(Message::BrushRadiusChanged(3.0)));
+            // Down the front face, a millimetre in from the edge of its
+            // right side.
+            let path: Vec<Vec2> = (150..450)
+                .step_by(3)
+                .filter_map(|y| {
+                    let near = |x: &f32| {
+                        app.surface_under(Vec2::new(*x, y as f32)).is_some_and(|at| {
+                            at.z > 7.8 && (6.8..7.2).contains(&at.x) && at.y.abs() < 5.0
+                        })
+                    };
+                    let x = (200..700).map(|x| x as f32).find(near)?;
+                    Some(Vec2::new(x, y as f32))
+                })
+                .collect();
+            assert!(path.len() > 20, "{} points of the edge are in sight", path.len());
+            for (index, at) in path.iter().enumerate() {
+                app.tablet.simulate(held(1.0, tilt));
+                let position = Vector::new(at.x, at.y);
+                let button = PointerButton::Left;
+                app.on_pointer(match index {
+                    0 => PointerEvent::Pressed { button, position, size: SIZE },
+                    _ => PointerEvent::Moved { position, size: SIZE },
+                });
+            }
+            app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+            let volume = app.doc.active_volume();
+            let side: Vec<f32> = crate::app::test_support::painted_cells(&app)
+                .into_iter()
+                .filter(|(cell, _)| {
+                    let at = cell.as_vec3() * voxel;
+                    volume.sample_voxel(*cell).abs() < 0.75
+                        && at.x > 7.8
+                        && (6.0..7.4).contains(&at.z)
+                        && at.y.abs() < 3.0
+                })
+                .map(|(_, rgba)| f32::from(rgba[3]))
+                .collect();
+            side.iter().sum::<f32>()
+        };
+        let upright = laid(Vec2::ZERO);
+        assert!(upright > 0.0, "the stroke is not by the edge");
+        for tilt in [Vec2::new(-0.3, 0.0), Vec2::new(-1.0, 0.0)] {
+            let leaned = laid(tilt);
+            assert!(leaned >= upright * 0.98, "leaned {tilt}: {leaned} of {upright}");
+        }
+    }
+
     #[test]
     fn the_lean_is_kept_from_every_brush_that_levels_and_from_no_other() {
         let lean = Vec3::new(0.3, 0.2, 0.0);
