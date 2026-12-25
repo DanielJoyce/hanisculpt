@@ -2713,10 +2713,11 @@ twenty-four; and *Stitches* beside it. For the frames that laid a stamp it
 prints the time in the picks, the copy of the field, the plan, the undo
 record, the writing, the remesh and the frame whole, how many stamps the
 busiest frame laid, the longest frame, how many frames laid a stamp and
-meshed none, and what the edits visited. Two clocks it reads are new and
-are off unless asked for, when no clock is read at all:
-`Volume::time_edits` (an edit's time by its parts, and its bricks) and
-`StampGesture::measure` (the copies).
+meshed none, and what the edits visited. It had two clocks of its own for
+that, of an edit's parts and of the copies. Since 2026-12-25 it reads the
+clock of `what_the_operations_take` (`tally.rs`) in their place: copying,
+visiting and scanning. The plan and the undo record are no longer told apart
+there, nor how many bricks an edit visited.
 
 **Measured** in release on the maintainer's i7-10850H (12 threads).
 "Before" is `fb60a0f` with the instrument added and nothing else, one run,
@@ -4825,7 +4826,8 @@ cost the same.
   (Done since, in the same section.)
 - **A shape set down has the whole body meshed again while it is held, as a
   boolean's result, and again when it is baked:** 43,355 bricks marked on a body
-  of 4,610, and 11,534 drawn differently.
+  of 4,610, and 11,534 drawn differently. (The bake's marks are nearly all clears: see
+  the last section under issue 667.)
 - **69 to 92 in a hundred of the bricks a brush, a cut or a set-down marks come
   out the same,** and it matters little to the time, since meshing one is quick.
 
@@ -5067,7 +5069,7 @@ Smooth about a fifth quicker. Neither is more than that spread.
 
 **When the cores pay.** Each grid has a threshold of its own, in voxels visited:
 65,536 for the field, as it was, 8,192 for the mask and 2,048 for the paint
-(`SideBrick::ACROSS_FROM`). Microseconds a stamp with the real brushes, one core
+(`GridBrick::ACROSS_FROM`). Microseconds a stamp with the real brushes, one core
 and then across, stamps back to back (`what_a_stamp_across_the_cores_costs`,
 two rounds, given as a range where they differ):
 
@@ -6372,3 +6374,73 @@ the brick beside it up in a map: a brick has its six at hand.
 Through lays what it laid before there was a choice, to the bit: the mask after
 13 stamps, by its hash at every third voxel, in these six cases at both sizes,
 against `main` at cb7edb81.
+
+### A brick is opened at its first change, and a folder's result shares (issue 667, 2026-12-25)
+
+An edit of the field made every brick it visited dense, and copied it for the
+stroke's record, before it knew whether it would change it. The bricks it
+visited, changed, and opened for nothing (tiles made dense, and dense ones),
+counted by a probe that is not kept, on 473a6352, one stroke each at the
+largest radius on the model of `what_the_operations_take`:
+
+| Operation | Visited | Changed | Tiles opened for nothing | Dense opened for nothing |
+|---|---:|---:|---:|---:|
+| Draw | 1,170 | 313 | 788 | 69 |
+| Smooth | 1,159 | 292 | 801 | 66 |
+| Inflate | 1,371 | 1,046 | 271 | 54 |
+| Move | 3,648 | 1,068 | 2,403 | 177 |
+| A ball set down | 2,228 | 2,131 | 97 | 0 |
+| A map set down | 1,216 | 832 | 336 | 48 |
+
+Each brick is opened at its first change now (`volume/side_write.rs`, the mask's
+and the paint's way), so the last two columns are nought by construction, and a
+test holds it.
+
+**A shape set down** was thought to mesh the body twice. The second time meshes
+only what the bake changed: 850 bricks with a mesh, 46 ms, and 18,288 marks that
+clear the folder's row. The first is the dear one, 373 ms: the body is meshed
+again under the folder's row (one run, by a probe). That is as it was. But the
+folder's result was written out again brick by brick where the shape is nowhere
+near, and is the body's own bricks there now, shared.
+
+`what_the_operations_take`, release, three runs of each by turns, load 1.4 to
+2.3 at their ends on a cloud container of 4 processors, in ms, before and after:
+
+| Operation | Whole, before | After | The field's visiting, before | After |
+|---|---|---|---|---|
+| A ball set down, 240 px | 1,540, 1,555, 1,556 | 1,182, 1,131, 1,253 | 920, 928, 920 | 464, 421, 502 |
+| A map set down, at its largest | 445, 397, 483 | 412, 409, 487 | 263, 223, 288 | 237, 234, 286 |
+| A revolve | 444, 442, 448 | 333, 342, 383 | 376, 377, 370 | 270, 275, 302 |
+| Draw, largest | 269, 240, 229 | 237, 220, 265 | 117, 99, 98 | 104, 94, 112 |
+| Smooth, largest | 196, 199, 179 | 204, 197, 180 | 65, 67, 61 | 74, 68, 61 |
+| Move, largest, no mask | 1,441, 1,400, 1,563 | 1,509, 1,502, 1,591 | 1,102, 1,078, 1,185 | 1,176, 1,167, 1,224 |
+
+The brushes gain nothing that shows here. In these three pairs two things came
+out dearer, the unmasked Move's visiting, by 3 to 8 in a hundred, and the ball's
+meshing, 434, 429 and 441 before and 499, 477 and 534 after. **Neither is the
+change's**, looked into on 173e4732 with probes that are not kept:
+
+- **The Move is level.** In the engine alone, 330 drags of 100 voxels of radius a
+  run, three runs of each by turns: the least 34.8 to 35.5 ms before and 35.1 to
+  35.3 after, the middle 42.3 to 45.3 and 40.4 to 44.6. The first drag of a
+  stroke, which opens the bricks, is level too. In the application, its visiting
+  took 1,065 and 1,150 ms before and 1,118 and 1,138 after. So what a
+  brick is asked before it is opened does not show.
+- **The ball's meshing is the same bricks**, 21,769 marked while it is held and
+  20,752 at the bake, before and after. What moves its time is the memory the
+  meshes are the first to touch. The body meshed under the folder's row took 417
+  and 396 ms with 89,130 and 86,201 page faults before, and 334 and 368 with
+  16,332 and 2 after. This time it was the quicker with the change, and in the
+  engine alone it is level or a little quicker. Why the first three pairs had it
+  the other way was not found: their faults were not counted.
+
+**The same to the bit**, by a probe that is not kept: hashes of the field, the
+mask, the paint, the undo entries and the bricks marked, over 12 random models
+with three strokes for each brush, masked, inverted and painted among them, and
+over 16 folders for each of Add, Cut and Keep, hard and soft, and their bakes.
+All as on 173e4732. A displacement map was not among them.
+
+**Tried and dropped:** the first form of the door called the edit from two
+places, for the rows before the first change and for those after. A map's
+visiting went from 212 to 252 ms to 400 to 421 (three runs), most likely since
+its arithmetic was no longer made part of the loop. One call mended it.
