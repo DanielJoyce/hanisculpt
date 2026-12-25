@@ -832,6 +832,13 @@ impl Volume {
         &mut self.paint
     }
 
+    /// The slope of the field at `voxel`, which is at `index` of its brick,
+    /// `field`.
+    #[inline]
+    pub(crate) fn slope_in(&self, field: &Brick, voxel: IVec3, index: usize) -> Vec3 {
+        crate::brush::facing::Slope::new(&self.bricks, field, voxel, index).read()
+    }
+
     /// What an edit of the paint needs of a volume, borrowed apart: the
     /// field's bricks to say which voxels are surface, the mask, the paint,
     /// and the open stroke's record of it. For `paint/field.rs`, which is

@@ -285,10 +285,10 @@ pub fn painted_cells(volume: &Volume, paint: &PaintField) -> Vec<(IVec3, Rgba)> 
 
 /// The two ways the side of `volume` that a brush of `radius` is on faces, set
 /// down at `at`, of which a surface has to face one: what a stamp of paint
-/// asks by (issue 648, `paint/facing.rs`).
+/// asks by (issue 648, `brush/facing.rs`).
 pub fn side_under(volume: &Volume, at: Vec3, radius: f32) -> [Vec3; 2] {
     let stamp = Stamp::new(at, volume.gradient_world(at), BrushDirection::Add);
-    crate::paint::facing::on_its_side(volume, &stamp, radius).surface.ways()
+    crate::brush::facing::on_its_side(volume, &stamp, radius).surface.ways()
 }
 
 #[cfg(test)]

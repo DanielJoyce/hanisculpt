@@ -771,6 +771,9 @@ pub enum SketchMessage {
     MaskFlip(bool),
     /// The mask's Through: a closed sketch masks all the way through.
     MaskThrough(bool),
+    /// The mask's brush's Through: thin parts are masked on both sides
+    /// (issue 695).
+    MaskBrushThrough(bool),
     /// The revolve's shape, on its strip (issue 389).
     RevolveShape(crate::sketch::Shape),
     /// The revolve's Edit.

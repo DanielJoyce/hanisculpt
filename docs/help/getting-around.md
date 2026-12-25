@@ -246,9 +246,18 @@ Rest the pointer on a button to see what it does.
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
   painted mask protects softly.
+- **Masking both sides of a thin part, or one.** With the mask's **Brush**,
+  **Through** on the bar is on to begin with: a stroke masks an ear, a wing
+  or a cloak on both sides at once. Off, it masks the side the brush is on,
+  round an edge and into a groove but not the back, so the back can be
+  sculpted while the front stays. Unmasking and Shift's softening go by it
+  too, and so does each side of a mirror. A stroke keeps what it began with.
+  A wall thinner than two voxels has too few to tell its sides apart: part
+  of the side masked may move, and some of the other is held. *Finer*, in
+  RESOLUTION, gives it more.
 - **Masking with a shape.** With the mask in hand, in Sculpt or Paint, the
   bar over the view offers **Brush**, **Line**, **Polyline**, **Curve**
-  and **Freehand**. Brush paints the mask as always. The others are drawn
+  and **Freehand**. Brush paints the mask. The others are drawn
   as the cut is (see *Drawing a line*, below) and mask what the cut would
   take: an open line the whole of its left, and a closed shape what it
   circles, all the way through, or as deep as the model it circles with
