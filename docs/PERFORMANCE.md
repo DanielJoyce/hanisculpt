@@ -5929,6 +5929,44 @@ copies a mapped range into the program's memory and out again, and a thread may
 not wait for the card (read, not run). A frame that uploads more than the four
 parts hold waits on this thread for the card to give one back.
 
+### Paint that follows a small Move, and what it costs (2026-12-25, issue 503)
+
+A Move copies each voxel's paint from the voxel nearest to where its material
+was, so a drag of less than half a voxel moved the field and no paint. What the
+copy is out by is now kept for the next lock (`paint/drift.rs`). It is a mend and
+not a gain: it costs a pass over the bricks that hold more than one paint in
+reach, at each event.
+
+Release, a cloud container of four processors with no graphics card, before
+(173e4732) and after by turns. `what_the_operations_take`, medians of three runs
+in ms, load 1.6 to 3.2; each row is 52 messages on a painted ball:
+
+| Operation | Whole, before | After | Visiting the paint, before | After | The rest, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Move, largest, over a mask | 1,521.0 | 1,995.6 | 87.0 | 133.4 | 47.7 | 261.8 |
+| Move, largest, no mask | 1,062.5 | 1,403.6 | 112.1 | 137.1 | 28.5 | 214.8 |
+
+That is 9.1 and 6.6 ms a message (arithmetic). The longest message went from
+60.4 to 67.0 and from 52.4 to 58.6. Some of the difference is in columns the
+change does not touch (visiting the field, 686 to 796 over the mask), which is
+the machine. The drift is read at a lock alone, so working it out once, where a
+lock or a gesture ends, would take most of this away. It is not done.
+
+`what_a_stroke_costs` has two rows more, a Move without a mask and over one.
+With its sizes changed for one run, on the ball at a quarter of its voxel, not
+painted, two pointer events a frame, the edit of a frame in ms, median, load 2.5
+to 3.0:
+
+| Brush | No mask, four threads | One | Over a mask, four threads | One |
+|---|---:|---:|---:|---:|
+| 3 mm | 12.2 | 42.2 | 32.0 | 104.7 |
+| 6 mm | 62.3 | 246.0 | 178.4 | 675.5 |
+| 20 mm | 68.0 | not run | 204.3 | not run |
+
+So a masked Move is about three times one without, and the 20 ms that the ticket
+aims at for 6 mm is not met. The run on one thread was stopped at 200 s, before
+its 20 mm.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
