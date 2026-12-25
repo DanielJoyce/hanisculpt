@@ -53,6 +53,8 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::mpsc::channel;
+use std::time::Duration;
 
 /// Where the log lives.
 ///
@@ -266,6 +268,30 @@ pub fn failed(step: Step, build: Option<u64>, why: &str) {
     record(&Entry { step, outcome: Outcome::Failed, build, detail: Some(why) });
 }
 
+/// How long a window that closes waits for its last record.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// [`failed`] as the window closes: written on a thread of its own and waited
+/// for no longer than [`LAST_WORDS`]. What it tells of may be a disk that does
+/// not answer, and this log is likely on the same one. A record not down by
+/// then is lost with the process; the log before it is whole.
+pub fn failed_as_it_closes(step: Step, build: Option<u64>, why: String) {
+    if !done_within(LAST_WORDS, move || failed(step, build, &why)) {
+        log::warn!("the update's log was not written as the window closed");
+    }
+}
+
+/// Do `write` on a thread of its own, and wait for it no longer than `most`:
+/// whether it is done.
+fn done_within(most: Duration, write: impl FnOnce() + Send + 'static) -> bool {
+    let (done_out, done) = channel();
+    let writing = std::thread::Builder::new().name("update log".into()).spawn(move || {
+        write();
+        let _ = done_out.send(());
+    });
+    writing.is_ok() && done.recv_timeout(most).is_ok()
+}
+
 /// Write down a step that worked. Failure to write is dropped.
 ///
 /// Successes are recorded as well as failures, because the sequence is the
@@ -306,6 +332,30 @@ mod tests {
 
     fn entry<'a>(step: Step, outcome: Outcome, detail: Option<&'a str>) -> Entry<'a> {
         Entry { step, outcome, build: Some(1042), detail }
+    }
+
+    /// A record written as the window closes is waited for, and one whose disk
+    /// does not answer only so long.
+    #[test]
+    fn a_last_record_is_waited_for_and_not_for_ever() {
+        let (_folder, path) = scratch("last-words");
+        let to = path.clone();
+        assert!(done_within(Duration::from_secs(60), move || {
+            std::thread::sleep(Duration::from_millis(100));
+            record_to(&to, &entry(Step::Close, Outcome::Failed, Some("slow")), 1);
+        }));
+        assert!(read_from(Some(&path)).contains("step = close"), "it was not waited for");
+
+        let (disk_is_back, never) = channel::<()>();
+        let stuck = move || {
+            let _ = never.recv();
+        };
+        // On a thread, so that a wait with no end fails here and does not hang.
+        let (went_on, gone) = channel();
+        std::thread::spawn(move || went_on.send(done_within(Duration::from_millis(50), stuck)));
+        let answer = gone.recv_timeout(Duration::from_secs(20));
+        drop(disk_is_back);
+        assert_eq!(answer, Ok(false), "a disk that does not answer held the window");
     }
 
     /// The record parses with the parser every other file here uses, rather

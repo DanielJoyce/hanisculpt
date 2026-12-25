@@ -3386,10 +3386,10 @@ impl Hani {
                             // The new build runs already and this window goes,
                             // so the update's log is what can tell of it.
                             if let Err(why) = self.wait_for_the_net() {
-                                crate::update::journal::failed(
+                                crate::update::journal::failed_as_it_closes(
                                     crate::update::journal::Step::Close,
                                     Some(build),
-                                    &format!("closed without the autosave of unsaved work: {why}"),
+                                    format!("closed without the autosave of unsaved work: {why}"),
                                 );
                             }
                             return flushed.chain(lifecycle::close_the_window());
