@@ -85,12 +85,13 @@ impl Hani {
         self.confirm.as_ref().and_then(super::PendingAction::closes)
     }
 
-    /// Something was asked for that waits for the saves and `closes` that
-    /// window, if any. Its wait begins; asked again after a long one, the
-    /// card is up at once. What closes none, *New* or *Open* say, leaves a
-    /// card put away where it is.
+    /// Something was asked for that waits for the saves, and `closes` that
+    /// window, if any. The wait of a close begins, whatever was asked: a
+    /// browser's close may have been held before its store was begun. Asked
+    /// again after a long one, the card is up at once; one that was put away
+    /// comes back only for what closes a window, not for *New* or *Open*.
     pub(super) fn note_a_close_that_waits(&mut self, closes: Option<Id>) {
-        if closes.is_none() || self.window_waiting_to_close().is_none() {
+        if self.window_waiting_to_close().is_none() {
             return;
         }
         self.saves.close = match self.saves.close {
@@ -98,7 +99,7 @@ impl Hani {
             CloseWaits::Since(since) if since.elapsed() >= PATIENCE => {
                 CloseWaits::Offered(Instant::now())
             }
-            CloseWaits::AsTold => CloseWaits::Offered(Instant::now()),
+            CloseWaits::AsTold if closes.is_some() => CloseWaits::Offered(Instant::now()),
             as_it_is => as_it_is,
         };
     }

@@ -91,6 +91,8 @@ pub enum Step {
     Install,
     /// Starting the build that was just installed.
     Relaunch,
+    /// Closing the old build's window, with the new one started.
+    Close,
     /// Going back to the kept copy.
     Revert,
 }
@@ -101,6 +103,7 @@ impl Step {
             Step::Download => "download",
             Step::Install => "install",
             Step::Relaunch => "relaunch",
+            Step::Close => "close",
             Step::Revert => "revert",
         }
     }

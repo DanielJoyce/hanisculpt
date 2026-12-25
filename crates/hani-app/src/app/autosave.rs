@@ -64,7 +64,7 @@ pub(super) struct Autosave {
 /// How long an update that is in place waits for a net still being written, of
 /// work in no file, before the window closes without it. Longer than
 /// [`PATIENCE`], which is for what nobody wants any more.
-pub(super) const A_NETS_TIME: Duration = Duration::from_secs(30);
+const A_NETS_TIME: Duration = Duration::from_secs(30);
 
 impl Autosave {
     /// The document in place went into a file, or is another document: the
@@ -260,6 +260,23 @@ impl Hani {
         if !self.autosave.failure_said && !self.saves.say_a_failure_in(&self.status) {
             self.autosave.failure_said = true;
             self.status = format!("could not autosave: {why}");
+        }
+    }
+
+    /// Wait for a net of work in no file that is still being written, for the
+    /// window to close on that work, and no longer than [`A_NETS_TIME`]. Why
+    /// it is not down, if it is not: the net before it stands then.
+    pub(super) fn wait_for_the_net(&mut self) -> Result<(), String> {
+        if !self.autosave.writer.settle_within(A_NETS_TIME) {
+            return Err(format!("still being written after {} s", A_NETS_TIME.as_secs()));
+        }
+        let Some(under_way) = self.autosave.under_way.take() else {
+            return Ok(());
+        };
+        match under_way.answer.try_recv().unwrap_or_else(|_| Err(nobody_answered())) {
+            Ok(()) | Err(Unsaved::GivenUp) => Ok(()),
+            Err(Unsaved::Written(why)) => Err(why),
+            Err(Unsaved::Replaced(why)) => Err(why.to_string()),
         }
     }
 
