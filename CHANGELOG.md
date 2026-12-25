@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: paint no longer goes through a thin wall
+
+A stamp of paint reached everything within the brush, so on an ear, a cloak
+or a leaf it painted the far side as well. It now stays on the side it is
+pressed on, with every touch that lays paint by the brush, *Smooth* and the
+eraser among them, and the preview of a drybrush and a sponge shows the
+same. Paint still goes round an edge, on to a rim and down into a groove as
+before, whichever way a pen leans; it fades out just past the point where the
+surface turns away from the brush. A wall about one voxel thick has its two
+sides drawn from the same voxels, so it can show some of the paint behind, or
+be only partly covered in front, and a thin sheet in sharp folds can still
+take some paint on its back.
+
 ### Changed: your work is saved aside while you go on working
 
 The copy kept against a crash was given up at whatever you did while it was
