@@ -2219,7 +2219,10 @@ mod tests {
     /// uniform brick count is what proves the interior was filled.
     #[test]
     fn the_interior_is_solid_rather_than_a_hollow_shell() {
-        let mesh = cube(Vec3::splat(-20.0), Vec3::splat(20.0));
+        // Its faces two voxels short of a brick's, so that the bricks past its
+        // corners are near enough to be asked and hold nothing.
+        let half = Vec3::splat(31.0);
+        let mesh = cube(-half, half);
         let (volume, report) = build(&mesh);
         assert!(
             report.uniform_bricks > 0,
@@ -2227,9 +2230,18 @@ mod tests {
         );
         assert!(
             volume.sample_world(Vec3::ZERO) <= INSIDE,
-            "the very centre of a 40 mm cube is not solid"
+            "the very centre of a 62 mm cube is not solid"
         );
-        assert!(solidity(&volume, Vec3::splat(-20.0), Vec3::splat(20.0)) > 0.98);
+        assert!(solidity(&volume, -half, half) > 0.98);
+        // What is said of the bricks is what they are, and none is stored
+        // that reads as an absent one does.
+        let stats = volume.stats();
+        let said = (report.dense_bricks, report.uniform_bricks);
+        assert_eq!(said, (stats.dense_bricks, stats.uniform_bricks), "dense and uniform");
+        for coord in volume.brick_coords() {
+            let empty = matches!(volume.brick(coord), Some(Brick::Uniform(v)) if *v >= OUTSIDE);
+            assert!(!empty, "an empty tile was left stored at {coord:?}");
+        }
     }
 
     // --- the adversarial fixtures --------------------------------------------

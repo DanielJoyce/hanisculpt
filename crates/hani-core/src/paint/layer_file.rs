@@ -34,18 +34,30 @@
 //! byte with 8 and not 4, or with a bit past 8, is refused.
 
 use super::layers::{Blend, LayerMeta, LayerState, MAX_LAYERS};
+use crate::io::project::ProjectError;
 use crate::io::project::charge::{BrickOf, Charge, Refused};
+use crate::io::project::streams::Wanted;
 
 const SHOWN: u8 = 1;
 const LOCKED: u8 = 2;
 const METAL: u8 = 4;
 const CHROME: u8 = 8;
 
-/// The section for these bodies' stacks, `None` for a plain one, or `None`
-/// when every body is plain.
+/// [`encode_while`] of layers nobody gives up.
+#[cfg(test)]
 pub(crate) fn encode(bodies: &[Option<LayerState>]) -> Option<Vec<u8>> {
+    encode_while(bodies, Wanted::ALWAYS).expect("nobody gives them up")
+}
+
+/// The section for these bodies' stacks, `None` for a plain one, or `None`
+/// when every body is plain. Given up as the paint's is
+/// ([`super::file::encode_while`]).
+pub(crate) fn encode_while(
+    bodies: &[Option<LayerState>],
+    wanted: Wanted,
+) -> Result<Option<Vec<u8>>, ProjectError> {
     if bodies.iter().all(Option::is_none) {
-        return None;
+        return Ok(None);
     }
     let mut out = Vec::new();
     out.extend_from_slice(&(bodies.len() as u32).to_le_bytes());
@@ -77,11 +89,11 @@ pub(crate) fn encode(bodies: &[Option<LayerState>]) -> Option<Vec<u8>> {
                     | if meta.metal && meta.chrome { CHROME } else { 0 },
             );
         }
-        let paint = super::file::encode(state.fields.iter()).unwrap_or_default();
+        let paint = super::file::encode_while(state.fields.iter(), wanted)?.unwrap_or_default();
         out.extend_from_slice(&(paint.len() as u64).to_le_bytes());
         out.extend_from_slice(&paint);
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 /// Read a section back into a stack, or `None` for a plain one, for each of

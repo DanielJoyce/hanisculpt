@@ -16,7 +16,7 @@ use iced::futures::stream::BoxStream;
 use iced::futures::{FutureExt, StreamExt};
 
 use super::super::test_support::{
-    SIZE, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
+    SIZE, answers_of, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
 };
 use super::*;
 use crate::message::{PaintTouch, PointerButton, PointerEvent, TouchPhase};
@@ -422,10 +422,11 @@ fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
     assert!(!app.doc.active_volume().relief_busy(), "the relief is still being read");
 }
 
-/// The crash net is begun by the timer, with no frames asked for, and its
-/// pieces are written by frames asked for by it alone.
+/// The crash net is begun by the timer and written with no frame asked for:
+/// the thread that writes it says when it is down, by the task it was begun
+/// with.
 #[test]
-fn the_crash_net_is_begun_by_the_timer_and_written_by_frames() {
+fn the_crash_net_is_begun_by_the_timer_and_written_with_no_frames() {
     let mut app = app_with_unsaved_work();
     app.thumbnails = false;
     settle(&mut app);
@@ -439,17 +440,17 @@ fn the_crash_net_is_begun_by_the_timer_and_written_by_frames() {
     let mut streams = begun(&app);
     assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
     drop(streams);
-    update(&mut app, Message::Wake);
+    let word = app.update(Message::Wake);
     assert!(app.autosave.in_flight(), "the timer began no crash net");
-    // The frame the wake is owed, and then the crash net's alone.
+    // The frame the wake is owed, and no other.
     update(&mut app, Message::Frame);
-    while app.autosave.in_flight() {
-        assert_eq!(app.why_frames(), Some(Why::Autosave));
-        update(&mut app, Message::Frame);
-    }
-    // Until what it came to has been heard.
-    app.autosave.settle();
-    assert_eq!(app.why_frames(), Some(Why::Autosave));
+    assert_eq!(app.why_frames(), None, "frames are asked for while it is written");
+    let Some(iced_runtime::Action::Output(said @ Message::SaveAnswered)) = answers_of(word).pop()
+    else {
+        panic!("the thread said nothing");
+    };
+    update(&mut app, said);
+    assert!(!app.autosave.in_flight(), "what it came to was not heard");
     update(&mut app, Message::Frame);
     assert!(path.exists(), "the crash net was not written");
     assert!(!asks_for_frames(&app));

@@ -834,30 +834,32 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
 /// the check works, not that anything calls it, and the gate it is in is
 /// the one standing between an unreadable file and `clear_autosave`.
 ///
-/// Driven through the save's own door, [`super::writer::write_checked`],
+/// Driven through the save's own door, [`super::writer::Writing::write_checked`],
 /// with the check the save makes and a writer that writes something else
 /// than the document: what a write that reported success and made garbage
 /// looks like. The file before it survives and nothing is left beside it.
 #[test]
 fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
-    use super::writer::{Unsaved, write_checked};
+    use super::writer::{Unsaved, Writing};
     use crate::files::{Links, Replacement};
-    use std::io::Write;
     let directory = Scratch::new("save-unreadable");
     let path = directory.join("sculpt.hani");
     std::fs::write(&path, b"the previous save, which must survive").unwrap();
     let app = app_with_unsaved_work();
 
-    let meant = hani_core::project::Outline::of(&app.doc);
+    let meant = || hani_core::project::Outline::of(&app.doc);
+    let writing = Writing::of(app.copied());
+    let part = || Replacement::begin(&path, Links::Follow).unwrap();
 
-    let saved = write_checked(Replacement::begin(&path, Links::Follow).unwrap(), &meant, |out| {
+    let saved = writing.write_checked(part(), |out| {
         out.write_all(b"not a sculpt at all, though every write reported success")
-            .map_err(Unsaved::written)
+            .map_err(Unsaved::written)?;
+        Ok(meant())
     });
 
     assert!(matches!(saved, Err(Unsaved::Written(_))), "garbage was let through: {saved:?}");
     // Nor does one that stops half way, as on a full disk.
-    let saved = write_checked(Replacement::begin(&path, Links::Follow).unwrap(), &meant, |out| {
+    let saved = writing.write_checked(part(), |out| {
         out.write_all(&[7; 100_000]).map_err(Unsaved::written)?;
         Err(Unsaved::written("no space left on device"))
     });
@@ -870,12 +872,7 @@ fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
     assert!(no_part_in(&directory), "the part was left on disk after the check refused it");
 
     // And the same door lets the real document through.
-    let state = app.project_state();
-    write_checked(Replacement::begin(&path, Links::Follow).unwrap(), &meant, |out| {
-        hani_core::project::write(out, &app.doc, &state)
-            .map_err(|e| Unsaved::Written(super::refused_project::words(&e)))
-    })
-    .expect("the document itself was refused");
+    writing.write(Ok(part())).expect("the document itself was refused");
     assert!(app.verify_written(&path).is_ok());
 }
 
@@ -925,41 +922,37 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
     // Clean document: nothing to protect, so nothing is written however
     // long it has been.
     app.last_autosave = Instant::now() - Duration::from_secs(600);
-    app.maybe_autosave();
+    let _ = app.maybe_autosave();
     assert!(!wrote_a_net(&app), "a clean document was autosaved");
 
     // Dirty, but the interval has not elapsed.
     press(&mut app, centre_of_viewport());
     release(&mut app);
     app.last_autosave = Instant::now();
-    app.maybe_autosave();
+    let _ = app.maybe_autosave();
     assert!(!wrote_a_net(&app), "it autosaved before the interval was up");
 
     // Dirty and overdue, but mid-drag: a write here reads as a stutter in
     // the brush.
     app.last_autosave = Instant::now() - Duration::from_secs(600);
     press(&mut app, centre_of_viewport());
-    app.maybe_autosave();
+    let _ = app.maybe_autosave();
     assert!(!wrote_a_net(&app), "it autosaved in the middle of a stroke");
 
     // Released, dirty and overdue -- but the pointer only just stopped, so
     // the write still waits for the pause.
     release(&mut app);
-    app.maybe_autosave();
+    let _ = app.maybe_autosave();
     assert!(
         !wrote_a_net(&app),
-        "it autosaved the instant the pointer stopped, which is where a 400 ms write \
-         lands as a visible hitch"
+        "it autosaved the instant the pointer stopped, with the hand still at work"
     );
 
-    // Once the pointer has been still long enough, it writes: a piece a
-    // tick, on another thread. See `app/autosave.rs`.
+    // Once the pointer has been still long enough, it writes, on another
+    // thread. See `app/autosave.rs`.
     app.last_activity = Instant::now() - Duration::from_secs(60);
-    app.maybe_autosave();
-    while app.autosave.in_flight() {
-        app.maybe_autosave();
-    }
-    app.autosave.settle();
+    let _ = app.maybe_autosave();
+    app.autosave.writer.settle_or_fail();
     assert!(wrote_a_net(&app), "an overdue autosave never happened after a pause");
 }
 
@@ -1003,19 +996,6 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
 
     assert!(!app.history.can_undo(), "reset must clear history");
     assert!(!app.history.can_redo());
-}
-
-/// The starting ball, painted all over: the smaller document of the two
-/// measurements below.
-fn painted_all_over() -> Hani {
-    let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
-    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
-    press(&mut app, centre_of_viewport());
-    release(&mut app);
-    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
-    app
 }
 
 /// How long a save holds the thread that draws (issue 518), for the two

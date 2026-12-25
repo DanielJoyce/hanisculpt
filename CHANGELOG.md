@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Changed: your work is saved aside while you go on working
+
+The copy kept against a crash was given up at whatever you did while it was
+being written, a move of the pointer over the model among them, and begun again
+at your next pause. On a large model, whose copy takes a second or two, one who
+paused only briefly could go a long time with none newer. It is now written
+from the sculpt as it was when it began, beside whatever you do next, and
+beginning it no longer makes a large model miss frames.
+
+A sculpt that takes more than half the memory ceiling is the exception: there
+is no room for a second copy of it, so what you do can still stop the saving
+aside, which then begins again at your next pause.
+
 ### Fixed: a straight cut that removes nothing is not an undo step
 
 A straight cut made twice in the same place left a second step in undo that
