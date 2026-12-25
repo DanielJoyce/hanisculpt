@@ -416,21 +416,26 @@ impl SharedFrame {
     ///
     /// # What the caller owes afterwards
     ///
-    /// **The delete gesture must pair this with `mark_everything_dirty()` +
-    /// `remesh_dirty()`**, the same pairing `rebuild_everything` makes around a
-    /// pool reset. `MeshPool::forget_body` clears the pool-full banner when it
-    /// frees space, and a brick the pool refused while it was full was dropped
-    /// on the floor -- its coordinate is long gone from the application's dirty
-    /// set, so nothing re-offers it. Freeing space without a remesh therefore
-    /// takes the warning down and leaves the missing geometry missing, which is
-    /// the silent-geometry-loss shape this project has shipped twice already.
+    /// **What the pool refused while it was full has to be offered again**, for
+    /// `MeshPool::forget_body` clears the pool-full banner when it frees space,
+    /// and a brick it refused is long gone from the application's dirty set.
+    /// `Hani::let_go_of` is the one caller and does both.
     ///
-    /// Its caller is `Hani::remove_body`, which is the delete gesture, and
-    /// which makes the pairing above. The channel landed here before that
-    /// gesture because the ordering above is the part that is
-    /// easy to get wrong and impossible to see, and it was worth having pinned
-    /// by a test before anything depended on it.
+    /// # In the order they were asked
+    ///
+    /// What is queued of the body goes here and now, and not when the frame is
+    /// drawn. Two messages may come before one frame, a delete and its undo: a
+    /// body forgotten and then back has its new meshes queued behind this, and
+    /// a list read at the frame alone dropped them with the old ones, so that
+    /// the body was in the list and not on the screen (issue 713).
     pub fn forget_body(&self, body: NodeId) {
+        let mut pending = self.pending.lock().expect("shared frame poisoned");
+        let mut spare = self.spare.lock().expect("shared frame poisoned");
+        for upload in pending.extract_if(.., |upload| upload.key.body == body) {
+            if spare.len() < MAX_SPARE_MESHES {
+                spare.push(upload.mesh);
+            }
+        }
         self.forget.lock().expect("shared frame poisoned").push(body);
     }
 
@@ -672,6 +677,29 @@ impl SharedFrame {
         *self.mask.lock().expect("shared frame poisoned")
     }
 
+    /// Take what was published since this was last asked, as
+    /// [`SharedFrame::apply`] does and in its order, onto `drawn`, which
+    /// stands in for the pool. Which bricks were meshed.
+    #[cfg(test)]
+    pub fn apply_for_tests(&self, drawn: &mut DrawnForTests) -> Vec<(NodeId, BrickCoord)> {
+        if self.take_pool_reset_for_tests() {
+            drawn.clear();
+        }
+        let mut gone = self.take_forgotten_for_tests();
+        gone.extend(self.take_released_for_tests());
+        drawn.retain(|(body, _), _| !gone.contains(body));
+        let mut meshed = Vec::new();
+        self.drain_pending_for_tests(|body, coord, mesh| {
+            meshed.push((body, coord));
+            if mesh.is_empty() {
+                drawn.remove(&(body, coord));
+            } else {
+                drawn.insert((body, coord), hani_core::testing::mesh_bytes(mesh));
+            }
+        });
+        meshed
+    }
+
     /// The bodies queued to be dropped from the pool, taken.
     ///
     /// Taken rather than read for the same reason
@@ -729,16 +757,11 @@ impl SharedFrame {
     ///
     /// 1. The pool reset comes first, because it drops every slot: a brick
     ///    uploaded before it would be thrown away and never redrawn.
-    /// 2. The forget list comes next, and in the same step every queued upload
-    ///    naming a forgotten body is dropped. Applying the forgets after the
-    ///    uploads would re-upload a deleted body's meshes into fresh slices --
-    ///    a ghost sliver drawn forever with no counter moving. Dropping the
-    ///    queued uploads is the other half: forgetting the slots alone still
-    ///    leaves the meshes in `pending`, which is the same ghost by a longer
-    ///    route.
-    /// 3. The uploads, whose buffers all come back to `spare` whether they were
-    ///    uploaded or dropped -- a dropped upload's allocation is worth exactly
-    ///    as much as an uploaded one's.
+    /// 2. The forget list comes next. What was queued of a forgotten body when
+    ///    it was forgotten is gone already ([`SharedFrame::forget_body`]), so
+    ///    what is still queued of it is of a body that came back, and is
+    ///    uploaded below. After the uploads, a forget would take that away.
+    /// 3. The uploads, whose buffers all come back to `spare`.
     /// 4. The hidden set last, so that a body published and hidden on the same
     ///    frame is not drawn once before the skip arrives.
     ///
@@ -769,9 +792,7 @@ impl SharedFrame {
 
         // Released bodies free their slots in the same position as a forget --
         // before the uploads, so a stale slot at an old brick coordinate cannot
-        // survive and draw the body twice -- but they are deliberately NOT
-        // added to `forgotten`, so the meshes queued behind them in this very
-        // frame still land. See `SharedFrame::release_body`.
+        // survive and draw the body twice. See `SharedFrame::release_body`.
         let released: Vec<NodeId> = {
             let mut release = self.release.lock().expect("shared frame poisoned");
             std::mem::take(&mut *release)
@@ -789,13 +810,11 @@ impl SharedFrame {
             let mut spare = self.spare.lock().expect("shared frame poisoned");
             let (mut uploaded, mut uploaded_bytes) = (0u32, 0u64);
             for upload in drained {
-                if !forgotten.contains(&upload.key.body) {
-                    renderer.upload_brick(device, queue, upload.key, &upload.mesh);
-                    uploaded += 1;
-                    uploaded_bytes += (std::mem::size_of_val(upload.mesh.vertices.as_slice())
-                        + std::mem::size_of_val(upload.mesh.indices.as_slice()))
-                        as u64;
-                }
+                renderer.upload_brick(device, queue, upload.key, &upload.mesh);
+                uploaded += 1;
+                uploaded_bytes += (std::mem::size_of_val(upload.mesh.vertices.as_slice())
+                    + std::mem::size_of_val(upload.mesh.indices.as_slice()))
+                    as u64;
                 // Capped rather than kept: see MAX_SPARE_MESHES. Over the cap
                 // the buffer is dropped here and its allocation returned to the
                 // system.
@@ -865,6 +884,10 @@ impl SharedFrame {
         *self.stats.lock().expect("shared frame poisoned") = stats;
     }
 }
+
+/// The meshes a test's stand-in for the pool holds, each by its bytes.
+#[cfg(test)]
+pub type DrawnForTests = std::collections::BTreeMap<(NodeId, BrickCoord), Vec<u8>>;
 
 /// The `shader` widget program. Cheap to construct: `view` rebuilds it every
 /// time the UI is laid out, so it holds nothing but a handle.
@@ -1868,9 +1891,10 @@ mod apply_tests {
         pixels
     }
 
-    /// A deleted body's queued meshes must never reach the pool, in either
-    /// order, and the pool must come back to the size it was BEFORE that body
-    /// was ever published.
+    /// A deleted body's queued meshes must never reach the pool, and the pool
+    /// must come back to the size it was BEFORE that body was ever published.
+    /// The meshes queued after the forget are of a body that came back, by an
+    /// undo before the frame, and those are drawn.
     ///
     /// "Unchanged" is the wrong assertion and it is wrong in the direction the
     /// leak hides in: a pool that uploaded the ghost and kept it would also
@@ -1886,9 +1910,7 @@ mod apply_tests {
         const KEPT: NodeId = NodeId(1);
         const GOING: NodeId = NodeId(2);
 
-        // Both orders, because the queue does not record when anything was
-        // pushed and the two are indistinguishable to `apply` by design.
-        for forget_first in [false, true] {
+        for comes_back in [false, true] {
             let mut renderer = renderer(device, queue);
             let shared = SharedFrame::new();
 
@@ -1897,25 +1919,14 @@ mod apply_tests {
             let before = renderer.stats();
             assert_eq!(before.bricks, 3, "the fixture published nothing");
 
-            if forget_first {
-                shared.forget_body(GOING);
-                publish(&shared, GOING, 4);
-            } else {
-                publish(&shared, GOING, 4);
-                shared.forget_body(GOING);
-            }
+            publish(&shared, GOING, 4);
+            shared.forget_body(GOING);
+            let back = if comes_back { 2 } else { 0 };
+            publish(&shared, GOING, back);
             shared.apply(&mut renderer, device, queue);
 
-            let after = renderer.stats();
-            assert_eq!(
-                renderer.body_bricks(GOING),
-                0,
-                "a body forgotten {} its meshes were published still has {} slots",
-                if forget_first { "before" } else { "after" },
-                renderer.body_bricks(GOING)
-            );
-            assert_eq!(after.bricks, before.bricks, "the pool grew for a body that was deleted");
-            assert_eq!(after.triangles, before.triangles);
+            assert_eq!(renderer.body_bricks(GOING), back as usize, "back: {comes_back}");
+            assert_eq!(renderer.stats().bricks, before.bricks + back as usize);
             assert_eq!(renderer.body_bricks(KEPT), 3, "the surviving body lost bricks");
         }
     }
@@ -2009,8 +2020,8 @@ mod apply_tests {
         let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
-        shared.forget_body(NodeId(1));
         publish(&shared, NodeId(1), 2);
+        shared.forget_body(NodeId(1));
         shared.apply(&mut renderer, device, queue);
         assert_eq!(renderer.stats().bricks, 0);
 
@@ -2034,8 +2045,8 @@ mod apply_tests {
 
         let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
-        shared.forget_body(NodeId(9));
         publish(&shared, NodeId(9), 5);
+        shared.forget_body(NodeId(9));
         shared.apply(&mut renderer, device, queue);
 
         assert_eq!(renderer.stats().bricks, 0, "the forgotten body was uploaded");

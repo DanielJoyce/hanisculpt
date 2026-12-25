@@ -570,11 +570,8 @@ impl Hani {
     /// parts is this -- is already answered, and the tint on screen is a better
     /// preview than any card could be.
     ///
-    /// The three lines after the split are the unit `apply_split`,
-    /// `Hani::remove_body` and `Hani::apply_merge` all document: the source
-    /// stops existing, its bricks are in nobody's dirty set, so
-    /// `SharedFrame::forget_body` is what releases its slots and the
-    /// whole-document remesh is the other half.
+    /// The source stops existing, and [`Hani::let_go_of`] is what releases its
+    /// meshes, as after every split, merge and delete.
     pub(super) fn split_the_mask_off(&mut self) {
         let source = self.doc.active();
         let name = self.active_body_name();
@@ -603,8 +600,7 @@ impl Hani {
             self.status = format!("the mask on {name} does not divide it");
             return;
         };
-        self.shared.forget_body(source);
-        self.doc.mark_everything_dirty();
+        self.let_go_of([source]);
 
         let before = self.history.stats();
         self.history.push(outcome.entry);
@@ -673,8 +669,7 @@ impl Hani {
             self.status = format!("not parted: the line only grazes {name}");
             return;
         };
-        self.shared.forget_body(source);
-        self.doc.mark_everything_dirty();
+        self.let_go_of([source]);
 
         let before = self.history.stats();
         self.history.push(outcome.entry);

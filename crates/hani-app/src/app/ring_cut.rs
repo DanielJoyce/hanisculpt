@@ -667,8 +667,7 @@ impl Hani {
         match self.doc.sever_keyed(source, &disc, &keys) {
             Ok(outcome) => {
                 self.ring_cut.proposal = None;
-                self.shared.forget_body(source);
-                self.doc.mark_everything_dirty();
+                self.let_go_of([source]);
                 let before = self.history.stats();
                 self.history.push(outcome.entry);
                 self.unsaved = true;

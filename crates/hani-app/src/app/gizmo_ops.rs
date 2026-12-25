@@ -289,10 +289,9 @@ impl Hani {
         self.gizmo_baked = Some(gizmo.placement);
 
         // The slots the old field held are in nobody's dirty set now -- the
-        // bricks are at new coordinates -- so they have to be let go, and the
-        // whole-document remesh is the other half: freeing pool space without
-        // re-offering everything takes the pool-full warning down and leaves
-        // the geometry that was refused missing.
+        // bricks are at new coordinates -- so they have to be let go, and
+        // what the pool had refused is offered the room that makes. The
+        // field that lands marks all of itself, as every bake does.
         //
         // **`release_body` and NOT `forget_body`, and that distinction is the
         // whole of a bug that shipped.** A forget means the body has left the
@@ -304,7 +303,7 @@ impl Hani {
         // exact". The field was never touched, which is why nothing in the
         // document looked wrong.
         self.shared.release_body(body);
-        self.doc.mark_everything_dirty();
+        self.offer_what_was_refused();
         self.refresh_model_radius();
         self.remesh_dirty();
         self.unsaved = true;
@@ -451,7 +450,7 @@ impl Hani {
         restored.mark_everything_dirty();
         self.doc.replace_volume(body, *restored);
         self.shared.release_body(body);
-        self.doc.mark_everything_dirty();
+        self.offer_what_was_refused();
         self.refresh_model_radius();
         self.remesh_dirty();
         true
@@ -513,7 +512,7 @@ impl Hani {
 }
 
 #[cfg(test)]
-mod gizmo_tests {
+pub(super) mod gizmo_tests {
     use super::*;
     use crate::app::test_support::{digest, same_field};
     use hani_core::{Bake, BrickCoord, warps_made_on_this_thread};
@@ -626,7 +625,7 @@ mod gizmo_tests {
         );
     }
 
-    fn arm(app: &mut Hani) {
+    pub(in crate::app) fn arm(app: &mut Hani) {
         update(app, Message::ToolChanged(Tool::Transform));
         assert_eq!(app.tool, Tool::Transform, "the gizmo did not arm: {}", app.status);
         assert!(app.gizmo.is_some(), "the tool is up with no gizmo under it");
@@ -695,7 +694,7 @@ mod gizmo_tests {
     }
 
     /// A drag along the X arrow, `pixels` of screen travel.
-    fn drag_the_x_arrow(app: &mut Hani, pixels: f32) {
+    pub(in crate::app) fn drag_the_x_arrow(app: &mut Hani, pixels: f32) {
         let (grip, along) = x_shaft_grip(app);
         gesture(app, grip, &[grip + along * pixels]);
     }
@@ -745,7 +744,7 @@ mod gizmo_tests {
         );
     }
 
-    fn turn_a_ring(app: &mut Hani, radians: f32) {
+    pub(in crate::app) fn turn_a_ring(app: &mut Hani, radians: f32) {
         let gizmo = app.gizmo.expect("armed");
         let origin = gizmo.origin();
         let scale = crate::gizmo::world_per_pixel(&app.camera, origin, SIZE.y);
