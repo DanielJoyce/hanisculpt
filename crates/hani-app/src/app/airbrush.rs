@@ -8,7 +8,8 @@
 //! along the view: paint builds where it dwells. How much a second is its
 //! flow, times the pen's pressure. The spot is the brush's radius where
 //! the surface is as far from the camera as what the camera turns about,
-//! and wider further away, as an airbrush held back sprays wider.
+//! and wider further away, as an airbrush held back sprays wider; in an
+//! orthographic view it is the brush's radius everywhere.
 //!
 //! The sizes are radii in millimetres a painter knows by their brush:
 //! five for a brush, and the drybrush's own three.
@@ -161,11 +162,7 @@ impl Hani {
         else {
             return;
         };
-        // How far in front of the viewer, along the view: the ray's own
-        // origin is on the near plane, which in an orthographic view is no
-        // nearer the viewer than the content's own front.
-        let away = self.camera.depth(at);
-        let spread = (away / self.camera.distance.max(1e-3)).clamp(*SPREAD.start(), *SPREAD.end());
+        let spread = self.spray_spread(at);
         let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
         let spray = Spray {
             pigment: self.pigment(direction),
@@ -176,6 +173,20 @@ impl Hani {
         let ray: Vec3 = ray;
         self.doc.active_volume_mut().spray(at, ray, &spray, amount);
         self.remesh_dirty();
+    }
+
+    /// How much wider the spray is at `at` than at the view's target: as
+    /// much as it is further from the viewer. An orthographic view has no
+    /// viewer to be further from, and the spray is the size set everywhere
+    /// (issue 418).
+    fn spray_spread(&self, at: Vec3) -> f32 {
+        // The size of a pixel grows with the depth in the one view and not
+        // in the other, and how high the view is goes out of the ratio.
+        let (here, target) = (
+            self.camera.world_per_pixel(at, 1.0),
+            self.camera.world_per_pixel(self.camera.target, 1.0),
+        );
+        (here / target.max(f32::MIN_POSITIVE)).clamp(*SPREAD.start(), *SPREAD.end())
     }
 
     /// The airbrush's own settings, under the touches.

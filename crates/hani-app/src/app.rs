@@ -4361,6 +4361,10 @@ impl Hani {
     }
 }
 
+// Every tool in both projections (issue 420). See
+// `app/both_views_tests.rs`.
+#[cfg(test)]
+mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
 #[cfg(test)]
