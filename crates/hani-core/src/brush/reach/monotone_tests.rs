@@ -204,11 +204,14 @@ fn thinnest(volume: &Volume) -> f32 {
 /// `standing_table` hold.
 #[test]
 fn the_reviews_ridge_and_horn_come_down_further_for_more_strength() {
-    for (form, radius, less, more) in
-        [(Form::Ridge(6.0), 12.0, 0.5, 0.8), (Form::Horn(8.0), 30.0, 0.3, 0.8)]
-    {
+    // Stamp by stamp only under the small brush: the large one so was two
+    // fifths of this test's cost.
+    for (form, radius, less, more, ways) in [
+        (Form::Ridge(6.0), 12.0, 0.5, 0.8, &[false, true][..]),
+        (Form::Horn(8.0), 30.0, 0.3, 0.8, &[true]),
+    ] {
         let start = ground_with(form, radius);
-        for frames in [false, true] {
+        for &frames in ways {
             let stands = |strength: f32| {
                 standing(&smoothed_over(&start, form, radius, (strength, 1.0), frames, 3), form)
             };

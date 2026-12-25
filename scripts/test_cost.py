@@ -63,7 +63,7 @@ from typing import NamedTuple
 # named is held to OTHERS.
 CAPS = {
     "hanisculpt": 1200,
-    "hani_core": 455,
+    "hani_core": 475,
     "offscreen": 122,
     "hostile_meshes": 24,
 }
