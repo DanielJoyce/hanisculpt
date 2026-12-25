@@ -245,6 +245,7 @@ impl Hani {
         // one undo entry.
         if self.move_stroke.is_at_the_limit() {
             let brush = self.effective_brush();
+            self.carry_paint_after_a_lock();
             let carried = grab + self.move_stroke.applied();
             let symmetry = self.framed_symmetry();
             self.move_stroke.begin(
@@ -839,6 +840,9 @@ impl Hani {
         self.stroke.end();
         self.mask_stroke = None;
         self.lay_the_drag_owed();
+        if self.move_stroke.is_active() && self.carry_paint_after_a_lock() {
+            self.remesh_dirty();
+        }
         // Releases the locked field. One gesture is one lock, so a new drag
         // starts from the surface as it now stands rather than re-warping the
         // last one's copy.
