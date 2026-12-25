@@ -4703,6 +4703,15 @@ tests about 436, so 455 lets such a runner pass with some 4 in a hundred over
 (arithmetic). The price is that a suite has to grow by about two fifths to be
 seen on a common one.
 
+The Smooth of issue 274 (2026-12-25) costs more in every test that smooths: one
+job with it took 470 s, where the last five of `main` had taken 420 to 445. The
+cap was not raised for it (issue 753, below). Its own tests had been made
+cheaper by about 34 s on the i7 before that, and two oracles of the
+skipping, which smooth too, by about 12 s after:
+they end Smooth's wider move once a frame, as the application does, and find the
+same 16, 17 and 2 strokes with the verdict's reach cut to 0.8. What is left over
+is the brush's: a stamp of it is up to four or five times the work.
+
 No test is let over the limit of 35 s for one test any more. The two that were,
 the drag mirrored twice and the press, count 164 and 109 to 195 thousand million
 by themselves, and by what the first took on an EPYC 7763 when it counted 339
@@ -5896,6 +5905,116 @@ it was that ought to be drawn differently.
 Not done: the merge, a split, a new body and the resample still have the
 application mark every body whole.
 
+### Smooth that brings a lump down whole (2026-12-24, issue 274)
+
+The Smooth of issue 274 brings what stands on ground under the brush down to
+that ground, its top with its sides, where the one before could cut a needle.
+Its shape was right in the second attempt and its cost was not: a frame of one
+stamp of 100 voxels was 46.5 ms on twelve threads, where `main` took 7.2. The
+maintainer: *"The new smooth sounds great, yes try and make it faster before
+merge."*
+
+**What it costs**, by the example `stroke_work`: a ball four times the brush's
+radius, strength 0.5, the mean of a frame in ms, release, an i7-10850H. Each cell
+is `main` (833df0ee) / the law as it first stood, merged with that `main` / now.
+The load was 14.1 falling to 6.4 for the first, 14.0 to 5.7 for the second and
+8.5 to 5.3 for the third, each with nothing else building.
+
+| Radius, voxels | One thread, one stamp a frame | One thread, two | 12 threads, one | 12 threads, two |
+|---|---:|---:|---:|---:|
+| 12 | 0.61 / 4.13 / 2.79 | 1.66 / 7.14 / 4.81 | 0.59 / 3.76 / 2.70 | 3.48 / 6.56 / 5.96 |
+| 30 | 2.80 / 14.1 / 8.89 | 7.97 / 22.1 / 14.8 | 1.22 / 7.73 / 4.60 | 4.10 / 11.2 / 8.92 |
+| 48 | 7.56 / 34.2 / 20.1 | 22.2 / 49.5 / 33.5 | 1.83 / 11.8 / 6.86 | 7.80 / 20.0 / 12.5 |
+| 60 | 10.1 / 52.4 / 28.4 | 34.3 / 72.4 / 45.6 | 2.62 / 15.9 / 7.62 | 12.0 / 25.2 / 14.5 |
+| 100 | 28.2 / 157 / 89.3 | 99.2 / 232 / 138 | 7.22 / 46.5 / 18.8 | 34.3 / 70.0 / 33.0 |
+| 128 | 46.8 / 268 / 147 | 167 / 385 / 225 | 12.3 / 77.1 / 29.3 | 60.9 / 112 / 49.4 |
+
+The limits set were 20 ms a frame on twelve threads up to 60 voxels, and at 100
+voxels by frames of one, and one and a half times `main` at 100 by frames of two.
+All were met here, the one at 100 voxels by frames of one by 1.2 ms, of a mean:
+the median is 17.2, 95 in a hundred are under 24.6 and the worst was 31.8. This is
+a smooth ball, and before the read of what is joined, below: with it, and over
+bumps, that limit is not met. A frame of one is still 2.4 to 4.6 times `main`'s, and one
+of two between a fifth less, at 128 voxels on twelve threads, and 2.9 times.
+
+**Where the time goes**, one frame of one stamp of 100 voxels on one thread,
+summed by probes since taken out: 16 ms the stamp's own blend, which `main` has
+too, 5 the copy of its box, 60 the wider move's arithmetic (47 its first step and
+12 the further ones), 5 the write. So of the causes the operations share it is
+none: it is this operation's own arithmetic, and it was mended there.
+
+**What was done.** (1) A voxel's move is worked out four at a time
+(`brush/reach/frame/wider.rs`). (2) A row of voxels is asked first, by bits, which
+of it stands near enough the surface to move, and a brick further from every
+stamp than the move reaches is not read. (3) The pushes of the values past the
+band's end are made by the core that moved the brick, and only those that cross
+into another brick after it. (4) The sweeps that carry the distance out from the
+blurred surface solve a cell again only where a neighbour of it has changed, as
+the pass of issue 687 does. (5) They are made on another core while the stamp's
+blend is written.
+
+**The surface is the same to the bit** as before that work: the hashes of the
+fields after 60 strokes are equal. `wider_tests.rs` holds the four at a time, brick by
+brick, to every voxel one at a time and then every push, and a test in `way.rs`
+holds the sweeps to sweeps that solve every cell. A brush that smooths and does
+more, and Smooth of the whole body, give `main`'s fields to the bit.
+
+**The read of what is joined, and bumps.** The review of pull request 712 found
+that the move wore a shelf over the ground and filled the gap under a plate, and
+that the table above has no rough ground in it. So the move reads how far each
+cell of its copy is from the stamps through what is joined to them
+(`brush/reach/frame/joined.rs`), and leaves out a brick with no surface in it that
+is joined. By an example since taken out, on the same machine and twelve threads,
+strength 0.5: the mean of a frame in ms before that read (9619a6d2) / with it,
+each timed twice by turns, the load 3.2 to 7.1. The bumps are waves over a ball
+four times the brush's radius, by their height and width in voxels.
+
+| Radius, stamps a frame | Smooth ball | 2 high, 14 wide | 8 high, 14 wide | 8 high, 40 wide |
+|---|---:|---:|---:|---:|
+| 60, one | 7.7, 7.6 / 8.2, 8.2 | 8.9, 10.1 / 9.4, 10.0 | 9.9, 11.2 / 10.4, 10.6 | 9.4, 10.0 / 9.8, 10.3 |
+| 60, two | 15.0, 14.9 / 15.6, 15.5 | 16.4, 19.3 / 17.4, 18.9 | 18.4, 21.0 / 18.8, 20.3 | 17.3, 19.7 / 18.0, 20.1 |
+| 100, one | 18.8, 19.0 / 20.0, 21.3 | 19.8, 23.9 / 20.8, 24.4 | 21.4, 29.2 / 23.3, 27.1 | 20.5, 24.3 / 21.6, 25.4 |
+| 100, two | 33.0, 33.2 / 34.3, 37.0 | 34.6, 40.1 / 35.3, 40.2 | 37.5, 43.4 / 38.7, 44.8 | 35.5, 41.4 / 37.1, 42.8 |
+
+So the read costs 0.4 to 1.9 ms a frame by the first turns; by the second it is
+between 2.1 less and 3.8 more, which is the machine's. At 100 voxels a frame of
+one stamp is at the limit of 20 ms on the smooth ball and past it over any of the
+bumps, where it was at it or past it without the read too. At 60 voxels it is met
+on all of them by one stamp a frame. By two it is at the limit over the bumps 8
+high and 14 wide, with the read and without.
+
+The way was then let run a quarter of the radius further, since a tall lump had
+kept a needle. By turns with the shorter one, on a busier machine (load 5.8 to
+8.6), it costs no more: at 100 voxels by one stamp 30.1 and 24.9 the shorter, 25.2
+and 22.7 the longer. The longer one timed twice more by itself, load 6.1 to 7.5,
+at 100 voxels and one stamp a frame: 21.2 and 22.2 on the smooth ball, 24.7 and
+24.5, 31.0 and 27.8, and 25.3 and 25.9 over the bumps in the table's order. At 60
+voxels and two stamps, 15.5 and 15.7, 19.2 and 24.4, 23.2 and 23.3, 19.4 and 19.1.
+
+The read as first written cost 1 to 3 ms a frame. By timers since taken out, at a
+radius of 100: carrying the way out was 2.9 ms and is 0.85, and reading a cell's
+share, which is done only where something in reach is not joined, was 5.2 and is
+0.73. The one worked out each neighbour's place and asked it of the grid, 26 times
+a cell, and now has a table of them; the other looked round every cell, and now
+only round those with a share to lose, and no further than the first neighbour
+over the surface. Both to the same fields.
+
+The way has since had to be near the straight line as well, so that a shelf is
+kept however near its wall is to the stroke. That costs nothing the clock shows:
+without it / with it, by turns, three times, at 100 voxels and one stamp a frame,
+35.1, 34.9 and 24.9 / 35.3, 35.2 and 22.6 on the smooth ball, and 42.6, 40.9 and
+30.3 / 41.6, 31.7 and 30.8 over the bumps 8 high and 14 wide. The machine
+was busy with other work (load 6.8 to 11.2), so only the difference is to be read
+from these.
+
+- **Not done.** The way carried out beside the stamp's own blend, as the sweeps
+  are, which would take the read off a frame of one stamp.
+- **Not done.** A first stamp made whole inside the edit, which is what keeps
+  `main`'s frames of one so far under these: the move goes past the ball and takes
+  further steps, so every stamp waits for its frame's end. No limit was set at 128
+  voxels, and there a frame of one is 29 ms. Not timed in the application, nor in
+  the browser, which has one thread.
+
 ### A fill's walk through the band (issue 686, 2026-12-24)
 
 Made for what it paints and not for speed: the walk asked the six voxels
@@ -6408,6 +6527,48 @@ their lengths; the window made as many at once before. What the ceiling is asked
 before a resample is what the new bodies come to, and not that the old ones are
 held until they are in place: a quarter of the new at half the voxel, by
 arithmetic. It was so before.
+
+### The merge, the cuts and the revolve beside the window (issue 679, 2026-12-25)
+
+Each was done in the press. Now the press copies the bodies it is of, whose
+bricks are shared; the worker does the work on the copies and meshes them; and
+one frame puts them in the document (`hani-core/src/written.rs`). None of the
+four was under 100 ms on the large model, so none stays in the press.
+`what_the_operations_take`, release, before and after by turns and three times
+over, load 1.5 to 2.3 on a cloud container of four threads (Xeon, 2.1 GHz):
+
+| | Longest message, before, ms | After | Whole, before, ms | After |
+|---|---:|---:|---:|---:|
+| A merge of two bodies | 523, 509, 504 | 9.5, 6.8, 7.1 | 548, 534, 528 | 584, 604, 549 |
+| A revolve | 308, 312, 308 | 3.0, 3.7, 3.3 | 312, 315, 312 | 338, 432, 321 |
+| A drawn cut, a loop | 300, 295, 301 | 6.3, 6.3, 6.2 | 300, 295, 301 | 310, 318, 309 |
+| A straight cut | 156, 153, 154 | 5.4, 5.8, 5.5 | 157, 153, 154 | 180, 184, 180 |
+| A merge of a small body into the large | 23.9, 25.0, 26.6 | 10.4, 7.6, 13.6 | 23.9, 25.0, 26.6 | 31.5, 24.3, 33.7 |
+
+The whole is longer, by some 10 to 120 ms, and why was not looked into. The merges
+after are of three runs by themselves, not by turns, made once their press was
+mended: it was 24.6, 24.9 and 24.9 ms, nearly all of it `Document::merge_plan`,
+which reads the bricks a merge would change to say whether to ask first. It read
+them on one core, and reads them across the cores now. The copy is most of what
+is left of the cuts' longest message, 5.1 of 5.4 ms.
+
+`what_a_stop_takes`, the same machine, two runs, a stop at each tenth of the way
+and the longest of the nine:
+
+| The work | Whole, ms | From the stop to the worker's end, ms, at most |
+|---|---:|---:|
+| A merge of two bodies | 504, 562 | 16.8, 7.2 |
+| A drawn cut, a loop | 301, 322 | 4.8, 3.3 |
+| A straight cut | 152, 151 | 9.5, 9.2 |
+| A revolve | 302, 306 | 1.6, 1.2 |
+| A resample to half the voxel | 527, 488 | 29.4, 28.7 |
+| A resample to twice the voxel | 226, 219 | 4.1, 5.6 |
+| A Smooth of the whole body | 4,272, 4,408 | 33.7, 33.4 |
+
+What the status line says of how far each is was weighed by the same run: at
+half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
+to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
+is weighed with it.
 
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 

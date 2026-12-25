@@ -15,6 +15,8 @@ mod autosave;
 // the save. See `app/writer.rs` and `app/saving.rs`.
 mod saving;
 mod writer;
+// A close that waits for a disk that does not answer.
+mod close_waits;
 // Where the crash net is written, and a refused one kept. See `app/net.rs`.
 mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
@@ -2661,7 +2663,10 @@ impl Hani {
         }
     }
 
-    /// Undo and redo both count as changes.
+    /// Undo and redo both count as changes. Whoever asks for one has made
+    /// room for it beside the copies being written (`app/ceiling.rs`): what
+    /// every message passes, or `Hani::run_puck_button`.
+    ///
     ///
     /// Undoing back to exactly the state that was last saved leaves the flag
     /// set, so the prompt on the way out is a false positive. Telling that case
@@ -2670,7 +2675,6 @@ impl Hani {
     /// invalidated in three more places. Over-prompting costs a click;
     /// under-prompting costs the sculpt.
     fn undo(&mut self) {
-        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -2688,7 +2692,6 @@ impl Hani {
     }
 
     fn redo(&mut self) {
-        self.make_room_to_change(0);
         if !self.settled_for_a_history_step() {
             return;
         }
@@ -3351,8 +3354,10 @@ impl Hani {
                         // (issue 558). Taking it only for what was let go
                         // waits for the close to ask again (issue 568).
                         if self.document_unsaved() {
-                            // One still being written ends with the process.
-                            self.autosave.writer.settle();
+                            // One still being written ends with the process,
+                            // and a disk that does not answer is not waited
+                            // for without end: the net before it stands.
+                            self.autosave.writer.settle_within(autosave::A_NETS_TIME);
                             return flushed.chain(iced::window::close(id));
                         }
                         return flushed.chain(self.close_for_good(id));
@@ -4158,6 +4163,7 @@ impl Hani {
                 if cfg!(target_arch = "wasm32") && !crate::web::window_buttons() => {}
             Message::CloseRequested(id) => return self.guard(PendingAction::Quit(id)),
             Message::ConfirmAnswered(choice) => return self.answer_confirm(choice),
+            Message::CloseAnswered(choice) => return self.close_answered(choice),
             Message::SavedThenContinue(path) => {
                 let Some(path) = path else {
                     // The save dialog was dismissed. That is not an answer to

@@ -1761,7 +1761,7 @@ impl Document {
     }
 
     /// Whether every body really is on the document's lattice.
-    fn lattice_agrees(&self) -> bool {
+    pub(crate) fn lattice_agrees(&self) -> bool {
         self.bodies().all(|(_, volume)| volume.voxel_size() == self.voxel_size)
     }
 

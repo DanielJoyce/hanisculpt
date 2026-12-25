@@ -62,6 +62,7 @@ use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::outline::{EdgeTree, Table};
+use crate::progress::{Progress, Steps, Stretch};
 use crate::shell::{settled, voxel_of};
 use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
@@ -148,29 +149,51 @@ fn ring(profile: &[Vec2], tolerance: f32) -> Result<Vec<Vec2>, RevolveError> {
 }
 
 /// The solid a revolve makes, at `voxel_size`, every brick marked dirty.
+///
+/// For a caller that has nothing to do until it is done. One that has does the
+/// two halves of it: [`spinning`], which says what is refused, and then
+/// [`Spinning::spun`] on another thread.
 #[contracts::debug_requires(voxel_size > 0.0 && voxel_size.is_finite())]
 #[contracts::debug_requires(how.origin.is_finite() && how.axis.is_finite())]
 #[contracts::debug_requires(how.profile.iter().all(|p| p.is_finite()))]
-#[contracts::debug_ensures(ret.as_ref().map_or(true, |made| made.brick_count() > 0
-    && made.voxel_size() == voxel_size))]
 pub fn revolve(voxel_size: f32, how: &Revolve) -> Result<Volume, RevolveError> {
+    let spinning = spinning(voxel_size, how)?;
+    Ok(spinning.spun(Progress::default().whole()).expect("nobody stopped it"))
+}
+
+/// A revolve that will make a solid, and what its voxels are read from.
+pub struct Spinning {
+    voxel_size: f32,
+    origin: Vec3,
+    axis: Vec3,
+    /// The meridian section: how far it reaches from the axis, and from where
+    /// to where along it.
+    section: EdgeTree,
+    reach: f32,
+    along: (f32, f32),
+    table: Table,
+}
+
+/// What a revolve would be made from, or why it makes nothing: short beside
+/// the making of it.
+#[contracts::debug_requires(voxel_size > 0.0 && voxel_size.is_finite())]
+pub fn spinning(voxel_size: f32, how: &Revolve) -> Result<Spinning, RevolveError> {
     if how.closed {
         if how.profile.len() < 3 {
             return Err(RevolveError::TooShort);
         }
         let ring = ring(&how.profile, voxel_size * 0.5)?;
-        return spun(voxel_size, how, &EdgeTree::beside_axis(ring));
+        return section_of(voxel_size, how, EdgeTree::beside_axis(ring));
     }
     if how.profile.len() < 2 {
         return Err(RevolveError::TooShort);
     }
-    spun(voxel_size, how, &EdgeTree::new(outline(&how.profile)))
+    section_of(voxel_size, how, EdgeTree::new(outline(&how.profile)))
 }
 
-/// The solid of the meridian section `section` bounds, spun about `how`'s
-/// axis. A ring is refused when no grid point of the table is half a voxel
+/// The meridian section `section` bounds, to be spun about `how`'s axis. A ring is refused when no grid point of the table is half a voxel
 /// deep in it: of no width anywhere, it would spin into a hairline.
-fn spun(voxel_size: f32, how: &Revolve, section: &EdgeTree) -> Result<Volume, RevolveError> {
+fn section_of(voxel_size: f32, how: &Revolve, section: EdgeTree) -> Result<Spinning, RevolveError> {
     let polygon = section.points();
     let axis = how.axis.try_normalize().unwrap_or(Vec3::Y);
     let reach = polygon.iter().fold(0.0f32, |most, p| most.max(p.x.abs()));
@@ -179,10 +202,9 @@ fn spun(voxel_size: f32, how: &Revolve, section: &EdgeTree) -> Result<Volume, Re
     if reach < voxel_size {
         return Err(RevolveError::TooThin);
     }
-    let band = NARROW_BAND * voxel_size;
-    let margin = band + 2.0 * voxel_size;
+    let margin = margin(voxel_size);
     let table = Table::new(
-        section,
+        &section,
         Vec2::new(0.0, low_h - margin),
         Vec2::new(reach + margin, high_h + margin),
         voxel_size * 0.5,
@@ -191,72 +213,99 @@ fn spun(voxel_size: f32, how: &Revolve, section: &EdgeTree) -> Result<Volume, Re
     if how.closed && table.least() > -0.5 * voxel_size {
         return Err(RevolveError::TooThin);
     }
-    // Where a point is in the half plane: how far from the axis, and along it.
-    let place = |world: Vec3| {
-        let q = world - how.origin;
-        let h = q.dot(axis);
-        Vec2::new((q - h * axis).length(), h)
-    };
+    let along = (low_h, high_h);
+    Ok(Spinning { voxel_size, origin: how.origin, axis, section, reach, along, table })
+}
 
-    // The box round a cylinder of radius `reach + margin` along the axis.
-    let middle = how.origin + axis * (low_h + high_h) * 0.5;
-    let half_length = (high_h - low_h) * 0.5 + margin;
-    let radius = reach + margin;
-    let extent = Vec3::new(
-        radius * (1.0 - axis.x * axis.x).max(0.0).sqrt() + half_length * axis.x.abs(),
-        radius * (1.0 - axis.y * axis.y).max(0.0).sqrt() + half_length * axis.y.abs(),
-        radius * (1.0 - axis.z * axis.z).max(0.0).sqrt() + half_length * axis.z.abs(),
-    );
-    let first = BrickCoord::containing(((middle - extent) / voxel_size).floor().as_ivec3()).0;
-    let last = BrickCoord::containing(((middle + extent) / voxel_size).ceil().as_ivec3()).0;
-    let mut coords = Vec::new();
-    for z in first.z..=last.z {
-        for y in first.y..=last.y {
-            for x in first.x..=last.x {
-                coords.push(BrickCoord::new(x, y, z));
-            }
-        }
-    }
-    let half_diagonal = (BRICK_DIM as f32 * 0.5) * 3f32.sqrt() * voxel_size;
-    let _visiting = tally::during(Part::Visiting(Grid::Field));
-    let built: Vec<(BrickCoord, Brick)> = coords
-        .par_iter()
-        .filter_map(|&coord| {
-            let origin = coord.origin();
-            let centre =
-                (origin.as_vec3() + Vec3::splat((BRICK_DIM as f32 - 1.0) * 0.5)) * voxel_size;
-            let middle = section.signed_distance(place(centre));
-            // A distance changes no faster than the point does; the table's
-            // error, under half a voxel, is in the slack.
-            if middle - half_diagonal >= band + voxel_size {
-                return None;
-            }
-            if middle + half_diagonal <= -band - voxel_size {
-                return Some((coord, Brick::Uniform(INSIDE)));
-            }
-            let mut brick = Brick::dense_filled(OUTSIDE);
-            let data = brick.make_dense();
-            for z in (0..BRICK_DIM).step_by(BLOCK) {
-                for y in (0..BRICK_DIM).step_by(BLOCK) {
-                    for x in (0..BRICK_DIM).step_by(BLOCK) {
-                        fill_block(data, origin, [x, y, z], voxel_size, |world| {
-                            table.at(place(world))
-                        });
-                    }
+/// How far round the section, in millimetres, voxels are not all outside.
+fn margin(voxel_size: f32) -> f32 {
+    NARROW_BAND * voxel_size + 2.0 * voxel_size
+}
+
+impl Spinning {
+    /// The solid, every brick marked dirty, saying in `telling` how far it is.
+    /// `None` if it was stopped. There are always voxels of it: those beside
+    /// the section's own points are in the band.
+    #[contracts::debug_ensures(telling.is_over())]
+    #[contracts::debug_ensures(ret.as_ref().is_none_or(|made| made.brick_count() > 0
+        && made.voxel_size() == self.voxel_size))]
+    pub fn spun(&self, telling: Stretch<'_>) -> Option<Volume> {
+        let Self { voxel_size, origin: from, axis, ref section, reach, along, ref table } = *self;
+        let (low_h, high_h) = along;
+        let band = NARROW_BAND * voxel_size;
+        let margin = margin(voxel_size);
+        // Where a point is in the half plane: how far from the axis, and along it.
+        let place = |world: Vec3| {
+            let q = world - from;
+            let h = q.dot(axis);
+            Vec2::new((q - h * axis).length(), h)
+        };
+
+        // The box round a cylinder of radius `reach + margin` along the axis.
+        let middle = from + axis * (low_h + high_h) * 0.5;
+        let half_length = (high_h - low_h) * 0.5 + margin;
+        let radius = reach + margin;
+        let extent = Vec3::new(
+            radius * (1.0 - axis.x * axis.x).max(0.0).sqrt() + half_length * axis.x.abs(),
+            radius * (1.0 - axis.y * axis.y).max(0.0).sqrt() + half_length * axis.y.abs(),
+            radius * (1.0 - axis.z * axis.z).max(0.0).sqrt() + half_length * axis.z.abs(),
+        );
+        let first = BrickCoord::containing(((middle - extent) / voxel_size).floor().as_ivec3()).0;
+        let last = BrickCoord::containing(((middle + extent) / voxel_size).ceil().as_ivec3()).0;
+        let mut coords = Vec::new();
+        for z in first.z..=last.z {
+            for y in first.y..=last.y {
+                for x in first.x..=last.x {
+                    coords.push(BrickCoord::new(x, y, z));
                 }
             }
-            settled(brick).map(|brick| (coord, brick))
-        })
-        .collect();
-    if built.is_empty() {
-        return Err(RevolveError::TooThin);
+        }
+        let half_diagonal = (BRICK_DIM as f32 * 0.5) * 3f32.sqrt() * voxel_size;
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
+        // One more, for the bricks put together.
+        let steps = Steps::new(telling, coords.len() + 1);
+        let built: Vec<(BrickCoord, Brick)> = coords
+            .par_iter()
+            .filter(|_| steps.goes_on())
+            .inspect(|_| steps.step(1))
+            .filter_map(|&coord| {
+                let origin = coord.origin();
+                let centre =
+                    (origin.as_vec3() + Vec3::splat((BRICK_DIM as f32 - 1.0) * 0.5)) * voxel_size;
+                let middle = section.signed_distance(place(centre));
+                // A distance changes no faster than the point does; the table's
+                // error, under half a voxel, is in the slack.
+                if middle - half_diagonal >= band + voxel_size {
+                    return None;
+                }
+                if middle + half_diagonal <= -band - voxel_size {
+                    return Some((coord, Brick::Uniform(INSIDE)));
+                }
+                let mut brick = Brick::dense_filled(OUTSIDE);
+                let data = brick.make_dense();
+                for z in (0..BRICK_DIM).step_by(BLOCK) {
+                    for y in (0..BRICK_DIM).step_by(BLOCK) {
+                        for x in (0..BRICK_DIM).step_by(BLOCK) {
+                            fill_block(data, origin, [x, y, z], voxel_size, |world| {
+                                table.at(place(world))
+                            });
+                        }
+                    }
+                }
+                settled(brick).map(|brick| (coord, brick))
+            })
+            .collect();
+        if !steps.goes_on() {
+            return None;
+        }
+        let mut volume = Volume::new(voxel_size);
+        for (coord, brick) in built {
+            volume.insert_brick(coord, brick);
+        }
+        volume.mark_everything_dirty();
+        steps.step(1);
+        Some(volume)
     }
-    let mut volume = Volume::new(voxel_size);
-    for (coord, brick) in built {
-        volume.insert_brick(coord, brick);
-    }
-    volume.mark_everything_dirty();
-    Ok(volume)
 }
 
 /// The voxels of one block of the brick at `origin`, its first at `first`,
@@ -335,6 +384,24 @@ mod tests {
         for coord in one.brick_coords() {
             let corner = coord.origin();
             assert_eq!(one.sample_voxel(corner), other.sample_voxel(corner));
+        }
+    }
+
+    /// A stop is heard before the next brick, and gives nothing half made.
+    #[test]
+    fn a_stop_is_heard_between_two_bricks() {
+        let how = Revolve {
+            origin: Vec3::ZERO,
+            axis: Vec3::Y,
+            profile: vec![Vec2::new(20.0, -20.0), Vec2::new(20.0, 20.0)],
+            closed: false,
+        };
+        let spinning = spinning(0.25, &how).expect("a solid");
+        for at in [1, 300, 600, 900] {
+            let progress = Progress::that_stops_at(at);
+            assert!(spinning.spun(progress.whole()).is_none(), "at {at}");
+            // Those begun on the other cores are told.
+            assert!(progress.thousandths() <= at + 100, "on to {}", progress.thousandths());
         }
     }
 

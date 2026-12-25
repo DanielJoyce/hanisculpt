@@ -286,6 +286,7 @@ fn a_line_with_a_key_before_the_release(app: &mut Hani, character: &str) {
     pointer(app, PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
     update(app, key(character));
     pointer(app, PointerEvent::Released { button: crate::message::PointerButton::Left });
+    land_what_was_begun(app);
 }
 
 /// Part's line under way in Transform, and a key pressed before the

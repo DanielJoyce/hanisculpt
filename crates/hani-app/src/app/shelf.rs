@@ -427,13 +427,13 @@ impl Hani {
                 Reply {
                     label: "Replace",
                     what: "Save, and lose the sculpt that has the name",
-                    sends: Message::Shelf(ShelfMessage::ReplaceTaken),
+                    sends: Some(Message::Shelf(ShelfMessage::ReplaceTaken)),
                     style: theme::danger_button,
                 },
                 Reply {
                     label: "Cancel",
                     what: "Back to the name",
-                    sends: Message::Shelf(ShelfMessage::NameAgain),
+                    sends: Some(Message::Shelf(ShelfMessage::NameAgain)),
                     style: theme::tool_button,
                 },
             ],

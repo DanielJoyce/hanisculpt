@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 2e32449e3037d17513a9f565cd711f0f326f19080bde5f888fde2aabeffbb9d2 # shrinks to strength = 0.8898832, radius = 15.078482, pressure = 0.9193581, angle = 0.0037036808, across = 5.644697
+cc 3df7b3ffe45cca4366ba1252714af89d0e9fbf8b02ca87fb0d47a5b8402aa6ac # shrinks to strength = 0.9149479, radius = 16.424265, pressure = 0.77932733, angle = 0.0, across = 7.4335346

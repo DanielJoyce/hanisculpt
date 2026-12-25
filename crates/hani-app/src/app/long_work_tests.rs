@@ -31,7 +31,7 @@ const COARSER: f32 = 2.0 * super::super::VOXEL_SIZE_MM;
 /// Two bodies in one place, the first in hand: a small ball with a stroke, a
 /// mask and paint, a copy of it, and another stroke on the first. With
 /// entries to undo.
-fn two_bodies() -> Hani {
+pub(super) fn two_bodies() -> Hani {
     let mut app = with_ball(6.0);
     app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
     stroke(&mut app, 0.0);
@@ -52,21 +52,21 @@ fn two_bodies() -> Hani {
     app
 }
 
-fn pointer(app: &mut Hani, event: PointerEvent) {
+pub(super) fn pointer(app: &mut Hani, event: PointerEvent) {
     update(app, Message::Pointer(event));
 }
 
-fn button_down(app: &mut Hani, at: Vector) {
+pub(super) fn button_down(app: &mut Hani, at: Vector) {
     pointer(app, PointerEvent::Moved { position: at, size: SIZE });
     pointer(app, PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
 
-fn button_up(app: &mut Hani) {
+pub(super) fn button_up(app: &mut Hani) {
     pointer(app, PointerEvent::Released { button: PointerButton::Left });
 }
 
 /// A press and a release of the brush in hand, `across` from the middle.
-fn stroke(app: &mut Hani, across: f32) {
+pub(super) fn stroke(app: &mut Hani, across: f32) {
     let before = app.history.revision();
     button_down(app, centre_of_viewport() + Vector::new(across, 0.0));
     button_up(app);
@@ -77,14 +77,14 @@ fn stroke(app: &mut Hani, across: f32) {
 }
 
 /// The other body than the one in hand.
-fn another(app: &Hani) -> NodeId {
+pub(super) fn another(app: &Hani) -> NodeId {
     let mut ids = app.doc.bodies().map(|(id, _)| id);
     ids.find(|id| *id != app.doc.active()).expect("two bodies")
 }
 
 /// The document as the file of it: every body's field, mask and layers, the
 /// rows and the voxel size.
-fn in_a_file(app: &Hani) -> Vec<u8> {
+pub(super) fn in_a_file(app: &Hani) -> Vec<u8> {
     let mut bytes = Vec::new();
     let state = app.project_state();
     hani_core::project::write(&mut bytes, &app.doc, &state).expect("written in memory");
@@ -93,7 +93,7 @@ fn in_a_file(app: &Hani) -> Vec<u8> {
 
 /// What the renderer has been told to draw since this was last asked: the
 /// last mesh of each brick of each body.
-fn drawn(app: &Hani) -> BTreeMap<(NodeId, BrickCoord), Vec<u8>> {
+pub(super) fn drawn(app: &Hani) -> BTreeMap<(NodeId, BrickCoord), Vec<u8>> {
     let mut drawn = BTreeMap::new();
     app.shared.drain_pending_for_tests(|body, coord, mesh| {
         drawn.insert((body, coord), mesh_bytes(mesh));
@@ -111,14 +111,14 @@ fn resampling(app: &mut Hani) -> Hold {
 
 /// Let the worker go, wait for its answer, and send the one frame that takes
 /// it.
-fn let_it_land(app: &mut Hani, hold: Hold) {
+pub(super) fn let_it_land(app: &mut Hani, hold: Hold) {
     drop(hold);
     settle_long_work(app);
 }
 
 /// The next frame ends the work and says why, with its worker still held.
 #[track_caller]
-fn it_ends_now(app: &mut Hani, says: &str) {
+pub(super) fn it_ends_now(app: &mut Hani, says: &str) {
     assert!(asks_for_frames(app), "no frame would come to end it");
     update(app, Message::Frame);
     assert!(!app.long_work.is_running(), "it goes on: {}", app.status);
@@ -128,7 +128,7 @@ fn it_ends_now(app: &mut Hani, says: &str) {
 /// Let the worker go and have its answer come, with a frame after it, while
 /// something it has to wait for is up: it is still to land, and asks for no
 /// frame till then.
-fn let_it_come_and_wait(app: &mut Hani, hold: Hold) {
+pub(super) fn let_it_come_and_wait(app: &mut Hani, hold: Hold) {
     drop(hold);
     app.long_work.wait_for_the_answer();
     update(app, Message::Frame);
@@ -143,7 +143,7 @@ fn asks_for_frames(app: &Hani) -> bool {
 }
 
 /// What it waited for is over: it asks for a frame, and that one takes it.
-fn it_lands_now(app: &mut Hani) {
+pub(super) fn it_lands_now(app: &mut Hani) {
     assert!(asks_for_frames(app), "no frame would come to take it");
     update(app, Message::Frame);
     let waits = app.long_work.is_running() || app.long_work.put_by.is_some();
@@ -160,7 +160,7 @@ fn it_took(app: &mut Hani, time: Duration) {
 }
 
 /// One of the workbench's buttons.
-fn bench(app: &mut Hani, message: WorkbenchMessage) {
+pub(super) fn bench(app: &mut Hani, message: WorkbenchMessage) {
     update(app, Message::Workbench(message));
 }
 
@@ -749,7 +749,7 @@ fn in_two_pieces() -> Hani {
     update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
     let upper = app.doc.nodes()[0].id;
     update(&mut app, Message::BodySelected(upper));
-    update(&mut app, Message::BodyMergedDown);
+    merge_down(&mut app);
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
     resampled_to(&mut app, COARSER);
     app

@@ -8,8 +8,8 @@
 
 use super::super::adding::Insert;
 use super::super::test_support::{
-    SIZE, app, centre_of_viewport, drag_holding, key_down, key_up, most_covered, painted,
-    same_field, update,
+    SIZE, app, centre_of_viewport, drag_holding, key_down, key_up, land_what_was_begun,
+    most_covered, painted, same_field, update,
 };
 use super::super::{DragKind, Hani, Tool};
 use crate::message::{
@@ -190,6 +190,7 @@ fn a_cut_taken_up_under_a_held_s_cuts() {
     let cut = |app: &mut Hani| {
         let (from, to) = (Vector::new(SIZE.x * 0.1, middle.y), Vector::new(SIZE.x * 0.9, middle.y));
         press_drag_release(app, from, to);
+        land_what_was_begun(app);
     };
 
     let mut held = started();

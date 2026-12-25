@@ -286,6 +286,15 @@ impl Meter {
         self.reads(app);
     }
 
+    /// What a press began beside the window (`app/long_work.rs`), waited for,
+    /// and the frame that puts it in place.
+    fn lands(&mut self, app: &mut Hani) {
+        assert!(app.long_work.is_running(), "nothing was begun: {}", app.status);
+        self.waits(app, |app| app.long_work.wait_for_the_answer());
+        self.say(app, Message::Frame);
+        assert!(!app.long_work.is_running(), "it waits: {}", app.status);
+    }
+
     fn does(&mut self, app: &mut Hani, what: &str, work: impl FnOnce(&mut Hani)) {
         tally::spent();
         let began = Instant::now();
@@ -508,60 +517,34 @@ fn operations() -> Vec<Operation> {
         on(
             "A straight cut",
             |app| cut_taken_up(app, Shape::Line),
-            |app, meter| meter.drags(app, &moves((250.0, 300.0), (30.0, 0.0), 10)),
+            |app, meter| {
+                cuts_straight(app, meter);
+                meter.lands(app);
+            },
         ),
         on(
             "A drawn cut, a loop",
             |app| cut_taken_up(app, Shape::Freehand),
-            |app, meter| meter.drags(app, &round_the_middle()),
-        ),
-        on(
-            "A revolve",
-            |app| {
-                update(app, Message::Revolve(RevolveMessage::Armed(true)));
-                update(app, Message::Sketch(SketchMessage::RevolveEdit(false)));
-            },
             |app, meter| {
-                let bodies = app.doc.body_count();
-                let axis = app.revolve_axis_x().unwrap_or(400.0);
-                meter.drags(app, &moves((axis + 100.0, 150.0), (0.0, 10.0), 30));
-                assert_eq!(app.doc.body_count(), bodies + 1, "not spun: {}", app.status);
+                meter.drags(app, &round_the_middle());
+                meter.lands(app);
             },
         ),
-        on(
-            "A merge of two bodies",
-            |app| {
-                chosen(app, Insert::Shape(Form::Ball));
-                update(app, Message::Add(AddMessage::SeparateToggled(true)));
-                let points = moves((400.0, 300.0), (30.0, 0.0), 5);
-                press(app, points[0]);
-                for position in points {
-                    let moved = PointerEvent::Moved { position, size: SIZE };
-                    update(app, Message::Pointer(moved));
-                    update(app, Message::Frame);
-                }
-                release(app);
-                update(app, Message::Add(AddMessage::Chosen(None)));
-                assert_eq!(app.doc.body_count(), 2, "{}", app.status);
-                // The large body into the small one: a new body goes in below,
-                // and a merge goes down, so this is the way it is without the
-                // rows being put in another order first.
-                let upper = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(upper));
-            },
-            merges,
-        ),
+        on("A revolve", a_revolve_armed, |app, meter| {
+            let bodies = app.doc.body_count();
+            revolves(app, meter);
+            meter.lands(app);
+            assert_eq!(app.doc.body_count(), bodies + 1, "not spun: {}", app.status);
+        }),
+        on("A merge of two bodies", two_large_bodies, merges),
         Operation {
             voxel: 2.0 * FINE,
             ..on(
                 "A resample to half the voxel",
                 |_| {},
                 |app, meter| {
-                    // Beside the window (`app/long_work.rs`): the press, the
-                    // worker, and the frame that puts what it made in place.
                     meter.say(app, Message::Resample(FINE));
-                    meter.waits(app, |app| app.long_work.wait_for_the_answer());
-                    meter.say(app, Message::Frame);
+                    meter.lands(app);
                     assert_eq!(app.doc.voxel_size(), FINE, "{}", app.status);
                 },
             )
@@ -688,11 +671,50 @@ fn a_small_body_above(app: &mut Hani) {
     app.remesh_dirty();
 }
 
-fn merges(app: &mut Hani, meter: &mut Meter) {
+fn cuts_straight(app: &mut Hani, meter: &mut Meter) {
+    meter.drags(app, &moves((250.0, 300.0), (30.0, 0.0), 10));
+}
+
+fn a_revolve_armed(app: &mut Hani) {
+    update(app, Message::Revolve(RevolveMessage::Armed(true)));
+    update(app, Message::Sketch(SketchMessage::RevolveEdit(false)));
+}
+
+fn revolves(app: &mut Hani, meter: &mut Meter) {
+    let axis = app.revolve_axis_x().unwrap_or(400.0);
+    meter.drags(app, &moves((axis + 100.0, 150.0), (0.0, 10.0), 30));
+}
+
+fn two_large_bodies(app: &mut Hani) {
+    chosen(app, Insert::Shape(Form::Ball));
+    update(app, Message::Add(AddMessage::SeparateToggled(true)));
+    let points = moves((400.0, 300.0), (30.0, 0.0), 5);
+    press(app, points[0]);
+    for position in points {
+        let moved = PointerEvent::Moved { position, size: SIZE };
+        update(app, Message::Pointer(moved));
+        update(app, Message::Frame);
+    }
+    release(app);
+    update(app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+    // The large body into the small one: a new body goes in below,
+    // and a merge goes down, so this is the way it is without the
+    // rows being put in another order first.
+    let upper = app.doc.nodes()[0].id;
+    update(app, Message::BodySelected(upper));
+}
+
+fn merge_begun(app: &mut Hani, meter: &mut Meter) {
     meter.say(app, Message::BodyMergedDown);
     if app.pending_merge.is_some() {
         meter.say(app, Message::BodyMergeConfirmed);
     }
+}
+
+fn merges(app: &mut Hani, meter: &mut Meter) {
+    merge_begun(app, meter);
+    meter.lands(app);
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
 }
 
@@ -938,21 +960,48 @@ fn what_strokes_take_beside_long_work() {
 fn what_a_stop_takes() {
     println!("| The work | Whole, ms | Says, % at each tenth of it | A stop at each, ms |");
     println!("|---|---|---|---|");
-    for (name, voxel, press) in [
-        ("A resample to half the voxel", 2.0 * FINE, Message::Resample(FINE)),
-        ("A resample to twice the voxel", FINE, Message::Resample(2.0 * FINE)),
-        ("A Smooth of the whole body", FINE, Message::SmoothBody(SmoothBodyMessage::Applied)),
-    ] {
-        let mut app = model(voxel, true);
+    type Step = fn(&mut Hani);
+    type Press = fn(&mut Hani, &mut Meter);
+    let nothing: Step = |_| {};
+    let works: [(&str, f32, Step, Press); 7] = [
+        ("A resample to half the voxel", 2.0 * FINE, nothing, |app, meter| {
+            meter.say(app, Message::Resample(FINE));
+        }),
+        ("A resample to twice the voxel", FINE, nothing, |app, meter| {
+            meter.say(app, Message::Resample(2.0 * FINE));
+        }),
+        ("A Smooth of the whole body", FINE, nothing, |app, meter| {
+            meter.say(app, Message::SmoothBody(SmoothBodyMessage::Applied));
+        }),
+        ("A merge of two bodies", FINE, two_large_bodies, merge_begun),
+        (
+            "A drawn cut, a loop",
+            FINE,
+            |app| cut_taken_up(app, Shape::Freehand),
+            |app, meter| {
+                meter.drags(app, &round_the_middle());
+            },
+        ),
+        ("A straight cut", FINE, |app| cut_taken_up(app, Shape::Line), cuts_straight),
+        ("A revolve", FINE, a_revolve_armed, revolves),
+    ];
+    for (name, voxel, ready, press) in works {
+        // Each on a model of its own: some put down the tool they are begun by.
+        let begin = || {
+            let mut app = model(voxel, true);
+            ready(&mut app);
+            let mut meter = Meter::timing(&app);
+            press(&mut app, &mut meter);
+            assert!(app.long_work.is_running(), "{name}: {}", app.status);
+            app
+        };
+        let mut app = begin();
         let begun = Instant::now();
-        update(&mut app, press.clone());
         app.long_work.wait_for_the_answer();
         let whole = begun.elapsed();
-        update(&mut app, Message::LongWorkStopped);
-        let mut app = model(voxel, true);
         let (mut says, mut took) = (Vec::new(), Vec::new());
         for tenth in 1..10 {
-            update(&mut app, press.clone());
+            let mut app = begin();
             let progress = app.long_work.watched().expect("it runs");
             std::thread::sleep(whole * tenth / 10);
             says.push(progress.thousandths() / 10);
