@@ -3377,7 +3377,14 @@ impl Hani {
                             // One still being written ends with the process,
                             // and a disk that does not answer is not waited
                             // for without end: the net before it stands.
-                            self.autosave.writer.settle_within(autosave::A_NETS_TIME);
+                            // Only the log can say so: the new build runs
+                            // already, and this window goes.
+                            if !self.autosave.writer.settle_within(autosave::A_NETS_TIME) {
+                                log::warn!(
+                                    "closed for the update with an autosave not written after {} s",
+                                    autosave::A_NETS_TIME.as_secs()
+                                );
+                            }
                             return flushed.chain(lifecycle::close_the_window());
                         }
                         return flushed.chain(self.close_for_good());

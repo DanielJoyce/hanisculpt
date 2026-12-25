@@ -64,22 +64,33 @@ impl Hani {
         if !self.saves.under_way() {
             return None;
         }
-        let prompted = || self.confirm.as_ref().and_then(super::PendingAction::closes);
-        let held = self.saves.held().iter().find_map(|message| match message {
+        let held = self.saves.held().iter().find_map(|message| self.window_closed_by(message));
+        held.or_else(|| self.saves.go_on().then(|| self.window_the_prompt_closes()).flatten())
+    }
+
+    /// The window that `message` closes once no save is under way.
+    pub(super) fn window_closed_by(&self, message: &Message) -> Option<Id> {
+        match message {
             Message::CloseRequested(id)
             | Message::UpdateInstallRequested(id)
             | Message::UpdateInstalled(id, _) => Some(*id),
-            Message::ConfirmAnswered(ConfirmChoice::Discard) => prompted(),
+            Message::ConfirmAnswered(ConfirmChoice::Discard) => self.window_the_prompt_closes(),
             _ => None,
-        });
-        held.or_else(|| self.saves.go_on().then(prompted).flatten())
+        }
     }
 
-    /// Something was asked for that waits for the saves. If it closes the
-    /// window its wait begins; asked again after a long one, the card is up
-    /// at once.
-    pub(super) fn note_a_close_that_waits(&mut self) {
-        if self.window_waiting_to_close().is_none() {
+    /// The window that closes as what the unsaved-work prompt asks about is
+    /// done.
+    pub(super) fn window_the_prompt_closes(&self) -> Option<Id> {
+        self.confirm.as_ref().and_then(super::PendingAction::closes)
+    }
+
+    /// Something was asked for that waits for the saves and `closes` that
+    /// window, if any. Its wait begins; asked again after a long one, the
+    /// card is up at once. What closes none, *New* or *Open* say, leaves a
+    /// card put away where it is.
+    pub(super) fn note_a_close_that_waits(&mut self, closes: Option<Id>) {
+        if closes.is_none() || self.window_waiting_to_close().is_none() {
             return;
         }
         self.saves.close = match self.saves.close {

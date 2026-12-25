@@ -236,6 +236,10 @@ fn a_close_told_to_wait_closes_once_the_save_is_down() {
         assert!(!it.app.offers_to_close(), "escape {escape}: the card stayed");
         update(&mut it.app, Message::Wake);
         assert!(!it.app.offers_to_close(), "escape {escape}: it came back unasked");
+        for (what, asked) in [("New", Message::NewSculpt), ("Open", Message::OpenRequested)] {
+            it.send(asked);
+            assert!(!it.app.offers_to_close(), "escape {escape}: {what} closes nothing");
+        }
         it.send(Message::CloseRequested(id));
         assert!(it.app.offers_to_close(), "escape {escape}: asked again, it was not offered");
         drop(held);
@@ -301,6 +305,24 @@ fn a_close_makes_no_room_beside_a_save() {
     assert!(answered(&mut it, CloseChoice::Close));
     assert!(!over.load(Ordering::Acquire), "the disk was waited for");
     it.app.autosave.writer.settle_or_fail();
+}
+
+/// An update in place closes the window on work in no file once the autosave
+/// of it that is being written is down, and not before.
+#[test]
+fn an_update_in_place_waits_for_the_autosave_of_unsaved_work() {
+    let mut it = Running::new("close-update-net");
+    let held = HeldBack::of(&it.app);
+    let _ = it.app.begin_autosave();
+    assert!(it.app.document_unsaved() && it.app.autosave.in_flight() && !wrote_a_net(&it.app));
+    let disk = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(held);
+    });
+    let task = it.app.update(Message::UpdateInstalled(iced::window::Id::unique(), Ok(2)));
+    assert!(wrote_a_net(&it.app), "it closed without the autosave");
+    assert!(closes(task), "the window did not close");
+    disk.join().unwrap();
 }
 
 /// An autosave that nobody wants any more, on a disk that does not answer,
