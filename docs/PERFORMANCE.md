@@ -4642,7 +4642,8 @@ request 771, 82 s of processor time to 35, and then the twelve of the sketches,
 profile, a cloud container of four processors, a load of 2 to 3). On the
 runner's reference processor the suite took 637 s in one job before the six and
 581 s in one after them. The cap is 800 s: the 581 s with room for a runner 34
-in a hundred slower, and some 20 s over (arithmetic).
+in a hundred slower, and some 20 s over (arithmetic). Another job, on an EPYC
+9V74, was 615 of the same seconds by that processor's factor (arithmetic too).
 
 What the sketch tests spent was not the ball's size. A case with a closed line
 took some 0.6 s, of which 0.18 s was 19,000 rays cast to find the points it is
@@ -6900,3 +6901,78 @@ So the search for what takes paint runs across the cores, for the stamping
 brushes too, which share it. For those it is level: `what_carrying_paint_costs`,
 two runs of each, 0.04 ms an event on one core and 0.08 across them at 3 mm, and
 0.10 against 0.06 and 0.09 at 10 mm.
+
+### The relief under a brush at a new place (issue 772, 2026-12-25)
+
+The sponge and the drybrush show what they would catch from the rolling ball's
+relief, which is worked out beside the window at each new place. The preview came
+20 to 120 ms late, and at 0.15 mm a voxel the window's thread was held for up to
+22 ms at a time.
+
+**Where it went**, by clocks in `paint/far_field.rs` that are not kept:
+
+- *Late:* the three floods of a job were 75 to 85% of it. Each node looked at 26
+  others a pass, and for each looked up a point among tens of thousands. The
+  bricks are shared and not copied, so copying was nothing. The voxels asked for
+  beyond the ring are the ball's own margin, and are needed.
+- *Held:* not the preview, 0.1 to 6 ms, but the question of which bricks a job
+  reads, 12 to 15 ms: for each brick of the body, a look for each of the hundreds
+  of places a chunk could be in.
+
+So it was the relief's own arithmetic, which every reader of it pays, and it is
+mended there.
+
+**What changed:** a node keeps the place of its point beside the point's number,
+and four nodes in a row are measured together; a block and what is round it are
+gathered into one piece first, so that a row is never in two. The blocks a flood
+covers are listed by the span each point's band covers, across the cores. A brick
+is held against the box round all the chunks, and then against the chunks
+themselves where they are fewer than the places. **No reading changed by a bit:**
+every depth over 21 cases (a figure at 0.25 and 0.1 mm, a ball at 0.15, seven
+balls each, whole and in pieces), before and after, by a comparison that is not
+kept.
+
+`HANI_SHAPE_HOVER=1 cargo run --release -p hani-core --example shape_costs`: 40
+places 2 mm apart round a 30 mm ball, 4 processors, load 3. The middle of three
+runs, before / after, ms. The last column is the most of the three:
+
+| Voxel | Ring | Late, median | Late, most | The window's thread held, most |
+|---:|---:|---:|---:|---:|
+| 0.25 mm | 0.5 mm | 20 / 8 | 25 / 11 | 3.3 / 0.5 |
+| 0.25 mm | 1 mm | 24 / 10 | 35 / 15 | 3.1 / 0.6 |
+| 0.25 mm | 2 mm | 36 / 17 | 50 / 25 | 5.5 / 1.1 |
+| 0.25 mm | 5 mm | 60 / 26 | 75 / 35 | 6.0 / 3.8 |
+| 0.15 mm | 0.5 mm | 24 / 8 | 34 / 12 | 11.8 / 0.5 |
+| 0.15 mm | 1 mm | 47 / 17 | 59 / 22 | 21.9 / 1.0 |
+| 0.15 mm | 2 mm | 112 / 37 | 142 / 49 | 22.2 / 4.0 |
+| 0.15 mm | 5 mm | 52 / 27 | 87 / 37 | 10.8 / 8.6 |
+
+The other readers, by `HANI_SHAPE_ROUND_THREE=1` on the figure at 0.1 mm, two
+runs of each, load 2 to 3:
+
+| | Before | After |
+|---|---:|---:|
+| The whole body, a 1 mm ball | 423, 425 ms | 179, 178 ms |
+| The whole body, a 0.5 mm ball | 1692, 1709 ms | 714, 773 ms |
+| The chunks under a sculpt stroke, ready after its end | 346, 360 ms | 125, 140 ms |
+| A 1 mm drybrush's first stamp, ready to lay | 123, 125 ms | 67, 68 ms |
+| The most memory while the whole body is worked out, one run | 109 MB | 183 MB |
+
+What is kept is the size it was; the memory is the places held by the node, 8 KB
+a block and not 2, for as long as a flood runs.
+
+**In a browser** it is level: the same code as WebAssembly under node, a 12 mm
+ball at 0.25 mm on one thread, was 1.20 to 1.24 s before and 1.22 to 1.43 after
+for a 0.5 mm ball, 1.31 to 1.36 and 1.38 to 1.42 for a 1 mm one, 0.36 to 0.37 and
+0.36 to 0.38 for a 2 mm one. Built with WebAssembly's vector instructions
+(`-C target-feature=+simd128`), which the web build does not ask for, it was
+0.56, 0.65 and 0.17 s.
+
+**Tried and dropped:** eight nodes a row left to the compiler, which measured
+them one at a time and gained a fifth; and missing out, in the second pass at a
+step of one, the blocks nothing had changed round, which gained nothing that
+could be told from the noise.
+
+**Not done:** the preview is still one to three frames late at a new place, and
+shows nothing meanwhile, as before. Asking ahead for the chunks round the ring
+would hide most of that, for work that is often thrown away.

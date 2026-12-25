@@ -57,7 +57,7 @@
 
 use std::sync::Arc;
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec3, Vec4};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -215,46 +215,69 @@ impl Lattice {
 /// the test of whether a node or a point is in it.
 struct Zone {
     chunks: FxHashSet<IVec3>,
+    /// Each chunk's box, grown.
+    boxes: Vec<Region>,
+    /// The box round them all.
+    all: Region,
     spacing: f32,
     by: f32,
 }
 
 impl Zone {
     fn new(chunks: &[IVec3], spacing: f32, by: f32) -> Self {
-        Self { chunks: chunks.iter().copied().collect(), spacing, by }
+        let boxes: Vec<Region> =
+            chunks.iter().map(|chunk| chunk_box(*chunk, spacing).grown(by)).collect();
+        let nothing = Region { lo: Vec3::INFINITY, hi: Vec3::NEG_INFINITY };
+        let all = boxes
+            .iter()
+            .fold(nothing, |all, one| Region { lo: all.lo.min(one.lo), hi: all.hi.max(one.hi) });
+        Self { chunks: chunks.iter().copied().collect(), boxes, all, spacing, by }
     }
 
-    /// The chunks whose grown box may hold something between `lo` and
-    /// `hi`, millimetres.
-    fn near(&self, lo: Vec3, hi: Vec3) -> impl Iterator<Item = IVec3> + '_ {
+    /// Whether `test` is true of a chunk's grown box, asked of no fewer than
+    /// those that hold something between `lo` and `hi`, millimetres.
+    ///
+    /// Asked of every brick of the body and of every point of a level. By
+    /// the places a chunk could be in alone, which for a margin wider than a
+    /// chunk are hundreds, it held the window's thread for 12 to 15 ms at
+    /// each new place of a brush of 1 to 2 mm on a ball of 30 mm at 0.15 mm
+    /// a voxel (issue 772).
+    fn any(&self, lo: Vec3, hi: Vec3, test: impl Fn(Region) -> bool) -> bool {
+        if !self.all.meets(Region { lo, hi }) {
+            return false;
+        }
         let edge = CHUNK_NODES as f32 * self.spacing;
         let a = ((lo - Vec3::splat(self.by)) / edge).floor().as_ivec3() - IVec3::ONE;
         let b = ((hi + Vec3::splat(self.by)) / edge).floor().as_ivec3() + IVec3::ONE;
-        (a.z..=b.z)
-            .flat_map(move |z| {
-                (a.y..=b.y).flat_map(move |y| (a.x..=b.x).map(move |x| IVec3::new(x, y, z)))
+        let across = (b - a + IVec3::ONE).as_i64vec3();
+        if across.x * across.y * across.z >= self.boxes.len() as i64 {
+            return self.boxes.iter().any(|grown| test(*grown));
+        }
+        (a.z..=b.z).any(|z| {
+            (a.y..=b.y).any(|y| {
+                (a.x..=b.x).any(|x| {
+                    let chunk = IVec3::new(x, y, z);
+                    self.chunks.contains(&chunk)
+                        && test(chunk_box(chunk, self.spacing).grown(self.by))
+                })
             })
-            .filter(|chunk| self.chunks.contains(chunk))
+        })
     }
 
     fn holds(&self, at: Vec3) -> bool {
-        self.near(at, at).any(|chunk| chunk_box(chunk, self.spacing).grown(self.by).holds(at))
+        self.any(at, at, |grown| grown.holds(at))
     }
 
     /// Whether anything between `lo` and `hi` is in it.
     fn meets(&self, lo: Vec3, hi: Vec3) -> bool {
-        let other = Region { lo, hi };
-        self.near(lo, hi).any(|chunk| chunk_box(chunk, self.spacing).grown(self.by).meets(other))
+        self.any(lo, hi, |grown| grown.meets(Region { lo, hi }))
     }
 
     /// Whether every node of `block` is in it.
     fn holds_block(&self, block: IVec3) -> bool {
         let lo = (block * BLOCK).as_vec3() * self.spacing;
         let hi = (block * BLOCK + IVec3::splat(BLOCK - 1)).as_vec3() * self.spacing;
-        self.near(lo, hi).any(|chunk| {
-            let grown = chunk_box(chunk, self.spacing).grown(self.by);
-            grown.holds(lo) && grown.holds(hi)
-        })
+        self.any(lo, hi, |grown| grown.holds(lo) && grown.holds(hi))
     }
 
     fn meets_block(&self, block: IVec3) -> bool {
@@ -933,12 +956,27 @@ pub(crate) fn volume_box(volume: &Volume) -> Option<Region> {
 /// block: a band of more than a block's half reached two blocks out from
 /// every block a point was in, nearly five times the nodes the band holds.
 fn blocks_round(seeds: &[Seed], spacing: f32, band: i32) -> FxHashSet<IVec3> {
-    let seen: FxHashSet<IVec3> =
-        seeds.iter().map(|seed| (seed.at / spacing).round().as_ivec3()).collect();
+    // By the blocks its band spans, which hundreds of points share, most of
+    // them one after another.
+    let spans: FxHashSet<[IVec3; 2]> = seeds
+        .par_chunks(4096)
+        .flat_map_iter(|seeds| {
+            let mut spans = FxHashSet::default();
+            let mut last = None;
+            for seed in seeds {
+                let node = nearest_node(seed.at, spacing);
+                let span = [node - IVec3::splat(band), node + IVec3::splat(band)]
+                    .map(|corner| corner >> BLOCK.ilog2());
+                if last != Some(span) {
+                    last = Some(span);
+                    spans.insert(span);
+                }
+            }
+            spans
+        })
+        .collect();
     let mut all = FxHashSet::default();
-    for node in seen {
-        let lo = (node - IVec3::splat(band)).div_euclid(IVec3::splat(BLOCK));
-        let hi = (node + IVec3::splat(band)).div_euclid(IVec3::splat(BLOCK));
+    for [lo, hi] in spans {
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
@@ -950,30 +988,48 @@ fn blocks_round(seeds: &[Seed], spacing: f32, band: i32) -> FxHashSet<IVec3> {
     all
 }
 
+/// The node nearest `at`: as [`Vec3::round`], half a node away from nought,
+/// which is a call of the maths library for each number and was some
+/// milliseconds of a flood's.
+#[inline]
+fn nearest_node(at: Vec3, spacing: f32) -> IVec3 {
+    let along = |at: f32| {
+        // What is cut off is exact, being less than a node of a number a
+        // node can have.
+        let whole = at as i32;
+        let past = at - whole as f32;
+        whole + i32::from(past >= 0.5) - i32::from(past <= -0.5)
+    };
+    let at = at / spacing;
+    IVec3::new(along(at.x), along(at.y), along(at.z))
+}
+
 /// Each node of `blocks`, at `spacing` mm, given the nearest of `seeds` by
 /// jump flooding: each seed to the node nearest it, then each node keeps
 /// the nearest point it or any node a step away holds, the step halving
 /// each pass from the largest power of two within `band` (and no more than
 /// a block), and a last pass at one to mend what the long steps got wrong.
 fn flood(blocks: &Blocks, seeds: &[Seed], spacing: f32, band: i32) -> Vec<[u32; BLOCK_NODES]> {
-    let mut nearest = vec![[NONE; BLOCK_NODES]; blocks.order.len()];
+    let mut nearest = vec![Held::NOTHING; blocks.order.len()];
     // Each point to the node nearest it. (To all eight of its cell, tried
     // so that a coarse lattice loses no point by a sharp edge, it read the
     // lip of a trench right and its floor and its mirror image no better.)
+    let mut found = (IVec3::MAX, None);
     for (index, seed) in seeds.iter().enumerate() {
-        let node = (seed.at / spacing).round().as_ivec3();
-        let Some((at, slot)) = blocks.find(node) else {
+        let node = nearest_node(seed.at, spacing);
+        // Points come a brick at a time, so most are in the last one's block.
+        let block = IVec3::new(node.x >> 3, node.y >> 3, node.z >> 3);
+        if found.0 != block {
+            found = (block, blocks.index.get(&block));
+        }
+        let Some(&at) = found.1 else {
             continue;
         };
-        let held = &mut nearest[at][slot];
+        let (held, slot) = (&mut nearest[at as usize], local(node & IVec3::splat(BLOCK - 1)));
         let here = node.as_vec3() * spacing;
-        let better = *held == NONE || {
-            let was = here.distance_squared(seeds[*held as usize].at);
-            let gap = here.distance_squared(seed.at);
-            gap < was || (gap == was && (index as u32) < *held)
-        };
-        if better {
-            *held = index as u32;
+        // Of two as near, the one already there, whose number is lower.
+        if here.distance_squared(seed.at) < here.distance_squared(held.at(slot)) {
+            held.take(slot, index as u32, seed.at);
         }
     }
     let mut step = 1;
@@ -993,87 +1049,247 @@ fn flood(blocks: &Blocks, seeds: &[Seed], spacing: f32, band: i32) -> Vec<[u32; 
     // (`chunks_meet_without_a_seam`), with this pass, with two more (at two
     // and one) and with none. The two more cost a third of the flood.
     steps.push(1);
-    // The points' places alone, close together, as the passes read nothing
-    // else of them.
-    let places: Vec<Vec3> = seeds.iter().map(|seed| seed.at).collect();
     for step in steps {
         // A block nothing has reached gives its neighbours nothing.
-        let reached: Vec<bool> =
-            nearest.iter().map(|held| held.iter().any(|held| *held != NONE)).collect();
+        let reached: Vec<bool> = nearest.iter().map(Held::any).collect();
         nearest = (0..blocks.order.len())
             .into_par_iter()
-            .map(|at| flood_block(blocks, at, &nearest, &reached, &places, spacing, step))
+            .map_init(Around::default, |round, at| {
+                flood_block(blocks, at, &nearest, &reached, spacing, step, round)
+            })
             .collect();
     }
-    nearest
+    nearest.iter().map(Held::numbers).collect()
+}
+
+/// The point each node of some holds: where it is, infinitely far off for
+/// none, and its number as [`order_of`] has it. The places are kept by the
+/// node and not looked up among the points, so that a row is measured
+/// together: a look-up for each node and way was most of what a flood cost
+/// (issue 772).
+#[derive(Clone)]
+struct Held<const NODES: usize = BLOCK_NODES> {
+    x: [f32; NODES],
+    y: [f32; NODES],
+    z: [f32; NODES],
+    order: [f32; NODES],
+}
+
+/// The number of a point as a float that is less where the number is, so
+/// that four are compared at once as the distances are: the bits of a
+/// positive float are in the order of the floats. From the least that is
+/// not subnormal, and infinity for [`NONE`].
+fn order_of(number: u32) -> f32 {
+    debug_assert!(number < f32::INFINITY.to_bits() - f32::MIN_POSITIVE.to_bits());
+    f32::from_bits(number + f32::MIN_POSITIVE.to_bits())
+}
+
+/// The number [`order_of`] was made from.
+fn number_of(order: f32) -> u32 {
+    if order == f32::INFINITY { NONE } else { order.to_bits() - f32::MIN_POSITIVE.to_bits() }
+}
+
+impl<const NODES: usize> Held<NODES> {
+    const NOTHING: Self = Self {
+        x: [f32::INFINITY; NODES],
+        y: [f32::INFINITY; NODES],
+        z: [f32::INFINITY; NODES],
+        order: [f32::INFINITY; NODES],
+    };
+
+    fn at(&self, slot: usize) -> Vec3 {
+        Vec3::new(self.x[slot], self.y[slot], self.z[slot])
+    }
+
+    fn take(&mut self, slot: usize, number: u32, at: Vec3) {
+        [self.x[slot], self.y[slot], self.z[slot]] = at.to_array();
+        self.order[slot] = order_of(number);
+    }
+
+    fn any(&self) -> bool {
+        self.order.iter().any(|order| *order != f32::INFINITY)
+    }
+
+    fn numbers(&self) -> [u32; NODES] {
+        self.order.map(number_of)
+    }
+
+    /// What the four nodes from `from` on hold.
+    #[inline(always)]
+    fn four(&self, from: usize) -> Four {
+        let four = |of: &[f32; NODES]| Vec4::from_slice(&of[from..from + 4]);
+        Four { x: four(&self.x), y: four(&self.y), z: four(&self.z), order: four(&self.order) }
+    }
+
+    #[inline(always)]
+    fn put_four(&mut self, from: usize, four: Four) {
+        four.x.write_to_slice(&mut self.x[from..from + 4]);
+        four.y.write_to_slice(&mut self.y[from..from + 4]);
+        four.z.write_to_slice(&mut self.z[from..from + 4]);
+        four.order.write_to_slice(&mut self.order[from..from + 4]);
+    }
+}
+
+/// What four nodes in a row hold.
+#[derive(Clone, Copy)]
+struct Four {
+    x: Vec4,
+    y: Vec4,
+    z: Vec4,
+    order: Vec4,
+}
+
+impl Four {
+    const NOTHING: Self =
+        Self { x: Vec4::INFINITY, y: Vec4::INFINITY, z: Vec4::INFINITY, order: Vec4::INFINITY };
+}
+
+/// Four nodes in a row being asked: where they are, the nearest found, and
+/// how far off it is, squared.
+struct Asking {
+    x: Vec4,
+    y: Vec4,
+    z: Vec4,
+    best: Four,
+    gaps: Vec4,
+}
+
+impl Asking {
+    /// Each takes what the node of `there` holds if it is nearer than what
+    /// it has, or as near and of a lower number.
+    #[inline(always)]
+    fn take_nearer(&mut self, there: Four) {
+        let (dx, dy, dz) = (self.x - there.x, self.y - there.y, self.z - there.z);
+        let gaps = dx * dx + dy * dy + dz * dz;
+        let nearer =
+            gaps.cmplt(self.gaps) | (gaps.cmpeq(self.gaps) & there.order.cmplt(self.best.order));
+        let best = &mut self.best;
+        best.x = Vec4::select(nearer, there.x, best.x);
+        best.y = Vec4::select(nearer, there.y, best.y);
+        best.z = Vec4::select(nearer, there.z, best.z);
+        best.order = Vec4::select(nearer, there.order, best.order);
+        self.gaps = Vec4::select(nearer, gaps, self.gaps);
+    }
+}
+
+/// How far round a block [`Around`] holds: the longest step short of a
+/// whole block.
+const REACH: i32 = BLOCK / 2;
+const SIDE: usize = (BLOCK + 2 * REACH) as usize;
+
+/// What the nodes of a block and those up to [`REACH`] round it hold, in one
+/// piece, so that any four in a row are read straight out of it.
+struct Around(Box<Held<{ SIDE * SIDE * SIDE }>>);
+
+impl Default for Around {
+    fn default() -> Self {
+        Self(Box::new(Held::NOTHING))
+    }
+}
+
+impl Around {
+    /// Where the node `at` from the block's first is.
+    #[inline(always)]
+    fn index(at: IVec3) -> usize {
+        let at = at + IVec3::splat(REACH);
+        at.x as usize + SIDE * (at.y as usize + SIDE * at.z as usize)
+    }
+
+    /// Take in the nodes up to `step` round a block, from it and the blocks
+    /// round it, as `holding` gives them by their place from it.
+    fn gather<'a>(&mut self, step: i32, holding: impl Fn(IVec3) -> Option<&'a Held>) {
+        let whole = &mut *self.0;
+        for way in 0..27 {
+            let side = IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE;
+            let lo = (side * BLOCK).max(IVec3::splat(-step));
+            let hi = (side * BLOCK + IVec3::splat(BLOCK)).min(IVec3::splat(BLOCK + step));
+            let held = holding(side);
+            let long = (hi.x - lo.x) as usize;
+            for z in lo.z..hi.z {
+                for y in lo.y..hi.y {
+                    let to = Self::index(IVec3::new(lo.x, y, z));
+                    let to = to..to + long;
+                    let Some(held) = held else {
+                        whole.x[to.clone()].fill(f32::INFINITY);
+                        whole.order[to].fill(f32::INFINITY);
+                        continue;
+                    };
+                    let from = local(IVec3::new(lo.x & 7, y & 7, z & 7));
+                    let from = from..from + long;
+                    whole.x[to.clone()].copy_from_slice(&held.x[from.clone()]);
+                    whole.y[to.clone()].copy_from_slice(&held.y[from.clone()]);
+                    whole.z[to.clone()].copy_from_slice(&held.z[from.clone()]);
+                    whole.order[to].copy_from_slice(&held.order[from]);
+                }
+            }
+        }
+    }
 }
 
 /// Block `at` after one pass of [`flood`]: each node the nearest of what it
 /// and the 26 nodes `step` away from it held, and of two as near the one of
 /// the lower number, so that the order they are looked at in says nothing.
 ///
-/// A row of eight nodes and one way out of it at a time: the nodes a way
-/// out are in one row of the block itself or of a neighbour, or part in
-/// each, so the block is looked up once or twice a row and not once a node.
+/// Four nodes in a row at a time, all the ways out of them one after
+/// another, measured together.
 fn flood_block(
     blocks: &Blocks,
     at: usize,
-    nearest: &[[u32; BLOCK_NODES]],
+    nearest: &[Held],
     reached: &[bool],
-    places: &[Vec3],
     spacing: f32,
     step: i32,
-) -> [u32; BLOCK_NODES] {
+    round: &mut Around,
+) -> Held {
     let around = &blocks.around[at];
-    let mut best = nearest[at];
+    let mut out = nearest[at].clone();
     if !around.iter().any(|block| *block != NONE && reached[*block as usize]) {
-        return best;
+        return out;
+    }
+    let holding = |side: IVec3| {
+        let block = around[((side.x + 1) + (side.y + 1) * 3 + (side.z + 1) * 9) as usize];
+        (block != NONE && reached[block as usize]).then(|| &nearest[block as usize])
+    };
+    let sides: [IVec3; 27] =
+        std::array::from_fn(|way| IVec3::new(way as i32 % 3, way as i32 / 3 % 3, way as i32 / 9))
+            .map(|way| way - IVec3::ONE);
+    // A step of a whole block lands on the same row of the block beside; a
+    // shorter one may part between two, and is read from one piece.
+    let mut beside: Vec<&Held> = Vec::new();
+    let mut ways = [0_isize; 27];
+    if step == BLOCK {
+        beside.extend(sides.iter().filter_map(|side| holding(*side)));
+    } else {
+        debug_assert!(step <= REACH, "a step of {step} is further than is gathered");
+        round.gather(step, holding);
+        let here = Around::index(IVec3::ZERO) as isize;
+        ways = sides.map(|side| Around::index(side * step) as isize - here);
     }
     let origin = blocks.order[at] * BLOCK;
-    let here = |x: i32, y: i32, z: i32| (origin + IVec3::new(x, y, z)).as_vec3() * spacing;
-    let mut gaps = [f32::INFINITY; BLOCK_NODES];
-    if reached[at] {
-        for (index, gap) in gaps.iter_mut().enumerate() {
-            if best[index] != NONE {
-                let IVec3 { x, y, z } = unlocal(index);
-                *gap = here(x, y, z).distance_squared(places[best[index] as usize]);
+    for from in (0..BLOCK_NODES).step_by(4) {
+        let within = unlocal(from);
+        let node = origin + within;
+        let along = [0, 1, 2, 3].map(|along| (node.x + along) as f32);
+        let mut asking = Asking {
+            x: Vec4::from_array(along) * spacing,
+            y: Vec4::splat(node.y as f32 * spacing),
+            z: Vec4::splat(node.z as f32 * spacing),
+            best: Four::NOTHING,
+            gaps: Vec4::INFINITY,
+        };
+        if step == BLOCK {
+            for held in &beside {
+                asking.take_nearer(held.four(from));
+            }
+        } else {
+            let here = Around::index(within) as isize;
+            for way in ways {
+                asking.take_nearer(round.0.four((here + way) as usize));
             }
         }
+        out.put_four(from, asking.best);
     }
-    for way in (0..27).filter(|way| *way != 13) {
-        let off = (IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE) * step;
-        for z in 0..BLOCK {
-            for y in 0..BLOCK {
-                let (there_y, there_z) = (y + off.y, z + off.z);
-                let row = ((there_y & 7) << 3 | (there_z & 7) << 6) as usize;
-                let beside = ((there_y >> 3) + 1) * 3 + ((there_z >> 3) + 1) * 9;
-                // Which of the row's nodes are answered by the block to the
-                // left of it, by it, and by the one to its right.
-                for side in -1..=1 {
-                    let lo = (side * BLOCK - off.x).clamp(0, BLOCK);
-                    let hi = ((side + 1) * BLOCK - off.x).clamp(0, BLOCK);
-                    let block = around[(side + 1 + beside) as usize];
-                    if lo >= hi || block == NONE || !reached[block as usize] {
-                        continue;
-                    }
-                    let from = &nearest[block as usize];
-                    for x in lo..hi {
-                        let index = local(IVec3::new(x, y, z));
-                        let held = from[row | ((x + off.x) & 7) as usize];
-                        if held == NONE || held == best[index] {
-                            continue;
-                        }
-                        let gap = here(x, y, z).distance_squared(places[held as usize]);
-                        if gap < gaps[index] || (gap == gaps[index] && held < best[index]) {
-                            best[index] = held;
-                            gaps[index] = gap;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    best
+    out
 }
 
 /// The distance from `here` to the surface at `seed`: to its tangent plane
@@ -1228,7 +1444,7 @@ mod tests {
             .collect();
         for step in [8, 4, 2, 1] {
             // One block in six holds nothing.
-            let nearest: Vec<[u32; BLOCK_NODES]> = (0..blocks.order.len())
+            let numbers: Vec<[u32; BLOCK_NODES]> = (0..blocks.order.len())
                 .map(|at| {
                     std::array::from_fn(|_| match noise.below(4) {
                         0 if at % 6 != 0 => noise.below(places.len()) as u32,
@@ -1236,24 +1452,97 @@ mod tests {
                     })
                 })
                 .collect();
-            let reached: Vec<bool> =
-                nearest.iter().map(|held| held.iter().any(|held| *held != NONE)).collect();
+            let nearest: Vec<Held> = numbers
+                .iter()
+                .map(|numbers| {
+                    let mut held = Held::NOTHING;
+                    for (slot, number) in numbers.iter().enumerate() {
+                        if *number != NONE {
+                            held.take(slot, *number, places[*number as usize]);
+                        }
+                    }
+                    assert_eq!(held.numbers(), *numbers, "a number is kept as it was");
+                    held
+                })
+                .collect();
+            let reached: Vec<bool> = nearest.iter().map(Held::any).collect();
             assert!(reached.contains(&false) && reached.contains(&true));
+            // One piece for them all, as a thread keeps it from block to
+            // block: what the last left in it is not read.
+            let mut round = Around::default();
             for at in 0..blocks.order.len() {
-                let now = flood_block(&blocks, at, &nearest, &reached, &places, spacing, step);
-                for (index, now) in now.into_iter().enumerate() {
+                let now = flood_block(&blocks, at, &nearest, &reached, spacing, step, &mut round);
+                for (index, number) in now.numbers().into_iter().enumerate() {
                     let within = unlocal(index);
                     let here = (blocks.order[at] * BLOCK + within).as_vec3() * spacing;
                     let rule = (0..27)
                         .map(|way| IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE)
                         .filter_map(|way| blocks.step(at, within, way * step))
-                        .map(|(block, other)| nearest[block][other])
+                        .map(|(block, other)| numbers[block][other])
                         .filter(|held| *held != NONE)
                         .min_by(|one, other| {
                             let gap = |held: u32| here.distance_squared(places[held as usize]);
                             gap(*one).total_cmp(&gap(*other)).then(one.cmp(other))
-                        });
-                    assert_eq!(now, rule.unwrap_or(NONE), "step {step}, block {at}, {within}");
+                        })
+                        .unwrap_or(NONE);
+                    assert_eq!(number, rule, "step {step}, block {at}, {within}");
+                    if rule != NONE {
+                        assert_eq!(now.at(index), places[rule as usize], "where {rule} is");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A chunk's margin is asked the same whichever way it is asked: of the
+    /// chunks themselves, or of the places one could be in.
+    #[test]
+    fn a_zone_is_asked_the_same_of_few_chunks_and_of_many() {
+        let spacing = 0.5;
+        let mut noise = crate::testing::Noise::seeded(9);
+        // By a margin less than a chunk, and by one of several chunks.
+        for by in [1.0, 20.0] {
+            for count in [1, 3, 400] {
+                let place = |noise: &mut crate::testing::Noise, across: usize| {
+                    IVec3::from_array(std::array::from_fn(|_| {
+                        noise.below(across) as i32 - across as i32 / 2
+                    }))
+                };
+                let chunks: Vec<IVec3> = (0..count).map(|_| place(&mut noise, 24)).collect();
+                let zone = Zone::new(&chunks, spacing, by);
+                let boxes = || chunks.iter().map(|chunk| chunk_box(*chunk, spacing).grown(by));
+                let (mut inside, mut outside) = (0, 0);
+                for _ in 0..2000 {
+                    // Within some blocks of one of them, in or out.
+                    let near = chunks[noise.below(chunks.len())] * (CHUNK_NODES / BLOCK);
+                    let block = near + place(&mut noise, if by > 8.0 { 24 } else { 6 });
+                    let lo = (block * BLOCK).as_vec3() * spacing;
+                    let hi = (block * BLOCK + IVec3::splat(BLOCK - 1)).as_vec3() * spacing;
+                    let at = lo.lerp(hi, 0.3);
+                    let holds = boxes().any(|one| one.holds(at));
+                    assert_eq!(zone.holds(at), holds, "{count} chunks grown {by}, at {at}");
+                    let meets = boxes().any(|one| one.meets(Region { lo, hi }));
+                    assert_eq!(zone.meets(lo, hi), meets, "{count} grown {by}, {lo} to {hi}");
+                    let whole = boxes().any(|one| one.holds(lo) && one.holds(hi));
+                    assert_eq!(zone.holds_block(block), whole, "{count} grown {by}, {block}");
+                    *if meets { &mut inside } else { &mut outside } += 1;
+                }
+                assert!(inside > 0 && outside > 0, "{inside} in and {outside} out");
+            }
+        }
+    }
+
+    /// The nearest node is [`Vec3::round`]'s, halves and either side of
+    /// nought among them.
+    #[test]
+    fn the_nearest_node_is_the_rounded_place() {
+        for spacing in [0.5, 0.375, 1.0] {
+            for step in -4000..4000 {
+                let at = step as f32 * 0.0625 * spacing;
+                for at in [at, at.next_down(), at.next_up()] {
+                    let at = Vec3::new(at, -at, at + 0.3);
+                    let rule = (at / spacing).round().as_ivec3();
+                    assert_eq!(nearest_node(at, spacing), rule, "{at} by {spacing}");
                 }
             }
         }
