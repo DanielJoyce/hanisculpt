@@ -5,7 +5,7 @@ paths:
 ---
 # The application: `hani-app`
 
-The interface, settings and devices have their own guides.
+Interface, settings and devices have guides of their own.
 
 - **The shape today.** One `Hani` struct of 162 fields, written from 88 files; one `Message` enum of 196 variants (`message.rs`); one `dispatch` in `app.rs` with guards before its match and repairs after it, in an order that matters. The aim is sub-states and sub-enums with their feature (issues 189, 456).
 - **Modules that share an idea live in one module named for it,** as the device readers do in `devices/`. `app/` is still one flat list of about 130; grouping it by feature is issue 470.
@@ -16,7 +16,7 @@ The interface, settings and devices have their own guides.
 - **What a tool takes is `Hani::takes`** (`app/takes.rs`; see the guide to panels).
 - **The status line is said after an action, here.** `Hani::say` (`app/said.rs`) is for what is not a message of its own. The words are made here, not in the engine; one thing, one name (issue 447).
 - **No `self.update(Message::...)` from inside an update.** 25 do, each running every guard again (issue 461). Call the handler.
-- **A save, a browser's too, ends with its answer** (`app/saving.rs`), not its press; what lets the document go waits for it (`Class::waits_for_a_save`), and a test does by `settle_saves`. A file chosen goes in by `replace_now` (`app/let_go.rs`).
+- **A save, a browser's too, ends with its answer** (`app/saving.rs`), not its press; what lets the document go waits for it (`Class::waits_for_a_save`), a close can go ahead (`app/close_waits.rs`), a test `settle_saves`. A file chosen goes in by `replace_now` (`app/let_go.rs`).
 - **Long work goes beside the window by one door,** `begin_long_work` (`app/long_work.rs`): one at a time, on its own pool, meshed there; its loops ask `Progress` whether to end; landed with no body in hand, card or bench up. No feature has a thread of its own. A new global cache is bounded (issue 460).
 - **The browser is the same code.** What differs is behind a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. In the browser every directory of `paths.rs` is `None` and only saved sculpts are kept (`docs/WEB.md`).
 - **The document is lent between updates** to the panic hook, for a lost graphics card (`app/lost_card.rs`, issue 739). Nobody else shares its `Arc`: the next change would panic.

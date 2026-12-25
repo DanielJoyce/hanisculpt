@@ -17,6 +17,10 @@ use super::*;
 #[cfg(test)]
 mod in_browser;
 
+/// A close, on a disk that does not answer (issue 747).
+#[cfg(test)]
+mod closing;
+
 /// An application with its tasks run, as the window's runtime runs them:
 /// what a task answers is sent back, and a window asked to close is noted.
 struct Running {

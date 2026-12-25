@@ -240,6 +240,13 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
         assert!(app.confirm.is_some(), "it did not ask");
         closes(&mut app, ends_with);
     }
+    // Told not to wait for a save.
+    let scratch = Scratch::new("card-quit-saving");
+    let mut app = lending_over(&scratch);
+    let _held = HeldBack::of(&app);
+    update(&mut app, Message::SaveChosen(Some(scratch.join("sculpt.hani"))));
+    update(&mut app, Message::CloseRequested(gone));
+    closes(&mut app, Message::CloseAnswered(crate::message::CloseChoice::Close));
     // With nothing to ask about.
     let scratch = Scratch::new("card-quit-saved");
     closes(&mut lending_over(&scratch), Message::UpdateInstalled(gone, Ok(2)));

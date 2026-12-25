@@ -778,11 +778,27 @@ impl Message {
                 ABOUT_THE_DOCUMENT
             }
             Message::ResetSphere
-            | Message::WindowClose
             | Message::CloseRequested(_)
             | Message::Shelf(ShelfMessage::Open(_))
             // Installing an update closes the window, as closing it does.
             | Message::UpdateInstallRequested(_) => LETS_THE_DOCUMENT_GO,
+            // Asks only for the window's own close, which waits.
+            Message::WindowClose => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+                lets_a_stroke_go_on: false,
+                waits_for_a_save: false,
+            },
             // The prompt answered with what lets the work go, which waits to
             // hear whether it is saved.
             Message::ConfirmAnswered(ConfirmChoice::Discard) => Class {
@@ -873,6 +889,7 @@ impl Message {
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
             | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
+            | Message::CloseAnswered(_)
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)

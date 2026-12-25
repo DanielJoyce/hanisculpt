@@ -44,6 +44,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::autosave::net_part;
+use super::close_waits::PATIENCE;
 use super::lifecycle::close_the_window;
 use super::writer::{Copied, Unsaved, Writing};
 use crate::message::Message;
@@ -203,8 +204,8 @@ impl Hani {
         // The button's release would go to a window that is not there.
         let paid = self.end_gestures();
         // Nothing else writes the net after this. A save under way is let
-        // finish.
-        self.autosave.stop();
+        // finish, unless its disk does not answer.
+        self.autosave.stop_within(PATIENCE);
         let kept = self.unsaved_work().map_or(Ok(()), Work::keep).map_err(|unsaved| why(&unsaved));
         if let Err(why) = &kept {
             log::error!("the work could not be kept before the window is opened again: {why}");

@@ -272,7 +272,9 @@ impl Hani {
     /// **Each source must move on once it has woken the window**: the crash
     /// net begun (none is due while it is written), and then heard of or put
     /// off (`last_autosave`, `last_activity`), the lights kept (`changed`
-    /// cleared), a lit row gone out (only rows still to come count), a
+    /// cleared), a close that waits for a save offered, and then answerable
+    /// (`app/close_waits.rs`),
+    /// a lit row gone out (only rows still to come count), a
     /// picture settled (then a frame's to ask for). The clock does not ring
     /// twice for one deadline (`app/clock.rs`, `rung`), so a source that
     /// stayed at a deadline already rung would hide every later one behind
@@ -298,7 +300,7 @@ impl Hani {
         let settling =
             (self.thumbnails && self.thumbs.next_stale().is_some() && !self.thumbs.settled())
                 .then(|| self.thumbs.settles_at());
-        [self.autosave_due(), self.lighting_kept_at(), settling]
+        [self.autosave_due(), self.lighting_kept_at(), settling, self.close_offered_at()]
             .into_iter()
             .flatten()
             .chain(lit)
@@ -353,6 +355,7 @@ impl Hani {
         let autosaved = self.maybe_autosave();
         self.phases.leave(timed);
         self.keep_lighting_when_still();
+        self.offer_to_close(Instant::now());
         autosaved
     }
 
