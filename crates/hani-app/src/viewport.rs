@@ -443,16 +443,16 @@ impl SharedFrame {
     /// went away.
     ///
     /// **Distinct from [`SharedFrame::forget_body`], and conflating the two
-    /// makes a body vanish permanently.** A forget means "this body has left
-    /// the document", so `apply` drops every queued upload and the pending
-    /// thumbnail that name it -- otherwise a delete leaves a ghost sliver drawn
-    /// for ever. A transform needs the first half and must not have the second:
-    /// the old slots are stale because the bricks are at new coordinates now,
-    /// but the new meshes are queued in the SAME frame and dropping them leaves
-    /// nothing to draw at all.
+    /// has made a body vanish.** A forget means "this body has left the
+    /// document", so what is queued of it is dropped then and there, and
+    /// [`SharedFrame::apply`] drops the pending thumbnail that names it. A
+    /// transform has a body that stays: only its old slots are stale, the
+    /// bricks being at new coordinates now. What is queued of it lands, and so
+    /// does its picture.
     ///
-    /// That is exactly what shipped: a gizmo move called `forget_body`, the
-    /// re-mesh that followed was discarded by the forget filter, and the body
+    /// That is what shipped: a gizmo move called `forget_body`, `apply` then
+    /// dropped whatever was queued of a forgotten body when the frame was
+    /// drawn, the re-mesh that followed the forget among it, and the body
     /// disappeared from the viewport with a black thumbnail while its field sat
     /// intact in the document, the status line reporting an exact move. The
     /// data was never in danger and that is what made it hard to see.

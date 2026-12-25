@@ -17,6 +17,7 @@ use hani_core::PrimitiveKind;
 use hani_core::combine::BoolOp;
 
 use super::gizmo_ops::gizmo_tests::{arm, drag_the_x_arrow, turn_a_ring};
+use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
 use crate::message::{PointerButton, PointerEvent};
@@ -143,7 +144,8 @@ fn a_body_that_stays_is_meshed_only_when_the_pool_refused_some() {
     }
 }
 
-/// The same of a body moved by the gizmo, and of one put back by it.
+/// The same of a body moved by the gizmo, and of one put back by it, and of a
+/// folder.
 #[test]
 fn a_body_beside_one_that_moves_is_meshed_only_when_the_pool_refused_some() {
     for full in [false, true] {
@@ -160,6 +162,20 @@ fn a_body_beside_one_that_moves_is_meshed_only_when_the_pool_refused_some() {
             let meshed = screen.draws(&mut app, what);
             assert_eq!(meshed.contains(&ball), full, "{what}, refused {full}: {meshed:?}");
         }
+        update(&mut app, Message::ToolChanged(Tool::Sculpt));
+
+        let cube = app.doc.active();
+        let (folder, _) = app.doc.group(cube, "Alone").expect("room for a folder");
+        app.group_gizmo.folder_in_hand = Some(folder);
+        arm(&mut app);
+        let mut screen = Screen::of(&mut app);
+        drag_the_x_arrow(&mut app, 40.0);
+        let meshed = screen.draws(&mut app, "a folder's move");
+        assert_eq!(meshed.contains(&ball), full, "a folder's move, refused {full}: {meshed:?}");
+        app.disarm_gizmo(false);
+        assert_eq!(app.status, "put the folder back where it was");
+        let meshed = screen.draws(&mut app, "a folder put back");
+        assert_eq!(meshed.contains(&ball), full, "a folder put back, refused {full}: {meshed:?}");
     }
 }
 
@@ -210,6 +226,8 @@ enum Step {
     SplitLoose,
     SplitMasked,
     Part,
+    /// Of the arm [`an_arm`] gives the ball.
+    Ring,
     Delete,
     Combine(BoolOp),
     Bake,
@@ -239,6 +257,12 @@ fn take(app: &mut Hani, step: Step) {
         }
         Step::SplitMasked => update(app, Message::BodySplitMasked),
         Step::Part => part_through_the_middle(app),
+        Step::Ring => {
+            let disc = hani_core::sever::Disc::round(Vec3::X * 10.0, Vec3::X, 4.0);
+            let body = app.doc.active();
+            set_proposal(app, body, &disc);
+            update(app, Message::Ring(crate::message::RingMessage::Split));
+        }
         Step::Delete => {
             update(app, Message::BodyDeleted);
             update(app, Message::BodyDeleteConfirmed);
@@ -282,12 +306,14 @@ fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
             Step::Combine(BoolOp::Cut),
             Step::Bake,
             Step::SplitLoose,
+            Step::Ring,
         ] {
             let (mut app, _) = ball(creases);
             take(&mut app, Step::Add(PrimitiveKind::Cube));
             match way {
                 Step::Merge | Step::Combine(_) | Step::Bake => take(&mut app, Step::Select(0)),
                 Step::SplitMasked => take(&mut app, Step::Mask),
+                Step::Ring => an_arm(&mut app),
                 _ => {}
             }
             if matches!(way, Step::Bake) {
@@ -308,6 +334,20 @@ fn every_way_a_body_goes_is_drawn_and_undone_and_done_again() {
             assert_eq!(app.doc.nodes().len(), rows);
         }
     }
+}
+
+/// The ball in hand, with an arm out of it along X to cut off.
+fn an_arm(app: &mut Hani) {
+    take(app, Step::Select(0));
+    let volume = app.doc.active_volume_mut();
+    let voxel = volume.voxel_size();
+    volume.begin_stroke();
+    volume.edit_box(Vec3::new(2.0, -4.0, -4.0), Vec3::new(18.0, 4.0, 4.0), |at, was| {
+        let arm = ((at.x - 10.0).abs() - 6.0).max(Vec3::new(0.0, at.y, at.z).length() - 2.0);
+        was.min(arm / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+    });
+    volume.end_stroke();
+    app.remesh_dirty();
 }
 
 /// A ball of a voxel or two that touches nothing, in the body in hand.
