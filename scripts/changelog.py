@@ -44,6 +44,9 @@ import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FOLDER = "changelog.d"
+# No entry: it keeps the folder there when a release has taken every entry, since
+# git has no empty folder, and a guide and links name this one.
+KEEPER = ".gitkeep"
 LOG = "CHANGELOG.md"
 CARGO = "Cargo.toml"
 UNRELEASED = "## Unreleased"
@@ -69,7 +72,7 @@ def read(path: str) -> str:
 
 
 def names(root: str) -> list:
-    """The files of the folder, in the order they are put together in."""
+    """The entries' files, in the order they are put together in."""
     folder = os.path.join(root, FOLDER)
     found = os.listdir(folder) if os.path.isdir(folder) else []
 
@@ -77,7 +80,7 @@ def names(root: str) -> list:
         parts = A_NAME.fullmatch(name)
         return (-int(parts[1]), parts[2], name) if parts else (1, "", name)
 
-    return sorted(found, key=place)
+    return sorted((name for name in found if name != KEEPER), key=place)
 
 
 def headings(text: str) -> list:

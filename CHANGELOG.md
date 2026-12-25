@@ -11,7 +11,8 @@ made. `scripts/changelog.py release 0.N.P YYYY-MM-DD` draws that line: it puts
 them here under that heading, a change after which older files do not open
 first and then the highest ticket, and removes their files. A summary of the
 release is then written under the heading, before the first of them: it is the
-text of that release's own page.
+text of that release's own page. The steps are in
+[`docs/RELEASING.md`](docs/RELEASING.md).
 
 Written for someone deciding whether to download, not for someone reading the
 diff. A change nobody can notice does not belong here; a change that alters

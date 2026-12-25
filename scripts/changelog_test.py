@@ -7,6 +7,8 @@ import contextlib
 import io
 import os
 import random
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,6 +117,13 @@ class AChangelog(unittest.TestCase):
         self.assertEqual(self.run_it("notes")[1], "Nothing since 0.1.8.\n")
         self.entries("721")
         self.assertEqual(self.run_it("notes")[1], f"1 change since 0.1.8 {FULL}- Fixed: 721\n")
+
+    def test_a_release_leaves_the_file_that_keeps_the_folder(self):
+        self.entries("720")
+        self.write(f"{changelog.FOLDER}/{changelog.KEEPER}", "")
+        self.assertEqual(self.run_it("release", "0.1.8", "2026-02-03")[0], 0)
+        self.assertEqual(os.listdir(os.path.join(self.root, changelog.FOLDER)), [changelog.KEEPER])
+        self.assertEqual(changelog.notes(self.root), "Nothing since 0.1.8.\n")
 
     def test_a_release_wants_a_summary(self):
         self.entries("720")
@@ -242,6 +251,30 @@ class ThisCheckout(unittest.TestCase):
 
     def test_its_version_is_one_that_is_being_made_or_one_that_is_released(self):
         self.assertRegex(changelog.version_of(changelog.ROOT), r"^\d+\.\d+\.\d+(-beta)?$")
+
+    def test_a_release_leaves_nothing_that_the_guides_check_refuses(self):
+        """That check asks git for the files, so the copy is a repository."""
+        listed = ["git", "-C", changelog.ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        files = subprocess.run(listed, capture_output=True, text=True, check=True).stdout.split("\0")
+        with tempfile.TemporaryDirectory(prefix="changelog.") as root:
+            for file in filter(None, files):
+                there = os.path.join(changelog.ROOT, file)
+                if os.path.isfile(there):
+                    copy = os.path.join(root, file)
+                    os.makedirs(os.path.dirname(copy), exist_ok=True)
+                    shutil.copyfile(there, copy)
+            if changelog.names(root):
+                changelog.release(root, "999.0.0", "2026-02-03")
+            subprocess.run(["git", "init", "-q", root], check=True)
+            hook = os.path.join(root, ".claude/hooks/guide-on-read.py")
+            asked = subprocess.run(
+                [sys.executable, hook, "--check"],
+                capture_output=True,
+                text=True,
+                cwd=root,
+                env=os.environ | {"CLAUDE_PROJECT_DIR": root},
+            )
+            self.assertEqual(asked.returncode, 0, asked.stdout + asked.stderr)
 
 
 if __name__ == "__main__":

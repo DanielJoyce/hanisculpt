@@ -34,6 +34,7 @@ that went wrong.
 | `/fix-queue` | `.claude/skills/` | the lead's loop over a list of tickets |
 | `/land` | `.claude/skills/` | the merge and everything after it |
 | `/tidy` | `.claude/skills/` | clears what finished work left, and lists what is stale |
+| `/release` | `.claude/skills/` | takes a named release as far as a draft, by `docs/RELEASING.md`, when the maintainer says so |
 | `/park` | `.claude/skills/` | sets unfinished work aside so that another session can read it |
 | issue 299 | GitHub | the one list of what was merged without being seen on a screen |
 
