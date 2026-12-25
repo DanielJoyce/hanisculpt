@@ -1,4 +1,4 @@
-### Changed: a project saved by an older build no longer opens
+### Older files: a project saved by an older build no longer opens
 
 The project file has a new version, and this build reads that one alone.
 A `.hani` saved by an earlier build is refused, the status line says it
