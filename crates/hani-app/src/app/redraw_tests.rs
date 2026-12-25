@@ -422,6 +422,36 @@ fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
     assert!(!app.doc.active_volume().relief_busy(), "the relief is still being read");
 }
 
+/// What a stroke of the mask leaves in undo is packed by frames asked for by
+/// that alone, and the readout's counters go down with it.
+#[test]
+fn undo_is_packed_with_no_other_reason_for_frames() {
+    let mut app = quiet();
+    update(&mut app, Message::ToolChanged(crate::app::Tool::Mask));
+    settle(&mut app);
+    // Twice over the same place, so that the second finds a mask there.
+    for _ in 0..2 {
+        press(&mut app, centre_of_viewport());
+        moved(&mut app, centre_of_viewport() + Vector::new(40.0, 12.0));
+        release(&mut app);
+    }
+    assert!(app.history.is_packing(), "the strokes left nothing to pack");
+    let loose = app.history_stats.bytes;
+    let mut packing = 0;
+    for _ in 0..20_000 {
+        if !asks_for_frames(&app) {
+            break;
+        }
+        packing += usize::from(app.why_frames() == Some(Why::Packing));
+        update(&mut app, Message::Frame);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(packing > 0, "no frame was asked for by the packing alone");
+    assert!(!app.history.is_packing(), "undo is not packed, and no frame is asked for");
+    assert!(app.history_stats.bytes < loose, "{loose} bytes stayed as many");
+    assert_eq!(app.history_stats.bytes, app.history.stats().bytes);
+}
+
 /// The crash net is begun by the timer and written with no frame asked for:
 /// the thread that writes it says when it is down, by the task it was begun
 /// with.

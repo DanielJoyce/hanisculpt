@@ -49,7 +49,8 @@
 //!   is a message, a save's and the crash net's among them
 //!   (`app/writer.rs`). Work whose result is looked for on a frame instead
 //!   is on the list as long as it runs: the relief of
-//!   `app/shape_reading.rs`, and long work on the document
+//!   `app/shape_reading.rs`, what undo holds being packed
+//!   (`hani_core::undo`), and long work on the document
 //!   (`app/long_work.rs`).
 //!
 //! # What was relied on
@@ -136,6 +137,10 @@ pub(super) enum Why {
     /// relief's workers are the core's (`hani_core::paint::ball`) and have
     /// no way to wake the window, so this is a term and not a message.
     ShapeReading,
+    /// The masks and paints undo holds being packed on a thread of their own,
+    /// or, in the browser, a few to a frame: filed by the frame
+    /// (`History::go_on_packing`).
+    Packing,
     /// A body being smoothed all over (`app/smooth_body.rs`), which is a
     /// [`Why::LongWork`] with a name of its own.
     SmoothBody,
@@ -161,7 +166,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 16] = [
+    pub(super) const ALL: [Why; 17] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -178,6 +183,7 @@ impl Why {
         Why::PenReadout,
         Why::Thumbnail,
         Why::ShapeReading,
+        Why::Packing,
     ];
 }
 
@@ -214,6 +220,7 @@ impl Hani {
                         .bodies()
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
+            Why::Packing => self.history.is_packing(),
             Why::SmoothBody => self.smooth_body.is_running() && !self.long_work_is_held(),
             Why::LongWork => self.long_work.is_running() && !self.long_work_is_held(),
             Why::Look => self.sketch.sketcher.is_up() && self.sketch.seen.owed(),
@@ -261,7 +268,8 @@ impl Hani {
             | Why::Explode
             | Why::PenReadout
             | Why::Thumbnail
-            | Why::Look => false,
+            | Why::Look
+            | Why::Packing => false,
         })
     }
 

@@ -17,7 +17,7 @@ use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apro
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
-use crate::undo::{StrokeEdit, packed};
+use crate::undo::{StrokeEdit, loose, unpacked};
 
 /// Below this many bricks in ONE call, the thread hand off costs more than the
 /// meshing saves.
@@ -2814,7 +2814,7 @@ impl Volume {
         self.refresh_relief();
         let _copying = tally::during(Part::Copying);
         let edit = StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take());
-        let paints = packed(paints);
+        let paints = loose(paints);
         // A stroke that changed paint and nothing else is still a stroke.
         match edit {
             Some(edit) => Some(edit.with_paints(paints)),
@@ -2895,13 +2895,13 @@ impl Volume {
     /// is only on screen once the bricks it covers have been remeshed. Undoing a
     /// mask stroke and seeing the old tint stay is the same class of bug as
     /// undoing a carve and seeing the old triangles stay.
-    pub fn apply_edit(&mut self, mut edit: StrokeEdit) -> StrokeEdit {
+    pub fn apply_edit(&mut self, edit: StrokeEdit) -> StrokeEdit {
         let _copying = tally::during(Part::Copying);
+        let (bricks, masks, paints, polarity) = edit.into_parts();
         // The paint half, on the mask half's terms and for its reason: it
         // is baked into the vertices at mesh time.
-        let paints = edit.take_paints();
         let mut paint_inverse = Vec::with_capacity(paints.len());
-        for ((layer, coord), brick) in paints {
+        for ((layer, coord), brick) in unpacked(paints) {
             // Into the layer it was recorded on, wherever that is in the
             // stack now. One deleted since was put back by its own undo
             // first, being later in the history.
@@ -2909,12 +2909,11 @@ impl Volume {
                 continue;
             };
             let previous = field.brick(coord).cloned();
-            field.restore_brick(coord, brick.map(|brick| brick.brick()));
+            field.restore_brick(coord, brick);
             let altered = Altered::of_side(coord, previous.as_ref(), field.brick(coord));
-            paint_inverse.push(((layer, coord), previous.as_ref().map(Stored::of)));
+            paint_inverse.push(((layer, coord), previous));
             self.mark_altered(altered);
         }
-        let (bricks, masks, polarity) = edit.into_parts();
         let mut inverse = Vec::with_capacity(bricks.len());
         for (coord, brick) in bricks {
             // Unpacked on the way in and packed on the way out: the live map
@@ -2930,11 +2929,11 @@ impl Volume {
         }
 
         let mut mask_inverse = Vec::with_capacity(masks.len());
-        for (coord, brick) in masks {
+        for (coord, brick) in unpacked(masks) {
             let previous = self.mask.brick(coord).cloned();
-            self.mask.restore_brick(coord, brick.map(|brick| brick.brick()));
+            self.mask.restore_brick(coord, brick);
             let altered = Altered::of_side(coord, previous.as_ref(), self.mask.brick(coord));
-            mask_inverse.push((coord, previous.as_ref().map(Stored::of)));
+            mask_inverse.push((coord, previous));
             self.mark_altered(altered);
         }
 
@@ -2953,7 +2952,8 @@ impl Volume {
             now
         });
 
-        StrokeEdit::from_parts(inverse, mask_inverse, polarity).with_paints(paint_inverse)
+        StrokeEdit::from_parts(inverse, loose(mask_inverse), polarity)
+            .with_paints(loose(paint_inverse))
     }
 
     /// Put back, as it was before the open stroke, every brick the stroke

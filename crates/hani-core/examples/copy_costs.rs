@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a copy of a body costs, and what the first change to one costs
-//! after it (issues 649 and 661).
+//! What a copy of a body costs, what the first change to one costs after it
+//! (issues 649 and 661), and what the end of a stroke does (issue 674).
 //!
 //! ```text
 //! HANI_CARGO_ALONE=1 scripts/cargo-serial.sh run --release -p hani-core --example copy_costs
 //! HANI_CARGO_ALONE=1 scripts/cargo-serial.sh run --release -p hani-core --example copy_costs strokes
+//! HANI_CARGO_ALONE=1 scripts/cargo-serial.sh run --release -p hani-core --example copy_costs ends
 //! ```
 //!
 //! On the ball the application opens with (30 mm in radius, 0.25 mm a
@@ -13,7 +14,8 @@
 //! all over, painted all over, and both. Each row is the least and the
 //! median of its runs. With `strokes`, Draw, the mask and paint in place of
 //! the copies, on a body no other shares and on a copy whose source lives,
-//! which is what a body is while a save of it is being written.
+//! which is what a body is while a save of it is being written. With `ends`,
+//! the end of such a stroke, where its entry is filed, and an undo of it.
 //!
 //! At the fine voxel the processor rests before each run. A laptop runs above
 //! its steady clock for some seconds of full load and then falls back, by a
@@ -24,7 +26,8 @@
 //! clock is on its way up.
 //!
 //! Written against the public interface alone, so that it can be laid over
-//! an older tree and run there.
+//! an older tree and run there: one from before issue 674, without
+//! `packed_behind`.
 
 use std::hint::black_box;
 use std::time::Duration;
@@ -34,7 +37,10 @@ use web_time::Instant;
 
 use hani_core::mask_stroke::{MaskOp, MaskStroke};
 use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
-use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp, Symmetry, Volume};
+use hani_core::{
+    Brush, BrushDirection, BrushKind, BrushScratch, Document, Entry, History, Stamp, Symmetry,
+    Volume,
+};
 
 const RADIUS: f32 = 30.0;
 
@@ -305,10 +311,96 @@ fn strokes(voxel: f32, runs: Runs) {
     }
 }
 
+/// The end of a stroke that went over what the same stroke laid before, and
+/// an undo of it; then of one edit over the whole of a body.
+fn ends(voxel: f32, runs: Runs) {
+    let source = ball(voxel);
+    heading(&source, ", a ring of 48 stamps over the same ring");
+    let mut scratch = BrushScratch::new();
+    for (name, laid) in [("Draw", Laid::Draw), ("Mask", Laid::Mask), ("Paint", Laid::Paint)] {
+        for radius in [3.0, 10.0] {
+            let mut before = source.duplicated(IVec3::ZERO);
+            ring(&mut before, &mut scratch, laid, radius);
+            before.end_stroke();
+            end_of(&format!("{name}, {radius} mm"), runs, || {
+                let mut body = before.duplicated(IVec3::ZERO);
+                ring(&mut body, &mut scratch, laid, radius);
+                body
+            });
+        }
+    }
+    let source = dressed(voxel, true, true);
+    type Write = fn(&mut Volume);
+    let writes: [(&str, Write); 3] =
+        [("the shape", move_all), ("the mask", mask_all), ("the paint", paint_all)];
+    for (name, write) in writes {
+        end_of(&format!("every voxel of {name}"), runs, || {
+            let mut body = in_a_stroke(&source);
+            write(&mut body);
+            body
+        });
+    }
+}
+
+/// The end of the stroke `open` leaves open, and an undo of it.
+fn end_of(name: &str, runs: Runs, mut open: impl FnMut() -> Volume) {
+    row(&format!("{name}, the end"), runs, &mut open, Volume::end_stroke);
+    let mut entry = (0, 0);
+    let ended = || {
+        let mut body = open();
+        let edit = body.end_stroke().expect("a stroke that changed something");
+        entry = (edit.len(), edit.bytes());
+        (body, Some(edit))
+    };
+    row(&format!("{name}, an undo"), runs, ended, |(body, edit)| {
+        body.apply_edit(edit.take().expect("one undo a run"))
+    });
+    println!("  the entry: {} bricks, {:.3} MB", entry.0, megabytes(entry.1));
+    packed_behind(name, runs, open);
+}
+
+/// The entry of that stroke packed by the history behind the window: how long
+/// that takes, the longest of it on the calling thread, and an undo of it then.
+fn packed_behind(name: &str, runs: Runs, mut open: impl FnMut() -> Volume) {
+    let (mut all, mut longest, mut bytes) = (Duration::ZERO, Duration::ZERO, 0);
+    let packed = || {
+        let mut body = open();
+        let edit = body.end_stroke().expect("a stroke that changed something");
+        let mut doc = Document::new(body.voxel_size());
+        *doc.active_volume_mut() = body;
+        let mut history = History::new(usize::MAX);
+        history.push(Entry::stroke(doc.active(), edit));
+        let began = Instant::now();
+        while history.is_packing() {
+            let asked = Instant::now();
+            history.go_on_packing();
+            longest = longest.max(asked.elapsed());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        all = all.max(began.elapsed());
+        bytes = history.stats().bytes;
+        (doc, history)
+    };
+    row(&format!("{name}, an undo once packed"), runs, packed, |(doc, history)| {
+        history.undo(doc, &[true])
+    });
+    println!(
+        "  packed: {:.3} MB, in {:.1} ms at the most, {:.3} of them the caller's at one asking",
+        megabytes(bytes),
+        all.as_secs_f64() * 1000.0,
+        longest.as_secs_f64() * 1000.0,
+    );
+}
+
 fn main() {
     println!("{} threads", rayon::current_num_threads());
-    let laying = std::env::args().any(|argument| argument == "strokes");
-    let timed = if laying { strokes } else { copies };
+    let asked = |mode: &str| std::env::args().any(|argument| argument == mode);
+    let laying = asked("strokes") || asked("ends");
+    let timed = match laying {
+        true if asked("ends") => ends,
+        true => strokes,
+        false => copies,
+    };
     timed(0.25, Runs { of: 41, rest: Duration::ZERO });
     timed(0.0625, Runs { of: 5, rest: Duration::from_secs(if laying { 3 } else { 1 }) });
 }

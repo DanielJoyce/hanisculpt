@@ -145,24 +145,41 @@ pub(crate) enum Stored<T = f32> {
     Uniform(T),
     /// As [`Packs::pack`] made it.
     Packed(Box<[u8]>),
-    /// Verbatim, for a brick that packing would make no smaller, and shared
-    /// with whoever else holds those voxels.
+    /// Verbatim, and shared with whoever else holds those voxels: a brick that
+    /// packing would make no smaller, or one nobody has packed yet.
     Whole(Voxels<T>),
 }
 
 impl<T: Packs> Stored<T> {
     /// A live brick, put away.
     pub(crate) fn of(brick: &impl Block<Value = T>) -> Self {
+        let mut stored = Self::loose(brick);
+        stored.tighten();
+        stored
+    }
+
+    /// A live brick put away as it lies, its voxels shared, for whoever packs
+    /// it later ([`Stored::tighten`]).
+    pub(crate) fn loose(brick: &impl Block<Value = T>) -> Self {
         match brick.parts() {
             Parts::Tile(value) => Stored::Uniform(value),
-            Parts::Dense(voxels) => match T::pack(voxels) {
-                Some(packed) => {
-                    tally::copied(|| packed.len());
-                    Stored::Packed(packed)
-                }
-                None => Stored::Whole(voxels.clone()),
-            },
+            Parts::Dense(voxels) => Stored::Whole(voxels.clone()),
         }
+    }
+
+    /// Pack voxels held whole, where that is smaller, and say how many bytes
+    /// smaller.
+    pub(crate) fn tighten(&mut self) -> usize {
+        let Stored::Whole(voxels) = self else {
+            return 0;
+        };
+        let Some(packed) = T::pack(voxels) else {
+            return 0;
+        };
+        tally::copied(|| packed.len());
+        let saved = whole::<T>() - packed.len();
+        *self = Stored::Packed(packed);
+        saved
     }
 
     /// The live brick this was made of, bit for bit.

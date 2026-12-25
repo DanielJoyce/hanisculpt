@@ -81,6 +81,10 @@ use crate::paint::field::Rgba;
 use crate::paint::layers::LayerId;
 use crate::volume::Volume;
 
+mod packing;
+
+use packing::{Away, Sides};
+
 /// Bricks below which packing a stroke's priors stays on one thread.
 ///
 /// A dab touches a handful of bricks and packing them is microseconds, where
@@ -131,7 +135,8 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 ///
 /// A gesture can change the field, the mask, the paint, or the mask's
 /// polarity, and one entry has to put back whatever it changed. Each brick of
-/// each is packed as a file has it ([`Stored`]). They are kept apart rather
+/// each is kept as a file has it ([`Stored`]), the mask's and the paint's once
+/// the history has got to them ([`packing`]). They are kept apart rather
 /// than folded into a single "brick" list because their values are not of one
 /// type, and **a sculpt stroke through a mask records ZERO mask bytes** -- the mask is
 /// read-only for the whole of one, so there is nothing of it to put back. That
@@ -151,13 +156,11 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 #[derive(Debug, Default)]
 pub struct StrokeEdit {
     bricks: PriorBricks,
-    masks: PriorMasks,
-    /// The prior paint of each brick whose paint changed. Beside the other
-    /// two and not among `from_parts`' arguments: see
-    /// [`StrokeEdit::with_paints`].
-    paints: PriorPaints,
+    /// The mask's and the paint's, which are packed later than the field's.
+    sides: Sides,
     polarity: Option<bool>,
-    bytes: usize,
+    /// What the field's bricks weigh. The sides know their own.
+    field_bytes: usize,
 }
 
 /// The prior paint of a set of bricks, each with the layer it is of. See
@@ -171,21 +174,37 @@ type PriorBricks = Vec<(BrickCoord, Option<Stored>)>;
 /// The same for mask bricks.
 type PriorMasks = Vec<(BrickCoord, Option<Stored<u8>>)>;
 
-/// Bricks as a stroke's record has them, each with where it is, packed for
-/// history in the order they came.
+/// `work` done to each brick of a list, in the order they came: packed for
+/// history, or unpacked from it.
 ///
 /// Across every core from [`PARALLEL_PACK_THRESHOLD`], since a wide cut
 /// records hundreds and each packs from itself alone.
-pub(crate) fn packed<At: Send, B: Block + Send>(
+fn each<At: Send, From: Send, To: Send>(
+    bricks: impl IntoIterator<Item = (At, Option<From>)>,
+    work: impl Fn(From) -> To + Sync,
+) -> Vec<(At, Option<To>)> {
+    let work = |(at, brick): (At, Option<From>)| (at, brick.map(&work));
+    let bricks: Vec<(At, Option<From>)> = bricks.into_iter().collect();
+    if bricks.len() < PARALLEL_PACK_THRESHOLD {
+        bricks.into_iter().map(work).collect()
+    } else {
+        bricks.into_par_iter().map(work).collect()
+    }
+}
+
+/// Bricks as a stroke's record has them, each with where it is, their voxels
+/// shared: what a mask or a paint enters history as.
+pub(crate) fn loose<At, B: Block>(
     recorded: impl IntoIterator<Item = (At, Option<B>)>,
 ) -> Vec<(At, Option<Stored<B::Value>>)> {
-    let pack = |(at, brick): (At, Option<B>)| (at, brick.as_ref().map(Stored::of));
-    let recorded: Vec<(At, Option<B>)> = recorded.into_iter().collect();
-    if recorded.len() < PARALLEL_PACK_THRESHOLD {
-        recorded.into_iter().map(pack).collect()
-    } else {
-        recorded.into_par_iter().map(pack).collect()
-    }
+    recorded.into_iter().map(|(at, brick)| (at, brick.as_ref().map(Stored::loose))).collect()
+}
+
+/// The live bricks of a list out of history.
+pub(crate) fn unpacked<At: Send, B: Block + Send>(
+    kept: Vec<(At, Option<Stored<B::Value>>)>,
+) -> Vec<(At, Option<B>)> {
+    each(kept, |brick| brick.brick())
 }
 
 impl StrokeEdit {
@@ -197,9 +216,10 @@ impl StrokeEdit {
         if bricks.is_empty() && masks.is_empty() && polarity.is_none() {
             return None;
         }
-        // Packed here, at the one place a stroke's priors enter history, so
-        // no caller has to remember to and no path can store a raw brick.
-        Some(Self::from_parts(packed(bricks), packed(masks), polarity))
+        // The field packed here, at the one place a stroke's priors enter
+        // history, so no caller has to remember to.
+        let bricks = each(bricks, |brick| Stored::of(&brick));
+        Some(Self::from_parts(bricks, loose(masks), polarity))
     }
 
     /// An entry that puts back field bricks and nothing else.
@@ -218,9 +238,8 @@ impl StrokeEdit {
         masks: PriorMasks,
         polarity: Option<bool>,
     ) -> Self {
-        let bytes = bricks.iter().map(|(_, brick)| prior_bytes(brick.as_ref())).sum::<usize>()
-            + masks.iter().map(|(_, brick)| prior_bytes(brick.as_ref())).sum::<usize>();
-        Self { bricks, masks, paints: Vec::new(), polarity, bytes }
+        let field_bytes = bricks.iter().map(prior_bytes).sum();
+        Self { bricks, sides: Sides::new(masks, Vec::new()), polarity, field_bytes }
     }
 
     /// This edit, holding the prior paint of the bricks whose paint changed
@@ -230,31 +249,18 @@ impl StrokeEdit {
     /// [`StrokeEdit::from_parts`], so that the code that has nothing to do
     /// with paint is left as it was.
     pub(crate) fn with_paints(mut self, paints: PriorPaints) -> Self {
-        self.bytes += paints
-            .iter()
-            .map(|(_, brick)| {
-                size_of::<((LayerId, BrickCoord), Option<Stored<Rgba>>)>()
-                    + brick.as_ref().map_or(0, Stored::heap_bytes)
-            })
-            .sum::<usize>();
-        self.paints = paints;
+        self.sides = Sides::new(std::mem::take(&mut self.sides.masks), paints);
         self
-    }
-
-    /// Take the prior paint out, leaving the rest for
-    /// [`StrokeEdit::into_parts`].
-    pub(crate) fn take_paints(&mut self) -> PriorPaints {
-        std::mem::take(&mut self.paints)
     }
 
     /// How many bricks' paint this edit holds.
     #[inline]
     pub fn paint_len(&self) -> usize {
-        self.paints.len()
+        self.sides.paints.len()
     }
 
-    pub(crate) fn into_parts(self) -> (PriorBricks, PriorMasks, Option<bool>) {
-        (self.bricks, self.masks, self.polarity)
+    pub(crate) fn into_parts(self) -> (PriorBricks, PriorMasks, PriorPaints, Option<bool>) {
+        (self.bricks, self.sides.masks, self.sides.paints, self.polarity)
     }
 
     /// Bricks this entry restores.
@@ -266,21 +272,22 @@ impl StrokeEdit {
     /// Mask bricks this entry restores.
     #[inline]
     pub fn mask_len(&self) -> usize {
-        self.masks.len()
+        self.sides.masks.len()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.bricks.is_empty()
-            && self.masks.is_empty()
-            && self.paints.is_empty()
+            && self.sides.masks.is_empty()
+            && self.sides.paints.is_empty()
             && self.polarity.is_none()
     }
 
-    /// Memory this entry holds, which is what the budget counts.
+    /// Memory this entry holds, which is what the budget counts. Less once
+    /// the history has packed it ([`History::go_on_packing`]).
     #[inline]
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.field_bytes + self.sides.bytes
     }
 }
 
@@ -299,9 +306,9 @@ pub(crate) fn predicted_prior_bytes(prior: Option<&Brick>) -> usize {
     size_of::<(BrickCoord, Option<Stored>)>() + prior.map_or(0, Stored::predicted_bytes)
 }
 
-/// The same of a brick of the field or the mask already in the entry.
-pub(crate) fn prior_bytes<T: Packs>(prior: Option<&Stored<T>>) -> usize {
-    size_of::<(BrickCoord, Option<Stored<T>>)>() + prior.map_or(0, Stored::heap_bytes)
+/// The same of a brick already in the entry, of any of the three.
+pub(crate) fn prior_bytes<At, T: Packs>(prior: &(At, Option<Stored<T>>)) -> usize {
+    size_of_val(prior) + prior.1.as_ref().map_or(0, Stored::heap_bytes)
 }
 
 /// What removing one node costs the reclaim allowance.
@@ -669,6 +676,9 @@ fn same_ids(before: &[NodeMeta], after: &[NodeMeta]) -> bool {
 /// One gesture: everything it changed, across every body it touched.
 pub struct Entry {
     changes: Vec<Change>,
+    /// Which it is of those the history has taken in, by which the packing
+    /// thread's answer finds it ([`packing`]). Nought until then.
+    serial: u64,
     stroke_bytes: usize,
     reclaim_bytes: usize,
 }
@@ -687,7 +697,7 @@ impl Entry {
     pub fn new(changes: Vec<Change>) -> Self {
         let stroke_bytes = changes.iter().map(Change::stroke_bytes).sum();
         let reclaim_bytes = changes.iter().map(Change::reclaim_bytes).sum();
-        Self { changes, stroke_bytes, reclaim_bytes }
+        Self { changes, serial: 0, stroke_bytes, reclaim_bytes }
     }
 
     /// The common case: one stroke, on one body.
@@ -863,6 +873,10 @@ pub struct History {
     /// The same, of the entries that changed what a body is made of. See
     /// [`History::content_revision`].
     content_revision: u64,
+    /// The entry whose mask and paint are being packed, if one is, and how
+    /// many entries have been taken in. See [`packing`].
+    packing: Option<Away>,
+    entries: u64,
 }
 
 impl History {
@@ -913,6 +927,8 @@ impl History {
             dropped_bodies: 0,
             revision: 0,
             content_revision: 0,
+            packing: None,
+            entries: 0,
         }
     }
 
@@ -921,16 +937,22 @@ impl History {
     /// Doing anything new invalidates the redo stack, which is the universal
     /// convention and the only one that cannot produce a history that never
     /// happened.
-    pub fn push(&mut self, entry: Entry) {
+    pub fn push(&mut self, mut entry: Entry) {
         if entry.is_empty() {
             return;
         }
+        entry.serial = self.next_serial();
         self.bytes += entry.stroke_bytes;
         self.reclaim_bytes += entry.reclaim_bytes;
         self.count(entry.is_of_content());
         self.undo.push_back(entry);
         self.clear_redo();
         self.trim();
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.entries += 1;
+        self.entries
     }
 
     /// Drop the entries furthest from where the user is standing, while EITHER
@@ -1082,7 +1104,8 @@ impl History {
         // this entry's LAST one, which is not what "the body undo touched"
         // means to anything asking.
         let touched = entry.first_node().expect("an entry always holds at least one change");
-        let inverse = entry.apply(doc);
+        let mut inverse = entry.apply(doc);
+        inverse.serial = self.next_serial();
         self.bytes += inverse.stroke_bytes;
         self.reclaim_bytes += inverse.reclaim_bytes;
         keep(self, inverse);
@@ -1962,15 +1985,15 @@ mod tests {
         let paints = [Some(coat), None];
 
         let edit = StrokeEdit::from_parts(
-            packed(field.map(|brick| (at(), brick))),
-            packed(masks.map(|brick| (at(), brick))),
+            each(field.map(|brick| (at(), brick)), |brick| Stored::of(&brick)),
+            loose(masks.map(|brick| (at(), brick))),
             None,
         )
-        .with_paints(packed(paints.map(|brick| ((LayerId::default(), at()), brick))));
+        .with_paints(loose(paints.map(|brick| ((LayerId::default(), at()), brick))));
 
         assert_eq!(size_of_val(&edit.bricks[0]), ROW);
-        assert_eq!(size_of_val(&edit.masks[0]), ROW);
-        assert_eq!(size_of_val(&edit.paints[0]), ROW);
+        assert_eq!(size_of_val(&edit.sides.masks[0]), ROW);
+        assert_eq!(size_of_val(&edit.sides.paints[0]), ROW);
         let held = |stored: &Stored| match stored {
             Stored::Uniform(_) => 0,
             Stored::Packed(packed) => packed.len(),
@@ -1979,9 +2002,11 @@ mod tests {
         let bricks: usize =
             edit.bricks.iter().filter_map(|(_, brick)| brick.as_ref()).map(held).sum();
         assert!(bricks > 131_072 && bricks < 131_072 + 131_072 / 4, "{bricks} bytes of field");
-        // Three runs each: a length, and one byte or four.
+        // The mask and the paint as they lie, and then packed: three runs
+        // each, a length, and one byte or four.
+        assert_eq!(edit.bytes(), 9 * ROW + bricks + 32_768 + 131_072);
         let runs = |value: usize| 4 + 3 * (2 + value);
-        assert_eq!(edit.bytes(), 9 * ROW + bricks + runs(1) + runs(4));
+        assert_eq!(edit.packed().bytes(), 9 * ROW + bricks + runs(1) + runs(4));
         // What a merge quotes before it runs is what the entry then costs.
         let quoted: usize = [Some(shell), Some(&incompressible_brick()), None]
             .map(predicted_prior_bytes)
