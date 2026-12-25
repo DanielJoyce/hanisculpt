@@ -328,7 +328,7 @@ impl Hani {
             || self.about_open
             // See `app/shelf.rs`.
             || self.shelf.open
-            || self.shelf.taken.is_some()
+            || self.shelf.asks()
             // See `app/snip.rs`.
             || self.snipping()
             || self.confirm.is_some()
@@ -388,7 +388,7 @@ impl Hani {
                 }
                 // A taken name: back to it, which writes nothing. It is over
                 // the browser's card, which is next. See `app/shelf.rs`.
-                if self.shelf.taken.is_some() {
+                if self.shelf.asks() {
                     return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
                 }
                 if self.shelf_escaped() {

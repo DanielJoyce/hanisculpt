@@ -72,6 +72,19 @@ given it.
 - Saving under a name another stored sculpt has wrote over that one. It now
   asks whether to replace it, or go back to the name. Saving the sculpt you
   opened there, or last saved there, does not ask.
+- A stored sculpt that was saved over or deleted while it was being opened
+  opened as if it were the stored one, and the next *Save* wrote the older
+  over the newer. It now opens marked unsaved, and *Save* asks first.
+- With one stored sculpt open in two tabs, the later *Save* wrote over the
+  earlier. It now asks first.
+- *New* or *Open* pressed while a sculpt was being stored was dropped if its
+  name turned out taken. It now waits for the answer, and goes ahead after
+  *Replace*.
+
+### Changed: *New* and *Open* say when they wait for a save
+
+Pressed while a save is being written, they wait for it, and the status line
+now says *waiting for* and the name.
 
 ### Fixed: deforming a very thin body no longer stops the application
 
