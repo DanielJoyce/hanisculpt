@@ -92,6 +92,16 @@ rack's varnishes kept as the index's white and grey paints, and a key put
 on one of the shape buttons from before *Simple shapes*. None of those
 files is changed or removed.
 
+### Fixed: two autosaves that would not open are both kept, on Windows
+
+On Windows, an autosave that could not be read and held just what an earlier one
+did was left at its own name, and the autosave went to another. It is now kept
+under a name of its own, as on Linux. Nothing was lost or written over before.
+
+Where a folder has the name of the file a save writes first, the save goes on
+under another name on Windows too. It used to say that the folder you save in
+could not be written.
+
 ### Fixed: undo after a new working size put a model back at its old size
 
 After a new working size was set, undoing something from before it, such as a
