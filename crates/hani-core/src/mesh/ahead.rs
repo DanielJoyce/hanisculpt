@@ -56,6 +56,15 @@ impl MeshedAhead {
         steps.step(1);
         steps.goes_on().then_some(Self { cavity, meshes })
     }
+
+    /// The meshes of one body, as `body`'s: for one meshed before it had a row
+    /// to go by.
+    pub fn of_body(mut self, body: NodeId) -> Self {
+        for (of, _, _) in &mut self.meshes {
+            *of = body;
+        }
+        self
+    }
 }
 
 #[cfg(test)]

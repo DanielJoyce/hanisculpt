@@ -26,11 +26,15 @@ Extract, the voxel size, the print size) is on the Model tab of Sculpt,
 Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
-Smoothing a whole body and making the voxels finer or coarser are worked out
-while you go on: the status line says how far they are, and **Stop** beside
-it gives them up and leaves the model as it was. Changing the model before
-they are done gives them up too, and the status line says so. In the browser
-they are done at once, and there is no Stop.
+Smoothing a whole body, making the voxels finer or coarser, merging two
+bodies, a cut and a revolve are worked out while you go on, one at a time: the
+status line says how far it is, and **Stop** beside it gives it up and leaves
+the model as it was. Changing the model before it is done gives it up too, and
+the status line says so. A revolve is given up only if the whole model is
+replaced, turned or scaled: its new body comes beside whatever else you did
+meanwhile. A line drawn for a cut or a revolve that is given up is gone; one
+kept up by *Edit* stays while another work has to end first. In the browser
+each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
