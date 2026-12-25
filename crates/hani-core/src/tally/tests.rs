@@ -199,7 +199,7 @@ fn paint_written_across_the_cores_counts_each_bricks_box() {
 }
 
 /// Two bricks of field, one of mask and one of paint. They are shared, and
-/// copied by the first write to either body, a brick at a time.
+/// copied by the first write to either body that changes one, a brick at a time.
 #[test]
 fn a_body_copied_whole_copies_each_brick_when_it_is_written() {
     let mut volume = one_brick();
@@ -227,6 +227,8 @@ fn a_body_copied_whole_copies_each_brick_when_it_is_written() {
         volume.begin_stroke();
         solid(&mut volume, (TEN.0 + next, TEN.1 + next));
     });
+    assert_eq!(tally, visited_field(1_000));
+    let ((), tally) = counted(|| volume.edit_voxels(TEN.0 + next, TEN.1 + next, |_, _, _| -1.0));
     assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(1_000) });
 }
 
@@ -282,7 +284,8 @@ fn a_brick_is_marked_once_for_each_time_it_is_handed_over() {
 
 /// Two bodies of one dense brick each in a folder that combines them. A box
 /// of the first is edited: that body's brick is marked, and the same brick of
-/// the result, which is folded again from both, a whole brick each.
+/// the result, which is folded again from both: the first's brick is shared
+/// (issue 667), and copied for the second to be joined to it, voxel by voxel.
 #[test]
 fn a_boolean_groups_result_is_folded_and_marked_beside_its_body() {
     let mut doc = Document::from_volume(one_brick());
@@ -298,7 +301,8 @@ fn a_boolean_groups_result_is_folded_and_marked_beside_its_body() {
         volume.edit_voxels(TEN.0, TEN.1, |_, _, _| -1.0);
         doc.take_dirty(&mut Vec::new());
     });
-    assert_eq!(tally, Tally { marked: 2, ..visited_field(1_000 + 2 * BRICK) });
+    let want = Tally { copied_bytes: FIELD, marked: 2, ..visited_field(1_000 + BRICK) };
+    assert_eq!(tally, want);
 }
 
 /// Tests run beside one another: one that does not count is not in the count

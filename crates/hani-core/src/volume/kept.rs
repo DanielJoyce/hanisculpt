@@ -20,7 +20,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Held;
-use super::side_write::SideBrick;
+use super::side_write::{Bricks, SideBrick};
 use crate::brick::BrickCoord;
 
 /// Bricks to add up from which it is done across the cores: one is some 2.5 us
@@ -92,6 +92,19 @@ impl<B: SideBrick> From<FxHashMap<BrickCoord, B>> for KeptBricks<B> {
     }
 }
 
+impl<B: SideBrick> Bricks<B> for KeptBricks<B> {
+    fn lift(&mut self, coord: BrickCoord) -> Option<B> {
+        self.map.lift(coord)
+    }
+
+    fn put_back(&mut self, coord: BrickCoord, brick: B, changed: bool) {
+        if changed {
+            self.note(coord);
+        }
+        self.map.put_back(coord, brick, changed);
+    }
+}
+
 impl<B: SideBrick> KeptBricks<B> {
     /// What every voxel of the grid adds up to: what is kept, and what was
     /// written since, read now.
@@ -137,23 +150,6 @@ impl<B: SideBrick> KeptBricks<B> {
         }
         self.note(coord);
         self.map.entry(coord).or_insert_with(|| B::tile(B::ABSENT)).open()[index] = value;
-    }
-
-    /// Lift the brick at `coord` out, to be written and put back by
-    /// [`KeptBricks::put_back`]. A tile is left in its place and not a gap:
-    /// thousands of removals a stroke leave enough deletion markers in the
-    /// table to cost 20 percent of it, measured on the field's.
-    pub(crate) fn lift(&mut self, coord: BrickCoord) -> Option<B> {
-        let held = self.map.get_mut(&coord)?;
-        Some(std::mem::replace(held, B::tile(B::ABSENT)))
-    }
-
-    /// Put back a brick that was lifted out, and whether it changed.
-    pub(crate) fn put_back(&mut self, coord: BrickCoord, brick: B, changed: bool) {
-        if changed {
-            self.note(coord);
-        }
-        self.map.insert(coord, brick);
     }
 
     /// Fold each brick that holds one value into a tile, drop those that hold

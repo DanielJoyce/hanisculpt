@@ -18,7 +18,7 @@ use crate::testing::{Noise, float_in};
 /// and what is stored worked out from all of a brick's voxels. The old brick
 /// the last voxel came from is kept, and looked up again only for another:
 /// the lookups were most of what these tests took.
-fn slowly<B: SideBrick>(
+fn slowly<B: GridBrick>(
     old: &Bricks<B>,
     wanted: impl IntoIterator<Item = BrickCoord>,
     source_of: impl Fn(IVec3) -> IVec3,
@@ -72,7 +72,7 @@ fn reached_slowly<B>(
     wanted
 }
 
-fn resampled_slowly<B: SideBrick>(old: &Bricks<B>, from: f32, to: f32) -> Bricks<B> {
+fn resampled_slowly<B: GridBrick>(old: &Bricks<B>, from: f32, to: f32) -> Bricks<B> {
     let (ratio, inverse) = (from / to, to / from);
     let pad = IVec3::splat(gather_pad(ratio));
     let wanted = reached_slowly(old, |low, high| {
@@ -84,12 +84,12 @@ fn resampled_slowly<B: SideBrick>(old: &Bricks<B>, from: f32, to: f32) -> Bricks
     slowly(old, wanted, |voxel| (voxel.as_vec3() * inverse).round().as_ivec3())
 }
 
-fn shifted_slowly<B: SideBrick>(old: &Bricks<B>, by: IVec3) -> Bricks<B> {
+fn shifted_slowly<B: GridBrick>(old: &Bricks<B>, by: IVec3) -> Bricks<B> {
     let wanted = reached_slowly(old, |low, high| (low + by, high + by));
     slowly(old, wanted, |voxel| voxel - by)
 }
 
-fn warped_slowly<B: SideBrick>(old: &Bricks<B>, by: Similarity, voxel_size: f32) -> Bricks<B> {
+fn warped_slowly<B: GridBrick>(old: &Bricks<B>, by: Similarity, voxel_size: f32) -> Bricks<B> {
     let pad = IVec3::splat(gather_pad(by.scale.max_element()));
     let wanted = reached_slowly(old, |low, high| {
         let (low, high) =
@@ -102,7 +102,7 @@ fn warped_slowly<B: SideBrick>(old: &Bricks<B>, by: Similarity, voxel_size: f32)
 }
 
 /// The same bricks, stored the same way, with the same values in them.
-fn assert_same<B: SideBrick>(found: &Bricks<B>, wanted: &Bricks<B>, what: &str) {
+fn assert_same<B: GridBrick>(found: &Bricks<B>, wanted: &Bricks<B>, what: &str) {
     let sorted = |bricks: &Bricks<B>| {
         let mut coords: Vec<BrickCoord> = bricks.keys().copied().collect();
         coords.sort();
@@ -128,7 +128,7 @@ fn assert_same<B: SideBrick>(found: &Bricks<B>, wanted: &Bricks<B>, what: &str) 
 /// there, that are tiles (of nothing among them), arrays of one value, arrays
 /// with something in one box of them, and arrays with a value of its own at
 /// every voxel.
-fn torn<B: SideBrick>(seed: u64, of: impl Fn(u8) -> B::Value) -> Bricks<B> {
+fn torn<B: GridBrick>(seed: u64, of: impl Fn(u8) -> B::Value) -> Bricks<B> {
     let mut random = Noise::seeded(seed);
     let mut bricks = Bricks::default();
     for index in 0..12 {
@@ -178,7 +178,7 @@ fn painted(seed: u64) -> Bricks<PaintBrick> {
 /// them. They stand where, 9.6 times as fine, what comes of their faces goes
 /// into new bricks at both ends: a gather that reaches a voxel past a face,
 /// or none, leaves some of it out.
-fn two_bricks<B: SideBrick>(of: impl Fn(u8) -> B::Value) -> Bricks<B> {
+fn two_bricks<B: GridBrick>(of: impl Fn(u8) -> B::Value) -> Bricks<B> {
     let mut random = Noise::seeded(1);
     let (mut noise, mut boxed) = (B::tile(B::ABSENT), B::tile(B::ABSENT));
     noise.open().fill_with(|| of(random.byte()));
@@ -196,13 +196,13 @@ fn two_bricks<B: SideBrick>(of: impl Fn(u8) -> B::Value) -> Bricks<B> {
 /// old ones.
 const RATIOS: [f32; 9] = [0.104, 0.5, 0.9, 1.0, 1.11, 1.25, 2.0, 4.0, 9.6];
 
-fn check_resample<B: SideBrick>(old: &Bricks<B>, ratio: f32, what: &str) {
+fn check_resample<B: GridBrick>(old: &Bricks<B>, ratio: f32, what: &str) {
     let what = format!("{what}, ratio {ratio}");
     let (from, to) = (0.3, 0.3 * ratio);
     assert_same(&resampled(old, from, to, None), &resampled_slowly(old, from, to), &what);
 }
 
-fn check_warp<B: SideBrick>(old: &Bricks<B>, by: Similarity, what: &str) {
+fn check_warp<B: GridBrick>(old: &Bricks<B>, by: Similarity, what: &str) {
     assert_same(&warped(old, by, 0.5), &warped_slowly(old, by, 0.5), what);
 }
 
@@ -250,7 +250,7 @@ fn what_the_pinned_seeds_draw_is_right_for_the_mask_and_for_the_paint() {
 }
 
 // A case is a mask or a paint, not both: it is one code that makes the two
-// anew, and what differs between them is what they say of a brick (`SideBrick`).
+// anew, and what differs between them is what they say of a brick (`GridBrick`).
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
@@ -286,7 +286,7 @@ proptest! {
         whole in any::<bool>(), paint in any::<bool>(),
     ) {
         let by = if whole { IVec3::new(x, y, z) / 20 * 32 } else { IVec3::new(x, y, z) };
-        fn check<B: SideBrick>(old: &Bricks<B>, by: IVec3) {
+        fn check<B: GridBrick>(old: &Bricks<B>, by: IVec3) {
             let mut found = shifted(old, by);
             if by % 32 == IVec3::ZERO {
                 found = found
@@ -308,7 +308,7 @@ proptest! {
     fn any_grid_goes_through_any_map(
         seed in any::<u64>(), pull in float_in(0.0..=0.2), paint in any::<bool>(),
     ) {
-        fn check<B: SideBrick>(old: &Bricks<B>, pull: f32, what: &str) {
+        fn check<B: GridBrick>(old: &Bricks<B>, pull: f32, what: &str) {
             let wanted: Vec<BrickCoord> =
                 bricks_between(IVec3::new(-2, -1, -1), IVec3::new(1, 0, 0)).collect();
             let bent = |voxel: IVec3| {
@@ -336,7 +336,7 @@ proptest! {
         low in [-40i32..=70, -40i32..=40, -40i32..=40],
         side in prop_oneof![0i32..=4, 0i32..=40],
     ) {
-        fn check<B: SideBrick>(old: &Bricks<B>, low: IVec3, high: IVec3) {
+        fn check<B: GridBrick>(old: &Bricks<B>, low: IVec3, high: IVec3) {
             let read = |voxel: IVec3| {
                 let source = BrickCoord::containing(voxel);
                 look(old, source).at(voxel - source.origin())
@@ -429,7 +429,7 @@ fn a_nonsense_scale_is_come_through() {
 
 #[test]
 fn a_quarter_turn_takes_each_voxel_where_the_lattice_goes() {
-    fn check<B: SideBrick>(old: &Bricks<B>, rotation: AxisRotation) {
+    fn check<B: GridBrick>(old: &Bricks<B>, rotation: AxisRotation) {
         let new = turned(old, rotation);
         assert_eq!(new.len(), old.len(), "a brick for a brick");
         for (coord, brick) in old {

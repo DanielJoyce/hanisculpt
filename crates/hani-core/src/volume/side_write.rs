@@ -19,14 +19,14 @@
 //!
 //! The field has a write of its own (`Volume::edit_planned_across_cores`):
 //! its edits take runs of voxels and leave out settled ones. The plan, and
-//! the voxels of a dense brick with what is kept of them for the record, are
-//! the parts all three share.
+//! [`Lifted`], a brick out of its map and opened at its first change, are the
+//! parts all three share.
 
 use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Block, BrickCoord, Parts, brick_index};
+use crate::brick::{BRICK_VOXELS, Block, Brick, BrickCoord, OUTSIDE, Parts, brick_index};
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
 use crate::tally::{self, Grid, voxels_between};
@@ -36,9 +36,9 @@ use super::altered::{Altered, Row, row_at};
 use super::kept::KeptBricks;
 use super::plan::Visit;
 
-/// A brick of a grid beside the field: a tile of one value, or a value a
-/// voxel.
-pub(crate) trait SideBrick: Block + Clone + Send + Sync {
+/// A brick of one of a body's three grids, the field, the mask and the paint:
+/// a tile of one value, or a value a voxel.
+pub(crate) trait GridBrick: Block + Clone + Send + Sync {
     const GRID: Grid;
     /// What a voxel of a brick that is not there holds.
     const ABSENT: Self::Value;
@@ -46,7 +46,7 @@ pub(crate) trait SideBrick: Block + Clone + Send + Sync {
     ///
     /// Each grid has its own, measured with its own brushes
     /// (`what_a_stamp_across_the_cores_costs`; `docs/PERFORMANCE.md`, under
-    /// issue 667), and far below the field's
+    /// issue 667). The mask's and the paint's are far below the field's
     /// ([`super::plan::PARALLEL_VOXEL_THRESHOLD`]): a voxel of these costs a
     /// lookup of the field or a pigment's blend, where the field's edits
     /// take a run of voxels at a time.
@@ -65,6 +65,11 @@ pub(crate) trait SideBrick: Block + Clone + Send + Sync {
     fn open(&mut self) -> &mut [Self::Value; BRICK_VOXELS];
     /// The brick as it is, for the record of the stroke about to write it.
     fn before_a_write(&self) -> Self;
+}
+
+/// A brick of a grid beside the field, which keeps what is asked of it whole
+/// ([`KeptBricks`]).
+pub(crate) trait SideBrick: GridBrick {
     /// The one value every voxel of the brick holds, if there is one.
     fn one_value(&self) -> Option<Self::Value>;
     /// Every voxel of the brick added up, for what is asked of the whole grid
@@ -72,7 +77,52 @@ pub(crate) trait SideBrick: Block + Clone + Send + Sync {
     fn sum(&self) -> u64;
 }
 
-impl SideBrick for MaskBrick {
+/// Where a brick is lifted out of to be written, and put back.
+pub(crate) trait Bricks<B> {
+    /// Lift the brick at `coord` out, to be written and put back by
+    /// [`Bricks::put_back`]. A tile is left in its place and not a gap:
+    /// thousands of removals a stroke leave enough deletion markers in the
+    /// table to cost 20 percent of it, measured on the field's.
+    fn lift(&mut self, coord: BrickCoord) -> Option<B>;
+    /// Put back a brick that was lifted out, and whether it changed.
+    fn put_back(&mut self, coord: BrickCoord, brick: B, changed: bool);
+}
+
+/// The field's, which keeps nothing about itself here.
+impl<B: GridBrick> Bricks<B> for FxHashMap<BrickCoord, B> {
+    fn lift(&mut self, coord: BrickCoord) -> Option<B> {
+        let held = self.get_mut(&coord)?;
+        Some(std::mem::replace(held, B::tile(B::ABSENT)))
+    }
+
+    fn put_back(&mut self, coord: BrickCoord, brick: B, _: bool) {
+        self.insert(coord, brick);
+    }
+}
+
+impl GridBrick for Brick {
+    const GRID: Grid = Grid::Field;
+    const ABSENT: f32 = OUTSIDE;
+    const ACROSS_FROM: i64 = super::plan::PARALLEL_VOXEL_THRESHOLD;
+
+    #[inline]
+    fn at(&self, index: usize) -> f32 {
+        match self {
+            Brick::Uniform(value) => *value,
+            Brick::Dense(data) => data[index],
+        }
+    }
+
+    fn open(&mut self) -> &mut [f32; BRICK_VOXELS] {
+        Brick::open(self)
+    }
+
+    fn before_a_write(&self) -> Self {
+        Brick::before_a_write(self)
+    }
+}
+
+impl GridBrick for MaskBrick {
     const GRID: Grid = Grid::Mask;
     const ABSENT: u8 = crate::mask::UNMASKED;
     /// A stamp of 8 voxels of radius loses by the cores and one of 12 gains.
@@ -90,7 +140,9 @@ impl SideBrick for MaskBrick {
     fn before_a_write(&self) -> Self {
         MaskBrick::before_a_write(self)
     }
+}
 
+impl SideBrick for MaskBrick {
     fn one_value(&self) -> Option<u8> {
         self.is_collapsible()
     }
@@ -110,7 +162,7 @@ impl SideBrick for MaskBrick {
     }
 }
 
-impl SideBrick for PaintBrick {
+impl GridBrick for PaintBrick {
     const GRID: Grid = Grid::Paint;
     const ABSENT: Rgba = BARE;
     /// A stamp of 4 voxels of radius loses by the cores and one of 6 gains.
@@ -128,7 +180,9 @@ impl SideBrick for PaintBrick {
     fn before_a_write(&self) -> Self {
         PaintBrick::before_a_write(self)
     }
+}
 
+impl SideBrick for PaintBrick {
     fn one_value(&self) -> Option<Rgba> {
         self.is_collapsible()
     }
@@ -145,9 +199,9 @@ impl SideBrick for PaintBrick {
 pub(crate) type Recorded<B> = FxHashMap<BrickCoord, Option<B>>;
 
 /// A brick out of its map while an edit writes it, and what the edit did.
-struct Lifted<B> {
+pub(super) struct Lifted<B> {
     /// The brick, or the tile that one which is not there reads as.
-    brick: B,
+    pub(super) brick: B,
     /// Whether it was in the map.
     there: bool,
     /// Whether a stroke is open and has yet to record this brick, and so
@@ -159,10 +213,10 @@ struct Lifted<B> {
     changed: bool,
 }
 
-impl<B: SideBrick> Lifted<B> {
-    /// Lift the brick at `coord` out of `bricks`: [`KeptBricks::lift`].
-    fn out_of(
-        bricks: &mut KeptBricks<B>,
+impl<B: GridBrick> Lifted<B> {
+    /// Lift the brick at `coord` out of `bricks`: [`Bricks::lift`].
+    pub(super) fn out_of(
+        bricks: &mut impl Bricks<B>,
         recorder: Option<&Recorded<B>>,
         coord: BrickCoord,
     ) -> Self {
@@ -173,8 +227,8 @@ impl<B: SideBrick> Lifted<B> {
         Lifted { brick, there, unrecorded, prior: None, changed: false }
     }
 
-    /// The voxels to write, at the brick's first change, with the brick as it
-    /// was kept for the record.
+    /// The voxels to write, at the brick's first change, and the brick as it
+    /// was, kept for the record of a stroke that has yet to have it.
     ///
     /// Out of line, so that [`Opened::put`] stays small enough to be made
     /// part of the loop that calls it for every voxel. An edit that went over
@@ -182,19 +236,19 @@ impl<B: SideBrick> Lifted<B> {
     /// this in line, and 7.9 without.
     #[cold]
     #[inline(never)]
-    fn open(&mut self) -> &mut [B::Value] {
+    pub(super) fn open(&mut self) -> (&mut [B::Value; BRICK_VOXELS], Option<&Option<B>>) {
         self.changed = true;
         if self.unrecorded {
             self.prior = Some(self.there.then(|| self.brick.before_a_write()));
         }
-        self.brick.open()
+        (self.brick.open(), self.prior.as_ref())
     }
 
     /// Put the brick back into its map, and what it was into the stroke's
     /// record.
-    fn put_back(
+    pub(super) fn put_back(
         self,
-        bricks: &mut KeptBricks<B>,
+        bricks: &mut impl Bricks<B>,
         recorder: Option<&mut Recorded<B>>,
         coord: BrickCoord,
     ) {
@@ -212,14 +266,14 @@ impl<B: SideBrick> Lifted<B> {
 /// Two references and nothing to let go of, so that the loop over the voxels
 /// can keep them in registers. With the record in here, a stamp of paint of
 /// 10 mm at 0.0625 mm took 8% more.
-pub(crate) struct Opened<'a, B: SideBrick> {
+pub(crate) struct Opened<'a, B: GridBrick> {
     voxels: Writing<'a, B>,
     /// What the open stroke recorded of the brick, if it has.
     recorded: Option<&'a Option<B>>,
 }
 
 /// Where an edit reads and writes the voxels of its brick.
-enum Writing<'a, B: SideBrick> {
+pub(super) enum Writing<'a, B: GridBrick> {
     /// Nothing has changed: the brick.
     AsItWas(&'a mut Lifted<B>),
     /// Something has: the brick's voxels, which nobody else holds. Kept for
@@ -228,7 +282,7 @@ enum Writing<'a, B: SideBrick> {
     ToWrite(&'a mut [B::Value]),
 }
 
-impl<B: SideBrick> Opened<'_, B> {
+impl<B: GridBrick> Opened<'_, B> {
     /// What the voxel at `index` holds.
     #[inline]
     pub(crate) fn held(&self, index: usize) -> B::Value {
@@ -259,7 +313,7 @@ impl<B: SideBrick> Opened<'_, B> {
             && let Writing::AsItWas(lifted) =
                 std::mem::replace(&mut self.voxels, Writing::ToWrite(&mut []))
         {
-            self.voxels = Writing::ToWrite(lifted.open());
+            self.voxels = Writing::ToWrite(lifted.open().0);
         }
         if let Writing::ToWrite(voxels) = &mut self.voxels {
             voxels[index] = value;
@@ -271,10 +325,7 @@ impl<B: SideBrick> Opened<'_, B> {
     fn row(&self, index: usize) -> Row<B::Value> {
         match &self.voxels {
             Writing::ToWrite(voxels) => *row_at(voxels, index),
-            Writing::AsItWas(lifted) => match lifted.brick.held() {
-                Held::Uniform(value) => [value; BRICK_DIM],
-                Held::Dense(voxels) => *row_at(voxels, index),
-            },
+            Writing::AsItWas(lifted) => lifted.brick.held().row(index),
         }
     }
 
@@ -315,7 +366,7 @@ impl<B: SideBrick> Opened<'_, B> {
 /// Write the visited bricks of one grid with `edit`, which says what it
 /// changed of each, and hand that on.
 ///
-/// Across the cores from [`SideBrick::ACROSS_FROM`] voxels, and one brick
+/// Across the cores from [`GridBrick::ACROSS_FROM`] voxels, and one brick
 /// after another below it or where there is one brick.
 pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     bricks: &mut KeptBricks<B>,
