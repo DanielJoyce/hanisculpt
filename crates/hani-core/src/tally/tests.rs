@@ -279,7 +279,8 @@ fn a_brick_is_marked_once_for_each_time_it_is_handed_over() {
 
 /// Two bodies of one dense brick each in a folder that combines them. A box
 /// of the first is edited: that body's brick is marked, and the same brick of
-/// the result, which is folded again from both, a whole brick each.
+/// the result, which is folded again from both: the first's brick is shared
+/// (issue 667), and copied for the second to be joined to it, voxel by voxel.
 #[test]
 fn a_boolean_groups_result_is_folded_and_marked_beside_its_body() {
     let mut doc = Document::from_volume(one_brick());
@@ -295,7 +296,8 @@ fn a_boolean_groups_result_is_folded_and_marked_beside_its_body() {
         volume.edit_voxels(TEN.0, TEN.1, |_, _, _| -1.0);
         doc.take_dirty(&mut Vec::new());
     });
-    assert_eq!(tally, Tally { marked: 2, ..visited_field(1_000 + 2 * BRICK) });
+    let want = Tally { copied_bytes: FIELD, marked: 2, ..visited_field(1_000 + BRICK) };
+    assert_eq!(tally, want);
 }
 
 /// Tests run beside one another: one that does not count is not in the count
