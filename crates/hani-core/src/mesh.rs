@@ -9,7 +9,9 @@ use crate::apron::ApronBuffer;
 use crate::brick::{APRON_HALO, BRICK_DIM, BrickCoord};
 use crate::signals::CAVITY_STENCIL_REACH;
 
+mod ahead;
 mod kept;
+pub use ahead::MeshedAhead;
 pub(crate) use kept::KeptScratch;
 
 // Surface nets over one apron, visiting only the cells the surface is in.

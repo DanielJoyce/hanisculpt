@@ -4,17 +4,73 @@
 //! read by another that waits: a body smoothed all over
 //! ([`crate::Volume::smooth_all_over_telling`]), a document rebuilt at another
 //! voxel size ([`crate::Document::resampled`]).
+//!
+//! And the way back: the thread that waits may ask the operation to stop
+//! ([`Progress::stop`]). Every loop that tells its steps asks before each piece
+//! whether it is to go on ([`Steps::goes_on`]), and an operation that was
+//! stopped gives `None` and nothing half made.
 
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-/// How far through an operation is, in thousandths. It never goes back.
+/// How far through an operation is, in thousandths, which never goes back, and
+/// whether it is to stop.
 #[derive(Debug, Default)]
-pub struct Progress(AtomicU32);
+pub struct Progress {
+    thousandths: AtomicU32,
+    stopped: AtomicBool,
+    /// It is stopped by its own steps once it is so far: a stop in the middle
+    /// that waits for no clock.
+    #[cfg(test)]
+    stops_at: Option<u32>,
+}
 
 impl Progress {
     /// Thousandths of the operation done.
     pub fn thousandths(&self) -> u32 {
-        self.0.load(Ordering::Relaxed)
+        self.thousandths.load(Ordering::Relaxed)
+    }
+
+    /// Have the operation end as soon as the pieces in hand are done.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether it was asked to stop.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// All of it, for an operation that is the whole of the work.
+    pub fn whole(&self) -> Stretch<'_> {
+        self.stretch(0..1000)
+    }
+
+    /// The thousandths `of` it, for one of several operations done one after
+    /// another.
+    #[contracts::debug_requires(of.start <= of.end && of.end <= 1000)]
+    pub fn stretch(&self, of: Range<u32>) -> Stretch<'_> {
+        Stretch { progress: self, from: of.start, to: of.end }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn that_stops_at(thousandths: u32) -> Self {
+        Self { stops_at: Some(thousandths), ..Self::default() }
+    }
+}
+
+/// The part of a [`Progress`] one operation has to say.
+#[derive(Debug, Clone, Copy)]
+pub struct Stretch<'a> {
+    progress: &'a Progress,
+    from: u32,
+    to: u32,
+}
+
+impl Stretch<'_> {
+    /// Whether all of it has been told, or it was stopped.
+    pub fn is_over(self) -> bool {
+        self.progress.is_stopped() || self.progress.thousandths() >= self.to
     }
 }
 
@@ -22,15 +78,20 @@ impl Progress {
 /// threads as do them.
 #[derive(Debug)]
 pub struct Steps<'a> {
-    progress: &'a Progress,
+    stretch: Stretch<'a>,
     done: AtomicUsize,
     of: usize,
 }
 
 impl<'a> Steps<'a> {
-    /// An operation of `of` steps, said in `progress`.
-    pub fn new(progress: &'a Progress, of: usize) -> Self {
-        Self { progress, done: AtomicUsize::new(0), of }
+    /// An operation of `of` steps, said in `stretch`.
+    pub fn new(stretch: Stretch<'a>, of: usize) -> Self {
+        Self { stretch, done: AtomicUsize::new(0), of }
+    }
+
+    /// Whether the operation is to go on: asked before each piece of it.
+    pub fn goes_on(&self) -> bool {
+        !self.stretch.progress.is_stopped()
     }
 
     /// How many steps were told, which may be more than there were.
@@ -45,9 +106,15 @@ impl<'a> Steps<'a> {
             return;
         }
         let done = self.done.fetch_add(by, Ordering::Relaxed) + by;
-        let thousandths = (done * 1000 / self.of.max(1)).min(1000) as u32;
+        let Stretch { progress, from, to } = self.stretch;
+        let told = (done * (to - from) as usize / self.of.max(1)).min((to - from) as usize);
+        let thousandths = from + told as u32;
         // The most of the two, as two threads may come here in either order.
-        self.progress.0.fetch_max(thousandths, Ordering::Relaxed);
+        progress.thousandths.fetch_max(thousandths, Ordering::Relaxed);
+        #[cfg(test)]
+        if progress.stops_at.is_some_and(|at| thousandths >= at) {
+            progress.stop();
+        }
     }
 }
 
@@ -65,6 +132,11 @@ pub(crate) struct Shared<'a> {
 impl<'a> Shared<'a> {
     pub(crate) fn new(steps: &'a Steps<'a>, of: usize, pieces: usize) -> Self {
         Self { steps, of, pieces, done: AtomicUsize::new(0) }
+    }
+
+    /// See [`Steps::goes_on`].
+    pub(crate) fn goes_on(&self) -> bool {
+        self.steps.goes_on()
     }
 
     /// One more of the pieces is done.
@@ -88,7 +160,7 @@ mod tests {
             by in proptest::collection::vec(0usize..400, 1..60),
         ) {
             let progress = Progress::default();
-            let steps = Steps::new(&progress, by.iter().sum());
+            let steps = Steps::new(progress.whole(), by.iter().sum());
             let mut last = 0;
             for step in &by {
                 steps.step(*step);
@@ -99,6 +171,24 @@ mod tests {
             prop_assert_eq!(last, if of == 0 { 0 } else { 1000 });
         }
 
+        /// Operations one after another each say their own stretch and no more,
+        /// and the last ends the whole.
+        #[test]
+        fn stretches_one_after_another_are_the_whole(
+            at in 0u32..=1000,
+            steps in proptest::array::uniform2(1usize..300),
+        ) {
+            let progress = Progress::default();
+            for (stretch, of, end) in [(0..at, steps[0], at), (at..1000, steps[1], 1000)] {
+                let steps = Steps::new(progress.stretch(stretch.clone()), of);
+                for _ in 0..of {
+                    steps.step(1);
+                    prop_assert!(progress.thousandths() >= stretch.start);
+                }
+                prop_assert_eq!(progress.thousandths(), end);
+            }
+        }
+
         /// The shares of any number of pieces come to exactly what was shared,
         /// so that what follows them is not said too early or too late.
         #[test]
@@ -107,7 +197,7 @@ mod tests {
             pieces in 1usize..3_000,
         ) {
             let progress = Progress::default();
-            let steps = Steps::new(&progress, of);
+            let steps = Steps::new(progress.whole(), of);
             let shared = Shared::new(&steps, of, pieces);
             for _ in 0..pieces {
                 shared.piece_done();

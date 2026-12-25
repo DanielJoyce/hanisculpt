@@ -56,14 +56,24 @@ const _: () = assert!(CLEAR as f32 >= NARROW_BAND, "a ray would step past what i
 /// end throughout is kept as that, or not at all where it is outside.
 ///
 /// `built` is the whole of the new field: a brick that is not in it is empty.
-pub(super) fn put_back(built: &mut Vec<(BrickCoord, Brick)>, short: (f32, f32)) {
+/// `goes_on` is asked at each brick, and once it says no what is left of
+/// `built` is of no use to anyone.
+pub(super) fn put_back(
+    built: &mut Vec<(BrickCoord, Brick)>,
+    short: (f32, f32),
+    goes_on: impl Fn() -> bool + Sync,
+) {
     let lines: Vec<Option<Lines>> = built
         .par_iter()
         .map(|(_, brick)| match brick {
+            _ if !goes_on() => None,
             Brick::Uniform(_) => None,
             Brick::Dense(data) => Some(Lines::at_or_past(data, short)),
         })
         .collect();
+    if !goes_on() {
+        return;
+    }
     let around: FxHashMap<BrickCoord, Around<'_>> = built
         .iter()
         .zip(&lines)
@@ -78,6 +88,7 @@ pub(super) fn put_back(built: &mut Vec<(BrickCoord, Brick)>, short: (f32, f32)) 
         .collect();
     *built = std::mem::take(built)
         .into_par_iter()
+        .filter(|_| goes_on())
         .filter_map(|(coord, mut brick)| {
             if matches!(brick, Brick::Uniform(_)) {
                 return Some((coord, brick));
@@ -101,4 +112,33 @@ pub(super) fn put_back(built: &mut Vec<(BrickCoord, Brick)>, short: (f32, f32)) 
             settled(brick).map(|brick| (coord, brick))
         })
         .collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// Both of its passes ask at each brick, so that a stopped resample does
+    /// not go over every brick of the body twice more (issue 679).
+    #[test]
+    fn it_asks_at_every_brick_whether_to_go_on() {
+        const BRICKS: usize = 40;
+        let short = (INSIDE / 2.0, OUTSIDE / 2.0);
+        // How many were asked, and what is left, of a work wanted `times` times.
+        let after = |times: usize| {
+            let mut built: Vec<_> = (0..BRICKS as i32)
+                .map(|x| (BrickCoord::new(x, 0, 0), Brick::dense_filled(short.0)))
+                .collect();
+            let asked = AtomicUsize::new(0);
+            put_back(&mut built, short, || asked.fetch_add(1, Ordering::Relaxed) < times);
+            (asked.into_inner(), built.len())
+        };
+        assert_eq!(after(usize::MAX), (2 * BRICKS + 1, BRICKS));
+        // Stopped in the first pass: the second is not begun.
+        assert_eq!(after(3), (BRICKS + 1, BRICKS));
+        // And in the second, five bricks into it.
+        assert_eq!(after(BRICKS + 1 + 5), (2 * BRICKS + 1, 5));
+    }
 }

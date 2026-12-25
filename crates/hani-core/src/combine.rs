@@ -490,7 +490,7 @@ impl Document {
     }
 
     /// Whether any folder combines, or a result is still held.
-    fn has_booleans(&self) -> bool {
+    pub fn has_booleans(&self) -> bool {
         !self.booleans.results.is_empty()
             || self.booleans.states.values().any(|state| state.combines)
     }
