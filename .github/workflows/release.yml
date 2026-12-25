@@ -58,6 +58,7 @@ on:
       - '!scripts/lock-log.sh'
       - '!scripts/seed-target.sh'
       - '!scripts/test-cargo-serial.sh'
+      - '!scripts/test-sign-release.sh'
       - '!scripts/test_cost.py'
       - '!scripts/test_cost_test.py'
       - '!scripts/trees.sh'
@@ -775,8 +776,16 @@ jobs:
             exit 0
           fi
 
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq minisign
+          # From its author's release, since the keys are SLH-DSA and Ubuntu's
+          # minisign is older than those. Held to its checksum BEFORE it is
+          # unpacked: this program is handed the signing key.
+          tool=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$tool/minisign.tar.gz" \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $tool/minisign.tar.gz" \
+            | sha256sum --check --strict
+          tar -xzf "$tool/minisign.tar.gz" -C "$tool" minisign-linux/x86_64/minisign
+          export PATH="$tool/minisign-linux/x86_64:$PATH"
 
           # Written 0600 and shredded on the way out whatever happens. It never
           # reaches a log: written from the environment, never echoed, and no
@@ -785,19 +794,20 @@ jobs:
           chmod 600 "$key"
           trap 'shred -u "$key" 2>/dev/null || rm -f "$key"' EXIT
           printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          unset MINISIGN_SECRET_KEY
 
           # **Epoch 0 only, and that is the whole reason this is survivable.**
           # The standby at epoch 1 is deliberately NOT here: it is the recovery
           # path, and a recovery path kept beside the thing it recovers from is
           # not one. If this runner is ever compromised, epoch 1 signs from
-          # Thomas's own backups and every client that takes that build refuses
+          # the maintainer's own copy and every client that takes that build refuses
           # epoch 0 for ever after.
           #
-          # What CI signing gives up, said once so it is not rediscovered: the
-          # local script downloads and hashes payloads so a compromised runner
-          # cannot get a backdoored build signed. Here the runner IS the signer,
-          # so that protection is gone and provenance attestation plus the epoch
-          # rotation are what remain.
+          # What CI signing gives up, said once so it is not rediscovered: run by
+          # hand, the script downloads and hashes payloads so a compromised
+          # runner cannot get a backdoored build signed. Here the runner IS the
+          # signer, and makes the attestation too, so that protection is gone and
+          # the epoch rotation, after the fact, is what remains.
           HANI_RELEASE_REPO="$R" ./scripts/sign-release.sh \
             "${HANI_BUILD:?}" \
             --requires-reinstall 0 \
