@@ -103,6 +103,8 @@ impl Hani {
         // their coordinates mean something different, so they are marked in the
         // new volume to remesh to nothing. The pool is emptied below, which
         // does the same for bodies already meshed.
+        let now = self.doc.totals().resident_bytes;
+        self.make_room_to_change(resampled.resident_bytes().saturating_sub(now) as u64);
         let hani_core::Taken { drawn, replaced } = self.doc.take_resampled(resampled);
         super::cores::drop_beside(replaced);
         self.unsaved = true;

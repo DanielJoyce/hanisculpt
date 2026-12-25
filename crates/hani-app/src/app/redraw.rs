@@ -233,8 +233,8 @@ impl Hani {
 
     /// Whether the frame about to be handled may change the document by
     /// itself: what is under way goes on in it, and no message says so. For
-    /// a crash net past half the memory ceiling, which has to let its copy go
-    /// first (`Hani::give_up_a_crowded_autosave`).
+    /// the room that is made first beside a copy being written
+    /// (`Hani::make_room_to_change`).
     pub(super) fn a_frame_may_change_the_document(&self) -> bool {
         Why::ALL.into_iter().any(|why| match why {
             Why::Gesture | Why::Rows | Why::Touch | Why::Airbrush | Why::Replay => {

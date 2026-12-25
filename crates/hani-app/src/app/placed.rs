@@ -87,6 +87,7 @@ impl Hani {
         else {
             return;
         };
+        self.make_room_to_change(made.stats().resident_bytes as u64);
         let id = self.doc.insert_body(at + 1, depth, name.clone(), made);
         changes.push(Change::NodeAdded { at: at + 1, id });
         changes.extend(

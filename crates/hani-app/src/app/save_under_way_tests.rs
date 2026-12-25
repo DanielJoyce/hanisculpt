@@ -7,6 +7,7 @@
 use iced_runtime::Action;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::test_support::*;
@@ -587,4 +588,143 @@ fn with_no_room_for_a_copy_a_save_is_waited_for_at_the_press() {
     assert!(!it.app.saves.under_way(), "the copy being written was not counted");
     assert!(path.is_file() && second.is_file(), "{}", it.app.status);
     it.run();
+}
+
+/// A change that the ceiling has no room for beside a save's copy waits for
+/// the save, which is never given up, and is made. What waited for the save
+/// goes on after it, with one save under way and with two.
+#[test]
+fn a_change_with_no_room_beside_a_save_waits_for_it() {
+    for saves in [1, 2] {
+        let mut it = Running::new("save-waited-for");
+        let path = it.path.clone();
+        let second = it.folder.join("second.hani");
+        let before = charged(&it.app);
+        let at_the_press = digest(&it.app);
+        // Room for the copies, and for a second body with none of them.
+        with_ceiling(&mut it.app, before * (1 + saves) + before / 2);
+        let over = a_moment_at_the_writer(&it.app);
+        it.save_to(&path);
+        if saves == 2 {
+            it.save_to(&second);
+        }
+        let id = iced::window::Id::unique();
+        it.send(Message::CloseRequested(id));
+        assert!(it.app.saves.under_way(), "with room for the copies it was waited for");
+        assert!(!over.load(Ordering::Acquire), "the fixture was too slow to show anything");
+
+        it.send(Message::BodyDuplicated);
+        assert!(over.load(Ordering::Acquire), "the copy was made beside the save's");
+        assert!(charged(&it.app) > before, "the change was not made: {}", it.app.status);
+        assert!(!it.app.saves.under_way());
+        assert_eq!(in_file(&path), at_the_press, "the save was given up");
+        assert_eq!(second.is_file(), saves == 2);
+        assert!(it.app.unsaved && !it.closed);
+        it.run();
+        assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)), "the close was forgotten");
+    }
+}
+
+/// A pointer that only moves waits for no save, though there is no room left
+/// beside its copy: a mouse, and a pen over the screen, which comes as a finger
+/// that is not down. A move with a stroke under way does.
+#[test]
+fn a_hover_waits_for_no_save_and_a_stroke_does() {
+    let position = centre_of_viewport();
+    let moved = PointerEvent::Moved { position, size: SIZE };
+    let phase = crate::message::TouchPhase::Moved;
+    let pen = PointerEvent::Touch { finger: 7, phase, position, size: SIZE };
+    for (what, event, waits) in
+        [("a mouse", moved, false), ("a pen", pen, false), ("a stroke", moved, true)]
+    {
+        let mut it = Running::new("save-hovered-over");
+        if waits {
+            press(&mut it.app, position);
+            assert!(it.app.drag.is_some(), "the fixture needs a stroke");
+        }
+        let _over = a_moment_at_the_writer(&it.app);
+        // Not by its message, which would end the stroke.
+        let saved = it.app.begin_save(it.path.clone());
+        it.tasks.push_back(saved);
+        let no_room = charged(&it.app);
+        with_ceiling(&mut it.app, no_room);
+        update(&mut it.app, Message::Pointer(event));
+        // Before the frame, which asks for a stroke under way too.
+        assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited at once");
+        update(&mut it.app, Message::Frame);
+        assert!(it.app.moves.is_empty(), "{what}: the move was not handled");
+        // Under way until its answer is taken, however soon it is written,
+        // and what waits for it takes the answer.
+        assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited");
+        release(&mut it.app);
+        it.run();
+        assert!(it.path.is_file(), "{what}: {}", it.app.status);
+    }
+}
+
+/// A save that a change waited for and that failed says so, over whatever the
+/// change said, and what waited for the save is not done, nor is what comes
+/// before it was told.
+#[test]
+fn a_save_waited_for_by_a_change_can_fail() {
+    let mut it = Running::new("save-waited-for-fails");
+    let path = it.path.clone();
+    block_the_rename(&path);
+    let before = charged(&it.app);
+    with_ceiling(&mut it.app, before * 2 + before / 2);
+    it.save_to(&path);
+    it.send(Message::BodyDuplicated);
+    assert!(charged(&it.app) > before && !it.app.saves.under_way(), "{}", it.app.status);
+    let work = digest(&it.app);
+    it.send(Message::NewSculpt);
+    assert!(it.app.confirm.is_none(), "asked before the failure was told");
+    it.run();
+    assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
+    assert_eq!(digest(&it.app), work, "the document was let go");
+    assert!(it.app.unsaved);
+}
+
+/// The failure of a save stays on the status line until something else is
+/// said for what the person does, or a save goes through. The autosave's own
+/// is not said over it, and is said after.
+#[test]
+fn an_autosave_that_fails_does_not_take_the_place_of_a_failed_save() {
+    let mut it = Running::new("save-failure-stays");
+    let path = it.path.clone();
+    // In a folder of its own: what is in the way of its part is in the way of
+    // any other in the folder.
+    let folder = it.folder.join("state");
+    std::fs::create_dir_all(&folder).unwrap();
+    let net = folder.join("autosave.hani");
+    it.app.net = crate::app::net::Net::at(net.clone());
+    let blocked = crate::files::InTheWay::of(&net);
+    block_the_rename(&path);
+    it.save_to(&path);
+    it.run();
+    let said = it.app.status.clone();
+    assert!(said.starts_with("could not replace "), "{said}");
+    for _ in 0..2 {
+        interval_and_pause_gone_by(&mut it.app);
+        let before = it.app.last_autosave;
+        it.send(Message::Wake);
+        assert!(it.app.last_autosave > before, "no autosave was tried");
+        assert_eq!(it.app.status, said, "the autosave took its place");
+    }
+
+    // They go on to something else.
+    it.send(Message::BodyDuplicated);
+    assert_ne!(it.app.status, said);
+    interval_and_pause_gone_by(&mut it.app);
+    it.send(Message::Wake);
+    assert!(it.app.status.starts_with("could not autosave: "), "{}", it.app.status);
+
+    // And a save that goes through is said over the failure of one before.
+    drop(blocked);
+    it.save_to(&path);
+    it.run();
+    assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
+    let other = it.folder.join("other.hani");
+    it.save_to(&other);
+    it.run();
+    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
 }

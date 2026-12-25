@@ -25,6 +25,8 @@
 //! codebase, and a mesher that differed in the last bit would move every one
 //! of those numbers.
 
+use glam::Vec3;
+
 use crate::brick::{APRON_DIM, APRON_VOXELS};
 
 /// One line of the apron, a bit a sample: set where the sample is negative.
@@ -181,18 +183,51 @@ fn negatives(line: &[f32; DIM]) -> Row {
 /// crosses the cell's edges, and the field's gradient there.
 #[inline]
 fn vertex(sdf: &[f32; APRON_VOXELS], cell: [usize; 3], stride: usize, out: &mut NetsBuffer) {
-    let corners = &sdf[stride..stride + CORNERS[7] + 1];
-    let d = [
-        corners[CORNERS[0]],
-        corners[CORNERS[1]],
-        corners[CORNERS[2]],
-        corners[CORNERS[3]],
-        corners[CORNERS[4]],
-        corners[CORNERS[5]],
-        corners[CORNERS[6]],
-        corners[CORNERS[7]],
-    ];
+    let d = corners(sdf, stride);
+    let s = place(&d);
+    out.stride_to_index[stride] = out.positions.len() as u32;
+    out.positions.push([cell[0] as f32 + s[0], cell[1] as f32 + s[1], cell[2] as f32 + s[2]]);
+    out.normals.push(gradient(&d, s));
+    out.surface_points.push([cell[0] as u32, cell[1] as u32, cell[2] as u32]);
+    out.surface_strides.push(stride as u32);
+}
 
+/// Where each vertex of `nets`, the mesh of `sdf`, is in its cell, 0..=1 on
+/// each axis from the cell's lowest corner, into `out`: what a blend of the
+/// voxels round a vertex weighs them by.
+///
+/// **The same to the bit in every brick that has the vertex.** The cells
+/// along an apron's faces are in two bricks' meshes and more, at the low end
+/// of one and at the high end of the other, and a place worked out from the
+/// position is rounded differently at the two. So theirs is worked out as the
+/// mesher did, from the eight samples, which are the same samples in each.
+/// Every other vertex is in this mesh alone, and there the cell is taken from
+/// the position, which costs less.
+pub(crate) fn within_cells(sdf: &[f32; APRON_VOXELS], nets: &NetsBuffer, out: &mut Vec<Vec3>) {
+    const LAST: u32 = CELLS as u32 - 1;
+    out.clear();
+    out.extend(nets.positions.iter().zip(&nets.surface_points).zip(&nets.surface_strides).map(
+        |((position, cell), stride)| {
+            if cell.iter().any(|at| *at == 0 || *at == LAST) {
+                Vec3::from_array(place(&corners(sdf, *stride as usize)))
+            } else {
+                Vec3::from_array(*position) - Vec3::from_array(cell.map(|at| at as f32))
+            }
+        },
+    ));
+}
+
+/// The samples at the eight corners of the cell at `stride`.
+#[inline(always)]
+fn corners(sdf: &[f32; APRON_VOXELS], stride: usize) -> [f32; 8] {
+    let corners = &sdf[stride..stride + CORNERS[7] + 1];
+    CORNERS.map(|corner| corners[corner])
+}
+
+/// Where the vertex of a cell with the samples `d` at its corners is in it:
+/// the mean of where the surface crosses the cell's edges.
+#[inline(always)]
+fn place(d: &[f32; 8]) -> [f32; 3] {
     // The mean of the edge crossings, an edge at a time.
     //
     // The crate has this as `interp2 * corner1 + interp1 * corner2` on
@@ -237,13 +272,7 @@ fn vertex(sdf: &[f32; APRON_VOXELS], cell: [usize; 3], stride: usize, out: &mut 
     edge!(0b101, 0b111, along 1, at one [0, 2]);
     edge!(0b110, 0b111, along 0, at one [1, 2]);
     let count = count as f32;
-    let s = [sum[0] / count, sum[1] / count, sum[2] / count];
-
-    out.stride_to_index[stride] = out.positions.len() as u32;
-    out.positions.push([cell[0] as f32 + s[0], cell[1] as f32 + s[1], cell[2] as f32 + s[2]]);
-    out.normals.push(gradient(&d, s));
-    out.surface_points.push([cell[0] as u32, cell[1] as u32, cell[2] as u32]);
-    out.surface_strides.push(stride as u32);
+    [sum[0] / count, sum[1] / count, sum[2] / count]
 }
 
 /// The field's gradient at `s` inside a cell: along each axis, the four

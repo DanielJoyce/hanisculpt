@@ -284,6 +284,7 @@ impl Hani {
         // without this the renderer keeps drawing triangles nothing will ever
         // overwrite. The same rule `Document::resample` follows.
         baked.mark_where_it_was(stale);
+        self.make_room_to_change(baked.stats().resident_bytes as u64);
         self.doc.replace_volume(body, baked);
         self.gizmo_base = Some(base);
         self.gizmo_baked = Some(gizmo.placement);

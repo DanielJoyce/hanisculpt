@@ -153,7 +153,7 @@ const OVERHANG_SOFT: f32 = 0.03;
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) view_normal: vec3<f32>,
-    // The STORED protection at this vertex's own lattice cell, 0..1. Byte 0 of
+    // The STORED protection at this vertex, blended round it, 0..1. Byte 0 of
     // the pool's attribute buffer.
     @location(1) mask: f32,
     // How concave the surface is here, in 1/voxel: positive in a crease,
