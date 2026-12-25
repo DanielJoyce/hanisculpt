@@ -1439,6 +1439,7 @@ mod tests {
     use super::*;
     use crate::app::test_support::{same_field, solid_voxels};
     use crate::message::{PointerButton, PointerEvent, Workspace};
+    use hani_core::testing::tally;
     use hani_core::{BrushKind, BrushScratch};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -1623,21 +1624,16 @@ mod tests {
         }
     }
 
-    /// The body's own account of the edits of `moves` moves, a move's worth,
-    /// for the measurements below ([`hani_core::Volume::time_edits`]).
-    fn parts_of_an_edit(app: &mut Hani, moves: i32) -> String {
-        let cost = app.doc.active_volume_mut().take_edit_cost();
+    /// The engine's account of `moves` moves, a move's worth, for the
+    /// measurements below ([`tally::clock`]).
+    fn parts_of_a_move(moves: i32) -> String {
+        let spent = tally::spent();
         let each = |time: std::time::Duration| time.as_secs_f64() * 1000.0 / f64::from(moves);
         format!(
-            "the edit's plan {:.1}, record {:.1}, writing {:.1} and putting back {:.1}, bricks {} \
-             in the box, {} visited, {} unchanged",
-            each(cost.plan),
-            each(cost.record),
-            each(cost.write),
-            each(cost.settle),
-            cost.bricks_in_box / moves as u64,
-            cost.bricks_visited / moves as u64,
-            cost.bricks_unchanged / moves as u64,
+            "copying {:.1}, visiting {:.1}, scanning {:.1}",
+            each(spent.copying),
+            each(spent.visiting.iter().sum()),
+            each(spent.scanning),
         )
     }
 
@@ -1665,7 +1661,7 @@ mod tests {
                             pixels *= 32.0 / map_half(&app);
                         }
                     }
-                    app.doc.active_volume_mut().time_edits(true);
+                    tally::clock(true);
                     let started = web_time::Instant::now();
                     let moves = 6;
                     let mut remesh = 0.0;
@@ -1675,7 +1671,7 @@ mod tests {
                         remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
                     }
                     let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
-                    let parts = parts_of_an_edit(&mut app, moves);
+                    let parts = parts_of_a_move(moves);
                     let half = map_half(&app);
                     let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
                     // How much of a move is finding the largest that fits:
@@ -2357,7 +2353,7 @@ mod tests {
                 let started = web_time::Instant::now();
                 move_to(&mut app, Vec2::new(-3000.0, 330.0));
                 let first = started.elapsed().as_secs_f64() * 1000.0;
-                app.doc.active_volume_mut().time_edits(true);
+                tally::clock(true);
                 let started = web_time::Instant::now();
                 let moves = 3;
                 let mut remesh = 0.0;
@@ -2366,7 +2362,7 @@ mod tests {
                     remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
                 }
                 let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
-                let parts = parts_of_an_edit(&mut app, moves);
+                let parts = parts_of_a_move(moves);
                 let half = map_half(&app);
                 let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
                 let stamps = stamps_at(&app, kind, 1.0).expect("what was set down fits");
