@@ -370,47 +370,31 @@ fn takes_a_part_by(folder: &Path, remove: impl Fn(&Path) -> std::io::Result<()>)
 /// Whether `a` and `b` name the one file, links not followed: so that a
 /// copy [`set_aside`] kept under a name ([`SetAside::Linked`]) is known
 /// again for what it is, and not kept a second time. On Unix, the same
-/// device and inode. Elsewhere the standard library gives no file's
-/// identity, and two names are taken for one file when what they hold is
-/// the same, byte for byte: a copy of the same bytes keeps what a link
-/// would.
+/// device and inode; on Windows, the same volume and file index, which the
+/// standard library does not give. Two files that hold the same bytes are
+/// two files (issue 779). In a browser, which keeps no file of ours, never.
 pub fn same_file(a: &Path, b: &Path) -> bool {
-    let (Ok(at_a), Ok(at_b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else {
-        return false;
-    };
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
-        use std::os::unix::fs::MetadataExt;
-        at_a.dev() == at_b.dev() && at_a.ino() == at_b.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        at_a.is_file() && at_b.is_file() && at_a.len() == at_b.len() && same_bytes(a, b)
-    }
-}
-
-/// Whether the files at `a` and `b` hold the same bytes, read a block at a
-/// time and no further than the first that differs.
-#[cfg(not(unix))]
-fn same_bytes(a: &Path, b: &Path) -> bool {
-    use std::io::BufRead;
-    let (Ok(a), Ok(b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
-        return false;
-    };
-    let (mut a, mut b) = (std::io::BufReader::new(a), std::io::BufReader::new(b));
-    loop {
-        let (Ok(of_a), Ok(of_b)) = (a.fill_buf(), b.fill_buf()) else {
+        let (Ok(at_a), Ok(at_b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b))
+        else {
             return false;
         };
-        let length = of_a.len().min(of_b.len());
-        if length == 0 {
-            return of_a.is_empty() && of_b.is_empty();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            at_a.dev() == at_b.dev() && at_a.ino() == at_b.ino()
         }
-        if of_a[..length] != of_b[..length] {
-            return false;
+        // It follows links, so neither may be one.
+        #[cfg(windows)]
+        {
+            at_a.is_file() && at_b.is_file() && ::same_file::is_same_file(a, b).unwrap_or(false)
         }
-        a.consume(length);
-        b.consume(length);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (a, b);
+        false
     }
 }
 
@@ -562,7 +546,17 @@ pub(crate) fn mark_read_only(path: &Path) -> bool {
     let mut marked = std::fs::metadata(path).expect("a file to mark").permissions();
     marked.set_readonly(true);
     std::fs::set_permissions(path, marked).expect("a file that can be marked");
-    std::fs::OpenOptions::new().write(true).open(path).is_err()
+    refused_write(path).is_some()
+}
+
+/// What the system says of a write to the file at `path`, in its own words
+/// ("Permission denied" on Unix, "Access is denied." on Windows), or
+/// nothing where the write is not refused: for a test that a refusal is
+/// passed on whole.
+#[cfg(test)]
+pub(crate) fn refused_write(path: &Path) -> Option<String> {
+    let opened = std::fs::OpenOptions::new().write(true).open(path);
+    opened.err().map(|why| why.to_string())
 }
 
 /// The names in `folder` that are parts this code made, for a test to see
@@ -653,26 +647,43 @@ fn open_part(
     target: &Path,
     options: &std::fs::OpenOptions,
 ) -> std::io::Result<(std::fs::File, PathBuf, Slot)> {
+    open_part_by(target, |part| options.open(part))
+}
+
+/// [`open_part`], with the opening given: a test's door to a refusal
+/// another system gives.
+///
+/// Windows answers "access denied", and not "already exists", for a new
+/// file where a folder stands, as it does for one in a folder that cannot
+/// be written. So which of the two it was is asked of the disk: a part with
+/// something at its name is in the way (issue 779).
+#[cfg(not(target_arch = "wasm32"))]
+fn open_part_by(
+    target: &Path,
+    open: impl Fn(&Path) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<(std::fs::File, PathBuf, Slot)> {
+    use std::io::ErrorKind::{AlreadyExists, PermissionDenied};
     // Held while the next is tried, so that it is not taken again.
     let mut passed = Vec::new();
     loop {
         let slot = Slot::take();
         let part = target.with_file_name(slot.part().name());
-        match options.open(&part) {
+        let why = match open(&part) {
             Ok(file) => return Ok((file, part, slot)),
-            Err(why)
-                if why.kind() == std::io::ErrorKind::AlreadyExists && slot.slot + 1 < SLOTS =>
-            {
-                passed.push(slot);
-            }
-            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(why) => why,
+        };
+        let in_the_way = why.kind() == AlreadyExists
+            || why.kind() == PermissionDenied && std::fs::symlink_metadata(&part).is_ok();
+        match why.kind() {
+            _ if in_the_way && slot.slot + 1 < SLOTS => passed.push(slot),
+            _ if in_the_way => {
                 let part = part.file_name().unwrap_or_default().to_string_lossy();
                 return Err(std::io::Error::new(
-                    why.kind(),
+                    AlreadyExists,
                     format!("{} is in the way: {why}", super::shown(part)),
                 ));
             }
-            Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {
+            PermissionDenied => {
                 let folder = target.parent().and_then(Path::file_name).unwrap_or_default();
                 return Err(std::io::Error::new(
                     why.kind(),
@@ -682,7 +693,7 @@ fn open_part(
                     ),
                 ));
             }
-            Err(why) => return Err(why),
+            _ => return Err(why),
         }
     }
 }

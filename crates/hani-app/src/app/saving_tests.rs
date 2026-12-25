@@ -325,19 +325,20 @@ fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
     let name = "dragon head, final version three, for the show.hani";
     assert!((30..=58).contains(&name.chars().count()));
     let path = folders.join(name);
+    let last = format!("{}{name}", std::path::MAIN_SEPARATOR);
 
     let mut saver = app_with_unsaved_work();
     update(&mut saver, Message::SaveChosen(Some(path.clone())));
     let _ = saver.settle_saves();
     let said = saver.status.strip_prefix("saved ").expect(&saver.status);
-    assert!(said.ends_with(&format!("/{name}")), "save said: {}", saver.status);
+    assert!(said.ends_with(&last), "save said: {}", saver.status);
     assert!(said.starts_with('…'), "save said: {}", saver.status);
     assert!(said.chars().count() <= crate::files::MOST_SHOWN, "save said: {}", saver.status);
 
     let mut reopened = app();
     update(&mut reopened, Message::OpenChosen(Some(path)));
     let said = reopened.status.strip_prefix("opened ").expect(&reopened.status);
-    assert!(said.ends_with(&format!("/{name}")), "open said: {}", reopened.status);
+    assert!(said.ends_with(&last), "open said: {}", reopened.status);
     assert!(said.chars().count() <= crate::files::MOST_SHOWN, "open said: {}", reopened.status);
 }
 
@@ -689,13 +690,14 @@ fn a_save_over_a_file_marked_read_only_is_refused() {
     if !crate::files::mark_read_only(&path) {
         return;
     }
+    let why = crate::files::refused_write(&path).expect("a file marked read-only");
     let mut app = app_with_unsaved_work();
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
 
     app.save_project(&path);
 
     assert!(app.status.starts_with("could not write"), "reported: {}", app.status);
-    assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
+    assert!(app.status.contains(&why), "reported: {}", app.status);
     assert_eq!(std::fs::read(&path).unwrap(), b"a save its person marked read-only");
     assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
     assert!(app.unsaved, "a refused save cleared the unsaved marker");
