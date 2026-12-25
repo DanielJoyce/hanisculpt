@@ -60,7 +60,9 @@ mod mask_edit;
 // `volume/near.rs`.
 mod near;
 pub(crate) use near::{Near, voxels};
-pub(crate) use settled::{Bits, NO_BITS, above_nought, in_band as line_in_band};
+pub(crate) use settled::{
+    Around, Bits, Lines, NO_BITS, above_nought, in_band as line_in_band, settled_lines,
+};
 
 // Reading the field between its voxels with the brick it is in kept. See
 // `volume/sampler.rs`.
@@ -81,6 +83,11 @@ mod marks_tests;
 // `volume/mask_edit_tests.rs`.
 #[cfg(test)]
 mod mask_edit_tests;
+
+// A body made from another keeps what was set on it. See
+// `volume/made_into_tests.rs`.
+#[cfg(test)]
+mod made_into_tests;
 
 // What reads or writes every voxel gives what a voxel at a time gives. See
 // `volume/scan_tests.rs`.
@@ -113,7 +120,7 @@ pub(crate) fn shortcuts_off() -> bool {
 pub(crate) fn shortcuts_off() -> bool {
     false
 }
-use settled::{Ball, Lines, Surroundings};
+use settled::{Ball, Surroundings};
 
 /// Counters for the debug overlay and the memory budget.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -721,6 +728,50 @@ impl Volume {
             field_touched: FxHashMap::default(),
             scratch: EditScratch::default(),
         }
+    }
+
+    /// The empty body that another is to be made in from this one, at a voxel
+    /// size of its own, with what is set on this one and is not its voxels.
+    ///
+    /// **Every road that makes a body from another starts here** and not from
+    /// [`Volume::new`]: a copy, a move, a turn, a resample, a deform, a part
+    /// of a body, a body lifted out of one. Each brings the field, the mask
+    /// and the layers in its own way. What they would all bring alike is here,
+    /// so that none can forget it: four of them did (issue 703).
+    pub(crate) fn made_into(&self, voxel_size: f32) -> Volume {
+        // Every field by its name and no `..`, so that one added to `Volume`
+        // is asked about here: a setting is kept below, and something of the
+        // body's own is brought by each road, a copy's
+        // ([`Volume::duplicated`]) the first.
+        let Volume {
+            pooling,
+            pooling_reach,
+            // Brought by the road, where the voxels go.
+            bricks: _,
+            mask: _,
+            paint: _,
+            layers: _,
+            // Given for the new body.
+            voxel_size: _,
+            // The new body's own: what is to be drawn again, and a stroke,
+            // which is not carried over ([`Volume::duplicated`]).
+            dirty: _,
+            remesh_only: _,
+            recorder: _,
+            mask_recorder: _,
+            paint_recorder: _,
+            mask_polarity: _,
+            strokes_begun: _,
+            // Derived from the field, and made again when asked for.
+            relief: _,
+            field_generation: _,
+            field_touched: _,
+            scratch: _,
+        } = self;
+        let mut made = Volume::new(voxel_size);
+        made.pooling = *pooling;
+        made.pooling_reach = *pooling_reach;
+        made
     }
 
     #[inline]
@@ -1407,45 +1458,17 @@ impl Volume {
     pub fn duplicated(&self, offset_bricks: IVec3) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
         let _copying = tally::during(Part::Copying);
-        // Every field by its name and no `..`, so that one added to `Volume`
-        // is asked about here: one forgotten would be missing from the copy,
-        // and from whatever is made of it, without a word.
-        let Volume {
-            voxel_size,
-            bricks,
-            mask,
-            paint,
-            layers,
-            pooling,
-            pooling_reach,
-            // The copy's own: what is to be drawn again, below.
-            dirty: _,
-            remesh_only: _,
-            // A stroke in progress is not carried over, as below.
-            recorder: _,
-            mask_recorder: _,
-            paint_recorder: _,
-            mask_polarity: _,
-            strokes_begun: _,
-            // Derived from the field, and made again when asked for.
-            relief: _,
-            field_generation: _,
-            field_touched: _,
-            scratch: _,
-        } = self;
-        let mut copy = Volume::new(*voxel_size);
-        copy.bricks.reserve(bricks.len());
-        for (coord, brick) in bricks {
+        let mut copy = self.made_into(self.voxel_size);
+        copy.bricks.reserve(self.bricks.len());
+        for (coord, brick) in &self.bricks {
             copy.bricks.insert(BrickCoord(coord.0 + offset_bricks), brick.clone());
         }
-        copy.pooling = *pooling;
-        copy.pooling_reach = *pooling_reach;
         // The mask moves with the body it protects. A copy that arrived
         // unmasked would have no undo and nothing on screen to say so: the
         // duplicate looks right, and the protection the user painted is gone.
-        copy.mask = mask.translated(offset_bricks);
+        copy.mask = self.mask.translated(offset_bricks);
         // And the paint, every layer of it, for the same reason.
-        (copy.layers, copy.paint) = layers.mapped(paint, |field| field.translated(offset_bricks));
+        copy.carry_layers_from(self, |field| field.translated(offset_bricks));
         // A stroke in progress is NOT carried over. `recorder` holds the prior
         // contents of the bricks this volume's own gesture touched, and those
         // name an undo entry that belongs to the body being copied; a copy that
@@ -1471,7 +1494,7 @@ impl Volume {
     pub fn shape_only(&self) -> Volume {
         COPIES_MADE.with(|made| made.set(made.get() + 1));
         let _copying = tally::during(Part::Copying);
-        let mut copy = Volume::new(self.voxel_size);
+        let mut copy = self.made_into(self.voxel_size);
         copy.bricks = self.bricks.clone();
         copy.mark_everything_dirty();
         copy
@@ -3311,7 +3334,9 @@ impl Volume {
     ///
     /// **`surface_bounds` was refused for this**, though it would be tighter.
     /// It reads the outermost bricks, which is about a millisecond on a large
-    /// body and not for each frame, and this figure is refreshed on every
+    /// ball and not for each frame, and saves nothing on a plate a brick or two
+    /// thick, where every brick is outermost: some 20 ms at 3,872 dense bricks
+    /// (measured in the review of pull request 731). And this figure is refreshed on every
     /// remesh, which is to say on every pointer event of every stroke.
     ///
     /// `None` when the volume is empty, which is the caller's cue to fall back

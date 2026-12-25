@@ -859,8 +859,8 @@ impl Document {
             })
             .collect();
 
-        let mut masked = Volume::new(self.voxel_size());
-        let mut rest = Volume::new(self.voxel_size());
+        let mut masked = volume.made_into(self.voxel_size());
+        let mut rest = volume.made_into(self.voxel_size());
         for (coord, a, b) in split {
             if let Some(brick) = a {
                 masked.insert_brick(coord, brick);
@@ -923,7 +923,7 @@ impl Document {
             .collect();
 
         let mut volumes: Vec<Volume> =
-            (0..plan.outputs).map(|_| Volume::new(self.voxel_size())).collect();
+            (0..plan.outputs).map(|_| volume.made_into(self.voxel_size())).collect();
         for batch in written {
             for (output, coord, brick) in batch {
                 volumes[output as usize].insert_brick(coord, brick);

@@ -189,18 +189,18 @@ walk! {
     Message::Shelf(ShelfMessage::SaveHere) => Message::Shelf(ShelfMessage::SaveHere),
     Message::Shelf(ShelfMessage::Saved { .. }) => Message::Shelf(ShelfMessage::Saved {
         name: String::new(),
-        result: Ok(()),
+        result: Ok(crate::web::Stamp(0)),
     }),
     Message::Shelf(ShelfMessage::ReplaceTaken) => Message::Shelf(ShelfMessage::ReplaceTaken),
     Message::Shelf(ShelfMessage::NameAgain) => Message::Shelf(ShelfMessage::NameAgain),
     Message::Shelf(ShelfMessage::Open(_)) => Message::Shelf(ShelfMessage::Open(String::new())),
     Message::Shelf(ShelfMessage::Download(_)) =>
         Message::Shelf(ShelfMessage::Download(String::new())),
-    Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open, .. }) =>
+    Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) =>
         Message::Shelf(ShelfMessage::Fetched {
             name: String::new(),
             result: Ok(None),
-            then: AfterFetch::Open,
+            then: AfterFetch::Open { changes: 0 },
         }),
     Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Download, .. }) =>
         Message::Shelf(ShelfMessage::Fetched {
@@ -724,7 +724,7 @@ fn what_leaves_the_bench() {
                         | ShelfMessage::ReplaceTaken
                         | ShelfMessage::ToComputer
                         | ShelfMessage::Open(_)
-                        | ShelfMessage::Fetched { then: AfterFetch::Open, .. }
+                        | ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }
                 )
         )
     });
@@ -760,7 +760,8 @@ fn what_waits_for_a_save() {
                 | Message::UpdateInstallRequested(_)
                 | Message::UpdateInstalled(_, Ok(_))
                 | Message::Shelf(
-                    ShelfMessage::Open(_) | ShelfMessage::Fetched { then: AfterFetch::Open, .. }
+                    ShelfMessage::Open(_)
+                        | ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }
                 )
         )
     });

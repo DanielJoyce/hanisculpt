@@ -72,7 +72,7 @@
 use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
@@ -670,6 +670,11 @@ impl MaskField {
     }
 
     #[cfg(test)]
+    pub(crate) fn waiting_to_add_up(&self) -> usize {
+        self.bricks.waiting_to_add_up()
+    }
+
+    #[cfg(test)]
     pub(crate) fn waiting_to_fold(&self) -> usize {
         self.bricks.waiting_to_fold()
     }
@@ -809,19 +814,22 @@ impl MaskField {
     /// stored, so a recipe that finds nothing produces a mask that
     /// [`MaskField::is_free`] accepts and no overlay card appears for.
     pub(crate) fn generated(&self, bricks: Vec<(BrickCoord, MaskBrick)>) -> MaskField {
-        let mut out = MaskField {
-            bricks: KeptBricks::default(),
-            inverted: false,
-            revision: self.revision + 1,
+        let says_something = |(_, brick): &(BrickCoord, MaskBrick)| {
+            !matches!(brick.is_collapsible(), Some(UNMASKED))
         };
-        out.bricks.reserve(bricks.len());
-        for (coord, brick) in bricks {
-            if matches!(brick.is_collapsible(), Some(UNMASKED)) {
-                continue;
-            }
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.made_whole(false, bricks.into_iter().filter(says_something))
+    }
+
+    /// A mask of `bricks`, carrying this one's lineage. The grid is made whole
+    /// and not a brick at a time, so that it is added up once, here, and not
+    /// at every move of the next stroke ([`KeptBricks`]).
+    fn made_whole(
+        &self,
+        inverted: bool,
+        bricks: impl Iterator<Item = (BrickCoord, MaskBrick)>,
+    ) -> MaskField {
+        let bricks = bricks.collect::<FxHashMap<_, _>>().into();
+        MaskField { bricks, inverted, revision: self.revision + 1 }
     }
 
     /// Bytes this mask holds, on the same basis [`MaskField::add_to_stats`]
@@ -863,12 +871,11 @@ impl MaskField {
     /// brick resolves to [`PROTECTED`] rather than to nothing.
     pub fn filtered(&self, filter: MaskFilter, amount: f32) -> MaskField {
         let amount = amount.clamp(0.0, 1.0);
-        let mut out = self.cleared(self.inverted);
         // An empty map is a constant field under either polarity -- stored 0
         // everywhere, resolving to 0 or to 255 -- and all four filters are the
         // identity on a constant. Nothing to walk and nothing to allocate.
         if self.bricks.is_empty() {
-            return out;
+            return self.cleared(self.inverted);
         }
 
         let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
@@ -901,11 +908,7 @@ impl MaskField {
             .flatten()
             .collect();
 
-        out.bricks.reserve(built.len());
-        for (coord, brick) in built {
-            out.bricks.insert(coord, brick);
-        }
-        out
+        self.made_whole(self.inverted, built.into_iter())
     }
 
     /// One destination brick of [`MaskField::filtered`], or `None` when it comes

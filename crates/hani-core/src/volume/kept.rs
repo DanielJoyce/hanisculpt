@@ -109,10 +109,6 @@ impl<B: SideBrick> KeptBricks<B> {
         }
     }
 
-    pub(crate) fn reserve(&mut self, more: usize) {
-        self.map.reserve(more);
-    }
-
     /// Note that the brick at `coord` is another than it was.
     fn note(&mut self, coord: BrickCoord) {
         self.unfolded.insert(coord);
@@ -205,6 +201,12 @@ impl<B: SideBrick> KeptBricks<B> {
             sums: self.sums.iter().map(|(at, sum)| (moved(at), *sum)).collect(),
             sum: self.sum,
         }
+    }
+
+    /// How many bricks are read each time the grid is added up.
+    #[cfg(test)]
+    pub(crate) fn waiting_to_add_up(&self) -> usize {
+        self.unsummed.len()
     }
 
     /// How many bricks the next fold looks at.

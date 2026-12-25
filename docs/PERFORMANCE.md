@@ -103,7 +103,7 @@ cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_ta
 cargo test --release -p hani-app -- --ignored --nocapture what_strokes_take_beside_long_work
 ```
 
-Fifteen common operations on one large model (issue 667), as two tables. The
+Twenty-eight common operations on one large model (issues 667 and 713), as two tables. The
 first is counts: voxels visited and changed, bricks marked and drawn
 differently, bytes copied and written. They come out the same on any machine,
 so it need not be alone. The second is times by cause, on the thread that
@@ -5222,7 +5222,7 @@ three are told a brick at a time.
 - **Coarser, a solid brick is stored in detail.** To 1.11 times the voxel, 914
   of 1,882 bricks kept are 32,768 copies of one value, -2.7, for the end of the
   old band rescaled is not the end of the new. That is what it was and is left
-  as it was.
+  as it was. (Mended since: "A body made coarser", below.)
 
 ### A mask and a paint made anew, only where they differ (2026-12-24, issue 667)
 
@@ -5982,3 +5982,105 @@ a cloud container of four processors (Xeon, 2.1 GHz). Least / median in ms:
 
 The sum of every bit is the same in every row. Not timed: a bend, and the whole
 of letting go of the gizmo in the application.
+
+### A body made coarser, its inside held as one value again (2026-12-24, issue 681)
+
+Values are held in voxels, so on larger voxels the old end of the band is short
+of the new one, and each brick of the inside was stored as 32,768 copies of a
+value that nothing takes for solid. It is put at the new end wherever every
+voxel within 3 of it is at the same old end (`rebuild/ends.rs`), which no mesh
+reads. Of the causes the operations share this is visiting voxels that do not
+change: every later pass over the body went through them.
+
+The rows that begin "coarser" of `rebuild_costs`: release, before (ac554c0) and
+after by turns and twice over, the least of seven runs of each in ms, load 2.1
+to 3.7 left by the runs before, on a cloud container of four processors (Xeon,
+2.1 GHz). *Smoothed* is the whole body smoothed once, of what the resample made.
+Megabytes are arithmetic, 128 KB a full brick.
+
+| Made coarser | Full bricks | MB | The resample | Smoothed after |
+|---|---:|---:|---:|---:|
+| The ball of 30 mm, to 1.11, before | 1,882 | 235 | 38, 39 | 2,930, 2,499 |
+| after | 1,039 | 130 | 70, 71 | 1,727, 1,607 |
+| to 1.5, before | 640 | 80 | 35, 29 | 1,541, 1,361 |
+| after | 591 | 74 | 59, 49 | 1,284, 1,180 |
+| to 2, before | 320 | 40 | 30, 27 | 724, 661 |
+| after | 320 | 40 | 47, 37 | 594, 496 |
+| The same sculpted, to 1.11, before | 1,912 | 239 | 41, 39 | 3,109, 2,792 |
+| after | 1,051 | 131 | 82, 69 | 1,681, 1,500 |
+| to 1.5, before | 670 | 84 | 41, 33 | 1,784, 1,370 |
+| after | 593 | 74 | 47, 49 | 1,157, 999 |
+| to 2, before | 320 | 40 | 39, 28 | 812, 622 |
+| after | 320 | 40 | 38, 36 | 507, 481 |
+
+On one thread, as in a browser (not run in one), the least of two runs: the ball
+to 1.11 went from 166 to 266 ms and the Smooth after it from 9,143 to 4,475; the
+sculpted ball to 1.5 from 117 to 185 and from 4,511 to 3,192.
+
+- **The resample itself is slower:** each full brick is read twice more, once
+  for its rows of bits and once to put the ends back. On a larger body, a
+  rippled ball of 30 mm at 0.0625 mm, `main` and this by turns three times
+  over (load 2.6 to 3.0; on one thread twice over), the least of the runs in
+  ms: to 1.11 times 171, 172, 160 to 319, 323, 325, to 2 times 106, 96, 124 to
+  143, 161, 140, to 3 times 101, 99, 107 to 116, 110, 116; on one thread 601,
+  847 to 1,315, 1,277, then 366, 376 to 627, 461, then 322, 358 to 440, 370.
+  Rows of bits of the old field, made once, are issue 729. Finer, nothing is
+  done and nothing changed: the bricks kept and the sum of every bit are the
+  same.
+- **A brick is asked whether all round it is at one end, before its voxels are
+  made, below twice the voxel only.** With the question and without it, least
+  in ms on four threads, a throwaway switch on that ball: 295 and 377 to 1.11,
+  195 and 200 to 1.5, 163 and 170 to 1.75, 125 and 124 to 2, 104 and 104 to 3.
+  The review of pull request 722 measured it dearer than what it spares from 2
+  up, on a ball of its own.
+- **Tried and dropped:** every old end at the new one, as a scale does. It is
+  one line and changes the mesh: every one of 32 bricks of a ball at 1.5 times.
+- **Not done.** Within 3 voxels of the band an end is still short, and what asks
+  for "in the band" by its ends takes it for a distance there: the form pyramid
+  and `surface_bounds`. A plate and a hollow do not, up to twice the voxel; from
+  about 2.9 times both are up to a voxel or so too thick, their seeds being
+  found from values cut short.
+
+### A body that goes, and the ones that stay (issue 713, 2026-12-25)
+
+Every brick of every body was marked for the remesh whenever a body left the
+document or was moved by the gizmo, in case the mesh pool had refused some of
+them while it was full. That is done only when the pool did refuse some now.
+`what_the_operations_count` and `what_the_operations_take`, with thirteen rows
+added: the ball at a quarter of its voxel, 4,610 dense bricks, painted all over
+and half masked. Release, one run of each, load 1.5 to 2.6 on a cloud container
+of four processors, which is not the machine of the first tables. There is no
+graphics card in it, so the upload is in none of the times.
+
+| Operation | Marked, before | After | Drawn differently | Whole, ms, before | After | Meshing, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A small body deleted beside the large | 21,626 | 0 | 0 | 321.5 | 26.9 | 290.9 | 0.0 |
+| An undo of a small body added | 21,626 | 0 | 0 | 296.5 | 0.4 | 292.3 | 0.0 |
+| A small body merged into the large | 21,962 | 596 | 212 | 337.7 | 83.1 | 277.6 | 16.0 |
+| The large body merged into a small one | 23,293 | 21,587 | 4,223 | 641.1 | 611.6 | 338.2 | 293.0 |
+
+The delete's 26.9 ms is a walk of the whole document, for its totals. In every
+other row the counts are the same to the last figure, and the times of a row
+that nothing changed differ by up to 28 in a hundred between the two runs.
+
+**Left as they are**, from the run before:
+
+| Operation | Marked | Drawn differently | By no body before | Whole, ms | Meshing, ms |
+|---|---:|---:|---:|---:|---:|
+| A split into loose parts | 22,522 | 4,459 | 2,179 | 2,217.0 | 305.7 |
+| Its undo | 22,658 | 4,459 | 2,179 | 307.3 | 276.2 |
+| A split along the mask | 25,267 | 6,114 | 4,128 | 1,447.9 | 415.9 |
+| Its undo | 21,626 | 4,175 | 2,189 | 285.0 | 253.6 |
+| A part, with keys | 43,252 | 5,595 | 3,719 | 1,167.4 | 401.4 |
+| Its undo | 21,626 | 4,175 | 2,299 | 315.0 | 282.0 |
+| A ring cut of an arm | 44,620 | 4,455 | 2,263 | 2,372.9 | 267.3 |
+| Its undo | 22,310 | 4,411 | 2,219 | 344.8 | 311.5 |
+| A resize | 21,626 | 4,175 | 4,175 | 351.5 | 289.8 |
+
+*By no body before* is the meshes that no body had at that brick: what would
+still be meshed if every mesh could go with its brick from one body to another.
+A resize changes every mesh, for they are in millimetres. The splits, the part
+and the ring cut are their own arithmetic: meshing is 11 to 34 in a hundred of
+them, and about half of that could go. It would save the undos, and a large
+body merged into a small one, 0.15 to 0.3 s each (arithmetic, from the counts),
+for passing the pool's slots between bodies in order with what is queued.

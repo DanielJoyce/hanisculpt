@@ -6,11 +6,12 @@ has that no named release has is not here yet: it is in
 [beta release](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta)
 are put together from those files.
 
-Every green `main` produces a build, so entries stay there until a milestone is
-worth naming. To draw that line, run
-`scripts/changelog.py release 0.1.NN YYYY-MM-DD`: it puts them here under that
-heading, the highest ticket first, and removes their files. The build that
-carries the cut has no entry, and its notes are the newest section here.
+Every green `main` produces a build, so entries stay there until a release is
+made. `scripts/changelog.py release 0.N.P YYYY-MM-DD` draws that line: it puts
+them here under that heading, a change after which older files do not open
+first and then the highest ticket, and removes their files. A summary of the
+release is then written under the heading, before the first of them: it is the
+text of that release's own page.
 
 Written for someone deciding whether to download, not for someone reading the
 diff. A change nobody can notice does not belong here; a change that alters

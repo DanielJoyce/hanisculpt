@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use super::kept::KeptBricks;
 use super::shared_tests::{Act, Sculpted, an_act, ball};
 use crate::body::Document;
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, OUTSIDE};
 use crate::mask::{MaskBrick, MaskFilter, PROTECTED, UNMASKED};
 use crate::orientation::{AxisRotation, Facing};
 use crate::paint::field::{BARE, tone};
@@ -275,4 +275,63 @@ fn the_lowest_point_is_the_lowest_of_every_part() {
     }
     let lowest = volume.lowest_point().expect("two balls");
     assert!((lowest - (-9.3 - 3.1)).abs() < 0.02, "the lowest point is at {lowest}");
+}
+
+/// A mask from a filter or a recipe is added up as it is made: the moves of
+/// the next stroke read what that stroke changed and not the whole of it.
+#[test]
+fn a_mask_made_whole_is_added_up_as_it_is_made() {
+    let mut volume = ball();
+    let brick = BrickCoord(IVec3::ZERO);
+    volume.edit_mask(brick.origin(), brick.max_voxel(), |at, _, _| at.x as u8);
+    let blurred = volume.mask().filtered(MaskFilter::Blur, 1.0);
+    let bricks = blurred.brick_coords().filter_map(|at| Some((at, blurred.brick(at)?.clone())));
+    for made in [volume.mask().generated(bricks.collect()), blurred] {
+        assert!(made.brick_coords().next().is_some() && made.is_kept_right());
+        assert_eq!(made.waiting_to_add_up(), 0);
+    }
+}
+
+/// The outermost bricks on every side are dense and hold plain outside, as a
+/// voxel written and rubbed out leaves one: the box and the lowest point are
+/// what reading every voxel finds. The lowest point is over the last column of
+/// a brick, along x and along z, so that a column missed is seen.
+#[test]
+fn bricks_of_nothing_round_a_body_are_passed_over() {
+    let mut volume = Volume::new(1.0);
+    let side = BRICK_DIM as i32;
+    // Two balls on a slant, so that the low sides of the box are found by the
+    // searches from below alone, and the high ones by those from above.
+    let low = IVec3::new(side - 1, side / 2, side - 1).as_vec3();
+    for centre in [low, low + 50.0] {
+        let ball = |at: Vec3, held: f32| held.min(at.distance(centre) - 6.3);
+        volume.edit_box(centre - 12.0, centre + 12.0, ball);
+    }
+    // Past the balls on each side, and on the low sides two deep.
+    for axis in 0..3 {
+        for step in [-2, -1, 4] {
+            let mut brick = IVec3::ZERO;
+            brick[axis] = step;
+            let voxel = brick * side + 5;
+            volume.edit_voxels(voxel, voxel, |_, _, _| 0.0);
+            volume.edit_voxels(voxel, voxel, |_, _, _| OUTSIDE);
+            let left = volume.brick(BrickCoord(brick));
+            assert!(matches!(left, Some(Brick::Dense(_))), "nothing dense was left at {brick}");
+        }
+    }
+
+    let reach = 4 * side;
+    let every = (-reach..=reach).flat_map(|z| {
+        (-reach..=reach).flat_map(move |y| (-reach..=reach).map(move |x| IVec3::new(x, y, z)))
+    });
+    let held: Vec<(IVec3, f32)> = every
+        .map(|voxel| (voxel, volume.sample_voxel(voxel)))
+        .filter(|(_, distance)| distance.abs() < NARROW_BAND)
+        .collect();
+    let low = held.iter().map(|(voxel, _)| *voxel).reduce(IVec3::min).expect("two balls");
+    let high = held.iter().map(|(voxel, _)| *voxel).reduce(IVec3::max).expect("two balls");
+    assert_eq!(volume.surface_bounds(), Some((low.as_vec3(), high.as_vec3())));
+    let layer = held.iter().filter(|(voxel, _)| voxel.y == low.y);
+    let least = layer.map(|(_, distance)| *distance).reduce(f32::min).expect("a layer");
+    assert_eq!(volume.lowest_point(), Some(low.y as f32 + least));
 }
