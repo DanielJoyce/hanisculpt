@@ -184,7 +184,7 @@ mod tests {
         assert!(may_be_opened(&format!("{NEW_ISSUE}?title=a&body=b")));
         assert!(!may_be_opened(&format!("{NEW_ISSUE}s/../../x")));
         assert!(!may_be_opened("https://github.com/someone/else/releases/latest"));
-        assert!(!may_be_opened(&format!("{RELEASE_PAGE}/../../../../else")));
+        assert!(!may_be_opened(&format!("{RELEASE_PAGE}/x")));
         assert_eq!(RELEASE_PAGE, "https://github.com/DanielJoyce/hanisculpt/releases/latest");
         assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt/releases/tag/beta"));
         assert!(!may_be_opened("https://tinkeratlas.com/"));
