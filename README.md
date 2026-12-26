@@ -169,9 +169,9 @@ without a menu of every combination.
 platforms before it went out, and is never changed after. What is in it is on
 [its page](https://github.com/DanielJoyce/hanisculpt/releases/latest).
 
-For now a copy of it is offered every beta that follows, and the beta does not
-open a project saved in any 0.1 release. *Check for updates* in the Help menu
-turns the offers off.
+It offers you the next release when there is one, and installs it if you say
+yes. *Check for updates* in the Help menu turns that off. The next one, 0.2.0,
+does not open a project saved in any 0.1 release, and nor does the beta.
 
 Nothing is signed by Microsoft or Apple, so both Windows and macOS will warn you
 about it. Read
@@ -189,7 +189,8 @@ is the thing waiting on funding.
 
 These links always point at the newest beta of each platform. The Linux one is
 rebuilt from `main` on every change to the code, the Windows and macOS ones only
-now and then. The app updates itself after that: each build is signed with this
+now and then. A beta is not offered the betas after it, only the next release:
+for a newer beta, download it again. Each release is signed for that with this
 project's own key, which the app holds the public half of. A copy built before
 that key was in the app is never offered an update. On Linux, one downloaded
 before 26 December 2026 may be such a copy: download it once more. The Windows

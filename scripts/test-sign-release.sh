@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# sign-release.sh and publish-payloads.sh from end to end, with throwaway keys
-# and a folder in place of the release on GitHub:
+# The road from a published release to a signed `latest.conf`, which is
+# publish-payloads.sh and then sign-release.sh, with throwaway keys and folders
+# in place of GitHub:
 #
 #   scripts/test-sign-release.sh
 #
-# Needs minisign 2 on the PATH (`release.yml` says where it is from), so it is
-# not in the gate. It reaches no network and no real key: a stand-in for `gh`
+# Needs minisign 2 on the PATH (`sign-published.yml` says where it is from), so
+# it is not in the gate. It reaches no network and no real key: a stand-in for `gh`
 # copies to and from the folder, and the script runs in a copy of the tree whose
 # `update.rs` is this checkout's with the throwaway keys put in for the real
 # ones. So it also fails when the list there is no longer one the script reads.
@@ -21,19 +22,31 @@ esac
 
 toy=$(mktemp -d "${TMPDIR:-/tmp}/hani-sign-test-XXXXXX")
 trap 'rm -rf "$toy"' EXIT
-export TOY_RELEASE="$toy/release"
+export TOY_RELEASE="$toy/release" # the `beta` page
+export TOY_OUT="$toy/out"         # the named releases: a folder of packages for each tag
+export TOY_ATTESTED="$toy/attested"
+mkdir -p "$TOY_OUT"
 mkdir -p "$toy/bin" "$toy/keys" "$TOY_RELEASE" "$toy/tree/scripts" "$toy/tree/crates/hani-app/src"
 chmod 700 "$toy/keys"
 
 cat > "$toy/bin/gh" <<'GH'
 #!/usr/bin/env bash
-# What the two scripts ask of gh, done on a folder. TOY_DOWN names what GitHub
-# does not answer about: "list", or an asset. A file NAME.starter is an asset
-# whose upload died.
+# What the two scripts ask of gh, done on folders. TOY_DOWN names what GitHub
+# does not answer about: "list", "releases", "commit", "attestations", or an
+# asset; TOY_DIES the asset whose upload dies. A file NAME.starter is one whose
+# upload died.
 set -euo pipefail
 echo "$*" >> "$TOY_RELEASE.asked"
 down() { [ "${TOY_DOWN:-}" != "$1" ] || { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }; }
 case "$1 $2" in
+    "api --paginate")
+        down releases
+        [[ "$3" = repos/*"/releases?per_page=100" ]] && [ "$4" = --jq ]
+        jq -r "$5" "$TOY_OUT/releases.json" ;;
+    "api repos/"*"/commits/tags/"*)
+        down commit
+        [ "$3 $4" = "--jq .sha" ]
+        cat "$TOY_OUT/${2##*/}.commit" ;;
     "api repos/"*"/releases/tags/beta")
         down list
         [ -d "$TOY_RELEASE" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -45,14 +58,16 @@ case "$1 $2" in
             jq -n --arg name "$name" --arg state "$state" '{$name, $state}'
         done | jq -s '{assets: .}' | jq -r "$4" ;;
     "release download")
+        from="$TOY_OUT/$3"
+        [ "$3" != beta ] || from=$TOY_RELEASE
         while [ $# -gt 0 ]; do
             case "$1" in --pattern) pattern=$2 ;; --dir) dir=$2 ;; esac
             shift
         done
         down "$pattern"
-        [ -f "$TOY_RELEASE/$pattern" ] || { echo "no assets match" >&2; exit 1; }
+        [ -f "$from/$pattern" ] || { echo "no assets match" >&2; exit 1; }
         mkdir -p "$dir"
-        cp "$TOY_RELEASE/$pattern" "$dir/" ;;
+        cp "$from/$pattern" "$dir/" ;;
     "release upload")
         tag=$3
         shift 3
@@ -61,6 +76,7 @@ case "$1 $2" in
         for file in "$@"; do
             [ -f "$file" ] || continue
             there="$TOY_RELEASE/$(basename "$file")"
+            [ "$(basename "$file")" != "${TOY_DIES:-}" ] || { : > "$there.starter"; exit 1; }
             if [ "$clobber" = 0 ] && { [ -e "$there" ] || [ -e "$there.starter" ]; }; then
                 echo "HTTP 422: ReleaseAsset.name already exists" >&2
                 exit 1
@@ -70,10 +86,21 @@ case "$1 $2" in
         done ;;
     "release delete-asset") rm -f "$TOY_RELEASE/$4" "$TOY_RELEASE/$4.starter" ;;
     "attestation verify")
+        down attestations
+        file=$3 commit='[^ ]*' ref=
         case " $* " in
-            *" --signer-workflow "*"/.github/workflows/release.yml --source-ref refs/heads/main "*) ;;
-            *) echo "attested for no workflow or no branch: $*" >&2; exit 1 ;;
-        esac ;;
+            *" --signer-workflow "*"/.github/workflows/release.yml --source-ref "*) ;;
+            *) echo "asked for no workflow or no branch: $*" >&2; exit 1 ;;
+        esac
+        while [ $# -gt 0 ]; do
+            case "$1" in --source-ref) ref=$2 ;; --source-digest) commit=$2 ;; esac
+            shift
+        done
+        digest=$(sha256sum "$file" | cut -d' ' -f1)
+        names=$(sed -n "s|^$digest $ref $commit ||p" "$TOY_ATTESTED")
+        [ -n "$names" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        jq -Rn --arg digest "$digest" \
+            '[inputs | {verificationResult: {statement: {subject: [{name: ., digest: {sha256: $digest}}]}}}]' <<<"$names" ;;
     *) echo "gh stand-in: $*" >&2; exit 1 ;;
 esac
 GH
@@ -97,11 +124,17 @@ trusting() { # EPOCH-0-KEY EPOCH-1-KEY: the client's own file, trusting these
 }
 trusting "$(public live)" "$(public standby)"
 
-for build in 1005 1006 1007; do
+attest() { # FILE NAME [BRANCH [COMMIT]]: release.yml made these bytes there, under NAME
+    echo "$(sha256sum "$1" | cut -d' ' -f1) refs/heads/${3:-release/0.2} ${4:-c0} $2" >> "$TOY_ATTESTED"
+}
+payloads_of() { # BUILD: on the page, and attested
+    local name
     for name in linux-x86_64 windows-x86_64.exe macos-arm64.zip; do
-        echo "build $build for $name" > "$TOY_RELEASE/update-$build-$name"
+        echo "build $1 for $name" > "$TOY_RELEASE/update-$1-$name"
+        attest "$TOY_RELEASE/update-$1-$name" "update-$1-$name"
     done
-done
+}
+payloads_of 1005
 
 failed=0
 rule() { # NAME COMMAND...: the rule holds when the command succeeds
@@ -116,7 +149,7 @@ rule() { # NAME COMMAND...: the rule holds when the command succeeds
     fi
 }
 run() { # BUILD KEY EPOCH [OPTION...]
-    "$toy/tree/scripts/sign-release.sh" "$1" --requires-reinstall 0 --yes \
+    "$toy/tree/scripts/sign-release.sh" "$1" --version 0.2.0 --requires-reinstall 0 --yes \
         --secret-key "$toy/keys/$2.key" --key-epoch "$3" "${@:4}" >"$toy/said" 2>&1 </dev/null
 }
 published() { # KEY SEQ BUILD EPOCH: signed by KEY, and saying so
@@ -148,13 +181,6 @@ claims() { sed -i "s/^seq = .*/seq = $1/" "$live"; } # a number put there with n
 keep() { rm -rf "$toy/kept"; cp -r "$TOY_RELEASE" "$toy/kept"; }
 again() { rm -rf "$TOY_RELEASE"; cp -r "$toy/kept" "$TOY_RELEASE"; }
 
-payloads_of() { # BUILD
-    local name
-    for name in linux-x86_64 windows-x86_64.exe macos-arm64.zip; do
-        echo "build $1 for $name" > "$TOY_RELEASE/update-$1-$name"
-    done
-}
-rm "$TOY_RELEASE"/update-100[67]-*
 rule "the first manifest has its build's first number, with the passphrase from the environment" signs 1005 live 10050 0
 payloads_of 1006
 payloads_of 1007
@@ -162,11 +188,14 @@ rule "so has the next" signs 1006 live 10060 0
 rule "a rollback names the older build at a higher seq" signs 1005 live 10061 0
 rule "the next build has its own number after a rollback" signs 1007 live 10070 0
 rule "a run that is run again takes the next number" signs 1007 live 10071 0
-rule "with no version given the manifest has none" lacks "version = "
+rule "the manifest has the version" grep -qx "version = 0.2.0" "$live"
 keep
-rule "a version that is given is in the manifest" signs 1007 live 10072 0 --version 0.2.0
-rule "as it was given" grep -qx "version = 0.2.0" "$live"
-rule "a version that is none is refused" refuses "must be a version" 1007 live 0 --version "two words"
+for version in "" "two words" 0.2 0.2.0-beta; do
+    rule "the version '$version' is refused" refuses "must be the version of a release" 1007 live 0 --version "$version"
+done
+rule "a payload that release/0.3 did not make is not signed as 0.3.0" stops "provenance check failed" 1007 live 0 --version 0.3.0
+rm "$TOY_RELEASE/update-1007-macos-arm64.zip"
+rule "a release without one platform is not signed" stops "no update-1007-macos-arm64.zip" 1007 live 0
 again
 rule "a key of another epoch is refused" refuses "not the secret half" 1007 live 1
 rule "a key update.rs does not trust is refused" refuses "not the secret half" 1007 standby 0
@@ -232,33 +261,164 @@ rule "the largest seq is signed" signs 1007 live 1000000 0 --after-seq 999999
 rule "and none after it" stops "exceeds MAX_SEQ" 1007 live 0
 rule "but by the standby" signs 1007 standby 10070 1
 
-# publish-payloads.sh
-again
-mkdir -p "$toy/dist"
-built() { echo "$2" > "$toy/dist/update-$1-linux-x86_64"; }
-payloads() { # check|upload BUILD
-    local files=()
-    [ "$1" = check ] || files=("$toy/dist/update-$2-linux-x86_64")
-    "$toy/tree/scripts/publish-payloads.sh" "$1" "$2" "${files[@]}" >"$toy/said" 2>&1
-}
-puts() { payloads upload "$1" && cmp -s "$toy/dist/update-$1-linux-x86_64" "$TOY_RELEASE/update-$1-linux-x86_64"; }
+# --- the whole road, from a published release ---------------------------------
+#
+# The page as it is before the first signed release: payloads of the rolling
+# build 1254 left on it, which copies had at seq 12540, and no manifest.
+rm -rf "$TOY_RELEASE"
+mkdir "$TOY_RELEASE"
+echo "a rolling build" > "$TOY_RELEASE/update-1254-linux-x86_64"
+
 says() { grep -q -- "$1" "$toy/said"; }
-quiet() { unchanged payloads "${@:2}" && says "$1"; }
-built 1008 new
-rule "a new build may be published" payloads check 1008
-rule "its payload is put there" puts 1008
-rule "and once more, when the run is run again" puts 1008
-built 1008 other
-rule "other bytes under a published name are refused" quiet "other bytes" upload 1008
-TOY_DOWN=update-1008-linux-x86_64 rule "a published payload that does not come is not taken for the same" \
-    quiet "could not be fetched to compare" upload 1008
-rule "the newest build may be run again" payloads check 1008
-rule "an older one may not" quiet "an old run, run again" check 1007
-built 1009 whole; : > "$TOY_RELEASE/update-1009-linux-x86_64.starter"
-rule "an upload that died is put right" puts 1009
-TOY_DOWN=list rule "no list of the release stops the check" quiet "did not say" check 1010
-mv "$TOY_RELEASE" "$toy/away"
-rule "a release that is not there yet stops nothing" payloads check 1010
-mv "$toy/away" "$TOY_RELEASE"
+plist() { # VERSION BUILD: as release.yml writes it
+    sed -n '/<<PLIST$/,/^ *PLIST$/p' "$root/.github/workflows/release.yml" | sed '1d;$d;s/^ *//' \
+        | sed -e "s/\${version}/$1/" -e "s/\${HANI_BUILD:?}/$2/"
+}
+package() { # TAG BUILD [VERSION]: the three packages of a release, as release.yml packs them
+    local to="$TOY_OUT/$1" stage="$toy/stage"
+    rm -rf "$stage" "$to"
+    mkdir -p "$to" "$stage/hanisculpt" "$stage/HaniSculpt.app/Contents"
+    echo "the program of build $2 on Linux" > "$stage/hanisculpt/hanisculpt"
+    tar -C "$stage" -czf "$to/HaniSculpt-Linux-x86_64.tar.gz" hanisculpt
+    rm "$stage/hanisculpt/hanisculpt"
+    echo "the program of build $2 on Windows" > "$stage/hanisculpt/hanisculpt.exe"
+    plist "${3:-${1#v}}" "$2" > "$stage/HaniSculpt.app/Contents/Info.plist"
+    (cd "$stage" && python3 -m zipfile -c "$to/HaniSculpt-Windows-x86_64.zip" hanisculpt)
+    (cd "$stage" && python3 -m zipfile -c "$to/HaniSculpt-macOS-arm64.zip" HaniSculpt.app)
+}
+made() { # TAG BUILD [BRANCH [COMMIT]]: what the `draft` job says of them
+    local to="$TOY_OUT/$1" one="$toy/one"
+    tar -xzOf "$to/HaniSculpt-Linux-x86_64.tar.gz" hanisculpt/hanisculpt > "$one"
+    attest "$one" "update-$2-linux-x86_64" "${@:3}"
+    unzip -p "$to/HaniSculpt-Windows-x86_64.zip" hanisculpt/hanisculpt.exe > "$one"
+    attest "$one" "update-$2-windows-x86_64.exe" "${@:3}"
+    attest "$to/HaniSculpt-macOS-arm64.zip" "update-$2-macos-arm64.zip" "${@:3}"
+}
+out() { # TAG[:draft|:prerelease]...: what the page of releases has, beside the beta
+    local it
+    for it in beta:prerelease "$@"; do
+        jq -n --arg tag "${it%:*}" --arg is "${it#*:}" \
+            '{tag_name: $tag, draft: ($is == "draft"), prerelease: ($is == "prerelease")}'
+    done | jq -s . > "$TOY_OUT/releases.json"
+}
+released() { # TAG BUILD: packed, attested and on a commit of its own
+    package "$1" "$2"
+    echo "commit-$2" > "$TOY_OUT/$1.commit"
+    local version=${1#v}
+    made "$1" "$2" "release/${version%.*}" "commit-$2"
+}
+puts() { # TAG
+    : > "$toy/output"
+    GITHUB_OUTPUT="$toy/output" "$toy/tree/scripts/publish-payloads.sh" "$1" >"$toy/said" 2>&1 </dev/null
+}
+signs_what_was_put() { # as the second step of the workflow does
+    "$toy/tree/scripts/sign-release.sh" "$(sed -n 's/^build=//p' "$toy/output")" \
+        --version "$(sed -n 's/^version=//p' "$toy/output")" --requires-reinstall 0 --key-epoch 0 \
+        --secret-key "$toy/keys/live.key" --yes >"$toy/said" 2>&1 </dev/null
+}
+offers() { # TAG SEQ BUILD: the whole of it, and a copy would take it
+    puts "$1" && signs_what_was_put && published live "$2" "$3" 0 && grep -qx "version = ${1#v}" "$live"
+}
+quiet() { # WHY TAG: refused for WHY, before anything is put on the page
+    unchanged puts "$2" && says "$1"
+}
+no_word_to_github() { # TAG
+    rm -f "$TOY_RELEASE.asked"
+    quiet "a tag like" "$1" && [ ! -e "$TOY_RELEASE.asked" ]
+}
+
+released v0.2.0 1260
+out v0.2.0 v0.1.1 v0.1.0
+for tag in "" beta 0.2.0 v0.2 v0.2.0-rc1 ../v0.2.0 "v0.2.0;touch $toy/ran" "v0.2.0\$(touch $toy/ran)" $'v0.2.0\nbuild=1'; do
+    rule "the tag $(printf %q "$tag") is refused, and GitHub not asked" no_word_to_github "$tag"
+done
+rule "and nothing in one was run" test ! -e "$toy/ran"
+
+# What is no release, or not the newest.
+rule "a version nobody released is refused" quiet "not a published release" v0.3.0
+out v0.2.0:draft v0.1.1
+rule "so is a draft" quiet "not a published release" v0.2.0
+out v0.2.0:prerelease v0.1.1
+rule "and a prerelease" quiet "not a published release" v0.2.0
+out v0.2.0 v0.10.0
+rule "a release below one that is out is refused, by its number and not its text" quiet "v0.10.0 is out" v0.2.0
+out v0.2.0 v0.1.1 v0.1.0
+
+# No answer.
+for what in releases commit HaniSculpt-macOS-arm64.zip attestations list; do
+    TOY_DOWN=$what rule "no answer about $what stops it" quiet "again" v0.2.0
+done
+
+# What is in the packages.
+cp -r "$TOY_OUT" "$toy/good"
+cp "$TOY_ATTESTED" "$toy/attested-good"
+good() { rm -rf "$TOY_OUT"; cp -r "$toy/good" "$TOY_OUT"; cp "$toy/attested-good" "$TOY_ATTESTED"; }
+for name in HaniSculpt-Linux-x86_64.tar.gz HaniSculpt-Windows-x86_64.zip HaniSculpt-macOS-arm64.zip; do
+    package v0.2.0 6666
+    cp "$TOY_OUT/v0.2.0/$name" "$toy/swapped"
+    good
+    cp "$toy/swapped" "$TOY_OUT/v0.2.0/$name"
+    rule "$name replaced on the release's page is refused" quiet "is not attested" v0.2.0
+    good
+    rm "$TOY_OUT/v0.2.0/$name"
+    rule "and so is a release without it" quiet "$name of v0.2.0 could not be fetched" v0.2.0
+    good
+done
+package v0.2.0 1259
+made v0.2.0 1259 release/0.2 commit-1260
+cp "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz" "$toy/swapped"
+cp "$TOY_ATTESTED" "$toy/attested-two"
+good
+cp "$toy/swapped" "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz"
+cp "$toy/attested-two" "$TOY_ATTESTED"
+rule "a package of another draft of the same commit is refused" quiet "not of one build" v0.2.0
+good
+mkdir -p "$toy/bare"
+tar -C "$toy/bare" -czf "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz" .
+rule "a package without the program is refused" quiet "has no hanisculpt/hanisculpt" v0.2.0
+good
+package v0.2.0 1260 0.1.9
+made v0.2.0 1260 release/0.2 commit-1260
+rule "a package that says another version is refused" quiet "says it is version '0.1.9'" v0.2.0
+good
+for from in "main commit-1260" "release/0.1 commit-1260" "claude/work commit-1260" "release/0.2 commit-1255"; do
+    : > "$TOY_ATTESTED"
+    # shellcheck disable=SC2086 # the branch and the commit
+    made v0.2.0 1260 $from
+    rule "a release built on ${from% *} at ${from#* } is refused" quiet "is not attested as built by release.yml on release/0.2 at commit-1260" v0.2.0
+done
+good
+
+# What is on the page.
+echo "newer" > "$TOY_RELEASE/update-1261-linux-x86_64"
+rule "a build below one on the page is refused" quiet "build 1261 is on the page" v0.2.0
+rm "$TOY_RELEASE/update-1261-linux-x86_64"
+echo "other" > "$TOY_RELEASE/update-1260-linux-x86_64"
+rule "other bytes under a published name are refused" quiet "other bytes" v0.2.0
+TOY_DOWN=update-1260-linux-x86_64 rule "and what does not come is not taken for the same" \
+    quiet "could not be fetched to compare" v0.2.0
+rm "$TOY_RELEASE/update-1260-linux-x86_64"
+
+# The first signed release, dying at each place on its way.
+fails() { ! "$@"; }
+TOY_DIES=update-1260-windows-x86_64.exe rule "an upload that dies stops it" fails puts v0.2.0
+rule "with nothing signed" test ! -e "$live"
+rule "run again, it puts that right" puts v0.2.0
+rule "and dead before the signing it is run again whole: seq 12600, above the 12540 copies had" offers v0.2.0 12600 1260
+rule "the page has the bytes of the packages" \
+    test "$(cat "$TOY_RELEASE/update-1260-windows-x86_64.exe")" = "the program of build 1260 on Windows"
+rule "a signing run once more takes the next number" offers v0.2.0 12601 1260
+
+# The next ones.
+released v0.2.1 1270
+released v0.3.0 1280
+out v0.3.0 v0.2.1 v0.2.0 v0.1.1 v0.1.0
+rule "of two that came out together the lower is not signed" quiet "v0.3.0 is out" v0.2.1
+rule "and the higher is, over a live manifest" offers v0.3.0 12800 1280
+rule "a rollback by hand names the release before it" signs 1260 live 12801 0
+rule "and one that was never signed cannot be named" stops "no update-1270-linux-x86_64" 1270 live 0 --version 0.2.1
+released v0.4.0 1290
+out v0.4.0 v0.3.0 v0.2.1 v0.2.0 v0.1.1 v0.1.0
+rule "the next release goes over the rollback" offers v0.4.0 12900 1290
 
 [ "$failed" -eq 0 ] || { echo "$failed failed"; exit 1; }

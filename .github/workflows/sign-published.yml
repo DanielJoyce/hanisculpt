@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Offer a release to every installed copy, once the maintainer has pressed
+# Publish on its draft: its payloads go on the `beta` page, where the copies
+# look, and `latest.conf` there is signed to name it (issue 728).
+#
+# **Two runs, because the key is for `main` alone.** The environment `release`
+# lets no run on a tag in, and a published release is a run on its tag. So that
+# run has no key, and only starts this workflow again on `main`, where the job
+# is one that was reviewed and merged. The second run can be started by hand
+# too, with the tag, and one that failed can be run again: it finishes what is
+# left to do.
+#
+# **The tag is text from outside.** It goes by `env:` and is quoted, and the
+# script holds it to its shape; `${{ }}` in a `run:` would be a program.
+name: Sign a published release
+run-name: Sign ${{ inputs.tag || github.event.release.tag_name }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release to offer to every copy, like v0.2.0
+        type: string
+        required: true
+
+jobs:
+  start:
+    name: Start the signing on main
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh workflow run sign-published.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+
+  sign:
+    name: Sign the release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The key is in this environment and nowhere else, which keeps it from every
+    # other job and workflow. The environment is limited to `main` in the
+    # repository's settings.
+    environment: release
+    # Two at once would each count from the same live manifest. Of the runs that
+    # wait GitHub keeps the newest alone, which is the one to keep.
+    concurrency:
+      group: sign-published
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Every check of the release, before the key is in reach.
+      - name: Put the payloads on the beta page
+        id: payloads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HANI_RELEASE_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: ./scripts/publish-payloads.sh "$TAG"
+
+      - name: Sign the manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HANI_RELEASE_REPO: ${{ github.repository }}
+          BUILD: ${{ steps.payloads.outputs.build }}
+          VERSION: ${{ steps.payloads.outputs.version }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error::no MINISIGN_SECRET_KEY in the environment 'release', so no copy is offered $VERSION"
+            exit 1
+          fi
+
+          # From its author's release, since the keys are SLH-DSA and Ubuntu's
+          # minisign is older than those. Held to its checksum BEFORE it is
+          # unpacked: this program is handed the signing key.
+          tool=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$tool/minisign.tar.gz" \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $tool/minisign.tar.gz" \
+            | sha256sum --check --strict
+          tar -xzf "$tool/minisign.tar.gz" -C "$tool" minisign-linux/x86_64/minisign
+          export PATH="$tool/minisign-linux/x86_64:$PATH"
+
+          # Written 0600 and shredded on the way out whatever happens. It never
+          # reaches a log: written from the environment, never echoed, and no
+          # `set -x` anywhere in this file.
+          key=$(mktemp)
+          chmod 600 "$key"
+          trap 'shred -u "$key" 2>/dev/null || rm -f "$key"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          unset MINISIGN_SECRET_KEY
+
+          # **Epoch 0 only, and that is the whole reason this is survivable.**
+          # The standby at epoch 1 is deliberately NOT here: it is the recovery
+          # path, and a recovery path kept beside the thing it recovers from is
+          # not one. If this runner is ever compromised, epoch 1 signs from the
+          # maintainer's own copy, and every client that takes that build
+          # refuses epoch 0 for ever after.
+          ./scripts/sign-release.sh "$BUILD" --version "$VERSION" \
+            --requires-reinstall 0 --key-epoch 0 --secret-key "$key" --yes

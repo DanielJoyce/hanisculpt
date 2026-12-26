@@ -8,7 +8,14 @@ and macOS and that the maintainer chose to publish. It has a number, a page of
 its own and three packages, and it stays as it is. There is no calendar: one is
 made when the maintainer says so, for that version, in the conversation with
 the agent that makes it. The rolling `beta` goes on beside it, a build
-of every change to the code on `main`.
+of every change to the code on `main`, to download by hand.
+
+**Releases are one row:** 0.1.1, then 0.2.0, then the next. The maintainer,
+2026-12-25: *"Let's just shoot for simple linear releases with linear upgrades.
+No fancy stuff for supporting multiple versions with updates / patches to
+each."* Every installed copy, one of the rolling beta too, is offered the next
+release and nothing else. A fault in a release is mended on `main` and goes out
+in the next one: there is no release of mends for an older version.
 
 **Agents go as far as the draft. Only the maintainer publishes.** An agent
 makes no release or tag, and never starts `release.yml` on a branch to try it.
@@ -20,7 +27,7 @@ makes no release or tag, and never starts `release.yml` on a branch to try it.
 | Where | Version | What moves it |
 |---|---|---|
 | `main` | `0.2.0` while 0.2.0 is being made | the pull request that makes 0.2.0's notes: to `0.3.0` |
-| `release/0.2` | `0.2.0`, then `0.2.1` | a release of mends moves the last number |
+| `release/0.2` | `0.2.0` | nothing: the branch is where 0.2.0 is tested and drafted, and is not used once it is out |
 
 So the rolling beta has the number of the release it is on the way to, and the
 build number tells them apart. The maintainer, 2026-12-25: *"If it's 0.2 there is
@@ -45,9 +52,7 @@ and removes the files. Then, in the same pull request:
   characters, for someone deciding whether to download: what it is, *Older
   files* first if there is any, then **New**, **Better**, **Fixed** and **Know
   before you start**, in bold and not as headings, since a heading would end
-  the summary there. It is the text of the release's page. **Until the updater
-  has a line for releases it must say,** under *Know before you start*, that
-  this version is offered every beta that follows (*What is not so yet*).
+  the summary there. It is the text of the release's page.
 - **Move `main` on:** `version = "0.2.0"` in `Cargo.toml`, and
   `cargo update --workspace --offline` for `Cargo.lock`.
 - `scripts/changelog.py check` has no fault.
@@ -73,7 +78,8 @@ file format.
 If the mend has a file in `changelog.d/`, 0.1.0 is not out yet and its section
 is there already, so `changelog.py release` refuses. Move the entry's text into
 the section by hand, below the summary, and remove the file, in a commit of its
-own, and take that commit to `main` by pull request, as in *A release of mends*.
+own, and take that commit to `main` by pull request (`git cherry-pick -x`), so
+that the next release does not list it as new.
 
 ### 4. The draft
 
@@ -113,18 +119,43 @@ and two want a word here:
 - **The page has three files,** for Linux, Windows and macOS.
 - **Read the draft's text to its end:** the summary, the downloads and the
   commit, and nothing below that. A code block that is never closed in the
-  summary would bring the rest of the changelog with it. For 0.1.0, it says
-  that this version is offered every beta.
+  summary would bring the rest of the changelog with it.
 - Start the Linux build: sculpt, save, open, export. Take it from the list of
   files below the text: the links in the text lead nowhere before Publish.
 - Press **Publish**. GitHub makes the tag then, `v0.1.0`, on the draft's commit.
-  It is never moved: a mend has the next number.
+  It is never moved: a mend is in the next release.
 
 A change to the text is made in `CHANGELOG.md` on the branch, and step 4 run
 again: what is changed on GitHub is lost with the next draft. Take that commit
 to `main` too, by pull request.
 
 ### 6. After Publish
+
+**Look that the signing is green.** In Actions, *Sign a published release* has
+two runs of the name *Sign v0.1.0*: a short one on the tag, which starts the
+other on `main`. The one on `main` takes the three programs out of the
+published packages, puts them on the `beta` page as `update-<build>-...`, and
+signs `latest.conf` there, which is what every installed copy reads. Until it
+is green no copy is offered the release, and nothing else is wrong: the page
+and its downloads are out.
+
+**When it is red,** its last lines say why. Nothing was signed, unless it says
+so itself.
+
+- **GitHub did not answer, or an upload died:** *Re-run failed jobs*. It
+  finishes what is left to do.
+- **There is no run on `main`,** or it was cancelled: *Run workflow* on that
+  page, from `main`, with the tag.
+- **"is out, and ... is below it":** a newer release is out, and that is the
+  one to sign. This one stays unsigned.
+- **"is on the page, and ... is build":** a payload newer than this release is
+  there, so the release cannot go to every copy. It takes the next number.
+- **"is not attested", "not of one build", "other bytes":** what is on the page
+  is not what the release workflow made. Do not sign it by hand. Find out what
+  put it there; if it was not the maintainer, take the release down.
+
+After a rollback (`SECURITY.md`, *Stopping a bad build*) do not run the signing
+of the bad release again: it would offer it once more.
 
 No link has to be changed. The README (*Get it* and the links at the top), the
 beta's own page (`notes.md` in `release.yml`) and `SECURITY.md` point at
@@ -134,29 +165,12 @@ Two of them also say that the beta does not open a project saved in any 0.1
 release: the README under *Get it*, and the top of the beta's page. That goes,
 by pull request into `main`, once 0.2.0 is the newest release.
 
-## A release of mends, 0.1.1
-
-1. Each mend goes into `main` first, with its entry, and is then cherry-picked
-   to `release/0.1` with that entry's file. Nothing else goes there.
-2. On `release/0.1`, `scripts/changelog.py release 0.1.1 <day>` and the summary,
-   **in a commit with nothing else in it.**
-3. The version `0.1.1`, in a second commit. Push both, then steps 4 and 5.
-4. **Once it is published, take the first of the two to `main`,** by pull
-   request: `git cherry-pick -x <the commit of 2>`. It brings the section 0.1.1
-   and removes the entries' files. Without it, the beta and 0.2.0 would list
-   as new what went out in 0.1.1.
-
-If 0.2.0 is out by then, 0.1.1's section goes below 0.2.0's, since the first
-section is taken for the newest release, and the maintainer leaves *Set as the
-latest release* unticked when publishing 0.1.1.
-
 ## What is not so yet
 
-- **An installed copy of a release is offered every beta that follows.** The
-  updater asks the `beta` for its manifest, whichever branch a copy was built
-  on. A line for each is the last part of issue 728. Until then the summary of
-  a release says so, under *Know before you start*.
-- **A draft's packages are not signed for the updater,** and the environment
-  `release`, which has the key, is limited to `main`.
-- **No release of mends was made with a newer release out.** 0.1.0 and 0.1.1 were
-  made by the steps above on 2026-12-25, and each was the newest at the time.
+- **The signing has not run for real.** `scripts/test-sign-release.sh` goes the
+  whole way on a toy release, from the packages to the signed manifest. The
+  start by GitHub at a real Publish is seen first at 0.2.0.
+- **0.1.0 and 0.1.1 cannot be signed this way:** their packages were made
+  before the drafts were attested. Nobody is offered them.
+- **A copy of the beta that is newer than a release is not offered that one,**
+  only the next, since builds are compared by number.

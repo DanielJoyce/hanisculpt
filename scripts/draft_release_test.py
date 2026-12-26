@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Tests of scripts/draft_release.py, with a `gh` that answers from a table
-and writes down what it was asked, and of what release.yml does on which
-branch. In CI and in scripts/gate.sh; nothing is built."""
+and writes down what it was asked, and of what release.yml and
+sign-published.yml do on which branch. In CI and in scripts/gate.sh; nothing is
+built."""
 
 import contextlib
 import io
@@ -238,8 +239,13 @@ CI = "\n      actions: read"
 MAY = {
     "plan": READS + CI,
     "build": READS,
-    "draft": WRITES + CI,
-    "publish": WRITES + "\n      id-token: write\n      attestations: write",
+    "draft": WRITES + CI + "\n      id-token: write\n      attestations: write",
+    "publish": WRITES,
+}
+# And of sign-published.yml.
+SIGNING = {
+    "start": "\n      actions: write",
+    "sign": WRITES + "\n      attestations: read",
 }
 
 # The steps of `draft`.
@@ -251,36 +257,64 @@ DRAFTS = """
         with:
           path: dist
           merge-multiple: true
+      - name: Attest the payloads
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/payload/*
       - name: Make the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/draft_release.py make dist"""
 
 
-class TheWorkflow(unittest.TestCase):
-    """release.yml read as text: there is no reader of YAML to count on."""
+class AWorkflow(unittest.TestCase):
+    """One read as text: there is no reader of YAML to count on."""
 
-    def setUp(self):
-        self.text = changelog.read(os.path.join(changelog.ROOT, ".github", "workflows", "release.yml"))
+    def workflow(self, name):
+        return changelog.read(os.path.join(changelog.ROOT, ".github", "workflows", name))
 
-    def parts(self, text):
+    def parts(self, text, may):
         """What stands before the jobs, and each job by its name: whatever
         stands two in is one, however it is written."""
         lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
         head, jobs = "\n".join(lines).split("\njobs:\n")
         parts = re.split(r"^  (\S.*)$", jobs, flags=re.M)
-        self.assertEqual(parts[1::2], [f"{name}:" for name in MAY])
-        return head, dict(zip(MAY, parts[2::2]))
+        self.assertEqual(parts[1::2], [f"{name}:" for name in may])
+        jobs = dict(zip(may, parts[2::2]))
+        self.assertNotIn("permissions", head)
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                self.assertEqual(re.findall(r"permissions.*(?:\n {5,}.*)*", job), [f"permissions:{may[name]}"])
+        return head, jobs
+
+    def each_is_seen(self, rule, text, changes):
+        """`rule` holds of the text, and of none of what is done to it by hand."""
+        rule(text)
+        for what, was, now in changes:
+            with self.subTest(what=what):
+                self.assertTrue(was is None or was in text, f"{was!r} is no longer there")
+                changed = text + now if was is None else text.replace(was, now, 1)
+                try:
+                    # Not of `self`, which would write the failure down as its own.
+                    getattr(type(self)(), rule.__name__)(changed)
+                except AssertionError:
+                    continue
+                self.fail("walked past")
+
+
+class TheWorkflow(AWorkflow):
+    def setUp(self):
+        self.text = self.workflow("release.yml")
 
     def no_road_to_the_beta(self, text):
-        head, jobs = self.parts(text)
-        self.assertNotIn("permissions", head)
+        head, jobs = self.parts(text, MAY)
         self.assertIn("\nconcurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n", head)
         for name, job in jobs.items():
             with self.subTest(job=name):
-                self.assertEqual(re.findall(r"permissions.*(?:\n {5,}.*)*", job), [f"permissions:{MAY[name]}"])
+                # No job has the key, on any branch.
+                self.assertNotRegex(job, r"environment|MINISIGN|sign-release|publish-payloads|latest\.conf")
                 if name != "publish":
-                    self.assertNotRegex(job, r"\bgh |sign-release|environment|MINISIGN|\n  \S")
+                    self.assertNotRegex(job, r"\bgh |\n  \S")
         releasing = "startsWith(github.ref, 'refs/heads/release/')"
         for name, condition in (("publish", "always() && github.ref == 'refs/heads/main'"), ("draft", releasing)):
             self.assertEqual(re.findall(r"\n    if: (.*)", jobs[name]), [condition])
@@ -302,13 +336,12 @@ class TheWorkflow(unittest.TestCase):
     def test_a_road_to_the_beta_is_seen(self):
         """What the test above is to catch, put into the workflow by hand: the
         first seven were walked past until the reviews of #736."""
-        self.assertTrue(self.passes(self.text))
         sweep = (
             "\n  {}:\n    if: always()\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n"
             "    environment: release\n    steps:\n      - run: gh release delete beta --yes\n"
         )
         check = "        run: python3 scripts/draft_release.py check\n"
-        for what, was, now in (
+        changes = (
             ("a job with a hyphen", None, sweep.format("beta-sweep")),
             ("all of it at the head", "\njobs:\n", "\npermissions: write-all\n\njobs:\n"),
             ("all of it for a job", "    permissions:\n      contents: read\n    steps:", "    permissions: write-all\n    steps:"),
@@ -326,23 +359,17 @@ class TheWorkflow(unittest.TestCase):
             ("one permission more", "      actions: read\n", "      actions: read\n      packages: write\n"),
             ("the beta from any branch", " && github.ref == 'refs/heads/main'", ""),
             ("another line in the draft", "make dist\n", "make dist\n      - run: gh release delete beta --yes\n"),
-        ):
-            with self.subTest(what=what):
-                self.assertTrue(was is None or was in self.text, f"{was!r} is no longer there")
-                changed = self.text + now if was is None else self.text.replace(was, now, 1)
-                self.assertFalse(self.passes(changed))
-
-    def passes(self, text):
-        try:
-            # Not `self`, which would write the failure down as its own.
-            TheWorkflow().no_road_to_the_beta(text)
-        except AssertionError:
-            return False
-        return True
+            (
+                "the key for the beta",
+                "    if: always() && github.ref == 'refs/heads/main'\n",
+                "    if: always() && github.ref == 'refs/heads/main'\n    environment: release\n",
+            ),
+        )
+        self.each_is_seen(self.no_road_to_the_beta, self.text, changes)
 
     def test_what_is_packaged_on_each_branch(self):
         """The step itself, run."""
-        step = self.parts(self.text)[1]["plan"].split("- id: pick\n")[1].split("run: |\n")[1]
+        step = self.parts(self.text, MAY)[1]["plan"].split("- id: pick\n")[1].split("run: |\n")[1]
         script = textwrap.dedent(step.split("\n      - ")[0])
         three = list(draft_release.PACKAGES)
         linux = ["HaniSculpt-Linux-x86_64.tar.gz"]
@@ -366,6 +393,57 @@ class TheWorkflow(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 matrix = json.loads(said.removeprefix("matrix="))
                 self.assertEqual(sorted(it["asset"] for it in matrix["include"]), sorted(wanted))
+
+
+class TheSigning(AWorkflow):
+    def setUp(self):
+        self.text = self.workflow("sign-published.yml")
+
+    def the_key_is_for_main(self, text):
+        """The run on the tag starts the one on `main` and no more, and that
+        one alone names the environment. The tag is in no script."""
+        head, jobs = self.parts(text, SIGNING)
+        self.assertNotRegex(head, r"\n(env|defaults):|secrets")
+        self.assertRegex(head, r"\non:\n  release:\n    types: \[published\]\n  workflow_dispatch:\n")
+        for name, condition in (
+            ("start", "github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')"),
+            ("sign", "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"),
+        ):
+            self.assertEqual(re.findall(r"\n    if: (.*)", jobs[name]), [condition])
+        self.assertEqual(
+            jobs["start"].partition("\n    steps:")[2].rstrip(),
+            "\n      - env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+            "          TAG: ${{ github.event.release.tag_name }}\n"
+            '        run: gh workflow run sign-published.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"',
+        )
+        self.assertNotRegex(jobs["start"], r"environment|MINISIGN")
+        self.assertIn("\n    environment: release\n", jobs["sign"])
+        self.assertIn("\n    concurrency:\n      group: sign-published\n      cancel-in-progress: false\n", jobs["sign"])
+        # What is checked out is `main`, and the key is in the last step alone.
+        self.assertNotRegex(jobs["sign"], r"\n +ref:")
+        steps = jobs["sign"].split("\n      - ")[1:]
+        self.assertEqual(["MINISIGN" in step for step in steps], [False, False, True])
+        # What is not given to an action or a step as a value is in a script.
+        for line in text.splitlines():
+            if "${{" in line and not line.lstrip().startswith("#"):
+                self.assertRegex(line, r"^(run-name: .*|          [A-Z_]+: \$\{\{ [a-zA-Z_.]+ \}\})$")
+
+    def test_the_key_is_for_main_alone(self):
+        checkout = "          persist-credentials: false\n"
+        changes = (
+            ("the key on the tag", "      actions: write\n", "      actions: write\n    environment: release\n"),
+            ("one permission more", "      actions: write\n", "      actions: write\n      contents: write\n"),
+            ("all of it at the head", "\njobs:\n", "\npermissions: write-all\n\njobs:\n"),
+            ("a job", None, "\n  other:\n    runs-on: ubuntu-latest\n    permissions: {}\n"),
+            ("signing on any branch", " && github.ref == 'refs/heads/main'", ""),
+            ("signing on the tag", "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", "always()"),
+            ("the tag's own scripts", checkout, checkout + "          ref: ${{ inputs.tag }}\n"),
+            ("the tag in a script", 'payloads.sh "$TAG"', "payloads.sh ${{ inputs.tag }}"),
+            ("the tag in the first script", '-f tag="$TAG"', "-f tag=${{ github.event.release.tag_name }}"),
+            ("the key in a step that has no need", "        id: payloads\n        env:\n", "        id: payloads\n        env:\n          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}\n"),
+            ("two at once", "      group: sign-published\n", "      group: ${{ github.run_id }}\n"),
+        )
+        self.each_is_seen(self.the_key_is_for_main, self.text, changes)
 
 
 if __name__ == "__main__":

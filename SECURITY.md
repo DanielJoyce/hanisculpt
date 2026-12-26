@@ -19,11 +19,11 @@ Two are supported, on Linux, Windows and macOS:
 
 | Version | How a fix reaches it |
 |---|---|
-| **The newest release**, [on its own page](https://github.com/DanielJoyce/hanisculpt/releases/latest) | in a release of mends with the next number: one that is out is never changed |
-| **The rolling [`beta`](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta)** | at the next merge into `main` that changes code. Its Windows and macOS packages are made less often, and can be some builds behind |
+| **The newest release**, [on its own page](https://github.com/DanielJoyce/hanisculpt/releases/latest) | in the next release: one that is out is never changed, and every installed copy is offered the next |
+| **The rolling [`beta`](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta)** | at the next merge into `main` that changes code. Its Windows and macOS packages are made less often, and can be some builds behind. A copy is not offered it: download it again |
 
-A fix lands on `main` first and is taken over to the release from there. An
-older release, or an older build of the beta, gets none: take the newest.
+A fix lands on `main`. An older release gets none, and nor does an older build
+of the beta: take the newest.
 A build says its version and its build number in Help > About. The rolling beta
 has the version of the release it is on the way to: the build number says which
 build it is.
@@ -52,7 +52,7 @@ In scope:
   until you press GitHub's own button, and the issue it makes is public.
 - **the update check on startup.** Two unauthenticated GETs to ordinary
   release-asset URLs on `github.com`, a signed manifest and its signature,
-  which together say which build is currently published.
+  which together say which release is the newest.
 
   **If one names a newer build and you accept it, the payload is downloaded,
   its SHA-256 checked against the signed manifest, and the application replaced
@@ -112,7 +112,7 @@ Out of scope:
 
 ## Updates, signing and trust
 
-**This describes what the shipped beta does, as of build 1020.** It checks for
+**This describes what an installed copy does, a release or a beta.** It checks for
 updates on launch, downloads them, verifies them, and, on Linux and Windows,
 replaces its own executable; on macOS it replaces the whole `.app` bundle. The
 check has a tick on the welcome screen and in the Help menu and is on by
@@ -168,15 +168,19 @@ published builds**, because every digest in it still has to match a file on our
 release.
 
 Someone who has the key **and** can write to the release can publish any program
-and have every copy install it. In CI the two are together: the release workflow
-signs each build it publishes, with the live key and its passphrase held as two
-secrets of one environment, so a compromised runner is that someone. Nothing
+and have every copy install it. In CI the two are together: a workflow
+(`sign-published.yml`) signs each release once it is published, with the live key
+and its passphrase held as two secrets of one environment that only `main` may
+use, so a compromised runner is that someone. The builds of the rolling beta are
+not signed, and the workflow that makes them has no key. Nothing
 prevents it beforehand. What ends it is the standby, which is never in CI and
 whose first manifest revokes the live key.
 
-The signing script checks each payload's build provenance attestation before it
-signs. That catches a payload put on the release by some other road than the
-release workflow. It is no defence against the runner, which makes the
+The payloads are taken out of the published packages, and each one's build
+provenance attestation is checked before anything is read from it, and again
+before it is signed: made by the release workflow, on the branch of that
+release and from the commit of its tag. That catches a package replaced on the
+page after it was published. It is no defence against the runner, which makes the
 attestation itself, and no copy looks at one. The script also downloads each
 payload and hashes it itself rather than reading digests back from the GitHub
 API, and it checks its own signature against the key compiled into the client
@@ -190,24 +194,23 @@ Four mechanisms, in the order they should be reached for:
    No key, no command line, no build: a browser and thirty seconds. Clients get
    a 404 for the signature and fall silent. An unsigned `latest.conf` is not
    counted from: the next build has numbers of its own, above those of every
-   build before it. The stop lasts until
-   the next build is signed, at the next merge that changes code, unless the key
-   is taken away too (4). This is the emergency stop, it is the only one a
+   build before it. The stop lasts until the next release is published and
+   signed, unless the key is taken away too (4). This is the emergency stop, it is the only one a
    co-maintainer can perform, and it is the only one available when I am
    unreachable.
-2. **Publish the next manifest naming the last good build.** Everyone walks
+2. **Publish the next manifest naming the last good release.** Everyone walks
    backwards. This works only because payloads are stamped with their build
-   ordinal and five sets of them are retained. After 1 there is no signed
-   manifest to count on from, and the script asks for the last number:
+   ordinal and those of every signed release are kept. It is done by hand, with
+   `scripts/sign-release.sh <build> --version <its version>`. After 1 there is
+   no signed manifest to count on from, and the script asks for the last number:
    `--after-seq N`, with the N of "published seq N" in the log of the last
    run that signed, or, if that was a rollback, in the terminal it was made in.
    A live manifest that is signed and further on is counted from all the same.
 3. **`minimum_build`.** Warns every client below a named build, naming both
    numbers. It never blocks launching: refusing to start a sculpting
    application that someone already has installed is worse than the bug.
-4. **Take the key away from the release workflow.** With no key in its
-   environment it still publishes builds, unsigned, and no copy is offered
-   them. This stops the next one, not the one already signed.
+4. **Take the key away from the environment `release`.** A release can still be
+   published, its signing fails, and no copy is offered it. This stops the next one, not the one already signed.
 
 ### If it refuses to update
 

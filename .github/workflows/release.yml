@@ -2,20 +2,23 @@
 #
 # Two things, by the branch it runs on (issue 728):
 #
-# - **On `main`, the rolling `beta` prerelease,** unsigned. Linux on every code
-#   merge; Windows and macOS only when the workflow is started by hand with
-#   "all platforms" ticked (see the `plan` job).
+# - **On `main`, the rolling `beta` prerelease,** a download and no more: no
+#   installed copy is offered it. Linux on every code merge; Windows and macOS
+#   only when the workflow is started by hand with "all platforms" ticked (see
+#   the `plan` job).
 # - **On `release/0.N`, started by hand, a draft of a named release,** with all
 #   three platforms, for the maintainer to publish (`scripts/draft_release.py`).
+#   Once it is out, `sign-published.yml` offers it to every installed copy.
+#
+# Neither has the signing key.
 #
 # On any other branch or tag it is refused before anything is built.
 #
-# **Unsigned is a decision, not an omission.** Apple enrolment is $99/yr and
-# Microsoft's is its own process, and neither is affordable yet; SindriCAD ships
-# the same way and has since its own beta. What that costs the user is one
-# scary dialog per platform, so the release notes below tell them exactly what
-# it says and exactly what to do about it. Signing goes in here later and
-# nothing else about this file changes.
+# **No Apple or Microsoft signature is a decision, not an omission.** Apple
+# enrolment is $99/yr and Microsoft's is its own process, and neither is
+# affordable yet; SindriCAD ships the same way and has since its own beta. What
+# that costs the user is one scary dialog per platform, so the release notes
+# below tell them exactly what it says and exactly what to do about it.
 #
 # Everything is built from source on the platform it targets. There is no cross
 # compilation: the Windows target wants `lib.exe`, and a darwin build wants
@@ -23,11 +26,8 @@
 # the matrix IS the toolchain.
 name: Release
 
-# **Documentation does not mint a build.** Every push to `main` used to publish,
-# so a README fix offered every installed copy an update that changed nothing
-# they could see. Five of those went out on 2026-09-01 alone, and one of them
-# handed a tester a moving target while he was mid-way through reproducing an
-# updater defect.
+# **Documentation does not mint a build.** Every push to `main` used to publish:
+# five builds went out on 2026-09-01 that changed nothing anybody could see.
 #
 # `paths` skips the run entirely rather than producing a skipped one, so
 # `run_number` does not advance for it. The ordinals have gaps all the same: a
@@ -47,6 +47,7 @@ on:
       # What the agents' workflow is made of (docs/AGENT-WORKFLOW.md): none
       # of it is in a build.
       - '!.claude/**'
+      - '!.github/workflows/sign-published.yml'
       - '!scripts/cargo-serial.sh'
       - '!scripts/changelog.py'
       - '!scripts/changelog_test.py'
@@ -56,7 +57,9 @@ on:
       - '!scripts/gate_reach.py'
       - '!scripts/gate_reach_test.py'
       - '!scripts/lock-log.sh'
+      - '!scripts/publish-payloads.sh'
       - '!scripts/seed-target.sh'
+      - '!scripts/sign-release.sh'
       - '!scripts/test-cargo-serial.sh'
       - '!scripts/test-sign-release.sh'
       - '!scripts/test_cost.py'
@@ -72,12 +75,10 @@ on:
         type: boolean
         default: false
 
-# **Two pushes to `main` in quick succession would otherwise race.** Both jobs
-# upload fixed-name assets with `--clobber`, so without this the reachable
-# states include a new binary beside an old manifest, and a sweep from one run
-# deleting the payloads the other's manifest names. `cancel-in-progress: false`
-# rather than true: a half-finished publish is worse than a queued one, and the
-# expensive part is the build, not the wait.
+# **Two pushes to `main` in quick succession would otherwise race.** Both upload
+# fixed-name assets with `--clobber`, so the older could win.
+# `cancel-in-progress: false` rather than true: a half-finished publish is worse
+# than a queued one, and the expensive part is the build, not the wait.
 #
 # A group for each branch: of the runs that wait in a group GitHub keeps the
 # newest alone, so a merge into `main` would drop a release that was waiting.
@@ -134,12 +135,8 @@ jobs:
   # start the runner, which is the cost. The entries are the ones the matrix
   # held literally before; the notes on the names are on the build job.
   #
-  # **What a Windows or macOS copy sees meanwhile:** nothing. A build with no
-  # payload for a platform is signed as "no update for this platform"
-  # (`scripts/sign-release.sh`, which warns when it signs fewer than three),
-  # and the fixed-name downloads for those two stay at the last build that
-  # packaged them. `KEEP` in the sweep below keeps five ordinals of payloads;
-  # the two human archives are never swept.
+  # The fixed-name downloads for the two that are not packaged stay at the last
+  # build that packaged them.
   plan:
     name: Which platforms
     runs-on: ubuntu-latest
@@ -189,8 +186,8 @@ jobs:
     name: Package (${{ matrix.os }})
     needs: plan
     strategy:
-      # One platform failing must not cancel the others: a two-platform release
-      # is worth publishing while the third is fixed.
+      # One platform failing must not cancel the others: a beta for two is worth
+      # publishing while the third is fixed. A named release needs all three.
       fail-fast: false
       # The entries are written out in the `plan` job above, which is where one
       # is added or taken away. They are kept here as they were, as the record
@@ -215,11 +212,7 @@ jobs:
       #     # Downloads folder, which is why his install directory was somewhere
       #     # the updater had to reason about at all.
       #     asset: HaniSculpt-Linux-x86_64.tar.gz
-      #     # The raw, build-stamped executable the updater downloads. Named
-      #     # separately from `asset` because the two have different jobs: this
-      #     # one is named by the signed manifest and must never be replaced in
-      #     # place, while `asset` is the fixed-name human download and is
-      #     # clobbered on every push.
+      #     # Names the updater's payload, on a release branch.
       #     slug: linux-x86_64
       #   - os: windows-latest
       #     asset: HaniSculpt-Windows-x86_64.zip
@@ -347,27 +340,23 @@ jobs:
           cp README.md LICENSE stage/
           ditto -c -k --keepParent "$APP" "${{ matrix.asset }}"
 
-      # The updater's payload: the raw executable, build-stamped, beside the
-      # human-facing archive. Raw rather than an archive so the signed SHA-256
-      # is the digest of the exact bytes that get made executable -- there is no
-      # window between "verified the archive" and "installed whatever came out
-      # of it", and no tar or zip parser has to be written for the one code path
-      # whose output is executed.
+      # What the updater will download once this release is out, for the `draft`
+      # job to attest: the raw executable, under a name with the build in it.
+      # Raw rather than an archive so the signed SHA-256 is the digest of the
+      # exact bytes that get made executable, and the one code path whose output
+      # is executed has no tar or zip parser. The package has the same bytes, and
+      # `scripts/publish-payloads.sh` takes them out of it again.
       #
       # macOS is the exception and gets the bundle zip unchanged: that platform
       # is download-and-hand-over, so the client never opens it.
+      #
+      # `update-`, so that on the beta's page these sort below the human downloads.
       - name: Stage the build-stamped payload
+        if: startsWith(github.ref, 'refs/heads/release/')
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p payload
-          # **`update-`, so these sort below the human downloads.** The name is
-          # carried in the signed manifest as DATA -- the client joins it to a
-          # compiled-in URL prefix -- so renaming the scheme is safe for copies
-          # already installed: a rollback manifest naming a pre-rename build
-          # still resolves, because those payloads keep their old names and stay
-          # in the release until the sweep ages them out. `sign-release.sh`
-          # therefore looks for both spellings, and the sweep counts both.
           case "${{ matrix.slug }}" in
             linux-x86_64)   cp target/release/hanisculpt "payload/update-${HANI_BUILD:?}-linux-x86_64" ;;
             windows-x86_64) cp target/release/hanisculpt.exe "payload/update-${HANI_BUILD:?}-windows-x86_64.exe" ;;
@@ -383,11 +372,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          # Both halves of what this platform produced: the fixed-name archive a
-          # human downloads, and the build-stamped payload the updater does.
-          # `payload/` keeps them apart so the publish job can treat them
-          # differently -- the archive is clobbered every push, the payload is
-          # written once and never replaced.
+          # The archive a human downloads and, on a release branch, the payload.
+          # `payload/` keeps them apart: only the archive goes on a page here.
           path: |
             ${{ matrix.asset }}
             payload/
@@ -396,6 +382,10 @@ jobs:
   # The named release, on a release branch. It needs every platform's package:
   # with one that failed this job is skipped, and the script asks again. No
   # environment, so it cannot reach the signing key.
+  #
+  # It attests the payloads: GitHub's word that this workflow, on this branch, at
+  # this commit, made these bytes. It is what `sign-published.yml` goes by, since
+  # a package can be replaced on the release's page.
   draft:
     name: Draft the release
     needs: build
@@ -404,46 +394,7 @@ jobs:
     permissions:
       contents: write
       actions: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Make the draft
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/draft_release.py make dist
-
-  # **On `main` and nowhere else.** Everything that touches the `beta` release,
-  # its tag, its sweep or its manifest is in this job.
-  publish:
-    name: Publish the rolling beta
-    needs: build
-    # `always()` so two good platforms still publish when the third fails to
-    # build. `needs.build.result` is checked in the step instead, which is what
-    # lets the notes say which ones are actually attached.
-    if: always() && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    # **The signing key lives here, scoped to an environment.** An environment
-    # keeps the secret out of every other job and workflow in the repository and
-    # gives the release its own audit trail, which a bare repo secret does not.
-    # It is limited to `main` in the repository's settings since 2026-12-25: a
-    # run started by hand is of the `release.yml` of its own branch, and an old
-    # one has a `publish` that goes on from any branch.
-    environment: release
-    permissions:
-      contents: write
-      # For `actions/attest-build-provenance`. Free, and it is an independent
-      # trust root that a locally-held signing key cannot provide: the minisign
-      # key proves Thomas signed a manifest, while an attestation proves THIS
-      # workflow, at THIS commit, produced these bytes. `sign-release.sh` checks
-      # it before signing, which is what stops a compromised runner uploading a
-      # backdoored payload that then gets faithfully signed.
+      # For `actions/attest-build-provenance`.
       id-token: write
       attestations: write
     steps:
@@ -456,13 +407,41 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Before the upload, so an artefact that cannot be attested is never
-      # published in the first place.
+      # Before the draft, so that no release is made that cannot be signed.
       - name: Attest the payloads
-        if: hashFiles('dist/payload/*') != ''
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/payload/*
+
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/draft_release.py make dist
+
+  # **On `main` and nowhere else.** It replaces the three downloads, the notes and
+  # the tag of `beta`, and leaves alone what else is on that page: the payloads
+  # of the releases and the signed manifest, which are `sign-published.yml`'s.
+  #
+  # An old run that is run again puts its own build back, until the next merge.
+  publish:
+    name: Publish the rolling beta
+    needs: build
+    # `always()` so two good platforms still publish when the third fails to
+    # build. `needs.build.result` is checked in the step instead, which is what
+    # lets the notes say which ones are actually attached.
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Compute the build ordinal
         shell: bash
@@ -483,28 +462,20 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # The two sets are uploaded differently and must not be globbed
-          # together. `-maxdepth 1` keeps the fixed-name human archives from
-          # sweeping up the build-stamped payloads, which live in dist/payload
-          # and include a macOS `.zip` that would otherwise match.
           files=$(find dist -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' \))
-          payloads=$(find dist/payload -maxdepth 1 -type f 2>/dev/null || true)
           if [ -z "$files" ]; then
             echo "no artifacts were built, so there is nothing to publish"
             exit 1
           fi
           echo "attaching:"; echo "$files"
-          echo "payloads:"; echo "${payloads:-none}"
-
-          # Before anything on the release is changed: an old run, run again.
-          HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh check "$HANI_BUILD"
 
           cat > notes.md <<'NOTES'
           **New here? Take the
           [newest release](https://github.com/DanielJoyce/hanisculpt/releases/latest),**
           which passed its tests on all three platforms. This is the rolling beta:
           it has what came after that, and changes with every build. It does not
-          open a project saved in any 0.1 release.
+          open a project saved in any 0.1 release. **If HaniSculpt sent you here
+          for an update, that is the newest release too,** not this beta.
 
           ## Download the beta
 
@@ -515,10 +486,10 @@ jobs:
           | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
           The Linux link always points at the newest build. **Windows and
-          macOS are packaged less often for now**, so their links, and the
-          built-in updater on those two, can be some builds behind Linux.
-          Everything in the asset list below named `update-…` is for the
-          built-in updater to fetch; you never need to download one by hand.
+          macOS are packaged less often for now**, so their links can be some
+          builds behind Linux. Everything in the asset list below named `update-…`
+          is a release, for the built-in updater to fetch; you never need to
+          download one by hand.
 
           **This is an open beta,** and neither Microsoft nor Apple has signed it, so
           Windows and macOS warn you about it.
@@ -557,12 +528,13 @@ jobs:
 
           ## Updates
 
-          From build 1215 on, a build updates itself: each one is signed with this
-          project's own key, and the signature is checked before anything is
-          written. **An older one is never offered an update.** On Linux,
-          download it once more. The Windows and macOS packages of 30 November
-          2026 are older ones: download those again once newer ones are here.
-          *Help > About* says which build you have.
+          **HaniSculpt updates itself to releases, not to betas.** For a newer beta,
+          download it here again. A copy of the beta is offered the next release
+          that is built after it. Each release is signed with this project's own
+          key, and the signature is checked before anything is written.
+
+          A build older than 1215 is never offered an update: download the
+          newest release once. *Help > About* says which build you have.
 
           *Check for updates* is on the welcome screen and in the Help menu. It is
           on to begin with; off, nothing is asked and nothing is offered.
@@ -608,55 +580,11 @@ jobs:
               --title "HaniSculpt ${HANI_VERSION:?} (build ${HANI_BUILD:?})" --notes-file notes.md --target "$SHA"
           fi
 
-          # **One-time migration, 2026-08-31: drop the pre-rename human
-          # archives BEFORE uploading the new ones.**
-          #
-          # They were `hanisculpt-<platform>.…` and are now
-          # `HaniSculpt-<Platform>.…`. Two reasons this cannot wait until
-          # after the upload, and the first is not optional:
-          #
-          # 1. **GitHub compares asset names case-insensitively.** Uploading
-          #    `HaniSculpt-Windows-x86_64.zip` while `hanisculpt-windows-
-          #    -x86_64.zip` exists fails with `HTTP 422 ReleaseAsset.name
-          #    already exists`, and `--clobber` does not save it: that looks for
-          #    an EXACT name to delete first, finds none, and uploads into the
-          #    collision. Run 33359951784 failed exactly here.
-          # 2. Left behind, the old names are orphaned -- nothing clobbers them
-          #    any more, so they would sit in the release for ever frozen at
-          #    whatever build was current when the rename landed. A download
-          #    link that silently stops advancing is worse than one that 404s.
-          #
-          # The cost of deleting first is a gap of a few seconds with no human
-          # archive attached, and if the upload below then fails, none until the
-          # next push. That is the lesser risk: payloads and the manifest are
-          # untouched, so self-updating keeps working throughout, and a failed
-          # run is loud. Safe to delete this block once it has run.
-          for stale in hanisculpt-linux-x86_64.tar.gz \
-                       hanisculpt-windows-x86_64.zip \
-                       hanisculpt-macos-arm64.zip; do
-            if gh release delete-asset beta "$stale" --repo "$R" --yes 2>/dev/null; then
-              echo "removed the pre-rename archive $stale"
-            fi
-          done
-
           # `--clobber` resets each asset's download count, which is the cost of a
           # rolling tag and is accepted: GitHub keeps no record of a replaced
           # asset, so lifetime totals are not recoverable either way.
           # shellcheck disable=SC2086
           gh release upload beta $files --repo "$R" --clobber
-
-          # **Payloads are uploaded WITHOUT `--clobber`, deliberately.** Their
-          # names carry the build ordinal, so a name collision means this run is
-          # republishing an ordinal that already exists -- which is a bug worth
-          # failing on, not something to overwrite. It is also what lets the
-          # signed manifest name an immutable object: `latest.conf` is then the
-          # only mutable thing in the release. The script takes one that is
-          # there already with the same bytes, so that a run whose signing
-          # failed can be run again ("Re-run failed jobs"; issue 734).
-          if [ -n "$payloads" ]; then
-            # shellcheck disable=SC2086
-            HANI_RELEASE_REPO="$R" ./scripts/publish-payloads.sh upload "$HANI_BUILD" $payloads
-          fi
 
           # **Move the `beta` tag to the commit these assets were built from.**
           #
@@ -670,174 +598,10 @@ jobs:
           # Patched through the API rather than `git push --force`, because the
           # build job now checks out with `persist-credentials: false` and this
           # job has `contents: write` on `GH_TOKEN` anyway. `force=true` because
-          # a rolling tag moves backwards during a rollback.
+          # an old run that is run again moves it backwards.
           if gh api "repos/$R/git/ref/tags/beta" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$R/git/refs/tags/beta" -f sha="$SHA" -F force=true >/dev/null
           else
             gh api -X POST "repos/$R/git/refs" -f ref=refs/tags/beta -f sha="$SHA" >/dev/null
           fi
           echo "beta tag now at $SHA"
-
-
-          # **Sweep old payloads, and never the one the live manifest names.**
-          #
-          # Retention is the only reason rollback is possible: mechanism 2 for
-          # stopping a bad build is "publish seq+1 naming the last good build",
-          # and that needs the last good build's payload to still be there.
-          #
-          # **Five sets, cut from twenty on 2026-08-31.** Twenty was sized as
-          # though rollback were the normal repair, and it is not: pushing a fix
-          # forward reaches everyone and needs no retention at all. Rollback is
-          # only for "the new build is too broken to use and I cannot fix it
-          # right now", and there you go back one build, not twenty. Five keeps
-          # a full day of range at the measured cadence of four releases in an
-          # afternoon, and the failure mode if it is ever not enough is not data
-          # loss -- an older build can be rebuilt from its commit and published
-          # under a new ordinal. What twenty cost was real: sixty payloads in
-          # front of the three files a person came to download.
-          #
-          # The keep list is read back out of the PUBLISHED manifest rather than
-          # computed here, so a sweep can never delete the payload the signed
-          # manifest points at -- the one deletion that would break every
-          # client at once. Signing is a LATER STEP of this same run, so at this
-          # point `latest.conf` still names the PREVIOUS build; that is exactly
-          # why it must be protected explicitly rather than assumed old.
-          KEEP=5
-          live_build=$(gh release download beta --repo "$R" --pattern latest.conf \
-                         --output - 2>/dev/null | sed -n 's/^build *= *//p' | head -1 || true)
-          echo "live manifest names build: ${live_build:-none}"
-          # Not read is not "none": what must be kept is then not known, so
-          # nothing is swept. The next run that can read it catches up.
-          [ -n "$live_build" ] || KEEP=1000
-
-          # Every build-stamped payload, newest ordinal first. **Both spellings**
-          # -- `update-<n>-…` is what this workflow publishes now, and
-          # `hanisculpt-<n>-…` is what it published before 2026-08-31. Counting
-          # only one of them would either retain the old ones for ever or sweep
-          # the new ones on the wrong schedule.
-          mapfile -t ordinals < <(
-            gh release view beta --repo "$R" --json assets \
-              --jq '.assets[].name' 2>/dev/null \
-            | sed -nE 's/^(update|hanisculpt)-([0-9]+)-.*$/\2/p' | sort -rnu
-          )
-          echo "retained ordinals: ${ordinals[*]:-none}"
-
-          dropped=0
-          for i in "${!ordinals[@]}"; do
-            [ "$i" -lt "$KEEP" ] && continue
-            ordinal="${ordinals[$i]}"
-            # Never the build the live manifest names, however old it is.
-            if [ -n "$live_build" ] && [ "$ordinal" = "$live_build" ]; then
-              echo "keeping $ordinal: the live manifest names it"
-              continue
-            fi
-            # Both spellings again, for the same reason as the scan above. The
-            # human archives are safe from this: they are `HaniSculpt-…`, and
-            # neither prefix matches them at any case.
-            for name in $(gh release view beta --repo "$R" --json assets \
-                            --jq ".assets[].name | select(startswith(\"update-$ordinal-\") or startswith(\"hanisculpt-$ordinal-\"))"); do
-              echo "sweeping $name"
-              gh release delete-asset beta "$name" --repo "$R" --yes
-              dropped=$((dropped + 1))
-            done
-          done
-          # Said out loud rather than silently: a cap that quietly drops things
-          # reads as "we kept everything" when someone later needs a rollback.
-          echo "swept $dropped asset(s); keeping the newest $KEEP build(s)"
-
-          # **Signing is the NEXT STEP of this run, not a human errand.** It
-          # moved into CI on 2026-08-31. So at this point `latest.conf` still
-          # names the previous build and that is normal -- what this report
-          # catches is the signing step having failed or been skipped, whose
-          # symptom is otherwise silence: clients keep being handed an older
-          # manifest and nothing anywhere says why. Read the numbers below
-          # against the "Sign the manifest" step that follows, not against a
-          # command anyone is expected to run by hand.
-          live_seq=$(gh release download beta --repo "$R" --pattern latest.conf \
-                       --output - 2>/dev/null | sed -n 's/^seq *= *//p' | head -1 || true)
-          if [ -z "${live_build:-}" ]; then
-            echo "::warning::no signed manifest is published yet, so no client will see build ${HANI_BUILD} unless the signing step below succeeds."
-          elif [ "${live_build}" != "${HANI_BUILD}" ]; then
-            # Of the builds that were published, and not of the numbers: a run
-            # that published nothing uses one too. At most the sets that stood
-            # before the sweep.
-            behind=0
-            for ordinal in "${ordinals[@]}"; do
-              if [ "$ordinal" -gt "$live_build" ]; then behind=$((behind + 1)); fi
-            done
-            if [ "$behind" -gt 1 ]; then
-              echo "::warning::the signed manifest still names build ${live_build} (seq ${live_seq:-?}) while ${HANI_BUILD} is published -- ${behind} published builds behind, so signing has been failing. Check the step below."
-            else
-              echo "the signed manifest names build ${live_build}; the signing step below should take it to ${HANI_BUILD}"
-            fi
-          fi
-
-      # **Signed here, after the payloads are uploaded**, because the signer
-      # reads them back off the release and hashes what is actually published
-      # rather than what this job happened to build. Ordering matters: run this
-      # before `Publish` and there is nothing to hash.
-      - name: Sign the manifest
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          R: ${{ github.repository }}
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Guarded in bash rather than in a step `if:`, because the `secrets`
-          # context is NOT available there -- and a workflow expression that is
-          # not allowed where it sits fails the whole file to compile, with no
-          # jobs and a run reported against the file path. That already happened
-          # once in this file, with arithmetic in workflow-level `env`.
-          #
-          # Skipped rather than failed when the key is absent, so a fork or a
-          # repo before the secret is configured still publishes. The check at
-          # the end of `Publish` then reports the manifest as behind, which is
-          # the honest signal -- a signing step that silently does nothing is
-          # how a release channel stops working with nobody noticing.
-          if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
-            echo "::warning::no MINISIGN_SECRET_KEY configured, so build ${HANI_BUILD} was published but NOT signed. No client will be offered it."
-            exit 0
-          fi
-
-          # From its author's release, since the keys are SLH-DSA and Ubuntu's
-          # minisign is older than those. Held to its checksum BEFORE it is
-          # unpacked: this program is handed the signing key.
-          tool=$(mktemp -d)
-          curl -fsSL --retry 3 -o "$tool/minisign.tar.gz" \
-            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
-          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $tool/minisign.tar.gz" \
-            | sha256sum --check --strict
-          tar -xzf "$tool/minisign.tar.gz" -C "$tool" minisign-linux/x86_64/minisign
-          export PATH="$tool/minisign-linux/x86_64:$PATH"
-
-          # Written 0600 and shredded on the way out whatever happens. It never
-          # reaches a log: written from the environment, never echoed, and no
-          # `set -x` anywhere in this file.
-          key=$(mktemp)
-          chmod 600 "$key"
-          trap 'shred -u "$key" 2>/dev/null || rm -f "$key"' EXIT
-          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
-          unset MINISIGN_SECRET_KEY
-
-          # **Epoch 0 only, and that is the whole reason this is survivable.**
-          # The standby at epoch 1 is deliberately NOT here: it is the recovery
-          # path, and a recovery path kept beside the thing it recovers from is
-          # not one. If this runner is ever compromised, epoch 1 signs from
-          # the maintainer's own copy and every client that takes that build refuses
-          # epoch 0 for ever after.
-          #
-          # What CI signing gives up, said once so it is not rediscovered: run by
-          # hand, the script downloads and hashes payloads so a compromised
-          # runner cannot get a backdoored build signed. Here the runner IS the
-          # signer, and makes the attestation too, so that protection is gone and
-          # the epoch rotation, after the fact, is what remains.
-          HANI_RELEASE_REPO="$R" ./scripts/sign-release.sh \
-            "${HANI_BUILD:?}" \
-            --version "${HANI_VERSION:?}" \
-            --requires-reinstall 0 \
-            --key-epoch 0 \
-            --secret-key "$key" \
-            --yes
