@@ -165,17 +165,9 @@ No link has to be changed. The README (*Get it* and the links at the top), the
 beta's own page (`notes.md` in `release.yml`) and `SECURITY.md` point at
 `releases/latest`, which GitHub takes to the newest release: look that it does.
 
-Two of them also say that the beta does not open a project saved in any 0.1
-release: the README under *Get it*, and the top of the beta's page. That goes,
-by pull request into `main`, once 0.2.0 is the newest release.
-
 ## What is not so yet
 
-- **The signing has not run for real.** `scripts/test-sign-release.sh` goes the
-  whole way on a toy release, from the packages to the signed manifest. The
-  start by GitHub at a real Publish is seen first at 0.2.0.
-- **0.1.0 and 0.1.1 cannot be signed this way:** their packages were made
-  before the drafts were attested. Nobody is offered them.
-- **The first signed release cannot be rolled back:** there is no signed one
-  before it to go back to. Until there is a second, a bad release is stopped by
-  taking its signature away, the first mechanism of `SECURITY.md`.
+- **0.2.0 cannot be rolled back:** it is the first release that was signed, and
+  0.1.0 and 0.1.1 cannot be, since their packages were made before the drafts
+  were attested. Until there is a second signed one, a bad release is stopped
+  by taking its signature away, the first mechanism of `SECURITY.md`.

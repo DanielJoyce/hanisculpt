@@ -477,9 +477,9 @@ jobs:
           **New here? Take the
           [newest release](https://github.com/DanielJoyce/hanisculpt/releases/latest),**
           which passed its tests on all three platforms. This is the rolling beta:
-          it has what came after that, and changes with every build. It does not
-          open a project saved in any 0.1 release. **If HaniSculpt sent you here
-          for an update, that is the newest release too,** not this beta.
+          it has what came after that, and changes with every build. **If HaniSculpt
+          sent you here for an update, that is the newest release too,** not this
+          beta.
 
           ## Download the beta
 
