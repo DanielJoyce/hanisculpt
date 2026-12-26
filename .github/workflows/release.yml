@@ -504,7 +504,7 @@ jobs:
           [newest release](https://github.com/DanielJoyce/hanisculpt/releases/latest),**
           which passed its tests on all three platforms. This is the rolling beta:
           it has what came after that, and changes with every build. It does not
-          open a project saved in 0.1.0.
+          open a project saved in any 0.1 release.
 
           ## Download the beta
 
