@@ -99,7 +99,7 @@ and two want a word here:
   of a commit whose `.github/workflows` differs from the default branch's.
   `git fetch origin main`, then `git rm -rq .github/workflows` (so that a file
   `main` has removed goes too) and `git checkout origin/main -- .github/workflows`;
-  commit, push, and wait for CI again. 0.1.1 will need this, since `release.yml`
+  commit, push, and wait for CI again. 0.1.1 needed this, since `release.yml`
   was changed after 0.1.0. Where `main`'s `ci.yml` calls a script the branch
   has not got, take over the commit that brought it.
 - **"There may be two drafts":** start the run again. Publish neither.
@@ -130,9 +130,9 @@ No link has to be changed. The README (*Get it* and the links at the top), the
 beta's own page (`notes.md` in `release.yml`) and `SECURITY.md` point at
 `releases/latest`, which GitHub takes to the newest release: look that it does.
 
-Two of them also say that a beta does not open a project saved in 0.1.0: the
-README under *Get it*, and the top of the beta's page. That goes, or gets the
-new number, by pull request into `main`.
+Two of them also say that the beta does not open a project saved in any 0.1
+release: the README under *Get it*, and the top of the beta's page. That goes,
+by pull request into `main`, once 0.2.0 is the newest release.
 
 ## A release of mends, 0.1.1
 
@@ -158,6 +158,5 @@ latest release* unticked when publishing 0.1.1.
   a release says so, under *Know before you start*.
 - **A draft's packages are not signed for the updater,** and the environment
   `release`, which has the key, is limited to `main`.
-- No release of mends has been made. Its commands were tried on a copy of the
-  repository. 0.1.0 was made by the steps above on 2026-12-25; its branch had
-  taken over a change of `main`'s `ci.yml`, and GitHub did not refuse the draft.
+- **No release of mends was made with a newer release out.** 0.1.0 and 0.1.1 were
+  made by the steps above on 2026-12-25, and each was the newest at the time.

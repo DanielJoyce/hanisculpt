@@ -169,9 +169,9 @@ without a menu of every combination.
 platforms before it went out, and is never changed after. What is in it is on
 [its page](https://github.com/DanielJoyce/hanisculpt/releases/latest).
 
-For now a copy of it is offered every beta that follows, and a beta made after
-0.1.0 does not open a project saved in 0.1.0. *Check for updates* in the Help
-menu turns the offers off.
+For now a copy of it is offered every beta that follows, and the beta does not
+open a project saved in any 0.1 release. *Check for updates* in the Help menu
+turns the offers off.
 
 Nothing is signed by Microsoft or Apple, so both Windows and macOS will warn you
 about it. Read
