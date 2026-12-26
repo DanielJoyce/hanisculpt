@@ -170,8 +170,7 @@ platforms before it went out, and is never changed after. What is in it is on
 [its page](https://github.com/DanielJoyce/hanisculpt/releases/latest).
 
 It offers you the next release when there is one, and installs it if you say
-yes. *Check for updates* in the Help menu turns that off. The next one, 0.2.0,
-does not open a project saved in any 0.1 release, and nor does the beta.
+yes. *Check for updates* in the Help menu turns that off.
 
 Nothing is signed by Microsoft or Apple, so both Windows and macOS will warn you
 about it. Read
