@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Sign the update manifest for a build that has already been published.
+# Sign the update manifest for a release whose payloads are on the `beta` page,
+# where every installed copy looks (`publish-payloads.sh` puts them there).
 #
-# The release workflow (`release.yml`) runs it after each build, with the live
-# key, epoch 0, out of the `release` environment's secrets. The maintainer runs
-# it by hand for what a workflow should not decide: a rollback to an older
-# build, and a manifest signed with the standby, epoch 1, which is never in CI.
+# `sign-published.yml` runs it after each release, with the live key, epoch 0,
+# out of the `release` environment's secrets. The maintainer runs it by hand for
+# what a workflow should not decide: a rollback to an older release, and a
+# manifest signed with the standby, epoch 1, which is never in CI.
 #
 # Every payload is DOWNLOADED and hashed here, with sha256sum, rather than its
 # digest being taken from `gh release view --json assets`: what is signed is
 # what is published. By hand, that also means a runner or a token that uploaded
 # a backdoored payload cannot have it signed on the word of an API. In CI the
-# runner is the signer and makes the attestation too, so neither check stands
-# against it: only the standby does, afterwards, by revoking the live key.
+# runner is the signer, so nothing here stands against that one: only the
+# standby does, afterwards, by revoking the live key.
 #
 # **Nothing is published that a copy would refuse.** A copy trusts the keys
 # compiled into `crates/hani-app/src/update.rs` and no others, and it refuses in
@@ -28,10 +29,8 @@
 # Usage:
 #   scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
 #
-#   <build>                     the build ordinal to publish, e.g. 1005
+#   <build>                     the build ordinal to publish, e.g. 1260
 #   --requires-reinstall 0|1    REQUIRED, see below
-#   --version V                 the version of that build, which copies call it
-#                               by; without it they give its number alone
 #   --minimum-build N           warn every client below N (default 0, no floor)
 #   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
 #                               and declare epoch N (default 0, the live key)
@@ -43,15 +42,13 @@
 # that says "this build cannot be reached by replacing one file", and forgetting
 # to set it is the entire failure mode: the client would copy one executable
 # over another and produce a half-updated install that nothing detects. The
-# script cannot work the answer out for itself -- the human-facing archives
-# carry fixed names and are re-uploaded with --clobber on every push, so the
-# previous release's companion files are already gone by the time we get here.
-# A conscious keystroke is the guard that is actually available, and this is the
-# one place in the pipeline where a human is already in the loop.
+# script cannot work the answer out for itself.
 #
-# `HANI_RELEASE_REPO` overrides the repository, for the scratch-repo
-# rehearsal Phase 1 owes: the publish half of this design is otherwise first
-# exercised on the day the first signed release ships.
+# The version, which copies call the build by, is not asked for: it is read out
+# of the build's own macOS package. It also says which branch the payloads must
+# have been built on, so a slip of the hand cannot name one release as another.
+#
+# `HANI_RELEASE_REPO` overrides the repository, for a rehearsal on another one.
 set -euo pipefail
 
 REPO="${HANI_RELEASE_REPO:-DanielJoyce/hanisculpt}"
@@ -64,9 +61,8 @@ usage() {
     cat <<'USAGE'
 scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
 
-  <build>                     the build ordinal to publish, e.g. 1005
+  <build>                     the build ordinal to publish, e.g. 1260
   --requires-reinstall 0|1    required; no default, deliberately
-  --version V                 the version of that build, to call it by
   --minimum-build N           warn every client below N (default 0, no floor)
   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
                               and declare epoch N (default 0, the live key)
@@ -82,12 +78,11 @@ USAGE
 
 BUILD=""
 REQUIRES_REINSTALL=""
-VERSION=""
 MINIMUM_BUILD=0
 KEY_EPOCH=0
 ATTEST=1
 AFTER_SEQ=""
-# Non-interactive, for the release workflow. A human running this still gets the
+# Non-interactive, for `sign-published.yml`. A human running this still gets the
 # manifest printed and the typed confirmation; only CI skips it, and only
 # because there is nobody there to type.
 ASSUME_YES=0
@@ -96,10 +91,6 @@ SECRET_KEY_OVERRIDE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --requires-reinstall) REQUIRES_REINSTALL="${2:-}"; shift 2 ;;
-        --version)            VERSION="${2:-}"; shift 2
-                              # What a copy shows: `valid_version` in update.rs.
-                              [[ "$VERSION" =~ ^[A-Za-z0-9.+-]{1,32}$ ]] \
-                                  || die "--version must be a version, got '$VERSION'" ;;
         --minimum-build)      MINIMUM_BUILD="${2:-}"; shift 2 ;;
         --key-epoch)          KEY_EPOCH="${2:-}"; shift 2 ;;
         --no-attestation)     ATTEST=0; shift ;;
@@ -144,15 +135,15 @@ UPDATER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/crates/hani-app/src/up
 
 # --- preflight ---------------------------------------------------------------
 
-for tool in gh minisign sha256sum; do
+for tool in gh minisign sha256sum unzip; do
     command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 
-# minisign 2, from its author's release (`release.yml` has the address and the
-# checksum): the keys are SLH-DSA, which 0.12 and older, as most distributions
-# still have it, cannot sign with. Not `cargo install` of anything: that builds
-# an external crate tree, with arbitrary build-script execution, next to the
-# secret material.
+# minisign 2, from its author's release (`sign-published.yml` has the address
+# and the checksum): the keys are SLH-DSA, which 0.12 and older, as most
+# distributions still have it, cannot sign with. Not `cargo install` of
+# anything: that builds an external crate tree, with arbitrary build-script
+# execution, next to the secret material.
 [ -f "$SECRET_KEY" ] || die "no secret key at $SECRET_KEY"
 
 [ -f "$UPDATER" ] || die "no $UPDATER, so there is no telling what a copy would accept"
@@ -166,6 +157,10 @@ public_key=$(awk -v epoch="$KEY_EPOCH" '$1 == epoch { print $2 }' <<<"$trusted_k
 # that every copy in the field refuses, silently.
 MAX_SEQ=$(sed -n 's/^const MAX_SEQ: u64 = \([0-9_]*\);$/\1/p' "$UPDATER" | tr -d _)
 is_number "$MAX_SEQ" || die "found no MAX_SEQ in $UPDATER"
+# How many numbers a build has. The client divides by it to tell a release older
+# than itself from a rollback, so it is written there and read here.
+SEQ_PER_BUILD=$(sed -n 's/^const SEQ_PER_BUILD: u64 = \([0-9_]*\);$/\1/p' "$UPDATER" | tr -d _)
+is_number "$SEQ_PER_BUILD" || die "found no SEQ_PER_BUILD in $UPDATER"
 
 # A signing script that cannot ask a question must not sign.
 [ "$ASSUME_YES" -eq 1 ] || [ -t 0 ] \
@@ -226,15 +221,15 @@ fetch() { # NAME DIR
 # not above the last it took. A rollback publishes a higher seq naming an older
 # build, which is legal and is mechanism 2 for stopping a bad build.
 #
-# **Each build has ten numbers of its own**, from its number x 10. The new seq
-# is that, or the live one + 1 if that is greater: a rollback, or a run that is
+# **Each build has ten numbers of its own** (`SEQ_PER_BUILD`), from its number
+# x 10. The new seq is that, or the live one + 1 if that is greater: a rollback, or a run that is
 # run again, takes the next number, and the next build is above up to nine of
 # those. So the order goes on when there is no live manifest to read: after one
 # was deleted, or after an upload that died between deleting and writing. With
 # one number a build, a single rollback put the live seq ahead of the builds for
 # good, and a build's number could be one that copies already had. What is left:
 # the SAME build signed once more after a rollback from it, with both files gone,
-# has its first number again, and copies wait for the next build.
+# has its first number again, and copies wait for the next release.
 #
 # **The live manifest is counted from only when one of our keys signed it.**
 # Whoever can write to the release can put a number there without a key, and
@@ -242,7 +237,7 @@ fetch() { # NAME DIR
 # channel. It is read whatever --after-seq says: an N that is behind it, or an
 # epoch that copies have left, is then seen.
 
-own_seq=$((10#$BUILD * 10))
+own_seq=$((10#$BUILD * 10#$SEQ_PER_BUILD))
 last_seq=0
 believed=0
 live_epoch=""
@@ -288,8 +283,8 @@ elif listed latest.conf; then
     { [ -n "$live_seq" ] && [ "$live_seq" -le "$own_seq" ]; } \
         || die "the live latest.conf says seq ${live_seq:-(nothing readable)}, build $BUILD begins at seq $own_seq, and no key of ours signed that.
 Nothing was signed. If a rollback or a repeated run left that number, the next
-build gets past it: change nothing. If it is not ours, delete latest.conf and
-latest.conf.minisig2 from the release, and the next build gets past that too.
+release gets past it: change nothing. If it is not ours, delete latest.conf and
+latest.conf.minisig2 from the page, and the next release gets past that too.
 Not to wait for one: by hand, --after-seq N, with the last N that was ours. It
 is in \"published seq N\", in the log of the last run that signed, or for a
 rollback in the terminal it was made in."
@@ -322,6 +317,48 @@ new_seq=$((last_seq + 1))
 
 # --- payloads: download, attest, hash locally --------------------------------
 
+linux="update-$BUILD-linux-x86_64"
+windows="update-$BUILD-windows-x86_64.exe"
+macos="update-$BUILD-macos-arm64.zip"
+
+# A copy reads a manifest without its platform as "no update for you", and says
+# nothing, for good. A release has all three.
+for name in "$linux" "$windows" "$macos"; do
+    listed "$name" || die "no $name on $REPO@$TAG, and a release has all three platforms; nothing was signed"
+    fetch "$name" "$work"
+done
+
+# Provenance of FILE, checked before its bytes are read or blessed. This is the
+# independent trust root a locally-held signing key cannot provide: it says the
+# payload came out of our workflow in our repository, not merely that someone
+# with push access uploaded it. More of `gh attestation verify`'s options after
+# the name ask for more.
+#
+# `--no-attestation` is for a day when GitHub's attestations do not answer and a
+# rollback cannot wait. The flag is explicit rather than a silent fallback: a
+# verification step that quietly succeeds when there is nothing to verify is
+# worse than no step at all.
+attested() {
+    local name=$1
+    shift
+    [ "$ATTEST" -eq 1 ] || return 0
+    echo "verifying provenance of $name"
+    gh attestation verify "$work/$name" --repo "$REPO" \
+        --signer-workflow "$REPO/.github/workflows/release.yml" "$@" \
+        || die "provenance check failed for $name -- refusing to sign it"
+}
+
+# The version, from the one payload that carries it. Our workflow made the file,
+# which is enough to read it by; that the branch is that version's own is asked
+# next, of all three.
+attested "$macos"
+VERSION=$(unzip -p "$work/$macos" HaniSculpt.app/Contents/Info.plist \
+    | sed -n 's|.*<key>CFBundleShortVersionString</key><string>\([^<]*\)</string>.*|\1|p') \
+    || die "no HaniSculpt.app with an Info.plist in $macos; nothing was signed"
+# At most nine digits a part, so it is one `valid_version` in update.rs takes.
+[[ "$VERSION" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] \
+    || die "$macos says it is version '$VERSION', which is not one of a release, like 0.2.0; nothing was signed"
+
 manifest="$work/latest.conf"
 {
     printf 'seq = %s\n' "$new_seq"
@@ -329,109 +366,26 @@ manifest="$work/latest.conf"
     printf 'key_epoch = %s\n' "$KEY_EPOCH"
     printf 'minimum_build = %s\n' "$MINIMUM_BUILD"
     printf 'requires_reinstall = %s\n' "$REQUIRES_REINSTALL"
-    [ -z "$VERSION" ] || printf 'version = %s\n' "$VERSION"
+    printf 'version = %s\n' "$VERSION"
 } > "$manifest"
 
-found=0
-for slug in linux-x86_64 windows-x86_64 macos-arm64; do
-    case "$slug" in
-        linux-x86_64)   suffix="linux-x86_64" ;;
-        windows-x86_64) suffix="windows-x86_64.exe" ;;
-        macos-arm64)    suffix="macos-arm64.zip" ;;
-    esac
-    # **Two spellings, and the old one is not dead weight.** Payloads were
-    # renamed `hanisculpt-<build>-…` -> `update-<build>-…` on 2026-08-31 so
-    # they sort below the human downloads on the release page. Builds published
-    # before that keep their old names, and signing a manifest that names an
-    # OLD build is exactly what a rollback is -- so dropping the legacy spelling
-    # here would disable rollback for every build still in the release. The
-    # manifest records whichever name was actually found, because the client
-    # joins that name to its compiled-in prefix verbatim.
-    name="update-${BUILD}-${suffix}"
-    legacy="hanisculpt-${BUILD}-${suffix}"
-
-    # An absent payload means "no update for this platform", not an error: the
-    # release matrix has fail-fast off precisely so a two-platform release is
-    # publishable while the third is fixed. The client reads a missing block
-    # the same way.
-    if ! listed "$name"; then
-        if listed "$legacy"; then
-            echo "found $legacy (pre-rename build)"
-            name="$legacy"
-        else
-            echo "no $name in the release -- omitting $slug"
-            MISSING="${MISSING:-} $slug"
-            continue
-        fi
-    fi
-    fetch "$name" "$work"
-
-    file="$work/$name"
-
-    # Provenance, checked before the bytes are blessed. This is the independent
-    # trust root a locally-held signing key cannot provide: it says the payload
-    # came out of our workflow in our repository, not merely that someone with
-    # push access uploaded it, and that `main` is what it was built from.
-    #
-    # `actions/attest-build-provenance` landed on release.yml's publish job on
-    # 2026-08-30, with `id-token: write` and `attestations: write`, attesting
-    # `dist/payload/*` BEFORE the upload. So this check is live for anything
-    # published from that run onwards, and `--no-attestation` is needed only for
-    # payloads built before it -- which includes every build currently on the
-    # release. Keep the flag explicit rather than falling back silently: a
-    # verification step that quietly succeeds when there is nothing to verify is
-    # worse than no step at all.
-    #
-    # The commit SHA is deliberately not pinned. During a rollback this script
-    # signs a manifest naming an OLDER build, whose payload was built from a
-    # commit that is not the release's current target.
-    if [ "$ATTEST" -eq 1 ]; then
-        echo "verifying provenance of $name"
-        gh attestation verify "$file" --repo "$REPO" \
-            --signer-workflow "$REPO/.github/workflows/release.yml" \
-            --source-ref refs/heads/main \
-            || die "provenance check failed for $name -- refusing to sign it"
-    fi
-
-    size=$(stat -c %s "$file")
-    digest=$(sha256sum "$file" | cut -d' ' -f1)
-
+# On this version's release branch. The commit is not pinned here:
+# `publish-payloads.sh` did that, against the release's tag, before it put the
+# payload on the page.
+bless() { # SLUG NAME
+    local size digest
+    attested "$2" --source-ref "refs/heads/release/${VERSION%.*}"
+    size=$(stat -c %s "$work/$2")
+    digest=$(sha256sum "$work/$2" | cut -d' ' -f1)
     {
-        printf '%s.name = %s\n' "$slug" "$name"
-        printf '%s.size = %s\n' "$slug" "$size"
-        printf '%s.sha256 = %s\n' "$slug" "$digest"
+        printf '%s.name = %s\n' "$1" "$2"
+        printf '%s.size = %s\n' "$1" "$size"
+        printf '%s.sha256 = %s\n' "$1" "$digest"
     } >> "$manifest"
-
-    found=$((found + 1))
-done
-
-[ "$found" -gt 0 ] || die "no payloads for build $BUILD are attached to $REPO@$TAG; there is nothing to sign"
-
-# **A missing platform is legitimate; a missing platform going UNSAID is not.**
-# A `continue` above treats an absent payload exactly as the client treats an
-# absent block -- "no update for this platform" -- which is right when a runner
-# genuinely failed and is silent in the case that matters: someone renames one
-# platform's artefact in release.yml, this signs a correct manifest without it,
-# and every client on that platform reads an ordinary no-op for ever. Nothing on
-# either end says a word.
-#
-# There is no way to tell those two apart from here, so this does not refuse.
-# It makes the operator say it out loud, which is the same reason
-# --requires-reinstall has no default.
-if [ "$found" -lt 3 ]; then
-    echo
-    echo "WARNING: only $found of 3 platforms have a payload for build $BUILD."
-    echo "Missing:${MISSING:- none}"
-    echo "That is correct if a runner failed. If a payload was RENAMED, this"
-    echo "will publish a manifest that silently never updates that platform."
-    if [ "$ASSUME_YES" -eq 1 ]; then
-        echo "::warning::signing build $BUILD with only $found of 3 platforms:${MISSING:- none}"
-    else
-        printf 'type "yes" if that is expected: '
-        read -r sure
-        [ "$sure" = "yes" ] || die "aborted; nothing was signed"
-    fi
-fi
+}
+bless linux-x86_64 "$linux"
+bless windows-x86_64 "$windows"
+bless macos-arm64 "$macos"
 
 # --- show it, then ask -------------------------------------------------------
 
@@ -442,7 +396,6 @@ sed 's/^/    /' "$manifest"
 echo
 echo "  key:                $SECRET_KEY"
 echo "  seq:                $last_seq -> $new_seq"
-echo "  platforms:          $found of 3"
 [ "$ATTEST" -eq 1 ] || echo "  provenance:         NOT CHECKED (--no-attestation)"
 [ "$REQUIRES_REINSTALL" -eq 0 ] || echo "  requires_reinstall: 1 -- clients will NOT self-update to this build"
 [ "$MINIMUM_BUILD" -eq 0 ] || echo "  minimum_build:      $MINIMUM_BUILD -- every client below this is warned"

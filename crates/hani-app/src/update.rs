@@ -22,7 +22,7 @@
 //! epochs, the anti-rollback floor and which number space it lives in, unknown
 //! manifest keys being ignored rather than rejected, and `requires_reinstall`.
 //!
-//! # Two number spaces, and they must never be compared to each other
+//! # Two number spaces, and they must never be compared as they stand
 //!
 //! - **`build`** counts CI runs. `1000 + github.run_number`, stamped by
 //!   `release.yml`, read back by [`crate::app::build_number`]. It identifies a
@@ -37,6 +37,10 @@
 //! against `seq`, and `minimum_build` **only** against `build`. Mixing them
 //! warns the whole fleet or none of it, and a floor taken from the wrong one
 //! lets an older manifest in or keeps every later one out, silently.
+//!
+//! One question needs both, whether a manifest was signed for something older
+//! than the copy that reads it, and it has one door from the one space to the
+//! other: [`SEQ_PER_BUILD`], used by [`signed_for_older`].
 //!
 //! # Verify, then parse
 //!
@@ -158,9 +162,20 @@ const MAX_FIELD_BYTES: usize = 256;
 /// An absolute constant rather than a comparison against the running build,
 /// which an earlier draft specified: that mixes the two number spaces. It cannot
 /// be relative to the floor either, because a fresh install seeds `floor_seq = 0`
-/// and is the *most* exposed. The signer gives a build ten numbers, so a
-/// million is room up to build 100,000, by arithmetic.
+/// and is the *most* exposed. The signer gives a build [`SEQ_PER_BUILD`]
+/// numbers, so a million is room up to build 100,000, by arithmetic.
 const MAX_SEQ: u64 = 1_000_000;
+
+/// How many numbers of manifest space the signer gives a build.
+///
+/// **The signer's rule** (`own_seq` in `scripts/sign-release.sh`, which reads
+/// this line): a manifest gets this many times the build it names, or one more
+/// than the last manifest where that is higher. So the first for build 1400 is
+/// 14000, and the one that walks it back to build 1300 is 14001.
+///
+/// Never to be made less: a copy keeps the number it was built with, and would
+/// take every later release for one older than itself.
+const SEQ_PER_BUILD: u64 = 10;
 
 /// The platform this binary would look for in a manifest.
 ///
@@ -576,6 +591,21 @@ pub fn admissible(manifest: &Manifest, floor: Floor) -> Result<(), Refusal> {
         return Err(Refusal::BelowFloor { seq: manifest.seq, floor: floor.seq });
     }
     Ok(())
+}
+
+/// Whether a manifest was signed for something older than the running build,
+/// and so has nothing to say to it.
+///
+/// The ordinary state of a copy of the beta made after the newest release: the
+/// release's manifest is above its floor, and names an older build. A rollback
+/// names an older build too, and is told from this by its `seq`, which is above
+/// every number of the build it walks back; see [`SEQ_PER_BUILD`].
+///
+/// Asked only within the floor's epoch. A manifest of a higher one is a
+/// rotation, and what it names is offered to every copy whatever its number,
+/// since it may be the way back from a leaked key.
+fn signed_for_older(manifest: &Manifest, running: u64, floor: Floor) -> bool {
+    manifest.key_epoch == floor.epoch && manifest.seq / SEQ_PER_BUILD < running
 }
 
 /// What `--version` prints, as a string so it can be tested.
@@ -1205,7 +1235,21 @@ pub fn check(
     // an offer refused by the floor still proves the channel is answering, and
     // that is the only thing this value is for.
     record_check_succeeded();
+    offer_of(manifest, running, settings, floor)
+}
+
+/// What a verified manifest comes to for the build that is running: an offer,
+/// nothing to say, or a refusal. The part of [`check`] that needs no network.
+fn offer_of(
+    manifest: Manifest,
+    running: u64,
+    settings: &Settings,
+    floor: Floor,
+) -> Result<Option<Offer>, Refusal> {
     admissible(&manifest, floor)?;
+    if signed_for_older(&manifest, running, floor) {
+        return Ok(None);
+    }
 
     let known_bad = below_minimum(&manifest, running);
     // The offer is suppressed by `skip_build`; the warning is not. "Not now" is
@@ -1704,6 +1748,102 @@ mod tests {
             Ok(()),
             "the recovery build must be acceptable however high the poisoned floor is"
         );
+    }
+
+    /// A manifest as the signer writes one, past the signature.
+    fn signed(seq: u64, build: u64, key_epoch: u32) -> Manifest {
+        Manifest {
+            seq,
+            build,
+            version: None,
+            key_epoch,
+            minimum_build: 0,
+            requires_reinstall: false,
+            payload: None,
+        }
+    }
+
+    /// What a copy of `running` that has taken no update yet is offered.
+    fn offered(manifest: Manifest, running: u64) -> Option<u64> {
+        offer_of(manifest, running, &Settings::default(), Floor::default())
+            .expect("nothing here is refused")
+            .map(|offer| offer.build)
+    }
+
+    /// The rolling beta runs ahead of the releases, and its copies have no
+    /// floor of their own to keep an older release from them.
+    #[test]
+    fn a_copy_newer_than_the_release_is_offered_nothing_until_the_next_one() {
+        let release = || signed(13_000, 1300, 0);
+        assert_eq!(offered(release(), 1310), None, "a beta made after the release");
+        assert_eq!(offered(release(), 1301), None, "the very next build");
+        assert_eq!(offered(release(), 1300), None, "the release itself");
+        assert_eq!(offered(release(), 1299), Some(1300), "the build before it");
+        assert_eq!(offered(signed(14_000, 1400, 0), 1310), Some(1400), "the next release");
+    }
+
+    /// The line is the signer's: the first number of the running build is on
+    /// the offered side and the last of the build before is not.
+    #[test]
+    fn a_release_walked_back_is_offered_though_its_build_is_older() {
+        let back = offer_of(
+            signed(14_001, 1300, 0),
+            1400,
+            &Settings::default(),
+            Floor { epoch: 0, seq: 14_000 },
+        )
+        .expect("above the floor of a copy that took 1400")
+        .expect("and an offer to it");
+        assert_eq!(back.headline(), "build 1300 is being republished; you are on 1400");
+
+        assert_eq!(offered(signed(14_000, 1300, 0), 1400), Some(1300));
+        assert_eq!(offered(signed(13_999, 1300, 0), 1400), None);
+    }
+
+    /// Nothing to say is not a refusal, and does not hide one.
+    #[test]
+    fn a_manifest_at_the_floor_is_still_refused_when_it_is_also_older() {
+        assert_eq!(
+            offer_of(
+                signed(13_000, 1300, 0),
+                1400,
+                &Settings::default(),
+                Floor { epoch: 0, seq: 14_000 }
+            ),
+            Err(Refusal::BelowFloor { seq: 13_000, floor: 14_000 })
+        );
+    }
+
+    /// The way back from a leaked key must reach every copy, whatever number
+    /// it was given.
+    #[test]
+    fn a_higher_epoch_is_offered_however_low_its_number() {
+        assert_eq!(offered(signed(1, 1300, 1), 1400), Some(1300));
+        let settled = Floor { epoch: 1, seq: 0 };
+        assert_eq!(
+            offer_of(signed(1, 1300, 1), 1400, &Settings::default(), settled),
+            Ok(None),
+            "and once the copy is of that epoch the rule holds again"
+        );
+    }
+
+    proptest::proptest! {
+        /// Whatever was signed in between: of releases signed one after another
+        /// by the signer's rule, a copy is offered each that is newer than it,
+        /// and none that is older.
+        #[test]
+        fn releases_signed_in_a_row_are_offered_only_upwards(
+            steps in proptest::collection::vec(1_u64..500, 1..12),
+            running in 1_001_u64..8_000,
+        ) {
+            let (mut build, mut seq) = (1_000, 0);
+            for step in steps {
+                build += step;
+                seq = (seq + 1).max(build * SEQ_PER_BUILD);
+                let expected = (build > running).then_some(build);
+                proptest::prop_assert_eq!(offered(signed(seq, build, 0), running), expected);
+            }
+        }
     }
 
     #[test]

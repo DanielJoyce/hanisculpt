@@ -152,9 +152,11 @@ open names its ticket, here and under "What the open stages still need".
 - **Signing and distribution** (issue 181): the application trusts the
   maintainer's two keys since 2026-12-25, and `scripts/sign-release.sh`
   signs with the live one and publishes nothing the application would
-  refuse. The release workflow has that key, so every build from this one
-  on is signed; a copy from before it is never offered one. Not done:
-  the standby's copies tried, and one update watched on a desktop. The
+  refuse. Since issue 728 it is releases that are signed, by
+  `sign-published.yml` once the maintainer has published one, and a copy
+  is offered releases only; a copy from before the keys is never offered
+  one. Not done: the signing of a real release, the standby's copies
+  tried, and one update watched on a desktop. The
   packages are not signed by Apple or
   Microsoft; what was weighed is the Microsoft Store (MSIX), SignPath's
   free signing for open source, and Apple's developer programme at 99 USD

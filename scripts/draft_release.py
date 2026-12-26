@@ -133,7 +133,7 @@ def drafts_to_replace(repository: str, tag: str) -> list:
     tags = asked(f"repos/{repository}/git/matching-refs/tags/{tag}", list)
     there = releases_named(repository, tag)
     if any(ref["ref"] == f"refs/tags/{tag}" for ref in tags) or any(not it["draft"] for it in there):
-        raise Refused(f"{tag} is out already: a mend has the next number")
+        raise Refused(f"{tag} is out already: a mend is in the next release")
     return [release["id"] for release in there]
 
 
