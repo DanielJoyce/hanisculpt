@@ -383,9 +383,9 @@ jobs:
   # with one that failed this job is skipped, and the script asks again. No
   # environment, so it cannot reach the signing key.
   #
-  # It attests the payloads: GitHub's word that this workflow, on this branch, at
-  # this commit, made these bytes. It is what `sign-published.yml` goes by, since
-  # a package can be replaced on the release's page.
+  # It attests the packages and the payloads: GitHub's word that this workflow, on
+  # this branch, at this commit, made these bytes. It is what `sign-published.yml`
+  # goes by, since a package can be replaced on the release's page.
   draft:
     name: Draft the release
     needs: build
@@ -407,11 +407,15 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Before the draft, so that no release is made that cannot be signed.
-      - name: Attest the payloads
+      # Before the draft, so that no release is made that cannot be signed. The
+      # packages are the very files the next step uploads.
+      - name: Attest the packages and the payloads
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: dist/payload/*
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/payload/*
 
       - name: Make the draft
         env:
@@ -530,7 +534,8 @@ jobs:
 
           **HaniSculpt updates itself to releases, not to betas.** For a newer beta,
           download it here again. A copy of the beta is offered the next release
-          that is built after it. Each release is signed with this project's own
+          that is built after it, and never one older than itself, unless a bad
+          release is taken back. Each release is signed with this project's own
           key, and the signature is checked before anything is written.
 
           A build older than 1215 is never offered an update: download the

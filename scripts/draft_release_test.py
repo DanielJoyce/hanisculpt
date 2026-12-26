@@ -6,6 +6,7 @@ sign-published.yml do on which branch. In CI and in scripts/gate.sh; nothing is
 built."""
 
 import contextlib
+import fnmatch
 import io
 import json
 import os
@@ -257,10 +258,13 @@ DRAFTS = """
         with:
           path: dist
           merge-multiple: true
-      - name: Attest the payloads
+      - name: Attest the packages and the payloads
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: dist/payload/*
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/payload/*
       - name: Make the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -366,6 +370,14 @@ class TheWorkflow(AWorkflow):
             ),
         )
         self.each_is_seen(self.no_road_to_the_beta, self.text, changes)
+
+    def test_what_the_draft_uploads_is_attested(self):
+        listed = self.text.partition("          subject-path: |\n")[2]
+        paths = [line.strip() for line in listed.splitlines()[: listed.splitlines().index("")]]
+        for name in (*draft_release.PACKAGES, "payload/update-1200-macos-arm64.zip"):
+            # As the action reads a path: a star is within one folder.
+            named = [it for it in paths if it.count("/") == name.count("/") + 1 and fnmatch.fnmatch(f"dist/{name}", it)]
+            self.assertEqual(len(named), 1, (name, paths))
 
     def test_what_is_packaged_on_each_branch(self):
         """The step itself, run."""

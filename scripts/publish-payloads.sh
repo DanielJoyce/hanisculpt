@@ -7,14 +7,16 @@
 #   scripts/publish-payloads.sh v0.2.0
 #
 # The payloads are in the release's three packages: the program itself on Linux
-# and Windows, the whole package on macOS. It ends by saying the version and the
-# build, which is what `sign-release.sh` is then to sign.
+# and Windows, the whole package on macOS. It ends by saying the build, which is
+# what `sign-release.sh` is then to sign.
 #
-# **Nothing is read from a package before its attestation holds,** and nothing
-# of one is run. A package can be replaced on the release's page after Publish;
-# the attestation says that `release.yml` built these bytes, on this version's
-# release branch, at the commit the tag is on. It names each file with the
-# build in it too, so the three are of one build.
+# **No package is opened before its attestation holds,** and nothing of one is
+# run. A package can be replaced on the release's page after Publish; the
+# attestation says that `release.yml` built these bytes, on this version's
+# release branch, at the commit the tag is on. It is asked twice: of each
+# package whole, which is what a person downloads, and of what is taken out of
+# it for the page. The second names the file with its build in it, so the three
+# are of one build.
 #
 # **Releases go one way.** A release below another that is out, or a build below
 # one on the page, is refused before anything is uploaded: copies go by the
@@ -53,9 +55,19 @@ Nothing was changed. If $newest is not signed yet, run this workflow for $newest
 commit=$(gh api "repos/$REPO/commits/tags/$TAG" --jq .sha) \
     || die "GitHub did not say which commit $TAG is on; run this again"
 
+attested() { # FILE: what GitHub attests of it, as JSON
+    gh attestation verify "$work/$1" --repo "$REPO" \
+        --signer-workflow "$REPO/.github/workflows/release.yml" \
+        --source-ref "refs/heads/$BRANCH" --source-digest "$commit" \
+        --format json \
+        || die "$1 of $TAG is not attested as built by release.yml on $BRANCH at $commit.
+Nothing was changed. If GitHub did not answer, run this again. If it did, the
+package is not the one that was drafted: do not sign it by hand"
+}
 package() {
     gh release download "$TAG" --repo "$REPO" --pattern "$1" --dir "$work" \
         || die "$1 of $TAG could not be fetched; run this again"
+    attested "$1" >/dev/null
 }
 package HaniSculpt-Linux-x86_64.tar.gz
 package HaniSculpt-Windows-x86_64.zip
@@ -71,13 +83,7 @@ unzip -p "$work/HaniSculpt-Windows-x86_64.zip" hanisculpt/hanisculpt.exe > "$wor
 mv "$work/HaniSculpt-macOS-arm64.zip" "$work/macos-arm64.zip"
 
 for kind in "${KINDS[@]}"; do
-    gh attestation verify "$work/$kind" --repo "$REPO" \
-        --signer-workflow "$REPO/.github/workflows/release.yml" \
-        --source-ref "refs/heads/$BRANCH" --source-digest "$commit" \
-        --format json > "$work/$kind.json" \
-        || die "$kind of $TAG is not attested as built by release.yml on $BRANCH at $commit.
-Nothing was changed. If GitHub did not answer, run this again. If it did, the
-package is not the one that was drafted: do not sign it by hand"
+    attested "$kind" > "$work/$kind.json"
 done
 
 plist=$(unzip -p "$work/macos-arm64.zip" HaniSculpt.app/Contents/Info.plist) \
@@ -129,4 +135,4 @@ for file in "${payloads[@]}"; do
 done
 
 echo "the payloads of $TAG, build $BUILD, are on $REPO@$PAGE"
-printf 'version=%s\nbuild=%s\n' "$VERSION" "$BUILD" >> "${GITHUB_OUTPUT:-/dev/stdout}"
+printf 'build=%s\n' "$BUILD" >> "${GITHUB_OUTPUT:-/dev/stdout}"

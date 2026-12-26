@@ -176,15 +176,17 @@ not signed, and the workflow that makes them has no key. Nothing
 prevents it beforehand. What ends it is the standby, which is never in CI and
 whose first manifest revokes the live key.
 
-The payloads are taken out of the published packages, and each one's build
-provenance attestation is checked before anything is read from it, and again
-before it is signed: made by the release workflow, on the branch of that
-release and from the commit of its tag. That catches a package replaced on the
-page after it was published. It is no defence against the runner, which makes the
-attestation itself, and no copy looks at one. The script also downloads each
-payload and hashes it itself rather than reading digests back from the GitHub
-API, and it checks its own signature against the key compiled into the client
-before anything is uploaded.
+The payloads are taken out of the published packages. The build provenance
+attestation of each package is checked before it is opened, that of each payload
+before it goes onto the page, and again before it is signed: made by the release
+workflow, on the branch of that release and, for the first two, from the commit
+of its tag. That catches a package replaced on the page before the release is
+signed. One replaced after that reaches no installed copy, but it does reach
+whoever downloads it from the page: nothing looks at the page again. The
+attestation is no defence against the runner, which makes it itself, and no copy
+looks at one. The script also downloads each payload and hashes it itself rather
+than reading digests back from the GitHub API, and it checks its own signature
+against the key compiled into the client before anything is uploaded.
 
 ### Stopping a bad build
 
@@ -198,10 +200,13 @@ Four mechanisms, in the order they should be reached for:
    signed, unless the key is taken away too (4). This is the emergency stop, it is the only one a
    co-maintainer can perform, and it is the only one available when I am
    unreachable.
-2. **Publish the next manifest naming the last good release.** Everyone walks
-   backwards. This works only because payloads are stamped with their build
-   ordinal and those of every signed release are kept. It is done by hand, with
-   `scripts/sign-release.sh <build> --version <its version>`. After 1 there is
+2. **Publish the next manifest naming the last good release.** Every copy of
+   the bad release walks backwards, and every older one is offered the good
+   release too; a beta built after the bad release is offered nothing. This works
+   only because payloads are stamped with their build ordinal and those of every
+   signed release are kept. It is done by hand, with
+   `scripts/sign-release.sh <build>`, and the good release is then set as the
+   latest on its page, since that is where an offer leads. After 1 there is
    no signed manifest to count on from, and the script asks for the last number:
    `--after-seq N`, with the N of "published seq N" in the log of the last
    run that signed, or, if that was a rollback, in the terminal it was made in.

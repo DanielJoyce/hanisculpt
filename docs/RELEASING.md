@@ -13,9 +13,11 @@ of every change to the code on `main`, to download by hand.
 **Releases are one row:** 0.1.1, then 0.2.0, then the next. The maintainer,
 2026-12-25: *"Let's just shoot for simple linear releases with linear upgrades.
 No fancy stuff for supporting multiple versions with updates / patches to
-each."* Every installed copy, one of the rolling beta too, is offered the next
-release and nothing else. A fault in a release is mended on `main` and goes out
-in the next one: there is no release of mends for an older version.
+each."* An installed copy, one of the rolling beta too, is offered the newest
+release when that is newer than itself, and nothing else (a rollback apart): a
+beta made after a release waits for the next one. A fault in a release is mended
+on `main` and goes out in the next one: there is no release of mends for an
+older version.
 
 **Agents go as far as the draft. Only the maintainer publishes.** An agent
 makes no release or tag, and never starts `release.yml` on a branch to try it.
@@ -155,7 +157,9 @@ so itself.
   put it there; if it was not the maintainer, take the release down.
 
 After a rollback (`SECURITY.md`, *Stopping a bad build*) do not run the signing
-of the bad release again: it would offer it once more.
+of the bad release again: it would offer it once more. And edit the older
+release's page, *Set as the latest release*: the README, and every copy that is
+offered the rollback, lead to `releases/latest`.
 
 No link has to be changed. The README (*Get it* and the links at the top), the
 beta's own page (`notes.md` in `release.yml`) and `SECURITY.md` point at
@@ -172,5 +176,6 @@ by pull request into `main`, once 0.2.0 is the newest release.
   start by GitHub at a real Publish is seen first at 0.2.0.
 - **0.1.0 and 0.1.1 cannot be signed this way:** their packages were made
   before the drafts were attested. Nobody is offered them.
-- **A copy of the beta that is newer than a release is not offered that one,**
-  only the next, since builds are compared by number.
+- **The first signed release cannot be rolled back:** there is no signed one
+  before it to go back to. Until there is a second, a bad release is stopped by
+  taking its signature away, the first mechanism of `SECURITY.md`.

@@ -87,10 +87,10 @@ case "$1 $2" in
     "release delete-asset") rm -f "$TOY_RELEASE/$4" "$TOY_RELEASE/$4.starter" ;;
     "attestation verify")
         down attestations
-        file=$3 commit='[^ ]*' ref=
+        file=$3 commit='[^ ]*' ref='[^ ]*'
         case " $* " in
-            *" --signer-workflow "*"/.github/workflows/release.yml --source-ref "*) ;;
-            *) echo "asked for no workflow or no branch: $*" >&2; exit 1 ;;
+            *" --signer-workflow "*"/.github/workflows/release.yml "*) ;;
+            *) echo "asked for no workflow: $*" >&2; exit 1 ;;
         esac
         while [ $# -gt 0 ]; do
             case "$1" in --source-ref) ref=$2 ;; --source-digest) commit=$2 ;; esac
@@ -127,10 +127,22 @@ trusting "$(public live)" "$(public standby)"
 attest() { # FILE NAME [BRANCH [COMMIT]]: release.yml made these bytes there, under NAME
     echo "$(sha256sum "$1" | cut -d' ' -f1) refs/heads/${3:-release/0.2} ${4:-c0} $2" >> "$TOY_ATTESTED"
 }
+plist() { # VERSION BUILD: as release.yml writes it
+    sed -n '/<<PLIST$/,/^ *PLIST$/p' "$root/.github/workflows/release.yml" | sed '1d;$d;s/^ *//' \
+        | sed -e "s/\${version}/$1/" -e "s/\${HANI_BUILD:?}/$2/"
+}
+app() { # VERSION BUILD ZIP: the macOS package, as release.yml packs it
+    local stage="$toy/app"
+    rm -rf "$stage" "$3"
+    mkdir -p "$stage/HaniSculpt.app/Contents"
+    plist "$1" "$2" > "$stage/HaniSculpt.app/Contents/Info.plist"
+    (cd "$stage" && python3 -m zipfile -c "$3" HaniSculpt.app)
+}
 payloads_of() { # BUILD: on the page, and attested
     local name
+    app 0.2.0 "$1" "$TOY_RELEASE/update-$1-macos-arm64.zip"
     for name in linux-x86_64 windows-x86_64.exe macos-arm64.zip; do
-        echo "build $1 for $name" > "$TOY_RELEASE/update-$1-$name"
+        [ "$name" = macos-arm64.zip ] || echo "build $1 for $name" > "$TOY_RELEASE/update-$1-$name"
         attest "$TOY_RELEASE/update-$1-$name" "update-$1-$name"
     done
 }
@@ -149,7 +161,7 @@ rule() { # NAME COMMAND...: the rule holds when the command succeeds
     fi
 }
 run() { # BUILD KEY EPOCH [OPTION...]
-    "$toy/tree/scripts/sign-release.sh" "$1" --version 0.2.0 --requires-reinstall 0 --yes \
+    "$toy/tree/scripts/sign-release.sh" "$1" --requires-reinstall 0 --yes \
         --secret-key "$toy/keys/$2.key" --key-epoch "$3" "${@:4}" >"$toy/said" 2>&1 </dev/null
 }
 published() { # KEY SEQ BUILD EPOCH: signed by KEY, and saying so
@@ -188,12 +200,36 @@ rule "so has the next" signs 1006 live 10060 0
 rule "a rollback names the older build at a higher seq" signs 1005 live 10061 0
 rule "the next build has its own number after a rollback" signs 1007 live 10070 0
 rule "a run that is run again takes the next number" signs 1007 live 10071 0
-rule "the manifest has the version" grep -qx "version = 0.2.0" "$live"
+rule "the manifest has the version its macOS payload says" grep -qx "version = 0.2.0" "$live"
 keep
+
+# The version is the payload's own, and says which branch made all three.
+mac="$TOY_RELEASE/update-1007-macos-arm64.zip"
 for version in "" "two words" 0.2 0.2.0-beta; do
-    rule "the version '$version' is refused" refuses "must be the version of a release" 1007 live 0 --version "$version"
+    app "$version" 1007 "$mac"
+    attest "$mac" update-1007-macos-arm64.zip
+    rule "a payload of version '$version' is refused" stops "says it is version '$version'" 1007 live 0
 done
-rule "a payload that release/0.3 did not make is not signed as 0.3.0" stops "provenance check failed" 1007 live 0 --version 0.3.0
+app 0.3.0 1007 "$mac"
+attest "$mac" update-1007-macos-arm64.zip
+rule "one that says 0.3.0 and was made on release/0.2 is refused" stops "provenance check failed" 1007 live 0
+app 0.2.0 1007 "$mac"
+echo "not attested" >> "$mac"
+rule "one nobody attested is refused" stops "provenance check failed for update-1007-macos" 1007 live 0
+echo "no package" > "$mac"
+rule "and is not opened before that is known" stops "provenance check failed for update-1007-macos" 1007 live 0
+attest "$mac" update-1007-macos-arm64.zip
+rule "one with no Info.plist is refused" stops "no HaniSculpt.app with an Info.plist" 1007 live 0
+again
+for name in linux-x86_64 windows-x86_64.exe; do
+    echo "made by a merge" > "$TOY_RELEASE/update-1007-$name"
+    attest "$TOY_RELEASE/update-1007-$name" "update-1007-$name" main
+    rule "a payload for $name that main made is refused" stops "provenance check failed for update-1007-$name" 1007 live 0
+    again
+done
+TOY_DOWN=attestations rule "no answer about them stops it" stops "provenance check failed" 1007 live 0
+TOY_DOWN=attestations rule "but a person who says not to ask" signs 1007 live 10072 0 --no-attestation
+again
 rm "$TOY_RELEASE/update-1007-macos-arm64.zip"
 rule "a release without one platform is not signed" stops "no update-1007-macos-arm64.zip" 1007 live 0
 again
@@ -270,24 +306,22 @@ mkdir "$TOY_RELEASE"
 echo "a rolling build" > "$TOY_RELEASE/update-1254-linux-x86_64"
 
 says() { grep -q -- "$1" "$toy/said"; }
-plist() { # VERSION BUILD: as release.yml writes it
-    sed -n '/<<PLIST$/,/^ *PLIST$/p' "$root/.github/workflows/release.yml" | sed '1d;$d;s/^ *//' \
-        | sed -e "s/\${version}/$1/" -e "s/\${HANI_BUILD:?}/$2/"
-}
 package() { # TAG BUILD [VERSION]: the three packages of a release, as release.yml packs them
     local to="$TOY_OUT/$1" stage="$toy/stage"
     rm -rf "$stage" "$to"
-    mkdir -p "$to" "$stage/hanisculpt" "$stage/HaniSculpt.app/Contents"
+    mkdir -p "$to" "$stage/hanisculpt"
     echo "the program of build $2 on Linux" > "$stage/hanisculpt/hanisculpt"
     tar -C "$stage" -czf "$to/HaniSculpt-Linux-x86_64.tar.gz" hanisculpt
     rm "$stage/hanisculpt/hanisculpt"
     echo "the program of build $2 on Windows" > "$stage/hanisculpt/hanisculpt.exe"
-    plist "${3:-${1#v}}" "$2" > "$stage/HaniSculpt.app/Contents/Info.plist"
     (cd "$stage" && python3 -m zipfile -c "$to/HaniSculpt-Windows-x86_64.zip" hanisculpt)
-    (cd "$stage" && python3 -m zipfile -c "$to/HaniSculpt-macOS-arm64.zip" HaniSculpt.app)
+    app "${3:-${1#v}}" "$2" "$to/HaniSculpt-macOS-arm64.zip"
 }
 made() { # TAG BUILD [BRANCH [COMMIT]]: what the `draft` job says of them
-    local to="$TOY_OUT/$1" one="$toy/one"
+    local to="$TOY_OUT/$1" one="$toy/one" name
+    for name in "$to"/*; do
+        attest "$name" "$(basename "$name")" "${@:3}"
+    done
     tar -xzOf "$to/HaniSculpt-Linux-x86_64.tar.gz" hanisculpt/hanisculpt > "$one"
     attest "$one" "update-$2-linux-x86_64" "${@:3}"
     unzip -p "$to/HaniSculpt-Windows-x86_64.zip" hanisculpt/hanisculpt.exe > "$one"
@@ -313,7 +347,7 @@ puts() { # TAG
 }
 signs_what_was_put() { # as the second step of the workflow does
     "$toy/tree/scripts/sign-release.sh" "$(sed -n 's/^build=//p' "$toy/output")" \
-        --version "$(sed -n 's/^version=//p' "$toy/output")" --requires-reinstall 0 --key-epoch 0 \
+        --requires-reinstall 0 --key-epoch 0 \
         --secret-key "$toy/keys/live.key" --yes >"$toy/said" 2>&1 </dev/null
 }
 offers() { # TAG SEQ BUILD: the whole of it, and a copy would take it
@@ -359,11 +393,43 @@ for name in HaniSculpt-Linux-x86_64.tar.gz HaniSculpt-Windows-x86_64.zip HaniScu
     good
     cp "$toy/swapped" "$TOY_OUT/v0.2.0/$name"
     rule "$name replaced on the release's page is refused" quiet "is not attested" v0.2.0
-    good
+    echo "no package" > "$TOY_OUT/v0.2.0/$name"
+    rule "and is not opened before that is known" quiet "$name of v0.2.0 is not attested" v0.2.0
     rm "$TOY_OUT/v0.2.0/$name"
     rule "and so is a release without it" quiet "$name of v0.2.0 could not be fetched" v0.2.0
     good
 done
+
+# The program a copy is offered is the one that was drafted, and the package a
+# person downloads has something beside it.
+beside() { # NAME FILE: the package NAME, packed again with FILE in it
+    local stage="$toy/beside" package="$TOY_OUT/v0.2.0/$1"
+    rm -rf "$stage"
+    mkdir "$stage"
+    case "$1" in
+        *.tar.gz) tar -C "$stage" -xzf "$package" ;;
+        *) unzip -q "$package" -d "$stage" ;;
+    esac
+    echo "something else" > "$stage/hanisculpt/$2"
+    rm "$package"
+    case "$1" in
+        *.tar.gz) tar -C "$stage" -czf "$package" hanisculpt ;;
+        *) (cd "$stage" && python3 -m zipfile -c "$package" hanisculpt) ;;
+    esac
+}
+while read -r name file; do
+    beside "$name" "$file"
+    rule "$name with $file put into it is refused" quiet "$name of v0.2.0 is not attested" v0.2.0
+    good
+done <<'BESIDE'
+HaniSculpt-Linux-x86_64.tar.gz install.sh
+HaniSculpt-Linux-x86_64.tar.gz hanisculpt.real
+HaniSculpt-Windows-x86_64.zip version.dll
+BESIDE
+beside HaniSculpt-Linux-x86_64.tar.gz hanisculpt
+attest "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz" HaniSculpt-Linux-x86_64.tar.gz release/0.2 commit-1260
+rule "a package that is attested with a program that is not is refused" quiet "linux-x86_64 of v0.2.0 is not attested" v0.2.0
+good
 package v0.2.0 1259
 made v0.2.0 1259 release/0.2 commit-1260
 cp "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz" "$toy/swapped"
@@ -375,6 +441,7 @@ rule "a package of another draft of the same commit is refused" quiet "not of on
 good
 mkdir -p "$toy/bare"
 tar -C "$toy/bare" -czf "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz" .
+attest "$TOY_OUT/v0.2.0/HaniSculpt-Linux-x86_64.tar.gz" HaniSculpt-Linux-x86_64.tar.gz release/0.2 commit-1260
 rule "a package without the program is refused" quiet "has no hanisculpt/hanisculpt" v0.2.0
 good
 package v0.2.0 1260 0.1.9
@@ -416,7 +483,7 @@ out v0.3.0 v0.2.1 v0.2.0 v0.1.1 v0.1.0
 rule "of two that came out together the lower is not signed" quiet "v0.3.0 is out" v0.2.1
 rule "and the higher is, over a live manifest" offers v0.3.0 12800 1280
 rule "a rollback by hand names the release before it" signs 1260 live 12801 0
-rule "and one that was never signed cannot be named" stops "no update-1270-linux-x86_64" 1270 live 0 --version 0.2.1
+rule "and one that was never signed cannot be named" stops "no update-1270-linux-x86_64" 1270 live 0
 released v0.4.0 1290
 out v0.4.0 v0.3.0 v0.2.1 v0.2.0 v0.1.1 v0.1.0
 rule "the next release goes over the rollback" offers v0.4.0 12900 1290

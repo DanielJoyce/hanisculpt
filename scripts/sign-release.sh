@@ -27,11 +27,9 @@
 # script; only what it does not name counts as absent.
 #
 # Usage:
-#   scripts/sign-release.sh <build> --version <0.N.P> --requires-reinstall <0|1> [options]
+#   scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
 #
 #   <build>                     the build ordinal to publish, e.g. 1260
-#   --version 0.N.P             REQUIRED: the release that build is, which copies
-#                               call it by, and whose branch it was built on
 #   --requires-reinstall 0|1    REQUIRED, see below
 #   --minimum-build N           warn every client below N (default 0, no floor)
 #   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
@@ -46,6 +44,10 @@
 # over another and produce a half-updated install that nothing detects. The
 # script cannot work the answer out for itself.
 #
+# The version, which copies call the build by, is not asked for: it is read out
+# of the build's own macOS package. It also says which branch the payloads must
+# have been built on, so a slip of the hand cannot name one release as another.
+#
 # `HANI_RELEASE_REPO` overrides the repository, for a rehearsal on another one.
 set -euo pipefail
 
@@ -57,10 +59,9 @@ is_number() { [[ "$1" =~ ^[0-9]{1,9}$ ]]; }
 
 usage() {
     cat <<'USAGE'
-scripts/sign-release.sh <build> --version <0.N.P> --requires-reinstall <0|1> [options]
+scripts/sign-release.sh <build> --requires-reinstall <0|1> [options]
 
   <build>                     the build ordinal to publish, e.g. 1260
-  --version 0.N.P             required: the release that build is
   --requires-reinstall 0|1    required; no default, deliberately
   --minimum-build N           warn every client below N (default 0, no floor)
   --key-epoch N               sign with ~/.minisign/hanisculpt-N.key
@@ -77,7 +78,6 @@ USAGE
 
 BUILD=""
 REQUIRES_REINSTALL=""
-VERSION=""
 MINIMUM_BUILD=0
 KEY_EPOCH=0
 ATTEST=1
@@ -91,7 +91,6 @@ SECRET_KEY_OVERRIDE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --requires-reinstall) REQUIRES_REINSTALL="${2:-}"; shift 2 ;;
-        --version)            VERSION="${2:-}"; shift 2 ;;
         --minimum-build)      MINIMUM_BUILD="${2:-}"; shift 2 ;;
         --key-epoch)          KEY_EPOCH="${2:-}"; shift 2 ;;
         --no-attestation)     ATTEST=0; shift ;;
@@ -108,11 +107,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ -n "$BUILD" ] || die "no build ordinal given: scripts/sign-release.sh <build> --version <0.N.P> --requires-reinstall <0|1>"
+[ -n "$BUILD" ] || die "no build ordinal given: scripts/sign-release.sh <build> --requires-reinstall <0|1>"
 is_number "$BUILD" || die "build ordinal must be a number, got '$BUILD'"
-# At most nine digits a part, so it is one `valid_version` in update.rs takes.
-[[ "$VERSION" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] \
-    || die "--version must be the version of a release, like 0.2.0, got '$VERSION'"
 
 if [ -z "$REQUIRES_REINSTALL" ]; then
     die "refusing to sign without --requires-reinstall 0|1.
@@ -139,7 +135,7 @@ UPDATER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/crates/hani-app/src/up
 
 # --- preflight ---------------------------------------------------------------
 
-for tool in gh minisign sha256sum; do
+for tool in gh minisign sha256sum unzip; do
     command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 
@@ -161,6 +157,10 @@ public_key=$(awk -v epoch="$KEY_EPOCH" '$1 == epoch { print $2 }' <<<"$trusted_k
 # that every copy in the field refuses, silently.
 MAX_SEQ=$(sed -n 's/^const MAX_SEQ: u64 = \([0-9_]*\);$/\1/p' "$UPDATER" | tr -d _)
 is_number "$MAX_SEQ" || die "found no MAX_SEQ in $UPDATER"
+# How many numbers a build has. The client divides by it to tell a release older
+# than itself from a rollback, so it is written there and read here.
+SEQ_PER_BUILD=$(sed -n 's/^const SEQ_PER_BUILD: u64 = \([0-9_]*\);$/\1/p' "$UPDATER" | tr -d _)
+is_number "$SEQ_PER_BUILD" || die "found no SEQ_PER_BUILD in $UPDATER"
 
 # A signing script that cannot ask a question must not sign.
 [ "$ASSUME_YES" -eq 1 ] || [ -t 0 ] \
@@ -221,8 +221,8 @@ fetch() { # NAME DIR
 # not above the last it took. A rollback publishes a higher seq naming an older
 # build, which is legal and is mechanism 2 for stopping a bad build.
 #
-# **Each build has ten numbers of its own**, from its number x 10. The new seq
-# is that, or the live one + 1 if that is greater: a rollback, or a run that is
+# **Each build has ten numbers of its own** (`SEQ_PER_BUILD`), from its number
+# x 10. The new seq is that, or the live one + 1 if that is greater: a rollback, or a run that is
 # run again, takes the next number, and the next build is above up to nine of
 # those. So the order goes on when there is no live manifest to read: after one
 # was deleted, or after an upload that died between deleting and writing. With
@@ -237,7 +237,7 @@ fetch() { # NAME DIR
 # channel. It is read whatever --after-seq says: an N that is behind it, or an
 # epoch that copies have left, is then seen.
 
-own_seq=$((10#$BUILD * 10))
+own_seq=$((10#$BUILD * 10#$SEQ_PER_BUILD))
 last_seq=0
 believed=0
 live_epoch=""
@@ -317,6 +317,48 @@ new_seq=$((last_seq + 1))
 
 # --- payloads: download, attest, hash locally --------------------------------
 
+linux="update-$BUILD-linux-x86_64"
+windows="update-$BUILD-windows-x86_64.exe"
+macos="update-$BUILD-macos-arm64.zip"
+
+# A copy reads a manifest without its platform as "no update for you", and says
+# nothing, for good. A release has all three.
+for name in "$linux" "$windows" "$macos"; do
+    listed "$name" || die "no $name on $REPO@$TAG, and a release has all three platforms; nothing was signed"
+    fetch "$name" "$work"
+done
+
+# Provenance of FILE, checked before its bytes are read or blessed. This is the
+# independent trust root a locally-held signing key cannot provide: it says the
+# payload came out of our workflow in our repository, not merely that someone
+# with push access uploaded it. More of `gh attestation verify`'s options after
+# the name ask for more.
+#
+# `--no-attestation` is for a day when GitHub's attestations do not answer and a
+# rollback cannot wait. The flag is explicit rather than a silent fallback: a
+# verification step that quietly succeeds when there is nothing to verify is
+# worse than no step at all.
+attested() {
+    local name=$1
+    shift
+    [ "$ATTEST" -eq 1 ] || return 0
+    echo "verifying provenance of $name"
+    gh attestation verify "$work/$name" --repo "$REPO" \
+        --signer-workflow "$REPO/.github/workflows/release.yml" "$@" \
+        || die "provenance check failed for $name -- refusing to sign it"
+}
+
+# The version, from the one payload that carries it. Our workflow made the file,
+# which is enough to read it by; that the branch is that version's own is asked
+# next, of all three.
+attested "$macos"
+VERSION=$(unzip -p "$work/$macos" HaniSculpt.app/Contents/Info.plist \
+    | sed -n 's|.*<key>CFBundleShortVersionString</key><string>\([^<]*\)</string>.*|\1|p') \
+    || die "no HaniSculpt.app with an Info.plist in $macos; nothing was signed"
+# At most nine digits a part, so it is one `valid_version` in update.rs takes.
+[[ "$VERSION" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] \
+    || die "$macos says it is version '$VERSION', which is not one of a release, like 0.2.0; nothing was signed"
+
 manifest="$work/latest.conf"
 {
     printf 'seq = %s\n' "$new_seq"
@@ -327,50 +369,23 @@ manifest="$work/latest.conf"
     printf 'version = %s\n' "$VERSION"
 } > "$manifest"
 
-for slug in linux-x86_64 windows-x86_64 macos-arm64; do
-    case "$slug" in
-        linux-x86_64)   suffix="linux-x86_64" ;;
-        windows-x86_64) suffix="windows-x86_64.exe" ;;
-        macos-arm64)    suffix="macos-arm64.zip" ;;
-    esac
-    name="update-${BUILD}-${suffix}"
-
-    # A copy reads a manifest without its platform as "no update for you", and
-    # says nothing, for good. A release has all three.
-    listed "$name" || die "no $name on $REPO@$TAG, and a release has all three platforms; nothing was signed"
-    fetch "$name" "$work"
-
-    file="$work/$name"
-
-    # Provenance, checked before the bytes are blessed. This is the independent
-    # trust root a locally-held signing key cannot provide: it says the payload
-    # came out of our workflow in our repository, on this version's release
-    # branch, not merely that someone with push access uploaded it.
-    #
-    # `--no-attestation` is for a day when GitHub's attestations do not answer
-    # and a rollback cannot wait. The flag is explicit rather than a silent
-    # fallback: a verification step that quietly succeeds when there is nothing
-    # to verify is worse than no step at all.
-    #
-    # The commit is not pinned here: `publish-payloads.sh` did that, against the
-    # release's tag, before it put the payload on the page.
-    if [ "$ATTEST" -eq 1 ]; then
-        echo "verifying provenance of $name"
-        gh attestation verify "$file" --repo "$REPO" \
-            --signer-workflow "$REPO/.github/workflows/release.yml" \
-            --source-ref "refs/heads/release/${VERSION%.*}" \
-            || die "provenance check failed for $name -- refusing to sign it"
-    fi
-
-    size=$(stat -c %s "$file")
-    digest=$(sha256sum "$file" | cut -d' ' -f1)
-
+# On this version's release branch. The commit is not pinned here:
+# `publish-payloads.sh` did that, against the release's tag, before it put the
+# payload on the page.
+bless() { # SLUG NAME
+    local size digest
+    attested "$2" --source-ref "refs/heads/release/${VERSION%.*}"
+    size=$(stat -c %s "$work/$2")
+    digest=$(sha256sum "$work/$2" | cut -d' ' -f1)
     {
-        printf '%s.name = %s\n' "$slug" "$name"
-        printf '%s.size = %s\n' "$slug" "$size"
-        printf '%s.sha256 = %s\n' "$slug" "$digest"
+        printf '%s.name = %s\n' "$1" "$2"
+        printf '%s.size = %s\n' "$1" "$size"
+        printf '%s.sha256 = %s\n' "$1" "$digest"
     } >> "$manifest"
-done
+}
+bless linux-x86_64 "$linux"
+bless windows-x86_64 "$windows"
+bless macos-arm64 "$macos"
 
 # --- show it, then ask -------------------------------------------------------
 

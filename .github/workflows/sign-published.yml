@@ -74,14 +74,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HANI_RELEASE_REPO: ${{ github.repository }}
           BUILD: ${{ steps.payloads.outputs.build }}
-          VERSION: ${{ steps.payloads.outputs.version }}
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$MINISIGN_SECRET_KEY" ]; then
-            echo "::error::no MINISIGN_SECRET_KEY in the environment 'release', so no copy is offered $VERSION"
+            echo "::error::no MINISIGN_SECRET_KEY in the environment 'release', so no copy is offered this release"
             exit 1
           fi
 
@@ -111,5 +110,5 @@ jobs:
           # not one. If this runner is ever compromised, epoch 1 signs from the
           # maintainer's own copy, and every client that takes that build
           # refuses epoch 0 for ever after.
-          ./scripts/sign-release.sh "$BUILD" --version "$VERSION" \
-            --requires-reinstall 0 --key-epoch 0 --secret-key "$key" --yes
+          ./scripts/sign-release.sh "$BUILD" --requires-reinstall 0 --key-epoch 0 \
+            --secret-key "$key" --yes

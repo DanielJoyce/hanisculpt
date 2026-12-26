@@ -189,10 +189,11 @@ is the thing waiting on funding.
 
 These links always point at the newest beta of each platform. The Linux one is
 rebuilt from `main` on every change to the code, the Windows and macOS ones only
-now and then. A beta is not offered the betas after it, only the next release:
-for a newer beta, download it again. Each release is signed for that with this
-project's own key, which the app holds the public half of. A copy built before
-that key was in the app is never offered an update. On Linux, one downloaded
+now and then. A beta is not offered the betas after it, nor a release that is
+older than it is unless a bad one is taken back, only the next release made after
+it: for a newer beta, download it again. Each release is signed for that with
+this project's own key, which the app holds the public half of. A copy built
+before that key was in the app is never offered an update. On Linux, one downloaded
 before 26 December 2026 may be such a copy: download it once more. The Windows
 and macOS packages of 30 November 2026 are such copies, and have to be
 downloaded again once newer ones are there. If you would rather see the whole
