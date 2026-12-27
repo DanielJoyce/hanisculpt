@@ -625,7 +625,7 @@ const A_BATCH: Duration = Duration::from_millis(100);
 /// costs goes up steeply from the end of a body into its folds, so the
 /// pace is believed for a tenth of a second and for twice as many, no
 /// more. (Believed for all that was left, folds given one second took 3 to
-/// 29, measured; so held, 1.04 at the most.)
+/// 29, measured; so held, 1.7 at the most.)
 #[debug_ensures(ret <= done * 2)]
 fn next_batch(done: usize, took: Duration, left: Duration) -> usize {
     if left.is_zero() {

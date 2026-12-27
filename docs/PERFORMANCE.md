@@ -7170,6 +7170,9 @@ body are cheaper than those in its folds. A wash all over bodies at 0.1 mm,
 | The same, 1.0 mm | 3333 ms | 1030 ms |
 | The folds on a 3 mm rod, 1.0 mm | 5176 ms | 998 ms |
 
+The most the review found of the batches is the folds on the rod at a reach of
+0.25 and 0.5 mm: 1217 to 1666 ms in eight runs.
+
 The batches cost the body of the first table some of its time: 386 to 388 ms of
 relief where one flood took 226 to 227 in the same minutes, and the first picture,
 right, in 668 to 679 ms where it was 505 to 513. **Tried and dropped:** batches
