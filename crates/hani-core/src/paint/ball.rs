@@ -121,7 +121,7 @@ use std::sync::{Arc, Mutex};
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
-use web_time::Instant;
+use web_time::{Duration, Instant};
 
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::paint::far_field::{
@@ -305,8 +305,8 @@ impl Relief {
     }
 
     /// The same, as much of it as is done by `until`: whether that was all.
-    /// A small batch first, then at its pace as many as fit in what is
-    /// left, so that all but the first are one flood where they fit.
+    /// In batches ([`next_batch`]), each a flood of its own, as a flood
+    /// once begun is not stopped.
     #[debug_ensures(ret == self.missing(radius_mm, regions).is_empty())]
     fn cover_until(
         &mut self,
@@ -327,9 +327,8 @@ impl Relief {
             let since = closing.invalidations();
             let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
             closing.file(built, since);
-            let each = began.elapsed().as_secs_f64() / missing.len() as f64;
-            let left = until.saturating_duration_since(Instant::now()).as_secs_f64();
-            batch = (left / each) as usize;
+            let left = until.saturating_duration_since(Instant::now());
+            batch = next_batch(missing.len(), began.elapsed(), left);
             missing = rest;
         }
         true
@@ -616,6 +615,25 @@ impl ReliefCache {
 /// How many chunks are worked out first where there is a time to be done
 /// by, to tell the pace from ([`Relief::cover_until`]).
 const FIRST_BATCH: usize = 64;
+
+/// How long a batch after the first is to take, at the pace of the one
+/// before it.
+const A_BATCH: Duration = Duration::from_millis(100);
+
+/// How many chunks to work out next, where the last `done` of them took
+/// `took` and there is `left` to go: none when there is no time. What one
+/// costs goes up steeply from the end of a body into its folds, so the
+/// pace is believed for a tenth of a second and for twice as many, no
+/// more. (Believed for all that was left, folds given one second took 3 to
+/// 29, measured; so held, 1.04 at the most.)
+#[debug_ensures(ret <= done * 2)]
+fn next_batch(done: usize, took: Duration, left: Duration) -> usize {
+    if left.is_zero() {
+        return 0;
+    }
+    let each = took.as_secs_f64() / done as f64;
+    ((left.min(A_BATCH).as_secs_f64() / each) as usize).clamp(1, done * 2)
+}
 
 /// How many bricks a film waited in a frame marks to be put together
 /// again once their relief arrives. One fills what a frame has: over two
@@ -1091,7 +1109,7 @@ impl Volume {
         };
         self.relief_cache().keep(Some(Arc::new(freshened)));
         let reach_mm = reach_for(self.pooling_reach(), self.voxel_size()) * 2.0;
-        let near = self.painted_near_touched(reach_mm);
+        let near = self.films_near_touched(reach_mm);
         self.relief_cache().work().waiting_bricks.extend(near);
     }
 
@@ -1275,6 +1293,24 @@ mod tests {
     /// What a ball of `radius` reads at one point, worked out there alone.
     fn rolled_at(volume: &Volume, radius: f32, at: Vec3) -> Rolled {
         relief_round(volume, radius, &[at], 0.0).rolled(at, radius)
+    }
+
+    /// The pace of a batch is believed for a tenth of a second and for twice
+    /// as many chunks, whatever time there is, and nothing is begun with
+    /// none left.
+    #[test]
+    fn a_batch_is_held_to_its_time_and_to_twice_the_last() {
+        let ms = Duration::from_millis;
+        assert_eq!(next_batch(64, ms(1), ms(900)), 128, "a cheap one is followed by twice as many");
+        assert_eq!(
+            next_batch(1000, ms(100), ms(900)),
+            1000,
+            "at its pace, for a tenth of a second"
+        );
+        assert_eq!(next_batch(1000, ms(400), ms(900)), 250, "a dear one is followed by fewer");
+        assert_eq!(next_batch(1000, ms(100), ms(50)), 500, "and no more than there is time for");
+        assert_eq!(next_batch(64, ms(1), Duration::ZERO), 0, "nothing with no time left");
+        assert_eq!(next_batch(1, ms(400), ms(900)), 1, "but always one while there is");
     }
 
     /// What lets the tests here read a relief worked out round their points

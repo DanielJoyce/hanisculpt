@@ -45,7 +45,7 @@ pub(crate) const READING: &str = "reading the shape";
 
 /// How long the first picture of a whole new model may wait for the shape
 /// under its films. A painted body of 840 bricks at 0.25 mm a voxel wants
-/// some 0.3 s on a quiet machine; a ball of 80 mm at 0.1 mm with a wash all
+/// some 0.4 s on a quiet machine; a ball of 80 mm at 0.1 mm with a wash all
 /// over it wants three to four, which would look like a window that hangs.
 #[cfg(not(target_arch = "wasm32"))]
 const SHAPE_AT_AN_OPEN: std::time::Duration = std::time::Duration::from_secs(1);

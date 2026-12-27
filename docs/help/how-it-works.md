@@ -133,9 +133,10 @@ asked. Until it is, a film lies flat and fills its folds as the ball
 arrives, and a drybrush or a sponge stroke is laid a moment late, as it
 would have been at once; the status line says *reading the shape*
 meanwhile. An undo, a save or anything else done while a stroke waits lays
-it first. Only a model just opened waits for the ball, for about a second
-at the most and not in the browser, so that its films are right when it is
-first seen; what is left of a large one follows.
+it first. A model opened, or turned by a quarter, waits for the ball under
+its films before it is drawn, for about a second at the most and not in the
+browser, so that they are right when it is first seen; what is left of a
+large one follows.
 
 With a drybrush or a sponge in hand, no other tool over it, Shift not held
 and no button down, the part of the

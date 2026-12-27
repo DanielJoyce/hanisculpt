@@ -200,6 +200,43 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
     assert_eq!(worst, 0.0, "sent off and worked out whole differ by {worst}");
 }
 
+/// A light ground all over the fixture, and a dark wash at one end of it.
+fn washed(volume: &mut Volume) {
+    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+    volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    let (lo, hi) = volume.voxel_bounds(LOW, Vec3::new(-2.0, HIGH.y, HIGH.z));
+    volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+}
+
+/// A change to the shape where only the ground coat lies leaves nothing
+/// waiting for the relief, which no picture asks for there: it was waited
+/// for without end, and the window drawn meanwhile. One under the wash is
+/// waited for, and comes.
+#[test]
+fn a_stroke_away_from_every_film_waits_for_nothing() {
+    use web_time::{Duration, Instant};
+    in_background(|| {
+        for (at, waits) in [(4.5, false), (-4.0, true)] {
+            let mut volume = rods();
+            washed(&mut volume);
+            volume.set_pooling_reach(0.5);
+            volume.read_the_shape_for_films(Instant::now() + Duration::from_secs(600));
+            settle(&mut volume);
+            let at = Vec3::new(at, 0.0, 0.0);
+            volume.begin_stroke();
+            volume
+                .edit_box(at - 0.3, at + 0.3, move |p, d| d.min(((p - at).length() - 0.3) / VOXEL));
+            volume.take_dirty(&mut Vec::new());
+            assert!(volume.end_stroke().is_some(), "nothing was changed");
+            volume.take_dirty(&mut Vec::new());
+            assert_eq!(volume.films_wait_for_relief(), waits, "a change at {at}");
+            settle(&mut volume);
+            assert!(!volume.films_wait_for_relief(), "a change at {at} is waited for still");
+        }
+    });
+}
+
 /// The relief under a film, worked out before the first picture of a body
 /// opened (issue 800): with time enough the film is put together right at
 /// once, as one worked out in one flood is, and nothing is worked out where
@@ -207,14 +244,6 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
 #[test]
 fn a_film_is_right_in_the_first_picture_if_there_is_time() {
     use web_time::{Duration, Instant};
-    // A ground coat all over, and a wash at one end.
-    let washed = |volume: &mut Volume| {
-        let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
-        volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
-        volume.add_layer("Wash", Blend::Wash).expect("room");
-        let (lo, hi) = volume.voxel_bounds(LOW, Vec3::new(-2.0, HIGH.y, HIGH.z));
-        volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
-    };
     let mut at_once = rods();
     washed(&mut at_once);
     at_once.take_dirty(&mut Vec::new());
