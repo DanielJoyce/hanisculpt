@@ -7043,7 +7043,14 @@ runs of each, load 2 to 3:
 What is kept is the size it was; the memory is the places held by the node, 8 KB
 a block and not 2, for as long as a flood runs.
 
-**In a browser** it is level: the same code as WebAssembly under node, a 12 mm
+**In a browser** it is no quicker, and at 0.25 mm somewhat slower: the review
+timed every 13th chunk of a body one at a time, as the browser asks, as
+WebAssembly under node, the middle of six turns: 751 ms before and 841 after
+for a 0.5 mm ball at 0.25 mm, 1568 and 1839 for a 1 mm one, 373 and 428 for a
+2 mm one, and at 0.15 mm 4947 and 4775 for a 1 mm one. The quicker question of
+which bricks a job reads takes 0.8 to 1.0 ms a chunk back, which leaves about
+5% and 13% for the first two (arithmetic). The whole of a smaller body in one
+job had looked level: the same code as WebAssembly under node, a 12 mm
 ball at 0.25 mm on one thread, was 1.20 to 1.24 s before and 1.22 to 1.43 after
 for a 0.5 mm ball, 1.31 to 1.36 and 1.38 to 1.42 for a 1 mm one, 0.36 to 0.37 and
 0.36 to 0.38 for a 2 mm one. Built with WebAssembly's vector instructions
