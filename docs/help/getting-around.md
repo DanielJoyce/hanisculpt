@@ -27,10 +27,11 @@ Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
 Smoothing a whole body, making the voxels finer or coarser, merging two
-bodies, a cut and a revolve are worked out while you go on, one at a time: the
+bodies, splitting one into its loose parts or along the mask, a cut, a part, a
+ring's cut and a revolve are worked out while you go on, one at a time: the
 status line says how far it is, and **Stop** beside it gives it up and leaves
-the model as it was. Changing the model before it is done gives it up too, and
-the status line says so. A revolve is given up only if the whole model is
+the model as it was. Changing the model before it is done, or while *Split*
+asks whether to go on, gives it up too, and the status line says so. A revolve is given up only if the whole model is
 replaced, turned or scaled: its new body comes beside whatever else you did
 meanwhile. A line drawn for a cut or a revolve that is given up is gone; one
 kept up by *Edit* stays while another work has to end first. In the browser
