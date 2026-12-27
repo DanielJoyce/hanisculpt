@@ -80,6 +80,10 @@ fn timed(threads: usize, runs: usize, mut work: impl FnMut() + Send) -> f64 {
 }
 
 fn main() {
+    if std::env::var_os("HANI_SHAPE_HOVER").is_some() {
+        hover();
+        return;
+    }
     if std::env::var_os("HANI_SHAPE_ROUND_THREE").is_some() {
         round_three();
         return;
@@ -495,6 +499,70 @@ fn round_three() {
         eprintln!(
             "    drybrush {radius} mm, never used: ready to lay {ready_best:.0} ms after asking; the window's thread at most {ask_worst:.2} ms a frame"
         );
+    }
+    set_relief_in_background(false);
+}
+
+/// The ticket's question (issue 772): how late the sponge's preview is at
+/// each new place it hovers, 40 of them 2 mm apart round a ball of 30 mm,
+/// each asked as the application asks, with the relief worked out in the
+/// background, and how long the thread that asks is held. Run with
+/// `HANI_SHAPE_HOVER=1`.
+fn hover() {
+    use hani_core::paint::ball::set_relief_in_background;
+    use hani_core::paint::catch::{CatchScratch, Dab};
+    set_relief_in_background(true);
+    let middle = |times: &mut Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        (times.get(times.len() / 2).copied().unwrap_or(0.0), times.last().copied().unwrap_or(0.0))
+    };
+    for voxel in [0.25_f32, 0.15] {
+        let mut ball = Volume::new(voxel);
+        ball.seed_sphere(Vec3::ZERO, 30.0);
+        for radius in [0.5_f32, 1.0, 2.0, 5.0] {
+            let mut volume = ball.duplicated(glam::IVec3::ZERO);
+            let mut scratch = CatchScratch::new();
+            let (mut late, mut shown, mut held) = (Vec::new(), Vec::new(), 0.0_f64);
+            let cpu_began = cpu_ms();
+            for step in 0..40 {
+                let turn = step as f32 * 2.0 / 30.0;
+                let at = Vec3::new(turn.cos(), 0.3, turn.sin()).normalize() * 30.0;
+                let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
+                let stamp = Stamp::new(at, at.normalize(), BrushDirection::Add);
+                let dab = Dab { brush, stamp, opacity: 1.0 };
+                let began = Instant::now();
+                let mut waited = false;
+                loop {
+                    let asked = Instant::now();
+                    let mesh = volume.sponge_would_catch(&dab, Sponge::default(), &mut scratch);
+                    let took = asked.elapsed().as_secs_f64() * 1000.0;
+                    held = held.max(took);
+                    if !mesh.points.is_empty() {
+                        shown.push(took);
+                        if waited {
+                            late.push(began.elapsed().as_secs_f64() * 1000.0 - took);
+                        }
+                        break;
+                    }
+                    waited = true;
+                    loop {
+                        let pumped = Instant::now();
+                        let news = volume.pump_relief();
+                        held = held.max(pumped.elapsed().as_secs_f64() * 1000.0);
+                        if news.arrived {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                    }
+                }
+            }
+            let cpu = cpu_ms() - cpu_began;
+            let waits = late.len();
+            let ((late, most), (shown, _)) = (middle(&mut late), middle(&mut shown));
+            eprintln!(
+                "    voxel {voxel} mm, ring {radius} mm: {waits} of 40 waited, late {late:.0} ms, at most {most:.0}; the preview {shown:.2} ms; the thread held at most {held:.1} ms; every core's time {cpu:.0} ms"
+            );
+        }
     }
     set_relief_in_background(false);
 }

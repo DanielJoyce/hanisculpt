@@ -62,8 +62,10 @@ from typing import NamedTuple
 # 450. A runner has been 34 in a hundred slower than its factor. That is 456 of
 # the 340, and with the 35 added a runner more than 20 in a hundred slower goes
 # over. The application's is with room for the 34, over the 581 s of one job on
-# REFERENCE, of pull request 771 (issue 631). Every binary named here must have
-# run. One that is not named is held to OTHERS.
+# REFERENCE, of pull request 771 (issue 631). A job on an EPYC 9V74 (a2049804)
+# was 615 of the same seconds by that processor's factor, so arithmetic: the
+# room is for such as that, and the cap is 30 in a hundred over it. Every binary
+# named here must have run. One that is not named is held to OTHERS.
 CAPS = {
     "hanisculpt": 800,
     "hani_core": 450,
