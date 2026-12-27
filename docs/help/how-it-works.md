@@ -128,12 +128,15 @@ it cannot reach is spared by as much as *Into recesses* says the foam does
 not give, so a large sponge keeps out of crevices a small one gets into.
 The ball is worked out where it is first read and kept, and worked out
 again near a stroke that changed the shape when it ends. It is worked out
-beside the window, never holding it up: on entering Paint for the whole
-body, and as it is asked. Until it is, a film lies flat and fills its
-folds as the ball arrives, and a drybrush or a sponge stroke is laid a
-moment late, as it would have been at once; the status line says
-*reading the shape* meanwhile. An undo, a save or anything else done
-while a stroke waits lays it first.
+beside the window: on entering Paint for the whole body, and as it is
+asked. Until it is, a film lies flat and fills its folds as the ball
+arrives, and a drybrush or a sponge stroke is laid a moment late, as it
+would have been at once; the status line says *reading the shape*
+meanwhile. An undo, a save or anything else done while a stroke waits lays
+it first. A model opened, or turned by a quarter, waits for the ball under
+its films before it is drawn, for about a second at the most and not in the
+browser, so that they are right when it is first seen; what is left of a
+large one follows.
 
 With a drybrush or a sponge in hand, no other tool over it, Shift not held
 and no button down, the part of the

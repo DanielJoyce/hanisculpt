@@ -7118,6 +7118,76 @@ could be told from the noise.
 shows nothing meanwhile, as before. Asking ahead for the chunks round the ring
 would hide most of that, for work that is often thrown away.
 
+### Films right in the first picture of a model opened (2026-12-26, issue 800)
+
+A wash, a glaze or a contrast pools by the relief, which was asked for by the
+first picture and worked out beside the window. So a project opened was drawn
+with its films flat; its bodies had the usual *Pooling reach* until the next
+frame, so a reach that was set threw the first answer away; and then a brick a
+frame was put right.
+
+`cargo run --release -p hani-core --example films_at_open -- FILE REACH POOLING`
+opens a project and steps frames 16.7 ms apart as the application does. A painted
+body of 840 bricks at 0.25 mm, two washes and a glaze over 287 of them, reach
+2.9 mm, 12 threads, three runs. The time from the start of the first picture:
+
+| | As it was | Settings and relief first |
+|---|---:|---:|
+| The first picture, a quiet machine | 166 to 176 ms, flat | 459 to 505 ms, right |
+| Every film right, a quiet machine | 5635 to 5806 ms | 459 to 505 ms |
+| The first picture, load average 8 to 9 | 239 to 590 ms, flat | 867 to 1592 ms, right |
+| Every film right, load average 8 to 9 | 6298 to 8731 ms | 867 to 1592 ms |
+
+Taken once more with what follows, load average 4 to 6: 494 to 506 ms, right, of
+which the relief is 215 to 217.
+
+**Only where a film reads it, and for a second at the most.** The first form
+asked for the relief under every painted brick, and the review found what that
+costs where a ground coat covers a fine body. A ball, its ground coat all over
+and one wash 2 mm across, the relief before the first picture (each reading one
+run, load average 4 to 8):
+
+| Body, *Pooling reach* | Every painted brick | Where a film lies |
+|---|---:|---:|
+| 40 mm across at 0.1 mm, 1.0 mm | 965 ms | 46 ms |
+| 40 mm at 0.1 mm, 0.5 mm | 2853 to 4396 ms | 118 ms |
+| 40 mm at 0.1 mm, 0.25 mm | 3337 ms | 60 ms |
+| 80 mm at 0.1 mm, 1.0 mm | 3917 ms | 32 ms |
+
+The picture asks by the same rule now, so the work beside the window is less too.
+A wash all over a fine body needs all of its relief, and there the second stops
+it; the rest is worked out beside the window as before. A flood once begun is
+not stopped, so it goes in batches. As many at once as seemed to fit was the
+first form of that, and the review found it overrun, as chunks at the end of a
+body are cheaper than those in its folds. A wash all over bodies at 0.1 mm,
+1000 ms given, one run each, load average 4 to 8:
+
+| Body, *Pooling reach* | As many as seemed to fit | Batches of 0.1 s, each at most twice the last |
+|---|---:|---:|
+| Ball of 40 mm, 0.5 mm | 2418 ms | 1040 ms |
+| The same, 1.0 mm | 700 ms, all of it | 1009 ms, not all of it |
+| Folds, 0.8 mm sheets in a 40 mm cube, 0.5 mm | 29045 ms | 1034 ms |
+| The same, 1.0 mm | 3333 ms | 1030 ms |
+| The folds on a 3 mm rod, 1.0 mm | 5176 ms | 998 ms |
+
+The most the review found of the batches is the folds on the rod at a reach of
+0.25 and 0.5 mm: 1217 to 1666 ms in eight runs.
+
+The batches cost the body of the first table some of its time: 386 to 388 ms of
+relief where one flood took 226 to 227 in the same minutes, and the first picture,
+right, in 668 to 679 ms where it was 505 to 513. **Tried and dropped:** batches
+of 0.2 s (323 to 328 ms there, but the folds up to 2680), and growth by 3, 4 and
+8 with no limit of time to a batch (up to 6192).
+
+Not timed in the application's window. In a browser, which has one thread, the
+films are still put right as the shape is read: only the settings come first.
+
+**Tried and dropped:** more bricks a frame, for the times films still wait (a
+change of *Pooling reach*, the end of a stroke). One takes a median 7 ms to put
+together across every core and 2.5 to mesh, two 19 to 21 and 3 to 4, twelve 31
+to 50 and 5 to 7, on a busy machine. One is all a frame has. What a brick costs
+is issue 238.
+
 ### What a Move costs, with a mask and without (2026-12-25, issue 503)
 
 A Move warps its lock by the whole drag at every event, and visited nearly every

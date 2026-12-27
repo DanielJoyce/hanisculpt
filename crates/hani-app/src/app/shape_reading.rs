@@ -24,6 +24,9 @@
 //!   stamp or a film waits, and nothing else is put on the screen.
 //! - **Entering Paint** asks for the relief of every body ahead of need,
 //!   for the balls paint has asked for on it.
+//! - **A whole new model** (opened, recovered, imported) has the relief
+//!   under its films worked out before its first picture, on the desktop
+//!   and for a second at the most.
 //! - **What a drybrush or a sponge would catch** under the ring is shown
 //!   once the shape under it is read, and nothing before.
 
@@ -39,6 +42,13 @@ use crate::message::Message;
 
 /// What the status line says while a stamp or a film waits for the shape.
 pub(crate) const READING: &str = "reading the shape";
+
+/// How long the first picture of a whole new model may wait for the shape
+/// under its films. A painted body of 840 bricks at 0.25 mm a voxel wants
+/// some 0.4 s on a quiet machine; a ball of 80 mm at 0.1 mm with a wash all
+/// over it wants three to four, which would look like a window that hangs.
+#[cfg(not(target_arch = "wasm32"))]
+const SHAPE_AT_AN_OPEN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A stamp kept until the relief under it is worked out: everything
 /// [`hani_core::paint::stroke::PaintStroke::stamp_symmetric`] is given.
@@ -242,6 +252,23 @@ impl Hani {
         }
     }
 
+    /// Work the shape out under every body's films before they are first
+    /// drawn, so that a model just opened is not drawn with its films flat:
+    /// for [`SHAPE_AT_AN_OPEN`] at the most, and the rest of a large one
+    /// beside the window. Not in a browser, whose one thread is many times
+    /// slower at it: there the films are put right as the shape is read.
+    pub(super) fn read_the_shape_for_films(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let until = web_time::Instant::now() + SHAPE_AT_AN_OPEN;
+            for (_, volume) in self.doc.bodies() {
+                if !volume.read_the_shape_for_films(until) {
+                    break;
+                }
+            }
+        }
+    }
+
     fn say_the_shape_is_read(&mut self) {
         if self.painting.waiting.said.is_some() {
             return;
@@ -428,6 +455,49 @@ mod tests {
         let after = shown(&mut app);
         set_relief_in_background(false);
         assert!(after > 0, "nothing was shown once the shape was read");
+    }
+
+    /// A project with a wash in it, opened, is right in its first picture:
+    /// it pools as set, no film waits for the shape, and the frames after
+    /// change no colour (issue 800: it was drawn flat, by the usual reach,
+    /// and put right a brick a frame for seconds).
+    #[test]
+    fn a_project_opened_is_drawn_with_its_films_pooled() {
+        use crate::message::{LayersMessage, PaintingMessage};
+        let mut app = crate::app::test_support::app_of_its_own_over(6.0);
+        update(&mut app, Message::Painting(PaintingMessage::PoolingReach(2.0)));
+        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Layers(LayersMessage::Added));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
+        stroke(&mut app);
+        // Last: a tool picked sets the blend of the layer in hand.
+        let wash = hani_core::paint::layers::Blend::Wash;
+        update(&mut app, Message::Layers(LayersMessage::Blended(1, wash)));
+        let directory = crate::app::test_support::Scratch::new("films-at-open");
+        let path = directory.join("washed.hani");
+        let mut bytes = Vec::new();
+        hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+
+        let shown = |app: &Hani| -> Vec<Rgba> {
+            let volume = app.doc.active_volume();
+            painted_cells(app).iter().map(|(at, _)| volume.display_paint().at(*at)).collect()
+        };
+        set_relief_in_background(true);
+        app.open_project(&path);
+        assert!(app.status.starts_with("opened"), "{}", app.status);
+        let volume = app.doc.active_volume();
+        let stack = volume.layer_stack();
+        let (meta, paint) = &stack[1];
+        assert!(meta.blend == wash && !paint.is_empty(), "there is no wash to see");
+        assert_eq!(volume.pooling_reach(), 2.0, "first drawn by another reach");
+        assert!(!volume.films_wait_for_relief(), "first drawn flat");
+        let first = shown(&app);
+        settle(&mut app);
+        let settled = shown(&app);
+        set_relief_in_background(false);
+        assert!(first == settled, "the frames after the first changed its colours");
     }
 
     /// Entering Paint asks for the shape of every body ahead of the first

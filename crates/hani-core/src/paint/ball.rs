@@ -121,6 +121,7 @@ use std::sync::{Arc, Mutex};
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
+use web_time::{Duration, Instant};
 
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::paint::far_field::{
@@ -301,6 +302,36 @@ impl Relief {
         let since = closing.invalidations();
         let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
         closing.file(built, since);
+    }
+
+    /// The same, as much of it as is done by `until`: whether that was all.
+    /// In batches ([`next_batch`]), each a flood of its own, as a flood
+    /// once begun is not stopped.
+    #[debug_ensures(ret == self.missing(radius_mm, regions).is_empty())]
+    fn cover_until(
+        &mut self,
+        volume: &Volume,
+        radius_mm: f32,
+        regions: &[Region],
+        until: Instant,
+    ) -> bool {
+        let mut missing = self.missing(radius_mm, regions);
+        let mut batch = FIRST_BATCH;
+        while !missing.is_empty() {
+            let began = Instant::now();
+            if batch == 0 || began >= until {
+                return false;
+            }
+            let rest = missing.split_off(batch.min(missing.len()));
+            let closing = self.closing_mut(radius_mm);
+            let since = closing.invalidations();
+            let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
+            closing.file(built, since);
+            let left = until.saturating_duration_since(Instant::now());
+            batch = next_batch(missing.len(), began.elapsed(), left);
+            missing = rest;
+        }
+        true
     }
 
     /// Every chunk whose nodes can have changed with a change to the field
@@ -581,8 +612,35 @@ impl ReliefCache {
     }
 }
 
+/// How many chunks are worked out first where there is a time to be done
+/// by, to tell the pace from ([`Relief::cover_until`]).
+const FIRST_BATCH: usize = 64;
+
+/// How long a batch after the first is to take, at the pace of the one
+/// before it.
+const A_BATCH: Duration = Duration::from_millis(100);
+
+/// How many chunks to work out next, where the last `done` of them took
+/// `took` and there is `left` to go: none when there is no time. What one
+/// costs goes up steeply from the end of a body into its folds, so the
+/// pace is believed for a tenth of a second and for twice as many, no
+/// more. (Believed for all that was left, folds given one second took 3 to
+/// 29, measured; so held, 1.7 at the most.)
+#[debug_ensures(ret <= done * 2)]
+fn next_batch(done: usize, took: Duration, left: Duration) -> usize {
+    if left.is_zero() {
+        return 0;
+    }
+    let each = took.as_secs_f64() / done as f64;
+    ((left.min(A_BATCH).as_secs_f64() / each) as usize).clamp(1, done * 2)
+}
+
 /// How many bricks a film waited in a frame marks to be put together
-/// again once their relief arrives.
+/// again once their relief arrives. One fills what a frame has: over two
+/// washes and a glaze it took a median 7 ms across 12 threads and two
+/// took 19, measured on a busy machine (the example `films_at_open`).
+/// So a whole model is not left to this
+/// ([`Volume::read_the_shape_for_films`]).
 const RESTACK_A_FRAME: usize = 1;
 
 /// How long a frame may spend copying the field for work sent off: at 2
@@ -708,6 +766,24 @@ impl Volume {
             };
             self.relief_cache().work().ask(radius, missing, false);
         }
+    }
+
+    /// Work out here and now the relief every film of this body is put
+    /// together from, before the first picture of a body that was just
+    /// opened, so that its films are not drawn flat and put right after
+    /// (issue 800). As much of it as is done by `until`: whether that was
+    /// all. The rest is asked for by the picture, as ever.
+    pub fn read_the_shape_for_films(&self, until: Instant) -> bool {
+        let pooled = self.layers().pooled_bricks(self.paint());
+        if pooled.is_empty() {
+            return true;
+        }
+        let regions: Vec<Region> =
+            pooled.into_iter().map(|coord| region_of(coord, self.voxel_size())).collect();
+        let cache = self.relief_cache();
+        let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let relief = Arc::make_mut(self.kept_relief(&mut kept));
+        relief.cover_until(self, self.pooling_reach(), &regions, until)
     }
 
     /// Whether a film was put together before the relief under it was
@@ -959,7 +1035,7 @@ impl Volume {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let began = web_time::Instant::now();
+            let began = Instant::now();
             while let Some(coord) = copying.todo.pop() {
                 self.copy_field_brick(&mut copying.field, coord);
                 if began.elapsed() >= COPY_A_FRAME {
@@ -1033,7 +1109,7 @@ impl Volume {
         };
         self.relief_cache().keep(Some(Arc::new(freshened)));
         let reach_mm = reach_for(self.pooling_reach(), self.voxel_size()) * 2.0;
-        let near = self.painted_near_touched(reach_mm);
+        let near = self.films_near_touched(reach_mm);
         self.relief_cache().work().waiting_bricks.extend(near);
     }
 
@@ -1080,13 +1156,8 @@ impl Volume {
     pub(crate) fn relief_for_film(&self, mut wanted: Vec<BrickCoord>) -> Arc<Relief> {
         wanted.sort_unstable_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
         let radius = self.pooling_reach();
-        let regions: Vec<Region> = wanted
-            .iter()
-            .map(|coord| {
-                let (lo, hi) = brick_region(*coord, self.voxel_size());
-                Region { lo, hi }
-            })
-            .collect();
+        let regions: Vec<Region> =
+            wanted.iter().map(|coord| region_of(*coord, self.voxel_size())).collect();
         if !relief_in_background() {
             if regions.is_empty() {
                 return self.relief_as_kept();
@@ -1166,6 +1237,12 @@ fn brick_region(coord: BrickCoord, voxel: f32) -> (Vec3, Vec3) {
     (lo - Vec3::splat(band), hi + Vec3::splat(band))
 }
 
+/// [`brick_region`] as a box to ask the relief over.
+fn region_of(coord: BrickCoord, voxel: f32) -> Region {
+    let (lo, hi) = brick_region(coord, voxel);
+    Region { lo, hi }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1216,6 +1293,24 @@ mod tests {
     /// What a ball of `radius` reads at one point, worked out there alone.
     fn rolled_at(volume: &Volume, radius: f32, at: Vec3) -> Rolled {
         relief_round(volume, radius, &[at], 0.0).rolled(at, radius)
+    }
+
+    /// The pace of a batch is believed for a tenth of a second and for twice
+    /// as many chunks, whatever time there is, and nothing is begun with
+    /// none left.
+    #[test]
+    fn a_batch_is_held_to_its_time_and_to_twice_the_last() {
+        let ms = Duration::from_millis;
+        assert_eq!(next_batch(64, ms(1), ms(900)), 128, "a cheap one is followed by twice as many");
+        assert_eq!(
+            next_batch(1000, ms(100), ms(900)),
+            1000,
+            "at its pace, for a tenth of a second"
+        );
+        assert_eq!(next_batch(1000, ms(400), ms(900)), 250, "a dear one is followed by fewer");
+        assert_eq!(next_batch(1000, ms(100), ms(50)), 500, "and no more than there is time for");
+        assert_eq!(next_batch(64, ms(1), Duration::ZERO), 0, "nothing with no time left");
+        assert_eq!(next_batch(1, ms(400), ms(900)), 1, "but always one while there is");
     }
 
     /// What lets the tests here read a relief worked out round their points

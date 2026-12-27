@@ -964,10 +964,9 @@ impl Volume {
         }
         let shaped = self.layers.reads_the_shape();
         let relief = shaped.then(|| {
-            let painted: FxHashSet<BrickCoord> =
-                self.layers.painted_bricks(&self.paint).into_iter().collect();
+            let pooled = self.layers.pooled_bricks(&self.paint);
             let wanted: Vec<BrickCoord> =
-                self.dirty.iter().copied().filter(|coord| painted.contains(coord)).collect();
+                self.dirty.iter().copied().filter(|coord| pooled.contains(coord)).collect();
             self.relief_for_film(wanted)
         });
         let coords: Vec<BrickCoord> = self.dirty.iter().copied().collect();
@@ -1105,19 +1104,20 @@ impl Volume {
         Some(out)
     }
 
-    /// Mark for putting together again every brick a layer has paint in
+    /// Mark for putting together again every brick a film lies in
     /// within `reach_mm` of a brick of the field written since the relief
     /// was last built, and forget them.
     pub(crate) fn restack_near_touched(&mut self, reach_mm: f32) {
-        for coord in self.painted_near_touched(reach_mm) {
+        for coord in self.films_near_touched(reach_mm) {
             self.mark_brick_and_neighbours_dirty(coord);
         }
     }
 
-    /// Every brick a layer has paint in within `reach_mm` of a brick of the
-    /// field written since the relief was last built; the written ones are
-    /// forgotten.
-    pub(crate) fn painted_near_touched(&mut self, reach_mm: f32) -> Vec<BrickCoord> {
+    /// Every brick a layer that pools has paint in within `reach_mm` of a
+    /// brick of the field written since the relief was last built; the
+    /// written ones are forgotten. Only those: one with other paint alone
+    /// would wait for a relief that no picture asks for.
+    pub(crate) fn films_near_touched(&mut self, reach_mm: f32) -> Vec<BrickCoord> {
         if self.field_touched.is_empty() {
             return Vec::new();
         }
@@ -1134,7 +1134,7 @@ impl Volume {
             }
         }
         self.layers
-            .painted_bricks(&self.paint)
+            .pooled_bricks(&self.paint)
             .into_iter()
             .filter(|coord| near.contains(coord))
             .collect()
