@@ -21,7 +21,9 @@ macro_rules! repository {
 }
 pub(crate) use repository;
 
-/// Where a user is sent to get a build.
+/// Where a user is sent to get a build: the newest release, which is what a
+/// copy is offered. Never the rolling beta's page, whose packages are of a
+/// build nobody signed and no copy is offered.
 ///
 /// Here rather than in the updater for the reason above: this is one of the
 /// prefixes [`may_be_opened`] admits, and a URL that lives apart from the rule
@@ -29,7 +31,7 @@ pub(crate) use repository;
 /// `update_check.rs` until the updater replaced that module, and moving it was
 /// not optional -- the allowlist and its test both read it, so deleting the old
 /// module without moving this first does not compile.
-pub const RELEASE_PAGE: &str = concat!(repository!(), "/releases/tag/beta");
+pub const RELEASE_PAGE: &str = concat!(repository!(), "/releases/latest");
 
 /// The project's own repository, linked from the welcome screen and from
 /// Help.
@@ -181,7 +183,10 @@ mod tests {
         assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt/../other"));
         assert!(may_be_opened(&format!("{NEW_ISSUE}?title=a&body=b")));
         assert!(!may_be_opened(&format!("{NEW_ISSUE}s/../../x")));
-        assert!(!may_be_opened("https://github.com/someone/else/releases/tag/beta"));
+        assert!(!may_be_opened("https://github.com/someone/else/releases/latest"));
+        assert!(!may_be_opened(&format!("{RELEASE_PAGE}/x")));
+        assert_eq!(RELEASE_PAGE, "https://github.com/DanielJoyce/hanisculpt/releases/latest");
+        assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt/releases/tag/beta"));
         assert!(!may_be_opened("https://tinkeratlas.com/"));
         assert!(open_in_browser("https://evil.example/phish").is_err());
         assert!(opened().is_empty(), "a refused link reached the opener");

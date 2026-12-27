@@ -735,11 +735,11 @@ impl Hani {
             Some(offer) => {
                 let busy = self.downloading_update || self.installing_update;
                 let label = if self.installing_update {
-                    format!("Installing build {}…", offer.build)
+                    format!("Installing {}…", offer.name())
                 } else if self.downloading_update {
-                    format!("Downloading build {}…", offer.build)
+                    format!("Downloading {}…", offer.name())
                 } else if self.downloaded_update.is_some() {
-                    format!("Install build {} and restart", offer.build)
+                    format!("Install {} and restart", offer.name())
                 } else {
                     format!("{}. Get it", offer.headline())
                 };

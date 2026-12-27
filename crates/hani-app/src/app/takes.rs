@@ -403,9 +403,9 @@ impl ToolInHand {
             }
             // `app/decal.rs`: a dab twice the radius; the opacity only
             // through a stamp's paint: a picture in its own colours is not
-            // weighed, and no decal is mirrored (issue 448).
+            // weighed (issue 448).
             ToolInHand::Decal { as_stamp } => {
-                Reads { radius: true, weight: as_stamp, lazy: true, ..nothing }
+                Reads { radius: true, weight: as_stamp, symmetry: true, lazy: true, ..nothing }
             }
             // The picture's own size, set down once where pressed.
             ToolInHand::Stamp => Reads { symmetry: true, stamp: true, ..nothing },

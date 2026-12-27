@@ -21,10 +21,15 @@
 //! dab again, larger or turned, at every move of the pointer while the
 //! button is down, and what is left when it comes up is one dab. See
 //! `app/decal.rs`.
+//!
+//! Under a symmetry a dab is several, the one aimed and its twins
+//! ([`Dab::twins`]), laid together: a voxel that more than one reaches is
+//! given to one of them (`Dab::holds`), and not laid one after the other,
+//! which would have the last rub out the others where they meet (issue 448).
 
 use glam::{IVec3, Vec2, Vec3};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use contracts::debug_requires;
 
@@ -33,6 +38,7 @@ use super::field::{PaintField, Rgba, bricks_between};
 use super::stroke::{Lays, Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::brush::facing::speaks;
+use crate::brush::{Flip, Twins};
 use crate::mask::free;
 use crate::volume::Volume;
 use crate::volume::plan::{Visit, visits_of};
@@ -113,6 +119,33 @@ pub struct Dab {
 }
 
 impl Dab {
+    /// The dab and each of its copies under a symmetry, its own first and
+    /// untouched. A copy across a plane is the mirror image of the picture,
+    /// as a stroke's twin is of the stroke.
+    pub fn twins(&self, twins: &Twins) -> Vec<Dab> {
+        std::iter::once(*self)
+            .chain(twins.copies().iter().map(|flip| self.carried(*flip)))
+            .collect()
+    }
+
+    fn carried(&self, flip: Flip) -> Dab {
+        Dab {
+            at: flip.point(self.at),
+            along: flip.direction(self.along),
+            right: flip.direction(self.right),
+            up: flip.direction(self.up),
+            ..*self
+        }
+    }
+
+    /// How firmly this dab holds a voxel its twins reach too, where it is
+    /// `amount` strong at `uv`: by its strength, and between two as strong
+    /// the nearer. Of the place on the picture alone, so that the two sides
+    /// of a mirror decide alike and the seam is on the plane.
+    fn holds(uv: Vec2, amount: f32) -> f32 {
+        amount * (1.0 - uv.distance(Vec2::splat(0.5)))
+    }
+
     /// Where on the picture a point of the world is, (u, v), or `None` off
     /// it.
     fn uv(&self, picture: &Picture, offset: Vec3) -> Option<Vec2> {
@@ -209,18 +242,31 @@ impl Dab {
         self.at + self.right * flat.x + self.up * flat.y
     }
 
-    /// The box of voxels it can reach.
-    pub fn reach(&self, picture: &Picture, voxel_size: f32) -> (IVec3, IVec3) {
-        self.reach_of(picture.aspect(), voxel_size)
-    }
-
-    /// [`Self::reach`] for a picture `aspect` tall for each unit wide.
+    /// The box of voxels it can reach with a picture `aspect` tall for each
+    /// unit wide.
     fn reach_of(&self, aspect: f32, voxel_size: f32) -> (IVec3, IVec3) {
         let half = self.size * 0.5 * (1.0 + aspect).max(1.0);
         let lo = ((self.at - Vec3::splat(half)) / voxel_size).floor().as_ivec3();
         let hi = ((self.at + Vec3::splat(half)) / voxel_size).ceil().as_ivec3();
         (lo, hi)
     }
+}
+
+/// A dab that may reach a brick: the way it looks, a unit long, and the box
+/// of voxels it can reach.
+struct Reaching<'a> {
+    dab: &'a Dab,
+    along: Vec3,
+    lo: IVec3,
+    hi: IVec3,
+}
+
+/// The box round all that `dabs` can reach.
+fn reach_of_all(dabs: &[Dab], aspect: f32, voxel_size: f32) -> (IVec3, IVec3) {
+    dabs.iter()
+        .map(|dab| dab.reach_of(aspect, voxel_size))
+        .reduce(|(lo, hi), (from, to)| (lo.min(from), hi.max(to)))
+        .unwrap_or((IVec3::ZERO, IVec3::ZERO))
 }
 
 /// What each voxel of a brick takes of a dab, one entry a voxel of the
@@ -234,29 +280,32 @@ type BrickTakes<T> = Vec<T>;
 type SlotTake = ([u8; 3], f32, f32);
 
 impl Volume {
-    /// Dab `picture` as `dab` says, over the paint as it was before the
-    /// stroke. Every voxel of `also` it does not reach is given that paint
-    /// back. Returns the box it reached, for the next dab of the same
-    /// gesture to pass as `also`.
+    /// Dab `picture` as `dabs` say, a dab and its twins ([`Dab::twins`]),
+    /// over the paint as it was before the stroke. Every voxel of `also`
+    /// they do not reach is given that paint back. Returns the box they
+    /// reached, for the next dab of the same gesture to pass as `also`.
+    #[debug_requires(!dabs.is_empty())]
     pub fn dab(
         &mut self,
         picture: &Picture,
-        dab: &Dab,
+        dabs: &[Dab],
         also: Option<(IVec3, IVec3)>,
     ) -> (IVec3, IVec3) {
-        let (lo, hi) = dab.reach(picture, self.voxel_size());
+        let (lo, hi) = reach_of_all(dabs, picture.aspect(), self.voxel_size());
         let takes = self.dab_takes(
-            dab,
+            dabs,
             picture.aspect(),
-            (lo, hi),
             (Lays::Colour([0; 3]), 0.0),
-            |uv, facing| {
+            |dab, uv| dab.shows(picture, uv).1,
+            |dab, uv, facing| {
                 let laid_here = dab.take(picture, uv, facing);
                 (laid_here.1 > 1e-3).then_some(laid_here)
             },
         );
-        let opacity = dab.stamp.map_or(1.0, |pigment| pigment.opacity);
-        let mode = dab.stamp.map_or(Mode::Paint, |pigment| pigment.mode);
+        // Twins are of one paint.
+        let stamp = dabs[0].stamp;
+        let opacity = stamp.map_or(1.0, |pigment| pigment.opacity);
+        let mode = stamp.map_or(Mode::Paint, |pigment| pigment.mode);
         let done = self.lay_takes((lo, hi), takes, |(lays, take), before, free| {
             if take <= 0.0 {
                 return before;
@@ -289,8 +338,9 @@ impl Volume {
     /// must be made before it.
     #[debug_requires(inks.len() >= slots.colours.len())]
     #[debug_requires(inks.iter().all(|ink| self.layers().index_of(ink.layer).is_some()))]
-    pub fn dab_slots(&mut self, slots: &Slots, inks: &[SlotInk], dab: &Dab) -> (IVec3, IVec3) {
-        let (lo, hi) = dab.reach_of(slots.aspect(), self.voxel_size());
+    #[debug_requires(!dabs.is_empty())]
+    pub fn dab_slots(&mut self, slots: &Slots, inks: &[SlotInk], dabs: &[Dab]) -> (IVec3, IVec3) {
+        let (lo, hi) = reach_of_all(dabs, slots.aspect(), self.voxel_size());
         // Each slot's layer by its place in the stack, bottom first.
         let inks = &inks[..slots.colours.len()];
         let mut places: Vec<usize> =
@@ -305,12 +355,16 @@ impl Volume {
             })
             .collect();
         for (group, place) in places.iter().enumerate() {
+            // Which twin a voxel is given to is asked of the whole picture
+            // and not of this layer's share, so that every layer says one.
             let takes = self.dab_takes(
-                dab,
+                dabs,
                 slots.aspect(),
-                (lo, hi),
                 ([0_u8; 3], 0.0, 0.0),
-                |uv, facing| slot_take(slots, inks, &group_of, group, uv, dab.edge(uv) * facing),
+                |dab, uv| dab.shows_slots(slots, inks, uv).1,
+                |dab, uv, facing| {
+                    slot_take(slots, inks, &group_of, group, uv, dab.edge(uv) * facing)
+                },
             );
             if takes.is_empty() {
                 continue;
@@ -341,10 +395,12 @@ impl Volume {
         (lo, hi)
     }
 
-    /// What each voxel a dab reaches takes, worked out a brick at a time
-    /// and the bricks across every core: `take` is asked where on the
-    /// picture a voxel is and how squarely the surface there faces the
-    /// view, and says what it takes, or `None` for nothing. A brick that
+    /// What each voxel a dab or a twin of it reaches takes, worked out a
+    /// brick at a time and the bricks across every core: `take` is asked
+    /// where on the picture a voxel is and how squarely the surface there
+    /// faces the view, and says what it takes, or `None` for nothing. Where
+    /// more than one of `dabs` reach a voxel, `amount`, how strong each is
+    /// there face on, decides which it is of (`Dab::holds`). A brick that
     /// is empty space, or solid or empty throughout, holds no paint and is
     /// passed over whole. The first version asked every voxel of the box
     /// round the picture, solid and empty alike, with the trilinear
@@ -352,27 +408,35 @@ impl Volume {
     /// `what_a_decal_costs` in the application.
     fn dab_takes<T: Copy + Send + Sync>(
         &self,
-        dab: &Dab,
+        dabs: &[Dab],
         aspect: f32,
-        (lo, hi): (IVec3, IVec3),
         nothing: T,
-        take: impl Fn(Vec2, f32) -> Option<T> + Sync,
+        amount: impl Fn(&Dab, Vec2) -> f32 + Sync,
+        take: impl Fn(&Dab, Vec2, f32) -> Option<T> + Sync,
     ) -> Vec<(BrickCoord, BrickTakes<T>)> {
         let voxel_size = self.voxel_size();
-        let along = dab.along.normalize_or_zero();
-        if along == Vec3::ZERO || dab.size <= 0.0 {
-            return Vec::new();
+        let mut near: FxHashMap<BrickCoord, Vec<Reaching>> = FxHashMap::default();
+        for dab in dabs {
+            let along = dab.along.normalize_or_zero();
+            if along == Vec3::ZERO || dab.size <= 0.0 {
+                continue;
+            }
+            let (lo, hi) = dab.reach_of(aspect, voxel_size);
+            for coord in bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+            {
+                near.entry(coord).or_default().push(Reaching { dab, along, lo, hi });
+            }
         }
-        let coords: Vec<BrickCoord> =
-            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
-        coords
-            .into_par_iter()
-            .filter_map(|coord| {
+        near.into_par_iter()
+            .filter_map(|(coord, near)| {
                 let values = match self.brick(coord)? {
                     Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
                     brick => brick,
                 };
                 let origin = coord.origin();
+                let (lo, hi) = near
+                    .iter()
+                    .fold((near[0].lo, near[0].hi), |(lo, hi), at| (lo.min(at.lo), hi.max(at.hi)));
                 let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
                 if from.cmpgt(to).any() {
                     return None;
@@ -393,28 +457,46 @@ impl Volume {
                             if !PaintField::paintable(distance) {
                                 continue;
                             }
-                            let offset = voxel.as_vec3() * voxel_size - dab.at;
-                            if offset.dot(along).abs() > dab.size * 0.5 {
-                                continue;
-                            }
-                            let Some(uv) = dab.uv_of(aspect, offset) else {
-                                continue;
-                            };
+                            let at = voxel.as_vec3() * voxel_size;
                             // The normal by central differences of the
                             // stored field: six voxels, where the
-                            // trilinear gradient blends forty-eight.
-                            let sample = |step: IVec3| self.sample_voxel(voxel + step);
-                            let normal = Vec3::new(
-                                sample(IVec3::X) - sample(-IVec3::X),
-                                sample(IVec3::Y) - sample(-IVec3::Y),
-                                sample(IVec3::Z) - sample(-IVec3::Z),
-                            )
-                            .normalize_or_zero();
-                            let facing = speaks(normal, -along);
-                            if facing <= 0.0 {
-                                continue;
+                            // trilinear gradient blends forty-eight. Asked
+                            // once, and only of a voxel a dab reaches.
+                            let normal = std::cell::LazyCell::new(|| {
+                                let sample = |step: IVec3| self.sample_voxel(voxel + step);
+                                Vec3::new(
+                                    sample(IVec3::X) - sample(-IVec3::X),
+                                    sample(IVec3::Y) - sample(-IVec3::Y),
+                                    sample(IVec3::Z) - sample(-IVec3::Z),
+                                )
+                                .normalize_or_zero()
+                            });
+                            let mut held: Option<(f32, &Dab, Vec2, f32)> = None;
+                            for Reaching { dab, along, .. } in &near {
+                                let offset = at - dab.at;
+                                if offset.dot(*along).abs() > dab.size * 0.5 {
+                                    continue;
+                                }
+                                let Some(uv) = dab.uv_of(aspect, offset) else {
+                                    continue;
+                                };
+                                let facing = speaks(*normal, -*along);
+                                if facing <= 0.0 {
+                                    continue;
+                                }
+                                // Alone, there is nothing to decide.
+                                let holds = if near.len() == 1 {
+                                    1.0
+                                } else {
+                                    Dab::holds(uv, amount(dab, uv) * facing)
+                                };
+                                if held.is_none_or(|(most, ..)| holds > most) {
+                                    held = Some((holds, dab, uv, facing));
+                                }
                             }
-                            if let Some(taken) = take(uv, facing) {
+                            if let Some((_, dab, uv, facing)) = held
+                                && let Some(taken) = take(dab, uv, facing)
+                            {
                                 takes[index] = taken;
                                 any = true;
                             }
@@ -635,7 +717,7 @@ mod tests {
     fn a_decal_lays_its_colours_on_the_surface_it_meets() {
         let mut volume = ball();
         volume.begin_stroke();
-        volume.dab(&red_square(), &front(6.0, None), None);
+        volume.dab(&red_square(), &[front(6.0, None)], None);
         assert_eq!(volume.paint().at(MIDDLE), [200, 20, 20, 255]);
         assert_eq!(volume.paint().at(-MIDDLE), BARE, "the back of the ball");
         assert_eq!(volume.paint().at(IVec3::new(0, 14, 13)), BARE, "outside the square");
@@ -656,7 +738,7 @@ mod tests {
         let blue = Pigment { lays: Lays::Colour([20, 40, 220]), opacity: 1.0, mode: Mode::Paint };
         let mut volume = ball();
         volume.begin_stroke();
-        volume.dab(&half, &front(8.0, Some(blue)), None);
+        volume.dab(&half, &[front(8.0, Some(blue))], None);
         assert_eq!(volume.paint().at(IVec3::new(-4, 0, 19)), [20, 40, 220, 255]);
         assert_eq!(volume.paint().at(IVec3::new(4, 0, 19)), BARE);
     }
@@ -668,9 +750,9 @@ mod tests {
         let mut volume = ball();
         let rim = IVec3::new(0, 6, 18);
         volume.begin_stroke();
-        let reached = volume.dab(&red_square(), &front(10.0, None), None);
+        let reached = volume.dab(&red_square(), &[front(10.0, None)], None);
         assert_ne!(volume.paint().at(rim), BARE);
-        volume.dab(&red_square(), &front(4.0, None), Some(reached));
+        volume.dab(&red_square(), &[front(4.0, None)], Some(reached));
         assert_eq!(volume.paint().at(rim), BARE, "the larger dab's rim stayed");
         assert_ne!(volume.paint().at(MIDDLE), BARE);
         let edit = volume.end_stroke().expect("a stroke");
@@ -685,7 +767,7 @@ mod tests {
         let (lo, hi) = (IVec3::splat(-30), IVec3::splat(30));
         volume.edit_mask(lo, hi, |_, at, _| if at.x > 0.0 { PROTECTED } else { 0 });
         volume.begin_stroke();
-        volume.dab(&red_square(), &front(8.0, None), None);
+        volume.dab(&red_square(), &[front(8.0, None)], None);
         assert_eq!(volume.paint().at(IVec3::new(4, 0, 19)), BARE);
         assert_ne!(volume.paint().at(IVec3::new(-4, 0, 19)), BARE);
     }

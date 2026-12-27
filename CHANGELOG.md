@@ -26,6 +26,127 @@ before it, see the
 
 An entry goes in a file of its own, `changelog.d/<ticket>.md`: a `### ` heading and its text.
 
+## 0.2.0 (2026-12-26)
+
+Much smaller project files, decals that follow symmetry, and a quicker *Move*. It has everything that was mended in 0.1.1.
+
+**Older files: a project saved in 0.1.0 or 0.1.1 does not open here.** Before you take this version, open each sculpt you want to keep in the one you have and export it as a mesh. That keeps its shape, and not its layers of paint or its mask. Nothing is changed or deleted: 0.1.1 still opens the file, and [can be downloaded again](https://github.com/DanielJoyce/hanisculpt/releases/tag/v0.1.1).
+
+**New**
+
+- With symmetry on, decals and stamps are laid on every side, mirrored and radial.
+
+**Better**
+
+- A project takes from about a tenth to under a half of the space it did, and saves and opens in less time. The same memory holds more undo steps.
+- *Move* with a large brush takes between a half and a seventh of the time.
+- You are offered releases, and no longer every beta in between.
+
+**Fixed**
+
+- If a save holds up closing and you choose *Keep waiting*, the card no longer comes back when you ask for *New* or *Open*.
+
+**Know before you start**
+
+- Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand. Neither Microsoft nor Apple has signed it: Windows warns you, and macOS says it is damaged, which it is not. [What to do about each](https://github.com/DanielJoyce/hanisculpt#what-works-on-which-platform).
+
+### Older files: a `.hani` saved by an earlier build does not open
+
+A `.hani` saved by an earlier build will not open in this one: the message
+says that an older build made it, and the file stays as it is. Three kinds of
+file are meant:
+
+- **Your sculpts.** To carry one over, export it as a mesh from the earlier
+  build before you update. That keeps its shape, and not its layers, its mask
+  or its bodies' names.
+- **The copy an earlier build kept against a crash.** It is not offered by
+  **File > Recover**. It is renamed `autosave-unreadable-1.hani` (the next free
+  number) in its folder, and the status line says where. The earlier build
+  opens it.
+- **Models kept with *Add body*,** and any added from a HaniSculpt file. They
+  have to be added again. Models added from an OBJ, an STL or a 3MF are not
+  touched.
+
+In a browser you cannot export first, since the page always loads the newest
+build. A sculpt kept there is not lost: *Download* it from *Sculpts in this
+browser*, and open it in an earlier build on the desktop, which can export it.
+
+What it is for: a sculpt's file wrote every part of the surface out in full,
+though most of what it wrote was empty space or solid. It is packed now, and
+comes back exactly as it was. The sculpts measured take from about a tenth of
+the space they did, for a plain one, to under a half, for one painted all
+over, and save and open in less time. Undo keeps its steps packed the same way,
+so the same memory holds more of them.
+
+### Changed: an update is named by its version
+
+The update on offer is called by its version and its build,
+*0.2.0 (build 1252)*, and so is the beta on its download page.
+
+### Fixed: a card you put away stays away
+
+If a save holds up closing and you choose *Keep waiting*, asking for *New* or
+*Open* no longer brings the card back. Asking to close again does.
+
+### Changed: updates are releases
+
+An installed copy is offered the next release, and no longer every beta in
+between. A copy of the beta is offered the first release made after it, and not
+one that is older; a newer beta is downloaded by hand. The link beside an offer
+opens the newest release's page.
+
+### Changed: Move is quicker with a large brush
+
+Dragging the surface with a large *Move* brush takes between a half and a
+seventh of the time it did, over a mask as well.
+
+### Added: decals and stamps are mirrored
+
+With symmetry on, the *Decal* touch draws and presses its picture on every
+side, mirrors and radial copies alike. Across a mirror the picture is its own
+mirror image, so lettering reads backwards there. One undo takes them all back.
+
+## 0.1.1 (2026-12-25)
+
+Mends for 0.1.0, most of them for working with *Perspective* off (the key **O**), where some tools did not do what the screen showed. Nothing new is in it. What comes next is in the beta.
+
+**Older files:** projects saved in 0.1.0 open here, and what is saved here opens in 0.1.0.
+
+**Fixed**
+
+- With Perspective off, a decal or a stamp is laid as it is drawn while you drag it. It was tilted, and laid askew.
+- With Perspective off, the airbrush sprays the size you set at any zoom, and the floor, reference pictures and the gizmo's rings are drawn whole.
+- The brush's ring stays under the pointer when you switch Perspective or change the field of view.
+- Gizmo rings that are seen edge on no longer take a press and do nothing.
+
+**Know before you start**
+
+- Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand. Neither Microsoft nor Apple has signed it: Windows warns you, and macOS says it is damaged, which it is not. [What to do about each](https://github.com/DanielJoyce/hanisculpt#what-works-on-which-platform).
+- **This version is offered every beta that follows,** until releases have updates of their own. *Check for updates* in the Help menu turns that off.
+- **The betas have a new project file:** they do not open a project saved here, and this version does not open one saved in them. Finish or export what you have before you take one.
+
+### Fixed: decals with *Perspective* off
+
+A decal or a stamp of the *Decal* touch went on flipped, skewed or squashed
+to a line when *Perspective* was off in the View menu. It now goes on as it is
+dragged, in either view.
+
+### Fixed: gizmo rings that did nothing
+
+A ring of the gizmo seen edge on, as from a face of the navigation cube, could be pressed and did not turn, and covered the handles behind it. It is not shown from there, and those handles can be reached.
+
+### Fixed: the brush's ring after the view changes
+
+Switching Perspective or changing the field of view leaves the brush's ring under the pointer. It stayed behind until the pointer moved.
+
+### Fixed: the floor and reference pictures cut off with Perspective off
+
+With Perspective off, parts of the floor, of a reference picture and of the gizmo's rings could be missing. They are drawn whole.
+
+### Fixed: the airbrush with Perspective off
+
+With Perspective off, the airbrush's spot is the size you set, at any zoom. It was drawn narrower or wider than the brush's ring as you zoomed.
+
 ## 0.1.0 (2026-12-25)
 
 The first named release of HaniSculpt: a free, open-source sculpting and painting application for people who print what they make. It works in solid material, so a sculpt has no shell to tear, and a cut closes itself.
@@ -91,6 +212,16 @@ build, the lighting file from before each preset kept a rig of its own, a
 rack's varnishes kept as the index's white and grey paints, and a key put
 on one of the shape buttons from before *Simple shapes*. None of those
 files is changed or removed.
+
+### Fixed: two autosaves that would not open are both kept, on Windows
+
+On Windows, an autosave that could not be read and held just what an earlier one
+did was left at its own name, and the autosave went to another. It is now kept
+under a name of its own, as on Linux. Nothing was lost or written over before.
+
+Where a folder has the name of the file a save writes first, the save goes on
+under another name on Windows too. It used to say that the folder you save in
+could not be written.
 
 ### Fixed: undo after a new working size put a model back at its old size
 

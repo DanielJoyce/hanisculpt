@@ -138,6 +138,10 @@ core-foundation.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys.workspace = true
+# Whether two names are one file (`files/replacing.rs`, issue 779), which the
+# standard library does not say on Windows. It and its one dependency,
+# `winapi-util`, were in the lock file already.
+same-file = "1.0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Our own, over libc, in place of the `evdev` crate. See `crates/hani-evdev`.

@@ -595,7 +595,7 @@ impl StampGesture {
                             BrickVerdict::Skip
                         }
                     },
-                    |coord, lines| leave_what_no_stamp_is_over(last, coord, lines, voxel_size),
+                    |coord, _, lines| leave_what_no_stamp_is_over(last, coord, lines, voxel_size),
                     |voxel, _, _, _| locked.get(voxel),
                 );
             }
@@ -819,7 +819,7 @@ impl StampGesture {
                 },
                 // And of those bricks, the voxels under this press's stamps
                 // or the last's.
-                |coord, lines| leave_what_no_stamp_is_over(stamps, coord, lines, voxel_size),
+                |coord, _, lines| leave_what_no_stamp_is_over(stamps, coord, lines, voxel_size),
                 edit,
             );
         }

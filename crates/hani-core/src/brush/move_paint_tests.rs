@@ -49,7 +49,7 @@ fn move_by(volume: &mut Volume, from: Vec3, steps: impl IntoIterator<Item = Vec3
         done.push((at, stroke.applied()));
         at += stroke.applied();
         stroke.carry_paint(BrushScratch::new().settle(volume));
-        stroke.end();
+        stroke.end(volume);
         volume.end_stroke();
     }
     done
@@ -139,7 +139,7 @@ fn what_is_left_over_goes_with_the_body_and_its_undo() {
         Vec3::ZERO,
     );
     stroke.drag_to(BrushScratch::new().settle(&mut volume), from + step * 9.0, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
     let edit = volume.end_stroke().expect("it moved");
     let after = volume.duplicated(IVec3::ZERO);
     let redo = volume.apply_edit(edit);
@@ -301,7 +301,7 @@ fn a_move_leaves_no_clay_at_the_edge_of_the_band() {
         stroke.begin(scratch.settle(&mut volume), &brush(), MIDDLE, symmetry, centre);
         stroke.drag_to(scratch.settle(&mut volume), MIDDLE + step, 1.0);
         let carried = stroke.carry_paint(scratch.settle(&mut volume));
-        stroke.end();
+        stroke.end(&mut volume);
         let edit = volume.end_stroke().expect("it moved");
         assert!(carried > 500, "{what}: {carried}");
         for (index, layer) in volume.layer_fields().into_iter().enumerate() {
@@ -347,4 +347,54 @@ fn many_large_moves_leave_the_paint_whole_and_its_edge_where_it_was() {
         let most = if ends { judged / 50 } else { 0 };
         assert!(wrong <= most, "the paint ends: {ends}, {wrong} of {judged} are wrong");
     }
+}
+
+/// What the paint is out by is written once, as a lock is let go: by the end
+/// of the gesture, and by the lock that follows one. By the surface it is, in
+/// this gesture, what writing it at every event left. It need not be in all: a
+/// voxel that an event took out of the band kept what that event wrote, and the
+/// locks after it could read that and bring it to the surface.
+#[test]
+fn what_is_left_over_is_written_once_a_lock() {
+    let at = Vec3::new(45.0, TOP, 48.0);
+    let gesture = |at_every_event: bool| {
+        let mut volume = plain();
+        volume.begin_stroke();
+        let (mut stroke, mut scratch) = (MoveStroke::new(), BrushScratch::new());
+        let second = at + Vec3::new(4.3, 1.6, 0.0);
+        for (from, by) in [(at, Vec3::new(4.3, 1.6, 0.0)), (second, Vec3::new(-1.2, 0.7, 2.4))] {
+            stroke.begin(scratch.settle(&mut volume), &brush(), from, Symmetry::OFF, Vec3::ZERO);
+            for share in [0.4, 1.3, 1.0] {
+                stroke.drag_to(scratch.settle(&mut volume), from + by * share, 1.0);
+                if at_every_event {
+                    stroke.leave_the_drift(&mut volume);
+                }
+            }
+        }
+        stroke.end(&mut volume);
+        volume.end_stroke();
+        volume
+    };
+    let (once, often) = (gesture(false), gesture(true));
+    let (lo, hi) = (IVec3::new(20, 34, 24), IVec3::new(75, 48, 72));
+    let held = [&once, &often].map(|volume| {
+        let mut held = crate::paint::drift::DriftRegion::default();
+        volume.drift.lock(lo, hi, &mut held);
+        held
+    });
+    let mut drifted = 0;
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for voxel in (lo.x..=hi.x).map(|x| IVec3::new(x, y, z)) {
+                if once.sample_voxel(voxel).abs() < 2.0 {
+                    let paints = [&once, &often].map(|volume| volume.paint().at(voxel));
+                    assert_eq!(paints[0], paints[1], "the paint at {voxel}");
+                    let [one, other] = held.each_ref().map(|held| held.at(voxel));
+                    assert_eq!(one, other, "what is left over at {voxel}");
+                    drifted += usize::from(one != Vec3::ZERO);
+                }
+            }
+        }
+    }
+    assert!(drifted > 500, "{drifted} drifted");
 }

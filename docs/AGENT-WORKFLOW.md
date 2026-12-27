@@ -21,6 +21,9 @@ that went wrong.
 | `scripts/gate_names.py` | script | which test binaries have a test of a name, read from the sources; `gate.sh --tests` builds those |
 | `scripts/changelog.py` | script | puts the entries of `changelog.d/` together: for the notes of the `beta`, and into `CHANGELOG.md` at a release; in CI, says whether the version is one the branch may have |
 | `scripts/draft_release.py` | script | in `release.yml` on a release branch: whether the commit may be released, and the draft of it |
+| `scripts/publish-payloads.sh` | script | in `sign-published.yml`, after the maintainer's Publish: whether the release is the newest and is what the release workflow made, and its three programs onto the `beta` page |
+| `scripts/sign-release.sh` | script | after that: signs `latest.conf`, which every installed copy reads; by hand, a rollback |
+| `scripts/test-sign-release.sh` | script | the rules of those two, tried on a toy release; needs minisign 2, so it is not in the gate |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
 | `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |
@@ -299,7 +302,8 @@ file made and taken away again meanwhile is not seen by either.
   repeats a run with the scripts of its own commit. Those of run 215 and
   after, up to that merge, sign whatever build they are given above the live
   manifest, and every copy would go back to it. A later run that is old stops
-  by itself.
+  by itself. Nor is any run from before issue 728 was done: the newest of them
+  would sign its rolling build, which only a release is now.
 - **A ticket is read against `main` before it is picked.** A ticket here
   is often left open after the fault in its title was mended (277 stayed
   open after pull request 280 merged), and many were read from the code as

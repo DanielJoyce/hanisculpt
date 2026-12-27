@@ -18,7 +18,8 @@
 //!
 //! **What a recording holds**: the pointer events of the viewport, where the
 //! frames fell between them, and at every press of the left button the
-//! camera and the brush in hand by its name, its size and its strength.
+//! camera, its lens among it, and the brush in hand by its name, its size
+//! and its strength.
 //! Events a frame are kept as they were, because how many events arrive
 //! between two frames is part of what is being measured.
 //!
@@ -39,10 +40,11 @@ use iced::{Task, Vector};
 
 use super::phases::{self, Frame};
 use super::{DragKind, Hani};
+use crate::camera::Lens;
 use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
 
 /// The first line of a recording.
-const HEADING: &str = "hani-stroke 1";
+const HEADING: &str = "hani-stroke 2";
 
 /// Frames drawn before a replay begins, so that the model it plays on has
 /// been meshed, taken in by the renderer and drawn.
@@ -61,6 +63,7 @@ pub(super) enum Step {
         yaw: f32,
         pitch: f32,
         roll: f32,
+        lens: Lens,
     },
     /// The brush in hand at a press.
     Brush {
@@ -207,9 +210,13 @@ impl Step {
                 size[0],
                 size[1]
             ),
-            Step::Camera { target, distance, yaw, pitch, roll } => format!(
-                "camera {} {} {} {distance} {yaw} {pitch} {roll}",
-                target.x, target.y, target.z
+            Step::Camera { target, distance, yaw, pitch, roll, lens } => format!(
+                "camera {} {} {} {distance} {yaw} {pitch} {roll} {} {}",
+                target.x,
+                target.y,
+                target.z,
+                lens.fov_y,
+                flag(lens.orthographic)
             ),
             Step::Brush { radius, strength, name } => format!("brush {radius} {strength} {name}"),
         }
@@ -265,8 +272,16 @@ impl Step {
                 Step::Pointer(Pointed::Touch { finger, phase, at: [x, y], size: [w, h] })
             }
             "camera" => {
-                let [x, y, z, distance, yaw, pitch, roll] = numbers(&mut words)?;
-                Step::Camera { target: Vec3::new(x, y, z), distance, yaw, pitch, roll }
+                let [x, y, z, distance, yaw, pitch, roll, fov_y, orthographic] =
+                    numbers(&mut words)?;
+                Step::Camera {
+                    target: Vec3::new(x, y, z),
+                    distance,
+                    yaw,
+                    pitch,
+                    roll,
+                    lens: Lens { fov_y, orthographic: orthographic != 0.0 },
+                }
             }
             "brush" => {
                 let [radius, strength] = numbers(&mut words)?;
@@ -474,6 +489,7 @@ impl Hani {
                         yaw: self.camera.yaw,
                         pitch: self.camera.pitch,
                         roll: self.camera.roll,
+                        lens: self.camera.lens(),
                     },
                     Step::Brush {
                         radius: self.brush.radius,
@@ -580,8 +596,10 @@ impl Hani {
         match step {
             Step::Frame => {}
             Step::Pointer(pointed) => self.pointer_in(pointed.into()),
-            Step::Camera { target, distance, yaw, pitch, roll } => {
+            Step::Camera { target, distance, yaw, pitch, roll, lens } => {
                 self.flight = None;
+                // Before the distance, which a change of angle moves.
+                self.camera.set_lens(lens);
                 self.camera.target = target;
                 self.camera.distance = distance;
                 self.camera.yaw = yaw;
@@ -665,6 +683,7 @@ mod tests {
                     yaw: 0.5,
                     pitch: -0.25,
                     roll: 0.0,
+                    lens: Lens::of_degrees(30.0).orthographic(true),
                 },
                 Step::Brush { radius: 3.5, strength: 0.25, name: "CLAY STRIPS".to_string() },
                 Step::Pointer(Pointed::Modifiers { shift: true, control: false, alt: true }),
@@ -823,6 +842,62 @@ mod tests {
         );
     }
 
+    /// A Move lays its whole drag anew at each move, so of the moves of one
+    /// frame only the last is laid, and any that uses its lock up, from which
+    /// the next is taken. What it leaves is what a move a frame does.
+    #[test]
+    fn a_move_lays_the_last_drag_of_a_frame() {
+        // Out and round, in steps far under what a lock can be dragged.
+        let points: Vec<_> = (0..=48)
+            .map(|step| (step as f32, (step as f32 * 0.13).sin()))
+            .map(|(step, across)| [SIZE[0] / 2.0 + step * 1.5, SIZE[1] / 2.0 + across * 30.0])
+            .collect();
+        let dragged = |per_frame| {
+            let mut app = app();
+            drop(app.update(Message::BrushKindChanged(BrushKind::Move)));
+            drop(app.update(Message::BrushRadiusChanged(6.0)));
+            let frames = app.replay_now(Recording::drag(&points, SIZE, per_frame));
+            (app, frames.iter().map(|frame| frame.stamps).sum::<u32>())
+        };
+        let (one_a_frame, each) = dragged(1);
+        let (four_a_frame, fewer) = dragged(4);
+        let (differing, near) = fields_differ(&one_a_frame, &four_a_frame);
+        assert!(near > 1000, "the points compared miss the surface");
+        assert_eq!(differing, 0, "moves taken together left a different field");
+        assert!(fewer * 2 < each, "{fewer} drags laid for four moves a frame, {each} for one");
+        let (untouched, _) = fields_differ(&one_a_frame, &app());
+        assert!(untouched > 100, "the drag moved nothing");
+        assert_eq!(four_a_frame.history_stats.undo_entries, 1);
+    }
+
+    /// A drag left to a later move of its frame is laid at the frame's end
+    /// when no later one is taken, and at the stroke's when that is first.
+    #[test]
+    fn a_drag_left_to_a_later_move_is_not_lost() {
+        let on = |x: f32| PointerEvent::from(Pointed::Moved { at: [x, 300.0], size: SIZE });
+        let button = PointerButton::Left;
+        let moved = |left: bool| {
+            let mut app = app();
+            drop(app.update(Message::BrushKindChanged(BrushKind::Move)));
+            drop(app.update(Message::BrushRadiusChanged(6.0)));
+            app.on_pointer(on(400.0));
+            app.on_pointer(Pointed::Pressed { button, at: [400.0, 300.0], size: SIZE }.into());
+            app.batching = left;
+            app.on_pointer(on(412.0));
+            app.batching = false;
+            app
+        };
+        let laid = moved(false);
+        assert!(fields_differ(&laid, &app()).0 > 100, "the drag moved nothing");
+        let mut left = moved(true);
+        assert!(fields_differ(&left, &laid).0 > 100, "the fixture: it was laid at once");
+        left.end_the_frame();
+        assert_eq!(fields_differ(&left, &laid).0, 0, "the frame's end lost a drag");
+        let mut left = moved(true);
+        left.on_pointer(PointerEvent::Released { button });
+        assert_eq!(fields_differ(&left, &laid).0, 0, "the stroke's end lost a drag");
+    }
+
     /// Moves that are waiting for a frame come before whatever arrives
     /// next: a release with no frame since the press ends the stroke those
     /// moves drew, and does not lose them.
@@ -847,6 +922,7 @@ mod tests {
     /// The camera and the brush of a recording are taken up before its press.
     #[test]
     fn a_replay_takes_up_the_camera_and_the_brush() {
+        let lens = Lens::of_degrees(30.0).orthographic(true);
         let mut recording = Recording::drag(&ring(4, 30.0), SIZE, 1);
         let press = recording
             .steps
@@ -862,6 +938,7 @@ mod tests {
                     yaw: 0.75,
                     pitch: 0.25,
                     roll: 0.0,
+                    lens,
                 },
                 Step::Brush { radius: 4.5, strength: 0.25, name: "INFLATE".to_string() },
             ],
@@ -870,6 +947,7 @@ mod tests {
         let _ = app.replay_now(recording);
         assert_eq!(app.camera.yaw, 0.75);
         assert_eq!(app.camera.distance, 70.0);
+        assert_eq!(app.camera.lens(), lens);
         assert_eq!(app.brush.kind, BrushKind::Inflate);
         assert_eq!(app.brush.radius, 4.5);
         assert_eq!(app.brush.strength, 0.25);
@@ -979,12 +1057,16 @@ mod tests {
     fn feather_a_mask(volume: &mut hani_core::Volume) {
         let voxel = volume.voxel_size();
         let coords: Vec<_> = volume.brick_coords().collect();
+        // In a stroke, whose end adds the mask up: outside one the mask's card
+        // would read all of it at every event.
+        volume.begin_stroke();
         for coord in coords {
             volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
                 let across = (cell.as_vec3() * voxel).dot(Vec3::ONE) * 0.02;
                 ((0.5 + 0.45 * across.sin()) * f32::from(u8::MAX)) as u8
             });
         }
+        volume.end_stroke();
     }
 
     /// One frame of a stroke played a step at a time, with what the engine's

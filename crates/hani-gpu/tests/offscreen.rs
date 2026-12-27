@@ -768,7 +768,7 @@ fn every_brush_leaves_a_visible_mark() {
                     let to = at + Vec3::Y * pulled as f32;
                     drag.drag_to(brush_scratch.settle(&mut volume), to, 1.0);
                 }
-                drag.end();
+                drag.end(&mut volume);
                 continue;
             }
             for _ in 0..4 {
@@ -5213,7 +5213,7 @@ fn decal_ball(
             * MODEL_RADIUS;
         let dab = Dab { at, along, right, up, size: *size, turn: 0.0, soft, stamp: None };
         volume.begin_stroke();
-        volume.dab_slots(&slots, &inks, &dab);
+        volume.dab_slots(&slots, &inks, &[dab]);
         drop(volume.end_stroke());
         // The next picture's layer over this one's.
         let top = volume.layers().len() - 1;

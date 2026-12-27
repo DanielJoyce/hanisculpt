@@ -388,8 +388,12 @@ mod tests {
     }
 
     /// How far along the ray from `from` along `way` (a unit vector) it
-    /// first meets one of `triangles`, if it does.
+    /// first meets one of `triangles`, if it does. A triangle reaches
+    /// `EDGE` of its sides past them: a ray through the edge of two is
+    /// otherwise put just outside of each by rounding, and which rays are
+    /// so differs from one system's cosine to the next (issue 779).
     fn first_hit(triangles: &[[Vec3; 3]], from: Vec3, way: Vec3) -> Option<f32> {
+        const EDGE: f32 = 1.0e-5;
         let mut nearest: Option<f32> = None;
         for &[a, b, c] in triangles {
             let (ab, ac) = (b - a, c - a);
@@ -403,7 +407,7 @@ mod tests {
             let q = to.cross(ab);
             let v = way.dot(q) / det;
             let t = ac.dot(q) / det;
-            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 {
+            if u >= -EDGE && v >= -EDGE && u + v <= 1.0 + EDGE && t > 0.0 {
                 nearest = Some(nearest.map_or(t, |n| n.min(t)));
             }
         }
@@ -413,19 +417,20 @@ mod tests {
     /// **A sharp corner of a tube is round on its outside**, as the round
     /// ends of the steps meeting there make it: a path that turns a right
     /// angle, and every way out of the corner's point over the outside of
-    /// the turn, in its plane and tilted out of it, meets the tube the
-    /// radius away, to a twentieth of it. The rings round the corner turn
-    /// by at most `MOST_TURN`, so a band between two sags inside by the
-    /// radius times 1 - cos(`MOST_TURN` / 2), 0.015, and a side of a ring
-    /// of 16 by 1 - cos(pi / 16), 0.019: 0.034 at most, together.
+    /// the turn, a tenth of a degree apart in its plane and tilted out of
+    /// it, meets the tube the radius away, to a twentieth of it. The rings
+    /// round the corner turn by at most `MOST_TURN`, so a band between two
+    /// sags inside by the radius times 1 - cos(`MOST_TURN` / 2), 0.015, and
+    /// a side of a ring of 16 by 1 - cos(pi / 16), 0.019: 0.034 at most,
+    /// together.
     #[test]
     fn a_sharp_corner_of_a_tube_is_round_outside() {
         let radius = 1.5;
         let at = Vec3::new(10.0, 0.0, 0.0);
         let bent = [Vec3::ZERO, at, Vec3::new(10.0, 10.0, 0.0)];
         let triangles = tube_mesh(&bent, radius, false);
-        for round in 0..=9 {
-            let turned = std::f32::consts::FRAC_PI_2 * round as f32 / 9.0;
+        for round in 0..=900 {
+            let turned = std::f32::consts::FRAC_PI_2 * round as f32 / 900.0;
             for tilt in [-60.0_f32, -30.0, 0.0, 30.0, 60.0] {
                 let tilt = tilt.to_radians();
                 let way =

@@ -298,7 +298,7 @@ impl Hani {
         self.saves.go_on |= go_on;
         let to = SaveTo::Browser(name.clone());
         let stored = self.queue_a_save(to, What::Browser { name, bytes, if_taken });
-        self.note_a_close_that_waits();
+        self.note_a_close_that_waits(self.window_the_prompt_closes());
         stored
     }
 
@@ -331,12 +331,12 @@ impl Hani {
     /// second press is the first again.
     pub(super) fn save_and_go_on(&mut self, path: PathBuf) -> Task<Message> {
         if self.saves.go_on_after(&SaveTo::File(path.clone())) {
-            self.note_a_close_that_waits();
+            self.note_a_close_that_waits(self.window_the_prompt_closes());
             return Task::none();
         }
         self.saves.go_on = true;
         let begun = self.begin_save(path);
-        self.note_a_close_that_waits();
+        self.note_a_close_that_waits(self.window_the_prompt_closes());
         begun
     }
 
@@ -622,8 +622,9 @@ impl Hani {
             if let Some(to) = self.saves.last_to() {
                 self.status = to.waiting_words();
             }
+            let closes = self.window_closed_by(&message);
             self.saves.held.push(message);
-            self.note_a_close_that_waits();
+            self.note_a_close_that_waits(closes);
             return None;
         }
         Some(message)

@@ -171,18 +171,18 @@ class AChangelog(unittest.TestCase):
 
     def test_a_version_is_the_one_its_branch_may_have(self):
         for version, branch, may in (
-            ("0.2.0-beta", "main", True),
-            ("0.2.0-beta", "claude/some-work", True),
-            ("0.2.0", "main", False),
-            ("0.2-beta", "main", False),
-            ("0.2.0-beta.1", "main", False),
+            ("0.2.0", "main", True),
+            ("0.2.0", "claude/some-work", True),
+            ("0.2.1", "main", False),
+            ("0.2", "main", False),
+            ("0.2.0-beta", "main", False),
             ("0.1.0", "release/0.1", True),
             ("0.1.12", "release/0.1", True),
             ("0.1.0-beta", "release/0.1", False),
             ("0.2.0", "release/0.1", False),
             ("0.11.0", "release/0.1", False),
             ("0.1.0", "release/0.1.0", False),
-            ("0.1.0-beta", "release/next", False),
+            ("0.1.0", "release/next", False),
         ):
             self.write(changelog.CARGO, f'[workspace.package]\nversion = "{version}"\n')
             status, out, err = self.run_it("version", branch)
@@ -250,7 +250,7 @@ class ThisCheckout(unittest.TestCase):
         self.assertEqual(changelog.faults(changelog.ROOT), [])
 
     def test_its_version_is_one_that_is_being_made_or_one_that_is_released(self):
-        self.assertRegex(changelog.version_of(changelog.ROOT), r"^\d+\.\d+\.\d+(-beta)?$")
+        self.assertRegex(changelog.version_of(changelog.ROOT), r"^\d+\.\d+\.\d+$")
 
     def test_a_release_leaves_nothing_that_the_guides_check_refuses(self):
         """That check asks git for the files, so the copy is a repository."""

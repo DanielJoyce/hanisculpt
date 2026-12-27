@@ -1403,10 +1403,11 @@ mod export_tests {
         if !crate::files::mark_read_only(&path) {
             return;
         }
+        let why = crate::files::refused_write(&path).expect("a file marked read-only");
         let mut app = app_with_bodies(1);
         app.export(ExportFormat::Stl, &path);
 
-        assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
+        assert!(app.status.contains(&why), "reported: {}", app.status);
         assert_eq!(std::fs::read(&path).unwrap(), b"an export its person marked read-only");
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
     }

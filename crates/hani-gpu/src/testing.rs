@@ -150,13 +150,25 @@ impl<T> InTurn<T> {
 /// The one place a test's instance is made: see the head of this file. It
 /// asks to see a turn, so that the compiler, and not the order of two
 /// lines, keeps the making inside one.
+///
+/// On Windows without the system's own debug layer, which wgpu's defaults
+/// turn on in a debug build. Turned on while a device of the process is
+/// alive, it takes that device away, and Direct3D 12 has one device an
+/// adapter in a process, so none can be made after. The application's
+/// tests keep such a device alive: the one iced lays screens out with
+/// (`app/pressing.rs`), which has the layer off (issue 779). wgpu's own
+/// validation is not the layer's and stays on.
 #[expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "this is the door clippy.toml sends tests to"
 )]
 fn instance(_turn: &Turn) -> wgpu::Instance {
-    wgpu::Instance::new(&wgpu::InstanceDescriptor::default())
+    let mut asked = wgpu::InstanceDescriptor::default();
+    if cfg!(windows) {
+        asked.flags.remove(wgpu::InstanceFlags::VALIDATION);
+    }
+    wgpu::Instance::new(&asked)
 }
 
 /// What [`device`] makes.
@@ -192,16 +204,25 @@ impl TestDevice {
 }
 
 /// A device, when its turn comes, or `None` when this machine has no
-/// adapter or the adapter gives no device.
+/// adapter or the adapter gives no device, and then what refused it is
+/// printed.
+#[expect(
+    clippy::print_stderr,
+    reason = "why there is no device is said beside the skip, or the failure, it leads to"
+)]
 pub fn device() -> Option<TestDevice> {
     InTurn::new(|turn| {
         let instance = instance(turn);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()?;
+        let asked = wgpu::RequestAdapterOptions::default();
+        let adapter = pollster::block_on(instance.request_adapter(&asked))
+            .inspect_err(|why| eprintln!("no adapter: {why}"))
+            .ok()?;
+        let info = adapter.get_info();
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
-        Some(Made { device, queue, adapter: adapter.get_info() })
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .inspect_err(|why| eprintln!("no device from {info:?}: {why}"))
+                .ok()?;
+        Some(Made { device, queue, adapter: info })
     })
     .map(TestDevice)
 }

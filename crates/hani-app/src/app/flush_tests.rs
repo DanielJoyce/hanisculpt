@@ -212,7 +212,7 @@ fn the_rebuild_button_keeps_a_step_owed() {
 fn a_replay_that_quits_keeps_what_is_owed() {
     let mut app = app_of_its_own();
     update(&mut app, pooling_step(2.5));
-    let recording = super::super::replay::Recording::parse("hani-stroke 1\n").unwrap();
+    let recording = super::super::replay::Recording::parse("hani-stroke 2\n").unwrap();
     app.begin_replay(recording, 0, true);
     update(&mut app, Message::Frame);
     assert!(!app.replay.playing(), "the replay is not over");

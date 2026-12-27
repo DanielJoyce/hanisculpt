@@ -448,6 +448,18 @@ mod tests {
         }
     }
 
+    /// A test's own device can be had while iced's is alive, which it is
+    /// from the first screen laid out to the end of the program. On Windows
+    /// it could not: the two are one device there, and the asking took it
+    /// away (issue 779).
+    #[test]
+    fn a_device_can_be_had_beside_iceds() {
+        if stands_down("a device beside iced's") {
+            return;
+        }
+        assert!(hani_gpu::testing::device().is_some(), "no device beside iced's");
+    }
+
     /// The helper on a view of its own making: each button sends its own,
     /// a greyed one nothing, a label nothing, and words drawn twice or not
     /// at all are refused rather than guessed at.

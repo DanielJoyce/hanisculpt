@@ -220,7 +220,7 @@ impl Hani {
         // Said before the work starts, because the work can take a minute and a
         // button that does nothing visible is indistinguishable from a broken
         // one -- which is how this was reported.
-        self.status = format!("installing build {}…", offer.build);
+        self.status = format!("installing {}…", offer.name());
 
         let running_build = build_number();
         let running_commit = build_commit();
@@ -295,9 +295,10 @@ impl Hani {
                         format!("{} tries", refused.tries)
                     };
                     let why = format!(
-                        "build {} is installed, but starting it failed after {tries} ({}) -- this \
+                        "{} is installed, but starting it failed after {tries} ({}) -- this \
                          window is still the old build; close it and start HaniSculpt again",
-                        offer.build, refused.error
+                        offer.name(),
+                        refused.error
                     );
                     refused_at(Step::Relaunch, why)
                 })?;

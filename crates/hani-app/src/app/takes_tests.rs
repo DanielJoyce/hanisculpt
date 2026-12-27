@@ -401,7 +401,7 @@ fn today(row: Row) -> &'static str {
         Row::Sponge => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Fill => "GGGxx OLLL+ GGGcc -GG - -- GG L+ xx - G G-Gx ---",
         Row::Airbrush => "LLL++ OLLL+ GGGcc -GG - -- GL L+ +x - G G-Gx ---",
-        Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G G-Gx ---",
+        Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G L-L+ ---",
         Row::Blend => "LLL++ SLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
         Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",

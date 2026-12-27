@@ -330,7 +330,7 @@ impl<F: Fn(IVec3, f32) -> f32 + Sync> VoxelEdit for FromBefore<F> {
 
 fn from_before(volume: &mut Volume, lo: IVec3, hi: IVec3, by: impl Fn(IVec3, f32) -> f32 + Sync) {
     let whole = |_: &BrickPreview| BrickVerdict::Whole;
-    volume.edit_voxels_since(lo, hi, false, whole, |_, _| {}, FromBefore(by));
+    volume.edit_voxels_since(lo, hi, false, whole, |_, _, _| {}, FromBefore(by));
 }
 
 /// Of the bricks an edit of the field goes over, the ones it changes are made

@@ -76,7 +76,7 @@ fn moved(strength: f32) -> Volume {
     let mut drag = MoveStroke::new();
     drag.begin(scratch.settle(&mut volume), &brush, stamp.centre, Symmetry::OFF, Vec3::ZERO);
     drag.drag_to(scratch.settle(&mut volume), stamp.centre + Vec3::X * 3.0, 1.0);
-    drag.end();
+    drag.end(&mut volume);
     volume
 }
 
