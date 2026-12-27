@@ -48,9 +48,15 @@ impl Hani {
     /// were made before it came (`app/long_work.rs`).
     pub(super) fn rebuild_everything_from(&mut self, drawn: Option<MeshedAhead>) {
         self.shared.request_pool_reset();
+        // Before the first picture, not on the frame after it: a body drawn
+        // with the usual pooling is put together twice (issue 800).
+        self.keep_pooling();
         match drawn {
             Some(drawn) => self.publish_meshed(drawn),
-            None => self.doc.mark_everything_dirty(),
+            None => {
+                self.doc.mark_everything_dirty();
+                self.read_the_shape_for_films();
+            }
         }
         self.remesh_dirty();
         // Solo cannot survive a whole-document swap, and the reason it is

@@ -582,7 +582,11 @@ impl ReliefCache {
 }
 
 /// How many bricks a film waited in a frame marks to be put together
-/// again once their relief arrives.
+/// again once their relief arrives. One fills what a frame has: over two
+/// washes and a glaze it took a median 7 ms across 12 threads and two
+/// took 19, measured on a busy machine (the example `films_at_open`).
+/// So a whole model is not left to this
+/// ([`Volume::read_the_shape_for_films`]).
 const RESTACK_A_FRAME: usize = 1;
 
 /// How long a frame may spend copying the field for work sent off: at 2
@@ -708,6 +712,26 @@ impl Volume {
             };
             self.relief_cache().work().ask(radius, missing, false);
         }
+    }
+
+    /// Work out here and now the relief every film of this body is put
+    /// together from, in one flood: before the first picture of a body that
+    /// was just opened, so that its films are not drawn flat and put right
+    /// after (issue 800). Nothing where no shown layer pools.
+    #[debug_ensures(!self.layers_read_the_shape() || {
+        let relief = self.relief_as_kept();
+        relief.missing(self.pooling_reach(), &self.film_regions()).is_empty()
+    })]
+    pub fn read_the_shape_for_films(&self) {
+        if self.layers_read_the_shape() {
+            drop(self.relief_over(self.pooling_reach(), &self.film_regions()));
+        }
+    }
+
+    /// The box round each brick that has paint in it, as a film reads it.
+    fn film_regions(&self) -> Vec<Region> {
+        let painted = self.layers().painted_bricks(self.paint());
+        painted.into_iter().map(|coord| region_of(coord, self.voxel_size())).collect()
     }
 
     /// Whether a film was put together before the relief under it was
@@ -1080,13 +1104,8 @@ impl Volume {
     pub(crate) fn relief_for_film(&self, mut wanted: Vec<BrickCoord>) -> Arc<Relief> {
         wanted.sort_unstable_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
         let radius = self.pooling_reach();
-        let regions: Vec<Region> = wanted
-            .iter()
-            .map(|coord| {
-                let (lo, hi) = brick_region(*coord, self.voxel_size());
-                Region { lo, hi }
-            })
-            .collect();
+        let regions: Vec<Region> =
+            wanted.iter().map(|coord| region_of(*coord, self.voxel_size())).collect();
         if !relief_in_background() {
             if regions.is_empty() {
                 return self.relief_as_kept();
@@ -1164,6 +1183,12 @@ fn brick_region(coord: BrickCoord, voxel: f32) -> (Vec3, Vec3) {
     let lo = coord.origin().as_vec3() * voxel;
     let hi = (coord.origin() + IVec3::splat(BRICK_DIM as i32)).as_vec3() * voxel;
     (lo - Vec3::splat(band), hi + Vec3::splat(band))
+}
+
+/// [`brick_region`] as a box to ask the relief over.
+fn region_of(coord: BrickCoord, voxel: f32) -> Region {
+    let (lo, hi) = brick_region(coord, voxel);
+    Region { lo, hi }
 }
 
 #[cfg(test)]

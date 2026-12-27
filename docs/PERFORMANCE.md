@@ -7066,6 +7066,35 @@ could be told from the noise.
 shows nothing meanwhile, as before. Asking ahead for the chunks round the ring
 would hide most of that, for work that is often thrown away.
 
+### Films right in the first picture of a model opened (2026-12-26, issue 800)
+
+A wash, a glaze or a contrast pools by the relief, which was asked for by the
+first picture and worked out beside the window. So a project opened was drawn
+with its films flat; its bodies had the usual *Pooling reach* until the next
+frame, so a reach that was set threw the first answer away; and then a brick a
+frame was put right.
+
+`cargo run --release -p hani-core --example films_at_open -- FILE REACH POOLING`
+opens a project and steps frames 16.7 ms apart as the application does. A painted
+body of 840 bricks at 0.25 mm, two washes and a glaze over 287 of them, reach
+2.9 mm, 12 threads, three runs. The time from the start of the first picture:
+
+| | As it was | Settings and relief first |
+|---|---:|---:|
+| The first picture, a quiet machine | 166 to 176 ms, flat | 459 to 505 ms, right |
+| Every film right, a quiet machine | 5635 to 5806 ms | 459 to 505 ms |
+| The first picture, load average 8 to 9 | 239 to 590 ms, flat | 867 to 1592 ms, right |
+| Every film right, load average 8 to 9 | 6298 to 8731 ms | 867 to 1592 ms |
+
+Not timed in the application's window. In a browser, which has one thread, the
+films are still put right as the shape is read: only the settings come first.
+
+**Tried and dropped:** more bricks a frame, for the times films still wait (a
+change of *Pooling reach*, the end of a stroke). One takes a median 7 ms to put
+together across every core and 2.5 to mesh, two 19 to 21 and 3 to 4, twelve 31
+to 50 and 5 to 7, on a busy machine. One is all a frame has. What a brick costs
+is issue 238.
+
 ### What a Move costs, with a mask and without (2026-12-25, issue 503)
 
 A Move warps its lock by the whole drag at every event, and visited nearly every
