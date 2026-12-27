@@ -30,6 +30,11 @@ impl Written {
         Self { bodies, drawn: None }
     }
 
+    /// The bodies as they are written.
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = (NodeId, &Volume)> {
+        self.bodies.iter().map(|(id, volume)| (*id, volume))
+    }
+
     /// The same with what was changed meshed, with creases or without, or as it
     /// is for `None`: where the bodies are to be meshed once they are taken.
     /// `None` if it was stopped.

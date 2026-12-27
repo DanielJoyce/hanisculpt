@@ -135,6 +135,11 @@ impl<'a> Steps<'a> {
 /// anyone waits to hear.
 pub(crate) type Told<'a> = Option<(&'a Steps<'a>, usize)>;
 
+/// Whether it is to go on: yes, where there is nobody to tell.
+pub(crate) fn goes_on(told: Told<'_>) -> bool {
+    told.is_none_or(|(steps, _)| steps.goes_on())
+}
+
 /// `steps` shared out over `pieces` that are done in any order and by any
 /// thread: each piece done tells its share, and all of them tell `steps`,
 /// neither one more nor one less.

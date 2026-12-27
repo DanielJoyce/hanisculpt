@@ -91,10 +91,11 @@ pub mod written;
 // that names it had to change in the pull request that moved it. Issue 470
 // rewrites the paths and takes these out.
 pub use brush::{pattern, stroke, symmetry_frames};
-pub use cut::{clip, part, sever, split, sweep};
+pub use cut::{apart, clip, part, sever, split, sweep};
 pub use io::{export, import, project, voxelise};
 pub use mask::{generate, stroke as mask_stroke};
 
+pub use apart::{Apart, Division, TakenApart, TakingApart, Undivided};
 pub use apron::ApronBuffer;
 pub use body::{
     Document, DropRefusal, DropTarget, Gigabytes, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES,
@@ -129,7 +130,7 @@ pub use raycast::{
 };
 pub use region::FieldRegion;
 pub use similarity::{Bake, Similarity};
-pub use split::{MaskedSplitOutcome, Part, SIGNIFICANT_MM3, SLOW_SPLIT, SplitOutcome, SplitPlan};
+pub use split::{Part, SIGNIFICANT_MM3, SplitPlan};
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
 pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 pub use transform::warps_made_on_this_thread;

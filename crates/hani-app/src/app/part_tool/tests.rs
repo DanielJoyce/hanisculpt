@@ -236,6 +236,7 @@ fn part_s_line_once_parted_lights_the_gizmo_and_keeps_its_word() {
         PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE },
     );
     pointer(&mut app, PointerEvent::Released { button: crate::message::PointerButton::Left });
+    settle_long_work(&mut app);
 
     assert_eq!(app.doc.body_count(), 2, "the line did not part the body");
     assert_eq!(app.tool, Tool::Transform, "Part was not put down to the gizmo");
@@ -303,6 +304,8 @@ fn a_key_during_part_s_line_parts_and_carves_nothing() {
         take_up_part_with_a_line(&mut app);
         let solid = solid_points(&app);
         a_line_with_a_key_before_the_release(&mut app, character);
+        // The gizmo is armed again by the frame.
+        update(&mut app, Message::Frame);
         assert_eq!(app.desk.now, Workspace::Transform);
         assert_eq!(app.doc.body_count(), 2, "{character}: the line did not part the body");
         let after = solid_points(&app);

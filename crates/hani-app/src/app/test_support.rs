@@ -323,6 +323,14 @@ pub(super) fn body_bytes(app: &Hani) -> BodyBytes {
     BodyBytes { field: field_kept(app), paint: paint_bytes(app), mask: mask_bytes(app) }
 }
 
+/// The puck's first button set to `action` and pressed, by the road a
+/// press takes: the reader counts it, and the next frame runs it.
+pub(super) fn press_the_puck(app: &mut Hani, action: crate::spacemouse::ButtonAction) {
+    app.spacemouse.config.buttons[0] = action;
+    app.spacemouse.simulate_press(0);
+    update(app, Message::Frame);
+}
+
 /// How many voxels of the active body are inside it.
 pub(super) fn solid_voxels(app: &Hani) -> usize {
     hani_core::testing::solid_voxels(app.doc.active_volume())
@@ -343,6 +351,25 @@ pub(super) fn release(app: &mut Hani) {
 /// where it asks first or is refused.
 pub(super) fn merge_down(app: &mut Hani) {
     update(app, Message::BodyMergedDown);
+    land_what_was_begun(app);
+}
+
+/// Split's button pressed, and its card up if the body in hand is in parts.
+pub(super) fn look_for_parts(app: &mut Hani) {
+    update(app, Message::BodySplit);
+    land_what_was_begun(app);
+}
+
+/// The body in hand split into its loose parts, card and all.
+pub(super) fn split_into_parts(app: &mut Hani) {
+    look_for_parts(app);
+    update(app, Message::BodySplitConfirmed);
+    land_what_was_begun(app);
+}
+
+/// The body in hand split along its mask, and its halves in place.
+pub(super) fn split_the_mask_off(app: &mut Hani) {
+    update(app, Message::BodySplitMasked);
     land_what_was_begun(app);
 }
 

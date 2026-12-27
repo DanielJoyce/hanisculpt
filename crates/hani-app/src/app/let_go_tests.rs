@@ -124,6 +124,7 @@ fn part_through_the_middle(app: &mut Hani) {
     let middle = app.doc.active_volume().world_bounds().map(|(low, high)| (low + high) / 2.0);
     if let Some(plane) = middle.and_then(|at| hani_core::ClipPlane::new(at, Vec3::Y)) {
         app.part_along(plane);
+        land_what_was_begun(app);
         // As `update` does after every message.
         app.publish_visibility();
     }
@@ -290,16 +291,16 @@ fn take(app: &mut Hani, step: Step) {
             land_what_was_begun(app);
         }
         Step::SplitLoose => {
-            update(app, Message::BodySplit);
-            update(app, Message::BodySplitConfirmed);
+            split_into_parts(app);
         }
-        Step::SplitMasked => update(app, Message::BodySplitMasked),
+        Step::SplitMasked => split_the_mask_off(app),
         Step::Part => part_through_the_middle(app),
         Step::Ring => {
             let disc = hani_core::sever::Disc::round(Vec3::X * 10.0, Vec3::X, 4.0);
             let body = app.doc.active();
             set_proposal(app, body, &disc);
             update(app, Message::Ring(crate::message::RingMessage::Split));
+            land_what_was_begun(app);
         }
         Step::Delete => {
             update(app, Message::BodyDeleted);

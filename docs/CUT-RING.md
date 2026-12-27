@@ -113,7 +113,8 @@ side, and takes its principal axis as the disc's normal. `Volume::sever`
 walks the solid from both faces of the disc, taking turns; a voxel step
 across the disc is not taken; the two meeting is *not round*, one side
 with no seed is *misses*, and the walk that runs out first is the piece.
-`Document::sever` puts the piece and the rest in the source's place as
+`TakingApart::by_disc` divides the body so, beside the window, and
+`Document::take_apart` (`cut/apart.rs`) puts the piece and the rest in the source's place as
 *A* and *B*, the piece active, one undo entry.
 
 **The walk, made fast enough.** The first walk took a voxel at a time
@@ -258,7 +259,7 @@ its keys those within the fitted cut, so a cross-section the plane makes
 elsewhere gets none. Planned each time the cut is fitted, so moving the cut
 plans them again.
 
-**Severed and keyed** (`Document::sever_keyed`). The sever, then the keys
+**Severed and keyed** (`TakingApart::by_disc`, given keys). The sever, then the keys
 between the two bodies by the parting's own loop, lifted out of
 `Volume::parted` into `part::put_keys`: a peg added to the body behind the
 plane and its socket, the peg grown by the clearance, taken out of the one

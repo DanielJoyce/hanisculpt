@@ -6,7 +6,8 @@
 //! It is what the whole-body Smooth had of its own (`app/smooth_body.rs`),
 //! taken out of it for whatever else holds the window: the rebuild at another
 //! voxel size (`app/working_size.rs`), the merge (`app/outliner.rs`), the cuts
-//! (`app/cutting.rs`) and the revolve (`app/revolve.rs`).
+//! (`app/cutting.rs`), the revolve (`app/revolve.rs`) and what takes a body
+//! apart (`app/apart.rs`).
 //!
 //! # What a user of it does
 //!
@@ -169,7 +170,8 @@ impl Content {
     }
 }
 
-/// What the document was when a work began: another now is a change.
+/// What the document was when a work began, or when a card was raised that
+/// holds what was worked out from it: another now is a change.
 ///
 /// The bodies' own counts see what is written with no entry of the history (a
 /// deformer's preview, a gizmo's bake, a mask's slider still held). The
@@ -177,14 +179,14 @@ impl Content {
 /// what), and the voxel size what neither does. Another document needs no
 /// count of its own: no two volumes made in a run share one of the field's.
 #[derive(Debug, PartialEq)]
-struct Witness {
+pub(super) struct Witness {
     voxel_size: f32,
     history: u64,
     bodies: Vec<Content>,
 }
 
 impl Witness {
-    fn of(app: &Hani, of: Of) -> Self {
+    pub(super) fn of(app: &Hani, of: Of) -> Self {
         let (history, bodies) = match of {
             Of::Body(body) => (
                 app.history.revision(),

@@ -138,6 +138,7 @@
 
 use glam::{IVec3, Vec3};
 
+use crate::apart::TakingApart;
 use crate::body::{Document, NodeId, Taken};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::brush::{Flip, Symmetry};
@@ -1120,6 +1121,53 @@ pub struct CutAway {
 }
 
 impl CutAway {
+    /// How many loose pieces the cut left behind.
+    ///
+    /// **A cut that severs a body leaves two shells inside one `Volume` with
+    /// nothing anywhere saying so.** The user gets a model that looks right,
+    /// exports as one object, and arrives at the slicer in two pieces -- which
+    /// is precisely the failure the research identified in the tools this one
+    /// is meant to beat.
+    ///
+    /// The walk is the split's ([`TakingApart::walked`]), so this is a report
+    /// and not a second connectivity walk. It is specifically NOT a brick-level
+    /// walk: `split.rs` measures one finding a single component on the
+    /// reference dragon where the voxel walk finds 29, 47, 85 and 182 at four
+    /// voxel sizes, and fusing parts of a real four-part model.
+    ///
+    /// # It is expensive, so it is bounded
+    ///
+    /// The walk is a per-voxel union-find, more on the bench fixture than the
+    /// entire cut that preceded it. So it is of the bodies the cut changed and
+    /// no other, and of no more than `most` bricks across all of them, not
+    /// each: eight small bodies are eight walks.
+    ///
+    /// Going over budget stops and reports what was found so far rather than
+    /// reporting nothing: pieces already counted are true, and throwing them
+    /// away because a later body was large would hide a real severance behind
+    /// an unrelated body's size.
+    pub fn loose_pieces(&self, most: usize) -> usize {
+        let mut walked = 0;
+        self.written
+            .bodies()
+            .take_while(|(_, volume)| {
+                walked += volume.brick_count();
+                walked <= most
+            })
+            .map(|(source, volume)| {
+                let taking = TakingApart {
+                    source,
+                    volume: volume.duplicated(IVec3::ZERO),
+                    // It has no say in how many there are.
+                    room: 1,
+                };
+                let plan = taking.walked(Progress::default().whole());
+                // One part is the body itself and is not news.
+                plan.map_or(0, |plan| plan.found().saturating_sub(1))
+            })
+            .sum()
+    }
+
     /// See [`Written::meshed`].
     pub fn meshed(mut self, cavity: Option<bool>, telling: Stretch<'_>) -> Option<Self> {
         self.written = self.written.meshed(cavity, telling)?;
