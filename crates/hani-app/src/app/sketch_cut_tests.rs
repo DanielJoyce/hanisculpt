@@ -750,6 +750,33 @@ fn look_under_the_surface(app: &Hani, volumes: &[&hani_core::Volume]) -> Vec<(Ve
     points
 }
 
+/// The points kept are for the field they were found in: with one voxel
+/// under the view changed, they are what a look over it finds and not what
+/// was kept.
+#[test]
+fn one_voxel_changed_gives_other_points_under_the_surface() {
+    let how = Drawn { flip: false, through: false, orthographic: false };
+    let mut app = closed_cut_armed(how);
+    let before = under_the_surface_seen(&app);
+    let voxel = app.doc.voxel_size();
+    // The point nearest a voxel, which it is then read from most.
+    let from_a_voxel = |at: Vec3| (at / voxel - (at / voxel).round()).length_squared();
+    let (at, _) = *before
+        .iter()
+        .min_by(|(one, _), (other, _)| from_a_voxel(*one).total_cmp(&from_a_voxel(*other)))
+        .expect("the ball is in the view");
+    let changed = (at / voxel).round() * voxel;
+    let volume = app.doc.active_volume_mut();
+    volume.edit_box(changed, changed, |position, was| {
+        if position.distance(changed) < voxel * 0.5 { hani_core::brick::OUTSIDE } else { was }
+    });
+    let after = under_the_surface_seen(&app);
+    assert_ne!(after, before, "a voxel taken away under the view changed no point");
+    let bodies = app.drawn_bodies();
+    let volumes: Vec<_> = bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+    assert_eq!(after, look_under_the_surface(&app, &volumes), "points of another field");
+}
+
 /// The points a closed loop drawn as `how` is judged at, each with its
 /// pixel: those [`under_the_surface_seen`]; and where the loop takes the
 /// same at every depth, the inside of the ball besides.
