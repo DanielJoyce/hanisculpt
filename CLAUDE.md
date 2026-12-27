@@ -165,10 +165,12 @@ What it does not cover, and still wants asking:
    publishes the web version.
 
 A merge into `main` that changes code also publishes the rolling `beta`
-release (`.github/workflows/release.yml`), which every installed copy is
-offered as an update. One that changes only documents does not. So a
-pull request into `main` is one finished piece of work, gated, never a
-part of one.
+build (`.github/workflows/release.yml`), a download that no installed copy
+is offered. One that changes only documents does not. Copies are offered
+named releases only, and a merge never makes one: a release is cut when the
+maintainer says so ([`docs/RELEASING.md`](docs/RELEASING.md)). A release is
+cut from `main`, so a pull request into `main` is one finished piece of
+work, gated, never a part of one.
 
 One stage of the plan a pull request. Keep `docs/STUDIO-PLAN.md` and the
 README current in the same pull request as the code.
