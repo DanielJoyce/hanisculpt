@@ -7086,6 +7086,26 @@ body of 840 bricks at 0.25 mm, two washes and a glaze over 287 of them, reach
 | The first picture, load average 8 to 9 | 239 to 590 ms, flat | 867 to 1592 ms, right |
 | Every film right, load average 8 to 9 | 6298 to 8731 ms | 867 to 1592 ms |
 
+Taken once more with what follows, load average 4 to 6: 494 to 506 ms, right, of
+which the relief is 215 to 217.
+
+**Only where a film reads it, and for a second at the most.** The first form
+asked for the relief under every painted brick, and the review found what that
+costs where a ground coat covers a fine body. A ball, its ground coat all over
+and one wash 2 mm across, the relief before the first picture (each reading one
+run, load average 4 to 8):
+
+| Body, *Pooling reach* | Every painted brick | Where a film lies |
+|---|---:|---:|
+| 40 mm across at 0.1 mm, 1.0 mm | 965 ms | 46 ms |
+| 40 mm at 0.1 mm, 0.5 mm | 2853 to 4396 ms | 118 ms |
+| 40 mm at 0.1 mm, 0.25 mm | 3337 ms | 60 ms |
+| 80 mm at 0.1 mm, 1.0 mm | 3917 ms | 32 ms |
+
+The picture asks by the same rule now, so the work beside the window is less too.
+With a wash all over it, the 40 mm ball takes 708 ms. The 80 mm one is stopped:
+1133 ms, and the rest is worked out beside the window as before.
+
 Not timed in the application's window. In a browser, which has one thread, the
 films are still put right as the shape is read: only the settings come first.
 

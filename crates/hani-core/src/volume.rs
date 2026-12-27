@@ -964,10 +964,9 @@ impl Volume {
         }
         let shaped = self.layers.reads_the_shape();
         let relief = shaped.then(|| {
-            let painted: FxHashSet<BrickCoord> =
-                self.layers.painted_bricks(&self.paint).into_iter().collect();
+            let pooled = self.layers.pooled_bricks(&self.paint);
             let wanted: Vec<BrickCoord> =
-                self.dirty.iter().copied().filter(|coord| painted.contains(coord)).collect();
+                self.dirty.iter().copied().filter(|coord| pooled.contains(coord)).collect();
             self.relief_for_film(wanted)
         });
         let coords: Vec<BrickCoord> = self.dirty.iter().copied().collect();

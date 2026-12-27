@@ -330,6 +330,12 @@ pub struct LayerMeta {
 }
 
 impl LayerMeta {
+    /// Whether this layer's paint lies by the shape of the surface as it is
+    /// shown now: a film, seen.
+    pub(crate) fn pools(&self) -> bool {
+        self.visible && self.opacity > 0.0 && self.blend.reads_the_shape()
+    }
+
     /// A plain layer: normal, fully opaque, shown, unlocked.
     pub fn plain(id: LayerId, name: impl Into<String>) -> Self {
         Self {
@@ -1074,12 +1080,7 @@ impl Layers {
             .metas()
             .iter()
             .enumerate()
-            .filter(|(_, meta)| {
-                meta.visible
-                    && meta.opacity > 0.0
-                    && meta.blend != Blend::Varnish
-                    && meta.blend.reads_the_shape()
-            })
+            .filter(|(_, meta)| meta.pools())
             .filter_map(|(index, _)| field(index).brick(coord))
             .collect();
         if pooling.is_empty() {
@@ -1167,6 +1168,20 @@ impl Layers {
     pub(crate) fn forget_composite(&mut self) {
         self.composite = PaintField::default();
         self.finish = PaintField::default();
+    }
+
+    /// Every brick a layer that pools has paint in: where the relief is
+    /// read. A base coat covers a body, and a wash is often a small part of
+    /// it.
+    pub(crate) fn pooled_bricks(&self, active_paint: &PaintField) -> FxHashSet<BrickCoord> {
+        let field =
+            |index: usize| if index == self.active { active_paint } else { &self.fields[index] };
+        self.metas()
+            .iter()
+            .enumerate()
+            .filter(|(_, meta)| meta.pools())
+            .flat_map(|(index, _)| field(index).bricks().keys().copied())
+            .collect()
     }
 
     /// Every brick any layer has paint in.

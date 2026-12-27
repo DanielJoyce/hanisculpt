@@ -200,6 +200,45 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
     assert_eq!(worst, 0.0, "sent off and worked out whole differ by {worst}");
 }
 
+/// The relief under a film, worked out before the first picture of a body
+/// opened (issue 800): with time enough the film is put together right at
+/// once, as one worked out in one flood is, and nothing is worked out where
+/// only the ground coat lies; with none, nothing is, and the film waits.
+#[test]
+fn a_film_is_right_in_the_first_picture_if_there_is_time() {
+    use web_time::{Duration, Instant};
+    // A ground coat all over, and a wash at one end.
+    let washed = |volume: &mut Volume| {
+        let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+        volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+        volume.add_layer("Wash", Blend::Wash).expect("room");
+        let (lo, hi) = volume.voxel_bounds(LOW, Vec3::new(-2.0, HIGH.y, HIGH.z));
+        volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+    };
+    let mut at_once = rods();
+    washed(&mut at_once);
+    at_once.take_dirty(&mut Vec::new());
+    in_background(|| {
+        let mut hurried = rods();
+        washed(&mut hurried);
+        assert!(!hurried.read_the_shape_for_films(Instant::now()), "all done in no time");
+        hurried.take_dirty(&mut Vec::new());
+        assert!(hurried.films_wait_for_relief(), "the film does not wait for its relief");
+
+        let mut opened = rods();
+        washed(&mut opened);
+        let until = Instant::now() + Duration::from_secs(600);
+        assert!(opened.read_the_shape_for_films(until), "not all done in ten minutes");
+        opened.take_dirty(&mut Vec::new());
+        assert!(!opened.films_wait_for_relief(), "the film waits");
+        assert!(shown(&opened) == shown(&at_once), "in batches and in one flood differ");
+        let reach = opened.pooling_reach();
+        let far = Vec3::new(4.5, 0.0, 0.0);
+        let relief = opened.relief_as_kept();
+        assert!(!relief.covers(reach, far, far), "worked out where no film lies");
+    });
+}
+
 /// Everything asked for is worked out here and now by `finish_relief`, as
 /// an undo or a save does while stamps wait.
 #[test]

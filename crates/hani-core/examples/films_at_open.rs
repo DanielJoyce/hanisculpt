@@ -108,12 +108,15 @@ fn at_once(bytes: &[u8], reach: f32, pooling: f32) {
     let mut doc = open(bytes);
     settings(&mut doc, reach, pooling);
     let began = Instant::now();
-    for (_, volume) in doc.bodies() {
-        volume.read_the_shape_for_films();
-    }
+    // As long as the application gives it.
+    let until = Instant::now() + Duration::from_secs(1);
+    let all = doc.bodies().all(|(_, volume)| volume.read_the_shape_for_films(until));
+    let relief = ms(began);
     let (bricks, ..) = picture(&mut doc);
-    assert!(doc.bodies().all(|(_, volume)| !volume.films_wait_for_relief()));
-    println!("  relief first: the first picture right in {:.0} ms ({bricks} bricks)", ms(began));
+    println!(
+        "  relief first: {relief:.0} ms, all of it {all}; the first picture in {:.0} ms ({bricks} bricks)",
+        ms(began)
+    );
 }
 
 fn main() {

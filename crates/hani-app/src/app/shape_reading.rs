@@ -25,7 +25,8 @@
 //! - **Entering Paint** asks for the relief of every body ahead of need,
 //!   for the balls paint has asked for on it.
 //! - **A whole new model** (opened, recovered, imported) has the relief
-//!   under its films worked out before its first picture, on the desktop.
+//!   under its films worked out before its first picture, on the desktop
+//!   and for a second at the most.
 //! - **What a drybrush or a sponge would catch** under the ring is shown
 //!   once the shape under it is read, and nothing before.
 
@@ -41,6 +42,13 @@ use crate::message::Message;
 
 /// What the status line says while a stamp or a film waits for the shape.
 pub(crate) const READING: &str = "reading the shape";
+
+/// How long the first picture of a whole new model may wait for the shape
+/// under its films. A painted body of 840 bricks at 0.25 mm a voxel wants
+/// some 0.3 s on a quiet machine; a ball of 80 mm at 0.1 mm with a wash all
+/// over it wants three to four, which would look like a window that hangs.
+#[cfg(not(target_arch = "wasm32"))]
+const SHAPE_AT_AN_OPEN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A stamp kept until the relief under it is worked out: everything
 /// [`hani_core::paint::stroke::PaintStroke::stamp_symmetric`] is given.
@@ -245,13 +253,19 @@ impl Hani {
     }
 
     /// Work the shape out under every body's films before they are first
-    /// drawn, so that a model just opened is not drawn with its films flat.
-    /// Not in a browser: it has one thread, which would stand still for
-    /// seconds, so there the films are put right as the shape is read.
+    /// drawn, so that a model just opened is not drawn with its films flat:
+    /// for [`SHAPE_AT_AN_OPEN`] at the most, and the rest of a large one
+    /// beside the window. Not in a browser, whose one thread is many times
+    /// slower at it: there the films are put right as the shape is read.
     pub(super) fn read_the_shape_for_films(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        for (_, volume) in self.doc.bodies() {
-            volume.read_the_shape_for_films();
+        {
+            let until = web_time::Instant::now() + SHAPE_AT_AN_OPEN;
+            for (_, volume) in self.doc.bodies() {
+                if !volume.read_the_shape_for_films(until) {
+                    break;
+                }
+            }
         }
     }
 

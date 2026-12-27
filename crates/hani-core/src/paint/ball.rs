@@ -121,6 +121,7 @@ use std::sync::{Arc, Mutex};
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
+use web_time::Instant;
 
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::paint::far_field::{
@@ -301,6 +302,37 @@ impl Relief {
         let since = closing.invalidations();
         let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
         closing.file(built, since);
+    }
+
+    /// The same, as much of it as is done by `until`: whether that was all.
+    /// A small batch first, then at its pace as many as fit in what is
+    /// left, so that all but the first are one flood where they fit.
+    #[debug_ensures(ret == self.missing(radius_mm, regions).is_empty())]
+    fn cover_until(
+        &mut self,
+        volume: &Volume,
+        radius_mm: f32,
+        regions: &[Region],
+        until: Instant,
+    ) -> bool {
+        let mut missing = self.missing(radius_mm, regions);
+        let mut batch = FIRST_BATCH;
+        while !missing.is_empty() {
+            let began = Instant::now();
+            if batch == 0 || began >= until {
+                return false;
+            }
+            let rest = missing.split_off(batch.min(missing.len()));
+            let closing = self.closing_mut(radius_mm);
+            let since = closing.invalidations();
+            let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
+            closing.file(built, since);
+            let each = began.elapsed().as_secs_f64() / missing.len() as f64;
+            let left = until.saturating_duration_since(Instant::now()).as_secs_f64();
+            batch = (left / each) as usize;
+            missing = rest;
+        }
+        true
     }
 
     /// Every chunk whose nodes can have changed with a change to the field
@@ -581,6 +613,10 @@ impl ReliefCache {
     }
 }
 
+/// How many chunks are worked out first where there is a time to be done
+/// by, to tell the pace from ([`Relief::cover_until`]).
+const FIRST_BATCH: usize = 64;
+
 /// How many bricks a film waited in a frame marks to be put together
 /// again once their relief arrives. One fills what a frame has: over two
 /// washes and a glaze it took a median 7 ms across 12 threads and two
@@ -715,23 +751,21 @@ impl Volume {
     }
 
     /// Work out here and now the relief every film of this body is put
-    /// together from, in one flood: before the first picture of a body that
-    /// was just opened, so that its films are not drawn flat and put right
-    /// after (issue 800). Nothing where no shown layer pools.
-    #[debug_ensures(!self.layers_read_the_shape() || {
-        let relief = self.relief_as_kept();
-        relief.missing(self.pooling_reach(), &self.film_regions()).is_empty()
-    })]
-    pub fn read_the_shape_for_films(&self) {
-        if self.layers_read_the_shape() {
-            drop(self.relief_over(self.pooling_reach(), &self.film_regions()));
+    /// together from, before the first picture of a body that was just
+    /// opened, so that its films are not drawn flat and put right after
+    /// (issue 800). As much of it as is done by `until`: whether that was
+    /// all. The rest is asked for by the picture, as ever.
+    pub fn read_the_shape_for_films(&self, until: Instant) -> bool {
+        let pooled = self.layers().pooled_bricks(self.paint());
+        if pooled.is_empty() {
+            return true;
         }
-    }
-
-    /// The box round each brick that has paint in it, as a film reads it.
-    fn film_regions(&self) -> Vec<Region> {
-        let painted = self.layers().painted_bricks(self.paint());
-        painted.into_iter().map(|coord| region_of(coord, self.voxel_size())).collect()
+        let regions: Vec<Region> =
+            pooled.into_iter().map(|coord| region_of(coord, self.voxel_size())).collect();
+        let cache = self.relief_cache();
+        let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let relief = Arc::make_mut(self.kept_relief(&mut kept));
+        relief.cover_until(self, self.pooling_reach(), &regions, until)
     }
 
     /// Whether a film was put together before the relief under it was
@@ -983,7 +1017,7 @@ impl Volume {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let began = web_time::Instant::now();
+            let began = Instant::now();
             while let Some(coord) = copying.todo.pop() {
                 self.copy_field_brick(&mut copying.field, coord);
                 if began.elapsed() >= COPY_A_FRAME {
