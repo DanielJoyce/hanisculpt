@@ -122,6 +122,18 @@ const GRAB_PX: f32 = 8.0;
 /// well conditioned at exactly the angle this is not.
 const MIN_SHAFT_PX: f32 = 12.0;
 
+/// How far open a ring has to be ON SCREEN, from its middle across its
+/// narrow way, before it is drawn and may be grabbed.
+///
+/// A turn is read off where the pointer's sight line meets the ring's plane.
+/// Seen edge on the two do not meet, and near it a pixel is a long way along
+/// the plane, so a ring that was only a line lit under the pointer, took the
+/// press and did not turn; and it lay over the scale boxes on it. One click
+/// of the navigation cube's faces gives two such rings, in every orthographic
+/// view and in a perspective one with the body in the middle. Narrower than
+/// the grab itself, its near side cannot be told from its far one.
+const MIN_RING_PX: f32 = GRAB_PX;
+
 /// The coarsest snap a rotation is offered, and the only one worth having.
 ///
 /// **A quarter turn, and deliberately not five or fifteen degrees.** The whole
@@ -379,6 +391,13 @@ pub fn contains(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -
     at.distance(centre) <= centre.distance(edge) + GRAB_PX
 }
 
+/// Whether a ring is open enough on the screen to turn by; see
+/// [`MIN_RING_PX`]. Asked by [`pick`] and by [`build`], so that what is
+/// drawn is what can be grabbed.
+fn ring_is_open(camera: &OrbitCamera, origin: Vec3, index: u8) -> bool {
+    camera.sight(origin).dot(axis_of(index)).abs() * RING_PX >= MIN_RING_PX
+}
+
 /// Which handle a widget-local point is over, if any.
 ///
 /// Precedence is fixed rather than nearest-wins: `Uniform`, then `Plane`, then
@@ -433,6 +452,9 @@ pub fn pick(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> Op
     }
 
     for index in 0..3u8 {
+        if !ring_is_open(camera, origin, index) {
+            continue;
+        }
         // Walked segment by segment rather than collected, for the reason
         // `ring_point` gives: this runs on every pointer move.
         let mut nearest = f32::INFINITY;
@@ -836,7 +858,11 @@ pub fn build(batch: &mut OverlayBatch, camera: &OrbitCamera, viewport: Vec2, giz
         let quad = plane_quad(origin, scale, index);
         batch.push_quad(quad[0], quad[1], quad[2], quad[3], colour(Handle::Plane(index)));
 
-        // The ring, as a flat annulus in its own plane.
+        // The ring, as a flat annulus in its own plane: one that can be
+        // grabbed, or that is being turned.
+        if !ring_is_open(camera, origin, index) && gizmo.grabbed != Some(Handle::Ring(index)) {
+            continue;
+        }
         let ring_colour = colour(Handle::Ring(index));
         let (inner_px, outer_px) = (RING_PX - RING_HALF_PX, RING_PX + RING_HALF_PX);
         for step in 0..RING_SEGMENTS {
@@ -1180,6 +1206,49 @@ mod tests {
                 Some(Handle::Ring(index)),
                 "ring {index}"
             );
+        }
+    }
+
+    /// Whatever handle a press takes, pulling it does something, in either
+    /// view, from the faces of the navigation cube too: there two of the
+    /// rings are seen edge on, and lit and took the press and did not turn.
+    /// But for a press on the very middle, which a scale has no distance
+    /// from to measure by.
+    #[test]
+    fn a_handle_that_can_be_pressed_can_be_pulled() {
+        use std::f32::consts::FRAC_PI_2;
+        let gizmo = gizmo();
+        for orthographic in [false, true] {
+            for (yaw, pitch) in [(0.0, 0.0), (FRAC_PI_2, 0.0), (0.0, FRAC_PI_2), (0.03, 0.05)] {
+                // The body in the middle of the view, and off it.
+                for target in [Vec3::ZERO, Vec3::new(9.0, 6.0, 4.0)] {
+                    let camera = OrbitCamera { yaw, pitch, orthographic, target, ..camera() };
+                    let middle = centre(&camera, &gizmo);
+                    let mut pressed = 0;
+                    for x in (-136..=136).step_by(4) {
+                        for y in (-136..=136).step_by(4) {
+                            let at = middle + Vec2::new(x as f32, y as f32);
+                            let Some(handle) = pick(&camera, VIEWPORT, &gizmo, at) else {
+                                continue;
+                            };
+                            if at.distance(middle) < 1.0 {
+                                continue;
+                            }
+                            pressed += 1;
+                            let pulls = [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].map(|way| {
+                                let to = at + way * 24.0;
+                                drag(&camera, VIEWPORT, &gizmo, handle, at, to, None)
+                            });
+                            assert!(
+                                pulls.iter().any(|pull| *pull != Similarity::IDENTITY),
+                                "{handle:?} at ({x}, {y}) does nothing from yaw {yaw}, pitch \
+                                 {pitch}, orthographic {orthographic}, target {target}"
+                            );
+                        }
+                    }
+                    assert!(pressed > 200, "only {pressed} places take a press");
+                }
+            }
         }
     }
 

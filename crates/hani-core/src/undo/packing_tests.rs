@@ -56,7 +56,7 @@ fn write(body: &mut Volume, part: Part, at: IVec3, reach: i32, value: u8) {
             stroke.begin(scratch.settle(body), &brush, from, Symmetry::OFF, Vec3::ZERO);
             stroke.drag_to(scratch.settle(body), to, 1.0);
             stroke.carry_paint(scratch.settle(body));
-            stroke.end();
+            stroke.end(body);
         }
     }
 }

@@ -9,8 +9,8 @@ use glam::{IVec3, Vec3};
 use crate::brick::BrickCoord;
 use crate::tally::{self, Grid, Part};
 
-use super::Volume;
 use super::plan::{BrickPreview, BrickVerdict, Plan, Visit};
+use super::{Leave, Volume};
 
 impl Volume {
     /// Apply `edit` to the protection of every voxel in an inclusive voxel box.
@@ -44,8 +44,23 @@ impl Volume {
         decide: impl Fn(&BrickPreview<u8>) -> BrickVerdict,
         edit: impl Fn(IVec3, Vec3, u8) -> u8 + Sync,
     ) {
+        self.edit_mask_leaving(lo, hi, reach, decide, None, edit);
+    }
+
+    /// [`Volume::edit_mask_where`], for an edit that can say for itself which
+    /// voxels of a brick it would leave as they are, as
+    /// [`Volume::edit_voxels_leaving`] is of the field.
+    pub(crate) fn edit_mask_leaving(
+        &mut self,
+        lo: IVec3,
+        hi: IVec3,
+        reach: Option<i32>,
+        decide: impl Fn(&BrickPreview<u8>) -> BrickVerdict,
+        leave: Option<&Leave<'_, u8>>,
+        edit: impl Fn(IVec3, Vec3, u8) -> u8 + Sync,
+    ) {
         let mut visits = self.plan_mask(lo, hi, reach, decide);
-        self.edit_mask_bricks(&mut visits, |(), voxel, _, position, protection| {
+        self.write_mask(&mut visits, leave, |(), voxel, _, position, protection| {
             edit(voxel, position, protection)
         });
     }
@@ -80,9 +95,19 @@ impl Volume {
         visits: &mut [Visit<T>],
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
     ) {
+        self.write_mask(visits, None, edit);
+    }
+
+    fn write_mask<T: Send>(
+        &mut self,
+        visits: &mut [Visit<T>],
+        leave: Option<&Leave<'_, u8>>,
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
+    ) {
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let voxel_size = self.voxel_size;
-        for altered in self.mask.edit_bricks(&mut self.mask_recorder, visits, voxel_size, edit) {
+        let recorder = &mut self.mask_recorder;
+        for altered in self.mask.edit_bricks(recorder, visits, voxel_size, leave, edit) {
             self.mark_altered(altered);
         }
     }

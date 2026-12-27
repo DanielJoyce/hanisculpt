@@ -1083,7 +1083,7 @@ impl Join {
             let left = preview.mask == Some(PROTECTED) || reached.passes_over(preview.coord);
             if left { BrickVerdict::Skip } else { BrickVerdict::Whole }
         };
-        let leave = |coord: BrickCoord, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
+        let leave = |coord: BrickCoord, _: Held<'_>, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
             reached.leave(coord, lines);
         };
         volume.edit_voxels_since(

@@ -33,7 +33,7 @@ the first entry. `release` leaves its place empty, and `check` fails until it
 is written.
 
 **The version is in Cargo.toml and nowhere else.** `main` has the one that is
-being made, `0.2.0-beta`; `release/0.2` has `0.2.` and a number.
+being made, `0.2.0`; `release/0.2` has `0.2.` and a number.
 """
 
 import datetime
@@ -200,7 +200,7 @@ def version_fault(version: str, branch: str) -> str | None:
     elif branch.startswith("release/"):
         return f"{branch} is no release branch: its name is release/0.1"
     else:
-        wanted, example = r"\d+\.\d+\.\d+-beta", "0.2.0-beta"
+        wanted, example = r"\d+\.\d+\.0", "0.2.0"
     if re.fullmatch(wanted, version):
         return None
     return f"the version in {CARGO} is {version}, and on {branch} it is to be like {example}"

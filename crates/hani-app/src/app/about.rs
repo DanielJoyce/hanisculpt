@@ -24,10 +24,8 @@ const ASKING: &str = "asking…";
 
 /// The Updates line: the build on offer, or that there is none.
 pub(super) fn updates_line(offer: Option<&crate::update::Offer>) -> String {
-    offer.map_or_else(
-        || "None available".to_string(),
-        |offer| format!("build {} available", offer.build),
-    )
+    offer
+        .map_or_else(|| "None available".to_string(), |offer| format!("{} available", offer.name()))
 }
 
 /// Where this build runs: the operating system and the processor, or a

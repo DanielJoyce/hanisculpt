@@ -553,7 +553,7 @@ impl Brush {
         gesture.begin(scratch.settle(volume), self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
         let to = stamp.centre + stamp.tangent;
         gesture.drag_to_where(scratch.settle(volume), to, stamp.pressure, skipping);
-        gesture.end();
+        gesture.end(volume);
     }
 }
 

@@ -24,8 +24,7 @@ fn model(orthographic: bool) -> OrbitCamera {
 const SIZE: Vec2 = Vec2::new(1280.0, 720.0);
 
 /// A hundred zoom floors out: from here to the ceiling a sight line is
-/// judged in pixels, and nearer in, in voxels (see
-/// `near_the_floor_a_sight_line_is_off_by_a_sliver_of_a_voxel`).
+/// held to a sliver of a pixel, and nearer in to [`NEAR_PX`].
 const OFF_THE_FLOOR: f32 = 100.0;
 
 /// A distance from [`OFF_THE_FLOOR`] floors out to the ceiling, `t` of the
@@ -67,20 +66,20 @@ fn along_the_sight_line(
 }
 
 /// How far off its pixel a point along a sight line may be drawn,
-/// orthographic, from [`OFF_THE_FLOOR`] floors out: six times the worst of
-/// 2,000,000 cases scanned on these draws, 0.0085 px (round two of pull
-/// request 417).
+/// orthographic, from [`OFF_THE_FLOOR`] floors out: five times the worst of
+/// 3,000,000 cases scanned on these draws and those of [`NEAR_PX`],
+/// 0.0094 px.
 const ORTHOGRAPHIC_PX: f32 = 0.05;
 
-/// The same in perspective: half as much again as the worst of the same
-/// scan, 0.203 px, where it was 0.5 px with the floor in.
-const PERSPECTIVE_PX: f32 = 0.3;
+/// The same in perspective: over three times the worst of the same scan,
+/// 0.057 px.
+const PERSPECTIVE_PX: f32 = 0.2;
 
-/// How far off its pixel, in voxels, the point at the target's depth may
-/// be drawn from the zoom floor to [`OFF_THE_FLOOR`] floors out: three
-/// times the worst of 2,000,000 cases scanned, 0.068 voxels in
-/// perspective (0.0009 orthographic).
-const NEAR_VOXELS: f32 = 0.2;
+/// The same for either from the zoom floor to [`OFF_THE_FLOOR`] floors out,
+/// where the view is a voxel or two high: twice the worst of the scan,
+/// 0.94 px orthographic (0.16 px in perspective). At the target's depth,
+/// about where a pick lands, the worst was 0.26 px.
+const NEAR_PX: f32 = 2.0;
 
 proptest! {
     /// The rule every pick, stamp and sketch stands on: a point anywhere
@@ -122,17 +121,12 @@ proptest! {
         }
     }
 
-    /// Nearer in, from the zoom floor to a hundred floors out, single
-    /// precision gives way in pixels: at the floor the view is under two
-    /// voxels high, and a point far down the reach is drawn up to about
-    /// three pixels off its pixel, made unprojecting the ray through the
-    /// inverse of the whole matrix (`OrbitCamera::ray`), as on main. Where
-    /// a pick or a stamp lands, at about the target's depth, a pixel is a
-    /// sliver of a voxel, so it is judged there in voxels: the point of the
-    /// sight line at the target's depth is drawn within [`NEAR_VOXELS`] of
-    /// a voxel of its pixel, for either projection.
+    /// Nearer in, from the zoom floor to a hundred floors out, where a
+    /// pixel is a sliver of a voxel and single precision begins to show:
+    /// a point anywhere along the sight line is within [`NEAR_PX`] of its
+    /// pixel, for either projection (issue 421).
     #[test]
-    fn near_the_floor_a_sight_line_is_off_by_a_sliver_of_a_voxel(
+    fn near_the_floor_a_sight_line_stays_on_its_pixel(
         yaw in -3.1f32..3.1,
         pitch in -1.55f32..1.55,
         roll in -3.1f32..3.1,
@@ -141,6 +135,7 @@ proptest! {
         orthographic: bool,
         across in 0.0f32..1.0,
         down in 0.0f32..1.0,
+        along in 0.0f32..1.0,
         width in 200.0f32..2400.0,
         height in 200.0f32..1600.0,
     ) {
@@ -148,14 +143,8 @@ proptest! {
         camera.distance = camera.min_distance() * OFF_THE_FLOOR.powf(distance);
         let size = Vec2::new(width, height);
         let pixel = Vec2::new(across * width, down * height);
-        let (origin, direction) =
-            camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), width / height);
-        let reach = (camera.distance - camera.depth(origin)) / direction.dot(camera.forward());
-        let point = origin + direction * reach;
-        let landed = to_pixels(&camera, size, point);
-        let voxels =
-            landed.distance(pixel) * camera.world_per_pixel(point, height) / camera.voxel_size;
-        prop_assert!(voxels < NEAR_VOXELS, "the pixel {pixel} is drawn at {landed}, {voxels} voxels off");
+        let (_, landed, _, _) = along_the_sight_line(&camera, size, pixel, along);
+        prop_assert!(landed.distance(pixel) < NEAR_PX, "the pixel {pixel} is drawn at {landed}");
     }
 }
 
@@ -223,6 +212,49 @@ fn the_switch_keeps_the_size_and_gives_the_view_back() {
         |c: &OrbitCamera| (c.target, c.distance, c.yaw, c.pitch, c.roll, c.fov_y, c.orthographic);
     assert_eq!(fields(&camera), fields(&left));
     assert_eq!(camera.view_projection(SIZE.x / SIZE.y), matrix);
+}
+
+/// Orthographic, what stands beside the model is not cut off either: a
+/// reference picture moved as far as it goes, the floor, which takes in the
+/// origin whatever the model's size and place, and the gizmo's ring, which
+/// is as many pixels wide from as far out as the view goes (issue 419).
+#[test]
+fn an_orthographic_view_holds_what_stands_beside_the_model() {
+    for (target, radius) in [(Vec3::ZERO, 1.0), (Vec3::new(100.0, 5.0, -60.0), 2.0)] {
+        let mut camera = OrbitCamera::framing(target, radius);
+        camera.set_lattice(0.05, radius);
+        camera.orthographic = true;
+        for distance in [camera.min_distance(), camera.distance, camera.max_distance()] {
+            camera.distance = distance;
+            for yaw in [0.0, 0.8, 2.4, 4.0] {
+                camera.yaw = yaw;
+                let ring = camera.world_per_pixel(target, SIZE.y) * 128.0;
+                let beside = [
+                    Vec3::new(1000.0, 1000.0, 1000.0),
+                    Vec3::new(-1000.0, -1000.0, -1000.0),
+                    Vec3::new(-8.0, -radius, -8.0),
+                    target + camera.forward() * ring,
+                    target - camera.forward() * ring,
+                ];
+                for point in beside {
+                    let clip = camera.view_projection(SIZE.x / SIZE.y) * point.extend(1.0);
+                    let depth = clip.z / clip.w;
+                    assert!((0.0..=1.0).contains(&depth), "{point} is at depth {depth}");
+                }
+            }
+        }
+    }
+}
+
+/// Orthographic, every sight line has the view's own direction, to the bit:
+/// what is made of two of them is not made of their roundings.
+#[test]
+fn orthographic_sight_lines_have_one_direction() {
+    let mut camera = turned(0.7, -0.4, 0.2, 45.0, true);
+    camera.distance = camera.min_distance() * 3.0;
+    for (x, y) in [(0.0, 0.0), (-1.0, 0.3), (0.9, -1.0)] {
+        assert_eq!(camera.ray(Vec2::new(x, y), 1.6).1, camera.forward());
+    }
 }
 
 /// Orthographic, nothing is cut by the near plane at any zoom: the box

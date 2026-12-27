@@ -689,6 +689,9 @@ pub struct Hani {
     /// this point, so the surface follows the cursor across the screen rather
     /// than crawling around the form. See `view_plane_point`.
     move_grab: Option<Vec3>,
+    /// Where a Move was dragged to, and how hard, by a move of this frame that
+    /// was left to a later one. See `Hani::move_to`.
+    move_owed: Option<(Vec3, f32)>,
     /// The field Move locked when the current gesture began, if the current
     /// gesture is a Move. Kept here rather than rebuilt per event, because
     /// holding it across the whole gesture is the entire point of the brush.
@@ -2408,6 +2411,7 @@ impl Hani {
             ))),
 
             move_grab: None,
+            move_owed: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
             sketch: sketching::Sketching::default(),
@@ -3279,8 +3283,8 @@ impl Hani {
                 // page rather than handing them something that will not work.
                 if offer.requires_reinstall || offer.payload.is_none() {
                     self.status = format!(
-                        "build {} needs a full download -- {}",
-                        offer.build,
+                        "{} needs a full download -- {}",
+                        offer.name(),
                         crate::links::RELEASE_PAGE
                     );
                     return Task::none();
@@ -3304,7 +3308,7 @@ impl Hani {
                     return Task::none();
                 };
                 self.downloading_update = true;
-                self.status = format!("downloading build {}…", offer.build);
+                self.status = format!("downloading {}…", offer.name());
                 return Task::perform(
                     async move { crate::update::download(&offer, &into).map_err(|why| why.to_string()) },
                     Message::UpdateDownloaded,
@@ -3373,7 +3377,7 @@ impl Hani {
                 match outcome {
                     // What changed while the update was put in place is
                     // paid as the close pays it (`app/flush.rs`).
-                    Ok(_) => {
+                    Ok(build) => {
                         let flushed = self.flush_settings();
                         // Work unsaved, let go at the ask or done since: the
                         // net is left, to be offered at the next start
@@ -3383,7 +3387,15 @@ impl Hani {
                             // One still being written ends with the process,
                             // and a disk that does not answer is not waited
                             // for without end: the net before it stands.
-                            self.autosave.writer.settle_within(autosave::A_NETS_TIME);
+                            // The new build runs already and this window goes,
+                            // so the update's log is what can tell of it.
+                            if let Err(why) = self.wait_for_the_net() {
+                                crate::update::journal::failed_as_it_closes(
+                                    crate::update::journal::Step::Close,
+                                    Some(build),
+                                    format!("closed without the autosave of unsaved work: {why}"),
+                                );
+                            }
                             return flushed.chain(lifecycle::close_the_window());
                         }
                         return flushed.chain(self.close_for_good());
@@ -4349,6 +4361,10 @@ impl Hani {
     }
 }
 
+// Every tool in both projections (issue 420). See
+// `app/both_views_tests.rs`.
+#[cfg(test)]
+mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
 #[cfg(test)]

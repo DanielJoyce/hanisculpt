@@ -14,7 +14,7 @@ use glam::{IVec3, Vec3};
 use web_time::Instant;
 
 use super::on::Clock;
-use super::{Grid, Part, Spent, Tally, clock, counted, during, spent, voxels_between};
+use super::{Grid, Part, Spent, Tally, clock, counted, during, spent};
 use crate::body::Document;
 use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
@@ -52,7 +52,6 @@ fn visited_field(voxels: u64) -> Tally {
 
 #[test]
 fn a_box_is_counted_whether_or_not_it_changes_a_voxel() {
-    assert_eq!(voxels_between(TEN.0, TEN.1), 1_000);
     let mut volume = Volume::new(1.0);
     let ((), first) = counted(|| solid(&mut volume, TEN));
     assert_eq!(first, visited_field(1_000));
@@ -81,7 +80,7 @@ fn voxels_an_edit_leaves_are_not_visited() {
             TEN.1,
             false,
             |_| BrickVerdict::Whole,
-            |_, lines| {
+            |_, _, lines| {
                 lines[10 + 10 * 32] = u32::MAX;
                 lines[11 + 10 * 32] = (1 << 15) - 1;
             },

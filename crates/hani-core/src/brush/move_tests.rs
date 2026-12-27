@@ -93,7 +93,7 @@ fn gesture(volume: &mut Volume, brush: &Brush, at: Vec3, through: &[Vec3]) {
     for point in through {
         stroke.drag_to(BrushScratch::new().settle(volume), *point, 1.0);
     }
-    stroke.end();
+    stroke.end(volume);
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn a_mirrored_gesture_drags_the_twin_the_other_way() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::X, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 3.0, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
 
     // Both bumps rose along plus Y, because the mirror is across x and Y is
     // untouched by it.
@@ -518,7 +518,7 @@ fn a_masked_body_gives_a_move_gesture_half_the_drag_cap() {
         );
         stroke.drag_to(BrushScratch::new().settle(&mut volume), far, 1.0);
         let applied = stroke.applied().length();
-        stroke.end();
+        stroke.end(&mut volume);
         applied
     };
 
@@ -586,7 +586,7 @@ fn material_dragged_into_masked_space_does_not_pick_up_its_mask() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
 
     // The material that arrived brought its own protection with it, which
     // was none. Not the half-mask that was hanging in the air.
@@ -632,7 +632,7 @@ fn every_layer_travels_with_the_material_under_a_move() {
     volume.begin_stroke();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
     let edit = volume.end_stroke().expect("a stroke");
 
     let mut arrived = 0;
@@ -689,7 +689,7 @@ fn paint_under_protection_stays_put_under_a_move() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
 
     assert!(before.iter().any(|(_, paint)| *paint != BARE), "the fixture holds no paint");
     for (cell, paint) in before {
@@ -720,7 +720,7 @@ fn undoing_a_move_puts_the_paint_back() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
     let edit = volume.end_stroke().expect("a drag recorded nothing");
     assert!(edit.paint_len() > 0, "the gesture recorded no paint brick");
     assert!(before.iter().any(|(cell, paint)| volume.paint().at(*cell) != *paint), "nothing moved");
@@ -860,7 +860,7 @@ fn a_gesture_straddling_a_mirror_plane_still_reads_the_field() {
     // Away from the plane, so the read at `at` goes further from the twin
     // rather than back toward it.
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at - Vec3::X * cap, 1.0);
-    stroke.end();
+    stroke.end(&mut volume);
 
     // At the brush centre the falloff is 1 and the twin's is 0, so the
     // field is read from a whole cap along plus X.
@@ -897,7 +897,7 @@ fn a_whole_gesture_is_one_undo_entry_however_many_events_it_takes() {
             1.0,
         );
     }
-    stroke.end();
+    stroke.end(&mut volume);
     let edit = volume.end_stroke().expect("a gesture that moved the surface recorded nothing");
 
     assert!(bump_centre(&volume) > bump_centre(&original) + 0.5, "the gesture did nothing");
@@ -943,7 +943,7 @@ fn an_event_that_has_not_moved_the_pointer_costs_nothing() {
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 900.0, 1.0);
     volume.take_dirty(&mut dirty);
     assert!(dirty.is_empty(), "dragging further past the cap redid the warp for nothing");
-    stroke.end();
+    stroke.end(&mut volume);
 }
 
 /// Issue 438: a Move gesture has an anchor at each of a symmetry's places
@@ -973,7 +973,7 @@ fn a_gesture_is_anchored_at_each_place_once() {
                 "{name}: anchor {index}"
             );
         }
-        stroke.end();
+        stroke.end(&mut volume);
     }
 }
 
@@ -1005,7 +1005,7 @@ fn under_sixteen_turns_and_three_mirrors_the_material_goes_as_far_as_the_pointer
         volume.begin_stroke();
         stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, symmetry, Vec3::ZERO);
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 1.5, 1.0);
-        stroke.end();
+        stroke.end(&mut volume);
         let _ = volume.end_stroke();
         volume
     };

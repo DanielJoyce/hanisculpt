@@ -67,7 +67,7 @@ use super::{Join, Solid, nearer, taken_out};
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
 use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
-use crate::volume::{BrickPreview, BrickVerdict, Volume};
+use crate::volume::{BrickPreview, BrickVerdict, Held, Volume};
 
 /// The widest join the field's own distances will do, in voxels: what
 /// [`super::MOST_BLEND`] was before this stage.
@@ -556,7 +556,7 @@ impl Join {
         // hold what they hold. A brick the join changes has a few hundred
         // such voxels in its thirty-two thousand, and visiting them all to
         // find that out was a twentieth of a set-down.
-        let leave = |coord: BrickCoord, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
+        let leave = |coord: BrickCoord, _: Held<'_>, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
             let local = coord.origin() - work_lo;
             for (index, line) in lines.iter_mut().enumerate() {
                 let y = local.y + (index % BRICK_DIM) as i32;

@@ -644,7 +644,9 @@ Paint sprayed rather than laid:
 - **Builds with time.** Holding it still darkens a spot; a quick pass
   barely tints. Flow per second, and pen pressure as flow.
 - **Distance.** The spot's size follows how far the surface is from the
-  camera's near plane, as moving an airbrush away widens its spray.
+  camera's near plane, as moving an airbrush away widens its spray. An
+  orthographic view has no eye to be away from: there it is the size
+  set, everywhere (issue 418).
 - **Overspray**, a faint wide halo, can be turned off.
 - Respects the mask, so a stencil is the mask.
 

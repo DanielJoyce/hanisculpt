@@ -715,6 +715,22 @@ fn asked_over_two_cards(name: &str) -> Browser {
     browser
 }
 
+/// A close asked for while the question is up waits for the store that
+/// *Replace* begins, and offers the way out if that is never answered.
+#[test]
+fn a_close_held_at_the_question_waits_for_the_store_after_it() {
+    let mut browser = Browser::new("store-taken-and-close");
+    browser.it.app.thumbnails = false;
+    browser.tell(Message::Shelf(ShelfMessage::Opened));
+    browser.store("Mine");
+    browser.taken("Mine");
+    browser.tell(Message::CloseRequested(iced::window::Id::unique()));
+    assert_eq!(browser.it.app.close_offered_at(), None, "nothing is written yet");
+    browser.tell(Message::Shelf(ShelfMessage::ReplaceTaken));
+    assert!(browser.it.app.saves.under_way(), "{}", browser.status());
+    assert!(browser.it.app.close_offered_at().is_some(), "no way out will be offered");
+}
+
 /// The question is what is drawn, names the sculpt, and its buttons send what
 /// they say.
 #[test]
