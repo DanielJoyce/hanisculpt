@@ -751,8 +751,9 @@ fn with_no_threads_to_be_had_it_is_not_begun_and_says_so() {
 
 /// One small body in two pieces, for Split, at [`COARSER`]: a cube is sized by
 /// the ball it is put beside.
-fn in_two_pieces() -> Hani {
+pub(super) fn in_two_pieces() -> Hani {
     let mut app = with_ball(5.0);
+    app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
     update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
     let upper = app.doc.nodes()[0].id;
     update(&mut app, Message::BodySelected(upper));

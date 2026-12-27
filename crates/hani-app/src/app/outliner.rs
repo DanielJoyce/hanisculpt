@@ -5,7 +5,7 @@
 //! the mirror planes a body allows, and the rows' pictures. Moved out of
 //! `app.rs` (issue 189).
 
-use super::long_work::{Of, Words, made_then_meshed};
+use super::long_work::{Of, Witness, Words, made_then_meshed};
 use super::*;
 
 /// How much of a merge, in thousandths, is the union: the rest is the meshes.
@@ -508,14 +508,18 @@ impl Hani {
                     return;
                 }
                 app.status = format!("{name} is in {} parts", plan.found());
-                app.pending_split = Some(PendingSplit { source, name, plan });
+                // What the walk began with, still: a landing is run only when
+                // the document is judged to be that.
+                let of = Witness::of(app, Of::Document);
+                app.pending_split = Some(PendingSplit { source, name, plan, of });
             }))
         });
     }
 
-    /// Run the split the card was asked about.
+    /// Run the split the card was asked about, unless the document has changed
+    /// under the card: a button of the puck acts behind one (issue 655).
     pub(super) fn apply_split(&mut self) {
-        let Some(PendingSplit { source, name, plan }) = self.pending_split.take() else {
+        let Some(PendingSplit { source, name, plan, of }) = self.pending_split.take() else {
             return;
         };
         let (found, swept) = (plan.found(), plan.swept());
@@ -533,6 +537,10 @@ impl Hani {
             stopped: "the split stopped",
             changed: "the model changed while it was being split",
         };
+        if Witness::of(self, Of::Document) != of {
+            self.status = format!("{}: {}", words.not_done, words.changed);
+            return;
+        }
         self.begin_taking_apart(source, words, move |taking, telling| {
             let divided = taking.by_plan(&plan, telling)?;
             Some(divided.map(|apart| (apart, says)).map_err(|_| format!("{name} not split")))

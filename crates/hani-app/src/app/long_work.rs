@@ -170,7 +170,8 @@ impl Content {
     }
 }
 
-/// What the document was when a work began: another now is a change.
+/// What the document was when a work began, or when a card was raised that
+/// holds what was worked out from it: another now is a change.
 ///
 /// The bodies' own counts see what is written with no entry of the history (a
 /// deformer's preview, a gizmo's bake, a mask's slider still held). The
@@ -178,14 +179,14 @@ impl Content {
 /// what), and the voxel size what neither does. Another document needs no
 /// count of its own: no two volumes made in a run share one of the field's.
 #[derive(Debug, PartialEq)]
-struct Witness {
+pub(super) struct Witness {
     voxel_size: f32,
     history: u64,
     bodies: Vec<Content>,
 }
 
 impl Witness {
-    fn of(app: &Hani, of: Of) -> Self {
+    pub(super) fn of(app: &Hani, of: Of) -> Self {
         let (history, bodies) = match of {
             Of::Body(body) => (
                 app.history.revision(),

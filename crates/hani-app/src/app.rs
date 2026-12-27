@@ -1468,6 +1468,9 @@ pub(crate) struct PendingSplit {
     pub(crate) source: NodeId,
     pub(crate) name: String,
     pub(crate) plan: hani_core::SplitPlan,
+    /// What the document was as the card was raised. A plan names voxels of the
+    /// body it was made of, so of a body changed since it would leave clay out.
+    of: long_work::Witness,
 }
 
 /// An animated camera move to an orientation.

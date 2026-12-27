@@ -1312,7 +1312,7 @@ mod mask_tool_tests {
 #[cfg(test)]
 mod mask_verb_tests {
     use super::*;
-    use crate::app::test_support::{amount_step, stored_mask};
+    use crate::app::test_support::{amount_step, press_the_puck, stored_mask};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
@@ -1750,14 +1750,6 @@ mod mask_verb_tests {
             tilt: glam::Vec2::ZERO,
         });
         the_drag_holds_across(&[Message::Wake, sample, Message::Frame], "a device");
-    }
-
-    /// The puck's first button set to `action` and pressed, by the road a
-    /// press takes: the reader counts it, and the next frame runs it.
-    fn press_the_puck(app: &mut Hani, action: crate::spacemouse::ButtonAction) {
-        app.spacemouse.config.buttons[0] = action;
-        app.spacemouse.simulate_press(0);
-        update(app, Message::Frame);
     }
 
     /// **The puck's Undo mid-run takes back the run in hand, and only it**
