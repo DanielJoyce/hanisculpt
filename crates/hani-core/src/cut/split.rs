@@ -97,8 +97,8 @@
 //! # The uncomfortable thing, said plainly
 //!
 //! **Split is the only operation whose peak is twice the thing it operates
-//! on**, because history holds the original while the outputs are fresh
-//! allocations: measured 2,038 MB held plus 1,920 MB live on the 22k-brick
+//! on**, because the original is there while the outputs are made, and history holds
+//! it afterwards, and the outputs are fresh allocations: measured 2,038 MB held plus 1,920 MB live on the 22k-brick
 //! dragon. So the 0.0565 mm, 4.15 GiB dragon needs about 8.3 GiB against the
 //! 6 GiB [`crate::MAX_VOLUME_BYTES`] ceiling and is refused before the walk --
 //! **the case that motivates split is the case the guard rejects.** The refusal
@@ -111,19 +111,16 @@
 //! splits a scan at a resin voxel size. That is unfinished work honestly
 //! labelled and not a real deferral.
 
-use std::time::Duration;
-use web_time::Instant;
-
 use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use crate::apart::{Division, TakingApart, Undivided};
 use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::{DIRECTIONS, face_tables, neighbours_in_brick};
 use crate::mask::{MaskField, masked};
-use crate::project::name_that_fits;
-use crate::undo::{Change, Entry};
+use crate::progress::{Progress, Shared, Steps, Stretch, Told, goes_on};
 use crate::volume::Volume;
 
 /// The volume below which a loose part is debris rather than a part.
@@ -134,8 +131,10 @@ use crate::volume::Volume;
 /// somebody meant to keep, and a scan produces them in the thousands.
 pub const SIGNIFICANT_MM3: f64 = 1.0;
 
-/// Past this, a split is slow enough to be worth saying so out loud.
-pub const SLOW_SPLIT: Duration = Duration::from_millis(100);
+/// The steps the walk for loose parts is told in, and those of its first pass,
+/// the floods within the bricks.
+const WALK_STEPS: usize = 1000;
+const FLOODING: usize = 800;
 
 /// Voxels on one face of a brick.
 const FACE_VOXELS: usize = BRICK_DIM * BRICK_DIM;
@@ -355,8 +354,6 @@ pub struct Part {
 
 /// What splitting one body would produce, worked out before anything is built.
 pub struct SplitPlan {
-    /// The body that will be consumed.
-    pub source: NodeId,
     /// Every loose part the walk found, **largest first**.
     pub parts: Vec<Part>,
     /// How many of them become a body of their own.
@@ -369,8 +366,6 @@ pub struct SplitPlan {
     /// the same press, and only one of them can be answered by pressing again
     /// after tidying up.
     pub capped: bool,
-    /// How long the walk took.
-    pub elapsed: Duration,
     labelling: Labelling,
     /// The output each component goes to: `kept` bodies, then the fragments
     /// body when there is one.
@@ -421,44 +416,6 @@ impl SplitPlan {
     }
 }
 
-/// What one split did.
-pub struct SplitOutcome {
-    /// The new bodies, in display order. The first is the largest part and is
-    /// left selected; the last is the fragments body when there is one.
-    pub bodies: Vec<NodeId>,
-    /// The fragments body, when one was made.
-    pub fragments: Option<NodeId>,
-    /// **ONE entry for the whole gesture**: `[NodeAdded x M, NodeRemoved
-    /// {source}]`.
-    ///
-    /// # The order is the opposite of the one the plan asked for, and it has to
-    /// be
-    ///
-    /// The first plan for it was `[NodeRemoved{source}, NodeAdded x M]`.
-    /// That cannot be built and cannot be undone. It cannot be built because
-    /// [`Document::remove`] refuses to take the last body and the body being
-    /// split is usually the only one there is; and it cannot be undone because
-    /// an entry is applied in reverse, so undo would take the outputs away one
-    /// by one and hit that same refusal on the last of them, with the source
-    /// not yet restored.
-    ///
-    /// Adding first and removing last has neither problem: the document never
-    /// holds fewer than one body in either direction, and every recorded
-    /// position is the position that row really occupied when the change was
-    /// made.
-    pub entry: Entry,
-    /// How long the emit took, on top of [`SplitPlan::elapsed`].
-    pub elapsed: Duration,
-}
-
-impl SplitOutcome {
-    /// The whole gesture, walk excluded. See [`SLOW_SPLIT`].
-    #[must_use]
-    pub fn is_slow(&self, plan_elapsed: Duration) -> bool {
-        self.elapsed + plan_elapsed > SLOW_SPLIT
-    }
-}
-
 impl Document {
     /// Why this body cannot be split right now, worked out from cached stats
     /// and **without walking a single voxel**.
@@ -493,142 +450,10 @@ impl Document {
         split_refusal(&self.growth_guard(0, ceiling), bytes, self.voxel_size())
     }
 
-    /// Find the loose parts of one body without changing anything.
-    ///
-    /// `None` when the id names no body. Everything else is a real answer,
-    /// "it is one piece" included -- ask [`SplitPlan::is_one_piece`].
-    ///
-    /// Proportional to the body, and it is the expensive half: passes A, B and
-    /// C all happen here, so that the card the user answers is describing a
-    /// walk that has already run.
+    /// Find the loose parts of one body without changing anything, in one go:
+    /// [`TakingApart::walked`]. `None` when the id names no body.
     pub fn split_plan(&self, source: NodeId) -> Option<SplitPlan> {
-        let started = Instant::now();
-        let volume = self.volume(source)?;
-
-        // Sorted, and everything downstream indexes into this vector rather
-        // than into a map. Hash order would renumber the components on every
-        // run and the fragments sweep would take a different set each time.
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-
-        let tables = face_tables();
-        let locals: Vec<Local> = coords
-            .par_iter()
-            .map_init(Scratch::default, |scratch, coord| {
-                let brick = volume.brick(*coord).expect("the coordinate came from the map");
-                walk_brick(brick, &tables, scratch)
-            })
-            .collect();
-
-        let mut offsets = Vec::with_capacity(coords.len());
-        let mut total = 0u32;
-        for local in &locals {
-            offsets.push(total);
-            total += local.sizes.len() as u32;
-        }
-        let index_of: FxHashMap<BrickCoord, usize> =
-            coords.iter().enumerate().map(|(index, coord)| (*coord, index)).collect();
-
-        // Pass B: the join, over the three positive faces only, so each pair of
-        // touching bricks is visited exactly once.
-        let mut sets = Sets::new(total as usize);
-        for (index, coord) in coords.iter().enumerate() {
-            for face in [0usize, 2, 4] {
-                let Some(&other) = index_of.get(&BrickCoord(coord.0 + DIRECTIONS[face])) else {
-                    continue;
-                };
-                for slot in 0..FACE_VOXELS {
-                    let here = locals[index].faces.label(face, slot);
-                    if here == NO_LABEL {
-                        continue;
-                    }
-                    // `face + 1` is the opposite direction and the slot order
-                    // inside a face is shared: see `cavity::face_tables`.
-                    let there = locals[other].faces.label(face + 1, slot);
-                    if there != NO_LABEL {
-                        sets.union(
-                            offsets[index] + u32::from(here),
-                            offsets[other] + u32::from(there),
-                        );
-                    }
-                }
-            }
-        }
-
-        // Pass C: number the components in ascending global label order, which
-        // is brick order, which is sorted coordinate order.
-        let mut sizes: Vec<u32> = Vec::with_capacity(total as usize);
-        for local in &locals {
-            sizes.extend_from_slice(&local.sizes);
-        }
-        let mut component_of = vec![u32::MAX; total as usize];
-        let mut voxels: Vec<u64> = Vec::new();
-        for label in 0..total {
-            let root = sets.find(label);
-            let id = if component_of[root as usize] == u32::MAX {
-                let id = voxels.len() as u32;
-                component_of[root as usize] = id;
-                voxels.push(0);
-                id
-            } else {
-                component_of[root as usize]
-            };
-            component_of[label as usize] = id;
-            voxels[id as usize] += u64::from(sizes[label as usize]);
-        }
-
-        let mm3_per_voxel = f64::from(self.voxel_size()).powi(3);
-        // Largest first, ties broken by the component id so that two runs over
-        // the same document produce the same order.
-        let mut ranked: Vec<u32> = (0..voxels.len() as u32).collect();
-        ranked.sort_by(|a, b| voxels[*b as usize].cmp(&voxels[*a as usize]).then(a.cmp(b)));
-
-        let cap = self.rank_cap();
-        let mut kept = 0usize;
-        let mut capped = false;
-        for (rank, component) in ranked.iter().enumerate() {
-            if rank >= cap {
-                capped = true;
-                break;
-            }
-            let big_enough = voxels[*component as usize] as f64 * mm3_per_voxel >= SIGNIFICANT_MM3;
-            // The largest part is always a body of its own, whatever its size.
-            // "Everything here is debris" is not an answer a user can act on,
-            // and a document whose only row is a fragments body is a worse
-            // place to be than the one they pressed the button from.
-            if rank > 0 && !big_enough {
-                break;
-            }
-            kept += 1;
-        }
-
-        let outputs = kept + usize::from(kept < ranked.len());
-        debug_assert!(outputs <= MAX_BODIES, "the rank cap has to keep the outputs inside a u64");
-        let mut output_of = vec![kept as u32; voxels.len()];
-        for (rank, component) in ranked.iter().take(kept).enumerate() {
-            output_of[*component as usize] = rank as u32;
-        }
-
-        let needed = brick_demand(&coords, &offsets, &component_of, &output_of, &locals, &index_of);
-
-        let parts = ranked
-            .iter()
-            .map(|component| {
-                let voxels = voxels[*component as usize];
-                Part { voxels, mm3: voxels as f64 * mm3_per_voxel }
-            })
-            .collect();
-
-        Some(SplitPlan {
-            source,
-            parts,
-            kept,
-            capped,
-            elapsed: started.elapsed(),
-            labelling: Labelling { coords, offsets, component_of, needed },
-            output_of,
-            outputs,
-        })
+        self.taking_apart(source)?.walked(Progress::default().whole())
     }
 
     /// How many bodies of its own a split may make, against both ceilings.
@@ -643,7 +468,7 @@ impl Document {
     /// **Zero is a real answer and must not be floored to one.** This used to
     /// end in `.max(1)`, on the reasoning that a document at the ceiling can
     /// still afford one part and a fragments body because the source is about
-    /// to go. The source goes LAST -- see [`SplitOutcome::entry`] for why it has
+    /// to go. The source goes LAST -- see [`crate::apart::Apart::entry`] for why it has
     /// to -- so at 63 or 64 bodies that pair is inserted against a document with
     /// room for at most one, and [`Document::insert_body`] trips the document's
     /// own invariant on the second of them: measured, "a document holds at most
@@ -651,137 +476,10 @@ impl Document {
     /// profile `cargo run` builds. Zero means the split is refused by
     /// [`Document::split_guard`] before the walk, which is where every other
     /// reason a split cannot run is already said.
-    fn rank_cap(&self) -> usize {
+    pub(super) fn rank_cap(&self) -> usize {
         let by_bodies = MAX_BODIES.saturating_sub(self.body_count()).saturating_sub(1);
         let by_nodes = MAX_NODES.saturating_sub(self.node_count()).saturating_sub(1);
         by_bodies.min(by_nodes)
-    }
-
-    /// Carry out a split that has already been planned.
-    ///
-    /// `None` when the source has left the document since the plan was made,
-    /// when the plan found nothing to split, or when the document has no room
-    /// for the parts.
-    ///
-    /// The largest part takes the source's row position and is left selected.
-    /// The others follow it in size order and the fragments body is last, which
-    /// is where a user looks for the thing they are least likely to want.
-    pub fn split(&mut self, plan: SplitPlan) -> Option<SplitOutcome> {
-        // `kept == 0` is the row budget having run out, and it is refused
-        // before the walk by `Document::split_guard`. Reaching here means a
-        // caller planned around that guard, and the answer is still no: one
-        // body called "<name> fragments" holding the whole model is not a split
-        // worth pushing the document past its own ceiling for.
-        if plan.is_one_piece() || plan.kept == 0 {
-            return None;
-        }
-        let started = Instant::now();
-        let at = self.index_of(plan.source)?;
-        let depth = self.nodes()[at].depth();
-        let name = self.node(plan.source)?.name.clone();
-
-        let volumes = self.emit(&plan)?;
-        let mut changes = Vec::with_capacity(volumes.len() + 1);
-        let mut bodies = Vec::with_capacity(volumes.len());
-        let fragments_at = plan.has_fragments().then(|| volumes.len() - 1);
-
-        for (offset, volume) in volumes.into_iter().enumerate() {
-            let label = if fragments_at == Some(offset) {
-                format!("{name} fragments")
-            } else {
-                format!("{name} {}", offset + 1)
-            };
-            // Directly below the source, which is still in the document: see
-            // `SplitOutcome::entry` for why the removal comes last.
-            let position = at + 1 + offset;
-            let id = self.insert_body(position, depth, name_that_fits(&label), volume);
-            changes.push(Change::NodeAdded { at: position, id });
-            bodies.push(id);
-        }
-
-        let node = self.remove(at);
-        changes.push(Change::NodeRemoved { at, node: Box::new(node) });
-
-        let first = *bodies.first().expect("a split that is not one piece makes bodies");
-        self.set_active(first);
-        Some(SplitOutcome {
-            fragments: fragments_at.map(|offset| bodies[offset]),
-            bodies,
-            entry: Entry::new(changes),
-            elapsed: started.elapsed(),
-        })
-    }
-
-    /// Split the source in two along its mask, as one gesture.
-    ///
-    /// **The main 3D-printing payoff of masking, and it needs no connectivity
-    /// walk at all**: which side a voxel goes to is a question its own
-    /// protection answers, so the whole operation is one parallel pass over the
-    /// bricks. Everything after that is [`Document::split`]'s shape --
-    /// `[NodeAdded x2, NodeRemoved{source}]` in that order, for the reason
-    /// [`SplitOutcome::entry`] gives at length.
-    ///
-    /// `None` when the id names no body, or when the mask does not actually
-    /// divide it: an all-or-nothing mask would produce one body holding
-    /// everything and one holding nothing, which is a rename with extra steps.
-    /// Ask [`Document::split_masked_guard`] FIRST -- this allocates both halves
-    /// while the source is still resident.
-    ///
-    /// # Both halves arrive unmasked
-    ///
-    /// Which is what ZBrush does, and here it is also what keeps resident mask
-    /// bytes from doubling at the moment memory is tightest. The mask that
-    /// decided the split is on the source, and the source is in the history
-    /// entry, so undo brings it back with the protection intact.
-    ///
-    /// # The boundary is hard, and the doc comment says so rather than the
-    /// release notes
-    ///
-    /// The mask is soft, and a split is not: a voxel goes wholly to one body or
-    /// wholly to the other, by the half line of [`crate::mask::masked`]. The
-    /// mask is eight bits everywhere else precisely so that nothing has to
-    /// pick a side; here there is no half-a-voxel to give each body. So the
-    /// cut face is at voxel resolution and its distances are a step rather
-    /// than a distance, exactly as the loose-parts split's are -- feathering
-    /// cannot help.
-    pub fn split_masked(&mut self, source: NodeId) -> Option<MaskedSplitOutcome> {
-        let started = Instant::now();
-        let at = self.index_of(source)?;
-        let depth = self.nodes()[at].depth();
-        let name = self.node(source)?.name.clone();
-
-        let (masked, free) = self.emit_masked(source)?;
-        if masked.brick_count() == 0 || free.brick_count() == 0 {
-            return None;
-        }
-
-        let mut changes = Vec::with_capacity(3);
-        let mut bodies = Vec::with_capacity(2);
-        // The masked half first, because it is the one the user selected and
-        // the one they will reach for; `Document::split` puts the largest part
-        // first for the same reason.
-        for (offset, (label, volume)) in
-            [(format!("{name} masked"), masked), (format!("{name} rest"), free)]
-                .into_iter()
-                .enumerate()
-        {
-            let position = at + 1 + offset;
-            let id = self.insert_body(position, depth, name_that_fits(&label), volume);
-            changes.push(Change::NodeAdded { at: position, id });
-            bodies.push(id);
-        }
-
-        let node = self.remove(at);
-        changes.push(Change::NodeRemoved { at, node: Box::new(node) });
-
-        let masked = bodies[0];
-        self.set_active(masked);
-        Some(MaskedSplitOutcome {
-            masked,
-            rest: bodies[1],
-            entry: Entry::new(changes),
-            elapsed: started.elapsed(),
-        })
     }
 
     /// Why this body cannot be split along its mask right now, from cached
@@ -843,63 +541,191 @@ impl Document {
         split_refusal(guard, 2.0 * field, self.voxel_size())
     }
 
-    /// One volume for the protected side and one for the rest.
-    fn emit_masked(&self, source: NodeId) -> Option<(Volume, Volume)> {
-        let volume = self.volume(source)?;
-        let mask = volume.mask();
-        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
-        coords.sort_unstable();
-
-        let split: Vec<(BrickCoord, Option<Brick>, Option<Brick>)> = coords
-            .par_iter()
-            .map(|coord| {
-                let brick = volume.brick(*coord).expect("the coordinate came from the map");
-                let (a, b) = split_brick_by_mask(brick, mask, *coord);
-                (*coord, a, b)
-            })
-            .collect();
-
-        let mut masked = volume.made_into(self.voxel_size());
-        let mut rest = volume.made_into(self.voxel_size());
-        for (coord, a, b) in split {
-            if let Some(brick) = a {
-                masked.insert_brick(coord, brick);
-            }
-            if let Some(brick) = b {
-                rest.insert_brick(coord, brick);
-            }
-        }
-        // Each half keeps the paint under its own band, per voxel. Unlike the
-        // mask, which is dropped on purpose, paint is what the body IS; and
-        // per voxel rather than per brick, or a brick the plane passes through
-        // hands each half the other's paint under material it does not have.
-        // Every layer, each half keeping its own share of each.
-        let sources = volume.layer_fields();
-        masked.take_empty_layers_of(volume);
-        rest.take_empty_layers_of(volume);
-        masked.edit_each_layer(|half, index| half.adopt_rgba(sources[index]));
-        rest.edit_each_layer(|half, index| half.adopt_rgba(sources[index]));
-        // Both halves are brand new to the renderer, and a volume built by
-        // `insert_brick` has marked nothing.
-        masked.mark_everything_dirty();
-        rest.mark_everything_dirty();
-        Some((masked, rest))
-    }
-
     /// One body's name, for a refusal that has to say which body it is about.
     fn name_of(&self, body: NodeId) -> String {
         self.node(body).map_or_else(|| "this body".to_string(), |node| node.name.clone())
     }
+}
 
-    /// Pass D: one volume per output, built in parallel over the source's
-    /// bricks.
-    fn emit(&self, plan: &SplitPlan) -> Option<Vec<Volume>> {
-        let volume = self.volume(plan.source)?;
+impl TakingApart {
+    /// Find its loose parts without dividing it. `None` if it was stopped.
+    ///
+    /// "It is one piece" is a real answer: ask [`SplitPlan::is_one_piece`].
+    ///
+    /// Proportional to the body, and it is the expensive half: passes A, B and
+    /// C all happen here, so that the card the user answers is describing a
+    /// walk that has already run.
+    pub fn walked(&self, telling: Stretch<'_>) -> Option<SplitPlan> {
+        let steps = Steps::new(telling, WALK_STEPS);
+        let volume = &self.volume;
+
+        // Sorted, and everything downstream indexes into this vector rather
+        // than into a map. Hash order would renumber the components on every
+        // run and the fragments sweep would take a different set each time.
+        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        coords.sort_unstable();
+
+        let tables = face_tables();
+        let flooding = Shared::new(&steps, FLOODING, coords.len());
+        let locals: Vec<Local> = coords
+            .par_iter()
+            .filter(|_| steps.goes_on())
+            .map_init(Scratch::default, |scratch, coord| {
+                let brick = volume.brick(*coord).expect("the coordinate came from the map");
+                let local = walk_brick(brick, &tables, scratch);
+                flooding.piece_done();
+                local
+            })
+            .collect();
+        if !steps.goes_on() {
+            return None;
+        }
+
+        let mut offsets = Vec::with_capacity(coords.len());
+        let mut total = 0u32;
+        for local in &locals {
+            offsets.push(total);
+            total += local.sizes.len() as u32;
+        }
+        let index_of: FxHashMap<BrickCoord, usize> =
+            coords.iter().enumerate().map(|(index, coord)| (*coord, index)).collect();
+
+        // Pass B: the join, over the three positive faces only, so each pair of
+        // touching bricks is visited exactly once.
+        let mut sets = Sets::new(total as usize);
+        let joining = Shared::new(&steps, WALK_STEPS - FLOODING, coords.len());
+        for (index, coord) in coords.iter().enumerate() {
+            if !steps.goes_on() {
+                return None;
+            }
+            for face in [0usize, 2, 4] {
+                let Some(&other) = index_of.get(&BrickCoord(coord.0 + DIRECTIONS[face])) else {
+                    continue;
+                };
+                for slot in 0..FACE_VOXELS {
+                    let here = locals[index].faces.label(face, slot);
+                    if here == NO_LABEL {
+                        continue;
+                    }
+                    // `face + 1` is the opposite direction and the slot order
+                    // inside a face is shared: see `cavity::face_tables`.
+                    let there = locals[other].faces.label(face + 1, slot);
+                    if there != NO_LABEL {
+                        sets.union(
+                            offsets[index] + u32::from(here),
+                            offsets[other] + u32::from(there),
+                        );
+                    }
+                }
+            }
+            joining.piece_done();
+        }
+
+        // Pass C: number the components in ascending global label order, which
+        // is brick order, which is sorted coordinate order.
+        let mut sizes: Vec<u32> = Vec::with_capacity(total as usize);
+        for local in &locals {
+            sizes.extend_from_slice(&local.sizes);
+        }
+        let mut component_of = vec![u32::MAX; total as usize];
+        let mut voxels: Vec<u64> = Vec::new();
+        for label in 0..total {
+            let root = sets.find(label);
+            let id = if component_of[root as usize] == u32::MAX {
+                let id = voxels.len() as u32;
+                component_of[root as usize] = id;
+                voxels.push(0);
+                id
+            } else {
+                component_of[root as usize]
+            };
+            component_of[label as usize] = id;
+            voxels[id as usize] += u64::from(sizes[label as usize]);
+        }
+
+        let mm3_per_voxel = f64::from(volume.voxel_size()).powi(3);
+        // Largest first, ties broken by the component id so that two runs over
+        // the same document produce the same order.
+        let mut ranked: Vec<u32> = (0..voxels.len() as u32).collect();
+        ranked.sort_by(|a, b| voxels[*b as usize].cmp(&voxels[*a as usize]).then(a.cmp(b)));
+
+        let cap = self.room;
+        let mut kept = 0usize;
+        let mut capped = false;
+        for (rank, component) in ranked.iter().enumerate() {
+            if rank >= cap {
+                capped = true;
+                break;
+            }
+            let big_enough = voxels[*component as usize] as f64 * mm3_per_voxel >= SIGNIFICANT_MM3;
+            // The largest part is always a body of its own, whatever its size.
+            // "Everything here is debris" is not an answer a user can act on,
+            // and a document whose only row is a fragments body is a worse
+            // place to be than the one they pressed the button from.
+            if rank > 0 && !big_enough {
+                break;
+            }
+            kept += 1;
+        }
+
+        let outputs = kept + usize::from(kept < ranked.len());
+        debug_assert!(outputs <= MAX_BODIES, "the rank cap has to keep the outputs inside a u64");
+        let mut output_of = vec![kept as u32; voxels.len()];
+        for (rank, component) in ranked.iter().take(kept).enumerate() {
+            output_of[*component as usize] = rank as u32;
+        }
+
+        let needed = brick_demand(&coords, &offsets, &component_of, &output_of, &locals, &index_of);
+
+        let parts = ranked
+            .iter()
+            .map(|component| {
+                let voxels = voxels[*component as usize];
+                Part { voxels, mm3: voxels as f64 * mm3_per_voxel }
+            })
+            .collect();
+
+        Some(SplitPlan {
+            parts,
+            kept,
+            capped,
+            labelling: Labelling { coords, offsets, component_of, needed },
+            output_of,
+            outputs,
+        })
+    }
+
+    /// Pass D: one volume per part of `plan`, which is of this very body,
+    /// built in parallel over its bricks. `None` if it was stopped.
+    ///
+    /// The largest part is first. The others follow it in size order and the
+    /// fragments body is last, which is where a user looks for the thing they
+    /// are least likely to want.
+    pub fn by_plan(self, plan: &SplitPlan, telling: Stretch<'_>) -> Option<Division> {
+        self.divided(telling, |taking, told| taking.emit(plan, told))
+    }
+
+    pub(super) fn emit(
+        &self,
+        plan: &SplitPlan,
+        told: Told<'_>,
+    ) -> Result<Vec<(String, Volume)>, Undivided> {
+        // `kept == 0` is the row budget having run out, and it is refused
+        // before the walk by `Document::split_guard`. Reaching here means a
+        // caller planned around that guard, and the answer is still no: one
+        // body called "<name> fragments" holding the whole model is not a split
+        // worth pushing the document past its own ceiling for.
+        if plan.is_one_piece() || plan.kept == 0 {
+            return Err(Undivided::Misses);
+        }
+        let volume = &self.volume;
         let Labelling { coords, offsets, component_of, needed } = &plan.labelling;
+        let emitting = Shared::of(share(told, 6), coords.len());
 
         let written: Vec<Vec<(u32, BrickCoord, Brick)>> = coords
             .par_iter()
             .enumerate()
+            .filter(|_| Shared::takes_the_next(&emitting))
             .map_init(Scratch::default, |scratch, (index, coord)| {
                 // A coordinate the source no longer holds emits nothing rather
                 // than panicking. **The plan is only valid while the document
@@ -923,23 +749,121 @@ impl Document {
             .collect();
 
         let mut volumes: Vec<Volume> =
-            (0..plan.outputs).map(|_| volume.made_into(self.voxel_size())).collect();
+            (0..plan.outputs).map(|_| volume.made_into(volume.voxel_size())).collect();
         for batch in written {
             for (output, coord, brick) in batch {
                 volumes[output as usize].insert_brick(coord, brick);
             }
         }
-        for output in &mut volumes {
-            let sources = volume.layer_fields();
-            output.take_empty_layers_of(volume);
-            output.edit_each_layer(|part, index| part.adopt_rgba(sources[index]));
-            // Every output is brand new to the renderer, and a volume built by
-            // `insert_brick` has marked nothing. Without this the bodies are
-            // right in every headless assertion and invisible on screen, which
-            // is a failure this project has shipped twice.
-            output.mark_everything_dirty();
+        finish(&mut volumes, volume, share(told, 4));
+        let label = |at: usize| match at < plan.kept {
+            true => (at + 1).to_string(),
+            false => "fragments".to_string(),
+        };
+        Ok(volumes.into_iter().enumerate().map(|(at, volume)| (label(at), volume)).collect())
+    }
+
+    /// Divide it in two along its mask. `None` if it was stopped.
+    ///
+    /// **The main 3D-printing payoff of masking, and it needs no connectivity
+    /// walk at all**: which side a voxel goes to is a question its own
+    /// protection answers, so the whole operation is one parallel pass over the
+    /// bricks.
+    ///
+    /// [`Undivided::Misses`] when the mask does not actually divide it: an
+    /// all-or-nothing mask would produce one body holding everything and one
+    /// holding nothing, which is a rename with extra steps. The masked half is
+    /// first, because it is the one the user selected and the one they will
+    /// reach for.
+    ///
+    /// # Both halves arrive unmasked
+    ///
+    /// Which is what ZBrush does, and here it is also what keeps resident mask
+    /// bytes from doubling at the moment memory is tightest. The mask that
+    /// decided the split is on the source, and the source is in the history
+    /// entry, so undo brings it back with the protection intact.
+    ///
+    /// # The boundary is hard, and the doc comment says so rather than the
+    /// release notes
+    ///
+    /// The mask is soft, and a split is not: a voxel goes wholly to one body or
+    /// wholly to the other, by the half line of [`crate::mask::masked`]. The
+    /// mask is eight bits everywhere else precisely so that nothing has to
+    /// pick a side; here there is no half-a-voxel to give each body. So the
+    /// cut face is at voxel resolution and its distances are a step rather
+    /// than a distance, exactly as the loose-parts split's are -- feathering
+    /// cannot help.
+    pub fn by_mask(self, telling: Stretch<'_>) -> Option<Division> {
+        self.divided(telling, |taking, told| taking.emit_masked(told))
+    }
+
+    /// One volume for the protected side and one for the rest.
+    fn emit_masked(&self, told: Told<'_>) -> Result<Vec<(String, Volume)>, Undivided> {
+        let volume = &self.volume;
+        let mask = volume.mask();
+        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        coords.sort_unstable();
+        let dividing = Shared::of(share(told, 6), coords.len());
+
+        let split: Vec<(BrickCoord, Option<Brick>, Option<Brick>)> = coords
+            .par_iter()
+            .filter(|_| Shared::takes_the_next(&dividing))
+            .map(|coord| {
+                let brick = volume.brick(*coord).expect("the coordinate came from the map");
+                let (a, b) = split_brick_by_mask(brick, mask, *coord);
+                (*coord, a, b)
+            })
+            .collect();
+
+        let mut halves =
+            [volume.made_into(volume.voxel_size()), volume.made_into(volume.voxel_size())];
+        for (coord, a, b) in split {
+            for (half, brick) in halves.iter_mut().zip([a, b]) {
+                if let Some(brick) = brick {
+                    half.insert_brick(coord, brick);
+                }
+            }
         }
-        Some(volumes)
+        if halves.iter().any(|half| half.brick_count() == 0) {
+            return Err(Undivided::Misses);
+        }
+        finish(&mut halves, volume, share(told, 4));
+        Ok(["masked", "rest"].map(String::from).into_iter().zip(halves).collect())
+    }
+}
+
+/// `tenths` of the steps there are to tell.
+fn share(told: Told<'_>, tenths: usize) -> Told<'_> {
+    told.map(|(steps, of)| (steps, of * tenths / 10))
+}
+
+/// Bodies built brick by brick out of `volume`, given what is theirs of it
+/// besides the field.
+///
+/// Each keeps the paint under its own band, per voxel. Unlike the mask, which
+/// is dropped on purpose, paint is what the body IS; and per voxel rather than
+/// per brick, or a brick the split passes through hands each part the other's
+/// paint under material it does not have. Every layer, each part keeping its
+/// own share of each.
+fn finish(parts: &mut [Volume], volume: &Volume, told: Told<'_>) {
+    let sources = volume.layer_fields();
+    let fields = parts.len() * sources.len();
+    // Each has its share of the steps, and the last what does not divide.
+    let share =
+        |at: usize| told.map(|(steps, of)| (steps, of * (at + 1) / fields - of * at / fields));
+    for (at, part) in parts.iter_mut().enumerate() {
+        if !goes_on(told) {
+            return;
+        }
+        part.take_empty_layers_of(volume);
+        part.edit_each_layer(|part, index| {
+            part.adopt_rgba(sources[index], share(at * sources.len() + index));
+        });
+        // Every part is brand new to the renderer, and a volume built by
+        // `insert_brick` has marked nothing. Without this the bodies are
+        // right in every headless assertion and invisible on screen, which
+        // is a failure this project has shipped twice.
+        part.mark_everything_dirty();
     }
 }
 
@@ -1000,21 +924,6 @@ fn split_brick_by_mask(
         Some(brick)
     };
     (finish(protected), finish(rest))
-}
-
-/// What one masked split did.
-pub struct MaskedSplitOutcome {
-    /// The half the mask protected. Left selected, because it is the half the
-    /// user chose.
-    pub masked: NodeId,
-    /// Everything else.
-    pub rest: NodeId,
-    /// **ONE entry for the whole gesture**: `[NodeAdded x2,
-    /// NodeRemoved{source}]`, in that order -- see [`SplitOutcome::entry`] for
-    /// why the other order cannot be built and cannot be undone.
-    pub entry: Entry,
-    /// How long the pass took.
-    pub elapsed: Duration,
 }
 
 /// Which outputs each brick has to be handed, as a bit per output.
@@ -1777,13 +1686,8 @@ mod tests {
 
         let outcome = doc.split(plan).expect("four parts is a split");
         assert_eq!(outcome.bodies.len(), 2);
-        let fragments = outcome.fragments.expect("three specks make a fragments body");
+        let fragments = outcome.bodies[1];
         assert_eq!(doc.node(fragments).expect("the fragments body").name, "Scan fragments");
-        assert_eq!(
-            *outcome.bodies.last().expect("two bodies"),
-            fragments,
-            "the fragments body is not last"
-        );
         // Every speck is in it, and nothing else is.
         let specks = solid_voxels(doc.volume(fragments).expect("the fragments body"));
         let kept = solid_voxels(doc.volume(outcome.bodies[0]).expect("the part"));
@@ -1912,7 +1816,7 @@ mod tests {
 
         assert_eq!(doc.body_count(), 2, "a masked split makes exactly two bodies");
         assert!(doc.index_of(id).is_none(), "the source has to be consumed");
-        assert_eq!(doc.active(), outcome.masked, "the half the user chose is left selected");
+        assert_eq!(doc.active(), outcome.bodies[0], "the half the user chose is left selected");
         assert_eq!(doc.node_count(), 2, "the source row went and two took its place");
     }
 
@@ -1939,8 +1843,8 @@ mod tests {
         };
         let before = solid(doc.active_volume());
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
-        let masked = solid(doc.volume(outcome.masked).expect("the masked half is there"));
-        let rest = solid(doc.volume(outcome.rest).expect("the other half is there"));
+        let masked = solid(doc.volume(outcome.bodies[0]).expect("the masked half is there"));
+        let rest = solid(doc.volume(outcome.bodies[1]).expect("the other half is there"));
         assert!(masked > 0 && rest > 0, "one half came out empty: {masked} and {rest}");
         assert_eq!(masked + rest, before, "voxels were lost or duplicated across the split");
     }
@@ -1951,7 +1855,7 @@ mod tests {
     fn both_halves_of_a_masked_split_arrive_unmasked() {
         let (mut doc, id) = document_of(half_masked_sphere());
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
-        for (half, what) in [(outcome.masked, "masked"), (outcome.rest, "rest")] {
+        for (half, what) in [(outcome.bodies[0], "masked"), (outcome.bodies[1], "rest")] {
             let volume = doc.volume(half).expect("the half is there");
             assert!(volume.mask().is_free(), "the {what} half arrived carrying a mask");
         }
@@ -1991,8 +1895,8 @@ mod tests {
         volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| tone(4));
         let (mut doc, id) = document_of(volume);
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
-        assert_every_shell_voxel_carries(&doc, outcome.masked, tone(4), "masked half");
-        assert_every_shell_voxel_carries(&doc, outcome.rest, tone(4), "rest");
+        assert_every_shell_voxel_carries(&doc, outcome.bodies[0], tone(4), "masked half");
+        assert_every_shell_voxel_carries(&doc, outcome.bodies[1], tone(4), "rest");
     }
 
     /// Every paint stored in a body, for asserting what a part does NOT carry.
@@ -2063,8 +1967,8 @@ mod tests {
         volume.mark_everything_dirty();
         let (mut doc, id) = document_of(volume);
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
-        let masked = stored_slots(doc.volume(outcome.masked).expect("half"));
-        let rest = stored_slots(doc.volume(outcome.rest).expect("half"));
+        let masked = stored_slots(doc.volume(outcome.bodies[0]).expect("half"));
+        let rest = stored_slots(doc.volume(outcome.bodies[1]).expect("half"));
         // The feathered rim straddles the paint boundary by a voxel or two,
         // so each half may legitimately hold a few of the other's paint AT ITS
         // SHELL; what it must not hold is the other half's paint under
@@ -2095,8 +1999,8 @@ mod tests {
             masked.contains(&tone(6)) && rest.contains(&tone(5)),
             "the fixture did not paint both halves"
         );
-        let masked_half = doc.volume(outcome.masked).expect("half");
-        let rest_half = doc.volume(outcome.rest).expect("half");
+        let masked_half = doc.volume(outcome.bodies[0]).expect("half");
+        let rest_half = doc.volume(outcome.bodies[1]).expect("half");
         assert_eq!(
             deep_wrong(masked_half, tone(5)),
             0,
@@ -2240,7 +2144,7 @@ mod tests {
     ///
     /// A document holding one body is the ordinary state of an import, and it
     /// is where `[NodeRemoved, NodeAdded x M]` cannot be built or undone: see
-    /// [`SplitOutcome::entry`].
+    /// [`crate::apart::Apart::entry`].
     #[test]
     fn splitting_the_only_body_in_a_document_undoes_without_ever_emptying_it() {
         let (mut doc, id) = document_of(two_spheres_sharing_bricks());

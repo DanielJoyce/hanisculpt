@@ -45,12 +45,13 @@
 //! *Flat* puts the points back on the plane.
 
 use glam::{Vec2, Vec3};
-use hani_core::NodeId;
-use hani_core::sever::{Bend, Disc, Unsevered};
+use hani_core::sever::{Bend, Disc};
+use hani_core::{NodeId, Undivided};
 use iced::widget::{button, text};
 use iced::{Alignment, Element};
 
 use super::Hani;
+use super::long_work::Words;
 use crate::message::{Message, RingMessage};
 use crate::theme;
 
@@ -646,6 +647,9 @@ impl Hani {
     /// Split the piece the proposed disc severs into a body of its own,
     /// keyed to the rest when `keyed`.
     fn split_by_the_ring(&mut self, keyed: bool) {
+        if self.ring_cut.proposal.is_some() && self.still_at_long_work() {
+            return;
+        }
         let Some(proposal) = self.ring_cut.proposal.clone() else {
             return;
         };
@@ -664,33 +668,32 @@ impl Hani {
             self.status = format!("not parted: the cut across {name} has no room for a key");
             return;
         }
-        match self.doc.sever_keyed(source, &disc, &keys) {
-            Ok(outcome) => {
-                self.ring_cut.proposal = None;
-                self.let_go_of([source]);
-                let before = self.history.stats();
-                self.history.push(outcome.entry);
-                self.unsaved = true;
-                self.record_history(before);
-                self.status = match (outcome.pieces, keyed) {
-                    (_, true) => format!("parted {name} at the ring with {} keys", keys.len()),
-                    (1, false) => format!("split {name} in two at the ring"),
-                    (pieces, false) => format!("split {pieces} pieces off {name} at the ring"),
-                };
-                self.put_part_down();
-                self.refresh_model_radius();
-                self.remesh_dirty();
-            }
-            Err(Unsevered::NotRound) => {
-                self.status = format!(
+        let words = Words {
+            doing: format!("{} {name} at the ring", if keyed { "parting" } else { "splitting" }),
+            not_done: format!("{name} not {}", if keyed { "parted" } else { "split" }),
+            stopped: "the split stopped",
+            changed: "the model changed while it was being split",
+        };
+        // The proposal stays up until the body has gone: a ring that turns out
+        // not to go round is there to be moved.
+        self.begin_taking_apart(source, words, move |taking, telling| {
+            Some(match taking.by_disc(&disc, &keys, telling)? {
+                Ok(apart) => {
+                    let says = match (apart.bodies() - 1, keyed) {
+                        (_, true) => format!("parted {name} at the ring with {} keys", keys.len()),
+                        (1, false) => format!("split {name} in two at the ring"),
+                        (pieces, false) => {
+                            format!("split {pieces} pieces off {name} at the ring")
+                        }
+                    };
+                    Ok((apart, says))
+                }
+                Err(Undivided::NotRound) => Err(format!(
                     "not split: the ring does not go all the way round that part of {name}"
-                );
-            }
-            Err(Unsevered::Misses) => {
-                self.status = format!("not split: the ring's cut misses {name}");
-            }
-            Err(Unsevered::NoBody) => {}
-        }
+                )),
+                Err(Undivided::Misses) => Err(format!("not split: the ring's cut misses {name}")),
+            })
+        });
     }
 
     /// The ring being dragged, or the cut it proposed, over the model.
@@ -1045,6 +1048,7 @@ fn contour(volume: &hani_core::Volume, disc: &Disc, width: f32) -> Vec<[Vec3; 4]
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::app::test_support::land_what_was_begun;
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -1166,6 +1170,7 @@ pub(super) mod tests {
         drop(app.ring_cut_bar());
         the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::Ring(RingMessage::Split));
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         assert!(
             app.doc.active_volume().sample_world(Vec3::new(20.0, 0.0, 0.0)) < 0.0,
@@ -1285,6 +1290,7 @@ pub(super) mod tests {
         let raised = Vec3::new(16.6, 0.0, 0.0) + (point - centre).with_x(0.0) + inward;
         let level = Vec3::new(16.6, 0.0, 0.0) - (point - centre).with_x(0.0) - inward;
         update(&mut app, Message::Ring(RingMessage::Split));
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         let arm = app.doc.active();
         let body = app.doc.bodies().map(|(id, _)| id).find(|id| *id != arm).expect("the body");
@@ -1302,6 +1308,7 @@ pub(super) mod tests {
     fn explode_after_a_split_moves_the_piece_and_not_the_body() {
         let mut app = armed_with_a_cut();
         update(&mut app, Message::Ring(RingMessage::Split));
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         let arm = app.doc.active();
         let body = app.doc.bodies().map(|(id, _)| id).find(|id| *id != arm).expect("the body");
@@ -1414,6 +1421,7 @@ pub(super) mod tests {
         drop(app.ring_cut_bar());
         the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::Ring(RingMessage::Split));
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.bodies().count(), 1);
         assert!(app.status.contains("not round a part"), "{}", app.status);
     }
@@ -1580,6 +1588,7 @@ pub(super) mod tests {
         );
 
         update(&mut app, Message::Ring(RingMessage::Part));
+        land_what_was_begun(&mut app);
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         assert!(app.status.contains("keys"), "{}", app.status);
         let tip = moved.centre + moved.axis * (moved.depth_mm * 0.5);
@@ -1610,6 +1619,7 @@ pub(super) mod tests {
             set_proposal(&mut app, body, &disc);
             let started = web_time::Instant::now();
             update(&mut app, Message::Ring(RingMessage::Split));
+            land_what_was_begun(&mut app);
             let split = started.elapsed().as_secs_f32() * 1000.0;
             assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
             let started = web_time::Instant::now();
@@ -1714,6 +1724,7 @@ pub(super) mod tests {
                         .expect("a cut round the arm");
                     set_proposal(&mut app, body, &disc);
                     update(&mut app, Message::Ring(RingMessage::Split));
+                    land_what_was_begun(&mut app);
                 } else {
                     // Looking straight down -Z at the figure's middle: a
                     // drag from left to right across the screen's middle,

@@ -768,31 +768,41 @@ impl Volume {
 
     /// Take the paint of `source` that lies on THIS body's surface: what a
     /// half of a split keeps of the body it was split from.
-    pub(crate) fn adopt_rgba(&mut self, source: &PaintField) {
-        let mut paint = PaintField::default();
+    ///
+    /// Stopped, what it leaves is not to be used.
+    pub(crate) fn adopt_rgba(&mut self, source: &PaintField, told: Told<'_>) {
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
-        for coord in coords {
-            let Some(theirs) = source.brick(coord) else {
-                continue;
-            };
-            if let Some(Brick::Uniform(value)) = self.brick(coord)
-                && !PaintField::paintable(*value)
-            {
-                continue;
-            }
-            tally::visited(Grid::Paint, || BRICK_VOXELS);
-            let origin = coord.origin();
-            let bared = |index: &usize| {
-                theirs.rgba_at(*index) != BARE && !self.has_material_at(origin + local_of(*index))
-            };
-            // The source's own voxels, copied only where one of them is off
-            // this body.
-            let mut mine = theirs.clone();
-            let mut off = (0..BRICK_VOXELS).filter(bared).peekable();
-            if off.peek().is_some() {
-                let data = mine.open();
-                off.for_each(|index| data[index] = BARE);
-            }
+        let telling = Shared::of(told, coords.len());
+        let this = &*self;
+        let kept: Vec<(BrickCoord, PaintBrick)> = coords
+            .par_iter()
+            .filter(|_| Shared::takes_the_next(&telling))
+            .filter_map(|&coord| {
+                let theirs = source.brick(coord)?;
+                if let Some(Brick::Uniform(value)) = this.brick(coord)
+                    && !PaintField::paintable(*value)
+                {
+                    return None;
+                }
+                tally::visited(Grid::Paint, || BRICK_VOXELS);
+                let origin = coord.origin();
+                let bared = |index: &usize| {
+                    theirs.rgba_at(*index) != BARE
+                        && !this.has_material_at(origin + local_of(*index))
+                };
+                // The source's own voxels, copied only where one of them is off
+                // this body.
+                let mut mine = theirs.clone();
+                let mut off = (0..BRICK_VOXELS).filter(bared).peekable();
+                if off.peek().is_some() {
+                    let data = mine.open();
+                    off.for_each(|index| data[index] = BARE);
+                }
+                Some((coord, mine))
+            })
+            .collect();
+        let mut paint = PaintField::default();
+        for (coord, mine) in kept {
             paint.insert(coord, mine);
         }
         paint.collapse();
@@ -1480,8 +1490,8 @@ mod tests {
             }
             found
         };
-        let masked = colours_on(&doc, outcome.masked);
-        let rest = colours_on(&doc, outcome.rest);
+        let masked = colours_on(&doc, outcome.bodies[0]);
+        let rest = colours_on(&doc, outcome.bodies[1]);
         assert!(masked.contains(&RED) && !masked.contains(&BLUE), "{masked:?}");
         assert!(rest.contains(&BLUE) && !rest.contains(&RED), "{rest:?}");
         // And no half holds paint where it has no material, which the
@@ -1501,18 +1511,18 @@ mod tests {
                 }
             }
         };
-        tidy(&doc, outcome.masked, "the masked half");
-        tidy(&doc, outcome.rest, "the rest");
+        tidy(&doc, outcome.bodies[0], "the masked half");
+        tidy(&doc, outcome.bodies[1], "the rest");
         // Paint that is all off the body it is offered to leaves no brick
         // behind on it: here one voxel, in the band and a step clear of the
         // surface.
         let mut part = ball(8.0);
         let mut offered = PaintField::default();
         offered.write(IVec3::new(10, 0, 0), RED);
-        part.adopt_rgba(&offered);
+        part.adopt_rgba(&offered, None);
         assert!(part.paint().is_empty(), "paint off the body left a brick on it");
         offered.write(IVec3::new(8, 0, 0), RED);
-        part.adopt_rgba(&offered);
+        part.adopt_rgba(&offered, None);
         assert_eq!(part.paint().at(IVec3::new(8, 0, 0)), RED, "paint on the body was not taken");
         assert_eq!(part.paint().at(IVec3::new(10, 0, 0)), BARE);
 

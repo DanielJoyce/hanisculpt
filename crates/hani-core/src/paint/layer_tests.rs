@@ -165,7 +165,7 @@ fn both_halves_of_a_split_keep_every_layer() {
     let mut doc = Document::from_volume(volume);
     let id = doc.active();
     let outcome = doc.split_masked(id).expect("a half masked ball divides");
-    for (part, cell) in [(outcome.masked, ON), (outcome.rest, -ON)] {
+    for (part, cell) in [(outcome.bodies[0], ON), (outcome.bodies[1], -ON)] {
         let part = doc.volume(part).expect("a part");
         assert_eq!(part.layers().len(), 2, "a part lost a layer");
         assert_eq!(at(part, cell), vec![RED, BLUE], "a part lost its paint at {cell}");

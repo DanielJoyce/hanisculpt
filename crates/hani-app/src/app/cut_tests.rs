@@ -741,7 +741,7 @@ fn a_ctrl_lasso_selects_a_region_and_it_can_be_split_off() {
     assert!(app.status.contains("Freehand"), "the status does not name the shape: {}", app.status);
 
     // And the selection lifts off as its own row.
-    update(&mut app, Message::BodySplitMasked);
+    split_the_mask_off(&mut app);
     assert!(
         app.doc.nodes().len() > bodies_before,
         "the masked split produced no new body: {}",
@@ -883,7 +883,7 @@ fn a_ctrl_lasso_leaves_the_split_it_advises_ready_to_run() {
     ctrl_lasso(&mut app, SIZE.y * 0.15);
     assert!(app.status.contains("split off"), "the status did not advise a split");
 
-    update(&mut app, Message::BodySplitMasked);
+    split_the_mask_off(&mut app);
 
     assert!(
         app.status.starts_with("split "),

@@ -57,11 +57,22 @@ impl MeshedAhead {
         steps.goes_on().then_some(Self { cavity, meshes })
     }
 
-    /// The meshes of one body, as `body`'s: for one meshed before it had a row
-    /// to go by.
-    pub fn of_body(mut self, body: NodeId) -> Self {
-        for (of, _, _) in &mut self.meshes {
-            *of = body;
+    /// [`MeshedAhead::of`] for bodies that have no row to go by yet: each goes
+    /// by its place among them until [`MeshedAhead::named`] says whose it is.
+    pub fn of_unnamed(
+        bodies: &mut [&mut Volume],
+        cavity: bool,
+        telling: Stretch<'_>,
+    ) -> Option<Self> {
+        let mut bodies: Vec<(NodeId, &mut Volume)> =
+            (0..).map(NodeId).zip(bodies.iter_mut().map(|volume| &mut **volume)).collect();
+        Self::of(&mut bodies, cavity, telling)
+    }
+
+    /// The meshes of bodies that had no row, as those of `rows`, in their order.
+    pub fn named(mut self, rows: &[NodeId]) -> Self {
+        for (body, _, _) in &mut self.meshes {
+            *body = rows[body.0 as usize];
         }
         self
     }
