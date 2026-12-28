@@ -114,6 +114,10 @@ pub struct Foot {
     pub normal: Vec3,
 }
 
+/// How far from a voxel its [`foot`] reads the field, in voxels: the
+/// neighbours its [`gradient`] is taken from.
+pub const FOOT_REACH: i32 = 1;
+
 /// One step down the gradient from a voxel to the surface: by the stored
 /// value over the gradient's length where that is more than one, which is
 /// where the field is steeper than a distance and a step of the value

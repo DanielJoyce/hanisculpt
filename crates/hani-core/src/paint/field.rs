@@ -349,6 +349,13 @@ impl PaintField {
         self.bricks.get(&coord)
     }
 
+    /// Take out the brick at `coord`, to be written with nothing else
+    /// holding its voxels.
+    pub(crate) fn take_brick(&mut self, coord: BrickCoord) -> Option<PaintBrick> {
+        self.touch();
+        self.bricks.remove(coord)
+    }
+
     pub(crate) fn restore_brick(&mut self, coord: BrickCoord, brick: Option<PaintBrick>) {
         self.touch();
         match brick {
@@ -762,7 +769,7 @@ impl Volume {
             })
         });
         for altered in altered {
-            self.mark_altered(altered);
+            self.paint_altered(altered);
         }
     }
 
@@ -839,7 +846,7 @@ impl Volume {
             },
         );
         for altered in changed {
-            self.mark_altered(altered);
+            self.paint_altered(altered);
         }
     }
 

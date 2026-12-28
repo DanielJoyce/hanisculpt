@@ -146,7 +146,7 @@ impl Volume {
         }
         self.mask = mask;
         for altered in changed {
-            self.mark_altered(altered);
+            self.mask_altered(altered);
         }
         self.end_stroke()
     }

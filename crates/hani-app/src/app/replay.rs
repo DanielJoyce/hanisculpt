@@ -1127,8 +1127,10 @@ mod tests {
             ms(costed.spent.copying) + visiting(costed) + ms(costed.spent.scanning)
         }
         type Part = fn(&Costed) -> f32;
-        let rows: [(&str, Part); 8] = [
+        let rows: [(&str, Part); 9] = [
             ("pick", |costed| costed.frame.of(Phase::Pick)),
+            // Carried by the edit, or put together for the picture.
+            ("all on paint", |costed| ms(costed.spent.visiting[tally::Grid::Paint as usize])),
             ("copying", |costed| ms(costed.spent.copying)),
             ("visiting", visiting),
             ("scanning", |costed| ms(costed.spent.scanning)),
@@ -1189,6 +1191,113 @@ mod tests {
              stamps after the release: {after}\n"
         ));
         text
+    }
+
+    /// What sculpting on a painted model costs, beside the same model with
+    /// less of its paint, and beside a plain ball of its voxel size: a frame
+    /// of the stroke by its parts, and the frames after it until every film
+    /// is right again. Printed, not asserted.
+    ///
+    /// ```text
+    /// HANI_COST_PROJECT=model.hani \
+    ///   cargo test --release -p hani-app -- --ignored --nocapture what_a_stroke_on_paint_costs
+    /// ```
+    ///
+    /// The project is read and never written.
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn what_a_stroke_on_paint_costs() {
+        use crate::message::{LayersMessage, PaintingMessage};
+        use hani_core::paint::ball::set_relief_in_background;
+        use hani_core::paint::layers::Blend;
+        let path = std::env::var_os("HANI_COST_PROJECT").expect("HANI_COST_PROJECT, a project");
+        let opened = || {
+            let mut app = app();
+            drop(app.update(Message::Painting(PaintingMessage::PoolingReach(2.9))));
+            app.open_project(std::path::Path::new(&path));
+            assert!(app.status.starts_with("opened"), "{}", app.status);
+            app
+        };
+        let hide = |app: &mut Hani, films_alone: bool| {
+            let stack = app.doc.active_volume().layer_stack();
+            let shown: Vec<usize> = (0..stack.len())
+                .filter(|at| stack[*at].0.visible)
+                .filter(|at| {
+                    !films_alone
+                        || matches!(
+                            stack[*at].0.blend,
+                            Blend::Wash | Blend::Glaze | Blend::Contrast
+                        )
+                })
+                .collect();
+            for at in shown {
+                drop(app.update(Message::Layers(LayersMessage::Shown(at))));
+            }
+        };
+        set_relief_in_background(true);
+        for kind in [hani_core::BrushKind::Draw, hani_core::BrushKind::Smooth] {
+            for what in ["as it is", "its films hidden", "its paint gone", "a plain ball"] {
+                let mut app = opened();
+                match what {
+                    "its films hidden" => hide(&mut app, true),
+                    "its paint gone" => {
+                        let volume = app.doc.active_volume_mut();
+                        volume.flatten_layers().expect("layers enough");
+                        *volume.paint_mut() = Default::default();
+                        app.doc.mark_everything_dirty();
+                    }
+                    "a plain ball" => {
+                        let voxel = app.doc.active_volume().voxel_size();
+                        app = self::app();
+                        if voxel != super::super::VOXEL_SIZE_MM {
+                            crate::app::test_support::resampled_to(&mut app, voxel);
+                        }
+                    }
+                    _ => {}
+                }
+                // A project comes back in the workspace and the view it was
+                // saved in.
+                let sculpt = crate::message::Workspace::Sculpt;
+                drop(app.update(Message::WorkspaceChosen(sculpt)));
+                drop(app.update(Message::CameraFramedOnActive));
+                drop(app.update(Message::BrushKindChanged(kind)));
+                drop(app.update(Message::BrushRadiusChanged(3.0)));
+                drop(app.update(Message::BrushStrengthChanged(0.5)));
+                let settle = |app: &mut Hani| {
+                    let mut frames = Vec::new();
+                    loop {
+                        let began = Instant::now();
+                        drop(app.update(Message::Frame));
+                        frames.push(began.elapsed().as_secs_f32() * 1000.0);
+                        let volume = app.doc.active_volume();
+                        if !volume.relief_busy() && !volume.films_wait_for_relief() {
+                            return frames;
+                        }
+                        let frame = std::time::Duration::from_micros(16_667);
+                        std::thread::sleep(frame.saturating_sub(began.elapsed()));
+                    }
+                };
+                settle(&mut app);
+                let stats = app.doc.totals();
+                let frames = costed(&mut app, &Recording::drag(&ring(240, 90.0), SIZE, 2));
+                let meshed: u32 = frames.iter().map(|costed| costed.frame.meshed).sum();
+                assert!(meshed > 0, "the stroke missed the model");
+                let mut after = settle(&mut app);
+                println!(
+                    "\n== {kind}, 3 mm, {what}: {} dense bricks, {meshed} meshed ==\n{}",
+                    stats.dense_bricks,
+                    costed_table(&frames)
+                );
+                after.sort_by(f32::total_cmp);
+                println!(
+                    "after it: {} frames until all is right, median {:.1} ms, worst {:.1} ms",
+                    after.len(),
+                    after[after.len() / 2],
+                    after[after.len() - 1]
+                );
+            }
+        }
+        set_relief_in_background(false);
     }
 
     /// Take a brush of the palette up by its name, at `times` its own size.

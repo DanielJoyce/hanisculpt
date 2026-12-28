@@ -90,11 +90,11 @@ a paint chosen, and the user can change it.
 
 The renderer and the exports keep reading one colour field, as they do
 now: the **composite**, which is the stack put together, brick by brick.
-A stroke or a change to a layer (its blend, opacity, visibility, order)
-marks the bricks it touched, and only those are put together again. So
-the renderer is unchanged, the frame cost of layers is the bricks a
-stroke touches, and an export bakes the composite as it bakes the one
-field today.
+A change to a layer (its blend, opacity, visibility, order) marks the
+bricks it touched, and a stroke the voxels it changed, and only those are
+put together again. So the renderer is unchanged, the frame cost of
+layers is the voxels a stroke changes, and an export bakes the composite
+as it bakes the one field today.
 
 ### What comes with them
 

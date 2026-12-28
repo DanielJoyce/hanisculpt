@@ -13,7 +13,7 @@ use crate::brick::{
     NARROW_BAND, OUTSIDE, Stored, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, bricks_reached, mesh_apron, within_cells};
+use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::progress::Told;
 use crate::region::FieldRegion;
@@ -44,6 +44,9 @@ use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
 // What a write changed of a brick, which is what is marked for the remesh.
 // See `volume/altered.rs`.
 mod altered;
+
+// The bricks to be meshed again, and where in each the paint changed.
+mod dirty;
 pub(crate) use altered::Altered;
 use altered::{Row, row_to_write};
 
@@ -650,11 +653,9 @@ pub struct Volume {
     /// gives the three reasons for the first and the two for the second; each
     /// of them is a silent failure rather than a preference.
     mask: MaskField,
-    dirty: FxHashSet<BrickCoord>,
-    /// Bricks to mesh again whose paint is not to be put together again:
-    /// the ones round a brick a film was put together again in once its
-    /// relief arrived, whose mesh reads its colours at their shared face.
-    remesh_only: FxHashSet<BrickCoord>,
+    /// The bricks to mesh again, and where in each the paint is to be put
+    /// together again first.
+    dirty: dirty::Dirty,
     /// Prior contents of every brick touched since the stroke began, or `None`
     /// when no stroke is in progress. The inner `None` means the brick did not
     /// exist, which undo has to restore just as faithfully as any content.
@@ -748,8 +749,7 @@ impl Volume {
             voxel_size,
             bricks: FxHashMap::default(),
             mask: MaskField::default(),
-            dirty: FxHashSet::default(),
-            remesh_only: FxHashSet::default(),
+            dirty: dirty::Dirty::default(),
             recorder: None,
             mask_recorder: None,
             paint_recorder: None,
@@ -795,7 +795,6 @@ impl Volume {
             // The new body's own: what is to be drawn again, and a stroke,
             // which is not carried over ([`Volume::duplicated`]).
             dirty: _,
-            remesh_only: _,
             recorder: _,
             mask_recorder: _,
             paint_recorder: _,
@@ -947,10 +946,11 @@ impl Volume {
         self.layers.has_varnish()
     }
 
-    /// Put the composite together again in every dirty brick.
+    /// Put the composite together again wherever what it is made of changed
+    /// ([`dirty::Dirty`]).
     ///
-    /// Only where the stack is not one plain layer. A brick's crease is
-    /// asked of the field only when a shown layer's blend reads the shape.
+    /// Only where the stack is not one plain layer. A voxel's crease is
+    /// asked of the field only where a layer that pools has paint.
     fn put_the_layers_together(&mut self) {
         if self.layers.is_plain() {
             return;
@@ -959,81 +959,36 @@ impl Volume {
         // A stroke that changed the field has ended, or an undo has: the
         // relief is built again and what it changed is put together again.
         self.refresh_relief();
-        if self.dirty.is_empty() {
+        let changed: Vec<(BrickCoord, Altered)> = self.dirty.paint().collect();
+        if changed.is_empty() {
             return;
         }
-        let shaped = self.layers.reads_the_shape();
-        let relief = shaped.then(|| {
+        let relief = self.layers.reads_the_shape().then(|| {
             let pooled = self.layers.pooled_bricks(&self.paint);
-            let wanted: Vec<BrickCoord> =
-                self.dirty.iter().copied().filter(|coord| pooled.contains(coord)).collect();
-            self.relief_for_film(wanted)
+            let wanted = changed.iter().map(|(coord, _)| *coord);
+            self.relief_for_film(wanted.filter(|coord| pooled.contains(coord)).collect())
         });
-        let coords: Vec<BrickCoord> = self.dirty.iter().copied().collect();
-        // Each brick on its own and across every core, then stored: over
-        // five layers a 10 mm brush move took twice the time of one layer,
-        // a brick at a time. See `what_painting_costs` in the application.
-        //
-        // Fewer bricks than cores, as a film put together again a brick a
-        // frame as its relief arrives is (`paint/ball.rs`), and each brick's
-        // creases are read across every core first. One dense brick of a
-        // wash took a median 7 ms to put together either way, measured; the
-        // slowest of some three hundred took 15 to 17 ms read across the
-        // cores and 25 ms read in turn.
-        let few = relief.is_some() && coords.len() < rayon::current_num_threads();
-        let built: Vec<_> = {
-            use rayon::prelude::*;
+        let mut bricks: Vec<_> = changed
+            .into_iter()
+            .map(|(coord, voxels)| (coord, voxels, self.layers.take_composed(coord)))
+            .collect();
+        // Across every core, the bricks and the rows of each: a stamp's few
+        // bricks are fewer than the cores, and a film come back a brick a
+        // frame (`paint/ball.rs`) is one.
+        {
             let this = &*self;
-            let compose = |coord: &BrickCoord| {
-                // How much of a crease each voxel is, by the rolling
-                // ball, asked only of a voxel a pooling layer has paint
-                // at. See `paint/ball.rs`.
-                let origin = coord.origin();
-                let crease_at = |voxel: usize| {
-                    let Some(relief) = &relief else {
-                        return 0.0;
-                    };
-                    let (x, y, z) = crate::paint::layers::voxel_of(voxel);
-                    this.crease_with(relief, origin + IVec3::new(x, y, z))
+            bricks.par_iter_mut().for_each(|(coord, voxels, composed)| {
+                // How much of a crease each voxel is, by the rolling ball.
+                // See `paint/ball.rs`.
+                let crease = |voxel: IVec3| {
+                    relief.as_ref().map_or(0.0, |relief| this.crease_with(relief, voxel))
                 };
-                let (colour, finish) = if few {
-                    let creases = this.creases_of(*coord, &crease_at);
-                    this.layers.composed(*coord, &this.paint, |voxel| {
-                        let crease = creases[voxel];
-                        debug_assert!(!crease.is_nan(), "a voxel asked that was not read first");
-                        if crease.is_nan() { crease_at(voxel) } else { crease }
-                    })
-                } else {
-                    this.layers.composed(*coord, &this.paint, crease_at)
-                };
-                (*coord, colour, finish)
-            };
-            if few {
-                coords.iter().map(compose).collect()
-            } else {
-                coords.par_iter().map(compose).collect()
-            }
-        };
-        for (coord, colour, finish) in built {
-            self.layers.store_composed(coord, colour, finish);
+                this.layers.put_together(*coord, &this.paint, *voxels, composed, crease);
+            });
         }
-    }
-
-    /// The crease at every voxel of `coord` that putting it together asks
-    /// one of ([`crate::paint::layers::Layers::pooling_voxels`]), read
-    /// across every core, and not a number at every other.
-    fn creases_of(
-        &self,
-        coord: BrickCoord,
-        crease_at: &(impl Fn(usize) -> f32 + Sync),
-    ) -> Vec<f32> {
-        let asked = self.layers.pooling_voxels(coord, &self.paint);
-        let read: Vec<f32> = asked.par_iter().map(|voxel| crease_at(*voxel)).collect();
-        let mut creases = vec![f32::NAN; BRICK_VOXELS];
-        for (voxel, crease) in asked.into_iter().zip(read) {
-            creases[voxel] = crease;
+        for (coord, _, composed) in bricks {
+            self.layers.store_composed(coord, composed);
         }
-        creases
     }
 
     /// Whether a shown layer pools by the shape of the surface.
@@ -1386,9 +1341,9 @@ impl Volume {
     /// put both halves back together, which is the only state either half is
     /// meaningful in.
     pub fn replace_mask(&mut self, mask: MaskField) -> MaskField {
-        // Marked while each field is a local, because `mark_brick_and_
-        // neighbours_dirty` needs `&mut self` and `self.mask.brick_coords()`
-        // would be holding a shared borrow of it.
+        // Marked while each field is a local, because the marking needs
+        // `&mut self` and `self.mask.brick_coords()` would be holding a
+        // shared borrow of it.
         self.mark_mask_bricks_dirty(&mask);
         let previous = std::mem::replace(&mut self.mask, mask);
         self.mark_mask_bricks_dirty(&previous);
@@ -1438,7 +1393,7 @@ impl Volume {
     /// iterate one field while dirtying the volume that is about to hold it.
     fn mark_mask_bricks_dirty(&mut self, mask: &MaskField) {
         for coord in mask.brick_coords() {
-            self.mark_brick_and_neighbours_dirty(coord);
+            self.dirty.mesh_alone(coord.origin(), coord.max_voxel());
         }
     }
 
@@ -2000,7 +1955,7 @@ impl Volume {
     /// because a brick's apron reads a voxel into each neighbour and its
     /// crease shading reads one more.
     pub fn mark_dirty_voxel_range(&mut self, min_voxel: IVec3, max_voxel: IVec3) {
-        self.dirty.extend(bricks_reached(min_voxel, max_voxel));
+        self.dirty.changed(min_voxel, max_voxel);
     }
 
     /// Mark the bricks that the field this one takes the place of had, and
@@ -2019,8 +1974,7 @@ impl Volume {
     /// meshed yet.
     pub(crate) fn stands_for(&mut self, was: &mut Volume) {
         self.set_active_layer(was.layers.active());
-        self.dirty.extend(was.dirty.drain());
-        self.remesh_only.extend(was.remesh_only.drain());
+        self.dirty.take_over(&mut was.dirty);
     }
 
     /// Mark every brick that can carry geometry: those with data, plus their
@@ -2031,14 +1985,13 @@ impl Volume {
     /// It is proportional to the whole volume and so must never run per frame.
     pub fn mark_everything_dirty(&mut self) {
         for coord in self.bricks.keys() {
-            self.dirty.extend(bricks_reached(coord.origin(), coord.max_voxel()));
+            self.dirty.changed(coord.origin(), coord.max_voxel());
         }
     }
 
     #[inline]
     pub fn dirty_count(&self) -> usize {
-        let only = self.remesh_only.iter().filter(|coord| !self.dirty.contains(coord)).count();
-        self.dirty.len() + only
+        self.dirty.len()
     }
 
     /// Move the dirty set into `out`, keeping both allocations.
@@ -2063,11 +2016,6 @@ impl Volume {
         // `paint/layers.rs`.
         self.put_the_layers_together();
         tally::marked(|| self.dirty_count());
-        for coord in self.remesh_only.drain() {
-            if !self.dirty.contains(&coord) {
-                visit(coord);
-            }
-        }
         for coord in self.dirty.drain() {
             visit(coord);
         }
@@ -2853,7 +2801,7 @@ impl Volume {
             field.restore_brick(coord, brick);
             let altered = Altered::of_side(coord, previous.as_ref(), field.brick(coord));
             paint_inverse.push(((layer, coord), previous));
-            self.mark_altered(altered);
+            self.paint_altered(altered);
         }
         let mut inverse = Vec::with_capacity(bricks.len());
         for (coord, brick) in bricks {
@@ -2875,7 +2823,7 @@ impl Volume {
             self.mask.restore_brick(coord, brick);
             let altered = Altered::of_side(coord, previous.as_ref(), self.mask.brick(coord));
             mask_inverse.push((coord, previous));
-            self.mark_altered(altered);
+            self.mask_altered(altered);
         }
 
         let polarity = polarity.map(|was| {
@@ -2963,7 +2911,7 @@ impl Volume {
                     if relief.is_held() {
                         note_touched(field_touched, coord, lo, hi);
                     }
-                    dirty.extend(bricks_reached(lo, hi));
+                    dirty.changed(lo, hi);
                 }
             }
         }
@@ -2972,8 +2920,8 @@ impl Volume {
     /// Put the paint of `coord` together again and mesh it, and mesh the
     /// bricks round it, whose mesh reads its colours at their shared face.
     pub(crate) fn restack_brick(&mut self, coord: BrickCoord) {
-        self.remesh_only.extend(bricks_reached(coord.origin(), coord.max_voxel()));
-        self.dirty.insert(coord);
+        self.dirty.mesh_alone(coord.origin(), coord.max_voxel());
+        self.dirty.brick_alone(coord);
     }
 
     /// Mark a brick and the twenty-six around it as needing a remesh: a
@@ -3005,7 +2953,7 @@ impl Volume {
         mask.union_max_from(other, also, told, |coord, prior| changed.push((coord, prior)));
         self.mask = mask;
         for (coord, prior) in changed {
-            self.mark_altered(Altered::of_side(coord, prior.as_ref(), self.mask.brick(coord)));
+            self.mask_altered(Altered::of_side(coord, prior.as_ref(), self.mask.brick(coord)));
             if let Some(recorder) = self.mask_recorder.as_mut() {
                 recorder.entry(coord).or_insert(prior);
             }
@@ -3155,12 +3103,12 @@ impl Volume {
                     self.field_written(coord);
                     if nearest - radius >= band {
                         self.bricks.remove(&coord);
-                        self.dirty.insert(coord);
+                        self.dirty.brick_alone(coord);
                         continue;
                     }
                     if farthest - radius <= -band {
                         self.bricks.insert(coord, Brick::Uniform(INSIDE));
-                        self.dirty.insert(coord);
+                        self.dirty.brick_alone(coord);
                         continue;
                     }
 
@@ -3179,7 +3127,7 @@ impl Volume {
                         }
                     }
                     self.bricks.insert(coord, brick);
-                    self.dirty.insert(coord);
+                    self.dirty.brick_alone(coord);
                 }
             }
         }
