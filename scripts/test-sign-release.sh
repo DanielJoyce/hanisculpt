@@ -195,9 +195,11 @@ again() { rm -rf "$TOY_RELEASE"; cp -r "$toy/kept" "$TOY_RELEASE"; }
 
 rule "the first manifest has its build's first number, with the passphrase from the environment" signs 1005 live 10050 0
 payloads_of 1006
-payloads_of 1007
 rule "so has the next" signs 1006 live 10060 0
 rule "a rollback names the older build at a higher seq" signs 1005 live 10061 0
+payloads_of 1007
+rule "a build that is on the page and was not signed stops the next rollback" stops "begin at 10070" 1005 live 0
+rule "and one from a seq that it is above" stops "begin at 10070" 1005 live 0 --after-seq 10065
 rule "the next build has its own number after a rollback" signs 1007 live 10070 0
 rule "a run that is run again takes the next number" signs 1007 live 10071 0
 rule "the manifest has the version its macOS payload says" grep -qx "version = 0.2.0" "$live"
@@ -242,6 +244,11 @@ trusting "$(public old)" "$(public standby)"
 rule "an Ed25519 key is refused, were it even trusted" refuses "is 'ED', not 'SL'" 1007 old 0
 trusting "$(public live)" "$(public standby)"
 
+client="$toy/tree/crates/hani-app/src/update.rs"
+sed -i '/^const SEQ_PER_BUILD/d' "$client"
+rule "a client that does not say how many numbers a build has is refused" refuses "found no SEQ_PER_BUILD" 1007 live 0
+trusting "$(public live)" "$(public standby)"
+
 # No answer is not "not there".
 TOY_DOWN=list rule "no list of the release stops it" stops "did not say what is on" 1007 live 0
 for name in latest.conf latest.conf.minisig2 update-1007-linux-x86_64; do
@@ -257,6 +264,23 @@ again; rm "$live" "$live.minisig2"
 rule "an older build with no live manifest is stopped" stops "older than build 1007" 1006 live 0
 rule "with no word of deleting what is not there" lacks "delete"
 rule "and goes on from a seq that is given" signs 1006 live 10072 0 --after-seq 10071
+again; rm "$live.minisig2"
+rule "but not from one that build 1007 is above" stops "begin at 10070" 1006 live 0 --after-seq 10060
+rule "nor from the last before its first" stops "begin at 10070" 1006 live 0 --after-seq 10069
+rule "its first will do" signs 1006 live 10071 0 --after-seq 10070
+again; rm "$live.minisig2"
+rule "and the newest build itself is signed after any" signs 1007 live 10070 0 --after-seq 129
+
+# Files put on the page without a key, named for a build we never made.
+for stray in 123456 18446744073709551616; do
+    again; : > "$TOY_RELEASE/update-$stray-linux-x86_64"
+    rule "a stray update-$stray is not counted from" stops "no build of ours has that number" 1006 live 0
+    rm "$live" "$live.minisig2"
+    rule "nor with a seq that is given" stops "no build of ours has that number" 1006 live 0 --after-seq 10071
+    rule "nor with nothing" stops "no live manifest of ours" 1006 live 0
+done
+again; : > "$TOY_RELEASE/update-99999-linux-x86_64"
+rule "one that could be ours is to be deleted if it is not" stops "delete its files" 1006 live 0
 again; rm "$live" "$live.minisig2"; : > "$live.starter"
 rule "a manifest whose upload died is not there" signs 1007 live 10070 0
 again; claims 999999
