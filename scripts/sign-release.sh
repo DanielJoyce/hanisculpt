@@ -299,23 +299,33 @@ if [ -n "$AFTER_SEQ" ]; then
 fi
 
 # An older build's numbers are below what copies have already taken, and a copy
-# of the newest build takes none below its own. A live manifest of ours says what
-# they took; with none, the one who asks has to, and is believed only from the
-# newest build's first number on.
+# of the newest build on the page takes none below its own: the count has to have
+# come that far, whoever says what it is. It may not have: a build is put on the
+# page before it is signed, and its signing can fail. Not asked when the live
+# manifest is of an older epoch, since the first of a new one is offered to every
+# copy whatever its number.
+#
+# The count is not moved up by itself. The page can be written to without a key,
+# and a file named for a very high build would use up the numbers there are.
 newest=$(sed -nE 's/^update-([0-9]+)-.*$/\1/p' <<<"$assets" | sort -rn | head -1)
-newest=$((10#${newest:-0}))
-if [ -z "$live_epoch" ] && [ "$newest" -gt "$((10#$BUILD))" ]; then
-    newest_seq=$((newest * 10#$SEQ_PER_BUILD))
+newest=${newest:-0}
+if [ "${live_epoch:-$KEY_EPOCH}" -eq "$KEY_EPOCH" ] \
+        && { ! is_number "$newest" || [ "$newest" -gt "$BUILD" ]; }; then
     where="\"published seq N\" is
 in the log of the last run that signed, or for a rollback in the terminal it
 was made in."
-    [ -n "$AFTER_SEQ" ] \
+    [ -n "$live_epoch$AFTER_SEQ" ] \
         || die "build $BUILD is older than build $newest on the release, and there is no live manifest of ours to count from.
 Nothing was signed. By hand, --after-seq N counts from N: $where"
+    { is_number "$newest" && [ $((10#$newest * 10#$SEQ_PER_BUILD)) -lt "$MAX_SEQ" ]; } \
+        || die "update-$newest-... is on the page, and no build of ours has that number.
+Nothing was signed. Delete the files of that name from the page and run this again"
+    newest_seq=$((10#$newest * 10#$SEQ_PER_BUILD))
     [ "$last_seq" -ge "$newest_seq" ] \
-        || die "the numbers of build $newest on the release begin at $newest_seq, and no copy of it would take seq $((last_seq + 1)).
-Nothing was signed. The last N that was ours is not $last_seq: $where
-If build $newest was put on the page and never signed, --after-seq $newest_seq will do."
+        || die "build $newest is on the page and its numbers begin at $newest_seq: a copy of it takes nothing below that, and the count is at $last_seq.
+Nothing was signed. If build $newest is not ours, delete its files from the page and
+run this again. If it is, --after-seq N, with the last N that was ours, or with
+$newest_seq if that is higher: $where"
 fi
 
 new_seq=$((last_seq + 1))

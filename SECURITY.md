@@ -210,11 +210,12 @@ Four mechanisms, in the order they should be reached for:
    no signed manifest to count on from, and the script asks for the last number:
    `--after-seq N`, with the N of "published seq N" in the log of the last
    run that signed, or, if that was a rollback, in the terminal it was made in.
-   A live manifest that is signed and further on is counted from all the same,
-   and an N below the numbers of the newest build on the page is refused.
+   A live manifest that is signed and further on is counted from all the same.
+   The script refuses to count from below the numbers of the newest build on
+   the page, signed or not, since no copy of that one would walk back.
 3. **`minimum_build`.** Warns every client below a named build, naming both
-   numbers, and offers it the build of the manifest: a beta built after the bad
-   release too, which 2 alone leaves in peace. It never blocks launching: refusing to start a sculpting
+   numbers, and offers it the build of the manifest, which is not warned itself:
+   a beta built after the bad release too, which 2 alone leaves in peace. It never blocks launching: refusing to start a sculpting
    application that someone already has installed is worse than the bug.
 4. **Take the key away from the environment `release`.** A release can still be
    published, its signing fails, and no copy is offered it. This stops the next one, not the one already signed.

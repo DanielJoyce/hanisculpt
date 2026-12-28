@@ -1247,13 +1247,18 @@ fn offer_of(
     floor: Floor,
 ) -> Result<Option<Offer>, Refusal> {
     admissible(&manifest, floor)?;
-    let known_bad = below_minimum(&manifest, running);
+    // The build that is offered is the good one, though it is below the minimum
+    // in a release walked back: the minimum is above the bad build, and that is
+    // above the good.
+    if manifest.build == running {
+        return Ok(None);
+    }
     // What silences an offer does not silence the warning. "Not now" is an
     // answer to an offer and not to "the build you are on is broken", and a
     // beta made after a bad release is as bad when the signer says it is.
-    let nothing_new = signed_for_older(&manifest, running, floor)
-        || manifest.build == running
-        || Some(manifest.build) == settings.skip_build;
+    let known_bad = below_minimum(&manifest, running);
+    let nothing_new =
+        signed_for_older(&manifest, running, floor) || Some(manifest.build) == settings.skip_build;
     if nothing_new && !known_bad {
         return Ok(None);
     }
@@ -1802,7 +1807,8 @@ mod tests {
 
     /// A beta made after the bad release is as bad when the signer says so: it
     /// is warned, and offered the way back, though the manifest was signed for
-    /// builds before it. One at the minimum is none of its business.
+    /// builds before it. One at the minimum is none of its business, and the
+    /// build that is offered is not called broken for being below it.
     #[test]
     fn a_build_below_the_minimum_is_warned_however_new_it_is() {
         let back = || Manifest { minimum_build: 1411, ..signed(14_001, 1300, 0) };
@@ -1816,6 +1822,7 @@ mod tests {
             assert_eq!(said(running, &Settings::default()), Some((1300, true)), "{running}");
             assert_eq!(said(running, &skipped), Some((1300, true)), "{running}, skipped");
         }
+        assert_eq!(said(1300, &Settings::default()), None, "the good one itself");
         assert_eq!(said(1411, &Settings::default()), None, "at the minimum");
         assert_eq!(said(1412, &Settings::default()), None, "above it");
     }
