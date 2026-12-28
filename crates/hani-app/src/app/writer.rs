@@ -175,14 +175,28 @@ struct OnItsWay {
     /// The copy, until it is encoded or given up. Locked for as long as the
     /// thread that writes reads it.
     copy: Mutex<Option<Copied>>,
+    /// Set once the copy is let go. Not read off the lock: the thread takes
+    /// it for a moment to find a copy given up before it came (issue 797).
+    let_go: AtomicBool,
     given_up: AtomicBool,
+}
+
+/// Says that the copy is let go when it is dropped, so that a write that
+/// panics says it too.
+struct LetsGo<'a>(&'a AtomicBool);
+
+impl Drop for LetsGo<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl Writing {
     pub(super) fn of(copied: Copied) -> Self {
         let charged = hani_core::project::charged(&copied.doc);
         let copy = Mutex::new(Some(copied));
-        Self(Arc::new(OnItsWay { charged, copy, given_up: AtomicBool::new(false) }))
+        let (let_go, given_up) = (AtomicBool::new(false), AtomicBool::new(false));
+        Self(Arc::new(OnItsWay { charged, copy, let_go, given_up }))
     }
 
     /// Nobody wants the file any more. The thread that writes it looks at
@@ -192,12 +206,14 @@ impl Writing {
     /// for. A copy the thread has not come to is let go here.
     pub(super) fn give_up(&self) {
         self.0.given_up.store(true, Ordering::Release);
-        match self.0.copy.try_lock() {
-            Ok(mut copy) => drop(copy.take()),
-            Err(TryLockError::Poisoned(copy)) => drop(copy.into_inner().take()),
+        let mut copy = match self.0.copy.try_lock() {
+            Ok(copy) => copy,
+            Err(TryLockError::Poisoned(copy)) => copy.into_inner(),
             // The thread is at it, and looks at the word above.
-            Err(TryLockError::WouldBlock) => {}
-        }
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let _lets_go = LetsGo(&self.0.let_go);
+        drop(copy.take());
     }
 
     pub(super) fn given_up(&self) -> bool {
@@ -208,11 +224,7 @@ impl Writing {
     /// thread that writes, or that thread reads it. Waits for neither, and
     /// once it is false it stays so.
     pub(super) fn holds_a_copy(&self) -> bool {
-        match self.0.copy.try_lock() {
-            Ok(copy) => copy.is_some(),
-            Err(TryLockError::WouldBlock) => true,
-            Err(TryLockError::Poisoned(copy)) => copy.into_inner().is_some(),
-        }
+        !self.0.let_go.load(Ordering::Acquire)
     }
 
     /// What the copy may come to hold of its own, as every brick it shares is
@@ -250,7 +262,8 @@ impl Writing {
 
     pub(super) fn encode(&self, mut out: &mut dyn Write) -> Result<Outline, Unsaved> {
         let mut held = self.0.copy.lock().unwrap_or_else(PoisonError::into_inner);
-        // Dropped before the lock, so that who takes the lock finds it gone.
+        // The copy is dropped first, then this says so, then the lock goes.
+        let _lets_go = LetsGo(&self.0.let_go);
         let Some(Copied { doc, state, ceiling }) = held.take() else {
             return Err(Unsaved::GivenUp);
         };
@@ -444,5 +457,7 @@ mod tests {
         assert_eq!(early.copy_held(), hani_core::project::charged(&copied().doc));
         early.give_up();
         assert!(!early.holds_a_copy(), "nobody had begun with it, and it was kept");
+        let _its_thread_looks = early.0.copy.lock().unwrap();
+        assert!(!early.holds_a_copy(), "it was let go, and is held again");
     }
 }
