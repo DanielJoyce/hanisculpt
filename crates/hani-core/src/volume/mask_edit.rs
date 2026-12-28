@@ -108,7 +108,7 @@ impl Volume {
         let voxel_size = self.voxel_size;
         let recorder = &mut self.mask_recorder;
         for altered in self.mask.edit_bricks(recorder, visits, voxel_size, leave, edit) {
-            self.mark_altered(altered);
+            self.mask_altered(altered);
         }
     }
 }

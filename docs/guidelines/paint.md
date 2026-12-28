@@ -16,7 +16,7 @@ paths:
 ---
 # Paint
 
-**What is live:** colour in layers. A layer is a `PaintField` of four bytes a voxel (`paint/field.rs`), composited by blend mode in `paint/layers.rs`; a finish (metal, chrome, varnish) is a layer's flags or a Varnish layer's code. **What is not:** a filament slot a voxel (gone, issue 190). What Print uses stays: `palette.rs`, `filaments.conf`, and `printed_slots` for 3MF.
+**What is live:** colour in layers. A layer is a `PaintField` of four bytes a voxel (`paint/field.rs`), composited by blend mode in `paint/layers.rs`, where an edit changed it; a finish (metal, chrome, varnish) is a layer's flags or a Varnish layer's code. **What is not:** a filament slot a voxel (gone, issue 190). What Print uses stays: `palette.rs`, `filaments.conf`, and `printed_slots` for 3MF.
 
 - **Every paint tool answers the same questions**, and today each answers for itself (issue 448): is the layer locked or hidden; what does the mask leave free; what does pressure drive; how are dabs spaced; are the mirrors honoured; is Opacity multiplied in. The brush honours symmetry and the pattern, a decal symmetry alone (`Dab::twins`), the airbrush and a Fill neither (issue 443). A new tool, or a change to one, answers all six, and what it does not take is greyed by `ToolInHand::reads` (`app/takes.rs`) (issue 333).
 - **A lone layer:** `Layers::is_plain` asks if its paint is what is seen; `is_implicit`, by every field, if it may be dropped or not filed (issue 708).

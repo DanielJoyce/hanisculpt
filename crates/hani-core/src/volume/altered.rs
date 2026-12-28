@@ -54,6 +54,18 @@ impl Altered {
         Altered { lo: coord.origin(), hi: coord.max_voxel() }
     }
 
+    /// What of this box is in the inclusive box `lo..=hi`.
+    pub(crate) fn within(&self, lo: IVec3, hi: IVec3) -> Altered {
+        let (lo, hi) = (self.lo.max(lo), self.hi.min(hi));
+        if lo.cmple(hi).all() { Altered { lo, hi } } else { Altered::NONE }
+    }
+
+    /// Grow this box to hold `other` as well.
+    pub(crate) fn take_in(&mut self, other: Altered) {
+        self.lo = self.lo.min(other.lo);
+        self.hi = self.hi.max(other.hi);
+    }
+
     /// Whether the inclusive box `lo..=hi` is in this one already, so that
     /// what a write changes there need not be looked for.
     #[inline]
@@ -196,15 +208,25 @@ pub(super) fn row_to_write<T>(values: &mut [T], index: usize) -> &mut Row<T> {
 
 impl Volume {
     /// Mark for the remesh every brick whose mesh reads what a write changed
-    /// of the mask or of the paint.
+    /// of the mask, which is no part of the paint: none of that is put
+    /// together again.
     #[inline]
-    pub(crate) fn mark_altered(&mut self, altered: Altered) {
+    pub(crate) fn mask_altered(&mut self, altered: Altered) {
+        if let Some((lo, hi)) = altered.span() {
+            self.dirty.mesh_alone(lo, hi);
+        }
+    }
+
+    /// The same of what a write changed of the paint, which is put together
+    /// again there.
+    #[inline]
+    pub(crate) fn paint_altered(&mut self, altered: Altered) {
         if let Some((lo, hi)) = altered.span() {
             self.mark_dirty_voxel_range(lo, hi);
         }
     }
 
-    /// [`Volume::mark_altered`] for a write of the field's brick at `coord`,
+    /// [`Volume::paint_altered`] for a write of the field's brick at `coord`,
     /// which the relief is told of as well.
     #[inline]
     pub(crate) fn field_altered(&mut self, coord: BrickCoord, altered: Altered) {

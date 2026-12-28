@@ -145,6 +145,92 @@ fn what_is_seen_is_the_stack_put_together() {
     assert_eq!(volume.display_paint().at(ON), RED);
 }
 
+/// What a brick of the stack is put together from, changed one way.
+#[derive(Debug, Clone, Copy)]
+enum Touch {
+    /// The shape pushed in or out.
+    Push(f32),
+    /// The paint of the layer at a place in the stack, or none of it.
+    Paint(usize, Rgba),
+    Mask,
+    /// The stroke ended, and another begun.
+    EndStroke,
+    /// The stroke ended and undone.
+    Undo,
+}
+
+fn touch() -> impl Strategy<Value = Touch> {
+    let rgba = prop_oneof![Just(BARE), Just(RED), Just(BLUE), Just([90, 200, 40, 60])];
+    prop_oneof![
+        4 => (-1.5f32..1.5).prop_map(Touch::Push),
+        3 => (0usize..4, rgba).prop_map(|(layer, rgba)| Touch::Paint(layer, rgba)),
+        1 => Just(Touch::Mask),
+        1 => Just(Touch::EndStroke),
+        1 => Just(Touch::Undo),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+    /// What is put together again at each change is all that the change makes
+    /// other than it was (issue 238): the colour and the finish of the whole
+    /// body are, after each, what the stack put together from nothing is.
+    /// With a stroke open, whose film reads the shape as it was before it,
+    /// and with it ended or undone.
+    #[test]
+    fn a_change_puts_together_again_all_that_it_changes(
+        touches in prop::collection::vec(
+            (touch(), prop::array::uniform3(-15i32..15), 0i32..5),
+            1..8,
+        ),
+    ) {
+        // Round the corner where eight bricks meet.
+        let mut volume = ball();
+        coat(&mut volume, RED);
+        for (name, blend) in
+            [("Wash", Blend::Wash), ("Gold", Blend::Normal), ("Varnish", Blend::Varnish)]
+        {
+            volume.add_layer(name, blend).expect("room");
+            volume.edit_paint(IVec3::splat(-20), IVec3::new(20, 20, 2), |at, _, _, _| {
+                if blend == Blend::Wash || at.x > 3 { BLUE } else { BARE }
+            });
+        }
+        let gold = volume.layers().metas()[2].clone();
+        volume.set_layer_meta(2, LayerMeta { metal: true, ..gold });
+        drained(&mut volume);
+        volume.begin_stroke();
+        for (touch, at, reach) in touches {
+            let at = IVec3::from_array(at);
+            let (lo, hi) = (at - IVec3::splat(reach), at + IVec3::splat(reach));
+            match touch {
+                Touch::Push(by) => volume.edit_box(lo.as_vec3(), hi.as_vec3(), |_, was| was + by),
+                Touch::Paint(layer, rgba) => volume.edit_each_layer(|volume, index| {
+                    if index == layer {
+                        volume.edit_paint(lo, hi, |_, _, _, _| rgba);
+                    }
+                }),
+                Touch::Mask => volume.edit_mask(lo, hi, |_, _, _| crate::PROTECTED),
+                Touch::EndStroke | Touch::Undo => {
+                    if let (Some(edit), Touch::Undo) = (volume.end_stroke(), touch) {
+                        drop(volume.apply_edit(edit));
+                    }
+                    volume.begin_stroke();
+                }
+            }
+            drained(&mut volume);
+            let seen = |volume: &Volume| {
+                (volume.layers().composite().bricks().clone(), volume.layers().finish().bricks().clone())
+            };
+            let kept = seen(&volume);
+            volume.restack();
+            drained(&mut volume);
+            let afresh = seen(&volume);
+            prop_assert!(kept.0 == afresh.0, "the colour after {:?} at {}", touch, at);
+            prop_assert!(kept.1 == afresh.1, "the finish after {:?} at {}", touch, at);
+        }
+    }
+}
+
 /// A body moved, turned or rebuilt carries every layer, each where the
 /// surface took it.
 #[test]
@@ -622,8 +708,8 @@ fn a_feathered_metal_reaches_the_mesh_as_a_ramp() {
 
 /// What putting the whole stack together costs on a ball, by what is in
 /// the stack: every brick with paint in it put together again, as a
-/// change to the stack does and as each stamp does for the bricks it
-/// touches. A measurement, run by hand in release: `cargo test --release
+/// change to the stack does (a stamp does so for the voxels it changed
+/// alone). A measurement, run by hand in release: `cargo test --release
 /// -p hani-core -- --ignored what_putting_the_layers_together_costs
 /// --nocapture`.
 #[test]

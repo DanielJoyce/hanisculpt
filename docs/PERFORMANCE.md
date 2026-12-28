@@ -7254,3 +7254,65 @@ before it may now not have been laid.
 partial everywhere. On this machine it is within its budget at a radius of 12
 voxels (1.7 ms by the 95th, of 4) and over at 40 (11.0 of 4) and at 80 (51 of 8),
 where Draw, Smooth, Pinch and the plain Move are over as well.
+
+### What sculpting on a painted model costs (2026-12-27, issue 238)
+
+Reported by the maintainer: sculpting lags on a painted model beside a plain
+ball. A new measurement, `what_a_stroke_on_paint_costs` (`app/replay.rs`), lays
+one stroke on a project given to it, on the same with its films hidden, on the
+same with no paint, and on a plain ball of its voxel size. The project is one of
+the maintainer's, 0.25 mm a voxel, 335 dense bricks, two washes and a glaze over
+its paint, and is not in the repository.
+
+**Where the time went:** 64 of 70 ms a frame on putting the layers together. A
+brick that was marked had its whole stack put together, 32,768 voxels with a
+crease for each that a film lies on, and a stamp marks the bricks round the one
+it is in as well, for the mesh. That is visiting voxels that do not change, and
+every brush and every paint tool paid it, so it is mended where they share it
+(issue 667): the box of voxels a write changed, which every write works out
+already, is kept with each marked brick (`volume/dirty.rs`). Only those voxels,
+and the one round them that a crease is read from, are put together again, in the
+brick that is there, its rows across the cores. A mask is no part of the paint
+and marks the mesh alone.
+
+Release, 12 threads, a 3 mm brush, ms a frame. Before is one run at a45e2e49,
+load 7; after is the span of four runs, load 3 to 7, the last of them on the code
+as it landed.
+
+| | Frame, median, before | After | On paint, median, before | After |
+|---|---:|---:|---:|---:|
+| Draw, as it is | 69.7 | 14.7 to 18.0 | 64.5 | 9.1 to 10.8 |
+| Draw, films hidden | 9.3 | 3.6 to 6.6 | 4.6 | 1.0 to 1.9 |
+| Draw, no paint | 3.8 | 2.4 to 5.9 | 1.7 | 0.5 to 0.9 |
+| Draw, a plain ball | 0.7 | 0.6 to 1.0 | 0 | 0 |
+| Smooth, as it is | 75.3 | 39.3 to 50.2 | 50.8 | 7.6 to 14.9 |
+| Smooth, films hidden | 33.7 | 22.2 to 22.6 | 4.0 | 1.4 to 1.5 |
+
+The longest frame of Draw as it is went from 209 to between 75 and 114 ms; it is the first,
+with 29 stamps in it. After the stroke the films under it are put together again
+as their relief arrives, a brick a frame: 7.3 ms at the median and 39 at the worst
+before, 3.9 to 8.1 and 17 to 23 after.
+
+**A whole stack put together again**, which a change to a layer does and a stamp
+does not, is level with films and slower without.
+`what_putting_the_layers_together_costs`, the least of 15, by turns with the
+commit before, one round:
+
+| Stack | One thread, before | After | 12 threads, before | After |
+|---|---:|---:|---:|---:|
+| Half a coat of paint over it | 16.4 ms | 23.4 ms | 2.9 ms | 4.2 ms |
+| And a gloss varnish over all | 23.6 ms | 32.1 ms | 4.3 ms | 5.9 ms |
+| A metal, half a coat of glaze over it | 133.0 ms | 129.0 ms | 25.8 ms | 26.9 ms |
+| And a gloss varnish over all | 124.0 ms | 132.6 ms | 27.9 ms | 26.8 ms |
+
+It was 28.0 and 41.4 ms for the first two on one thread until the layers were
+read a row at a time and the blend was inlined.
+
+**Tried and dropped:** the field for a crease read from bricks looked up once
+(`Near`), and the light of a film's own colour from a table. Both give the same
+paint, and together they took nothing off that shows: 1161 ms on paint over the
+stroke against 1127.
+
+**The aim of issue 238, 5 ms a frame, is not met.** What is left is the films'
+own arithmetic, about half of it the crease of a voxel and half its blend. The
+browser has one thread and was not measured.

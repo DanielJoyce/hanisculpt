@@ -32,7 +32,6 @@ fn settings(volume: &Volume) -> Vec<(&'static str, u32)> {
         paint: _,
         layers: _,
         dirty: _,
-        remesh_only: _,
         recorder: _,
         mask_recorder: _,
         paint_recorder: _,

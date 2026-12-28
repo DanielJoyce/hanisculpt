@@ -66,7 +66,7 @@ impl<'a> Held<'a> {
 impl<T: Copy> Held<'_, T> {
     /// The row that begins at `index` of the brick's voxels.
     #[inline]
-    pub(super) fn row(self, index: usize) -> Row<T> {
+    pub(crate) fn row(self, index: usize) -> Row<T> {
         match self {
             Held::Uniform(value) => [value; BRICK_DIM],
             Held::Dense(values) => *row_at(values, index),

@@ -112,7 +112,7 @@ fn body(made: &Made) -> Volume {
             volume.paint_mut().insert(coord, brick);
         }
     }
-    volume.dirty.clear();
+    volume.dirty.drain().for_each(drop);
     volume
 }
 
@@ -139,7 +139,7 @@ fn left_by(volume: &mut Volume) -> (Vec<Layer>, Vec<BrickCoord>) {
         });
         layers.push(Layer { paint, revision: parts.paint.revision(), recorded });
     });
-    let mut marked: Vec<_> = volume.dirty.iter().copied().collect();
+    let mut marked: Vec<_> = volume.dirty.coords().collect();
     marked.sort();
     (layers, marked)
 }
@@ -413,7 +413,7 @@ fn paint_with_no_brick_under_it_is_not_merged() {
     let revision = into.paint().revision();
     into.union_paint_from(&other, None);
     assert_eq!(into.paint().revision(), revision);
-    assert!(into.dirty.is_empty());
+    assert_eq!(into.dirty.len(), 0);
     assert!(into.paint().bricks() == before.paint().bricks());
 }
 
