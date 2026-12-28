@@ -460,4 +460,30 @@ mod tests {
         let _its_thread_looks = early.0.copy.lock().unwrap();
         assert!(!early.holds_a_copy(), "it was let go, and is held again");
     }
+
+    /// One given up whose thread panics lets its copy go too: no autosave is
+    /// begun while the one given up holds its own.
+    #[test]
+    fn a_write_that_panics_lets_its_copy_go() {
+        struct Panics(Writing);
+        impl Write for Panics {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0.give_up();
+                assert!(self.0.holds_a_copy(), "it is being read, and counts as let go");
+                panic!("the encoding went wrong, as the test asks");
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let writing = Writing::of(copied());
+        let encoding = writing.clone();
+        let thread =
+            std::thread::spawn(move || encoding.encode(&mut Panics(encoding.clone())).map(|_| ()));
+        let said = thread.join().expect_err("the encoding did not panic");
+        let said = said.downcast_ref::<&str>().copied();
+        assert_eq!(said, Some("the encoding went wrong, as the test asks"));
+        assert!(!writing.holds_a_copy(), "the copy is held for ever");
+    }
 }
