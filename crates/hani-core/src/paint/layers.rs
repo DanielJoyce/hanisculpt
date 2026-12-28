@@ -1027,6 +1027,7 @@ impl Layers {
         let finishes = |meta: &LayerMeta| meta.blend == Blend::Varnish || meta.metal;
         let coloured = shown.iter().any(|(meta, _)| meta.blend != Blend::Varnish);
         let finished = shown.iter().any(|(meta, _)| finishes(meta));
+        // A guard: whoever brings a brick in marks the whole of it.
         let never = composed.colour.is_none() && composed.finish.is_none();
         let voxels = if never { Altered::whole(coord) } else { voxels };
         let Some((lo, hi)) = voxels.span() else {
