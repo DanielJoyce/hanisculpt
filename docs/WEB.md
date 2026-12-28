@@ -47,6 +47,12 @@ and refuses a tool that does not match it, because a mismatch builds and
 then fails in the browser. The page is `web/index.html`; it says so plainly
 when the browser has no WebGPU.
 
+It is built with WebAssembly's vector instructions (`simd128`), which the
+script asks for and a plain `cargo build` for `wasm32` does not. A browser
+without them could not load the page, and there is none it is meant for: Chrome
+has had them since 91, Firefox since 89 and Safari since 16.4, and WebGPU came
+later in all three. What they give is in `docs/PERFORMANCE.md`.
+
 ## What it needed
 
 - **No sockets and no executables in a browser.** The updater, the bug
