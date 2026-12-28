@@ -20,8 +20,11 @@ if [ "$have" != "$wanted" ]; then
   exit 1
 fi
 
-# A warning fails the build, as in CI, unless the caller says otherwise.
-RUSTFLAGS="${RUSTFLAGS:--D warnings}" cargo build --release -p hani-app --target wasm32-unknown-unknown
+# A warning fails the build, as in CI, unless the caller says otherwise. And
+# with WebAssembly's vector instructions, which every browser had before it had
+# WebGPU, without which there is no web version (docs/WEB.md): the rolling
+# ball's floods take under half the time with them (issue 803).
+RUSTFLAGS="${RUSTFLAGS:--D warnings} -C target-feature=+simd128" cargo build --release -p hani-app --target wasm32-unknown-unknown
 rm -rf "$out"
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \

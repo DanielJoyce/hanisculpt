@@ -848,10 +848,30 @@ impl Entry {
     /// Reverse order, inverses collected as they are produced. The module doc
     /// works through why, and why the two halves of that sentence are not
     /// interchangeable.
+    ///
+    /// The body in hand stays in hand. If it is one this takes out of the
+    /// document, the first that this puts there is in hand after it: the body
+    /// that was split for its parts, and the first of them for that body (issue
+    /// 802).
     fn apply(self, doc: &mut Document) -> Self {
+        let in_hand = doc.active();
         let mut inverses = Vec::with_capacity(self.changes.len());
         for change in self.changes.into_iter().rev() {
             inverses.push(change.apply(doc));
+        }
+        let put_there = |id: NodeId| {
+            inverses
+                .iter()
+                .any(|change| matches!(change, Change::NodeAdded { id: at, .. } if *at == id))
+        };
+        let next = if doc.volume(in_hand).is_some() {
+            Some(in_hand)
+        } else {
+            let mut bodies = doc.bodies().map(|(id, _)| id);
+            bodies.find(|id| put_there(*id))
+        };
+        if let Some(next) = next {
+            doc.set_active(next);
         }
         Self::new(inverses)
     }

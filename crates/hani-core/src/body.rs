@@ -925,9 +925,8 @@ impl Document {
     /// The active selection moves to the nearest surviving body when the row
     /// removed is the active one, because the invariant that `active` always
     /// holds a volume is what keeps `Option<NodeId>` out of every signature
-    /// downstream. That means undoing an operation which added the body you
-    /// have selected leaves the selection somewhere else; restoring it is the
-    /// business of whatever built the entry, not of the document.
+    /// downstream. What an undo or a redo puts in its place it chooses itself
+    /// (`Entry::apply` in `undo.rs`).
     pub fn remove(&mut self, at: usize) -> Node {
         debug_assert!(at < self.nodes.len(), "there is no node at {at} to remove");
         debug_assert!(

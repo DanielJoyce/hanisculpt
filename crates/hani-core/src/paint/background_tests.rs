@@ -39,9 +39,9 @@ fn rods() -> Volume {
     volume
 }
 
-/// Every voxel's paint, as shown, over the fixture.
+/// Every voxel's paint, as shown, over the fixture, whatever size it is now.
 fn shown(volume: &Volume) -> Vec<Rgba> {
-    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+    let (lo, hi) = Volume::new(VOXEL).voxel_bounds(LOW, HIGH);
     let mut out = Vec::new();
     for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
@@ -202,10 +202,15 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
 
 /// A light ground all over the fixture, and a dark wash at one end of it.
 fn washed(volume: &mut Volume) {
-    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+    washed_at(volume, 1.0);
+}
+
+/// [`washed`], of the fixture at `size` times its own size.
+fn washed_at(volume: &mut Volume, size: f32) {
+    let (lo, hi) = volume.voxel_bounds(LOW * size, HIGH * size);
     volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
     volume.add_layer("Wash", Blend::Wash).expect("room");
-    let (lo, hi) = volume.voxel_bounds(LOW, Vec3::new(-2.0, HIGH.y, HIGH.z));
+    let (lo, hi) = volume.voxel_bounds(LOW * size, Vec3::new(-2.0, HIGH.y, HIGH.z) * size);
     volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
 }
 
@@ -266,6 +271,31 @@ fn a_film_is_right_in_the_first_picture_if_there_is_time() {
         let relief = opened.relief_as_kept();
         assert!(!relief.covers(reach, far, far), "worked out where no film lies");
     });
+}
+
+/// A body scaled shows its films as one that was always that size does, and
+/// not by the relief of the size it was (issue 806).
+#[test]
+fn a_body_scaled_pools_by_its_new_size() {
+    let mut first = rods();
+    washed(&mut first);
+    first.take_dirty(&mut Vec::new());
+    let before = shown(&first);
+    for factor in [0.5, 2.0] {
+        let mut always = rods();
+        always.rescale(factor);
+        washed_at(&mut always, factor);
+        always.take_dirty(&mut Vec::new());
+
+        let mut scaled = rods();
+        washed(&mut scaled);
+        scaled.take_dirty(&mut Vec::new());
+        scaled.rescale(factor);
+        scaled.mark_everything_dirty();
+        scaled.take_dirty(&mut Vec::new());
+        assert!(shown(&scaled) == shown(&always), "scaled by {factor}, it shows its old size");
+        assert!(shown(&scaled) != before, "nothing of its films hangs on its size, {factor}");
+    }
 }
 
 /// Everything asked for is worked out here and now by `finish_relief`, as

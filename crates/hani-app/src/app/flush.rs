@@ -237,7 +237,10 @@ impl Hani {
         // A sketch up was drawn over the document that went. See
         // `app/sketching.rs`.
         self.drop_the_sketch();
-        // Split's card holds the parts of a body of the document that went.
+        // A card that is up asks about a body of the document that went, by an
+        // id that the next one has as well (issue 804).
+        self.pending_delete = None;
+        self.pending_merge = None;
         self.pending_split = None;
         (gone, paid)
     }

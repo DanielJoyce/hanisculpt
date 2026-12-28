@@ -7106,8 +7106,26 @@ job had looked level: the same code as WebAssembly under node, a 12 mm
 ball at 0.25 mm on one thread, was 1.20 to 1.24 s before and 1.22 to 1.43 after
 for a 0.5 mm ball, 1.31 to 1.36 and 1.38 to 1.42 for a 1 mm one, 0.36 to 0.37 and
 0.36 to 0.38 for a 2 mm one. Built with WebAssembly's vector instructions
-(`-C target-feature=+simd128`), which the web build does not ask for, it was
+(`-C target-feature=+simd128`), which the web build did not ask for then, it was
 0.56, 0.65 and 0.17 s.
+
+**The web build asks for them since 2026-12-27** (issue 803, `docs/WEB.md`). The
+engine as WebAssembly under node 26 on the build machine, with and without, at
+0.25 mm a voxel, the middle of five turns taken in turn, on balls with folds in
+them:
+
+| | Without | With |
+|---|---:|---:|
+| The relief of a 10 mm ball, 0.5 mm ball, two chunks a frame | 2193 ms | 935 ms |
+| The same, 1 mm ball | 6063 ms | 2595 ms |
+| Draw, 3 mm, 24 stamps with their remesh, a 30 mm ball | 29 ms | 25 ms |
+| Clay, the same | 23 ms | 21 ms |
+| Meshing the whole of that ball | 18 ms | 16 ms |
+| Paint over a wash all over it, 24 stamps with their remesh | 528 ms | 526 ms |
+
+Both builds made the same number of triangles in every row. The probe is not
+kept. Not measured: a sculpt stroke over a wash, whose turn the probe's time ran
+out before, and any of it in a real browser.
 
 **Tried and dropped:** eight nodes a row left to the compiler, which measured
 them one at a time and gained a fifth; and missing out, in the second pass at a

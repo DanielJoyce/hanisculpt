@@ -1440,6 +1440,9 @@ impl Volume {
     pub fn rescale(&mut self, factor: f32) {
         assert!(factor.is_finite() && factor > 0.0, "a scale factor must be finite and positive");
         self.voxel_size *= factor;
+        // Worked out in millimetres of the size it was, which nothing of the
+        // field's own count of its writes tells (issue 806).
+        self.relief = crate::paint::ball::ReliefCache::default();
     }
 
     /// A copy of this field, with every brick moved by `offset_bricks`.
