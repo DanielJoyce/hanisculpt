@@ -594,7 +594,7 @@ pub fn admissible(manifest: &Manifest, floor: Floor) -> Result<(), Refusal> {
 }
 
 /// Whether a manifest was signed for something older than the running build,
-/// and so has nothing to say to it.
+/// and so has nothing to say to it, but that it is a bad one ([`below_minimum`]).
 ///
 /// The ordinary state of a copy of the beta made after the newest release: the
 /// release's manifest is above its floor, and names an older build. A rollback
@@ -1247,14 +1247,14 @@ fn offer_of(
     floor: Floor,
 ) -> Result<Option<Offer>, Refusal> {
     admissible(&manifest, floor)?;
-    if signed_for_older(&manifest, running, floor) {
-        return Ok(None);
-    }
-
     let known_bad = below_minimum(&manifest, running);
-    // The offer is suppressed by `skip_build`; the warning is not. "Not now" is
-    // an answer to an offer and not to "the build you are on is broken".
-    if !known_bad && (manifest.build == running || Some(manifest.build) == settings.skip_build) {
+    // What silences an offer does not silence the warning. "Not now" is an
+    // answer to an offer and not to "the build you are on is broken", and a
+    // beta made after a bad release is as bad when the signer says it is.
+    let nothing_new = signed_for_older(&manifest, running, floor)
+        || manifest.build == running
+        || Some(manifest.build) == settings.skip_build;
+    if nothing_new && !known_bad {
         return Ok(None);
     }
     Ok(Some(Offer {
@@ -1798,6 +1798,26 @@ mod tests {
 
         assert_eq!(offered(signed(14_000, 1300, 0), 1400), Some(1300));
         assert_eq!(offered(signed(13_999, 1300, 0), 1400), None);
+    }
+
+    /// A beta made after the bad release is as bad when the signer says so: it
+    /// is warned, and offered the way back, though the manifest was signed for
+    /// builds before it. One at the minimum is none of its business.
+    #[test]
+    fn a_build_below_the_minimum_is_warned_however_new_it_is() {
+        let back = || Manifest { minimum_build: 1411, ..signed(14_001, 1300, 0) };
+        let said = |running, settings: &Settings| {
+            offer_of(back(), running, settings, Floor::default())
+                .expect("nothing here is refused")
+                .map(|offer| (offer.build, offer.known_bad))
+        };
+        let skipped = Settings { skip_build: Some(1300), ..Settings::default() };
+        for running in [1299, 1400, 1401, 1410] {
+            assert_eq!(said(running, &Settings::default()), Some((1300, true)), "{running}");
+            assert_eq!(said(running, &skipped), Some((1300, true)), "{running}, skipped");
+        }
+        assert_eq!(said(1411, &Settings::default()), None, "at the minimum");
+        assert_eq!(said(1412, &Settings::default()), None, "above it");
     }
 
     /// Nothing to say is not a refusal, and does not hide one.

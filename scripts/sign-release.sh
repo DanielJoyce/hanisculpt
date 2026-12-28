@@ -239,7 +239,6 @@ fetch() { # NAME DIR
 
 own_seq=$((10#$BUILD * 10#$SEQ_PER_BUILD))
 last_seq=0
-believed=0
 live_epoch=""
 live_seq=""
 if listed latest.conf; then
@@ -264,7 +263,6 @@ if [ -n "$live_epoch" ]; then
     [ "$live_epoch" -le "$KEY_EPOCH" ] \
         || die "the live manifest is signed at epoch $live_epoch: a copy that took it refuses epoch $KEY_EPOCH for ever; nothing was signed"
     [ -n "$live_seq" ] || die "the live manifest is signed by our key and has no readable 'seq'; nothing was signed"
-    believed=1
     if [ "$live_epoch" -lt "$KEY_EPOCH" ]; then
         # A copy drops its floor at a new epoch. What a leaked key signed must
         # not have a say in the count of the key that replaces it.
@@ -292,7 +290,6 @@ rollback in the terminal it was made in."
 fi
 
 if [ -n "$AFTER_SEQ" ]; then
-    believed=1
     if [ "$AFTER_SEQ" -gt "$last_seq" ]; then
         last_seq=$AFTER_SEQ
         echo "counting from seq $last_seq, as told"
@@ -301,14 +298,24 @@ if [ -n "$AFTER_SEQ" ]; then
     fi
 fi
 
-# An older build's numbers are below what copies have already taken.
-if [ "$believed" -eq 0 ]; then
-    newest=$(sed -nE 's/^update-([0-9]+)-.*$/\1/p' <<<"$assets" | sort -rn | head -1)
-    [ "${newest:-0}" -le "$BUILD" ] \
-        || die "build $BUILD is older than build $newest on the release, and there is no live manifest of ours to count from.
-Nothing was signed. By hand, --after-seq N counts from N: \"published seq N\" is
+# An older build's numbers are below what copies have already taken, and a copy
+# of the newest build takes none below its own. A live manifest of ours says what
+# they took; with none, the one who asks has to, and is believed only from the
+# newest build's first number on.
+newest=$(sed -nE 's/^update-([0-9]+)-.*$/\1/p' <<<"$assets" | sort -rn | head -1)
+newest=$((10#${newest:-0}))
+if [ -z "$live_epoch" ] && [ "$newest" -gt "$((10#$BUILD))" ]; then
+    newest_seq=$((newest * 10#$SEQ_PER_BUILD))
+    where="\"published seq N\" is
 in the log of the last run that signed, or for a rollback in the terminal it
 was made in."
+    [ -n "$AFTER_SEQ" ] \
+        || die "build $BUILD is older than build $newest on the release, and there is no live manifest of ours to count from.
+Nothing was signed. By hand, --after-seq N counts from N: $where"
+    [ "$last_seq" -ge "$newest_seq" ] \
+        || die "the numbers of build $newest on the release begin at $newest_seq, and no copy of it would take seq $((last_seq + 1)).
+Nothing was signed. The last N that was ours is not $last_seq: $where
+If build $newest was put on the page and never signed, --after-seq $newest_seq will do."
 fi
 
 new_seq=$((last_seq + 1))

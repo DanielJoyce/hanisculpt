@@ -242,6 +242,11 @@ trusting "$(public old)" "$(public standby)"
 rule "an Ed25519 key is refused, were it even trusted" refuses "is 'ED', not 'SL'" 1007 old 0
 trusting "$(public live)" "$(public standby)"
 
+client="$toy/tree/crates/hani-app/src/update.rs"
+sed -i '/^const SEQ_PER_BUILD/d' "$client"
+rule "a client that does not say how many numbers a build has is refused" refuses "found no SEQ_PER_BUILD" 1007 live 0
+trusting "$(public live)" "$(public standby)"
+
 # No answer is not "not there".
 TOY_DOWN=list rule "no list of the release stops it" stops "did not say what is on" 1007 live 0
 for name in latest.conf latest.conf.minisig2 update-1007-linux-x86_64; do
@@ -257,6 +262,12 @@ again; rm "$live" "$live.minisig2"
 rule "an older build with no live manifest is stopped" stops "older than build 1007" 1006 live 0
 rule "with no word of deleting what is not there" lacks "delete"
 rule "and goes on from a seq that is given" signs 1006 live 10072 0 --after-seq 10071
+again; rm "$live.minisig2"
+rule "but not from one that build 1007 is above" stops "begin at 10070" 1006 live 0 --after-seq 10060
+rule "nor from the last before its first" stops "begin at 10070" 1006 live 0 --after-seq 10069
+rule "its first will do" signs 1006 live 10071 0 --after-seq 10070
+again; rm "$live.minisig2"
+rule "and the newest build itself is signed after any" signs 1007 live 10070 0 --after-seq 129
 again; rm "$live" "$live.minisig2"; : > "$live.starter"
 rule "a manifest whose upload died is not there" signs 1007 live 10070 0
 again; claims 999999
