@@ -235,6 +235,7 @@ mod tests {
     use crate::progress::Progress;
     use crate::sever::Disc;
     use crate::testing::voxels_that_differ;
+    use crate::undo::{History, UndoOutcome};
 
     /// Two balls beside each other in one body, one of them masked, and a
     /// second body below it.
@@ -326,6 +327,44 @@ mod tests {
             let names: Vec<_> = doc.nodes().iter().map(|node| node.name.as_str()).collect();
             assert_eq!(names, ["Head masked", "Head rest", "Below"]);
             assert_eq!(doc.active(), if in_hand { apart.bodies[0] } else { below });
+        }
+    }
+
+    /// An undo puts the source back in hand and a redo the first part, by
+    /// every way of dividing it (issue 802); another body in hand stays so.
+    #[test]
+    fn an_undo_puts_the_source_in_hand_and_a_redo_its_first_part() {
+        for (way, divide) in WAYS {
+            let (mut doc, source) = two_balls();
+            let below = doc.nodes()[1].id;
+            let taking = doc.taking_apart(source).expect("a body");
+            let apart = divide(taking, Progress::default().whole()).expect("nobody stopped it");
+            let Ok(apart) = apart else { panic!("{way} did not divide it") };
+            let apart = doc.take_apart(apart).expect("there is room");
+            let first = apart.bodies[0];
+            assert_eq!(doc.active(), first, "{way}");
+            let mut history = History::default();
+            history.push(apart.entry);
+            let undo = |history: &mut History, doc: &mut Document| {
+                let shown = vec![true; doc.node_count()];
+                assert!(matches!(history.undo(doc, &shown), UndoOutcome::Applied(_)), "{way}");
+            };
+            let redo = |history: &mut History, doc: &mut Document| {
+                let shown = vec![true; doc.node_count()];
+                assert!(matches!(history.redo(doc, &shown), UndoOutcome::Applied(_)), "{way}");
+            };
+
+            for turn in 0..2 {
+                undo(&mut history, &mut doc);
+                assert_eq!(doc.active(), source, "{way}, undone, turn {turn}");
+                redo(&mut history, &mut doc);
+                assert_eq!(doc.active(), first, "{way}, redone, turn {turn}");
+            }
+            doc.set_active(below);
+            undo(&mut history, &mut doc);
+            assert_eq!(doc.active(), below, "{way}, undone with another in hand");
+            redo(&mut history, &mut doc);
+            assert_eq!(doc.active(), below, "{way}, redone with another in hand");
         }
     }
 

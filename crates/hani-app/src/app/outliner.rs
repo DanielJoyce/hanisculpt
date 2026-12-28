@@ -2349,7 +2349,7 @@ mod body_panel_tests {
     use super::*;
     use hani_core::{MAX_BODIES, NodeMeta, PrimitiveKind};
 
-    use crate::app::test_support::{land_what_was_begun, look_for_parts, merge_down};
+    use crate::app::test_support::{Scratch, land_what_was_begun, look_for_parts, merge_down};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -3119,6 +3119,42 @@ mod body_panel_tests {
         update(&mut app, Message::BodyMergeConfirmed);
         land_what_was_begun(&mut app);
         assert_eq!(app.doc.body_count(), 1, "confirming did not merge");
+    }
+
+    /// A file chosen while a card is up, in a chooser opened before it, is
+    /// another document, with bodies of the ids the card names: the card goes
+    /// with the document it was of, and its button after that does nothing (issue
+    /// 804).
+    #[test]
+    fn the_cards_of_delete_and_merge_go_with_their_document() {
+        let folder = Scratch::new("cards-open");
+        let path = folder.join("other.hani");
+        two_to_merge().0.save_project(&path);
+
+        for (ask, yes) in [
+            (Message::BodyDeleted, Message::BodyDeleteConfirmed),
+            (Message::BodyMergedDown, Message::BodyMergeConfirmed),
+        ] {
+            let says = format!("{ask:?}");
+            let (mut app, upper, _) = two_to_merge();
+            app.delete_prompt_bytes = 0;
+            app.merge_prompt_bytes = 0;
+            update(&mut app, Message::OpenRequested);
+            update(&mut app, ask);
+            assert!(app.pending_delete.is_some() || app.pending_merge.is_some(), "{says}: no card");
+            let documents = app.documents;
+            update(&mut app, Message::OpenChosen(Some(path.clone())));
+            assert_ne!(app.documents, documents, "{says}: it was not opened: {}", app.status);
+            assert!(app.doc.volume(upper).is_some(), "{says}: the card names no body of the other");
+            assert!(
+                app.pending_delete.is_none() && app.pending_merge.is_none(),
+                "{says}: it is up"
+            );
+
+            update(&mut app, yes);
+            land_what_was_begun(&mut app);
+            assert_eq!(app.doc.body_count(), 2, "{says}: a body of the other document went");
+        }
     }
 
     /// A merge owes the renderer what a delete does: the consumed body's slots
