@@ -791,7 +791,7 @@ fn the_brush_s_through_masks_both_sides_and_off_only_the_one_pressed_on() {
     for on in [true, false] {
         let (mut app, near, far) = before_a_wall();
         update(&mut app, through(on));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         drawn(&mut app, &path[..2]);
         update(&mut app, through(!on));
         app.on_pointer(PointerEvent::Moved { position: path[2], size: SIZE });
@@ -799,7 +799,7 @@ fn the_brush_s_through_masks_both_sides_and_off_only_the_one_pressed_on() {
         let (front, back) = held(&app, near, far);
         assert!(front > 200, "Through {on}: {front} in front");
         assert_eq!(back > 0, on, "Through {on}: {back} behind");
-        assert_eq!(app.history_stats.undo_entries, entries + 1);
+        assert_eq!(app.history.stats().undo_entries, entries + 1);
         app.undo();
         assert_eq!(held(&app, near, far), (0, 0), "undone");
     }

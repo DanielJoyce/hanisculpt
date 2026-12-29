@@ -607,7 +607,7 @@ fn shift_held_draws_no_tube_and_let_go_draws_it_again() {
 fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
     fn smoothing(app: &mut Hani, pen: bool, down: bool) {
         if pen {
-            update(app, Message::PenButton(PenButton::Upper, down));
+            update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::of(down)));
         } else {
             let event = PointerEvent::Modifiers { shift: down, control: false, alt: false };
             update(app, Message::Pointer(event));

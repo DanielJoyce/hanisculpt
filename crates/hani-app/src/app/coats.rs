@@ -200,9 +200,9 @@ impl Hani {
             return;
         }
         // The layers the coat added, which is all undoing it takes out.
+        self.status = format!("laid a {name}");
         self.push_layers_entry(body, before, None);
         self.remesh_dirty();
-        self.status = format!("laid a {name}");
     }
 
     /// A coat's colour: a swatch that takes the colour in hand.

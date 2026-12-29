@@ -543,8 +543,8 @@ fn puck_mirror(app: &mut Hani) {
 fn pen_mirror(app: &mut Hani) {
     let run = PenAction::Run(ButtonAction::ToggleSymmetry);
     app.pen_buttons.bindings.set(PenButton::Lower, run);
-    update(app, Message::PenButton(PenButton::Lower, true));
-    update(app, Message::PenButton(PenButton::Lower, false));
+    update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
+    update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
 }
 
 /// A gesture by its name, how it is made, and what it may change.

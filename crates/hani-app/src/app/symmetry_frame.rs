@@ -245,13 +245,13 @@ mod tests {
         let (low, high) = app.doc.active_volume().surface_bounds().expect("the ball");
         let away = Vec3::X * (high.x - low.x) * 2.0;
         let turn = Quat::from_rotation_z(0.5);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         moved(
             &mut app,
             body,
             Similarity { rotation: turn, translation: away, ..Similarity::IDENTITY },
         );
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "one entry for body and frame");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "one entry for body and frame");
         let frame = app.framed_symmetry().frame();
         let centre = middle(&app, body);
         assert!(frame.origin.distance(centre) < app.doc.voxel_size() * 2.0, "{frame:?}, {centre}");
@@ -300,10 +300,10 @@ mod tests {
         }
         update(&mut app, Message::BodySelected(cube));
         assert!(!app.frame_is_the_rooms());
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         app.reset_frame();
         assert!(app.frame_is_the_rooms());
-        assert_eq!(app.history_stats.undo_entries, entries + 1);
+        assert_eq!(app.history.stats().undo_entries, entries + 1);
         assert!(app.doc.symmetry_frame(first).origin.distance(step) < 1.0e-5, "reset is one body");
         update(&mut app, Message::Undo);
         assert!(!app.frame_is_the_rooms(), "reset was not undone");
@@ -385,12 +385,12 @@ mod tests {
     #[test]
     fn a_mirror_and_the_axis_are_each_one_step() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
         assert!(app.symmetry_settings().axis(MirrorAxis::X));
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "the toggle was not a step");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "the toggle was not a step");
         update(&mut app, Message::Radial(super::super::RadialMessage::Axis(MirrorAxis::Z)));
-        assert_eq!(app.history_stats.undo_entries, entries + 2, "the axis was not a step");
+        assert_eq!(app.history.stats().undo_entries, entries + 2, "the axis was not a step");
         update(&mut app, Message::Undo);
         assert_eq!(app.symmetry_settings().radial_axis(), MirrorAxis::Y);
         assert!(app.symmetry_settings().axis(MirrorAxis::X));
@@ -406,13 +406,13 @@ mod tests {
     #[test]
     fn a_drag_of_the_copies_is_one_step_and_a_typed_value_is_undone() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         for copies in [2.0, 3.0, 5.0, 6.0] {
             update(&mut app, Message::Radial(super::super::RadialMessage::Copies(copies)));
         }
-        assert_eq!(app.history_stats.undo_entries, entries, "a step before the release");
+        assert_eq!(app.history.stats().undo_entries, entries, "a step before the release");
         update(&mut app, Message::Radial(super::super::RadialMessage::CopiesDone));
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "not one step for the drag");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one step for the drag");
         assert_eq!(app.symmetry_settings().radial(), 6);
         update(&mut app, Message::Undo);
         assert_eq!(app.symmetry_settings().radial(), 1, "the undo did not take the drag back");

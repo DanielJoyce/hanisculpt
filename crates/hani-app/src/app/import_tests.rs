@@ -239,7 +239,7 @@ fn a_press_behind_the_orientation_prompt_does_not_sculpt() {
 
     let probe = app.camera.eye().normalize() * MODEL_RADIUS_MM;
     let before = app.doc.active_volume().sample_world(probe);
-    let entries = app.history_stats.undo_entries;
+    let entries = app.history.stats().undo_entries;
     press(&mut app, centre_of_viewport());
     release(&mut app);
 
@@ -252,7 +252,7 @@ fn a_press_behind_the_orientation_prompt_does_not_sculpt() {
     // imported model need not have surface there -- with the guard removed
     // by hand this assertion still passed, so it is not the one doing the
     // work. A stroke that lands anywhere at all records an undo entry.
-    assert_eq!(app.history_stats.undo_entries, entries, "it recorded a stroke behind the prompt");
+    assert_eq!(app.history.stats().undo_entries, entries, "it recorded a stroke behind the prompt");
     assert!(app.drag.is_none());
 }
 

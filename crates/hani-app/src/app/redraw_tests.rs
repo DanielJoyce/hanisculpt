@@ -442,7 +442,7 @@ fn undo_is_packed_with_no_other_reason_for_frames() {
         release(&mut app);
     }
     assert!(app.history.is_packing(), "the strokes left nothing to pack");
-    let loose = app.history_stats.bytes;
+    let loose = app.history.stats().bytes;
     let mut packing = 0;
     for _ in 0..20_000 {
         if !asks_for_frames(&app) {
@@ -454,8 +454,8 @@ fn undo_is_packed_with_no_other_reason_for_frames() {
     }
     assert!(packing > 0, "no frame was asked for by the packing alone");
     assert!(!app.history.is_packing(), "undo is not packed, and no frame is asked for");
-    assert!(app.history_stats.bytes < loose, "{loose} bytes stayed as many");
-    assert_eq!(app.history_stats.bytes, app.history.stats().bytes);
+    assert!(app.history.stats().bytes < loose, "{loose} bytes stayed as many");
+    assert_eq!(app.history.stats().bytes, app.history.stats().bytes);
 }
 
 /// The crash net is begun by the timer and written with no frame asked for:
