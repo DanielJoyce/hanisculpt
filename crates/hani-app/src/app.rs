@@ -946,6 +946,9 @@ pub struct Hani {
     graphics: Option<String>,
     /// The fingers on a touch screen. See `app/touch.rs`.
     touches: touch::Touches,
+    /// The pointer left the window, and nothing was heard of it since. See
+    /// `app/dropped_drag.rs`.
+    out_of_sight: bool,
     /// What is typed in the printer's and the slicer's fields. See
     /// `app/kept_settings.rs`.
     kept: kept_settings::KeptSettings,
@@ -2496,6 +2499,7 @@ impl Hani {
             about_open: false,
             graphics: None,
             touches: touch::Touches::default(),
+            out_of_sight: false,
             kept: kept_settings::KeptSettings::read(),
             lighting: lighting::LightingState::default(),
             shelf: shelf::ShelfState::default(),
@@ -2831,6 +2835,7 @@ impl Hani {
     /// Handle one message, and keep what it said if it is an action. See
     /// `app/said.rs`, and [`Hani::update_once`] for the rest.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
         // Each live radius, falloff and strength is the tool's in hand, put

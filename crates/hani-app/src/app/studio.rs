@@ -1750,7 +1750,9 @@ impl Hani {
                 super::adding::AT_ITS_LARGEST
             });
         }
-        self.stamping().then_some(if self.studio.stamp_along > 0.0 {
+        self.stamping().then_some(if self.stroke_sketches() {
+            "Draw the line for the row to follow"
+        } else if self.studio.stamp_along > 0.0 {
             "Drag to lay a row, each the brush's size"
         } else {
             "Press where it goes, drag to size and turn it"

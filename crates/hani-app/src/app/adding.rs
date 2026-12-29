@@ -614,19 +614,7 @@ impl Hani {
                     self.hold_the_brush_under();
                 }
                 self.studio.put_away();
-                self.status = match what {
-                    Insert::Shape(_) | Insert::Body(_) | Insert::Map(_) | Insert::Model(_) => {
-                        "press where it goes, drag to size and turn it".to_string()
-                    }
-                    Insert::Nothing => "add a model to this insert brush".to_string(),
-                    Insert::Laid => "drag along the model to lay a cable".to_string(),
-                    Insert::Hung => "press at one end of the cable, drag to the other".to_string(),
-                };
-                // With a shape on the Stroke strip the cable follows the
-                // line drawn. See `app/sketch_tube.rs`.
-                if what.is_cable() && self.stroke_sketches() {
-                    self.status = "draw the line for the cable to follow".to_string();
-                }
+                self.status = self.how_it_goes_on(what).to_string();
             }
             AddMessage::SeparateToggled(separate) => state.separate = separate,
             AddMessage::BlendChanged(voxels) => {
@@ -1422,7 +1410,18 @@ impl Hani {
         if self.inserts.placed.is_some() && self.inserts.press.is_none() {
             return Some(PLACED);
         }
-        Some(match (what, self.inserts.separate) {
+        Some(self.how_it_goes_on(what))
+    }
+
+    /// The gesture that adds `what`: the prompt, and what taking it up says
+    /// (issue 591).
+    fn how_it_goes_on(&self, what: Insert) -> &'static str {
+        // With a shape on the Stroke strip a cable follows the line drawn.
+        // See `app/sketch_tube.rs`.
+        if what.is_cable() && self.stroke_sketches() {
+            return "Draw the line for the cable to follow";
+        }
+        match (what, self.inserts.separate) {
             (Insert::Laid, _) => "Drag along the model; the brush's radius is its thickness",
             (Insert::Map(_), false) => {
                 "Press, drag to size and turn; Ctrl or Alt turns it inside out"
@@ -1431,7 +1430,7 @@ impl Hani {
             (Insert::Nothing, _) => "Add a model to this insert brush",
             (_, true) => "Press where it goes, drag to size and turn it",
             (_, false) => "Press, drag to size and turn; Ctrl or Alt takes it out",
-        })
+        }
     }
 }
 
@@ -1820,7 +1819,7 @@ mod tests {
         choose(&mut app, Insert::Shape(Form::Ball));
         assert!(app.inserting());
         assert_eq!(app.live_brush_name(), "INSERT: BALL");
-        assert_eq!(app.status, "press where it goes, drag to size and turn it");
+        assert_eq!(app.status, "Press, drag to size and turn; Ctrl or Alt takes it out");
         set(&mut app, AddMessage::LiftChanged(0.0));
         drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
         // How far the pointer went, on the ball: what the ball is across.

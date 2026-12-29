@@ -300,13 +300,16 @@ Rest the pointer on a button to see what it does.
   - **Edit** keeps the line up until **Apply** (or **Enter**); **Drop**
     (or **Escape**) puts it away with nothing laid. Edit is off to begin
     with.
+  - The line is laid on the body in hand, wherever it begins. A click
+    on another body with Line chosen, or Freehand with a cable, takes
+    that body up, as it does with Drawn; with Polyline or Curve a click is a point.
   - Stroke is greyed for a brush that a line means nothing to: Move, a
     picture pressed once as a stamp (a row of them, with *Along*, is
     laid along the line), a part being added, and the paint brush's
     Fill, Decal and Airbrush, or while it picks a colour.
-  - Each use is one step to undo. Choosing Drawn, a brush the strip is
-    greyed for, another tool or another workspace puts a line that is up
-    away. Stroke is Drawn each time the application starts.
+  - Each use is one step to undo. Choosing Drawn, another shape, a brush
+    the strip is greyed for, another tool or another workspace puts away a
+    line that is up. Stroke is Drawn each time the application starts.
 - **A cable along a line.** With a cable in hand (*Cable* or *Hung
   cable*, in Sculpt), Stroke offers **Freehand** as well, and
   with a shape chosen the line is the cable's path. While the line is
@@ -319,11 +322,14 @@ Rest the pointer on a button to see what it does.
   nothing.
   - *Cable* lies on the model under the line, held off it by *Held
     off*; where the line leaves the model the cable goes straight
-    across to where it comes back.
+    across to where it comes back. A line that begins or ends off the
+    model has its cable carried on through the air to that end.
   - *Hung cable*, with a Line or a Polyline, hangs from knot to knot
     with its *Sag*, and every knot must be on the model. With a Curve
     or Freehand it goes through the air along the line, at the depth of
-    the model under it, without sag.
+    the model under it, without sag. With **Shift** held the smoothing
+    is laid on the model under the line, and not where the cable would
+    hang.
   - A closed line makes a loop, with no ends.
   - What is drawn is the cable's centre and radius; the *Soft join*
     where it meets the model is not drawn.
@@ -383,7 +389,12 @@ Rest the pointer on a button to see what it does.
   undo takes it back. Undo pressed in the middle of a stroke takes back
   that stroke. A shape or a cable still being dragged out is dropped
   instead, and undo pressed then drops it and takes back nothing else. A
-  drag of the gizmo's handle is given up if another button is pressed.
+  drag of the gizmo's handle is given up if another button is pressed. A
+  line still being drawn goes with its tool or its shape, and nothing is
+  cut, masked or laid.
+- **A drag goes on outside the window** and ends where you let go. If the
+  window stops hearing the pointer out there, the drag waits where it was
+  last seen, and has ended there when the pointer comes back.
 - **A part in hand does not change the brush under it.** Put the part
   away and the brush you had comes back as it was. A shape shares the
   brush's size; a cable has a thickness of its own. A part goes on whole,
@@ -450,8 +461,7 @@ Rest the pointer on a button to see what it does.
 - Part is put down once it has parted, and the gizmo comes back. Leaving
   the workspace with a ring proposed or a line drawn drops it. Taking up
   another tool, or starting or opening a document, drops a ring or a
-  line. A line still being dragged cuts or parts when you let go, even if
-  a key has changed the tool meanwhile.
+  line.
 
 ### Drawing a line
 

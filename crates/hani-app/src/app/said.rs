@@ -22,8 +22,8 @@
 //!   cube's menu, and begins nothing;
 //! - a change of what is in hand: the workspace, the tool, the brush (its
 //!   kind, or another brush taken up from the palette, of the same kind or
-//!   not), the part to add, measuring armed or not, a stamp or not
-//!   ([`InHand`]);
+//!   not), the part to add, measuring armed or not, a stamp or not, the
+//!   Stroke strip's shape ([`InHand`]);
 //! - undo and redo, after which what was said is no longer so;
 //! - anything else written to the status line after it, which is then
 //!   no longer what the action said.
@@ -73,6 +73,9 @@ pub(super) struct InHand {
     part: Option<Insert>,
     measuring: bool,
     stamping: bool,
+    /// The Stroke strip's shape: a press draws a line, or lays the brush
+    /// (issue 591).
+    stroke: Option<crate::sketch::Shape>,
 }
 
 /// What an action said, and what was in hand when it said it.
@@ -131,6 +134,7 @@ impl Hani {
             part: self.inserts.what,
             measuring: self.measure.armed,
             stamping: self.stamping(),
+            stroke: self.sketch.stroke_shape,
         }
     }
 

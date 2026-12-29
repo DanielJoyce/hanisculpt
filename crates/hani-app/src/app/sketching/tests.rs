@@ -44,6 +44,11 @@ fn drag(app: &mut Hani, from: Vector, to: Vector) {
     release(app);
 }
 
+/// The pointer moved, whatever is held.
+fn move_to(app: &mut Hani, to: Vector) {
+    app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+}
+
 /// A named key, with nothing held.
 fn key(app: &mut Hani, named: Named) {
     update(
@@ -694,4 +699,65 @@ fn part_s_line_is_a_line_whatever_the_cut_draws() {
     crate::app::cut_tests::take_up_part_with_a_line(&mut app);
     drag(&mut app, at(0.1, 0.5), at(0.9, 0.5));
     assert!(app.status.starts_with("parted "), "{}", app.status);
+}
+
+/// **A tool or a shape changed in the middle of a drag drops the sketch**
+/// (issue 406): nothing is cut, no drag is left, and the release and Enter
+/// after it do nothing. With Edit on and off.
+#[test]
+fn a_change_of_tool_or_shape_mid_drag_drops_the_sketch() {
+    let changes = [
+        ("tool", Message::ToolChanged(Tool::Sculpt)),
+        ("mask", Message::ToolChanged(Tool::Mask)),
+        ("shape", Message::Sketch(SketchMessage::Shape(Shape::Freehand))),
+        ("workspace", Message::WorkspaceChosen(Workspace::Transform)),
+    ];
+    for (case, change) in changes {
+        for edit in [false, true] {
+            let mut app = cut_with(Shape::Line);
+            update(&mut app, Message::Sketch(SketchMessage::Edit(edit)));
+            press(&mut app, at(0.1, 0.5));
+            move_to(&mut app, at(0.6, 0.5));
+            assert!(app.drag.is_some(), "{case}: no drag");
+            update(&mut app, change.clone());
+            assert!(app.drag.is_none(), "{case}, edit {edit}: the drag went on");
+            assert!(!app.sketch.sketcher.is_up(), "{case}, edit {edit}: the sketch stayed");
+            move_to(&mut app, at(0.9, 0.5));
+            release(&mut app);
+            key(&mut app, Named::Enter);
+            assert_eq!(top_and_bottom(&app), (true, true), "{case}, edit {edit}: cut");
+            assert_eq!(app.history.stats().undo_entries, 0, "{case}, edit {edit}");
+        }
+    }
+}
+
+/// Nor does a point of a Polyline being dragged in Edit outlive its tool.
+#[test]
+fn a_knot_held_as_the_tool_changes_goes_with_its_sketch() {
+    let mut app = cut_with(Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::Edit(true)));
+    drag(&mut app, at(0.1, 0.5), at(0.9, 0.5));
+    press(&mut app, at(0.1, 0.5));
+    move_to(&mut app, at(0.1, 0.3));
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    assert!(app.drag.is_none() && !app.sketch.sketcher.is_up());
+    release(&mut app);
+    assert!(!app.unsaved, "{}", app.status);
+}
+
+/// A ring being drawn goes with Part, and proposes nothing at its release.
+#[test]
+fn a_ring_half_drawn_goes_with_its_tool() {
+    let mut app = cut_with(Shape::Line);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+    update(&mut app, Message::Ring(RingMessage::Way(crate::app::ring_cut::CutWay::Ring)));
+    assert!(app.rings(), "Part does not ring");
+    press(&mut app, at(0.5, 0.5));
+    move_to(&mut app, at(0.6, 0.5));
+    assert!(app.drag.is_some(), "no ring is drawn");
+    update(&mut app, Message::ToolChanged(Tool::Sculpt));
+    assert!(app.drag.is_none(), "the drag outlived the ring's tool");
+    release(&mut app);
+    assert!(app.ring_cut.proposal.is_none());
 }
