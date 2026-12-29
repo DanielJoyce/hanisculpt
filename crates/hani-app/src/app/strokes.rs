@@ -342,7 +342,7 @@ impl Hani {
             return DragKind::Refused;
         }
         self.warn_if_masked(position);
-        DragKind::Sculpt(self.stroke_direction(), begun)
+        DragKind::Sculpt(self.direction_begun(begun), begun)
     }
 
     /// Say so when a sculpt press lands on protected material.
@@ -361,6 +361,11 @@ impl Hani {
     /// it. So it is deliberately narrow -- "the surface you pressed on is fully
     /// protected" -- and stays silent about a stroke that is merely weakened,
     /// which the ring and the tint report instead.
+    ///
+    /// Whole protection, and not the half a Fill stops at
+    /// (`hani_core::mask::masked`): a brush lays its share anywhere short of
+    /// whole. Each says its own rule (issue 527), a Fill over this one
+    /// (`Hani::say_what_was_filled`).
     fn warn_if_masked(&mut self, pixel: Vec2) {
         let volume = self.doc.active_volume();
         if volume.mask().is_free() {
@@ -375,35 +380,9 @@ impl Hani {
         }
         let active = self.doc.active();
         let name = self.doc.node(active).map_or("this body", |node| node.name.as_str()).to_string();
-        self.status = format!("the mask on {name} protects this; m, then ctrl drag, unmasks");
-    }
-
-    /// Which way a mask stroke is going, and whether it is blurring instead.
-    ///
-    /// **Its own computation, and NOT `stroke_direction`.** That one gates on
-    /// `brush.kind.is_directional()`, which answers false for Smooth, Flatten
-    /// and Move -- so reusing it would make ctrl+drag in mask mode *mask*
-    /// instead of unmasking for three of the seven brushes, with nothing on
-    /// screen to say which three. This is two lines that never consult
-    /// `brush.kind`, and the stylus eraser end falls out unmasking for free.
-    ///
-    /// Shift outranks the pair, which mirrors the field side: shift is Smooth
-    /// there whatever the invert modifier says, and it is Blur here.
-    ///
-    /// The stroke under way's, taken at its press and held to its release;
-    /// with none, what a press now would begin. See `app/shift_smooths.rs`.
-    pub(super) fn mask_op(&self) -> MaskOp {
-        if let Some(DragKind::Masking(op)) = self.drag.map(|drag| drag.kind) {
-            return op;
-        }
-        // Shift, or a pen's button set to smooth.
-        if self.smoothing() {
-            return MaskOp::Blur;
-        }
-        // Either modifier, and they do NOT compound -- holding both is still one
-        // inversion, exactly as `stroke_direction` reads them.
-        let unmask = self.inverting() != self.eraser_in_use();
-        if unmask { MaskOp::Lower } else { MaskOp::Raise }
+        self.status = format!(
+            "{name} is wholly masked here, so the brush does nothing; m, then ctrl drag, unmasks"
+        );
     }
 
     /// Paint the mask along the stroke path up to the point under the cursor.
@@ -762,28 +741,6 @@ impl Hani {
         Brush { kind, radius, strength: smooth.strength, falloff: smooth.falloff, ..self.brush }
     }
 
-    /// Direction for a new stroke, honouring the invert modifier, the eraser
-    /// end of the stylus, and the fact that some brushes have no opposite.
-    ///
-    /// The two inverts combine rather than override: holding the modifier while
-    /// using the eraser gives back the additive brush, which is the same
-    /// behaviour every drawing application has.
-    pub(super) fn stroke_direction(&self) -> BrushDirection {
-        // Either modifier inverts. Alt is what ZBrush and Nomad both use, and
-        // control is what this had first; keeping both costs nothing and means
-        // neither habit is wrong. They do NOT compound -- holding both is still
-        // one inversion, because a user pressing both means "invert", not
-        // "invert twice".
-        // And a pen's button set to carve. See `app/pen_buttons.rs`.
-        let modifier = self.inverting();
-        let inverted = modifier != self.eraser_in_use();
-        if inverted && self.brush.kind.is_directional() {
-            BrushDirection::Subtract
-        } else {
-            BrushDirection::Add
-        }
-    }
-
     /// Whether the eraser end of the stylus is the one in range.
     pub(super) fn eraser_in_use(&self) -> bool {
         let pen = self.tablet.state();
@@ -851,10 +808,24 @@ impl Hani {
         }
     }
 
+    /// What undo calls the stroke just closed: by what it changed, and not
+    /// by the tool in hand, which a key may have changed under it.
+    fn stroke_name(&self, edit: Option<&hani_core::StrokeEdit>) -> &'static str {
+        let (field, mask) = edit.map_or((0, 0), |edit| (edit.len(), edit.mask_len()));
+        match self.inserts.what {
+            _ if field == 0 && mask > 0 => "a stroke of the mask",
+            _ if field == 0 => "a stroke of paint",
+            Some(what) if what.is_cable() => "laid a cable",
+            Some(_) => "pressed a shape into the body",
+            None => "a stroke",
+        }
+    }
+
     /// The end of a stroke itself. [`Hani::finish_stroke`] is this, timed.
     fn end_the_stroke(&mut self) {
         self.stroke.end();
         self.mask_stroke = None;
+        self.painting.poured = Default::default();
         self.lay_the_drag_owed();
         if self.move_stroke.is_active() && self.carry_paint_after_a_lock() {
             self.remesh_dirty();
@@ -872,10 +843,9 @@ impl Hani {
         // entry is closed.
         self.end_the_frame();
         let edit = self.doc.active_volume_mut().end_stroke();
+        let name = self.stroke_name(edit.as_ref());
         if let Some(entry) = self.stroke_entry(body, edit) {
-            let before = self.history.stats();
-            self.history.push(entry);
-            self.record_history(before);
+            self.commit(entry, name);
             // Inside the guard on purpose: a press and release that never
             // touched the model produces no edit, and must not raise a
             // "discard your work?" prompt on the way out.

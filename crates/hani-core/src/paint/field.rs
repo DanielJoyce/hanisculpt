@@ -114,6 +114,17 @@ pub enum PaintBrick {
 }
 
 impl PaintBrick {
+    /// What this brick, the one that holds `cell`, has there.
+    pub(crate) fn at(&self, cell: IVec3) -> Rgba {
+        match self {
+            PaintBrick::Uniform(rgba) => *rgba,
+            PaintBrick::Dense(data) => {
+                let local = cell - BrickCoord::containing(cell).origin();
+                data[brick_index(local.x as usize, local.y as usize, local.z as usize)]
+            }
+        }
+    }
+
     pub(crate) fn dense_filled(rgba: Rgba) -> Self {
         PaintBrick::Dense(Voxels::filled(rgba))
     }
@@ -237,15 +248,7 @@ impl PaintField {
     }
 
     pub fn at(&self, cell: IVec3) -> Rgba {
-        let coord = BrickCoord::containing(cell);
-        let Some(brick) = self.bricks.get(&coord) else { return BARE };
-        let local = cell - coord.origin();
-        match brick {
-            PaintBrick::Uniform(rgba) => *rgba,
-            PaintBrick::Dense(data) => {
-                data[brick_index(local.x as usize, local.y as usize, local.z as usize)]
-            }
-        }
+        self.bricks.get(&BrickCoord::containing(cell)).map_or(BARE, |brick| brick.at(cell))
     }
 
     /// The paint at a point between voxels, `at` in voxels: its colour as

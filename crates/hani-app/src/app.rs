@@ -259,9 +259,9 @@ use web_time::Instant;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
-    DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskOp,
-    MaskRecipe, MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome,
-    VolumeStats, lean_normal,
+    DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskRecipe,
+    MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome, VolumeStats,
+    lean_normal,
 };
 // The tests of the body guards fill the pool to the shipped ceiling, and
 // many tests make bodies of their own.
@@ -473,21 +473,25 @@ enum DragKind {
     Pan,
     /// A stroke of the brush in hand, its direction and whether it smooths
     /// taken at the press and held to the release (`app/shift_smooths.rs`).
+    /// The direction is the way `Begun` goes for the brush then in hand,
+    /// which may have none.
     Sculpt(BrushDirection, shift_smooths::Begun),
     /// The pointer is resizing the brush, not using it.
     Sizing,
     /// The pointer is dragging the line of a plane cut. Nothing happens to the
     /// model until the button comes back up, so the line can be adjusted.
     /// What it does when it comes up was settled at the press, by the tool
-    /// in hand then (`part_tool::CutDrag`), and so is whether Shift smooths
-    /// what a release that applies lays down (`app/shift_smooths.rs`).
+    /// in hand then (`part_tool::CutDrag`), and so are whether Shift smooths
+    /// what a release that applies lays down, and which way it goes
+    /// (`app/shift_smooths.rs`).
     Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
     /// **What it does is taken at the press**, from Shift, the invert
     /// modifiers and the pen ([`Hani::mask_op`]), and held to the release, as
-    /// a stroke of Sculpt's direction and smoothing are (issue 576).
-    Masking(MaskOp),
+    /// a stroke of Sculpt's direction and smoothing are (issues 576 and
+    /// 601).
+    Masking(shift_smooths::Begun),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
     ///
@@ -931,7 +935,10 @@ pub struct Hani {
     /// The brush that was in hand when the rail went to Move or Paint,
     /// whole, with the part in hand over it if there was one, for its
     /// Brush button to take up again. See `app/rail.rs`.
-    rail_last_brush: Option<(brush_in_hand::Held, Option<Insert>)>,
+    rail_last_brush: (Option<brush_in_hand::Held>, Option<Insert>),
+    /// Set by a push that let a deleted body go, until the message that made
+    /// it has said so. See [`Hani::record_history`].
+    let_a_body_go: bool,
     /// The open workspace and what each remembers. See
     /// `app/workspace.rs`.
     desk: workspace::Desk,
@@ -2170,6 +2177,18 @@ fn keeps_the_rename_open(message: &Message) -> bool {
     message.class().keeps_the_rename_open
 }
 
+/// Said when making room in the history has let a deleted body go.
+const LET_A_BODY_GO: &str = "undo history is full: a deleted body can no longer be brought back";
+
+/// What an undo or a redo of the entry called `name` says it did. Said of
+/// one with no name as well, or the line would go on naming what is undone.
+fn step_said(verb: &str, name: Option<&str>) -> String {
+    match name {
+        Some(name) if !name.is_empty() => format!("{verb}: {name}"),
+        _ => format!("{verb} one step"),
+    }
+}
+
 impl Hani {
     /// The application, and whatever it must do before the first frame.
     ///
@@ -2496,7 +2515,8 @@ impl Hani {
             preferences: false,
             preference_folds: Default::default(),
             puck_pressed: [None; crate::spacemouse::BUTTON_COUNT],
-            rail_last_brush: None,
+            rail_last_brush: (None, None),
+            let_a_body_go: false,
             desk: workspace::Desk::default(),
             keeping: false,
             keys: keys::Keys::default(),
@@ -2685,11 +2705,27 @@ impl Hani {
         app
     }
 
+    /// Put a change on the history, called `name`, by which undo and redo say
+    /// what they did ("undid: split Body 1 in two"): what was done, in the
+    /// past tense, without how long it took. The document is changed by it.
+    ///
+    /// An eviction that takes a deleted body with it wins the status bar
+    /// over what the action says of itself, written before this or after:
+    /// it is said again as the message ends (`Hani::update_once`).
+    fn commit(&mut self, entry: Entry, name: impl Into<String>) {
+        let before = self.history.stats();
+        self.history.push(entry.named(name));
+        self.unsaved = true;
+        self.record_history(before);
+    }
+
     /// Say out loud when an eviction has taken a deleted body with it, which
     /// the history's counters `before` the push tell.
     ///
     /// Entries are only ever dropped by a push, so this belongs at the push
-    /// sites and nowhere else. The reason a body gets a status line when a
+    /// ([`Hani::commit`]) and nowhere else, and it is noted there for the end
+    /// of the message: the counters are not compared across one, which may
+    /// swap the history for another's (`app/workbench.rs`). The reason a body gets a status line when a
     /// dropped stroke gets only a counter in the stats readout: a dropped
     /// stroke costs the user a redo they did not ask for, and a dropped body
     /// costs them the body. Two folder deletes that each pass the reclaim
@@ -2698,15 +2734,21 @@ impl Hani {
     /// one that speaks.
     fn record_history(&mut self, before: HistoryStats) {
         if self.history.stats().dropped_bodies > before.dropped_bodies {
-            self.status =
-                "undo history is full: a deleted body can no longer be brought back".to_string();
+            self.let_a_body_go = true;
+            self.status = LET_A_BODY_GO.to_string();
+        }
+    }
+
+    /// Say it, if a push has noted it, and once.
+    fn say_a_body_went(&mut self) {
+        if std::mem::take(&mut self.let_a_body_go) {
+            self.status = LET_A_BODY_GO.to_string();
         }
     }
 
     /// Undo and redo both count as changes. Whoever asks for one has made
     /// room for it beside the copies being written (`app/ceiling.rs`): what
     /// every message passes, or `Hani::run_puck_button`.
-    ///
     ///
     /// Undoing back to exactly the state that was last saved leaves the flag
     /// set, so the prompt on the way out is a false positive. Telling that case
@@ -2721,9 +2763,12 @@ impl Hani {
         let shown = self.saved_nodes();
         let before = self.body_ids();
         match self.history.undo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => self.after_history_step(&before),
+            UndoOutcome::Applied(_) => {
+                self.after_history_step(&before);
+                self.status = step_said("undid", self.history.redo_name());
+            }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
-            UndoOutcome::Nothing => {}
+            UndoOutcome::Nothing => self.status = "nothing to undo".to_string(),
         }
     }
 
@@ -2744,9 +2789,12 @@ impl Hani {
         let shown = self.saved_nodes();
         let before = self.body_ids();
         match self.history.redo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => self.after_history_step(&before),
+            UndoOutcome::Applied(_) => {
+                self.after_history_step(&before);
+                self.status = step_said("redid", self.history.undo_name());
+            }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
-            UndoOutcome::Nothing => {}
+            UndoOutcome::Nothing => self.status = "nothing to redo".to_string(),
         }
     }
 
@@ -3042,6 +3090,7 @@ impl Hani {
         // the frame, which plays a recording's messages, each one of its
         // own. See `app/tool_own.rs`.
         let held = !framed && self.hold_own();
+        let said_before = (held || framed).then(|| self.status.clone());
         let task = self.dispatch(message);
         let task = match then {
             Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
@@ -3057,8 +3106,17 @@ impl Hani {
         // `app/placed.rs`.
         self.finish_placed_when_put_away(placing);
         // What the open mode does with a drag is the mode's: see
-        // `app/workspace.rs`.
-        let task = Task::batch([task, self.keep_to_the_mode()]);
+        // `app/workspace.rs`. Of the outermost message, and of a frame.
+        let task = match said_before {
+            Some(before) => {
+                let kept = self.keep_to_the_mode(&before);
+                // A deleted body let go is said last, whatever the message
+                // said of itself after it filed its entry.
+                self.say_a_body_went();
+                Task::batch([task, kept])
+            }
+            None => task,
+        };
         if held {
             self.let_go_of_own();
         }
@@ -3615,6 +3673,11 @@ impl Hani {
                 if self.pending_split.take().is_some() {
                     return Task::none();
                 }
+                // And which way up an import goes: declining to turn the model
+                // leaves it exactly as it was imported.
+                if self.orient_prompt.take().is_some() {
+                    return Task::none();
+                }
                 // And one card further down: Escape against a rename means
                 // "keep the old name", which is the harmless answer, and it
                 // must not also disarm the cut on its way past.
@@ -3718,11 +3781,6 @@ impl Hani {
                 self.menu = None;
                 self.top_menu = None;
                 self.cube_menu = None;
-                // Unlike `confirm` above, this one IS cleared: declining to
-                // turn the model is the safe answer and leaves it exactly as
-                // imported, where declining to answer "you have unsaved work"
-                // loses the work.
-                self.orient_prompt = None;
             }
             Message::FieldEdited(key, typed) => {
                 self.drafts.insert(key, typed);
@@ -3766,7 +3824,11 @@ impl Hani {
             // Pressing the live tool goes back to sculpting, which is what
             // makes one variant cover arming and disarming both.
             Message::ToolChanged(tool) => {
-                let tool = if tool == self.tool { Tool::Sculpt } else { tool };
+                // Pressed again, a tool is put down; but not from under
+                // measuring or the revolve's axis, which have the press over
+                // it: then it is the tool that is wanted.
+                let covered = self.measure.armed || self.revolve.armed;
+                let tool = if tool == self.tool && !covered { Tool::Sculpt } else { tool };
                 // The cut is Sculpt's, Part Transform's and nothing in hand
                 // Print's, by whatever road the message came: a key, the
                 // rail, a test. See `Workspace::holds`.
@@ -3782,12 +3844,23 @@ impl Hani {
                     self.disarm_gizmo(true);
                 }
                 if tool == Tool::Transform
+                    && self.gizmo.is_none()
                     && let Err(why) = self.arm_gizmo()
                 {
                     // Refused BEFORE the tool changes, so the strip does not
                     // light a mode that has no gizmo under it.
                     self.status = why;
                     return Task::none();
+                }
+                // Another tool than measuring and the axis, by whatever road.
+                self.put_measuring_down();
+                // Over a part in hand, which goes down for either, or the mode
+                // would take the part up again and leave the key dead.
+                if matches!(tool, Tool::Transform | Tool::Part) {
+                    self.put_the_part_down_for_a_tool();
+                }
+                if self.revolve.armed && self.tool == tool {
+                    self.revolve_changed(crate::message::RevolveMessage::Armed(false));
                 }
                 // Through the swap so the mask's own numbers are put away and
                 // the brush's are brought back, and vice versa. See `owned`.
@@ -4393,6 +4466,10 @@ mod net_tests;
 // `app/offered_net_tests.rs`.
 #[cfg(test)]
 mod offered_net_tests;
+// One of Transform's tools in hand at a time, and what undo says. See
+// `app/transform_tools_tests.rs`.
+#[cfg(test)]
+mod transform_tools_tests;
 // Two copies over one state folder (issue 569). See
 // `app/two_copies_tests.rs`.
 #[cfg(test)]

@@ -87,7 +87,7 @@ pub(super) struct Placed {
 }
 
 impl Placed {
-    pub(super) fn rows(self) -> [NodeId; 3] {
+    fn rows(self) -> [NodeId; 3] {
         [self.folder, self.body, self.shape]
     }
 }
@@ -154,10 +154,8 @@ impl Hani {
         // placed, to be moved before it is joined.
         if cut {
             changes.extend(self.bake_folder(folder));
-            let before = self.history.stats();
-            self.history.push(Entry::new(changes));
-            self.record_history(before);
-            self.unsaved = true;
+            let from = self.body_name(target);
+            self.commit(Entry::new(changes), format!("cut {name} from {from}"));
             self.status = format!("{name} cut from the body");
             self.remesh_dirty();
             // The rows changed: see `finish_placed`.
@@ -165,10 +163,7 @@ impl Hani {
             self.refresh_overlay();
             return;
         }
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.commit(Entry::new(changes), format!("placed {name}"));
         self.inserts.placed.push(Placed { folder, body: target, shape: id });
         // Sculpt's rail has no Transform tool to move it with (issue 269).
         self.status = format!("{name} placed, adding: joined when done");
@@ -239,18 +234,19 @@ impl Hani {
             return;
         }
         let mut changes = Vec::new();
+        let mut name = String::new();
         for placed in self.inserts.placed.clone().into_iter().rev() {
             if self.is_as_placed(placed) {
+                // As Bake calls it: the outermost, joined last, is the
+                // one that is left.
+                name = format!("baked {}", self.body_name(placed.folder));
                 changes.extend(self.bake_folder(placed.folder));
             }
         }
         if changes.is_empty() {
             return;
         }
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.commit(Entry::new(changes), name);
         self.remesh_dirty();
         // **The bake changes the rows**: the folder and the shape go, the
         // body stays. What is drawn, and the mask a pick reads, are indexed

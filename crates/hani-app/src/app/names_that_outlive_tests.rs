@@ -191,6 +191,32 @@ fn a_shape_placed_goes_with_its_document() {
     }
 }
 
+/// Undo says which of the steps of a shape it took back: that it was joined,
+/// that it was set down, or that it was cut, which is one step. Two that
+/// waited are joined as one, called by the body both went into.
+#[test]
+fn undo_names_the_steps_of_a_shape() {
+    let mut app = a_shape_in_hand();
+    let body = app.active_body_name();
+    set_one_down(&mut app, 0.0);
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.status, format!("undid: baked {body}"));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.status, "undid: placed Ball");
+    update(&mut app, Message::Redo);
+    assert_eq!(app.status, "redid: placed Ball");
+
+    let mut app = a_shape_in_hand();
+    let from = [CENTRE[0], CENTRE[1]];
+    let alt = PointerEvent::Modifiers { shift: false, control: false, alt: true };
+    update(&mut app, Message::Pointer(alt));
+    drag(&mut app, &line(from, [from[0] + 30.0, from[1] + 10.0], 5), 1);
+    assert_eq!(app.status, "Ball cut from the body", "the fixture cut nothing");
+    update(&mut app, Message::Undo);
+    assert_eq!(app.status, format!("undid: cut Ball from {body}"));
+}
+
 /// The workbench is another document for a while. The shape placed is joined
 /// before it comes up, in the document it was placed in, so that nothing
 /// waits across it: the way back finds one body, with the shape in it, and
@@ -1137,6 +1163,8 @@ fn a_body_lent_as_a_shape_goes_with_its_document() {
                 }
             }
             road.take(&mut app, &kept);
+            let picture = app.inserts.view.picture.is_none();
+            assert!(picture, "{case}: its picture would be the next body's");
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
             update(&mut app, Message::RailChosen(Rail::Brush));
             assert_eq!(app.inserts.what, None, "{case}");

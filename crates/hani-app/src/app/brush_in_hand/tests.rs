@@ -13,6 +13,7 @@
 
 use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::Actions;
+use hani_core::solid::Form;
 use hani_core::testing::Scratch;
 use hani_core::{BrushKind, FalloffCurve};
 use proptest::prelude::*;
@@ -24,7 +25,8 @@ use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released,
 use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
 use crate::message::{
-    AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
+    AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, WorkbenchMessage,
+    Workspace,
 };
 
 /// A change made by name, so that a failure says which.
@@ -825,6 +827,41 @@ fn transform_left_with_place_takes_the_part_up_over_the_brush() {
     assert_eq!(whole(&app), rivets);
 }
 
+/// Issue 334: the workbench opened put the part in hand away by a road of
+/// its own, which did not give back the brush under it: Rivets was left with
+/// Stamp off.
+#[test]
+fn the_workbench_leaves_the_brush_under_a_part_whole() {
+    let mut app = app();
+    choose(&mut app, "Rivets");
+    let rivets = whole(&app);
+    assert!(rivets.stamp_on);
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Box)))));
+    assert!(app.inserting() && !app.studio.stamp_on);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(super::super::Piece::Ball)));
+    assert!(!app.inserting(), "the part is in hand on the workbench");
+    assert_eq!(whole(&app), rivets, "on the workbench");
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    assert_eq!(whole(&app), rivets, "off the workbench");
+}
+
+/// Issue 334, its other half: a tool of the rail taken up over a part and
+/// put down again leaves the part over the same brush.
+#[test]
+fn a_tool_taken_up_over_a_part_keeps_the_brush_under_it() {
+    for tool in [Rail::Move, Rail::Mask, Rail::Cut] {
+        let mut app = app();
+        choose(&mut app, "Rivets");
+        let rivets = whole(&app);
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Box)))));
+        update(&mut app, Message::RailChosen(tool));
+        update(&mut app, Message::RailChosen(Rail::Brush));
+        assert!(app.inserting(), "{tool:?} lost the part");
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(whole(&app), rivets, "{tool:?}");
+    }
+}
+
 /// The part put away by the stamp taken up: the brush under it comes back
 /// and the stamp is taken up on it, and not on a brush with what a part
 /// puts away put away. Crease is Draw with amounts of its own, which the
@@ -1204,10 +1241,24 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                 }
             }
             Step::Rail(rail) => {
-                let away = matches!(app.brush.kind, BrushKind::Move | BrushKind::Paint);
+                let away = !app.inserting()
+                    && matches!(app.brush.kind, BrushKind::Move | BrushKind::Paint);
                 let shaping = app.bench() == Bench::Shaping;
                 if matches!(rail, Rail::Move | Rail::Paint) && !away && shaping {
-                    kept = Some(before.clone());
+                    // Move or Paint under a part is not a brush to come back
+                    // to: the one kept before it stays, in hand as the part.
+                    let under = before.clone();
+                    kept = Some(match under {
+                        Some(under) if matches!(under.kind, BrushKind::Move | BrushKind::Paint) => {
+                            kept.flatten().map(|was| Whole { from: under.from, ..was })
+                        }
+                        under => under,
+                    });
+                }
+                // Its size, falloff and strength are its kind's own, which
+                // a shape taken up since shares and may have changed.
+                if let Some(Some(was)) = &mut kept {
+                    (was.radius, was.strength, was.falloff, was.round) = own_of(&app, was.kind);
                 }
                 // A tool the workspace has not (by a message alone)
                 // falls back to its first; Paint's is its painting,
@@ -1256,6 +1307,38 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
     Ok(())
 }
 
+/// The rail's Brush gives a brush back, and never Move: with a shape of the
+/// palette in hand over Move, Move pressed again kept Move as the brush to
+/// come back to, and the shape put down after Brush left Move in hand with
+/// no press of Brush that gave Draw back.
+#[test]
+fn the_rails_brush_is_never_move() {
+    for before in [Some("Crease"), None] {
+        let mut app = app();
+        if let Some(name) = before {
+            choose(&mut app, name);
+            update(&mut app, Message::RailChosen(Rail::Move));
+        } else {
+            update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+        }
+        // Transform's shape is Sculpt's to take up, over Move.
+        enter(&mut app, Workspace::Transform);
+        let part = Some(Insert::Shape(hani_core::solid::Form::Box));
+        update(&mut app, Message::Add(AddMessage::Chosen(part)));
+        app.part_follows_the_brush();
+        enter(&mut app, Workspace::Sculpt);
+        assert_eq!((app.inserts.what, app.brush_under().kind), (part, BrushKind::Move));
+        update(&mut app, Message::RailChosen(Rail::Move));
+        update(&mut app, Message::RailChosen(Rail::Brush));
+        assert_eq!(app.inserts.what, part, "{before:?}: the shape is not in hand again");
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(app.rail_lit(), Rail::Brush, "{before:?}: Brush gave Move back");
+        if before.is_some() {
+            assert!(app.studio.custom.is_some(), "Crease came back without its amounts");
+        }
+    }
+}
+
 /// The runs [`each_bench_finds_its_brush_as_it_was_left`] failed on while
 /// the brush in hand was made one per bench, in pull request 331 (issues
 /// 266, 296 and 298), as they shrank. Their seeds drew them from the
@@ -1275,6 +1358,20 @@ fn the_runs_that_once_lost_a_benchs_brush_find_it_as_it_was_left() {
         vec![To(Rail::Paint), To(Place), To(Brush)],
         vec![Enter(Paint), To(Mask), Choose(0), To(Mask)],
         vec![Enter(Transform), To(Move), To(Place), To(Brush), PartDown],
+        // A shape taken up again on the way back put down the Measure that
+        // Sculpt was left with.
+        vec![Choose(24), To(Rail::Measure), Enter(Transform), Enter(Sculpt)],
+        // Drawn by CI on pull request 829: a shape in hand over Move, and
+        // Move pressed again, lost the brush the rail had kept.
+        vec![
+            Enter(Transform),
+            Choose(24),
+            To(Move),
+            Enter(Sculpt),
+            To(Move),
+            Step::Radius(0.5),
+            To(Brush),
+        ],
     ] {
         finds_its_brush_as_it_was_left(steps.clone()).unwrap_or_else(|e| panic!("{steps:?}: {e}"));
     }

@@ -5,6 +5,7 @@
 //! the mirror planes a body allows, and the rows' pictures. Moved out of
 //! `app.rs` (issue 189).
 
+use super::apart::Said;
 use super::long_work::{Of, Witness, Words, made_then_meshed};
 use super::*;
 
@@ -153,12 +154,10 @@ impl Hani {
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::NodeAdded { at, id }]));
-        self.record_history(before);
-        self.unsaved = true;
+        let what = kind.label().to_lowercase();
+        self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), format!("added a {what}"));
 
-        let note = format!("added a {} {:.1} mm across", kind.label().to_lowercase(), half * 2.0);
+        let note = format!("added a {what} {:.1} mm across", half * 2.0);
         self.body_picked();
         self.select_body_saying(id, note);
         self.remesh_dirty();
@@ -258,13 +257,11 @@ impl Hani {
         // The copy keeps the source's planes. See `app/symmetry_frame.rs`.
         self.frame_from(new_id, id);
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::NodeAdded { at: at + 1, id: new_id }]));
-        self.record_history(before);
-        self.unsaved = true;
+        let note = format!("duplicated {name} as {copy_name}");
+        self.commit(Entry::new(vec![Change::NodeAdded { at: at + 1, id: new_id }]), note.clone());
 
         self.body_picked();
-        self.select_body_saying(new_id, format!("duplicated {name} as {copy_name}"));
+        self.select_body_saying(new_id, note);
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -431,16 +428,13 @@ impl Hani {
         };
         self.let_go_of([source]);
 
-        let before = self.history.stats();
-        self.history.push(outcome.entry);
-        self.unsaved = true;
         self.status = if outcome.bricks == 0 {
             format!("merged {from} into {into}; it was already inside it")
         } else {
             format!("merged {from} into {into}; {} bricks changed", outcome.bricks)
         };
         // After the merge's own line, so an eviction wins the status.
-        self.record_history(before);
+        self.commit(outcome.entry, format!("merged {from} into {into}"));
         // Before the document is measured, which would make a Dynamic brush
         // the larger for the body being so.
         self.refresh_model_radius();
@@ -550,7 +544,11 @@ impl Hani {
         }
         self.begin_taking_apart(source, words, move |taking, telling| {
             let divided = taking.by_plan(&plan, telling)?;
-            Some(divided.map(|apart| (apart, says)).map_err(|_| format!("{name} not split")))
+            Some(
+                divided
+                    .map(|apart| (apart, Said::just(says)))
+                    .map_err(|_| format!("{name} not split")),
+            )
         });
     }
 
@@ -626,13 +624,10 @@ impl Hani {
 
         let after = NodeMeta { name: name.to_string(), ..before.clone() };
         let change = self.outline_change(|doc| doc.set_meta(&after));
-        let stats = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(stats);
         // The name is written to the file, so changing it is a change to the
         // document.
-        self.unsaved = true;
         self.status = format!("renamed {} to {name}", before.name);
+        self.commit(Entry::new(vec![change]), self.status.clone());
     }
 
     /// Snapshot the outline, make one edit to it, and hand back the change that
@@ -734,15 +729,11 @@ impl Hani {
             }
         }
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::Outline {
-            before: outline_before,
-            after: self.doc.outline(),
-        }]));
-        self.record_history(before);
         // The eye is written to the file, so flipping it is a change to the
         // document.
-        self.unsaved = true;
+        let done = format!("{} {}", if after.visible { "showed" } else { "hid" }, after.name);
+        let change = Change::Outline { before: outline_before, after: self.doc.outline() };
+        self.commit(Entry::new(vec![change]), done);
         match moved_to {
             Some(next) => self.select_body_saying(next, note),
             None => self.status = note,
@@ -787,11 +778,8 @@ impl Hani {
                 doc.set_meta(meta);
             }
         });
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(before);
-        self.unsaved = true;
         let rows = if shown == 1 { "row" } else { "rows" };
+        self.commit(Entry::new(vec![change]), format!("showed {shown} hidden {rows}"));
         self.status = if left_solo {
             format!("left solo, showing {shown} hidden {rows}")
         } else {
@@ -875,12 +863,9 @@ impl Hani {
                 doc.set_meta(meta);
             }
         });
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(before);
         // Turning an eye on is written to the file, so this half of the gesture
         // is a change to the document even though the mode itself is not.
-        self.unsaved = true;
+        self.commit(Entry::new(vec![change]), format!("showed {name}"));
         self.status = format!("solo: {name}; its eye was off and is now on");
     }
 
@@ -1001,9 +986,6 @@ impl Hani {
         let bodies = gone.len();
         self.let_go_of(gone);
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.unsaved = true;
         self.status = if bodies > 1 {
             format!("deleted {name} and the {bodies} bodies in it")
         } else {
@@ -1011,7 +993,7 @@ impl Hani {
         };
         // After the delete's own line, so an eviction that took an older
         // deleted body with it wins the status.
-        self.record_history(before);
+        self.commit(Entry::new(changes), self.status.clone());
         self.refresh_model_radius();
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1049,13 +1031,10 @@ impl Hani {
         };
         let _ = folder;
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
         // The tree is written to the file, so grouping is a change to the
         // document.
-        self.unsaved = true;
         self.status = format!("grouped into {name}");
+        self.commit(Entry::new(changes), self.status.clone());
     }
 
     /// Dissolve the folder the active row sits in; its children rise out of it.
@@ -1074,11 +1053,8 @@ impl Hani {
             return;
         };
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
         self.status = format!("dissolved {name}");
+        self.commit(Entry::new(changes), self.status.clone());
     }
 
     /// Pick a row up. The row's own press, and nothing more than arming.
@@ -1221,13 +1197,6 @@ impl Hani {
             return;
         };
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        // The tree is written to the file, so a reorder is a change to the
-        // document even though not one voxel moved.
-        self.unsaved = true;
-
         let name = self.doc.node(drag.id).map_or_else(String::new, |node| node.name.clone());
         let now = self.doc.parent_of(drag.id);
         self.status = if was == now {
@@ -1240,6 +1209,9 @@ impl Hani {
                 None => format!("moved {name} out to the top level"),
             }
         };
+        // The tree is written to the file, so a reorder is a change to the
+        // document even though not one voxel moved.
+        self.commit(Entry::new(changes), self.status.clone());
     }
 
     /// Fold a folder's children away, or show them again.
@@ -1260,10 +1232,8 @@ impl Hani {
             return;
         };
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        let done = if collapsed { "folded" } else { "unfolded" };
+        self.commit(Entry::new(changes), format!("{done} {}", self.body_name(folder)));
     }
 
     /// The first `Group n` no folder in the document is called.

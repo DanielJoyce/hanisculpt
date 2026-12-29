@@ -459,7 +459,7 @@ impl Hani {
     /// The left button up after a press of the cut or Part's Line. `origin`
     /// is where it went down, for a release no move came before. `begun` is
     /// what the drag recorded at its press, what an Apply of this release
-    /// smooths with (`app/shift_smooths.rs`).
+    /// smooths with and the way it goes (`app/shift_smooths.rs`).
     pub(super) fn sketch_released(&mut self, origin: Vec2, what: CutDrag, begun: Begun) {
         let at = self.cursor.unwrap_or(origin);
         let edit = self.sketch_edit(what);
@@ -552,9 +552,9 @@ impl Hani {
     }
 
     /// What came of an event of the sketch. `begun` is whether an Apply
-    /// smooths: what the drag recorded at its press when the Apply is that
-    /// drag's release, and the keys now when it is a press of its own
-    /// (`app/shift_smooths.rs`).
+    /// smooths and which way it goes: what the drag recorded at its press
+    /// when the Apply is that drag's release, and the keys now when it is a
+    /// press of its own (`app/shift_smooths.rs`).
     fn sketch_event(&mut self, event: Event, what: CutDrag, begun: Begun) {
         match event {
             Event::Nothing | Event::Changed | Event::PutDown => {}
@@ -586,7 +586,7 @@ impl Hani {
                     }
                 } else if what == CutDrag::Stroke && self.tube_wanted(begun) {
                     // A cable laid along the line. See `app/sketch_tube.rs`.
-                    self.lay_tube_along(&sketch);
+                    self.lay_tube_along(&sketch, begun);
                 } else if what == CutDrag::Stroke {
                     // The brush laid along the line. See
                     // `app/sketch_stroke.rs`.
@@ -662,6 +662,12 @@ impl Hani {
             SketchMessage::MaskThrough(on) => self.sketch.settings.mask_through = on,
             SketchMessage::MaskBrushThrough(on) => {
                 self.settings.set(&crate::settings::MASK_THROUGH, on);
+                self.keep_settings();
+            }
+            SketchMessage::MaskFeather(voxels) => {
+                self.settings.set(&crate::settings::MASK_FEATHER, voxels);
+            }
+            SketchMessage::MaskFeatherKept => {
                 self.keep_settings();
             }
             SketchMessage::RevolveShape(shape) => {

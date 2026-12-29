@@ -254,8 +254,9 @@ impl Hani {
     /// The part in hand, if there is one, put away: the brush under it comes
     /// back as it was taken up over, with its own size, but for the kept
     /// brush it is in hand as, which is the hand's ([`Hani::brush_under`]).
-    /// By a person's hand, by a swap of the document (`app/flush.rs`) and by
-    /// the workbench alike.
+    /// By a person's hand, by a swap of the document (`app/flush.rs`), by
+    /// the workbench and for another of Transform's tools
+    /// (`Hani::put_the_part_down_for_a_tool`) alike.
     pub(super) fn put_the_part_away(&mut self) {
         if !self.inserting() {
             return;
@@ -301,7 +302,12 @@ impl Hani {
     /// Sculpt's to take up on the way back. Called after `PresetChosen`.
     pub(super) fn part_follows_the_brush(&mut self) {
         if self.desk.now != Workspace::Sculpt && self.bench() == Bench::Shaping {
-            self.desk.memory[Workspace::Sculpt as usize].insert = self.inserts.what;
+            let sculpts = &mut self.desk.memory[Workspace::Sculpt as usize];
+            sculpts.insert = self.inserts.what;
+            // With no part, Transform's setup is its own still.
+            if self.inserts.what.is_some() {
+                sculpts.setup = self.inserts.part_setup();
+            }
         }
     }
 }

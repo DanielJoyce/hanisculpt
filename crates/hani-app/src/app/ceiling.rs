@@ -127,6 +127,12 @@ pub(crate) fn past_words(what: &str, past: PastCeiling) -> String {
 }
 
 impl Hani {
+    /// What the document is charged: what Save would refuse it by, and what
+    /// every door holds to the ceiling.
+    pub(super) fn charged(&self) -> u64 {
+        hani_core::project::charged(&self.doc)
+    }
+
     /// What the document is charged, against the ceiling.
     pub(super) fn room(&self) -> GrowthGuard {
         self.doc.growth_guard(0, self.ceiling)

@@ -101,6 +101,22 @@ const GHOST: f32 = 0.7;
 
 impl Hani {
     pub(super) fn boolean_changed(&mut self, message: BooleanMessage) {
+        let name = match message {
+            BooleanMessage::Combine(folder) => {
+                let verb = if self.doc.bool_state(folder).combines { "parted" } else { "combined" };
+                format!("{verb} the rows of {}", self.name_of(folder))
+            }
+            BooleanMessage::Op(id) => format!("changed how {} joins", self.name_of(id)),
+            BooleanMessage::WithBelow(_) => {
+                format!("combined {} with the body below", self.active_body_name())
+            }
+            BooleanMessage::Bake => self
+                .folder_in_hand()
+                .map_or_else(String::new, |folder| format!("baked {}", self.name_of(folder))),
+            BooleanMessage::Soft(..) | BooleanMessage::SoftDone | BooleanMessage::Joins(_) => {
+                "changed a soft join".to_string()
+            }
+        };
         let changes = match message {
             BooleanMessage::Combine(folder) => {
                 let state = self.doc.bool_state(folder);
@@ -166,10 +182,7 @@ impl Hani {
         if changes.is_empty() {
             return;
         }
-        let before = self.history.stats();
-        self.history.push(hani_core::Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.commit(hani_core::Entry::new(changes), name);
         self.remesh_dirty();
     }
 

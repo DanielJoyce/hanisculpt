@@ -50,6 +50,7 @@ use hani_core::{NodeId, Undivided};
 use iced::widget::{button, text};
 use iced::{Alignment, Element};
 
+use super::apart::Said;
 use super::long_work::Words;
 use super::part_tool::CutDrag;
 use super::{DragKind, Hani};
@@ -689,7 +690,7 @@ impl Hani {
                             format!("split {pieces} pieces off {name} at the ring")
                         }
                     };
-                    Ok((apart, says))
+                    Ok((apart, Said::just(says)))
                 }
                 Err(Undivided::NotRound) => Err(format!(
                     "not split: the ring does not go all the way round that part of {name}"

@@ -90,7 +90,7 @@ impl Hani {
                 return;
             }
         };
-        if self.swap_in(body, shelled) {
+        if self.swap_in(body, shelled, format!("hollowed {name}")) {
             self.status = format!(
                 "hollowed {name} to a {wall:.2} mm wall ({:.0} ms)",
                 started.elapsed().as_secs_f64() * 1000.0
@@ -200,11 +200,8 @@ impl Hani {
             Some(source) => self.frame_from(id, source),
             None => self.frame_at_middle(id),
         }
-        let before = self.history.stats();
         changes.push(Change::NodeAdded { at, id });
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.commit(Entry::new(changes), format!("added {}", self.body_name(id)));
         if chosen {
             self.body_picked();
             self.select_body_saying(id, note);

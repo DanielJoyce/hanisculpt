@@ -146,6 +146,8 @@ impl Hani {
     pub(super) fn page_hidden(&mut self) -> Task<Message> {
         let paid = self.flush_settings();
         self.warn_if_unsaved();
+        // This message ends here (`Hani::update_once`).
+        self.say_a_body_went();
         paid
     }
 
@@ -277,9 +279,8 @@ impl Hani {
         for memory in &mut self.desk.memory {
             memory.insert = memory.insert.filter(|what| !lent(what));
         }
-        if let Some((_, part)) = &mut self.rail_last_brush {
-            *part = part.filter(|what| !lent(what));
-        }
+        let part = &mut self.rail_last_brush.1;
+        *part = part.filter(|what| !lent(what));
         // The folder in hand, the row held to be dragged, and the folder
         // whose soft joins are up.
         self.body_picked();
@@ -320,6 +321,8 @@ impl Hani {
         let (_, paid) = self.replace_document(|_| doc.into());
         // An answer that let the document go was about the one that went.
         self.let_go = None;
+        // A deleted body the gesture just ended let go was that one's too.
+        self.let_a_body_go = false;
         // And so was what it is kept as, and a question about its name.
         self.shelf.another_document();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");

@@ -181,8 +181,9 @@ Rest the pointer on a button to see what it does.
   paint brush, and so does a line drawn on the Stroke strip or the mask's
   strip that is used as its button comes up: the ring and the bar show
   what the stroke is doing until the button comes up. **Ctrl** or **Alt**
-  held carves instead of adding, and with the mask in hand unmasks. A
-  stroke's direction too is as it was when the button went down.
+  held carves instead of adding, and with the mask in hand unmasks. Which
+  way a stroke goes is as it was when the button went down too, for all of
+  these.
 - **In Paint, Shift blends the paint** and never changes the shape,
   whichever touch is picked: see *Blending paint*, in *Paints*.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
@@ -254,7 +255,9 @@ Rest the pointer on a button to see what it does.
 - Radial copies round an axis that misses the body are refused, as a
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
-  painted mask protects softly.
+  painted mask protects softly. The line across a soft edge, where the
+  tint steps, is where the mask is half: a *Fill* stops there, and
+  *Extract* and *Split off* cut there.
 - **Masking both sides of a thin part, or one.** With the mask's **Brush**,
   **Through** on the bar is on to begin with: a stroke masks an ear, a wing
   or a cloak on both sides at once. Off, it masks the side the brush is on,
@@ -271,17 +274,19 @@ Rest the pointer on a button to see what it does.
   take: an open line the whole of its left, and a closed shape what it
   circles, all the way through, or as deep as the model it circles with
   **Through** turned off. **Flip** masks the other side, and
-  **Edit** keeps the line up until **Apply**. The edge is softened over
-  two voxels. The shading shows what will be masked, as it does for the
-  cut.
+  **Edit** keeps the line up until **Apply**. **Feather** is how far the
+  mask fades either side of the line, in voxels: wider than the shape
+  itself, and no part of it is wholly masked. The shading shows what will be
+  masked, as it does for the cut.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
-    *Blur*. The pen's eraser and its Smooth button do the same. A line
-    used as its button comes up softens if Shift or the Smooth button was
-    held when that drag began; one used by **Apply**, **Enter** or the
-    click that finishes it, if it is held at that press.
+    *Blur*. The pen's eraser and its Invert and Smooth buttons
+    do the same. A line used as its button comes up goes by what was held
+    when that drag began; one used by **Apply**, **Enter** or the click
+    that finishes it, by what is held at that press.
   - The brush's radius, strength, falloff and pattern are greyed while a
-    shape is chosen, and the pen's pressure and tilt go by. With a mirror on, the mirror's side is masked too.
+    shape is chosen, and the pen's pressure and tilt go by. With a mirror
+    on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
 - **A stroke along a line.** With a brush in hand, in Sculpt or Paint,
   **Stroke** on the bar over the view offers **Drawn**, **Line**,
@@ -479,9 +484,9 @@ brush's stroke are drawn the same way.
   spins.
 - **Escape** puts away the line being drawn, and a second Escape puts the
   tool down. Undo leaves a line that is up where it is.
-- The cut's shape, its Edit and its Through, the mask's, Part's Edit, the
-  revolve's shape and Edit, and a brush's Edit, are kept for the next
-  time. Flip is not, nor a brush's Stroke.
+- The cut's shape, its Edit and its Through, the mask's and its Feather,
+  Part's Edit, the revolve's shape and Edit, and a brush's Edit, are kept
+  for the next time. Flip is not, nor a brush's Stroke.
 
 ### Revolving a line
 
@@ -515,7 +520,8 @@ brush's stroke are drawn the same way.
 - The new body is one undo. Escape puts away the line, and a second
   Escape the axis. Taking up another tool, or leaving Transform, puts the
   axis away, and so does taking up measuring; putting the axis up puts
-  away another tool's line, which the status line says. Starting or
+  away another tool's line, which the status line says, and a part in hand,
+  which Place takes up again. Starting or
   opening a document drops the line and leaves the axis up.
 
 ## Bodies
@@ -564,7 +570,8 @@ up to 64 MB, 8192 pixels a side and 256 MB once decoded).
 It arrives as tall as the model, centred on it and standing behind it as
 that view sees it. Opacity, width, across, up and depth move it; *Flip*
 mirrors it; *Shown* hides it without losing it. The model is always drawn
-over the pictures, wherever they stand. *Floor* draws a grid under the
+over the pictures, wherever they stand. Give the model another working size
+and the pictures grow or shrink with it. *Floor* draws a grid under the
 lowest point of the model, a line every round number of millimetres.
 
 ## Insert brushes
@@ -682,7 +689,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 ## Undo, saving and files
 
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
-  redoes it.
+  redoes it. The status line says what was undone or redone.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

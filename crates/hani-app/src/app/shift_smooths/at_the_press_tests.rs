@@ -77,13 +77,14 @@ const A_MOVE_A_FRAME: Pace = Pace { per_frame: 1, split: 4 };
 const THREE_A_FRAME: Pace = Pace { per_frame: 3, split: 5 };
 
 /// What is held: Shift, or the pen's upper button set to smooth; Ctrl, or
-/// the pen's lower button set to invert.
+/// the pen's lower button set to invert, or its eraser.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum By {
     Shift,
     Pen,
     Ctrl,
     PenInverts,
+    Eraser,
 }
 
 impl By {
@@ -91,7 +92,7 @@ impl By {
     fn key(self) -> Self {
         match self {
             Self::Shift | Self::Pen => Self::Shift,
-            Self::Ctrl | Self::PenInverts => Self::Ctrl,
+            Self::Ctrl | Self::PenInverts | Self::Eraser => Self::Ctrl,
         }
     }
 }
@@ -109,6 +110,13 @@ fn hold(app: &mut Hani, by: By, down: bool) {
         By::PenInverts => {
             update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::of(down)))
         }
+        // The pen out of range, as it is lifted: an eraser no more.
+        By::Eraser => app.tablet.simulate(crate::tablet::PenState {
+            in_proximity: down,
+            pressure: 1.0,
+            eraser: down,
+            tilt: glam::Vec2::ZERO,
+        }),
     }
 }
 
@@ -224,7 +232,9 @@ fn changed_half_way(with: With, by: By, pressed: bool, pace: Pace) -> Vec<String
     }
     let points = down();
     let (first, rest) = points.split_at(pace.split);
-    let shown = |app: &Hani| (app.effective_brush(), app.live_tool_label(), app.mask_op());
+    let shown = |app: &Hani| {
+        (app.effective_brush(), app.live_tool_label(), app.mask_op(), app.stroke_direction())
+    };
     let (mut at_the_press, mut mid_stroke) = (None, None);
     lay_then(&mut app, first, rest, pace.per_frame, |app| {
         at_the_press = Some(shown(app));
@@ -278,18 +288,29 @@ fn the_pens_smooth_button_half_way_through_a_stroke_changes_nothing() {
     every_stroke_changed_half_way(By::Pen, &[false, true], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
 }
 
-/// The mask's direction is its stroke's from the press to the release too
-/// (the review of pull request 677): turned half way, the stroke left a step
-/// of up to 255 in the mask. The moves kept for the frame wait past the key,
-/// as a stroke of Sculpt's do.
+/// Ctrl, and the pen's Invert, are read at the press too, for every kind of
+/// stroke (issue 601; the maintainer, 2026-12-29: "601, same for shift"): a
+/// line drawn on a strip and laid at its release takes the direction its drag
+/// began with, and the ring and the bar show that one all along it.
 #[test]
-fn ctrl_half_way_through_a_stroke_of_the_mask_changes_nothing() {
+fn ctrl_half_way_through_a_stroke_changes_nothing() {
+    every_stroke_changed_half_way(By::Ctrl, &[false, true], &[A_MOVE_A_FRAME, THREE_A_FRAME]);
+}
+
+#[test]
+fn the_pens_invert_and_its_eraser_half_way_through_a_stroke_change_nothing() {
+    every_stroke_changed_half_way(By::PenInverts, &[false, true], &[THREE_A_FRAME]);
+    every_stroke_changed_half_way(By::Eraser, &[false, true], &[A_MOVE_A_FRAME]);
+}
+
+/// The moves kept for the frame wait past the key while a stroke of the mask
+/// is under way, as a stroke of Sculpt's do: handled early they lay another
+/// stroke.
+#[test]
+fn a_mask_strokes_moves_wait_for_the_frame_when_ctrl_changes() {
     let mut wrong = Vec::new();
     for by in [By::Ctrl, By::PenInverts] {
         for pressed in [false, true] {
-            for pace in [A_MOVE_A_FRAME, THREE_A_FRAME] {
-                wrong.extend(changed_half_way(With::Mask, by, pressed, pace));
-            }
             let mut app = holding(With::Mask);
             hold(&mut app, by, pressed);
             let points = down();
@@ -373,7 +394,11 @@ fn entered(with: With, by: By, at_enter: bool, knot: Option<bool>) -> Left {
     }
     hold(&mut app, by, at_enter);
     // What is shown is what Enter is about to apply, a knot held or not.
-    assert_eq!(app.smoothing(), at_enter, "{with:?}, {by:?}, knot {knot:?}: not Enter's shown");
+    let shown = match by.key() {
+        By::Shift => app.smoothing(),
+        _ => app.mask_op() == MaskOp::Lower,
+    };
+    assert_eq!(shown, at_enter, "{with:?}, {by:?}, knot {knot:?}: not Enter's shown");
     super::super::sketch_stroke_tests::key(&mut app, iced::keyboard::key::Named::Enter);
     if knot.is_some() {
         update(&mut app, pointer(PointerEvent::Released { button: PointerButton::Left }));
@@ -394,7 +419,7 @@ fn entered(with: With, by: By, at_enter: bool, knot: Option<bool>) -> Left {
 fn enter_with_a_knot_held_reads_the_keys_at_enter() {
     let mut wrong = Vec::new();
     for with in SKETCHED {
-        for by in [By::Shift, By::Pen] {
+        for by in [By::Shift, By::Pen, By::Ctrl, By::PenInverts] {
             let plain = entered(with, by, false, None);
             let smoothed = entered(with, by, true, None);
             assert_ne!(plain, smoothed, "{with:?}, {by:?}: the key at Enter changes nothing");
