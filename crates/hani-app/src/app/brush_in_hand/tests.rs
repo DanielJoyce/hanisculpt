@@ -565,22 +565,24 @@ fn a_kept_brush_restored_while_away() {
     assert_eq!(app.studio.lazy_px, 0.0, "Revert did not take up Clay as it came");
 }
 
-/// A kept brush saved over while away, here by the paint brush kept under
-/// its name in Paint: the brush comes back as it was left, still taken up
+/// A kept brush written over while away, here by a file of a brush of its
+/// name imported in Paint: the brush comes back as it was left, still taken up
 /// as that name.
 #[test]
-fn a_kept_brush_saved_over_while_away() {
+fn a_kept_brush_written_over_while_away() {
     let mut app = app();
     clay_changed(&mut app);
     save_as(&mut app, "My clay");
     update(&mut app, Message::BrushRadiusChanged(5.5));
     let left = whole(&app);
     enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::BrushRadiusChanged(2.0));
-    set(&mut app, StudioMessage::PresetNamed("My clay".to_string()));
-    set(&mut app, StudioMessage::PresetSaved);
+    let file = ("mine.brush".to_string(), "My clay = brush:Draw, size:2\n".to_string());
+    set(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
+    assert_eq!(app.status, "imported 1: My clay");
+    let at = named(&app, "My clay");
+    assert_eq!(app.studio.presets.palette()[at].0.size_mm, Some(2.0), "it was not written over");
     enter(&mut app, Workspace::Sculpt);
-    assert_eq!(whole(&app), left, "saved over");
+    assert_eq!(whole(&app), left, "written over");
     assert_eq!(app.brush.kind, BrushKind::Clay);
     assert_eq!(app.kept_as.from.as_deref(), Some("My clay"));
 }
@@ -618,9 +620,10 @@ fn the_rail_takes_nothing_up_from_the_palette_on_the_way_back() {
     choose(&mut app, &first);
     let kind = app.brush.kind;
     assert_ne!(kind, BrushKind::Clay);
-    update(&mut app, Message::BrushStrengthChanged(0.31));
-    set(&mut app, StudioMessage::PresetNamed(first.clone()));
-    set(&mut app, StudioMessage::PresetSaved);
+    // A version of it that says its strength, which only a file does:
+    // Save leaves the strength to the hand, as the first brush does.
+    let file = ("first.brush".to_string(), format!("{first} = brush:{first}, strength:0.31\n"));
+    set(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     assert_eq!(app.studio.presets.palette()[0].0.strength, Some(0.31), "{}", app.status);
     update(&mut app, Message::BrushStrengthChanged(0.93));
     choose(&mut app, "Clay");

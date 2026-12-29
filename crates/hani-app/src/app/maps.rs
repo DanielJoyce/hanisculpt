@@ -262,7 +262,7 @@ pub(super) async fn pick() -> Option<Result<MapName, String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use glam::Vec3;
     use hani_core::testing::Scratch;

@@ -726,7 +726,9 @@ true of it too, and what it adds is this.
   version of it), *Save as new…* under a name, and *Revert*. *Save* never
   turns a brush into another kind: a part taken up over a sculpting brush
   is kept with *Save as new…*. Or *+ Add a
-  brush*, at the top of the palette, and *Keep* it under a name. A brush you keep is one small
+  brush*, at the top of the palette, and *Keep* it under a name. Neither of
+  these two writes over a brush there is: a name that is taken is refused. A
+  brush you keep is one small
   file in your data directory (`~/.local/share/hanisculpt/brushes` on
   Linux), so a brush can be handed to somebody else, and *Import*, behind
   the same button, takes one in. Press **b** for the palette under the

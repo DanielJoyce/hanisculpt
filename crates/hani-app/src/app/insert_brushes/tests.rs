@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::super::test_support::solid_voxels;
+use super::super::test_support::{app_of_its_own, solid_voxels};
 use super::*;
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
@@ -338,7 +338,8 @@ fn a_model_set_down_at_two_sizes_is_what_each_is_alone() {
     let hash = library::library().find(library::Kind::Shape, gear).expect("kept").hash;
     assert_eq!(models::times_made(hash), 3, "it was not made again for the second size");
     models::forget_made();
-    let mut once = app();
+    // In folders of its own, where no brush has the name.
+    let mut once = app_of_its_own();
     in_hand(&mut once);
     let large = set_down(&mut once, MIDDLE + Vec2::new(30.0, 40.0), 60.0);
     assert!(
@@ -350,7 +351,7 @@ fn a_model_set_down_at_two_sizes_is_what_each_is_alone() {
         large_after_small.voxel_size()
     );
     models::forget_made();
-    let mut alone = app();
+    let mut alone = app_of_its_own();
     in_hand(&mut alone);
     let small_alone = set_down(&mut alone, Vec2::new(330.0, 230.0), 25.0);
     assert!(same_field(&small, &small_alone));

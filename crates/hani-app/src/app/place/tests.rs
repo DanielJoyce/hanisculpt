@@ -7,14 +7,17 @@ use glam::Vec2;
 
 use super::super::folds::Panel;
 use super::super::takes::State;
+use super::super::test_support::app_of_its_own;
 use super::super::{Hani, Insert, SizingTarget};
 use crate::message::{
     AddMessage, DockTab, Message, ModelsMessage, PanelSection, PointerEvent, Rail, StudioMessage,
     Workspace,
 };
 
+/// In folders of its own: a test here builds a window for each part, and
+/// keeps a brush under one name in two of them.
 fn app() -> Hani {
-    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    let mut app = app_of_its_own();
     app.welcome = false;
     app
 }

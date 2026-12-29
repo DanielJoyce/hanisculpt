@@ -1554,16 +1554,14 @@ fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
     first.save_project(&path);
     assert!(first.status.starts_with("saved"), "{name}: {}", first.status);
 
-    // A test build writes no brush to the machine (`Presets::write`), so
-    // the brushes are carried to the new window as the text of their files.
-    let brushes = first.studio.presets.to_config();
     let mut again = set_up_in(app_over(first.places.clone()), probe.row);
     assert_ne!(
         (probe.read)(&again),
         set,
         "{name}: back in a new window, which the description has no word for"
     );
-    again.studio.presets = super::super::presets::Presets::parse(&brushes);
+    // A test's window is not given the brushes at its start (`Hani::new`).
+    again.studio.presets = super::super::presets::Presets::load(&again.places);
     let place = again
         .studio
         .presets
