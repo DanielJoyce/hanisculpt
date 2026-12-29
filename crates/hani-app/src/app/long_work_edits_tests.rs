@@ -584,8 +584,9 @@ fn solid_in_all(app: &Hani) -> usize {
     app.doc.bodies().map(|(_, volume)| hani_core::testing::solid_voxels(volume)).sum()
 }
 
-/// Split's card holds a plan of the body as it was found, and the puck's
-/// buttons act behind it (issue 655). A Yes on a body changed since is refused
+/// Split's card holds a plan of the body as it was found. The puck's buttons
+/// do nothing behind it (issue 655), and if anything else came to change the
+/// body there, as what a button runs does here, a Yes after it is refused
 /// and the card goes: a redo under it brought back clay the plan does not
 /// name, which the split then left out (issue 784). What is no change of a
 /// body's content, a name put back, does not end it.
@@ -639,6 +640,8 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
             assert!(app.pending_split.is_some(), "{says}: {}", app.status);
             let entries = app.history.revision();
             press_the_puck(&mut app, button);
+            assert_eq!(app.history.revision(), entries, "{says}: it acted behind the card");
+            app.run_puck_button(button);
             assert_ne!(app.history.revision(), entries, "{says}: it did nothing");
 
             let (before, solid, entries) = (in_a_file(&app), solid_in_all(&app), history(&app));

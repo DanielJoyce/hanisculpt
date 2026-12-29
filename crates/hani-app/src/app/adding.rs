@@ -1804,7 +1804,8 @@ mod tests {
         assert_eq!(differing, 0, "moves handled together set a different shape down");
         assert!(solid_voxels(&together) > solid_voxels(&app()), "nothing was set down");
         assert_eq!(
-            together.history_stats.undo_entries, one_a_frame.history_stats.undo_entries,
+            together.history.stats().undo_entries,
+            one_a_frame.history.stats().undo_entries,
             "one undo either way"
         );
     }

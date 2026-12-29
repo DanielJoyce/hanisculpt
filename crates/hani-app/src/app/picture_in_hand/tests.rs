@@ -435,7 +435,7 @@ fn a_change_of_workspace_with_stamps_owed_finds_the_row_whole() {
     assert!(!changed.rows_owed(), "stamps are still owed in Paint");
     assert_eq!(changed.studio.built_in, Some(BuiltIn::Star));
     assert_eq!(digest(&changed), whole, "a row was cut short, or laid from Paint's picture");
-    assert_eq!(changed.history_stats.undo_entries, 1, "the row let go was not ended");
+    assert_eq!(changed.history.stats().undo_entries, 1, "the row let go was not ended");
     for _ in 0..4 {
         update(&mut changed, Message::Frame);
     }

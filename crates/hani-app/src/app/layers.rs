@@ -278,11 +278,11 @@ impl Hani {
                 }
             }
         };
-        self.push_layers_entry(body, before, gesture);
-        self.remesh_dirty();
         if let Some(status) = status {
             self.status = status;
         }
+        self.push_layers_entry(body, before, gesture);
+        self.remesh_dirty();
         // Another layer made active by hand, or the active one made or
         // unmade a Varnish layer: a varnish is in hand on a Varnish layer
         // and not on any other. A setting of the same layer changes nothing
@@ -322,6 +322,9 @@ impl Hani {
     /// where the brush goes, as which body is active is. Until the review
     /// of pull request 354 none of these marked the document, so a change
     /// to the layers alone did not ask before quitting.
+    ///
+    /// After the change's own line on the status bar, which one that lets a
+    /// deleted body go writes over ([`Hani::record_history`]).
     pub(super) fn push_layers_entry(
         &mut self,
         body: NodeId,
@@ -354,7 +357,9 @@ impl Hani {
                 Change::LayersAdded { body, ids, active }
             }
         };
+        let before = self.history.stats();
         self.history.push(Entry::new(vec![change]));
+        self.record_history(before);
         self.painting.layers.going =
             going.map(|(body, layer, kind)| (body, layer, kind, self.history.revision()));
     }
@@ -526,9 +531,9 @@ impl Hani {
                 format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
             return true;
         };
+        self.status = said;
         self.push_layers_entry(body, before, None);
         self.remesh_dirty();
-        self.status = said;
         false
     }
 
@@ -845,6 +850,31 @@ mod tests {
 
     fn app() -> Hani {
         set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The readout's count of undo steps is the history's after a change to
+    /// the layers, and after its undo (issue 655): it was one short, the
+    /// number kept beside the history not having been told of the entry.
+    #[test]
+    fn the_readout_counts_a_change_to_the_layers() {
+        let mut app = app();
+        assert!(
+            app.history_line().starts_with("history 0 undo / 0 redo"),
+            "{}",
+            app.history_line()
+        );
+        layers(&mut app, LayersMessage::Added);
+        assert!(
+            app.history_line().starts_with("history 1 undo / 0 redo"),
+            "{}",
+            app.history_line()
+        );
+        update(&mut app, Message::Undo);
+        assert!(
+            app.history_line().starts_with("history 0 undo / 1 redo"),
+            "{}",
+            app.history_line()
+        );
     }
 
     /// The same over a 10 mm ball, for a test that coats the whole body or
@@ -1201,18 +1231,58 @@ mod tests {
     /// request 354; none of these did before, on `main` too).
     #[test]
     fn a_change_to_the_layers_marks_the_document() {
-        // A coat on the first layer, an empty one over it, chosen.
-        let made = || {
-            let mut app = app_on_a_small_ball();
-            update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
-            layers(&mut app, LayersMessage::Added);
-            app
-        };
+        for (what, first, message) in every_change() {
+            let mut app = coated_with_an_empty_layer_over();
+            for message in first {
+                update(&mut app, message);
+            }
+            app.unsaved = false;
+            let revision = app.history.revision();
+            update(&mut app, message);
+            assert_ne!(app.history.revision(), revision, "{what} changed nothing");
+            assert!(app.unsaved, "{what} did not mark the document changed");
+        }
+        let mut app = coated_with_an_empty_layer_over();
+        app.unsaved = false;
+        layers(&mut app, LayersMessage::Chosen(0));
+        assert_eq!(app.doc.active_volume().layers().active(), 0);
+        assert!(!app.unsaved, "the layer chosen marked the document changed");
+    }
+
+    /// Any of them that lets a deleted body go from the history says so, and
+    /// not its own line over it (the review of pull request 827: a layer
+    /// deleted said "deleted the layer").
+    #[test]
+    fn a_change_to_the_layers_says_a_deleted_body_went() {
+        for (what, first, message) in every_change() {
+            let mut app = coated_with_an_empty_layer_over();
+            for message in first {
+                update(&mut app, message);
+            }
+            crate::app::test_support::with_a_deleted_body_next_to_go(&mut app);
+            update(&mut app, message);
+            assert_eq!(app.history.stats().dropped_bodies, 1, "{what} let no body go");
+            assert!(app.status.contains("deleted body"), "{what}: {}", app.status);
+        }
+    }
+
+    /// A coat on the first layer, an empty one over it, chosen.
+    fn coated_with_an_empty_layer_over() -> Hani {
+        let mut app = app_on_a_small_ball();
+        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        layers(&mut app, LayersMessage::Added);
+        app
+    }
+
+    /// Every change to the layers that the file keeps, on
+    /// [`coated_with_an_empty_layer_over`]: its name, what comes first, and
+    /// its message.
+    fn every_change() -> Vec<(&'static str, Vec<Message>, Message)> {
         let wash = crate::paint_index::index()
             .iter()
             .position(|paint| paint.kind == crate::paint_index::Kind::Wash)
             .expect("a wash in the index");
-        let cases: Vec<(&str, Vec<Message>, Message)> = vec![
+        vec![
             ("a blend", vec![], Message::Layers(LayersMessage::Blended(1, Blend::Multiply))),
             ("an opacity", vec![], Message::Layers(LayersMessage::Opacity(1, 0.5))),
             ("a name", vec![], Message::Layers(LayersMessage::Renamed(1, "Shade".into()))),
@@ -1236,23 +1306,8 @@ mod tests {
                 vec![Message::Layers(LayersMessage::Chosen(0))],
                 Message::Rack(crate::message::RackMessage::Tried(wash)),
             ),
-        ];
-        for (what, first, message) in cases {
-            let mut app = made();
-            for message in first {
-                update(&mut app, message);
-            }
-            app.unsaved = false;
-            let revision = app.history.revision();
-            update(&mut app, message);
-            assert_ne!(app.history.revision(), revision, "{what} changed nothing");
-            assert!(app.unsaved, "{what} did not mark the document changed");
-        }
-        let mut app = made();
-        app.unsaved = false;
-        layers(&mut app, LayersMessage::Chosen(0));
-        assert_eq!(app.doc.active_volume().layers().active(), 0);
-        assert!(!app.unsaved, "the layer chosen marked the document changed");
+            ("a coat", vec![], Message::Coats(crate::message::CoatsMessage::BaseCoat)),
+        ]
     }
 
     /// On a Varnish layer, which takes no metal, *Metal* and *Chrome* are

@@ -79,7 +79,7 @@ fn a_viewport_press_does_not_dismiss_the_prompt_or_sculpt() {
     let mut app = app_with_unsaved_work();
     update(&mut app, Message::NewSculpt);
     let before = app.doc.active_volume().sample_world(Vec3::ZERO);
-    let entries = app.history_stats.undo_entries;
+    let entries = app.history.stats().undo_entries;
 
     press(&mut app, centre_of_viewport());
     release(&mut app);
@@ -90,7 +90,7 @@ fn a_viewport_press_does_not_dismiss_the_prompt_or_sculpt() {
         before,
         "it sculpted behind the prompt"
     );
-    assert_eq!(app.history_stats.undo_entries, entries, "it recorded a stroke behind the prompt");
+    assert_eq!(app.history.stats().undo_entries, entries, "it recorded a stroke behind the prompt");
 }
 
 /// Escape answers Cancel. It must not fall through to the menu clears,
@@ -215,7 +215,7 @@ fn releasing_a_sizing_key_ends_the_gesture_and_no_other_release_means_anything()
             iced::window::Id::unique(),
         );
         assert!(
-            matches!(message, Some(Message::SizingEnded)),
+            matches!(message, Some(Message::SizingEnded(_))),
             "releasing {sizing} produced {message:?} rather than ending the sizing drag"
         );
     }

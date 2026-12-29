@@ -1133,14 +1133,11 @@ fn an_imported_mesh_renders() {
     let (mut imported, _) = voxelise(
         &mesh,
         &VoxeliseOptions {
-            voxel_size: VOXEL_SIZE,
             centre: false,
             refit_if_implausible: false,
-            fill_sealed_cavities: true,
-            repair_broken_scan_lines: true,
             coarsen_to_fit: false,
             refine_to_resolve: false,
-            already_reserved: 0.0,
+            ..VoxeliseOptions::at(VOXEL_SIZE)
         },
     )
     .expect("the exported sphere should voxelise");

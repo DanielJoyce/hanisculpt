@@ -454,7 +454,8 @@ mod tests {
     /// and with no thread to begin it.
     #[test]
     fn a_write_that_never_comes_to_its_copy_holds_nobody() {
-        let ends: [(&str, fn(OnAThread)); 3] = [
+        type End = fn(OnAThread);
+        let ends: [(&str, End); 3] = [
             ("no file", |write| {
                 let no_part = Err(Unsaved::written("there is no such folder"));
                 assert!(write.write(no_part).is_err());

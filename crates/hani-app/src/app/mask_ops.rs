@@ -907,7 +907,7 @@ mod mask_tool_tests {
     fn a_mask_stroke_is_one_undoable_entry_that_marks_the_document_unsaved() {
         let mut app = app();
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         mask_drag(&mut app);
 
@@ -915,10 +915,10 @@ mod mask_tool_tests {
         assert!(painted > 0.0, "the fixture painted nothing");
         assert!(app.unsaved, "a mask stroke did not mark the document unsaved");
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             entries + 1,
             "one mask gesture became {} entries",
-            app.history_stats.undo_entries - entries
+            app.history.stats().undo_entries - entries
         );
 
         app.perf.dirty_bricks = 0;

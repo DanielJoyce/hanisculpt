@@ -430,6 +430,11 @@ fn a_model_s_picture_is_drawn_from_it() {
 #[test]
 fn a_kept_model_s_pictures_follow_the_ceiling() {
     let mut app = app();
+    // A body no other test keeps: the library is one for them all, and gives
+    // the same bytes the name they were kept under first.
+    let before = solid_voxels(&app);
+    drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
+    assert_ne!(solid_voxels(&app), before, "the body is the one every test begins with");
     new_brush(&mut app, "Pictured under a ceiling");
     send(&mut app, ModelsMessage::BodyAdded);
     let Some(Insert::Model(name)) = app.inserts.what else { panic!("the body was not added") };
