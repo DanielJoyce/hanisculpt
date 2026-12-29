@@ -2641,8 +2641,8 @@ impl Hani {
         // 120-second autosave timer gets a chance to overwrite it.
         let net = app.settle_net_at_start();
         // **And a crash comes before it**, because it is the rarer message
-        // and the one with something to do about it (issue 535). Taken rather than read, so it is said once; see
-        // `crash::take_pending`.
+        // and the one with something to do about it (issue 535). Taken rather
+        // than read, so it is said once; see `crash::take_pending`.
         let mut crash = None;
         if let Some(report) = crate::crash::take_pending(&app.places) {
             let crashed = crate::crash::notice(&report);
