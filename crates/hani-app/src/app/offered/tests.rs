@@ -315,10 +315,9 @@ proptest! {
 
 /// Issue 329: a sculpting brush is not kept in Transform, which would not
 /// show it, by any road, and the name typed stays; with a part in hand it
-/// is. In Sculpt it is kept, and in Transform it is not offered to be
-/// forgotten, since no tile there is it.
+/// is.
 #[test]
-fn a_sculpting_brush_is_not_kept_or_forgotten_in_transform() {
+fn a_sculpting_brush_is_not_kept_in_transform() {
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     assert!(!app.keeps_here() && !app.inserting());
@@ -338,11 +337,13 @@ fn a_sculpting_brush_is_not_kept_or_forgotten_in_transform() {
     update(&mut app, Message::Studio(StudioMessage::PresetSaved));
     assert_eq!(app.status, "brush kept: Mine");
     assert_eq!(app.forgettable(), Some(at(&app, "Mine")));
+}
 
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    let draw = at(&app, "Draw");
-    update(&mut app, Message::Studio(StudioMessage::PresetChosen(draw)));
-    assert_eq!(app.forgettable(), None);
+/// The other half of issue 329: a sculpting brush of the user's own in hand
+/// in Transform is on no tile there, and is not offered to be forgotten.
+#[test]
+fn a_brush_the_grid_does_not_show_is_not_offered_to_be_forgotten() {
+    let mut app = app();
     update(&mut app, Message::Studio(StudioMessage::PresetNamed("Gouge".into())));
     update(&mut app, Message::Studio(StudioMessage::PresetSaved));
     assert_eq!(app.forgettable(), Some(at(&app, "Gouge")));

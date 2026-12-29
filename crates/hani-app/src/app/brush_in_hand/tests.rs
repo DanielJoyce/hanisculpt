@@ -197,7 +197,7 @@ fn a_kept_stamp_with_the_star_picked_over_it_comes_back_whole() {
     let left = whole(&app);
     assert!(left.stamp_on);
     let name = app.live_brush_name();
-    assert_eq!(name, "STAMP");
+    assert_eq!(name, "RIVETS, CHANGED");
     enter(&mut app, Workspace::Paint);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), left);

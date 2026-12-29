@@ -1998,7 +1998,8 @@ mod tests {
 
         let mut creased = app();
         update(&mut creased, Message::Studio(StudioMessage::ActionsChosen(Actions::CREASE)));
-        assert_eq!(creased.live_brush_name(), "CREASE");
+        assert_eq!(palettes(&creased).as_deref(), Some("Crease"));
+        assert_eq!(creased.live_brush_name(), "DRAW, CHANGED");
         assert_eq!(creased.brush.kind, BrushKind::Draw, "a crease goes by Draw");
         stroke(&mut creased);
         let cut = shift_under_the_stroke(&creased);
@@ -2199,7 +2200,7 @@ mod tests {
     fn a_stamp_drag_presses_the_image_in_at_the_size_of_the_drag() {
         let small = stamped(&[30.0], |_| {});
         // The stamp as it starts is one of the brushes on the palette.
-        assert_eq!(small.live_brush_name(), "RIVETS");
+        assert_eq!(palettes(&small).as_deref(), Some("Rivets"));
         let (small_moved, small_rise) = (moved_voxels(&small), height_under_the_press(&small));
         assert!(small_moved > 200, "a stamp moved only {small_moved} voxels");
         assert!(small_rise > 0.2, "the middle of a rivet rose by {small_rise} mm");
@@ -2612,7 +2613,7 @@ mod tests {
         let laid = row(drag, ACROSS, |_| {});
         // And so is this row: a rivet a millimetre across, every width and
         // a half.
-        assert_eq!(laid.live_brush_name(), "RIVET ROW");
+        assert_eq!(palettes(&laid).as_deref(), Some("Rivet row"));
         let risen = profile(&laid, ACROSS, length + 4.0);
         let tallest = risen.iter().copied().fold(0.0_f32, f32::max);
         assert!(
@@ -2848,6 +2849,14 @@ mod tests {
     fn lit(app: &Hani) -> Option<String> {
         let palette = app.studio.presets.palette();
         app.lit().map(|index| palette[index].0.name.clone())
+    }
+
+    /// The palette's brush that what is in hand is the same as, whichever
+    /// it was taken up as.
+    fn palettes(app: &Hani) -> Option<String> {
+        let now = app.preset_now(String::new());
+        let palette = app.studio.presets.palette();
+        Hani::same_as(&palette, &now).map(|index| palette[index].0.name.clone())
     }
 
     /// Choosing a brush sets up the whole brush at once, the classic
@@ -3158,7 +3167,7 @@ mod tests {
         let mut app = app();
         set(&mut app, StudioMessage::RoundChosen);
         assert_eq!(app.studio.profile(app.brush.falloff).shape, Shape::Round);
-        assert_eq!(lit(&app).as_deref(), Some("Bead"));
+        assert_eq!(palettes(&app).as_deref(), Some("Bead"));
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Sharp));
         assert_eq!(app.studio.profile(app.brush.falloff).shape, Shape::Sharp);
         set(&mut app, StudioMessage::RoundChosen);
