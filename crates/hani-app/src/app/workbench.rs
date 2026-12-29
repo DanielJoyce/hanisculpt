@@ -70,7 +70,7 @@ pub(super) struct Bench {
 /// has to find the document where it expects it. See the module
 /// documentation.
 pub(super) fn leaves_the_bench(message: &Message) -> bool {
-    message.class().leaves_the_bench
+    message.class().leaves_the_bench()
 }
 
 /// The bench's two buttons, the same words in the panel and over the view.

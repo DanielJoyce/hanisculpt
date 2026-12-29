@@ -2138,7 +2138,7 @@ fn bake_placed(
 /// session is ABANDONED, and committing on the way past would be the opposite
 /// of what was pressed.
 fn keeps_the_gizmo_armed(message: &Message) -> bool {
-    message.class().keeps_the_gizmo_armed
+    message.class().keeps_the_gizmo_armed()
 }
 
 /// Whether a message is one of the welcome screen's own actions, and so
@@ -2165,16 +2165,16 @@ fn keeps_the_gizmo_armed(message: &Message) -> bool {
 /// while it is up nothing else on screen can produce a message at all, and
 /// these are exactly the controls it offers.
 fn dismisses_the_welcome(message: &Message) -> bool {
-    message.class().dismisses_the_welcome
+    message.class().dismisses_the_welcome()
 }
 
 /// What the File menu's entries send. Choosing one is done with the menu.
 fn closes_the_file_menu(message: &Message) -> bool {
-    message.class().closes_the_file_menu
+    message.class().closes_the_file_menu()
 }
 
 fn keeps_the_rename_open(message: &Message) -> bool {
-    message.class().keeps_the_rename_open
+    message.class().keeps_the_rename_open()
 }
 
 /// Said when making room in the history has let a deleted body go.
