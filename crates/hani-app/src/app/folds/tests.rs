@@ -11,8 +11,9 @@ use super::super::Insert;
 use super::super::maps::MapName;
 use super::{Block, Hani};
 use crate::message::{
-    AddMessage, DockTab, LayersMessage, MapsMessage, Message, ModelsMessage, PanelSection,
-    PointerButton, PointerEvent, RackMessage, Rail, RevolveMessage, StudioMessage, Workspace,
+    AddMessage, DockTab, KeepMessage, LayersMessage, MapsMessage, Message, ModelsMessage,
+    PanelSection, PointerButton, PointerEvent, RackMessage, Rail, RevolveMessage, StudioMessage,
+    Workspace,
 };
 
 fn app() -> Hani {
@@ -764,12 +765,13 @@ fn a_brush_kept_opens_yours_and_a_key_picks_from_a_shut_group() {
     keep_a_brush(&mut app);
     assert!(open(&app, PanelSection::Yours), "a brush kept left YOURS shut");
 
-    // Kept under the name of one that came with the application, it stays
-    // in that one's group, and YOURS has no row more.
+    // Saved over one that came with the application, it stays in that
+    // one's group, and YOURS has no row more.
     shut(&mut app, PanelSection::Yours);
     let came = super::super::presets::core()[0].name.clone();
-    update(&mut app, Message::Studio(StudioMessage::PresetNamed(came.clone())));
-    update(&mut app, Message::Studio(StudioMessage::PresetSaved));
+    update(&mut app, Message::Studio(StudioMessage::PresetChosen(0)));
+    update(&mut app, Message::Studio(StudioMessage::LazyChanged(12.0)));
+    update(&mut app, Message::Keep(KeepMessage::Save));
     assert!(
         app.studio.presets.list.iter().any(|kept| kept.name == came),
         "{came} was not kept: {}",

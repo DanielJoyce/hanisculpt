@@ -16,7 +16,8 @@
 //!   rewritten; one that comes with the application is kept as the user's
 //!   own version of it, marked on the palette, and *Restore the one that
 //!   came with it* puts the original back, as it already did.
-//! * **Save as new…**, under a name typed there.
+//! * **Save as new…**, under a name typed there, which no brush has yet
+//!   (`app/presets/new_name.rs`, issue 326).
 //! * **Revert**, the brush as it was kept.
 //!
 //! "Changed" is what the palette already meant by it: the brush in hand is
@@ -47,7 +48,7 @@ use hani_core::BrushKind;
 
 use super::Hani;
 use super::adding::Kind;
-use super::presets::{Place, Preset};
+use super::presets::{Place, Preset, Presets};
 use crate::message::{KeepMessage, Message, StudioMessage};
 use crate::theme;
 
@@ -190,7 +191,7 @@ impl Hani {
                     return;
                 }
                 self.kept_as.from = Some(from.name.clone());
-                self.status = match super::presets::Presets::write(&preset) {
+                self.status = match Presets::write(&self.places, &preset) {
                     Ok(()) => format!("brush saved: {}", from.name),
                     Err(why) => format!("brush saved until the application closes: {why}"),
                 };
@@ -203,7 +204,7 @@ impl Hani {
                     .map(|(_, from, _)| from.name)
                     .or_else(|| self.lit_name())
                     .or_else(|| self.part_name())
-                    .map(|name| self.free_name(&name))
+                    .map(|name| self.studio.presets.numbered(&self.places, &name))
                     .unwrap_or_default();
                 self.kept_as.naming = Some(suggested);
             }
@@ -216,12 +217,7 @@ impl Hani {
                 let Some(name) = self.kept_as.naming.clone() else {
                     return;
                 };
-                // Through the palette's own Keep, which names, refuses and
-                // writes as it always has.
-                self.studio.preset_name = name;
-                drop(self.studio_changed(StudioMessage::PresetSaved));
-                // Kept when the name was taken: the field went empty.
-                if self.studio.preset_name.is_empty() {
+                if self.keep_as_new(&name) {
                     self.kept_as.naming = None;
                 }
             }
@@ -235,6 +231,38 @@ impl Hani {
                 }
             }
         }
+    }
+
+    /// Keep the brush in hand as a new one under the name `typed`, and say
+    /// so: what *Save as new* and the palette's *Keep* both do. `false`,
+    /// with nothing kept and the status line saying why, when it is not.
+    /// The field the name was typed in is the caller's, and is cleared only
+    /// for a brush that was kept.
+    pub(super) fn keep_as_new(&mut self, typed: &str) -> bool {
+        let name = match self.studio.presets.new_name(&self.places, typed) {
+            Ok(name) => name,
+            Err(refused) => {
+                self.status = refused.to_string();
+                return false;
+            }
+        };
+        let preset = self.preset_now(name.clone());
+        if preset.add.is_some_and(|setup| setup.what == Kind::Body) {
+            self.status = "a copy of a body cannot be kept as a brush: the body is this document's"
+                .to_string();
+            return false;
+        }
+        if !self.studio.presets.put(preset.clone()) {
+            self.status = "no room for another brush: forget one first".to_string();
+            return false;
+        }
+        // It is what is in hand.
+        self.kept_as.from = Some(name.clone());
+        self.status = match Presets::write(&self.places, &preset) {
+            Ok(()) => format!("brush kept: {name}"),
+            Err(why) => format!("brush kept until the application closes: {why}"),
+        };
+        true
     }
 
     /// The name of the palette brush in hand, unchanged.
@@ -252,19 +280,6 @@ impl Hani {
             Kind::Map(map) => map.label().to_string(),
             what => what.label().to_string(),
         })
-    }
-
-    /// `name` with the first number from 2 that no brush on the palette
-    /// is called by, so that what Save as new suggests writes nothing over.
-    fn free_name(&self, name: &str) -> String {
-        let palette = self.studio.presets.palette();
-        let taken =
-            |candidate: &String| palette.iter().any(|(preset, _)| preset.name == *candidate);
-        // One of these is free: there are more of them than brushes.
-        (2..palette.len() + 3)
-            .map(|number| format!("{name} {number}"))
-            .find(|candidate| !taken(candidate))
-            .unwrap_or_default()
     }
 
     /// Save, Save as new and Revert, the first and last pressable while the
@@ -335,6 +350,8 @@ impl Hani {
     }
 }
 
+#[cfg(test)]
+mod new_name_tests;
 #[cfg(test)]
 mod sort_tests;
 

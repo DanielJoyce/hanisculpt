@@ -3,13 +3,14 @@
 //! Save never writes a kept brush over with a brush of another sort.
 //! Issue 297.
 //!
-//! `Presets::write` is inert under `cfg(test)`, so what Save would write
-//! is read from where it puts it first: the user's own list
+//! What Save writes is read from the user's own list
 //! (`studio.presets.list`), which is what the palette shows and what is
-//! written, one file a brush, outside the tests.
+//! written, one file a brush.
 
 use proptest::prelude::*;
 
+use super::super::maps::{self, MapOf};
+use super::super::test_support::app_of_its_own;
 use super::*;
 use crate::app::Insert;
 use crate::message::{AddMessage, Rail, StudioMessage, Workspace};
@@ -182,7 +183,8 @@ fn stud(app: &Hani) -> Insert {
 ///
 /// A map that comes with the application, chosen in ADD, is its own
 /// palette brush unchanged (Stud's map in hand is Stud, lit), and nothing
-/// in ADD changes it, so a map stands only as the brush taken up here.
+/// in ADD changes it, so a map stands only as the brush taken up here. One
+/// the user took in has no palette brush of its own, and is the next test.
 #[test]
 fn a_brush_that_adds_is_not_saved_over_with_a_part_of_another_sort() {
     let pairs: [(&str, Insert); 6] = [
@@ -210,6 +212,43 @@ fn a_brush_that_adds_is_not_saved_over_with_a_part_of_another_sort() {
         assert_eq!(kept(&app, name), before, "{name} with {part:?} is not what it was");
         assert!(!written(&app, name), "{name} with {part:?} was written over");
     }
+}
+
+/// A map the user took in, which no palette brush is.
+fn users_map() -> Insert {
+    let dome = maps::tests::exr_of(17, 17, |x, y| {
+        let (u, v) = (x as f32 / 8.0 - 1.0, y as f32 / 8.0 - 1.0);
+        (0.0, 0.0, 0.3 * (1.0 - (u * u + v * v) / 0.5).max(0.0))
+    });
+    // Taken in once and found again after, by its bytes.
+    let name = maps::take_in("issue 326 dome.exr", &dome).expect("a map taken in");
+    Insert::Map(MapOf::Named(name))
+}
+
+/// A map the user took in, chosen in MAPS over a brush of another sort: it
+/// is no palette brush, so it is a changed one, and is not saved over the
+/// brush it was chosen over. Over a brush that presses a map it is.
+#[test]
+fn a_map_taken_in_is_saved_over_a_brush_that_presses_a_map_and_no_other() {
+    let map = users_map();
+    for name in ["Draw", "Simple shapes", "Cable", "Hung cable"] {
+        let mut app = app_of_its_own();
+        let before = kept(&app, name);
+        choose(&mut app, name);
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(map))));
+        assert_eq!(app.inserts.what, Some(map), "{name}: {}", app.status);
+        assert!(app.changed_from().is_none(), "{name}: Save offered with a map in hand");
+        update(&mut app, Message::Keep(KeepMessage::Save));
+        assert_eq!(app.status, format!("not saved: {name} is another kind of brush"));
+        assert_eq!(kept(&app, name), before, "{name} is not what it was");
+        assert!(!written(&app, name), "{name} was written over");
+    }
+    let mut app = app_of_its_own();
+    choose(&mut app, "Stud");
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(map))));
+    update(&mut app, Message::Keep(KeepMessage::Save));
+    assert_eq!(app.status, "brush saved: Stud");
+    assert_eq!(does(&kept(&app, "Stud").0), "presses a map");
 }
 
 /// Revert writes nothing, and takes up the brush a part was taken up over,
@@ -285,6 +324,10 @@ fn does(preset: &Preset) -> &'static str {
 enum Step {
     /// A palette brush, by its place, taken modulo the palette's length.
     Choose(usize),
+    /// One of [`ADDERS`]: a brush of each sort that adds, drawn oftener
+    /// than its place on the palette would have it, so that a map brush
+    /// with a cable chosen over it comes up in most runs and not in few.
+    ChooseAdder(usize),
     /// One of [`parts`], or nothing.
     Part(usize),
     Workspace(Workspace),
@@ -293,6 +336,33 @@ enum Step {
     Change,
     Lift(f32),
     Save,
+    /// Kept as a new brush, by one road or the other, under the name that
+    /// is suggested.
+    KeepSuggested(bool),
+    /// The same under the name of the palette's brush at a place, taken
+    /// modulo its length, typed as it is or in capitals.
+    KeepOver {
+        bar: bool,
+        at: usize,
+        capitals: bool,
+    },
+}
+
+/// A palette brush of each sort that adds.
+const ADDERS: [&str; 4] = ["Simple shapes", "Stud", "Cable", "Hung cable"];
+
+/// Keep the brush in hand as a new one called `name`: by *Save as new* in
+/// the bar, or by *Keep* in the block that adds a brush.
+fn keep_as(app: &mut Hani, bar: bool, name: String) {
+    if bar {
+        update(app, Message::Keep(KeepMessage::SaveAsOpened));
+        update(app, Message::Keep(KeepMessage::SaveAsNamed(name)));
+        update(app, Message::Keep(KeepMessage::SaveAsKept));
+        update(app, Message::Keep(KeepMessage::SaveAsClosed));
+    } else {
+        update(app, Message::Studio(StudioMessage::PresetNamed(name)));
+        update(app, Message::Studio(StudioMessage::PresetSaved));
+    }
 }
 
 /// The parts ADD can take up, and none.
@@ -304,21 +374,23 @@ fn parts(app: &Hani) -> Vec<Option<Insert>> {
         Some(Insert::Laid),
         Some(Insert::Hung),
         Some(stud(app)),
+        Some(users_map()),
     ]
 }
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        (0..64usize).prop_map(Step::Choose),
-        (0..6usize).prop_map(Step::Part),
-        prop_oneof![
+        2 => (0..64usize).prop_map(Step::Choose),
+        4 => (0..ADDERS.len()).prop_map(Step::ChooseAdder),
+        5 => (0..7usize).prop_map(Step::Part),
+        1 => prop_oneof![
             Just(Workspace::Sculpt),
             Just(Workspace::Transform),
             Just(Workspace::Paint),
             Just(Workspace::Print),
         ]
         .prop_map(Step::Workspace),
-        prop_oneof![
+        1 => prop_oneof![
             Just(Rail::Place),
             Just(Rail::Transform),
             Just(Rail::Brush),
@@ -326,36 +398,42 @@ fn step() -> impl Strategy<Value = Step> {
             Just(Rail::Move),
         ]
         .prop_map(Step::Rail),
-        Just(Step::Change),
-        (-1.0..1.0f32).prop_map(Step::Lift),
-        Just(Step::Save),
+        1 => Just(Step::Change),
+        1 => (-1.0..1.0f32).prop_map(Step::Lift),
+        2 => Just(Step::Save),
+        1 => any::<bool>().prop_map(Step::KeepSuggested),
+        2 => (any::<bool>(), 0..64usize, any::<bool>())
+            .prop_map(|(bar, at, capitals)| Step::KeepOver { bar, at, capitals }),
     ]
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
-    /// Whatever is chosen, taken up, put away, changed and saved, in
-    /// whichever mode: Save is offered only over a brush of the sort in
-    /// hand, and no brush on the palette ends of another sort than it
-    /// began.
+    /// Whatever is chosen, taken up, put away, changed, saved and kept as
+    /// new, in whichever mode: Save is offered only over a brush of the
+    /// sort in hand, no brush on the palette ends of another sort than it
+    /// began, and nothing but Save changes one that is there (issue 326).
     #[test]
     fn no_save_changes_what_a_kept_brush_does(
-        steps in proptest::collection::vec(step(), 1..24)
+        steps in proptest::collection::vec(step(), 1..32)
     ) {
-        let mut app = app();
+        let mut app = app_of_its_own();
         let parts = parts(&app);
-        let sorts: Vec<(String, &str)> = app
-            .studio
-            .presets
-            .palette()
-            .iter()
-            .map(|(preset, _)| (preset.name.clone(), does(preset)))
-            .collect();
         for step in steps {
+            let before: Vec<(Preset, Place)> = app
+                .studio
+                .presets
+                .palette()
+                .iter()
+                .map(|(preset, place)| ((*preset).clone(), *place))
+                .collect();
             let message = match step.clone() {
                 Step::Choose(at) => {
-                    Message::Studio(StudioMessage::PresetChosen(at % sorts.len()))
+                    Message::Studio(StudioMessage::PresetChosen(at % before.len()))
+                }
+                Step::ChooseAdder(which) => {
+                    Message::Studio(StudioMessage::PresetChosen(at(&app, ADDERS[which])))
                 }
                 Step::Part(which) => Message::Add(AddMessage::Chosen(parts[which])),
                 Step::Workspace(workspace) => Message::WorkspaceChosen(workspace),
@@ -366,6 +444,22 @@ proptest! {
                 }
                 Step::Lift(lift) => Message::Add(AddMessage::LiftChanged(lift)),
                 Step::Save => Message::Keep(KeepMessage::Save),
+                Step::KeepSuggested(bar) => {
+                    update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+                    let name = app.kept_as.naming.clone().unwrap_or_default();
+                    keep_as(&mut app, bar, name);
+                    Message::Keep(KeepMessage::SaveAsClosed)
+                }
+                Step::KeepOver { bar, at, capitals } => {
+                    let name = &before[at % before.len()].0.name;
+                    let typed = if capitals { name.to_uppercase() } else { name.clone() };
+                    keep_as(&mut app, bar, typed);
+                    prop_assert_eq!(
+                        &app.status,
+                        &format!("there is a brush called {name} already")
+                    );
+                    Message::Keep(KeepMessage::SaveAsClosed)
+                }
             };
             update(&mut app, message);
             let now = app.preset_now(String::new());
@@ -378,9 +472,14 @@ proptest! {
                     from.name
                 );
             }
-            for (name, sort) in &sorts {
-                let (preset, _) = kept(&app, name);
-                prop_assert_eq!(does(&preset), *sort, "after {:?}, {} changed sort", step, name);
+            for (was, place) in &before {
+                let name = &was.name;
+                let (preset, now) = kept(&app, name);
+                prop_assert_eq!(does(&preset), does(was), "after {:?}, {} changed", step, name);
+                if !matches!(step, Step::Save) {
+                    prop_assert_eq!(&preset, was, "after {:?}, {} was written over", step, name);
+                    prop_assert_eq!(now, *place, "after {:?}, {} was written over", step, name);
+                }
             }
         }
     }

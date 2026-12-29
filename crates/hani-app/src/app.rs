@@ -2191,7 +2191,7 @@ impl Hani {
         // happens to be loaded in their printer.
         app.palette = crate::palette::Palette::load(&app.places);
         // And the brush presets, for it a third time.
-        app.studio.presets = presets::Presets::load();
+        app.studio.presets = presets::Presets::load(&app.places);
         // A row of stamps is laid a frame's worth to a frame where there
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
