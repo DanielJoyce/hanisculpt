@@ -1347,14 +1347,20 @@ mod tests {
     /// second fill would run back into it. The count is of both, once.
     #[test]
     fn a_fill_dragged_over_two_paints_fills_each_once() {
+        let (left, right) =
+            (Vector::new(CENTRE.x - 40.0, CENTRE.y), Vector::new(CENTRE.x + 40.0, CENTRE.y));
         let two_greys = || {
             let mut app = app_on_a_small_ball();
+            app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
+            // Divided between the two places the drag goes to, as seen.
+            let under = |at: Vector| app.surface_under(glam::Vec2::new(at.x, at.y)).unwrap();
+            let (one, other) = (under(left), under(right));
             let volume = app.doc.active_volume_mut();
             let (low, high) = volume.world_bounds().unwrap();
             let (lo, hi) = volume.voxel_bounds(low, high);
-            // At half opacity of 100 the 200 becomes the 150 beside it.
+            // At half of 100 the 200 becomes about the 150 beside it.
             volume.edit_paint(lo, hi, |_, at, _, _| {
-                let grey = if at.x < 0.0 { 200 } else { 150 };
+                let grey = if at.distance(one) < at.distance(other) { 200 } else { 150 };
                 [grey, grey, grey, 255]
             });
             update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
@@ -1362,32 +1368,35 @@ mod tests {
             set(&mut app, PaintingMessage::Opacity(0.5));
             app
         };
-        let (left, right) =
-            (Vector::new(CENTRE.x - 40.0, CENTRE.y), Vector::new(CENTRE.x + 40.0, CENTRE.y));
-        let greys = |app: &Hani| -> std::collections::BTreeMap<u8, usize> {
-            let mut seen = std::collections::BTreeMap::new();
-            for (_, rgba) in crate::app::test_support::painted_cells(app) {
-                *seen.entry(rgba[0]).or_default() += 1;
+        let cells = |app: &Hani| crate::app::test_support::painted_cells(app);
+        let bare = cells(&two_greys());
+        let [one, other] = [left, right].map(|at| {
+            let mut app = two_greys();
+            press(&mut app, at);
+            release(&mut app);
+            cells(&app)
+        });
+        // What either click changed; none changes what the other does.
+        let mut all = 0;
+        let mut both = bare.clone();
+        for (at, held) in both.iter_mut().enumerate() {
+            let changed = [&one, &other].map(|click| click[at] != bare[at]);
+            assert_ne!(changed, [true; 2], "the clicks meet at {held:?}");
+            if changed.contains(&true) {
+                *held = if changed[0] { one[at] } else { other[at] };
+                all += 1;
             }
-            seen
-        };
+        }
         for (from, to) in [(left, right), (right, left)] {
             let mut app = two_greys();
-            let before = greys(&app);
             press(&mut app, from);
             for at in [CENTRE, to, Vector::new(to.x, to.y + 10.0)] {
                 drag_to(&mut app, at);
                 update(&mut app, Message::Frame);
             }
             release(&mut app);
-            let after = greys(&app);
-            assert_eq!(after.len(), 2, "{after:?} of {before:?}: {}", app.status);
-            assert_eq!(
-                after.values().collect::<Vec<_>>(),
-                before.values().collect::<Vec<_>>(),
-                "{after:?} of {before:?}"
-            );
-            let all: usize = before.values().sum();
+            let wrong = cells(&app).iter().zip(&both).filter(|(is, want)| is != want).count();
+            assert_eq!(wrong, 0, "{from:?} to {to:?}: {}", app.status);
             assert_eq!(app.status, format!("filled {all} voxels"));
         }
     }

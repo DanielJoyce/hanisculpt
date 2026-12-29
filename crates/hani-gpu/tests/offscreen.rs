@@ -1614,11 +1614,21 @@ fn the_tint_steps_at_half_protection_and_only_there() {
     upload_dirty(&mut renderer, &harness.device, &harness.queue, &mut volume);
     let soft = harness.frame(&renderer);
     dump("mask-soft-edge", &soft);
-    // Up the middle of the ball, where the edge is, 15 mm of it: one step,
-    // at the middle, and a fade of many small ones to each side of it.
+    // Down the middle of the ball, its rim left out: the tint falls by a level
+    // or two a pixel, but for the line, two pixels wide with the smoothing of
+    // edges; and there is a fade to each side of it.
     let soft = chroma(&soft);
-    let up: Vec<i32> = (0..HEIGHT).map(|row| soft[(row * WIDTH + WIDTH / 2) as usize]).collect();
-    println!("soft edge: {:?}", &up[(HEIGHT / 2 - 40) as usize..(HEIGHT / 2 + 40) as usize]);
+    let down: Vec<i32> = (0..HEIGHT).map(|row| soft[(row * WIDTH + WIDTH / 2) as usize]).collect();
+    let on: Vec<usize> = (0..down.len()).filter(|row| down[*row] != 0).collect();
+    let down = &down[on[0] + 8..on[on.len() - 1] - 8];
+    let steps: Vec<usize> =
+        (1..down.len()).filter(|at| (down[*at] - down[*at - 1]).abs() > 3).collect();
+    assert!(matches!(steps.len(), 1 | 2), "steps at {steps:?} of {down:?}");
+    let (first, last) = (steps[0], steps[steps.len() - 1]);
+    assert!(last - first <= 1, "steps at {steps:?} of {down:?}");
+    let (most, least) = (*down.iter().max().unwrap(), *down.iter().min().unwrap());
+    let (above, below) = (most - down[first - 1], down[last] - least);
+    assert!(above >= 15 && below >= 15, "a fade of {above} and {below} levels: {down:?}");
 }
 
 /// **Switching the tint off draws a masked body exactly as an unmasked one**,
