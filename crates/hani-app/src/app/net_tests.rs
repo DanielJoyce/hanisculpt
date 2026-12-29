@@ -232,7 +232,7 @@ fn a_rack_a_crash_and_a_net_unread_are_all_said_at_start() {
     std::fs::write(&report, "message:\n  boom\n").expect("write failed");
 
     // And a rack that would not read, whose words come first (issue 478).
-    let racks = places.config_file("racks").expect("a folder of racks");
+    let racks = places.data_file("racks").expect("a folder of racks");
     std::fs::create_dir_all(racks.join("Broken.rack")).expect("a folder in a rack's place");
 
     let app = app_over(places);

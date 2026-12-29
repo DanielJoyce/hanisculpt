@@ -422,8 +422,8 @@ mod tests {
     }
 
     /// Each character the file's reader gives meaning to, typed in a name
-    /// and a material, is kept as a space, or trimmed off at an end, and
-    /// read back as kept, with the colour untouched and no other slot
+    /// and a material, is kept as a space, or trimmed off at an end, or as
+    /// it is where the reader takes it as it is, and read back as kept, with the colour untouched and no other slot
     /// changed. The reader: lines split at `\n` (a `\r` before one is
     /// dropped), each line trimmed, `#` at its start a comment, the key
     /// before its first `=`, the fields split at `,` and each trimmed, an
@@ -436,12 +436,12 @@ mod tests {
             ("Bone\rwhite", "Bone white"),
             ("Bone\u{85}white", "Bone white"),
             ("Bone\u{2028}white", "Bone white"),
-            ("#1 Bone", "1 Bone"),
-            ("Bone = white", "Bone white"),
-            ("=Bone", "Bone"),
+            ("#1 Bone", "#1 Bone"),
+            ("Bone = white", "Bone = white"),
+            ("=Bone", "=Bone"),
             ("  Bone\twhite  ", "Bone white"),
             ("Bone,,, white", "Bone white"),
-            ("Acme\nslot2 = Pwned, #000000, ABS", "Acme slot2 Pwned 000000 ABS"),
+            ("Acme\nslot2 = Pwned, #000000, ABS", "Acme slot2 = Pwned #000000 ABS"),
         ];
         for (typed, kept) in cases {
             let mut app = app();
@@ -470,7 +470,7 @@ mod tests {
     fn a_field_that_is_nothing_once_cleaned_is_refused() {
         for (name, material, said) in [
             (" ,, ", "PETG", "slot 2: a name is needed"),
-            ("Bone", "\n=#", "slot 2: a material is needed"),
+            ("Bone", "\n, ", "slot 2: a material is needed"),
         ] {
             let mut app = app();
             let before = read_back(&app);

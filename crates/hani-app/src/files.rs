@@ -977,8 +977,10 @@ pub(crate) mod tests {
             proptest::prop_assert!(!said.chars().any(unshowable), "{said:?}");
             // Whole when it fits, and otherwise full: an ellipsis and as
             // much of the end of the path as there is room for.
+            // A folder called "." is no part of it.
+            let whole: std::path::PathBuf = path.components().collect();
             let whole: String =
-                path.display().to_string().chars().filter(|&c| !unshowable(c)).collect();
+                whole.display().to_string().chars().filter(|&c| !unshowable(c)).collect();
             match whole.chars().count() <= MOST_SHOWN {
                 true => proptest::prop_assert_eq!(said, whole),
                 false => {

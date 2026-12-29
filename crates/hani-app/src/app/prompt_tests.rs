@@ -54,9 +54,9 @@ fn new_forgets_the_file_the_last_sculpt_came_from() {
 fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     let mut app = with_ball(10.0);
     resampled_to(&mut app, 0.5);
-    let at = centre_of_viewport();
-    let size = Vector::new(at.x * 2.0, at.y * 2.0);
-    update(&mut app, Message::Pointer(PointerEvent::Moved { position: at, size }));
+    let moved = PointerEvent::Moved { position: centre_of_viewport(), size: SIZE };
+    update(&mut app, Message::Pointer(moved));
+    assert!(app.hover.is_some(), "the pointer is not over the model");
     app.camera.distance *= 1.5;
     app.camera.yaw += 1.0;
     app.publish_camera();

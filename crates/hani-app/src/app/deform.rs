@@ -225,11 +225,16 @@ mod tests {
 
         update(&mut app, Message::Deform(DeformMessage::Kind(DeformKind::Bend)));
         update(&mut app, Message::Deform(DeformMessage::Amount(90.0)));
+        let how = app.deform.deformation();
+        let mut bent = app.doc.active_volume().deformed(how).expect("a bend");
         update(&mut app, Message::Deform(DeformMessage::Applied));
         assert!(app.status.starts_with("bent"), "{}", app.status);
         screen.draws(&mut app, "a bend");
-        let mut again = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
-        assert!(again.redistance().is_none(), "the bent field is no distance");
+        let differs =
+            |volume| hani_core::testing::voxels_that_differ(volume, app.doc.active_volume()).0;
+        assert!(differs(&bent) > 0, "a bend leaves a distance as it is");
+        bent.redistance().expect("a bend changes how steep the field is");
+        assert_eq!(differs(&bent), 0, "the bent field is no distance");
     }
 
     /// Issue 682: a body with no length along the axis is refused, in words,
