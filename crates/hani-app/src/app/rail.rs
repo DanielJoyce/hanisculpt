@@ -109,10 +109,17 @@ impl Hani {
                 // Back from Move or Paint to the brush that was in hand when
                 // the rail left it, whole, or the palette's first if there
                 // was none. See `app/brush_in_hand.rs`.
-                if matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint) {
+                if self.away_from_the_brush() {
                     let again = match self.rail_last_brush.clone() {
-                        Some((held, part)) => self.take_up_again(&held, part),
-                        None => self.update(Message::Studio(StudioMessage::PresetChosen(0))),
+                        (Some(held), part) => self.take_up_again(&held, part),
+                        (None, part) => {
+                            let first = Message::Studio(StudioMessage::PresetChosen(0));
+                            let first = self.update(first);
+                            if part.is_some() {
+                                self.add_changed(crate::message::AddMessage::Chosen(part));
+                            }
+                            first
+                        }
                     };
                     return iced::Task::batch([task, again]);
                 }
@@ -122,10 +129,20 @@ impl Hani {
                 // The shaping bench's brush in hand is kept, whole, for the
                 // Brush button to take up again. Paint's own brush is
                 // Paint's to keep (`app/brush_in_hand.rs`).
-                if !matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint)
+                if !self.away_from_the_brush()
                     && self.bench() == super::picture_in_hand::Bench::Shaping
                 {
-                    self.rail_last_brush = Some((self.brush_under(), self.inserts.what));
+                    // A part taken up again over Move or Paint has that
+                    // under it, which is no brush to come back to: the one
+                    // kept before it stays, now under this part.
+                    let under = self.brush_under();
+                    let held = if matches!(under.kind, BrushKind::Move | BrushKind::Paint) {
+                        let was = self.rail_last_brush.0.take();
+                        was.map(|was| super::brush_in_hand::Held { from: under.from, ..was })
+                    } else {
+                        Some(under)
+                    };
+                    self.rail_last_brush = (held, self.inserts.what);
                 }
                 let task = to_sculpt(self);
                 let kind = if chosen == Rail::Move { BrushKind::Move } else { BrushKind::Paint };
@@ -158,6 +175,12 @@ impl Hani {
                 }
             }
         }
+    }
+
+    /// Whether Move or Paint is in hand, and not a part over it, which is
+    /// the Brush button's own ([`Hani::rail_lit`]).
+    fn away_from_the_brush(&self) -> bool {
+        !self.inserting() && matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint)
     }
 
     /// The part in hand in Transform put down for another of its tools (the

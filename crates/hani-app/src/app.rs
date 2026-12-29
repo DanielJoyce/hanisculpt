@@ -923,7 +923,7 @@ pub struct Hani {
     /// The brush that was in hand when the rail went to Move or Paint,
     /// whole, with the part in hand over it if there was one, for its
     /// Brush button to take up again. See `app/rail.rs`.
-    rail_last_brush: Option<(brush_in_hand::Held, Option<Insert>)>,
+    rail_last_brush: (Option<brush_in_hand::Held>, Option<Insert>),
     /// The open workspace and what each remembers. See
     /// `app/workspace.rs`.
     desk: workspace::Desk,
@@ -2496,7 +2496,7 @@ impl Hani {
             preferences: false,
             preference_folds: Default::default(),
             puck_pressed: [None; crate::spacemouse::BUTTON_COUNT],
-            rail_last_brush: None,
+            rail_last_brush: (None, None),
             desk: workspace::Desk::default(),
             keeping: false,
             keys: keys::Keys::default(),

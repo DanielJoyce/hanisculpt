@@ -300,6 +300,11 @@ impl Hani {
             tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
         }
         tasks.push(self.take_up_again(&entering, part));
+        // A part taken up puts measuring down, and here it is Measure that
+        // the workspace was left with, over the part.
+        if tool == Rail::Measure && !self.measure.armed {
+            self.measure_changed(MeasureMessage::Armed(true));
+        }
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.
