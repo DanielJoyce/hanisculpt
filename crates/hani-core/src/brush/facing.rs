@@ -191,8 +191,8 @@ const LANDED: f32 = 0.25;
 fn takes(slope: Vec3, towards: Vec3) -> f32 {
     let along = slope.dot(towards);
     // Turned toward the stamp or side on, which is nearly all of them: no
-    // length is asked for.
-    if along >= 0.0 {
+    // length is asked for. Nor does a field that holds no number say anything.
+    if along >= 0.0 || along.is_nan() {
         return 1.0;
     }
     let cosine = along / slope.length().max(A_SLOPE);
