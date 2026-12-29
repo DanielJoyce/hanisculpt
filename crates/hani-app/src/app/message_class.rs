@@ -406,6 +406,7 @@ impl Message {
             // pointer moving, and writes nothing.
             Message::Wake
             | Message::CardLost
+            | Message::PageHidden
             | Message::CardBack
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)

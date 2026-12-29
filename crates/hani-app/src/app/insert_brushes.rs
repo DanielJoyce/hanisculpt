@@ -55,7 +55,7 @@ use iced::{Element, Length};
 use super::adding::{AddState, Insert, Setup};
 use super::insert_turn::{Pictured, Sheet};
 use super::library;
-use super::models::{self, Fineness, MOST_MODELS, Model, SIMPLE_SHAPES};
+use super::models::{self, MOST_MODELS, Model, SIMPLE_SHAPES};
 use super::presets::{Preset, Presets};
 use super::read_room::ReadRoom;
 use super::{Hani, MapName};
@@ -187,10 +187,9 @@ enum PictureOf {
     Kept(Hash),
 }
 
-/// The pictures drawn, each with the memory ceiling it was drawn under, or
-/// found to have none: a model kept as a project may be past another
-/// (`app/ceiling.rs`).
-type Drawn = HashMap<PictureOf, (Option<Handle>, u64)>;
+/// The pictures drawn, each with the memory ceiling it was drawn under: a
+/// model kept as a project may be past another (`app/ceiling.rs`).
+type Drawn = HashMap<PictureOf, (Handle, u64)>;
 
 fn pictures() -> std::sync::MutexGuard<'static, Drawn> {
     static PICTURES: LazyLock<Mutex<Drawn>> = LazyLock::new(Mutex::default);
@@ -208,7 +207,7 @@ pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
             Some(super::insert_turn::small_picture(&Pictured::Shape(form), &sheet))
         }
         Model::Kept(name) => {
-            let ready = models::ready(name, Fineness::Preview, room).ok()?;
+            let ready = models::ready_to_picture(name, room).ok()?;
             Some(super::insert_turn::small_picture(
                 &Pictured::Model(&ready.volume, ready.extent),
                 &sheet,
@@ -220,7 +219,8 @@ pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
 /// A model's picture, drawn the first time it is wanted and kept for the
 /// session by what the model is made of. A kept model's is drawn again when
 /// the memory ceiling has changed, so that one the ceiling refuses to set down
-/// shows no picture, and shows it once the ceiling is raised (issue 607).
+/// shows no picture, and shows it once the ceiling is raised (issue 607). One
+/// there was no room for is asked for again (`models::ready_to_picture`).
 fn picture(model: Model, room: ReadRoom) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
@@ -231,12 +231,11 @@ fn picture(model: Model, room: ReadRoom) -> Option<Handle> {
     if let Some((handle, ceiling)) = pictures().get(&key)
         && (matches!(key, PictureOf::BuiltIn(_)) || *ceiling == room.ceiling())
     {
-        return handle.clone();
+        return Some(handle.clone());
     }
-    let handle = picture_pixels(model, room)
-        .map(|pixels| Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, pixels));
+    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model, room)?);
     pictures().insert(key, (handle.clone(), room.ceiling()));
-    handle
+    Some(handle)
 }
 
 /// Ask for a file to be a model, and keep it. `None` when the dialog is

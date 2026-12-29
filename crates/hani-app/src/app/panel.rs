@@ -257,95 +257,11 @@ impl Hani {
         .spacing(theme::S3)
         .padding(theme::S3);
 
-        // **Above everything**, and it is the only card that can be. It is
-        // raised at startup before any other state can ask for a card, and
-        // reopened only from the Help menu, so nothing it could cover is
-        // waiting on an answer. Ranking it lower would let the unsaved-work
-        // prompt draw over a screen that has not been dismissed yet.
-        // A snip over everything, the window frozen under it. See
-        // `app/snip.rs`.
-        if let Some(over) = self.snip_overlay().or_else(|| self.snip_card()) {
-            return stack![body, over, self.resize_frame()].into();
-        }
-        // What waits long for a save. See `app/save_waits.rs`.
-        if let Some(card) = self.wait_card() {
+        // The topmost card, over everything and an open menu too: it is modal,
+        // and a menu drawn over it would be reachable while it is not. See
+        // `app/top_card.rs`.
+        if let Some((_, card)) = self.top_card_drawn() {
             return stack![body, card, self.resize_frame()].into();
-        }
-        if self.welcome {
-            return stack![body, self.welcome_card(), self.resize_frame()].into();
-        }
-
-        // The two cards of the menus, one rank down: each is raised only from
-        // a menu or a key, when no prompt is waiting. See `app/cards.rs`.
-        if self.shortcuts {
-            return stack![body, self.shortcuts_card(), self.resize_frame()].into();
-        }
-        // Help, as those. See `app/help.rs`.
-        if self.help.open {
-            return stack![body, self.help_card(), self.resize_frame()].into();
-        }
-        // About, as those. See `app/about.rs`.
-        if self.about_open {
-            return stack![body, self.about_card(), self.resize_frame()].into();
-        }
-        // The sculpts a browser keeps, and over them the question about a
-        // name that is taken. See `app/shelf.rs`.
-        if let Some(card) = self.taken_card() {
-            return stack![body, card, self.resize_frame()].into();
-        }
-        if self.shelf.open {
-            return stack![body, self.shelf_card(), self.resize_frame()].into();
-        }
-        if self.preferences {
-            return stack![body, self.preferences_card(), self.resize_frame()].into();
-        }
-        // The paint designer. See `app/designer.rs`.
-        if let Some(card) = self.designer_card() {
-            return stack![body, card, self.resize_frame()].into();
-        }
-
-        // The unsaved-work prompt outranks an open menu: it is modal, and a
-        // menu drawn over it would be reachable while the prompt is not.
-        if let Some(pending) = &self.confirm {
-            return stack![body, self.confirm_card(pending), self.resize_frame()].into();
-        }
-
-        // Same reasoning, one rank down: a delete asks about one body where the
-        // prompt above asks about the whole document, so losing the document
-        // outranks it. It cannot in practice be up at the same time as either
-        // of the two below, but the ordering is stated rather than assumed.
-        if let Some(pending) = &self.pending_delete {
-            return stack![body, self.delete_card(pending), self.resize_frame()].into();
-        }
-
-        // And the merge prompt, which asks the same question about the same
-        // kind of size. It cannot be up at the same time as the delete one --
-        // both are raised from a verb press and either returns before the
-        // other could be -- but the ordering is stated rather than assumed.
-        if let Some(pending) = &self.pending_merge {
-            return stack![body, self.merge_card(pending), self.resize_frame()].into();
-        }
-
-        // And the split preview, which is the same family again: one row is
-        // about to become several and the card is the only place the number is
-        // ever said. Below the merge card by the same argument -- neither can
-        // be up at once, and the order is stated rather than assumed.
-        if let Some(pending) = &self.pending_split {
-            return stack![body, self.split_card(pending), self.resize_frame()].into();
-        }
-
-        // Same reasoning, one rank down: the bug report is modal too, and it
-        // yields to the unsaved prompt because losing work outranks filing a
-        // report about it.
-        if let Some(draft) = &self.bug_report {
-            return stack![body, self.bug_report_card(draft), self.resize_frame()].into();
-        }
-
-        // And one rank below that. It only ever appears just after an import,
-        // when neither of the two above can be up, but the ordering is stated
-        // rather than assumed.
-        if let Some(up) = self.orient_prompt {
-            return stack![body, self.orient_prompt_card(up), self.resize_frame()].into();
         }
 
         match self.top_menu {
@@ -551,7 +467,7 @@ impl Hani {
     /// underneath. The card sits on it, centred, using `menu_card` rather than
     /// `overlay_card`: at 0.82 alpha over the translucent debug overlay neither
     /// was readable.
-    fn confirm_card(&self, pending: &super::PendingAction) -> Element<'_, Message> {
+    pub(super) fn confirm_card(&self, pending: &super::PendingAction) -> Element<'_, Message> {
         question_card(
             "Unsaved changes",
             // Names the document and the action, because "are you sure?" on
@@ -587,8 +503,20 @@ impl Hani {
     /// off the machine but the update button. The keys are there because
     /// there is no manual yet; they are deliberately few, and everything here
     /// is also discoverable in the interface.
-    fn welcome_card(&self) -> Element<'_, Message> {
+    pub(super) fn welcome_card(&self) -> Element<'_, Message> {
         self.welcome_card_in(super::in_browser::BROWSER)
+    }
+
+    /// A file of the recent list, for each of the two views of it: its tip,
+    /// and what a press does. The tip is the whole path, which neither view
+    /// has room for. One this build refused is greyed, and its tip says why
+    /// (issue 526).
+    pub(super) fn recent_row(&self, path: &std::path::Path) -> (String, Option<Message>) {
+        let shown = path.display();
+        match self.recent.refusal(path) {
+            Some(why) => (format!("{shown}\n{why}"), None),
+            None => (shown.to_string(), Some(Message::OpenRecent(path.to_path_buf()))),
+        }
     }
 
     /// [`Self::welcome_card`], in the browser build if `browser`: its two
@@ -671,12 +599,16 @@ impl Hani {
                         .map(|dir| dir.to_string_lossy().into_owned())
                         .unwrap_or_default(),
                 );
-                // The whole path on hover: the folder under the name is
-                // shortened to fit.
+                // The folder under the name is shortened to fit.
+                let (tip, open) = self.recent_row(path);
                 left = left.push(crate::ui::tip(
                     button(
                         column![
-                            text(name).size(theme::TEXT_SIZE).color(theme::TEXT),
+                            text(name).size(theme::TEXT_SIZE).color(if open.is_some() {
+                                theme::TEXT
+                            } else {
+                                theme::TEXT_MUTE
+                            }),
                             text(folder).size(theme::TEXT_SIZE_SMALL).color(theme::TEXT_DIM),
                         ]
                         .spacing(1),
@@ -689,8 +621,8 @@ impl Hani {
                         right: theme::S3,
                     })
                     .style(theme::tool_button)
-                    .on_press(Message::OpenRecent(path.clone())),
-                    path.display().to_string(),
+                    .on_press_maybe(open),
+                    tip,
                 ));
             }
         }
@@ -887,7 +819,10 @@ impl Hani {
     /// that -- so the whole body is on screen, scrollable, assembled by the
     /// same function that sends it. A summary of what is attached is a summary
     /// that goes out of date; this cannot.
-    fn bug_report_card<'a>(&'a self, draft: &'a super::BugReport) -> Element<'a, Message> {
+    pub(super) fn bug_report_card<'a>(
+        &'a self,
+        draft: &'a super::BugReport,
+    ) -> Element<'a, Message> {
         let payload = self.assemble_report();
         let ready = payload.is_some();
 
@@ -1073,14 +1008,14 @@ impl Hani {
                             .file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_else(|| path.display().to_string());
-                        // The whole path on hover, the entry being its name.
+                        let (tip, open) = self.recent_row(path);
                         assembled.push(crate::ui::side_tip(
                             button(text(label).size(theme::TEXT_SIZE_SMALL))
                                 .width(Length::Fill)
                                 .padding(theme::PAD_MENU_ITEM)
                                 .style(theme::section_heading)
-                                .on_press(Message::OpenRecent(path.clone())),
-                            path.display().to_string(),
+                                .on_press_maybe(open),
+                            tip,
                         ))
                     });
 
@@ -1181,7 +1116,7 @@ impl Hani {
                     "Undo",
                     "Ctrl Z",
                     "Take back the last change",
-                    self.history.can_undo().then_some(Message::Undo)
+                    self.can_undo().then_some(Message::Undo)
                 ),
                 keyed(
                     "Redo",
@@ -1346,10 +1281,11 @@ impl Hani {
                     // formatted one cannot outlive the call. The ordinal goes to
                     // the status line, where the outcome is already reported.
                     let revert: Element<'_, Message> = match self.crash_revert {
-                        Some(_) => entry(
+                        Some(_) => keyed(
                             "Go back to the previous build",
+                            "",
                             "Put back the build that ran before the last update",
-                            Message::UpdateRevertRequested,
+                            self.can_go_back().then_some(Message::UpdateRevertRequested),
                         ),
                         None => space::vertical().height(0).into(),
                     };
@@ -1796,7 +1732,7 @@ impl Hani {
     /// Modal, and on the same `modal_layer` as the unsaved-work prompt, for
     /// the reason documented there: a bare `stack!` layer in iced 0.14 lets
     /// clicks through to the sliders underneath.
-    fn orient_prompt_card(&self, up: hani_core::Facing) -> Element<'_, Message> {
+    pub(super) fn orient_prompt_card(&self, up: hani_core::Facing) -> Element<'_, Message> {
         type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
         let answer = |label: &'static str, what: &'static str, accept: bool, style: ButtonStyle| {
             crate::ui::tip(
@@ -3047,7 +2983,10 @@ impl Hani {
     /// a delete at or over it is exactly the delete that can be evicted before
     /// it can be undone. Modal on the same `modal_layer` as the unsaved-work
     /// prompt, for the reason documented there.
-    fn delete_card<'a>(&'a self, pending: &'a super::PendingDelete) -> Element<'a, Message> {
+    pub(super) fn delete_card<'a>(
+        &'a self,
+        pending: &'a super::PendingDelete,
+    ) -> Element<'a, Message> {
         type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
         let answer =
             |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {
@@ -3109,7 +3048,10 @@ impl Hani {
     /// whole of the one being merged down. A merge of two bodies that barely
     /// touch is nearly all the second number; one that fully overlaps is both,
     /// which is how it reaches six times the stroke budget.
-    fn merge_card<'a>(&'a self, pending: &'a super::PendingMerge) -> Element<'a, Message> {
+    pub(super) fn merge_card<'a>(
+        &'a self,
+        pending: &'a super::PendingMerge,
+    ) -> Element<'a, Message> {
         type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
         let answer =
             |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {
@@ -3183,7 +3125,10 @@ impl Hani {
     /// are specks" and "your document has room for nine more rows" send a
     /// reader to completely different remedies, and only the second one can be
     /// answered by tidying up and pressing again.
-    fn split_card<'a>(&'a self, pending: &'a super::PendingSplit) -> Element<'a, Message> {
+    pub(super) fn split_card<'a>(
+        &'a self,
+        pending: &'a super::PendingSplit,
+    ) -> Element<'a, Message> {
         type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
         let answer =
             |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {

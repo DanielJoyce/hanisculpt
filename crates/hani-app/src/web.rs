@@ -167,6 +167,27 @@ pub fn warn_on_leaving(warn: bool) {
     let _ = warn;
 }
 
+/// One `()` each time the page goes out of sight: another tab is shown, the
+/// browser is put down, or the page is being left. Natively none.
+pub fn hidings() -> iced::Subscription<()> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        iced::Subscription::run(|| {
+            let (mut sender, receiver) = iced::futures::channel::mpsc::channel(1);
+            // Full is one unread already, and gone is a page that is.
+            let told = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                let _ = sender.try_send(());
+            });
+            glue::hani_on_hidden(&told);
+            // Listened to for as long as the page is there.
+            told.forget();
+            receiver
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    iced::Subscription::none()
+}
+
 /// Whether the window's own buttons (minimise, maximise, close) are drawn.
 ///
 /// On the desktop, always. In a browser tab, never: the tab is the window,
@@ -383,8 +404,12 @@ export function hani_warn_on_leaving(warn) {
   window.removeEventListener("beforeunload", leaving);
   if (warn) { window.addEventListener("beforeunload", leaving); }
 }
+export function hani_on_hidden(told) {
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { told(); } });
+}
 "#)]
     extern "C" {
+        pub fn hani_on_hidden(told: &wasm_bindgen::closure::Closure<dyn FnMut()>);
         pub fn hani_store_put(
             name: &str,
             bytes: &[u8],

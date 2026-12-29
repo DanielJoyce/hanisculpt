@@ -198,7 +198,9 @@ is critical too."* Both are there.
   that has moved on when the copy is opened, it opens unsaved. A change made
   by another tab is not known until the next *Save*, so the sculpt may be
   marked saved here though that tab replaced or deleted it.
-- **Leaving the page** with work not saved makes the browser ask first.
+- **Leaving the page** with work not saved, or a stroke still being laid, makes
+  the browser ask first. A page that is hidden finishes such a stroke, as it
+  gets no frames to do it in (`Hani::page_hidden`, issue 669).
 
 Seen in headless Chromium on 2026-11-26, the site from
 `scripts/web-build.sh`: the starting ball kept (41,948,819 bytes in

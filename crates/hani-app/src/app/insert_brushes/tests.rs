@@ -178,7 +178,7 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     let item =
         library::library().find(library::Kind::Shape, model).expect("in the library").clone();
     assert_eq!(item.extension, models::HANI);
-    let ready = models::ready(model, Fineness::Preview, ROOMY).expect("made ready");
+    let ready = models::ready(model, models::Fineness::Preview, ROOMY).expect("made ready");
     assert!(same_field(&ready.volume, app.doc.active_volume()), "the field was not kept exactly");
     assert!(ready.volume.paint().is_empty(), "the paint was kept");
 
@@ -425,8 +425,8 @@ fn a_model_s_picture_is_drawn_from_it() {
 
 /// A picture of a model kept as a project goes by the ceiling as it is now:
 /// not shown once the ceiling is under what the model is charged, shown again
-/// when it is raised, and drawn once for as long as it does not change. So is
-/// the picture on its brush's button, which is bare without it (issue 607).
+/// when it is raised, and drawn once for as long as it does not change (issue
+/// 607).
 #[test]
 fn a_kept_model_s_pictures_follow_the_ceiling() {
     let mut app = app();
@@ -443,15 +443,6 @@ fn a_kept_model_s_pictures_follow_the_ceiling() {
     assert_eq!(shown(ROOMY), Some(high), "the picture was drawn twice");
     assert_eq!(shown(ReadRoom::under(1)), None, "a model past the ceiling shows its picture");
     assert!(shown(ROOMY).is_some(), "raised again, the ceiling shows no picture");
-
-    let line = "Pictured = brush:Draw, add:ball";
-    let mut preset = super::super::presets::Presets::parse(line).list.remove(0);
-    let button = |preset: &Preset, room| super::super::swatch::handle(preset, room).id();
-    assert_eq!(button(&preset, ROOMY), button(&preset, ReadRoom::under(1)), "a shape is no model");
-    preset.add.as_mut().expect("an insert brush").what = super::super::adding::Kind::Model(name);
-    let high = button(&preset, ROOMY);
-    assert_eq!(button(&preset, ROOMY), high, "the button was drawn twice");
-    assert_ne!(button(&preset, ReadRoom::under(1)), high, "a refused model stays on the button");
 }
 
 /// The pictures to look at: a row of models, written where

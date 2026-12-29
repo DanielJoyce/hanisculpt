@@ -44,7 +44,6 @@ use web_time::Instant;
 
 use super::Hani;
 use super::autosave::net_part;
-use super::lifecycle::close_the_window;
 use super::save_waits::PATIENCE;
 use super::writer::{Copied, Unsaved, Writing};
 use crate::files::Lock;
@@ -122,6 +121,12 @@ struct Lent {
     claim: Option<Arc<Lock>>,
     /// When the application started.
     since: Instant,
+    /// The executable, as it was found at the start. By now an update may
+    /// have been put in its place, and what the system then says this process
+    /// runs is a file that has moved (`update/apply.rs`, `Target`).
+    exe: Option<PathBuf>,
+    /// Whether the window is about to go: nothing is kept then, nor started.
+    leaving: bool,
 }
 
 thread_local! {
@@ -140,11 +145,16 @@ fn why(unsaved: &Unsaved) -> String {
 
 /// For the panic hook, on the thread that panicked, with the card lost: keep
 /// the work, and leave the report that `reported` makes of how that went.
-/// Whether to start again, or `None` where nothing was lent and this is a
-/// panic like any other.
-pub(crate) fn rescue(reported: impl FnOnce(Result<(), String>)) -> Option<bool> {
-    let Lent { work, claim, since } =
+/// What to start again, if anything, or `None` where nothing was lent and this
+/// is a panic like any other. With the window on its way out there is nothing
+/// to keep, to report or to start: the person closed it, or a new build runs
+/// already, which a second one would take for dead (`app/restart.rs`).
+pub(crate) fn rescue(reported: impl FnOnce(Result<(), String>)) -> Option<Option<PathBuf>> {
+    let Lent { work, claim, since, exe, leaving } =
         LENT.try_with(|lent| lent.try_borrow_mut().ok()?.take()).ok()??;
+    if leaving {
+        return Some(None);
+    }
     let kept = match work {
         None => Ok(()),
         // On a thread of its own, so that a second panic is an answer and not
@@ -157,7 +167,7 @@ pub(crate) fn rescue(reported: impl FnOnce(Result<(), String>)) -> Option<bool> 
         claim.let_go();
     }
     reported(kept);
-    Some(since.elapsed() >= SOON)
+    Some(exe.filter(|_| since.elapsed() >= SOON))
 }
 
 /// What this module keeps between messages.
@@ -184,7 +194,14 @@ impl Hani {
     /// it until the next change.
     pub(super) fn lend_the_document(&self) {
         if let Some(since) = self.lost_card.lends_since {
-            LENT.set(Some(Lent { work: self.unsaved_work(), claim: self.net.lock(), since }));
+            let leaving = self.is_leaving();
+            LENT.set(Some(Lent {
+                work: if leaving { None } else { self.unsaved_work() },
+                claim: self.net.lock(),
+                since,
+                exe: self.exe.as_ref().map(|target| target.path.clone()),
+                leaving,
+            }));
         }
     }
 
@@ -209,6 +226,10 @@ impl Hani {
     /// opened again, on a new device.
     pub(super) fn card_lost(&mut self) -> Task<Message> {
         crate::card::seen_to();
+        // The window is on its way out, and what was in it is answered for.
+        if self.is_leaving() {
+            return self.leave();
+        }
         // The button's release would go to a window that is not there.
         let paid = self.end_gestures();
         // Nothing else writes the net after this. A save under way is let
@@ -221,7 +242,7 @@ impl Hani {
         let again = self.lost_card.last.replace(Instant::now());
         if again.is_some_and(|last| last.elapsed() < SOON) {
             crate::crash::report_a_lost_card(&self.places, "it was lost again at once", kept);
-            return paid.chain(close_the_window());
+            return paid.chain(self.leave());
         }
         paid.chain(window::latest().and_then(open_again))
     }

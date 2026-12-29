@@ -83,6 +83,7 @@ fn a_close_that_waits_long_can_go_ahead() {
         let mut it = Running::new("close-anyway");
         let path = it.path.clone();
         it.app.write_autosave();
+        let net = it.app.net.written().expect("an autosave file").to_path_buf();
         let held = HeldBack::of(&it.app);
         if road.starts_with("the prompt") {
             it.app.project_path = Some(path.clone());
@@ -98,7 +99,7 @@ fn a_close_that_waits_long_can_go_ahead() {
         a_long_wait(&mut it);
         assert!(answered(&mut it, WaitChoice::GoOn), "{road}: the window did not close");
         assert!(!path.exists(), "{road}: the disk came back by itself");
-        assert!(wrote_a_net(&it.app), "{road}: the net went, with the save not down");
+        assert!(net.is_file(), "{road}: the net went, with the save not down");
         the_disk_is_back(&it, held);
     }
 }
@@ -348,6 +349,7 @@ fn a_net_that_fails_as_an_update_closes_is_told_of() {
 fn a_close_gives_up_on_an_autosave_that_is_stuck() {
     let mut it = Running::new("close-autosave-stuck");
     it.app.write_autosave();
+    let net = it.app.net.written().expect("an autosave file").to_path_buf();
     let held = HeldBack::of(&it.app);
     // So that a close that waits for it fails below, and does not hang.
     std::thread::spawn(move || {
@@ -357,6 +359,6 @@ fn a_close_gives_up_on_an_autosave_that_is_stuck() {
     let _ = it.app.begin_autosave();
     it.send(Message::CloseRequested(iced::window::Id::unique()));
     let task = it.app.update(Message::ConfirmAnswered(ConfirmChoice::Discard));
-    assert!(wrote_a_net(&it.app), "the disk was waited for to its end");
+    assert!(net.is_file(), "the disk was waited for to its end");
     assert_eq!(answers_of(task).len(), 1, "the window did not close");
 }

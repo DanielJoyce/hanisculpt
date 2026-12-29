@@ -8,13 +8,6 @@
 use super::let_go::LetGoFor;
 use super::*;
 
-/// Close the window there is. It may not be the one that was asked to close:
-/// that one is gone if the graphics card was lost while the question was up,
-/// and another is open in its place (`app/lost_card.rs`).
-pub(super) fn close_the_window() -> Task<Message> {
-    iced::window::latest().and_then(iced::window::close)
-}
-
 impl Hani {
     /// What the sculpt is called, for the window title and the header.
     ///
@@ -152,7 +145,7 @@ impl Hani {
     /// or a kill does not either, and leaves the net.
     pub(super) fn close_for_good(&mut self) -> Task<Message> {
         self.clear_autosave();
-        close_the_window()
+        self.leave()
     }
 
     /// Do `action`, or ask first if there is work to lose.

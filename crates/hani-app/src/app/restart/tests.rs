@@ -282,7 +282,7 @@ fn a_new_build_that_was_started_is_not_started_again() {
     ] {
         closes(&mut app, message);
         assert_eq!(started.get(), 1, "{late} started it again");
-        assert_eq!(app.restart.install, Install::Started, "{late}");
+        assert_eq!(app.restart.install, Install::Leaving, "{late}");
     }
     let (label, action) = app.update_button().expect("a button");
     assert!(action.is_none(), "{label} can be pressed");
@@ -367,7 +367,7 @@ fn going_back_names_and_skips_the_build_it_takes_out() {
         (in_place, Some((2, "went back from build 2, and the next start uses this build"))),
         (Install::None, Some((1, "went back from build 1: restart HaniSculpt to use it"))),
         (under_way, None),
-        (Install::Started, None),
+        (Install::Leaving, None),
     ] {
         let scratch = Scratch::new("restart-go-back");
         let mut app = app_over(scratch.places());
@@ -383,6 +383,7 @@ fn going_back_names_and_skips_the_build_it_takes_out() {
         app.update_settings.skip_build = None;
         app.restart.install = install.clone();
 
+        assert_eq!(app.can_go_back(), out.is_some(), "{install:?}: Help's entry");
         app.go_back(Some(kept));
 
         let skipped = app.update_settings.skip_build;
@@ -393,6 +394,10 @@ fn going_back_names_and_skips_the_build_it_takes_out() {
                 assert_file_holds(&target.path, b"old", "the target");
                 assert!(!marker.exists(), "{install:?}: the marker is left");
                 assert_eq!(app.restart.install, Install::None);
+                // Build 2 is on offer: gone with the build that is skipped.
+                let offers = out.is_some_and(|(build, _)| build != 2);
+                assert_eq!(app.offer.is_some(), offers, "{install:?}: the offer");
+                assert_eq!(app.downloaded_update.is_some(), offers, "{install:?}: the download");
             }
             None => {
                 assert_file_holds(&target.path, b"new", "the target");
@@ -402,4 +407,85 @@ fn going_back_names_and_skips_the_build_it_takes_out() {
             }
         }
     }
+}
+
+/// A quit while an update installs does what was asked and no more, however it
+/// is answered: it closes once, starts nothing, and writes no net afterwards
+/// (issues 823, 580).
+#[test]
+fn a_quit_while_an_update_installs_starts_nothing() {
+    for choice in [ConfirmChoice::Save, ConfirmChoice::Discard] {
+        // The install ends after the quit, or while its question is up.
+        for early in [false, true] {
+            let scratch = Scratch::new("restart-quit");
+            let (mut app, started) = installing(&scratch);
+            app.project_path = Some(scratch.join("sculpt.hani"));
+            work(&mut app);
+            let case = format!("{choice:?}, the install over early: {early}");
+            assert!(!closes(&mut app, Message::CloseRequested(Id::unique())), "{case}");
+            if early {
+                assert!(!ends(&mut app), "{case}: the install's end closed the window");
+            }
+            assert!(matches!(app.confirm, Some(PendingAction::Quit(_))), "{case}");
+            assert!(closes(&mut app, Message::ConfirmAnswered(choice)), "{case}: {}", app.status);
+            if !early {
+                assert!(!ends(&mut app), "{case}: closed twice");
+            }
+            closes(&mut app, Message::UpdateInstallRequested(Id::unique()));
+            assert_eq!(started.get(), 0, "{case}: the new build was started");
+            assert!(app.net.written().is_none(), "{case}: a net may still be written");
+            assert_eq!(scratch.join("sculpt.hani").is_file(), choice == ConfirmChoice::Save);
+        }
+    }
+}
+
+/// The process waits for an install that is under way, whether its task ends
+/// or is let fall with the window, and no longer than it is told.
+#[test]
+fn the_end_of_the_process_waits_for_an_install() {
+    for runs in [true, false] {
+        let scratch = Scratch::new("restart-waits");
+        let mut app = app_over(scratch.places());
+        with_an_update(&mut app, &scratch);
+        let installs: &'static Installs = Box::leak(Box::default());
+        app.restart.installs = installs;
+        assert!(installs.wait(Duration::ZERO), "it waits for nothing");
+        let install = app.update(Message::UpdateInstallRequested(Id::unique()));
+        assert!(!installs.wait(Duration::ZERO), "an install under way is not waited for");
+        std::thread::scope(|threads| {
+            let waits = threads.spawn(|| installs.wait(AT_THE_END));
+            if runs {
+                run_all(&mut app, [install]);
+            } else {
+                drop(install);
+            }
+            assert!(waits.join().expect("the wait"), "it is waited for after its end");
+        });
+    }
+}
+
+/// The document is taken out of the marker of a build that did not start, so
+/// that a start of it by hand, some time later, does not open it.
+#[test]
+fn a_new_build_that_will_not_start_is_told_of_no_document() {
+    let scratch = Scratch::new("restart-no-resume");
+    let (mut app, _) = installing(&scratch);
+    app.project_path = Some(scratch.join("sculpt.hani"));
+    let target = app.exe.clone().expect("a target");
+    let marker = apply::marker_path(&target).expect("a test's state folder");
+    let pending = Pending { build: 2, attempt: 0, resume: None, path: target.path.clone() };
+    apply::write_marker(&marker, &pending).expect("the marker");
+    let read = |marker: &Path| {
+        apply::marker_from(&std::fs::read_to_string(marker).expect("the marker")).expect("whole")
+    };
+    let seen = Rc::new(RefCell::new(None));
+    let (sees, at) = (Rc::clone(&seen), marker.clone());
+    app.restart.start = Box::new(move |_| {
+        *sees.borrow_mut() = read(&at).resume;
+        Err(Refused { error: std::io::ErrorKind::PermissionDenied.into(), tries: 3 })
+    });
+    assert!(!ends(&mut app), "the window closed with nothing started");
+    assert_eq!(*seen.borrow(), app.project_path, "the build tried was not told");
+    assert_eq!(read(&marker), pending, "the marker still names the document");
+    let _ = std::fs::remove_file(&marker);
 }

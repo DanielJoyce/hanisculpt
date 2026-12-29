@@ -6,6 +6,7 @@
 
 use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
+use super::top_card::TopCard;
 use super::*;
 use crate::pen::DeviceButtons;
 use hani_core::mask_stroke::MaskStroke;
@@ -209,15 +210,14 @@ impl Hani {
     }
 
     /// What a button of the puck, the pen or the tablet does as it is
-    /// pressed now: one answer for all of them, asked of the same list of
-    /// cards as the keys and the pointer ([`Hani::modal_open`]).
+    /// pressed now: one answer for all of them, asked of the same order of
+    /// cards as the keys and the pointer ([`Hani::top_card`]). A row is lit
+    /// where it is seen: not under a card that is over Preferences.
     pub(super) fn device_buttons(&self) -> DeviceButtons {
-        if self.preferences {
-            DeviceButtons::Light
-        } else if self.modal_open() {
-            DeviceButtons::Nothing
-        } else {
-            DeviceButtons::Act
+        match self.top_card() {
+            Some(TopCard::Preferences) => DeviceButtons::Light,
+            Some(_) => DeviceButtons::Nothing,
+            None => DeviceButtons::Act,
         }
     }
 
@@ -344,28 +344,7 @@ impl Hani {
     /// take the pointer: **split this function in two at that point rather than
     /// widening it and quietly killing the drag.**
     pub(super) fn modal_open(&self) -> bool {
-        self.welcome
-            || self.preferences
-            || self.shortcuts
-            // See `app/help.rs`.
-            || self.help.open
-            // See `app/about.rs`.
-            || self.about_open
-            // See `app/shelf.rs`.
-            || self.shelf.open
-            || self.shelf.asks()
-            // See `app/snip.rs`.
-            || self.snipping()
-            || self.confirm.is_some()
-            // See `app/save_waits.rs`.
-            || self.offers_to_go_on()
-            || self.orient_prompt.is_some()
-            || self.bug_report.is_some()
-            || self.pending_delete.is_some()
-            || self.pending_merge.is_some()
-            || self.pending_split.is_some()
-            // See `app/designer.rs`.
-            || self.painting.designer.is_some()
+        self.top_card().is_some()
     }
 
     /// What a key press means, now that nothing in the widget tree wanted it.
@@ -386,51 +365,7 @@ impl Hani {
             // report, and that is on purpose -- the card holds a description
             // the user typed, and throwing it away on a stray Escape is the
             // same class of loss the confirm prompt exists to prevent.
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => {
-                // A snip being chosen, over everything. See `app/snip.rs`.
-                if self.snip_escaped() {
-                    return Task::none();
-                }
-                // What waits for a save, over the rest.
-                if self.offer_escaped() {
-                    return Task::none();
-                }
-                // The welcome screen first, and unlike the bug report it DOES
-                // go on Escape: it holds nothing the user typed, so there is
-                // nothing to lose by dismissing it, and a modal with no
-                // keyboard exit is the one thing worse than no modal.
-                if self.welcome {
-                    self.welcome = false;
-                    return Task::none();
-                }
-                // Of two cards that are open, the one that is drawn: this is
-                // the order of `view` in `app/panel.rs`. The keys first,
-                // which hold nothing typed either.
-                if std::mem::take(&mut self.shortcuts) {
-                    return Task::none();
-                }
-                // Help, as those. See `app/help.rs`.
-                if self.help_escaped() {
-                    return Task::none();
-                }
-                // About, as those. See `app/about.rs`.
-                if self.about_escaped() {
-                    return Task::none();
-                }
-                // A taken name: back to it, which writes nothing. It is over
-                // the browser's card, which is next. See `app/shelf.rs`.
-                if self.shelf.asks() {
-                    return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
-                }
-                if self.shelf_escaped() {
-                    return Task::none();
-                }
-                // Preferences, under those two.
-                if std::mem::take(&mut self.preferences) {
-                    return Task::none();
-                }
-                self.update(Message::MenuClosed)
-            }
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => self.escaped(),
             iced::keyboard::Key::Character(character) => {
                 // THE keyboard modal guard. Everything a shortcut can reach --
                 // undo, the mirror planes, the brush numbers -- edits the

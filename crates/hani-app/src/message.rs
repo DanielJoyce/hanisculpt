@@ -1614,6 +1614,9 @@ pub enum Message {
     Wake,
     /// The graphics device is gone. See `app/lost_card.rs`.
     CardLost,
+    /// The page is out of sight: another tab is shown, or it is being left.
+    /// Only in a browser. See `web::hidings`.
+    PageHidden,
     /// The window is open again, on a new device.
     CardBack,
     BrushKindChanged(BrushKind),

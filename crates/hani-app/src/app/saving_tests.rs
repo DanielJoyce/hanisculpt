@@ -547,43 +547,54 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
     );
 }
 
-/// A crash net whose paint would take more memory than a document may is
-/// refused by Recover by the same road as Open, with the paint named; the
-/// document on screen is left as it was (issue 529). Its paint says it holds
-/// four thousand million bricks, which the reader refuses before it makes
-/// one. That may be damage, but a refusal for want of memory cannot tell, so
-/// the net is kept and offered still (issue 757).
+/// A crash net that says it holds more bricks than its file has bytes for, of
+/// the body or of paint, is damaged and not large (issue 824): no memory would
+/// open it, so it is refused by the same road as Open, and set aside as any
+/// damaged one is. The document on screen is left as it was (issue 529).
 #[test]
-fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
-    let directory = Scratch::new("autosave-past-the-ceiling");
-    let places = crate::paths::Places::under(&directory);
-    let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
+fn an_autosave_that_claims_more_than_the_file_has_is_set_aside_as_damaged() {
+    type Claim = fn(&mut Vec<u8>);
+    let bodies: Claim = |net| {
+        // The count of the one body there is, after the table of nodes.
+        assert_eq!(net[60..64], 1_u32.to_le_bytes(), "the fixture holds one body");
+        net[108..116].copy_from_slice(&(1_u64 << 40).to_le_bytes());
+    };
+    let paint: Claim = |net| {
+        net.extend_from_slice(b"HANIPAIN");
+        net.extend_from_slice(&8_u64.to_le_bytes());
+        net.extend_from_slice(&1_u32.to_le_bytes());
+        net.extend_from_slice(&u32::MAX.to_le_bytes());
+    };
+    let claims = [(bodies, "the file ends part way through"), (paint, "its paint cannot be read")];
+    for (claim, said) in claims {
+        let directory = Scratch::new("autosave-absurd-claim");
+        let places = crate::paths::Places::under(&directory);
+        let path = places.state_file("autosave.hani").expect("a test's state folder");
 
-    let mut saver = app_with_unsaved_work();
-    saver.net = crate::app::net::Net::at(path.clone());
-    saver.write_autosave();
-    let mut net = std::fs::read(&path).expect("the autosave should be there");
-    let mut paint = 1_u32.to_le_bytes().to_vec();
-    paint.extend(u32::MAX.to_le_bytes());
-    net.extend_from_slice(b"HANIPAIN");
-    net.extend_from_slice(&(paint.len() as u64).to_le_bytes());
-    net.extend_from_slice(&paint);
-    std::fs::write(&path, &net).expect("write failed");
-    drop(saver);
+        let mut saver = app_with_unsaved_work();
+        saver.net = crate::app::net::Net::at(path.clone());
+        saver.write_autosave();
+        let mut net = std::fs::read(&path).expect("the autosave should be there");
+        claim(&mut net);
+        std::fs::write(&path, &net).expect("write failed");
+        drop(saver);
 
-    let mut app = app_over(places);
-    let before = app.doc.body_count();
-    update(&mut app, Message::RecoverAutosave);
-    assert!(
-        app.status.starts_with("could not read ")
-            && app.status.contains(": with its paint it comes to ")
-            && app.status.ends_with("; an autosave from a previous session is in File > Recover"),
-        "the refusal said: {}",
-        app.status
-    );
-    assert_eq!(std::fs::read(&path).ok(), Some(net), "the net was not kept as it was");
-    assert_eq!(app.doc.body_count(), before, "a refused net put something in the document");
-    assert!(!app.unsaved, "a refused net marked the document as changed");
+        let mut app = app_over(places);
+        let before = digest(&app);
+        update(&mut app, Message::RecoverAutosave);
+        let aside = path.with_file_name("autosave-unreadable-1.hani");
+        assert!(
+            app.status.starts_with("could not read ")
+                && app.status.contains(said)
+                && app.status.ends_with(&format!("; kept as {}", crate::files::shown_path(&aside))),
+            "{said}: the refusal said: {}",
+            app.status
+        );
+        assert_eq!(std::fs::read(&aside).ok(), Some(net), "{said}: it was not kept as it was");
+        assert!(!path.exists() && app.net.read().is_none(), "{said}: it is offered still");
+        assert_eq!(digest(&app), before, "{said}: it put something in the document");
+        assert!(!app.unsaved, "{said}: it marked the document as changed");
+    }
 }
 
 #[test]

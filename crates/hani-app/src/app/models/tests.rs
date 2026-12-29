@@ -405,7 +405,8 @@ fn a_model_past_the_ceiling_is_refused_with_both_numbers() {
     // One copy is kept whatever ceilings it is read under: at the byte it is
     // charged it is handed back, and one under that it is not.
     let hash = Hash::of(&bytes);
-    let doc = hani_core::project::read_under(&mut &bytes[..], ROOMY.ceiling()).expect("read").0;
+    let doc =
+        hani_core::project::read_under(&mut &bytes[..], None, ROOMY.ceiling()).expect("read").0;
     let charged = hani_core::project::charged(&doc);
     let held = times_made(hash);
     for ceiling in [charged, charged + 1, ROOMY.ceiling() - 1] {

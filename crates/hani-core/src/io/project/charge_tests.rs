@@ -9,12 +9,12 @@ use proptest::prelude::*;
 
 use super::charge::{BrickOf, Charge};
 use super::{
-    Charged, MAX_DOCUMENT_BYTES, Progress, ProjectError, ProjectState, Result, Section, charged,
-    charged_body, read_within, refuse_bytes, write,
+    Charged, MAX_DOCUMENT_BYTES, Progress, ProjectError, ProjectState, Result, Section, Source,
+    charged, charged_body, read_within, refuse_bytes, write,
 };
 use crate::body::Document;
-use crate::brick::BrickCoord;
-use crate::mask::MaskBrick;
+use crate::brick::{Brick, BrickCoord};
+use crate::mask::{MaskBrick, MaskField};
 use crate::paint::field::PaintBrick;
 use crate::paint::layers::{Blend, LayerMeta};
 use crate::testing::Noise;
@@ -37,7 +37,8 @@ fn written(doc: &Document, state: &ProjectState) -> Vec<u8> {
 /// The file read under `limit`, and what the read charged.
 fn read_under(bytes: &[u8], limit: u64) -> (Result<(Document, ProjectState)>, u64) {
     let mut charge = Charge::under(limit);
-    let read = read_within(&mut &bytes[..], &mut Progress::default(), &mut charge);
+    let mut input = Source { input: &mut &bytes[..], left: None };
+    let read = read_within(&mut input, &mut Progress::default(), &mut charge);
     (read, charge.total())
 }
 
@@ -91,16 +92,25 @@ fn a_file_whose_layers_would_pass_the_ceiling_is_refused_by_its_layers() {
     assert_refused_at(read_under(&bytes, limit), Section::Layers, limit);
 }
 
-/// A count no ceiling could hold is refused by the ceiling as soon as it is
-/// read, before a brick is: eight bytes that claim four thousand million
-/// bricks are too much paint, not a section cut short.
+/// A count is held to its section and to the ceiling as soon as it is read,
+/// before a brick is. Eight bytes that claim four thousand million bricks are
+/// a section cut short, and not too much paint (issue 824); a hundred bricks
+/// that are all there are too much for a ceiling with room for fifty, and
+/// none of them is charged.
 #[test]
-fn a_paint_count_past_the_ceiling_is_refused_before_a_brick_is_read() {
+fn a_paint_count_is_held_to_its_section_and_then_to_the_ceiling() {
     let doc = small_doc();
-    let limit = bodies_of(&doc) + 50 * BrickOf::Paint.bytes(true);
+    let limit = bodies_of(&doc) + 50 * BrickOf::Paint.bytes(false);
     let claim = [1u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat();
     let bytes = with(written(&doc, &ProjectState::default()), Section::Paint, &claim);
-    assert_refused_at(read_under(&bytes, limit), Section::Paint, limit);
+    let why = read_under(&bytes, limit).0.err().expect("a claim of so much was read");
+    assert!(matches!(why, ProjectError::UnreadableSection(Section::Paint)), "{why:?}");
+
+    let hundred = paint_section(&[100], UNIFORM);
+    let bytes = with(written(&doc, &ProjectState::default()), Section::Paint, &hundred);
+    let (read, charged) = read_under(&bytes, limit);
+    assert_eq!(charged, bodies_of(&doc), "a brick was read");
+    assert_refused_at((read, charged), Section::Paint, limit);
 }
 
 /// The charge is what each brick costs, to the byte: 64 bricks of runs
@@ -452,6 +462,73 @@ fn build(bodies: &[Drawn]) -> Document {
         }
     }
     doc
+}
+
+/// A count or a length that needs more bytes than its file has left is
+/// damage, whichever stream it heads and whichever bit of it went: the file
+/// is said to be cut short, and not to be a sculpt too large for the ceiling,
+/// which would be whole (issue 824). Read with no length known, it is the
+/// ceiling's still. And the file as it was opens with its length known.
+#[test]
+fn a_claim_the_file_has_no_bytes_for_is_damage() {
+    let mut doc = small_doc();
+    let body = doc.active();
+    let volume = doc.volume_mut(body).expect("the body");
+    volume.edit_mask(IVec3::splat(-20), IVec3::splat(20), |_, _, _| 200);
+    volume.edit_paint(IVec3::splat(-20), IVec3::splat(20), |_, _, _, _| [9, 8, 7, 255]);
+    let volume = doc.volume(body).expect("the body");
+    let mask_bricks = volume.mask().brick_coords().count() as u64;
+    let bytes = written(&doc, &ProjectState::default());
+    let whole =
+        |bytes: &[u8], length| super::read_under(&mut &bytes[..], length, MAX_DOCUMENT_BYTES);
+    let length = Some(bytes.len() as u64);
+    assert!(whole(&bytes, length).is_ok(), "the fixture does not open with its length known");
+
+    let word_at = |word: u64, from: usize| {
+        let found = bytes[from..].windows(8).position(|eight| eight == word.to_le_bytes());
+        from + found.expect("the count is in the file")
+    };
+    let field = 60 + 8 + 40;
+    assert_eq!(word_at(volume.brick_count() as u64, field), field, "the header has another size");
+    let tag = Section::Paint.tag();
+    let paint = bytes.windows(8).position(|eight| eight == tag).expect("a paint section") + 8;
+    let claims = [("field", field), ("mask", word_at(mask_bricks, field + 8)), ("paint", paint)];
+    for (what, at) in claims {
+        for bit in [28, 40, 63] {
+            let mut damaged = bytes.clone();
+            damaged[at + bit / 8] ^= 1 << (bit % 8);
+            let why = whole(&damaged, length).err().expect("a claim of so much was read");
+            assert!(matches!(why, ProjectError::Truncated), "{what}, bit {bit}: {why:?}");
+            let (unmeasured, _) = read_under(&damaged, MAX_DOCUMENT_BYTES);
+            let why = unmeasured.err().expect("a claim of so much was read");
+            assert!(
+                matches!(why, ProjectError::TooMuchData { .. } | ProjectError::Truncated),
+                "{what}, bit {bit}, with no length: {why:?}"
+            );
+        }
+    }
+}
+
+/// A body and a mask of nothing but uniform bricks, the least a brick takes
+/// in a file, open with the length known: a claim held to a byte more a brick
+/// would refuse a whole file.
+#[test]
+fn a_file_of_the_smallest_bricks_there_are_opens() {
+    let mut volume = Volume::new(0.5);
+    let mut mask = MaskField::default();
+    for x in 0..40 {
+        let coord = BrickCoord(IVec3::new(x, 0, 0));
+        volume.insert_brick(coord, Brick::Uniform(-1.0));
+        mask.restore_brick(coord, Some(MaskBrick::Uniform(200)));
+    }
+    volume.replace_mask(mask);
+    let bytes = written(&Document::from_volume(volume), &ProjectState::default());
+    // The header, the one row, two counts and the mask's flags, and the
+    // bricks.
+    assert_eq!(bytes.len(), 60 + 8 + 40 + 8 + 9 + 40 * 17 + 40 * 14, "they are not uniform");
+    let length = Some(bytes.len() as u64);
+    let read = super::read_under(&mut &bytes[..], length, MAX_DOCUMENT_BYTES);
+    assert!(read.is_ok(), "{:?}", read.err());
 }
 
 proptest! {

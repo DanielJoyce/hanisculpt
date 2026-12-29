@@ -191,7 +191,7 @@ impl Hani {
                     self.leave_to_the_host();
                     return flushed;
                 }
-                flushed.chain(super::lifecycle::close_the_window())
+                flushed.chain(self.leave())
             }
         }
     }

@@ -281,8 +281,9 @@ impl Hani {
     /// net begun (none is due while it is written), and then heard of or put
     /// off (`last_autosave`, `last_activity`), the lights kept (`changed`
     /// cleared), the card of what waits for a save up, and then answerable
-    /// (`app/save_waits.rs`), a lit row gone out (only rows still to come
-    /// count), a picture settled (then a frame's to ask for). The clock does not ring
+    /// (`app/save_waits.rs`), a sculpt to open again tried (`app/resume.rs`),
+    /// a lit row gone out (only rows still to come count), a
+    /// picture settled (then a frame's to ask for). The clock does not ring
     /// twice for one deadline (`app/clock.rs`, `rung`), so a source that
     /// stayed at a deadline already rung would hide every later one behind
     /// it.
@@ -307,11 +308,17 @@ impl Hani {
         let settling =
             (self.thumbnails && self.thumbs.next_stale().is_some() && !self.thumbs.settled())
                 .then(|| self.thumbs.settles_at());
-        [self.autosave_due(), self.lighting_kept_at(), settling, self.offer_due_at()]
-            .into_iter()
-            .flatten()
-            .chain(lit)
-            .min()
+        [
+            self.autosave_due(),
+            self.lighting_kept_at(),
+            settling,
+            self.offer_due_at(),
+            self.resume_due(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(lit)
+        .min()
     }
 
     /// Frames while they are wanted, and in place for the window's life
@@ -335,6 +342,7 @@ impl Hani {
             self.spacemouse.wakes().map(|()| Message::Wake),
             self.tablet.wakes().map(|()| Message::Wake),
             crate::card::losses().map(|()| Message::CardLost),
+            crate::web::hidings().map(|()| Message::PageHidden),
         ];
         if frames {
             subscriptions.push(iced::window::frames().map(|_| Message::Frame));
@@ -363,6 +371,7 @@ impl Hani {
         self.phases.leave(timed);
         self.keep_lighting_when_still();
         self.offer_to_go_on(Instant::now());
+        self.go_on_with_the_resume(Instant::now());
         autosaved
     }
 
