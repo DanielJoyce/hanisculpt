@@ -454,10 +454,12 @@ proptest! {
                     let name = &before[at % before.len()].0.name;
                     let typed = if capitals { name.to_uppercase() } else { name.clone() };
                     keep_as(&mut app, bar, typed);
-                    prop_assert_eq!(
-                        &app.status,
-                        &format!("there is a brush called {name} already")
-                    );
+                    let refused = if app.keeps_here() {
+                        format!("there is a brush called {name} already")
+                    } else {
+                        "a brush kept in Transform is one that adds".to_string()
+                    };
+                    prop_assert_eq!(&app.status, &refused);
                     Message::Keep(KeepMessage::SaveAsClosed)
                 }
             };

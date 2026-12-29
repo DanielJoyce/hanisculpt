@@ -539,7 +539,8 @@ fn a_kept_brush_forgotten_while_away() {
     set(&mut app, StudioMessage::PresetRemoved(mine));
     assert!(app.studio.presets.palette().iter().all(|(preset, _)| preset.name != "My clay"));
     enter(&mut app, Workspace::Sculpt);
-    assert_eq!(whole(&app), left, "forgotten");
+    // All but the name, which another brush may now be given.
+    assert_eq!(whole(&app), Whole { from: None, ..left }, "forgotten");
     assert_eq!(changed_from(&app).as_deref(), Some("Clay"));
 }
 

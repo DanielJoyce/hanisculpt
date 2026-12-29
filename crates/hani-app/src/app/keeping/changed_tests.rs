@@ -239,7 +239,7 @@ fn a_size_the_application_set_is_not_a_change() {
         studio(&mut app, StudioMessage::LazyChanged(8.0));
         save(&mut app);
         assert_eq!(says(&app, name), kept, "{name} {saved:?}, scaled and saved");
-        size(&mut app, 3.0);
+        size(&mut app, 3.7);
         app.set_working_size(60.0);
         assert_eq!(save_over(&app).as_deref(), Some(name), "changed, and then scaled");
 
@@ -271,14 +271,14 @@ fn a_brush_saved_is_as_if_taken_up_then() {
     assert_eq!(save_over(&app).as_deref(), Some("Clay"));
     size(&mut app, 4.5);
     let clay = at(&app, "Clay");
-    for away in [Rail::Brush, Rail::Move, Rail::Paint] {
+    for (away, new) in [(Rail::Brush, 6.0), (Rail::Move, 7.0), (Rail::Paint, 8.0)] {
         update(&mut app, Message::RailChosen(away));
         studio(&mut app, StudioMessage::PresetRemoved(clay));
         update(&mut app, Message::RailChosen(Rail::Brush));
         assert_eq!((says(&app, "Clay"), save_over(&app)), ((None, None), None), "{away:?}");
-        size(&mut app, 6.0);
+        size(&mut app, new);
         save(&mut app);
-        assert_eq!(says(&app, "Clay").0, Some(6.0));
+        assert_eq!(says(&app, "Clay").0, Some(new));
     }
 }
 
