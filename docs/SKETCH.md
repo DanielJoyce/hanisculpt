@@ -572,9 +572,13 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   `Offer::MASK` (all four shapes, closing), through the same state machine,
   layer, keys, Edit, twin and region as the cut. `apply_sketch` builds the
   cutters as it does for the cut and hands them to the mask.
-- The region is `cutters_mask` with the 2 voxel feather Ctrl with the cut
-  has always used, laid onto each drawn body's mask by
-  `Volume::lay_mask_region` as one undo entry of the bricks it changed:
+- The region is `cutters_mask` with the *Feather* of the bar
+  (`settings::MASK_FEATHER`, kept, 1 to 20 voxels either side; issue 407),
+  which starts at the 2 voxels Ctrl with the cut has always used. It is the
+  line's: the depth of a closed shape fades over no more than the narrow
+  band, or a wide one would mask the wall behind. It is laid onto each drawn
+  body's mask by `Volume::lay_mask_region` as one undo entry of the bricks
+  it changed:
   **Add** takes the greater, **Erase** takes the region away
   (`min(p, 255 - r)`), **Soften** blends one pass of the mask card's Blur
   in by the region. The body's distances are not touched.
@@ -583,7 +587,8 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   reads them; Shift
   (or the pen's Smooth) softens. So the mask's Line has no 15 degree steps:
   Shift cannot be both, and the mask's own meaning was kept. Ctrl with the
-  cut still masks, unchanged.
+  cut still masks, unchanged. Which way it goes is what its drag began
+  with, as Shift is, where the release is the Apply (issue 601).
 - Through and depth are the cut's: a closed shape through, or with
   Through off to the depth the cut would stop at. Flip, Through and Edit are greyed as the
   cut's. The shape, Edit and Through are kept in `sketch.conf`
@@ -600,10 +605,10 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   ends at the pointer, as the release does. Entering another
   workspace drops a sketch up (the mask is in both Sculpt and Paint).
 
-Not done: the feather has no control (it is the cut's 2 voxels, issue
-407). The S and U drags and the brackets, which changed the greyed size
-and strength with a shape chosen, do nothing there since issue 442;
-the twin carries ticket 401's faults; it was not seen on a screen.
+The S and U drags and the brackets, which changed the greyed size
+and strength with a shape chosen, do nothing there since issue 442.
+
+Not done: the twin carries ticket 401's faults; it was not seen on a screen.
 
 ### K4. The revolve's profile (issue 389)
 

@@ -141,6 +141,11 @@ const EDGE_LIFT: f32 = 0.30;
 // all of it, so that the form under the tint can still be read.
 const OVERHANG_TINT: vec3<f32> = vec3<f32>(0.90, 0.20, 0.06);
 const OVERHANG_COVER: f32 = 0.8;
+
+// How much of its tint a mask under half protection keeps, which is what
+// draws the line at half. Small, so that a soft mask still reads as soft.
+const MASK_UNDER_HALF: f32 = 0.8;
+
 // The tint comes in over this much of a normal's downward part past the
 // limit, which is about two degrees of lean near 45: a hard step there would
 // crawl along the triangles as the model turned.
@@ -474,6 +479,10 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
     // needs its neighbours. A metallic paint's flakes fade out as they
     // shrink below a pixel, where they would only shimmer.
     let footprint = length(fwidth(in.surface));
+    // And how much of the mask one spans, for the line drawn at its half.
+    // No more than all of it: far off, a pixel spans more, and what is
+    // wholly masked keeps the whole tint.
+    let mask_footprint = min(fwidth(in.mask), 1.0);
     var amount = in.screened;
     if (uniforms.ghost.x > 0.0) {
         let kept = dot(uniforms.ghost_plane.xyz, in.world) >= uniforms.ghost_plane.w
@@ -636,7 +645,15 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         // any protection at all, which drew a hard line round every mask
         // at the brush's radius however finely the mask itself faded: the
         // maintainer saw "some kind of edge / border" there.
-        let s = (1.0 - (1.0 - m) * (1.0 - m)) * uniforms.mask_tint;
+        //
+        // One step there is, at half: where a masked region ends for what
+        // has to draw a line through a soft mask, a Fill among them
+        // (`hani_core::mask::masked`). Without it 0.45 and 0.55 looked the
+        // same, and a ring just under half let a whole Fill through (issue
+        // 527). A pixel wide, so that it is a line and not a staircase.
+        let over = clamp((m - 0.5) / max(mask_footprint, 1.0e-4) + 0.5, 0.0, 1.0);
+        let lifted = 1.0 - (1.0 - m) * (1.0 - m);
+        let s = lifted * mix(MASK_UNDER_HALF, 1.0, over) * uniforms.mask_tint;
         let luma = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
         colour = mix(colour, luma * vec3<f32>(0.345, 0.529, 1.15), s);
     }
