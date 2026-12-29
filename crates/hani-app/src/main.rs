@@ -217,22 +217,29 @@ fn main() -> iced::Result {
     // The launcher's icon on Linux. See `desktop_entry.rs`.
     desktop_entry::install();
 
-    iced::application(move || Hani::new(places.clone(), settings.clone()), Hani::update, Hani::view)
-        .title(Hani::title)
-        .subscription(Hani::subscription)
-        .theme(app_theme)
-        // Inter, bundled, so the face does not depend on the machine. It was
-        // named and not shipped, and fell back to whatever the system had.
-        // The licence is beside the files, in `assets/fonts`.
-        .font(include_bytes!("../../../assets/fonts/Inter-Regular.otf").as_slice())
-        .font(include_bytes!("../../../assets/fonts/Inter-SemiBold.otf").as_slice())
-        // For emphasis in the help pages. In a browser there is no other
-        // face to fall back on, and shaping an italic with none panicked.
-        .font(include_bytes!("../../../assets/fonts/Inter-Italic.otf").as_slice())
-        .default_font(theme::FONT)
-        // The interface's own size over the system's: `app/ui_scale.rs`.
-        .scale_factor(Hani::interface_scale)
-        .antialiasing(true)
-        .window(window_settings())
-        .run()
+    let ran = iced::application(
+        move || Hani::new(places.clone(), settings.clone()),
+        Hani::update,
+        Hani::view,
+    )
+    .title(Hani::title)
+    .subscription(Hani::subscription)
+    .theme(app_theme)
+    // Inter, bundled, so the face does not depend on the machine. It was
+    // named and not shipped, and fell back to whatever the system had.
+    // The licence is beside the files, in `assets/fonts`.
+    .font(include_bytes!("../../../assets/fonts/Inter-Regular.otf").as_slice())
+    .font(include_bytes!("../../../assets/fonts/Inter-SemiBold.otf").as_slice())
+    // For emphasis in the help pages. In a browser there is no other
+    // face to fall back on, and shaping an italic with none panicked.
+    .font(include_bytes!("../../../assets/fonts/Inter-Italic.otf").as_slice())
+    .default_font(theme::FONT)
+    // The interface's own size over the system's: `app/ui_scale.rs`.
+    .scale_factor(Hani::interface_scale)
+    .antialiasing(true)
+    .window(window_settings())
+    .run();
+    // The window closed while an update is put in place: `app/restart.rs`.
+    app::wait_for_an_install(app::AT_THE_END);
+    ran
 }

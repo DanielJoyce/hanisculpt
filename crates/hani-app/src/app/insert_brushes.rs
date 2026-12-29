@@ -55,7 +55,7 @@ use iced::{Element, Length};
 use super::adding::{AddState, Insert, Setup};
 use super::insert_turn::{Pictured, Sheet};
 use super::library;
-use super::models::{self, Fineness, MOST_MODELS, Model, SIMPLE_SHAPES};
+use super::models::{self, MOST_MODELS, Model, SIMPLE_SHAPES};
 use super::presets::{Preset, Presets};
 use super::read_room::ReadRoom;
 use super::{Hani, MapName};
@@ -204,7 +204,7 @@ pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
             Some(super::insert_turn::small_picture(&Pictured::Shape(form), &sheet))
         }
         Model::Kept(name) => {
-            let ready = models::ready(name, Fineness::Preview, room).ok()?;
+            let ready = models::ready_to_picture(name, room).ok()?;
             Some(super::insert_turn::small_picture(
                 &Pictured::Model(&ready.volume, ready.extent),
                 &sheet,

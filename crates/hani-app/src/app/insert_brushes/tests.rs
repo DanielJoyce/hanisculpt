@@ -178,7 +178,7 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     let item =
         library::library().find(library::Kind::Shape, model).expect("in the library").clone();
     assert_eq!(item.extension, models::HANI);
-    let ready = models::ready(model, Fineness::Preview, ROOMY).expect("made ready");
+    let ready = models::ready(model, models::Fineness::Preview, ROOMY).expect("made ready");
     assert!(same_field(&ready.volume, app.doc.active_volume()), "the field was not kept exactly");
     assert!(ready.volume.paint().is_empty(), "the paint was kept");
 

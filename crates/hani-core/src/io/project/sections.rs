@@ -39,7 +39,7 @@ use std::io::{Read, Write};
 
 use super::charge::{Charge, Refused};
 use super::streams::Wanted;
-use super::{Charged, ProjectError, ProjectState, Result, read_u64, write_u64};
+use super::{Charged, ProjectError, ProjectState, Result, Source, read_u64, write_u64};
 use crate::body::{Document, Node, NodeId};
 
 /// Which section a row of the table is.
@@ -192,7 +192,7 @@ pub(super) fn write(
 /// Every section to the end of the file, into the document just read and
 /// its state.
 pub(super) fn read(
-    input: &mut impl Read,
+    input: &mut Source<'_, impl Read>,
     doc: &mut Document,
     state: &mut ProjectState,
     charge: &mut Charge,
@@ -212,6 +212,9 @@ pub(super) fn read(
         }
         next = at + 1;
         let length = read_u64(input)?;
+        // Past the end of the file is damage, whatever the length would come
+        // to under the ceiling.
+        input.could_hold(length, 1)?;
         match row.most {
             Most::Bytes(cap) if length > cap => {
                 return Err(ProjectError::SectionTooLong { section: row.section, length, cap });
