@@ -592,4 +592,66 @@ mod tests {
             assert_eq!(app.confirm, Some(asked), "{message:?} did not ask about the model's work");
         }
     }
+
+    /// Install with nothing downloaded is refused where it is pressed, and
+    /// the piece stays.
+    #[test]
+    fn an_install_of_nothing_is_refused_on_the_bench() {
+        let mut app = at_work();
+        app.downloaded_update = None;
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        update(&mut app, Message::UpdateInstallPressed);
+        assert!(app.on_the_bench(), "the refusal threw the person off the workbench");
+        assert_eq!(app.update_failure.as_deref(), Some("download the update first"));
+    }
+
+    /// Save to computer is about the model: the file holds its bodies.
+    #[test]
+    fn a_save_to_the_computer_is_of_the_model_and_not_the_piece() {
+        use crate::app::test_support::{PlacesIn as _, Scratch};
+        let scratch = Scratch::new("bench-to-computer");
+        let written = scratch.places().data_file("figure.hani").expect("a data folder");
+        std::fs::create_dir_all(written.parent().expect("a folder")).expect("a data folder");
+        let mut app = crate::app::test_support::app_over(scratch.places());
+        update(&mut app, Message::BodyDuplicated);
+        app.project_path = Some(std::path::PathBuf::from("figure.hani"));
+        let before = fields(&app);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        update(&mut app, Message::Shelf(ShelfMessage::ToComputer));
+        assert!(!app.on_the_bench(), "the piece was handed over");
+        assert_eq!(app.status, "saved figure.hani to the computer");
+        let mut opened = Hani::with_tablet(crate::tablet::Tablet::inert());
+        opened.open_project(&written);
+        assert!(fields(&opened) == before, "what was handed over is not the model");
+    }
+
+    /// Open in slicer from the bench hands over the model, with the model's
+    /// films finished and not the piece's (issue 491). The body is hidden,
+    /// so that nothing is exported and no slicer of this machine is started.
+    #[test]
+    fn a_slicer_is_handed_the_models_films_finished() {
+        use crate::message::{LayersMessage, PaintTouch, PaintingMessage};
+        use hani_core::paint::ball::set_relief_in_background;
+        let mut app = crate::app::test_support::with_ball(6.0);
+        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::Layers(LayersMessage::Added));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
+        stroke(&mut app);
+        let body = app.doc.active();
+        update(&mut app, Message::BodyVisibilityToggled(body));
+        set_relief_in_background(true);
+        let wash = hani_core::paint::layers::Blend::Wash;
+        update(&mut app, Message::Layers(LayersMessage::Blended(1, wash)));
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        let waits = |doc: &hani_core::Document| {
+            doc.bodies().any(|(_, volume)| volume.films_wait_for_relief())
+        };
+        let aside = app.bench.as_ref().is_some_and(|bench| waits(&bench.doc));
+        update(&mut app, Message::OpenInSlicer);
+        set_relief_in_background(false);
+        assert!(aside, "no film of the model waited");
+        assert!(!app.on_the_bench());
+        assert!(!waits(&app.doc), "the model was handed over with its films waiting");
+    }
 }

@@ -2999,14 +2999,10 @@ impl Hani {
         }
         // Stamps waiting for the shape are laid, and their stroke ended,
         // before anything but the frame and the pointer moving: an undo, a
-        // save, a change of body or layer each see a finished stroke. And
-        // an export, which bakes the films' colours, sees them pooled. See
+        // save, a change of body or layer each see a finished stroke. See
         // `app/shape_reading.rs`.
         if !self.painting.waiting.is_empty() && !shape_reading::lets_stamps_wait(&message) {
             self.finish_waiting_stamps();
-        }
-        if shape_reading::reads_the_films(&message) {
-            self.finish_the_films();
         }
         // A browser warns before the page is left with work unsaved; on
         // the desktop this does nothing. See `app/shelf.rs`.
@@ -3070,6 +3066,11 @@ impl Hani {
         } else {
             Task::none()
         };
+        // An export, which bakes the films' colours, sees them pooled: the
+        // document's, so once the bench is left. See `app/shape_reading.rs`.
+        if shape_reading::reads_the_films(&message) {
+            self.finish_the_films();
+        }
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
@@ -3435,6 +3436,10 @@ impl Hani {
             Message::UpdateRevertRequested => self.go_back(crate::update::previous_sha256()),
             Message::UpdateInstalled(id, outcome) => return self.update_installed(id, outcome),
             Message::UpdateInstallPressed => {
+                // Before the workbench is left for it.
+                if self.has_nothing_to_install() {
+                    return Task::none();
+                }
                 return iced::window::latest()
                     .and_then(|id| Task::done(Message::UpdateInstallRequested(id)));
             }
