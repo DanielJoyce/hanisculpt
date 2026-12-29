@@ -2695,10 +2695,19 @@ impl Hani {
         }
     }
 
+    /// Keep the changes of an operation that may have put another body in
+    /// hand, as one undo entry: `in_hand` was in hand before it, and what is in
+    /// hand now is what it left there. An undo puts `in_hand` back (issue 811).
+    fn record_from_hand(&mut self, changes: Vec<Change>, in_hand: NodeId) {
+        let before = self.history.stats();
+        self.history.push(Entry::new(changes).with_hand_from(in_hand, &self.doc));
+        self.record_history(before);
+        self.unsaved = true;
+    }
+
     /// Undo and redo both count as changes. Whoever asks for one has made
     /// room for it beside the copies being written (`app/ceiling.rs`): what
     /// every message passes, or `Hani::run_puck_button`.
-    ///
     ///
     /// Undoing back to exactly the state that was last saved leaves the flag
     /// set, so the prompt on the way out is a false positive. Telling that case
@@ -2805,7 +2814,8 @@ impl Hani {
         self.unsaved = true;
         self.remesh_dirty();
         self.refresh_overlay();
-        if forgot {
+        // The step may have put another body in hand (`Entry::with_hand_from`).
+        if forgot || self.model_radius_body != self.doc.active() {
             self.refresh_model_radius();
         }
     }
@@ -4367,6 +4377,10 @@ mod offered_net_tests;
 // `app/two_copies_tests.rs`.
 #[cfg(test)]
 mod two_copies_tests;
+// Which body is in hand after an undo (issue 811). See
+// `app/undo_hand_tests.rs`.
+#[cfg(test)]
+mod undo_hand_tests;
 // LAYERS pressed in the middle of a stroke (issue 684). See
 // `app/layers_in_a_stroke_tests.rs`.
 #[cfg(test)]

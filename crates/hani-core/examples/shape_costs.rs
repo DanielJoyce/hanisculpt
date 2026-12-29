@@ -65,6 +65,16 @@ fn figure(voxel: f32) -> Volume {
     volume
 }
 
+/// The figure in a light coat with a dark wash over the whole of it.
+fn washed_figure(voxel: f32) -> Volume {
+    let mut volume = figure(voxel);
+    let (lo, hi) = volume.voxel_bounds(Vec3::new(-12.0, -2.0, -7.0), Vec3::new(12.0, 32.0, 7.0));
+    volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+    volume
+}
+
 /// `work` timed in a pool of `threads`, the best of `runs`, milliseconds.
 fn timed(threads: usize, runs: usize, mut work: impl FnMut() + Send) -> f64 {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool");
@@ -401,12 +411,7 @@ fn round_three() {
     let mut restack_worst: f64 = 0.0;
     let mut whole_best = f64::INFINITY;
     for run in (0..runs).filter(|_| part("local")) {
-        let mut volume = figure(voxel);
-        let (lo, hi) =
-            volume.voxel_bounds(Vec3::new(-12.0, -2.0, -7.0), Vec3::new(12.0, 32.0, 7.0));
-        volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
-        volume.add_layer("Wash", Blend::Wash).expect("room");
-        volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+        let mut volume = washed_figure(voxel);
         let mut dirty = Vec::new();
         volume.take_dirty(&mut dirty);
         loop {
@@ -461,6 +466,46 @@ fn round_three() {
     eprintln!(
         "    local sculpt stroke over a wash: its end {end_best:.1} ms; chunks under it ready {ready_best:.0} ms after; the window's thread at most {frame_worst:.2} ms a frame on the relief; the wash put together again where it arrived by {whole_best:.0} ms, at most {restack_worst:.1} ms a frame"
     );
+
+    // A wash just laid over the whole body, so that every brick of it waits
+    // for the relief, and a sculpt stroke over them meanwhile: what a stamp
+    // takes, and what a frame spends on the relief.
+    if part("reach") {
+        let mut frame_worst: f64 = 0.0;
+        let (mut stamps, mut frames, mut waited) = (0.0, 0.0, 0);
+        for _ in 0..runs {
+            let mut volume = washed_figure(voxel);
+            let mut dirty = Vec::new();
+            volume.take_dirty(&mut dirty);
+            volume.pump_relief();
+            volume.begin_stroke();
+            for step in 0..40 {
+                let turn = step as f32 / 40.0 * std::f32::consts::TAU;
+                let normal = Vec3::new(turn.cos(), 0.0, turn.sin());
+                let at = Vec3::new(0.0, 15.0, 0.0) + normal * 4.5;
+                let draw = Brush { kind: BrushKind::Draw, radius: 2.0, ..Brush::default() };
+                let stamp = Stamp::new(at, normal, BrushDirection::Add);
+                let began = Instant::now();
+                draw.apply(&mut volume, &stamp, &mut BrushScratch::new());
+                volume.take_dirty(&mut dirty);
+                let stamped = began.elapsed().as_secs_f64() * 1000.0;
+                let pumped = Instant::now();
+                volume.pump_relief();
+                let framed = pumped.elapsed().as_secs_f64() * 1000.0;
+                stamps += stamped;
+                frames += framed;
+                waited += usize::from(volume.films_wait_for_relief());
+                frame_worst = frame_worst.max(framed);
+            }
+            drop(volume.end_stroke());
+        }
+        let count = (runs * 40) as f64;
+        eprintln!(
+            "    sculpt stamp while a whole wash waits for the relief: {:.2} ms a stamp, and {:.2} ms a frame on the relief, {frame_worst:.2} at most; the wash waited in {waited} of {count} frames",
+            stamps / count,
+            frames / count
+        );
+    }
 
     // A drybrush's first stamp of a size never used: what asking costs the
     // window's thread, and how soon it can be laid.

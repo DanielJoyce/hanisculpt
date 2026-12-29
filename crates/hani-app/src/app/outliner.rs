@@ -148,13 +148,10 @@ impl Hani {
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::NodeAdded { at, id }]));
-        self.record_history(before);
-        self.unsaved = true;
-
         let note = format!("added a {} {:.1} mm across", kind.label().to_lowercase(), half * 2.0);
+        let in_hand = self.doc.active();
         self.select_body_saying(id, note);
+        self.record_from_hand(vec![Change::NodeAdded { at, id }], in_hand);
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -252,12 +249,8 @@ impl Hani {
         // The copy keeps the source's planes. See `app/symmetry_frame.rs`.
         self.frame_from(new_id, id);
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::NodeAdded { at: at + 1, id: new_id }]));
-        self.record_history(before);
-        self.unsaved = true;
-
         self.select_body_saying(new_id, format!("duplicated {name} as {copy_name}"));
+        self.record_from_hand(vec![Change::NodeAdded { at: at + 1, id: new_id }], id);
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -981,6 +974,7 @@ impl Hani {
     /// [`Hani::let_go_of`] is what releases the meshes of what went.
     pub(super) fn remove_body(&mut self, id: NodeId) {
         let name = self.doc.node(id).map_or_else(String::new, |node| node.name.clone());
+        let in_hand = self.doc.active();
         let Some(changes) = self.doc.delete_subtree(id) else {
             return;
         };
@@ -994,9 +988,6 @@ impl Hani {
         let bodies = gone.len();
         self.let_go_of(gone);
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.unsaved = true;
         self.status = if bodies > 1 {
             format!("deleted {name} and the {bodies} bodies in it")
         } else {
@@ -1004,7 +995,7 @@ impl Hani {
         };
         // After the delete's own line, so an eviction that took an older
         // deleted body with it wins the status.
-        self.record_history(before);
+        self.record_from_hand(changes, in_hand);
         self.refresh_model_radius();
         self.remesh_dirty();
         self.refresh_overlay();

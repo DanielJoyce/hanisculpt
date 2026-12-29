@@ -19,7 +19,7 @@
 use web_time::Instant;
 
 use hani_core::extract::Extraction;
-use hani_core::{Change, Entry, NodeId, Volume};
+use hani_core::{Change, NodeId, Volume};
 use iced::Element;
 use iced::widget::{column, row};
 
@@ -200,16 +200,14 @@ impl Hani {
             Some(source) => self.frame_from(id, source),
             None => self.frame_at_middle(id),
         }
-        let before = self.history.stats();
         changes.push(Change::NodeAdded { at, id });
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        let in_hand = self.doc.active();
         if chosen {
             self.select_body_saying(id, note);
         } else {
             self.status = note;
         }
+        self.record_from_hand(changes, in_hand);
         self.remesh_dirty();
         self.refresh_overlay();
         Some(id)

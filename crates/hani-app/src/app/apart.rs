@@ -73,18 +73,18 @@ impl Hani {
         not_done: &str,
         in_hand: NodeId,
     ) {
-        let still_in_hand = self.doc.active() == in_hand;
+        let before_it = self.doc.active();
         let Some(apart) = self.doc.take_apart(apart) else {
             self.status = format!("{not_done}: there is no room for its parts any more");
             return;
         };
-        if still_in_hand {
+        if before_it == in_hand {
             self.doc.set_active(apart.bodies[0]);
         }
         self.let_go_of([source]);
 
         let before = self.history.stats();
-        self.history.push(apart.entry);
+        self.history.push(apart.entry.with_hand_from(before_it, &self.doc));
         self.unsaved = true;
         self.status = says;
         // After the split's own line, so an eviction wins the status.

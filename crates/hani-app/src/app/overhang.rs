@@ -18,10 +18,11 @@
 //! a read of the outermost bricks of every visible body
 //! (`Volume::lowest_point`), which is a cost for the end of a stroke, and this
 //! is asked for every frame. So it is kept, and found again only when the
-//! undo history's counters or the document's rough bounds have changed:
-//! every finished edit, undo, redo, hide and show moves the first, and a
-//! new document moves the second. In the middle of a stroke it is the
-//! plate from before the stroke.
+//! undo history has moved ([`hani_core::History::revision`]) or the
+//! document's rough bounds have: every finished edit, undo, redo, hide and
+//! show moves the first, and so does another document. Not the history's
+//! counters, which fall as an entry is packed, with nothing changed (issue
+//! 780). In the middle of a stroke it is the plate from before the stroke.
 
 use glam::Vec3;
 use hani_core::overhang::{self, Overhangs, STEEPEST_RANGE, USUAL_STEEPEST};
@@ -33,7 +34,7 @@ use crate::message::{Message, OverhangMessage};
 use crate::theme;
 
 /// What the kept plate was found for.
-type Found = (hani_core::HistoryStats, Option<(Vec3, Vec3)>);
+type Found = (u64, Option<(Vec3, Vec3)>);
 
 /// The view's own state, in one field of `Hani`.
 #[derive(Debug)]
@@ -101,7 +102,7 @@ impl Hani {
         if !self.overhang.shown {
             return [0.0, 0.0];
         }
-        let found: Found = (self.history.stats(), self.doc.world_bounds());
+        let found: Found = (self.history.revision(), self.doc.world_bounds());
         let plate = match self.overhang.plate {
             Some((kept, plate)) if kept == found => plate,
             _ => {
@@ -269,6 +270,35 @@ mod tests {
         app.publish_mask_view();
         let [strength, gain, limit, _] = app.shared.cavity_view().packed();
         assert!(strength > 0.0 && gain > 0.0 && limit == overhang::limit(45.0));
+    }
+
+    /// An undo entry packed after its stroke weighs less, and moves no
+    /// plate: it is found once for the stroke and not again for each entry
+    /// packed (issue 780).
+    #[test]
+    fn packing_the_undo_does_not_look_for_the_plate_again() {
+        use crate::app::test_support::{SIZE, centre_of_viewport, press, release};
+        let mut app = app();
+        set(&mut app, OverhangMessage::Shown(true));
+        update(&mut app, Message::ToolChanged(crate::app::Tool::Mask));
+        // Twice over the same place, so that the second finds a mask there.
+        for _ in 0..2 {
+            press(&mut app, centre_of_viewport());
+            let on = centre_of_viewport() + iced::Vector::new(40.0, 12.0);
+            app.on_pointer(crate::message::PointerEvent::Moved { position: on, size: SIZE });
+            release(&mut app);
+        }
+        published(&mut app);
+        assert!(app.history.is_packing(), "the strokes left nothing to pack");
+        let (loose, finds) = (app.history.stats().bytes, app.overhang.finds);
+        let patience = hani_core::testing::Patience::with("the undo packed");
+        while app.history.is_packing() {
+            update(&mut app, Message::Frame);
+            published(&mut app);
+            patience.wait();
+        }
+        assert!(app.history.stats().bytes < loose, "{loose} bytes stayed as many");
+        assert_eq!(app.overhang.finds, finds, "looked for again with nothing changed");
     }
 
     /// An export says how much overhangs when the view is on, and says

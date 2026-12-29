@@ -141,14 +141,13 @@ impl Hani {
         if !self.doc.combines(folder) {
             return;
         }
+        // The shape may have been taken in hand to be moved, and it goes.
+        let in_hand = self.doc.active();
         let changes = self.bake_folder(folder);
         if changes.is_empty() {
             return;
         }
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.record_from_hand(changes, in_hand);
         self.remesh_dirty();
         // **The bake changes the rows**: the folder and the shape go, the
         // body stays. What is drawn, and the mask a pick reads, are indexed

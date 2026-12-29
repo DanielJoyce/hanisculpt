@@ -94,6 +94,8 @@ const GHOST: f32 = 0.7;
 
 impl Hani {
     pub(super) fn boolean_changed(&mut self, message: BooleanMessage) {
+        // A bake may take the body in hand into another.
+        let in_hand = self.doc.active();
         let changes = match message {
             BooleanMessage::Combine(folder) => {
                 let state = self.doc.bool_state(folder);
@@ -159,10 +161,7 @@ impl Hani {
         if changes.is_empty() {
             return;
         }
-        let before = self.history.stats();
-        self.history.push(hani_core::Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.record_from_hand(changes, in_hand);
         self.remesh_dirty();
     }
 
