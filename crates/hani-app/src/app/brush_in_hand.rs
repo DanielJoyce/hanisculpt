@@ -237,7 +237,7 @@ impl Hani {
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
             Some(under) if self.inserting() => {
-                Held { from: self.from_under(under), ..under.clone() }
+                Held { from: self.name_under(under), ..under.clone() }
             }
             _ => self.brush_held(),
         }
@@ -259,7 +259,7 @@ impl Hani {
     /// The kept brush the brush `under` a part is in hand as: the hand's,
     /// and its own where the hand's is one that adds, the part kept as a
     /// brush of its own while it was over this one.
-    fn from_under(&self, under: &Held) -> Option<String> {
+    fn name_under(&self, under: &Held) -> Option<String> {
         let palette = self.studio.presets.palette();
         let adds = |name: &String| {
             palette.iter().any(|(held, _)| held.name == *name && held.add.is_some())
@@ -282,10 +282,10 @@ impl Hani {
 
     /// The part in hand put away: the brush under it comes back as it was
     /// taken up over, with its own size, but for the kept brush it is in
-    /// hand as ([`Hani::from_under`]).
+    /// hand as ([`Hani::name_under`]).
     pub(super) fn give_back_the_brush_under(&mut self) {
         if let Some(under) = self.studio.under_part.take() {
-            let from = self.from_under(&under);
+            let from = self.name_under(&under);
             self.take_back(&under);
             self.kept_as.from = from;
         }
