@@ -396,8 +396,11 @@ impl Hani {
     pub(super) fn warn_if_unsaved(&mut self) {
         // What was let go with the page is not warned about, and what is
         // done after it is.
-        self.shelf.leaving &= !(self.unsaved || self.saves.hold_a_change());
-        let unsaved = !self.shelf.leaving && (self.unsaved || self.document_unsaved());
+        // A stroke marks nothing unsaved until it ends, and one let go may
+        // still be being laid (issue 669).
+        let in_hand = !self.on_the_bench() && self.has_a_body_in_hand();
+        self.shelf.leaving &= !(self.unsaved || self.saves.hold_a_change() || in_hand);
+        let unsaved = !self.shelf.leaving && (self.unsaved || self.document_unsaved() || in_hand);
         if self.shelf.warning != unsaved {
             self.shelf.warning = unsaved;
             crate::web::warn_on_leaving(unsaved);

@@ -126,6 +126,7 @@ walk! {
     Message::Frame => Message::Frame,
     Message::Wake => Message::Wake,
     Message::CardLost => Message::CardLost,
+    Message::PageHidden => Message::PageHidden,
     Message::CardBack => Message::CardBack,
     Message::BrushKindChanged(_) => Message::BrushKindChanged(hani_core::BrushKind::Clay),
     Message::BrushRadiusChanged(_) => Message::BrushRadiusChanged(10.0),
@@ -514,6 +515,7 @@ fn by_itself(message: &Message) -> bool {
         Message::Frame
             | Message::Wake
             | Message::CardLost
+            | Message::PageHidden
             | Message::CardBack
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
@@ -648,6 +650,7 @@ fn what_lets_rows_wait() {
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Wake
                 | Message::CardLost
+                | Message::PageHidden
                 | Message::CardBack
                 | Message::UpdateChecked(_)
                 | Message::GraphicsNamed(_)
@@ -826,6 +829,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::Frame
                 | Message::Wake
                 | Message::CardLost
+                | Message::PageHidden
                 | Message::CardBack
                 | Message::GraphicsNamed(_)
                 | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))

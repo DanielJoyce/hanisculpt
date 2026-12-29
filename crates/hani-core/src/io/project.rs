@@ -885,8 +885,19 @@ pub fn read(input: &mut impl Read) -> Result<(Document, ProjectState)> {
 /// [`read`] under a memory ceiling of `ceiling` bytes in place of
 /// [`MAX_DOCUMENT_BYTES`], for the application that holds its ceiling as a
 /// value (see [`write_under`]).
-pub fn read_under(input: &mut impl Read, ceiling: u64) -> Result<(Document, ProjectState)> {
-    read_within(input, &mut Progress::default(), &mut Charge::under(ceiling))
+///
+/// `length` is how many bytes `input` has, where that is known. A count that
+/// needs more of them than are left is then damage
+/// ([`ProjectError::Truncated`]) and said so before anything is read of what
+/// it counts: without the length it could be taken for a sculpt too large for
+/// the ceiling, whose file is whole.
+pub fn read_under(
+    input: &mut impl Read,
+    length: Option<u64>,
+    ceiling: u64,
+) -> Result<(Document, ProjectState)> {
+    let mut input = Source { input, left: length };
+    read_within(&mut input, &mut Progress::default(), &mut Charge::under(ceiling))
 }
 
 /// What a file says it holds, from its header and node table alone.
@@ -943,6 +954,46 @@ struct Row {
 struct Header {
     voxel_size: f32,
     view: View,
+}
+
+/// The fewest bytes a brick of a body can take in a file: its coordinate, its
+/// tag, and the one distance of a uniform brick.
+const LEAST_FIELD_BRICK: u64 = BRICK_HEAD + size_of::<f32>() as u64;
+
+/// The fewest bytes a brick of a mask can take in a file: as a body's, with one
+/// value of a byte.
+const LEAST_MASK_BRICK: u64 = BRICK_HEAD + 1;
+
+/// What every brick has in a file before what it holds: its coordinate and
+/// its tag.
+pub(crate) const BRICK_HEAD: u64 = 12 + 1;
+
+/// A file being read, and how many bytes of it are left, where its length is
+/// known.
+struct Source<'a, R> {
+    input: &'a mut R,
+    left: Option<u64>,
+}
+
+impl<R: Read> Read for Source<'_, R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.input.read(into)?;
+        if let Some(left) = &mut self.left {
+            *left = left.saturating_sub(read as u64);
+        }
+        Ok(read)
+    }
+}
+
+impl<R> Source<'_, R> {
+    /// Refuse, as a file cut short, a claim of `count` things of at least
+    /// `each` bytes that the rest of the file cannot hold.
+    fn could_hold(&self, count: u64, each: u64) -> Result<()> {
+        match self.left {
+            Some(left) if count.saturating_mul(each) > left => Err(ProjectError::Truncated),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// One of the file's two version numbers, refused unless it is this build's.
@@ -1149,7 +1200,7 @@ pub(crate) fn read_reporting(
     input: &mut impl Read,
     progress: &mut Progress,
 ) -> Result<(Document, ProjectState)> {
-    read_within(input, progress, &mut Charge::document())
+    read_within(&mut Source { input, left: None }, progress, &mut Charge::document())
 }
 
 /// [`read_reporting`] under the ceiling `charge` holds, which a test sets
@@ -1157,7 +1208,7 @@ pub(crate) fn read_reporting(
 /// and leaves holding what was charged, which a test compares with what the
 /// writer charged.
 fn read_within(
-    input: &mut impl Read,
+    input: &mut Source<'_, impl Read>,
     progress: &mut Progress,
     charge: &mut Charge,
 ) -> Result<(Document, ProjectState)> {
@@ -1192,6 +1243,7 @@ fn read_within(
         // that body read before the second count is even visible. The claim
         // allocates nothing by itself, and each brick is charged what it
         // costs as it arrives.
+        input.could_hold(count, LEAST_FIELD_BRICK)?;
         charge.could_hold(BrickOf::Field, count).map_err(|over| over.at(Charged::Bodies))?;
         let mut volume = read_bricks(input, count, header.voxel_size, charge, progress)?;
         // This body's mask, immediately after its bricks and before the next
@@ -1277,7 +1329,11 @@ fn read_brick_coord(input: &mut impl Read) -> Result<BrickCoord> {
 /// byte total, charged here at the *cheapest* a record can be -- a uniform
 /// brick, no array -- before one allocation is made, and then at what each
 /// record actually costs as it arrives.
-fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -> Result<()> {
+fn read_mask(
+    input: &mut Source<'_, impl Read>,
+    mask: &mut MaskField,
+    charge: &mut Charge,
+) -> Result<()> {
     let flags = read_exact::<1>(input)?[0];
     if flags & RESERVED_MASK_FLAGS != 0 {
         return Err(ProjectError::ReservedMaskFlags { found: flags });
@@ -1289,6 +1345,7 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -
     // billion is refused here rather than after a billion map insertions.
     // Not charged, because the floor is a prediction about records that have
     // not arrived and each one is charged what it really costs below.
+    input.could_hold(count, LEAST_MASK_BRICK)?;
     charge.could_hold(BrickOf::Mask, count).map_err(|over| over.at(Charged::Bodies))?;
     let mut scratch = Vec::new();
 

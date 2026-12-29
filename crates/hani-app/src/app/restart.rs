@@ -28,7 +28,7 @@
 //!    nothing can be done in this window that the net does not know of. It is
 //!    tried for up to two seconds, and the window stands still for as long.
 //!    Started, the window closes, and nothing starts, installs or goes back
-//!    in what is left of it ([`Install::Started`]). Not started, the window
+//!    in what is left of it ([`Install::Leaving`]). Not started, the window
 //!    stays, the net's name is claimed again, and the failure is said, with
 //!    where the autosave writes if a copy has come to that name.
 //!
@@ -40,10 +40,14 @@
 //! **Going back to the build before** takes a build in place out again
 //! ([`Hani::go_back`]).
 //!
-//! The window closed by its own button during step 2 ends the process, and
-//! the install with it, wherever it is.
+//! **The window closed during step 2** closes, and does no more than that: the
+//! new build is not started ([`Hani::leave`]). The install goes on, and the
+//! process ends once it is over ([`wait_for_an_install`]), so the new build is
+//! there at the next start, and no file is left half put in place.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::let_go::LetGoFor;
 use super::*;
@@ -61,6 +65,74 @@ pub(super) struct Restart {
     /// the executable it starts. It refuses until then, so that no test starts
     /// a process by leaving it out.
     pub(super) start: Start,
+    /// The installs of this process: [`INSTALLS`], and a test's own in a test
+    /// that waits for one.
+    installs: &'static Installs,
+}
+
+/// How many installs are under way in this process, for whoever is about to
+/// end it.
+#[derive(Default)]
+struct Installs {
+    count: Mutex<usize>,
+    fewer: Condvar,
+}
+
+static INSTALLS: Installs = Installs { count: Mutex::new(0), fewer: Condvar::new() };
+
+/// An install under way, until it is dropped: with the task that has it, done
+/// or never run.
+struct UnderWay(&'static Installs);
+
+impl Installs {
+    fn count(&self) -> MutexGuard<'_, usize> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn begin(&'static self) -> UnderWay {
+        *self.count() += 1;
+        UnderWay(self)
+    }
+
+    /// Wait until none is under way, for `patience` at the most. Whether none
+    /// is.
+    fn wait(&self, patience: Duration) -> bool {
+        let (left, _) = self
+            .fewer
+            .wait_timeout_while(self.count(), patience, |left| *left > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *left == 0
+    }
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        *self.0.count() -= 1;
+        self.0.fewer.notify_all();
+    }
+}
+
+/// How long the end of the process waits for an install, with its window gone:
+/// more than the minute an antivirus is given to let go of the new file
+/// (`update/apply.rs`).
+pub(crate) const AT_THE_END: Duration = Duration::from_secs(120);
+
+/// How long it waits as it ends for a panic, with its window still there and
+/// not answering: more than the moves themselves are given. Before them
+/// nothing has moved, and an install ended there leaves the old build whole.
+pub(crate) const AT_A_PANIC: Duration = Duration::from_secs(10);
+
+/// Before this process ends: let an install that is under way finish, so that
+/// none is ended between taking the old file away and putting the new one
+/// there. Not in a browser, which installs nothing, has no clock to wait by,
+/// and comes back from the application's start at once.
+pub(crate) fn wait_for_an_install(patience: Duration) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    if !INSTALLS.wait(patience) {
+        log::error!("an install is not over after {patience:?}, and is ended");
+    }
 }
 
 /// Where the new build's file is.
@@ -74,9 +146,10 @@ pub(super) enum Install {
     UnderWay { name: String },
     /// In place, and not started: this window is the old build still.
     InPlace { build: u64, name: String },
-    /// Started, and this window is about to go. The last there is: what was
+    /// This window is about to go, for whatever reason: the new build was
+    /// started, or the person closed it. The last there is: what was
     /// pressed before the window went, or held for a save, is still to come.
-    Started,
+    Leaving,
 }
 
 impl Default for Restart {
@@ -86,6 +159,7 @@ impl Default for Restart {
             start: Box::new(|_| {
                 Err(Refused { error: std::io::ErrorKind::NotFound.into(), tries: 1 })
             }),
+            installs: &INSTALLS,
         }
     }
 }
@@ -169,7 +243,7 @@ impl Hani {
     pub(super) fn update_in_place(&self) -> Option<&str> {
         match &self.restart.install {
             Install::InPlace { name, .. } => Some(name),
-            Install::None | Install::UnderWay { .. } | Install::Started => None,
+            Install::None | Install::UnderWay { .. } | Install::Leaving => None,
         }
     }
 
@@ -181,7 +255,7 @@ impl Hani {
             Install::InPlace { name, .. } => {
                 return Some((format!("Restart into {name}"), Some(Message::UpdateInstallPressed)));
             }
-            Install::Started => return Some(("Restarting…".to_string(), None)),
+            Install::Leaving => return Some(("Closing…".to_string(), None)),
             Install::None => {}
         }
         let offer = self.offer.as_ref()?;
@@ -213,7 +287,7 @@ impl Hani {
         match self.restart.install {
             // A second press changes nothing at all: not the note on the card
             // either, which says what is going on.
-            Install::UnderWay { .. } | Install::Started => Task::none(),
+            Install::UnderWay { .. } | Install::Leaving => Task::none(),
             Install::None if self.downloaded_update.is_none() => {
                 // Through the one writer like every other update outcome: this
                 // is reachable from the welcome card's own button, so the
@@ -229,7 +303,7 @@ impl Hani {
     pub(super) fn go_on_with_the_restart(&mut self, id: iced::window::Id) -> Task<Message> {
         match self.restart.install {
             Install::None => self.install_the_update(id),
-            Install::UnderWay { .. } | Install::Started => Task::none(),
+            Install::UnderWay { .. } | Install::Leaving => Task::none(),
             Install::InPlace { build, .. } => self.start_the_new_build(build),
         }
     }
@@ -278,9 +352,12 @@ impl Hani {
         // one, which is how this was reported.
         self.status = format!("installing {}…", offer.name());
         let swap = Swap { staged, offer, target };
-        Task::perform(async move { put_in_place(swap) }, move |outcome| {
-            Message::UpdateInstalled(id, outcome)
-        })
+        let under_way = self.restart.installs.begin();
+        let install = async move {
+            let _until_it_is_over = under_way;
+            put_in_place(swap)
+        };
+        Task::perform(install, move |outcome| Message::UpdateInstalled(id, outcome))
     }
 
     /// The file is in place, or was refused: step 3. No save is under way.
@@ -289,7 +366,7 @@ impl Hani {
         id: iced::window::Id,
         outcome: Result<u64, String>,
     ) -> Task<Message> {
-        if self.restart.install == Install::Started {
+        if self.restart.install == Install::Leaving {
             return Task::none();
         }
         match outcome {
@@ -326,7 +403,7 @@ impl Hani {
         self.note_in_place(build);
         self.status = failure;
         self.the_answer_stands(LetGoFor::ARestart);
-        if self.confirm.is_some() || self.restart.install == Install::Started {
+        if self.confirm.is_some() || self.restart.install == Install::Leaving {
             return Task::none();
         }
         self.guard(PendingAction::Restart(id))
@@ -337,7 +414,7 @@ impl Hani {
         let name = match &self.restart.install {
             Install::UnderWay { name } | Install::InPlace { name, .. } => name.clone(),
             Install::None => format!("build {build}"),
-            Install::Started => return,
+            Install::Leaving => return,
         };
         self.restart.install = Install::InPlace { build, name };
         // It is not beside the old build any more.
@@ -353,6 +430,30 @@ impl Hani {
         }
     }
 
+    /// Leave this window: close it, which ends the application. The one door
+    /// for it (a quit, one that does not wait for its saves, a restart into an
+    /// update, a card lost twice), so that nothing more is done in what is
+    /// left of it: no build is started, put in or gone back from, no net is
+    /// written, and a graphics card lost now neither keeps work that was
+    /// answered for nor starts the application again (`app/lost_card.rs`).
+    pub(super) fn leave(&mut self) -> Task<Message> {
+        self.restart.install = Install::Leaving;
+        self.net = super::net::Net::off();
+        // The window there is. It may not be the one that was asked to close:
+        // that one is gone if the graphics card was lost while the question
+        // was up, and another is open in its place.
+        iced::window::latest().and_then(iced::window::close)
+    }
+
+    pub(super) fn is_leaving(&self) -> bool {
+        self.restart.install == Install::Leaving
+    }
+
+    /// Whether `Help`'s entry does anything now: see [`Hani::go_back`].
+    pub(super) fn can_go_back(&self) -> bool {
+        matches!(self.restart.install, Install::None | Install::InPlace { .. })
+    }
+
     /// Go back to the build before the last update, whose hash is `kept`:
     /// `Help`, offered after a crash.
     ///
@@ -365,7 +466,7 @@ impl Hani {
         let in_place = match &self.restart.install {
             Install::None => None,
             Install::InPlace { build, name } => Some((*build, name.clone())),
-            Install::UnderWay { .. } | Install::Started => return,
+            Install::UnderWay { .. } | Install::Leaving => return,
         };
         let (Some(crashed), Some(target)) = (self.crash_revert.take(), self.exe.clone()) else {
             return;
@@ -390,6 +491,11 @@ impl Hani {
             let _ = std::fs::remove_file(marker);
         }
         self.restart.install = Install::None;
+        // Skipped, it is not on offer, nor is what was fetched of it.
+        if self.offer.as_ref().is_some_and(|offer| offer.build == build) {
+            self.offer = None;
+            self.downloaded_update = None;
+        }
         self.status = match in_place {
             Some((_, name)) => format!("went back from {name}, and the next start uses this build"),
             None => format!("went back from build {build}: restart HaniSculpt to use it"),
@@ -428,13 +534,10 @@ impl Hani {
         // clicked restart and got a closed window with nothing coming back has
         // no terminal and no way to tell whether their install survived.
         match (self.restart.start)(&target.path) {
-            Ok(()) => {
-                self.restart.install = Install::Started;
-                // Nothing is written from here on, wherever the close is.
-                self.net = super::net::Net::off();
-                lifecycle::close_the_window()
-            }
+            Ok(()) => self.leave(),
             Err(refused) => {
+                // Not for a start of it by hand, some time from now.
+                open_again(&target, build, None);
                 let autosave = self.claim_the_net_again();
                 let name = self.update_in_place().unwrap_or("the update").to_string();
                 let why = not_started(&name, &refused);

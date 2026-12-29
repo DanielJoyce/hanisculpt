@@ -40,11 +40,11 @@
 use contracts::debug_ensures;
 use glam::IVec3;
 
-use super::field::{PaintBrick, PaintField, stored};
+use super::field::{PaintBrick, PaintField, Rgba, stored};
 use crate::brick::{BrickCoord, Kind, Malformed, Stored, read_stored};
-use crate::io::project::ProjectError;
 use crate::io::project::charge::{BrickOf, Charge, OverCeiling, Refused};
 use crate::io::project::streams::Wanted;
+use crate::io::project::{BRICK_HEAD, ProjectError};
 
 /// Why a section could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +150,9 @@ impl From<PaintFileError> for Refused {
     }
 }
 
+/// The fewest bytes a brick of paint can take in a file: a uniform brick's.
+const LEAST_BRICK: u64 = BRICK_HEAD + size_of::<Rgba>() as u64;
+
 /// Read a section back into one field for each of `bodies` bodies.
 ///
 /// Each brick is charged to `charge` at what it costs in memory before it
@@ -184,6 +187,11 @@ pub(crate) fn decode(
     for _ in 0..bodies {
         let mut field = PaintField::default();
         let bricks = u32::from_le_bytes(take(&mut rest)?);
+        // More than the section has bytes for is a section cut short, and no
+        // paint too large for the ceiling.
+        if u64::from(bricks) * LEAST_BRICK > rest.len() as u64 {
+            return Err(PaintFileError::Truncated);
+        }
         charge.could_hold(BrickOf::Paint, u64::from(bricks))?;
         for _ in 0..bricks {
             let mut component = || take(&mut rest).map(i32::from_le_bytes);
@@ -402,7 +410,7 @@ mod tests {
             bytes.extend_from_slice(body);
             bytes
         };
-        assert_eq!(decode(&brick(9, &[]), 1).err(), Some(PaintFileError::UnknownKind(9)));
+        assert_eq!(decode(&brick(9, &[0; 4]), 1).err(), Some(PaintFileError::UnknownKind(9)));
         let run = |length: u16| {
             let mut bytes = length.to_le_bytes().to_vec();
             bytes.extend_from_slice(&[5, 5, 5, 5]);

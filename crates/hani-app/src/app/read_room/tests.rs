@@ -23,6 +23,12 @@ fn a_large_project() -> Vec<u8> {
     project_that_comes_to(GIB + GIB / 2)
 }
 
+/// Room under `ceiling` on a machine that says what it can spare and not what
+/// it has in all.
+fn room(ceiling: u64, spare: Spare) -> ReadRoom {
+    ReadRoom { ceiling, machine: Machine { spare, ..Machine::SILENT } }
+}
+
 /// `bytes` as a file a person chose, in `folder`.
 fn chosen(folder: &Path, bytes: &[u8]) -> PathBuf {
     let path = folder.join("large.hani");
@@ -35,7 +41,7 @@ fn chosen(folder: &Path, bytes: &[u8]) -> PathBuf {
 /// is what can be spared keeps the machine's own number for the words.
 #[test]
 fn a_read_is_held_to_the_ceiling_and_to_what_can_be_spared() {
-    let now = |ceiling, spare| ReadRoom { ceiling, spare }.now();
+    let now = |ceiling, spare| room(ceiling, spare).now();
     assert_eq!(now(6 * GIB, || None), (6 * GIB, None));
     assert_eq!(now(6 * GIB, || Some(0)), (6 * GIB, None));
     assert_eq!(now(6 * GIB, || Some(2 * GIB)), (2 * GIB, Some(2 * GIB)));
@@ -221,11 +227,205 @@ fn a_crash_net_refused_for_memory_is_recovered_when_there_is_room() {
 /// from a file, it is refused with the machine's number and nothing is kept.
 #[test]
 fn a_model_the_machine_cannot_spare_the_memory_for_is_refused() {
-    let room = ReadRoom { ceiling: 6 * GIB, spare: || Some(GIB + GIB / 4) };
+    let room = room(6 * GIB, || Some(GIB + GIB / 4));
     let why = models::keep_file("Large thing.hani", &a_large_project(), room)
         .expect_err("a model past what can be spared was read");
     assert!(why.starts_with("Large thing.hani: with its paint layers it comes to 1.6 GB"), "{why}");
     assert!(why.contains("this computer has 1.2 GB of memory to spare"), "{why}");
     let name = crate::app::maps::MapName::new("Large thing").expect("a name");
     assert!(models::ready(name, Fineness::Preview, ROOMY).is_err(), "it was kept");
+}
+
+/// What the words say to do is what would help (issue 824): nothing for a file
+/// of more than the whole machine has, by what was read of it or by the size
+/// of the file itself; and to put the sculpt in hand away where that holds
+/// half of what is taken or more.
+#[test]
+fn the_words_say_what_would_help() {
+    let bytes = a_large_project();
+    let refused = |total: Spare, length: u64| {
+        let machine = Machine { spare: || Some(GIB + GIB / 4), total };
+        let room = ReadRoom { ceiling: 6 * GIB, machine };
+        let refused = room.read(&mut &bytes[..], Some(length)).err().expect("it was read");
+        assert!(refused.for_want_of_memory());
+        refused
+    };
+    let length = bytes.len() as u64;
+    let others = "this computer has 1.2 GB of memory to spare; close other programs and open it \
+                  again";
+    let sculpt = "this computer has 1.2 GB of memory to spare; save the sculpt in hand, start a \
+                  new one and open it again";
+    let in_all = "with its paint layers it comes to 1.6 GB or more, and this computer has 1.5 GB of \
+                  memory in all";
+    // Three quarters of a gibibyte is taken of two.
+    let two: Spare = || Some(2 * GIB);
+    for (total, in_hand, words) in [
+        (two, 0, others),
+        (two, GIB / 4, others),
+        (two, GIB / 2, sculpt),
+        (|| None, GIB, others),
+        (|| Some(GIB + GIB / 2), GIB, in_all),
+    ] {
+        let said = refused(total, length).words_beside(in_hand);
+        assert!(said.ends_with(words), "{:?} in all, {in_hand} in hand: {said}", total());
+    }
+    let said = refused(two, 3 * GIB).words();
+    assert_eq!(said, "it comes to 3.0 GB or more, and this computer has 2.0 GB of memory in all");
+}
+
+/// Open says so of the sculpt in hand.
+#[test]
+fn open_says_when_the_sculpt_in_hand_has_the_memory() {
+    const IN_ALL: u64 = GIB + GIB / 2 + (16 << 20);
+    let folder = Scratch::new("spare-in-hand");
+    let path = chosen(&folder, &a_large_project());
+    let mut app = app();
+    assert!(charged(&app) > 8 << 20, "the fixture needs a sculpt of half of what is taken");
+    app.machine = Machine { spare: || Some(GIB + GIB / 2), total: || Some(IN_ALL) };
+    update(&mut app, Message::OpenChosen(Some(path)));
+    let sculpt = "; save the sculpt in hand, start a new one and open it again";
+    assert!(app.status.ends_with(sculpt), "{}", app.status);
+}
+
+/// Recover passes over a net there is no memory for and comes to the next,
+/// and neither is changed or taken from its name (issue 824).
+#[test]
+fn recover_passes_over_a_net_that_is_too_large_to_the_next() {
+    let scratch = Scratch::new("spare-net-next");
+    let places = Places::under(&scratch);
+    let large = places.state_file("autosave.hani").expect("a state folder");
+    let small = large.with_file_name("autosave-2.hani");
+    let mut saver = app_with_unsaved_work();
+    saver.net = Net::at(small.clone());
+    saver.write_autosave();
+    let work = digest(&saver);
+    drop(saver);
+    let bytes = a_large_project();
+    std::fs::write(&large, &bytes).expect("write failed");
+    // The large one is offered first.
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    std::fs::File::options().write(true).open(&small).unwrap().set_modified(at).unwrap();
+    let kept = std::fs::read(&small).expect("the small net");
+
+    let mut app = app_over(places);
+    with_spare(&mut app, || Some(1));
+    assert_eq!(app.net.standing(), [large.clone(), small.clone()]);
+    update(&mut app, Message::RecoverAutosave);
+    let next = format!("; {} is next in File > Recover", crate::files::shown_path(&small));
+    assert!(app.status.starts_with("could not read "), "{}", app.status);
+    assert!(app.status.ends_with(&next), "{}", app.status);
+    assert_eq!(app.net.standing(), [small.clone(), large.clone()]);
+    assert_file_holds(&small, &kept, "the next net");
+
+    update(&mut app, Message::RecoverAutosave);
+    assert_eq!(digest(&app), work, "the next was not recovered: {}", app.status);
+    assert_eq!(
+        app.net.standing(),
+        std::slice::from_ref(&large),
+        "the large one is not offered still"
+    );
+    assert_file_holds(&large, &bytes, "the large net");
+}
+
+/// A picture made without its model for want of memory has it once there is
+/// room, and until then the file is not read at every drawing (issue 824).
+#[test]
+fn a_picture_made_without_its_model_is_made_again_once_there_is_room() {
+    let mut bytes = Vec::new();
+    let mut volume = hani_core::Volume::new(0.5);
+    volume.seed_sphere(glam::Vec3::ZERO, 9.0);
+    let doc = Document::from_volume(volume);
+    hani_core::project::write(&mut bytes, &doc, &ProjectState::default()).expect("a project");
+    let name = models::keep_file("Pictured late.hani", &bytes, ROOMY).expect("a model");
+    models::forget_made();
+    let mut preset = crate::app::presets::core()
+        .iter()
+        .find(|preset| preset.add.is_some())
+        .expect("a brush that sets something down")
+        .clone();
+    preset.name = "Pictured late".to_string();
+    preset.models = vec![models::Model::Kept(name)];
+    let setup = preset.add.as_mut().expect("just found");
+    setup.what = crate::app::adding::Kind::Model(name);
+
+    let charge = hani_core::project::charged(&doc);
+    let picture = |ceiling| crate::app::swatch::handle(&preset, ReadRoom::under(ceiling)).id();
+    let without = picture(charge / 2);
+    assert_eq!(picture(charge / 2), without, "a picture was made again with no more room");
+    assert_eq!(picture(charge / 2 + charge / 20), without, "a little more room is not a reason");
+    // Nor for another brush that sets the same model down.
+    let again = models::ready_to_picture(name, ReadRoom::under(charge / 2 + charge / 20));
+    assert_eq!(again.err(), Some(Some(charge / 2)), "the file was read again");
+    let with = picture(charge * 2);
+    assert_ne!(with, without, "the picture is without its model still");
+    assert_eq!(picture(charge * 2), with, "a whole picture was made again");
+    assert_eq!(picture(charge / 2), with, "a whole picture was let go");
+}
+
+/// The sculpt a restart opens again, refused while the old window still has
+/// the memory, comes back once there is room; it is not read again before
+/// that, is given up in the end, and is let be once there is work to lose or
+/// another document (issue 823).
+#[test]
+fn a_sculpt_opened_again_waits_for_the_memory() {
+    use std::time::Duration;
+    let folder = Scratch::new("spare-resume");
+    let path = chosen(&folder, &a_large_project());
+    let begun = web_time::Instant::now();
+    let at = |seconds| begun + Duration::from_secs(seconds);
+    let refused = || {
+        let mut app = app();
+        // Its pictures have a deadline of their own.
+        app.thumbnails = false;
+        with_spare(&mut app, || Some(GIB + GIB / 4));
+        app.resume(path.clone(), begun);
+        assert_eq!(app.resume_due(), Some(at(1)), "not to be tried again: {}", app.status);
+        assert_eq!(app.next_due_at(begun), Some(at(1)), "nothing wakes the window for it");
+        app
+    };
+
+    let mut app = refused();
+    app.status = "untouched".into();
+    app.go_on_with_the_resume(begun + Duration::from_millis(500));
+    assert_eq!(app.resume_due(), Some(at(1)), "tried before its time");
+    app.go_on_with_the_resume(at(1));
+    assert_eq!((app.status.as_str(), app.resume_due()), ("untouched", Some(at(2))));
+    with_spare(&mut app, || Some(64 * GIB));
+    app.go_on_with_the_resume(at(2));
+    assert_eq!(app.project_path.as_ref(), Some(&path), "it did not open: {}", app.status);
+    assert_eq!(app.resume_due(), None);
+
+    // Given up after the last try.
+    let mut app = refused();
+    let mut tries = 0;
+    while let Some(due) = app.resume_due() {
+        app.go_on_with_the_resume(due);
+        tries += 1;
+    }
+    assert_eq!((tries, app.project_path.is_none()), (10, true));
+
+    // Let be: work saved in a file of its own, a stroke, and another document.
+    let mut app = refused();
+    let mine = folder.join("mine.hani");
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    update(&mut app, Message::SaveChosen(Some(mine.clone())));
+    let _ = app.settle_saves();
+    assert!(!app.document_unsaved(), "the fixture did not save: {}", app.status);
+    with_spare(&mut app, || Some(64 * GIB));
+    app.go_on_with_the_resume(at(1));
+    assert_eq!(app.project_path, Some(mine), "a sculpt just saved was taken away");
+    assert_eq!(app.resume_due(), None);
+    let mut app = refused();
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    let work = digest(&app);
+    with_spare(&mut app, || Some(64 * GIB));
+    app.go_on_with_the_resume(at(1));
+    assert_eq!((digest(&app), app.resume_due()), (work, None), "work was taken away");
+    let mut app = refused();
+    update(&mut app, Message::NewSculpt);
+    with_spare(&mut app, || Some(64 * GIB));
+    app.go_on_with_the_resume(at(1));
+    assert!(app.project_path.is_none() && app.resume_due().is_none(), "New was undone");
 }

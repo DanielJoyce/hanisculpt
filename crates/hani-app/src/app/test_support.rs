@@ -258,7 +258,7 @@ pub(super) fn with_ceiling(app: &mut Hani, bytes: u64) {
 /// (`app/read_room.rs`): `|| Some(1 << 30)`. A test's application is told
 /// nothing until then.
 pub(super) fn with_spare(app: &mut Hani, memory: super::read_room::Spare) {
-    app.spare = memory;
+    app.machine.spare = memory;
 }
 
 /// What the document of `app` is charged against the ceiling, to the byte:
