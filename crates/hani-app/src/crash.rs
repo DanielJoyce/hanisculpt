@@ -101,13 +101,17 @@ pub fn install() {
     std::panic::set_hook(Box::new(move |info| {
         if crate::card::is_lost() {
             let places = crate::paths::Places::of_user();
-            let begin_again =
+            let start =
                 crate::app::rescue(|kept| report_a_lost_card(&places, payload_of(info), kept));
-            if let Some(begin_again) = begin_again {
+            if let Some(start) = start {
                 previous(info);
+                crate::app::wait_for_an_install(crate::app::AT_A_PANIC);
                 // Not left to unwind: `wgpu` panics again on the way, which
                 // aborts.
-                begin_again.then(start_again);
+                if let Some(path) = start {
+                    // Beside this one, which is about to end.
+                    let _ = crate::update::apply::relaunch(&path);
+                }
                 std::process::exit(1);
             }
         }
@@ -115,6 +119,10 @@ pub fn install() {
         // Chained last, so the report exists even if the default hook decides
         // to abort.
         previous(info);
+        // The window's own thread ends the process on its way out.
+        if std::thread::current().name() == Some("main") {
+            crate::app::wait_for_an_install(crate::app::AT_A_PANIC);
+        }
     }));
 }
 
@@ -151,13 +159,6 @@ pub fn report_a_lost_card(places: &crate::paths::Places, message: &str, kept: Re
     };
     if let Some(path) = report_path(places) {
         let _ = put(&path, &text);
-    }
-}
-
-/// Start the application again beside this one, which is about to end.
-fn start_again() {
-    if let Ok(target) = crate::update::apply::Target::resolve() {
-        let _ = crate::update::apply::relaunch(&target.path);
     }
 }
 

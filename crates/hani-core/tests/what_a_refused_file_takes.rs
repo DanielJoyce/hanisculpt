@@ -46,7 +46,7 @@ static ALLOCATOR: Counting = Counting;
 fn refused(file: &[u8], ceiling: u64) -> (ProjectError, u64) {
     let before = OUT.load(Relaxed);
     MOST.store(before, Relaxed);
-    let read = read_under(&mut &file[..], ceiling);
+    let read = read_under(&mut &file[..], Some(file.len() as u64), ceiling);
     let most = MOST.load(Relaxed) - before;
     match read {
         Err(why) => (why, most),
@@ -101,7 +101,7 @@ fn a_refused_file_takes_no_more_than_it_was_allowed() {
         let mut hostile = small.clone();
         hostile[at..at + 8].copy_from_slice(&claim.to_le_bytes());
         let (why, most) = refused(&hostile, CEILING);
-        assert!(matches!(why, ProjectError::TooMuchData { .. }), "{claim} bricks: {why:?}");
+        assert!(matches!(why, ProjectError::Truncated), "{claim} bricks: {why:?}");
         assert!(most < 64 << 10, "{most} bytes were taken for a claim of {claim} bricks");
     }
 }

@@ -817,6 +817,103 @@ fn the_brush_s_through_masks_both_sides_and_off_only_the_one_pressed_on() {
     assert!(behind > 0 && back == behind, "{behind} behind, and then {back}");
 }
 
+/// **Feather sets how far a shape's mask fades** (issue 407): across a
+/// Line's edge, the voxels partly masked are as many as it says either side,
+/// it starts at the two a cut's mask has, and the half line stays put.
+#[test]
+fn feather_sets_how_far_a_shape_s_mask_fades() {
+    let across = |feather: Option<f32>| {
+        let mut app = mask_straight_on(Some(Shape::Line));
+        if let Some(voxels) = feather {
+            update(&mut app, Message::Sketch(SketchMessage::MaskFeather(voxels)));
+            update(&mut app, Message::Sketch(SketchMessage::MaskFeatherKept));
+        }
+        let x = SIZE.x * 0.5;
+        drawn_and_released(&mut app, &[Vector::new(x, SIZE.y - 60.0), Vector::new(x, 60.0)]);
+        let voxel = app.doc.voxel_size();
+        let row: Vec<u8> = (-40..=40)
+            .map(|step| {
+                protection(&app, Vec3::new(step as f32 * voxel, 0.0, MODEL_RADIUS_MM - 1.0))
+            })
+            .collect();
+        let partly = row.iter().filter(|held| (1..255).contains(*held)).count();
+        let held = row.iter().filter(|held| hani_core::mask::masked(**held)).count();
+        (partly, held)
+    };
+    let usual = across(None);
+    assert_eq!(usual, across(Some(HALFSPACE_FEATHER_VOXELS)), "the start is not a cut's");
+    for voxels in [1.0_f32, 2.0, 8.0, 20.0] {
+        let (partly, held) = across(Some(voxels));
+        // The curve rounds to an end within a voxel or two of it.
+        let wanted = 2.0 * voxels;
+        assert!((partly as f32 - wanted).abs() <= 3.0, "{voxels}: {partly} voxels fade");
+        assert_eq!(held, usual.1, "{voxels}: the half line moved");
+    }
+}
+
+/// **A wide Feather is the line's, and not the depth's** (issue 407): with
+/// Through off a ball circled before a wall is masked as it is with Through
+/// on, to its back, and the wall's skin is left free, at every feather and
+/// with hardly more room between them than the cut asks for.
+#[test]
+fn a_wide_feather_leaves_the_wall_behind_a_closed_shape_free() {
+    const GAP_VOXELS: f32 = 7.0;
+    let (ball, ball_radius, wall_radius) = (Vec3::Z * 6.0, 6.0, 30.0);
+    for voxels in [1.0_f32, 2.0, 5.0, 20.0] {
+        let masked = |through: bool| {
+            let mut app = mask_straight_on(Some(Shape::Freehand));
+            let voxel = app.doc.voxel_size();
+            let wall = -Vec3::Z * (wall_radius + GAP_VOXELS * voxel);
+            {
+                let volume = app.doc.active_volume_mut();
+                *volume = hani_core::Volume::new(voxel);
+                volume.seed_sphere(wall, wall_radius);
+                super::cut_tests::union_sphere(volume, ball, ball_radius);
+                volume.mark_everything_dirty();
+            }
+            app.rebuild_everything();
+            update(&mut app, Message::Sketch(SketchMessage::MaskThrough(through)));
+            update(&mut app, Message::Sketch(SketchMessage::MaskFeather(voxels)));
+            let size = Vec2::new(SIZE.x, SIZE.y);
+            let on_screen = |at| super::measure::to_pixels(&app.camera, at, size).unwrap();
+            let (middle, side) = (on_screen(Vec3::Z * 12.0), on_screen(Vec3::new(5.0, 0.0, 12.0)));
+            let ring: Vec<Vector> = (0..=40)
+                .map(|step| Vec2::from_angle(step as f32 / 40.0 * std::f32::consts::TAU))
+                .map(|turn| middle + turn * middle.distance(side))
+                .map(|at| Vector::new(at.x, at.y))
+                .collect();
+            drawn_and_released(&mut app, &ring);
+            (app, wall)
+        };
+        let (through, wall) = masked(true);
+        let (app, _) = masked(false);
+        assert!(app.status.contains("mm deep"), "{voxels}: {}", app.status);
+        let volume = app.doc.active_volume();
+        let voxel = volume.voxel_size();
+        let (mut whole, mut skin) = (0, 0);
+        for coord in volume.brick_coords() {
+            for z in coord.origin().z..=coord.max_voxel().z {
+                for y in coord.origin().y..=coord.max_voxel().y {
+                    for x in coord.origin().x..=coord.max_voxel().x {
+                        let cell = glam::IVec3::new(x, y, z);
+                        let at = cell.as_vec3() * voxel;
+                        let held = volume.mask().at(cell);
+                        if at.distance(ball) <= ball_radius - voxel {
+                            let on = through.doc.active_volume().mask().at(cell);
+                            assert_eq!(held, on, "feather {voxels}: the ball at {at}");
+                            whole += usize::from(held == 255);
+                        } else if at.distance(wall) <= wall_radius {
+                            assert_eq!(held, 0, "feather {voxels}: the wall at {at}");
+                            skin += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(whole > 0 && skin > 1000, "the fixture: {whole}, {skin}");
+    }
+}
+
 // --- kept -----------------------------------------------------------------
 
 /// **The mask's settings are kept and read back**, nonsense reads as the
@@ -872,16 +969,17 @@ fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
 }
 
 /// **The mask's bar**: Brush and the four shapes on its strip, each with a
-/// tip; with a shape, Edit, Flip and Through; with Brush, its own Through.
+/// tip; with a shape, Edit, Flip, Through and Feather; with Brush, its own
+/// Through.
 #[test]
-fn the_mask_s_bar_has_its_strip_and_with_a_shape_edit_flip_and_through() {
+fn the_mask_s_bar_has_its_strip_and_with_a_shape_its_own_controls() {
     let app = mask_armed(None);
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), 1 + Shape::ALL.len() + 1, "the strip and Through: {tips:?}");
     assert!(tips.last().is_some_and(|tip| tip.contains("thin part")), "{tips:?}");
     let app = mask_armed(Some(Shape::Curve));
     let tips = tips_of(|| app.sketch_bar());
-    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 3, "Edit, Flip and Through: {tips:?}");
+    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 4, "Edit, Flip, Through, Feather: {tips:?}");
     assert!(tips.iter().all(|tip| !tip.is_empty()));
 }
 

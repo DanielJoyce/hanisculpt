@@ -57,7 +57,7 @@ use hani_core::{NodeId, Symmetry};
 use super::Hani;
 use super::adding::{HUNG_RUNS, Insert, LAID_STEP, laid_takes};
 use super::part_tool::CutDrag;
-use super::shift_smooths::Begun;
+use super::shift_smooths::{Begun, Smooths};
 use super::sketch_stroke::stroke_pixels;
 use crate::sketch::{Shape, Sketch};
 
@@ -119,7 +119,7 @@ impl Hani {
     /// sketch: a cable in hand, and not smoothed over (Shift, or a pen's
     /// button set to smooth: `app/shift_smooths.rs`).
     pub(super) fn tube_wanted(&self, begun: Begun) -> bool {
-        self.cable_in_hand() && begun != Begun::SmoothsOver
+        self.cable_in_hand() && begun.smooths != Smooths::Over
     }
 
     /// The path the cable in hand follows along `sketch`. See the module's
@@ -279,13 +279,14 @@ impl Hani {
         }
     }
 
-    /// The cable in hand set down along a finished sketch. See the
+    /// The cable in hand set down along a finished sketch, added or taken
+    /// away as `begun`, the Apply's (`Hani::sketch_event`), says. See the
     /// module's heading.
     #[contracts::debug_requires(
         self.cable_in_hand() && self.stroke_sketches(),
         "a line outlived its cable"
     )]
-    pub(super) fn lay_tube_along(&mut self, sketch: &Sketch) {
+    pub(super) fn lay_tube_along(&mut self, sketch: &Sketch, begun: Begun) {
         self.forget_the_tube();
         if !self.active_is_drawn() {
             let active = self.doc.active();
@@ -294,7 +295,7 @@ impl Hani {
             return;
         }
         match self.cable_line(sketch) {
-            Ok(line) => self.lay_cable(&line.points, line.closed, self.stroke_direction()),
+            Ok(line) => self.lay_cable(&line.points, line.closed, self.direction_begun(begun)),
             Err(why) => self.status = why.said().to_string(),
         }
     }

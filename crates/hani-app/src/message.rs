@@ -774,6 +774,10 @@ pub enum SketchMessage {
     /// The mask's brush's Through: thin parts are masked on both sides
     /// (issue 695).
     MaskBrushThrough(bool),
+    /// How far the edge of a mask's shape fades, in voxels.
+    MaskFeather(f32),
+    /// The feather's slider let go: written.
+    MaskFeatherKept,
     /// The revolve's shape, on its strip (issue 389).
     RevolveShape(crate::sketch::Shape),
     /// The revolve's Edit.
@@ -1614,6 +1618,9 @@ pub enum Message {
     Wake,
     /// The graphics device is gone. See `app/lost_card.rs`.
     CardLost,
+    /// The page is out of sight: another tab is shown, or it is being left.
+    /// Only in a browser. See `web::hidings`.
+    PageHidden,
     /// The window is open again, on a new device.
     CardBack,
     BrushKindChanged(BrushKind),

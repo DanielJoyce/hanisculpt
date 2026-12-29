@@ -180,8 +180,9 @@ Rest the pointer on a button to see what it does.
   paint brush, and so does a line drawn on the Stroke strip or the mask's
   strip that is used as its button comes up: the ring and the bar show
   what the stroke is doing until the button comes up. **Ctrl** or **Alt**
-  held carves instead of adding, and with the mask in hand unmasks. A
-  stroke's direction too is as it was when the button went down.
+  held carves instead of adding, and with the mask in hand unmasks. Which
+  way a stroke goes is as it was when the button went down too, for all of
+  these.
 - **In Paint, Shift blends the paint** and never changes the shape,
   whichever touch is picked: see *Blending paint*, in *Paints*.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
@@ -253,7 +254,9 @@ Rest the pointer on a button to see what it does.
 - Radial copies round an axis that misses the body are refused, as a
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
-  painted mask protects softly.
+  painted mask protects softly. The line across a soft edge, where the
+  tint steps, is where the mask is half: a *Fill* stops there, and
+  *Extract* and *Split off* cut there.
 - **Masking both sides of a thin part, or one.** With the mask's **Brush**,
   **Through** on the bar is on to begin with: a stroke masks an ear, a wing
   or a cloak on both sides at once. Off, it masks the side the brush is on,
@@ -270,17 +273,19 @@ Rest the pointer on a button to see what it does.
   take: an open line the whole of its left, and a closed shape what it
   circles, all the way through, or as deep as the model it circles with
   **Through** turned off. **Flip** masks the other side, and
-  **Edit** keeps the line up until **Apply**. The edge is softened over
-  two voxels. The shading shows what will be masked, as it does for the
-  cut.
+  **Edit** keeps the line up until **Apply**. **Feather** is how far the
+  mask fades either side of the line, in voxels: wider than the shape
+  itself, and no part of it is wholly masked. The shading shows what will be
+  masked, as it does for the cut.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
-    *Blur*. The pen's eraser and its Smooth button do the same. A line
-    used as its button comes up softens if Shift or the Smooth button was
-    held when that drag began; one used by **Apply**, **Enter** or the
-    click that finishes it, if it is held at that press.
+    *Blur*. The pen's eraser and its Invert and Smooth buttons
+    do the same. A line used as its button comes up goes by what was held
+    when that drag began; one used by **Apply**, **Enter** or the click
+    that finishes it, by what is held at that press.
   - The brush's radius, strength, falloff and pattern are greyed while a
-    shape is chosen, and the pen's pressure and tilt go by. With a mirror on, the mirror's side is masked too.
+    shape is chosen, and the pen's pressure and tilt go by. With a mirror
+    on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
 - **A stroke along a line.** With a brush in hand, in Sculpt or Paint,
   **Stroke** on the bar over the view offers **Drawn**, **Line**,
@@ -478,9 +483,9 @@ brush's stroke are drawn the same way.
   spins.
 - **Escape** puts away the line being drawn, and a second Escape puts the
   tool down. Undo leaves a line that is up where it is.
-- The cut's shape, its Edit and its Through, the mask's, Part's Edit, the
-  revolve's shape and Edit, and a brush's Edit, are kept for the next
-  time. Flip is not, nor a brush's Stroke.
+- The cut's shape, its Edit and its Through, the mask's and its Feather,
+  Part's Edit, the revolve's shape and Edit, and a brush's Edit, are kept
+  for the next time. Flip is not, nor a brush's Stroke.
 
 ### Revolving a line
 
@@ -712,7 +717,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   stays in the build you are in with nothing lost: the next start uses the
   new one, and *Restart into* it on the welcome screen or in the Help menu
   asks again. If a question is up already when the update is in place, that
-  one stays, and you restart from there when you like.
+  one stays, and you restart from there when you like. Quitting while it
+  installs only quits: the next start uses the new build.
 - Two HaniSculpts can be open at once. Each saves aside under a name of its
   own, and neither offers, moves or takes away the copy the other is
   writing. If one of them crashes, the next start offers its work. A folder
@@ -728,7 +734,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   autosave's size on disk, until the next is discarded, in
   `~/.local/state/hanisculpt` on Linux,
   `~/Library/Application Support/hanisculpt/State` on macOS and
-  `%LOCALAPPDATA%\hanisculpt` on Windows.
+  `%LOCALAPPDATA%\hanisculpt` on Windows. Where another file has that name,
+  one from an earlier version too, it is left alone, and the copy is kept as
+  `autosave-discarded-2.hani`, which stays if you move the other file away.
 - A copy saved aside that this build cannot read, or a link put where it
   goes, is renamed `autosave-unreadable-1.hani` (the next free number) in
   its folder, where nothing writes over it. One that cannot be renamed, or
@@ -736,7 +744,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the next free name instead, which the status line names. In a folder that
   cannot be written nothing is saved aside, and the status line says the
   autosave is off. A copy there is no memory to open is not one of these: it
-  keeps its name, and **File > Recover** goes on offering it.
+  keeps its name, and **File > Recover** goes on offering it, after the
+  others where there are several.
+- A recent file that is gone leaves the list when you press it. One this
+  build cannot read is greyed until the next start or until it opens, with
+  the reason in its tooltip.
 - A save is written in the background, and you can go on working. The file
   holds the sculpt as it was when you pressed Save. The status line says
   *saving* until it is down, and the `*` in the title, which marks work in

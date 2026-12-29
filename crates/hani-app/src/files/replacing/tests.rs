@@ -457,15 +457,18 @@ fn a_file_set_aside_is_never_put_over_another() {
     assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
 }
 
-/// The move that replaces puts a file in place of a file, and refuses a
-/// folder or a link at its new name, leaving both where they were.
+/// The move that replaces puts a file in place of the one it put there last,
+/// and refuses a folder, a link or anybody else's file at its new name,
+/// leaving both where they were (issue 580).
 #[test]
 fn a_file_put_over_its_own_replaces_a_file_and_nothing_else() {
     let folder = folder("put-over");
     let net = folder.join("autosave.hani");
     let kept = folder.join("kept.hani");
     std::fs::write(&net, "the net").unwrap();
-    std::fs::write(&kept, "kept before").unwrap();
+    std::fs::write(&net, "kept before").unwrap();
+    put_over_own(&net, &kept).unwrap();
+    std::fs::write(&net, "the net").unwrap();
     put_over_own(&net, &kept).unwrap();
     assert_eq!(std::fs::read(&kept).unwrap(), b"the net");
     assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
@@ -490,6 +493,54 @@ fn a_file_put_over_its_own_replaces_a_file_and_nothing_else() {
         assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
         assert_eq!(std::fs::read(&net).unwrap(), b"the next net");
     }
+}
+
+/// A file at the new name that was not put there last is somebody's: one that
+/// was there first, and one written there since. And a crash after the note
+/// and before the move leaves the file that is there known as this code's.
+#[test]
+fn a_file_somebody_else_wrote_is_not_put_over() {
+    let folder = folder("put-over-theirs");
+    let (net, kept) = (folder.join("autosave.hani"), folder.join("kept.hani"));
+    let refused = |theirs: &[u8]| {
+        std::fs::write(&net, "the net").unwrap();
+        let why = put_over_own(&net, &kept).unwrap_err();
+        assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists, "{why}");
+        assert_eq!(std::fs::read(&kept).unwrap(), theirs);
+        assert_eq!(std::fs::read(&net).unwrap(), b"the net", "the net was moved");
+    };
+    std::fs::write(&kept, "a person's own").unwrap();
+    refused(b"a person's own");
+    std::fs::remove_file(&kept).unwrap();
+    put_over_own(&net, &kept).unwrap();
+    std::fs::write(&kept, "a person's own, since").unwrap();
+    refused(b"a person's own, since");
+    // Of the same size, at another time.
+    std::fs::remove_file(&kept).unwrap();
+    put_over_own(&net, &kept).unwrap();
+    std::fs::write(&kept, "THE NET").unwrap();
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    std::fs::File::options().write(true).open(&kept).unwrap().set_modified(long_ago).unwrap();
+    refused(b"THE NET");
+
+    std::fs::remove_file(&kept).unwrap();
+    put_over_own(&net, &kept).unwrap();
+    std::fs::write(&net, "one that was noted").unwrap();
+    let note = kept.with_extension("own");
+    let before = std::fs::read_to_string(&note).unwrap();
+    put_over_own(&net, &kept).unwrap();
+    let both = std::fs::read_to_string(&note).unwrap();
+    assert!(both.starts_with(&before) && both.lines().count() == 2, "{both}");
+    // As the crash leaves it: the note of both, and the first file there.
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::remove_file(&note).unwrap();
+    std::fs::write(&net, "the first").unwrap();
+    put_over_own(&net, &kept).unwrap();
+    let first = std::fs::read_to_string(&note).unwrap();
+    std::fs::write(&note, format!("{first}999 999\n")).unwrap();
+    std::fs::write(&net, "the second").unwrap();
+    put_over_own(&net, &kept).unwrap();
+    assert_eq!(std::fs::read(&kept).unwrap(), b"the second");
 }
 
 /// A file linked under its new name whose old name cannot be taken away
