@@ -115,7 +115,7 @@ fn a_size_changed_and_changed_back_is_not_saved() {
     let (radius, strength) = (app.brush.radius, app.brush.strength);
     size(&mut app, 7.0);
     update(&mut app, Message::BrushStrengthChanged(strength / 2.0));
-    size(&mut app, radius * 1.1 / 1.1);
+    size(&mut app, radius);
     update(&mut app, Message::BrushStrengthChanged(strength));
     assert_eq!(save_over(&app), None);
     let status = app.status.clone();
@@ -124,6 +124,21 @@ fn a_size_changed_and_changed_back_is_not_saved() {
     studio(&mut app, StudioMessage::LazyChanged(8.0));
     save(&mut app);
     assert_eq!(says(&app, "Clay"), (None, None));
+    // By the keys, up and down again, from sizes that do not come back to
+    // the bit.
+    studio(&mut app, StudioMessage::LazyChanged(0.0));
+    let mut drifted = 0;
+    for quarters in 4..32 {
+        let from = quarters as f32 / 4.0;
+        size(&mut app, from);
+        choose(&mut app, "Layer");
+        update(&mut app, Message::BrushRadiusScaled(1.1));
+        assert_eq!(save_over(&app).as_deref(), Some("Layer"), "{from} mm, up");
+        update(&mut app, Message::BrushRadiusScaled(1.0 / 1.1));
+        drifted += usize::from(app.brush.radius != from);
+        assert_eq!(save_over(&app), None, "{from} mm, up and down");
+    }
+    assert!(drifted > 0, "every size came back to the bit");
 }
 
 /// A size left by another brush of the same tool, or set before the brush
