@@ -3394,42 +3394,24 @@ mod body_panel_tests {
         );
     }
 
-    /// **The residual, said out loud: undoing a duplicate of a row that is not
-    /// the last one leaves the selection on the row BELOW, not on the original.**
-    ///
-    /// It is `Document::remove`'s documented policy and not an accident there:
-    /// a row taken out of the list is replaced on screen by the one below it,
-    /// which is the right answer for the delete that policy was written for,
-    /// and its header says restoring the selection is the business of whatever
-    /// built the undo entry. `Change::NodeAdded` carries no room to do that --
-    /// it is a position and an id, and the plan's own budget for it is "about
-    /// 8 bytes of history".
-    ///
-    /// Fixing it means widening that variant with the row that was active
-    /// before the add, and giving its inverse the symmetric behaviour on redo,
-    /// which changes what undoing a DELETE selects as well. That is a change to
-    /// the undo model rather than to duplicate, so it is named here instead of
-    /// smuggled in: when someone makes it, this test fails and this comment is
-    /// what they should read.
-    ///
-    /// Nothing about the geometry is at stake -- the document is otherwise
-    /// restored exactly, which the test above pins.
+    /// Undoing a duplicate of a row that is not the last one puts the original
+    /// in hand, and not the row below the copy, which [`Document::remove`]
+    /// takes up: the entry says which body was in hand (issue 811).
     #[test]
-    fn undoing_a_duplicate_from_the_middle_of_the_list_leaves_the_selection_below_it() {
+    fn undoing_a_duplicate_from_the_middle_of_the_list_puts_the_original_in_hand() {
         let mut app = app();
         let original = app.doc.active();
         let last = cheap_body(&mut app, "Last");
 
         update(&mut app, Message::BodyDuplicated);
+        let copy = app.doc.active();
+        assert!(copy != original && copy != last, "the copy is not in hand");
         update(&mut app, Message::Undo);
 
         assert_eq!(names(&app), ["Body 1", "Last"], "the copy is still in the document");
-        assert_eq!(
-            app.doc.active(),
-            last,
-            "the selection no longer lands below the removed row -- read this test's header"
-        );
-        assert_ne!(app.doc.active(), original);
+        assert_eq!(app.doc.active(), original, "undone");
+        update(&mut app, Message::Redo);
+        assert_eq!(app.doc.active(), copy, "done again");
     }
 
     /// The document a save would write right now.
