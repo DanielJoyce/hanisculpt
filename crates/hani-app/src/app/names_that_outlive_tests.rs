@@ -286,6 +286,13 @@ fn an_undo_of_a_drag_given_up_leaves_the_shape_waiting() {
     update(&mut app, Message::Undo);
     assert!(waits(&app));
 
+    // And a join made by Bake, under the list, is a join like the press's.
+    update(&mut app, Message::Boolean(crate::app::booleans::BooleanMessage::Bake));
+    assert_eq!(app.doc.node_count(), rows, "{}", app.status);
+    assert!(!waits(&app));
+    update(&mut app, Message::Undo);
+    assert!(waits(&app), "an undo of Bake has the shape back and not waiting");
+
     shut_bodies(&mut app);
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), rows, "putting it away did not join it");
