@@ -894,3 +894,77 @@ proptest! {
         release(&mut app);
     }
 }
+
+/// **A cable's prompt is the gesture that lays it** (issue 591): with a
+/// shape on the Stroke strip a line is drawn, with Drawn the drag, whichever
+/// of the two was chosen first. A change of shape brings the prompt back
+/// over what an Apply said.
+#[test]
+fn a_cable_s_prompt_follows_the_stroke_strip() {
+    use crate::message::SketchMessage;
+    use crate::sketch::Shape;
+    const LINE: &str = "Draw the line for the cable to follow";
+    let shape = |app: &mut Hani, shape| {
+        update(app, Message::Sketch(SketchMessage::StrokeShape(shape)));
+    };
+    for (cable, by_a_drag) in [
+        (Insert::Laid, "Drag along the model; the brush's radius is its thickness"),
+        (Insert::Hung, "Press at one end, drag to the other"),
+    ] {
+        let mut app = app();
+        choose(&mut app, cable);
+        assert_eq!(shown(&app), by_a_drag);
+        for chosen in Shape::ALL {
+            shape(&mut app, Some(chosen));
+            assert_eq!(shown(&app), LINE, "{cable:?}, {chosen:?}");
+        }
+        shape(&mut app, None);
+        assert_eq!(shown(&app), by_a_drag, "{cable:?}: back to Drawn");
+
+        // The shape first.
+        choose(&mut app, Insert::Shape(Form::Ball));
+        shape(&mut app, Some(Shape::Line));
+        choose(&mut app, cable);
+        assert_eq!(shown(&app), LINE, "{cable:?}: the shape was chosen first");
+
+        // After an Apply, and one with Shift, which smooths, the prompt says
+        // what the next press does.
+        shape(&mut app, Some(Shape::Line));
+        update(&mut app, Message::BrushRadiusChanged(2.0));
+        for smooths in [false, true] {
+            let entries = app.history.stats().undo_entries;
+            let keys = |shift| PointerEvent::Modifiers { shift, control: false, alt: false };
+            update(&mut app, Message::Pointer(keys(smooths)));
+            drag(&mut app, Vector::new(60.0, 0.0));
+            update(&mut app, Message::Pointer(keys(false)));
+            app.finish_owed_rows();
+            assert_eq!(app.history.stats().undo_entries, entries + 1, "{cable:?}, {smooths}");
+            // A hung cable is placed, and that is said.
+            let placed = cable == Insert::Hung && !smooths;
+            let wanted = if placed { "Cable placed, adding: joined when done" } else { LINE };
+            assert_eq!(shown(&app), wanted, "{cable:?}, {smooths}");
+            // Joined, for what follows.
+            app.finish_placed();
+        }
+        // What a refusal says stands over the prompt, until another shape.
+        click(&mut app, MIDDLE);
+        assert_eq!(shown(&app), "no cable: draw a longer line", "{cable:?}");
+        shape(&mut app, Some(Shape::Polyline));
+        assert_eq!(shown(&app), LINE, "{cable:?}: another shape");
+    }
+}
+
+/// So does a row of stamps's.
+#[test]
+fn a_row_of_stamps_prompt_follows_the_stroke_strip() {
+    use crate::message::{SketchMessage, StudioMessage};
+    let mut app = app();
+    update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+    update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(1.0)));
+    let dragged = shown(&app);
+    assert!(dragged.starts_with("Drag to lay a row"), "{dragged}");
+    update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line))));
+    assert_eq!(shown(&app), "Draw the line for the row to follow");
+    update(&mut app, Message::Sketch(SketchMessage::StrokeShape(None)));
+    assert_eq!(shown(&app), dragged);
+}

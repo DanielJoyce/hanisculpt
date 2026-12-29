@@ -526,8 +526,11 @@ cut), rewritten. Where it went otherwise than written here:
 - A press, a move and a release while a sketch is up go to it whatever the
   pointer is over in the view, and a right press or a second finger during
   a drag is ignored. Undo leaves a sketch up. A sketch whose tool goes (a
-  key, the rail, another workspace or document) is dropped, unless its
-  button is still down: the release does what the press began.
+  key, the rail, another workspace or document) or whose shape is changed
+  is dropped, its button down or not: the drag ends there, and its release
+  does nothing (issue 406; until 2026-12-29 the release did what the press
+  began). A click, a line of one point and a closed shape that encloses
+  nothing are refused each in its own words (`sketch::Undrawn`, issue 567).
 
 Not done: the rectangle and the ellipse; parting along a curve; a
 sketch's knots cannot be moved by a key; the twin is a
@@ -743,6 +746,11 @@ As built (`app/sketch_stroke.rs`):
   does the same, and the stage holds to it; whether a stroke should lift
   there instead is a question for both.
 - A closed line is stroked round the loop and ends where it began.
+- The line is the body in hand's wherever it begins, over another body too,
+  where a pointer's press would choose that one; hidden, or outside the solo
+  scope, it is refused as a press is. A click with Line or Freehand is no
+  line, and chooses the body under it as a click with Drawn does; with a
+  Polyline or a Curve a click is a point (issue 415).
 - The strip is greyed (issue 333) for a brush that drags one press: Move,
   a picture pressed once (a row, with *Along* above zero, is laid), a
   part being added, the paint brush's Fill, Decal and Airbrush, and while
@@ -784,9 +792,10 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   line, in steps of 2 px (`stroke_pixels`), is dropped onto the model
   along the view as the drag's pointer is (`Hani::cable_point`), and a
   point kept each `LAID_STEP` of the radius, as the drag keeps them
-  (`laid_takes`, which both ask), with the line's last. Off the model nothing is found and the cable runs
-  straight to where the line comes back, as the drag's does; it begins
-  where the line first meets the model. Hung, a Line or a Polyline: each
+  (`laid_takes`, which both ask), with the line's last. Off the model in the middle of the line nothing is found and the cable
+  runs straight to where the line comes back, as the drag's does. An open
+  line's ends off the model are kept, through the air at the depth of the
+  cable where it meets the model (`Hani::laid_along`, issue 592). Hung, a Line or a Polyline: each
   knot is an end on the model and between each two the cable hangs by
   *Sag* (`solid::hang`, as the hung drag's); a knot off the model hangs
   nothing and the status line says so. Hung, a Curve or Freehand: the

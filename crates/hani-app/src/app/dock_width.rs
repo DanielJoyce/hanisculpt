@@ -281,6 +281,23 @@ mod tests {
         assert_eq!(app.dock_width(), DOCK_WIDTH);
     }
 
+    /// A release off the window that no one heard is one when the pointer
+    /// comes back (issue 398); a drag seen out there goes on.
+    #[test]
+    fn the_handle_is_let_go_by_a_release_not_heard() {
+        use crate::message::PointerEvent::{Entered, Left, Moved};
+        let mut app = app();
+        say(&mut app, DockWidthMessage::Grabbed);
+        let _ = app.update(Message::Pointer(Left));
+        let at = iced::Vector::new(900.0, 300.0);
+        let _ = app.update(Message::Pointer(Moved { position: at, size: at }));
+        let _ = app.update(Message::Pointer(Entered));
+        assert!(app.dock_width.held(), "it was seen out there, and let go");
+        let _ = app.update(Message::Pointer(Left));
+        let _ = app.update(Message::Pointer(Entered));
+        assert!(!app.dock_width.held(), "held with no button down");
+    }
+
     /// The width the handle is let go at is the width of the dock the next
     /// time the application starts, and a width put back is put back then
     /// too. A fresh folder is the width the dock comes at.

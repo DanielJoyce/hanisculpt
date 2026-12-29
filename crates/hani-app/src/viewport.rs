@@ -1250,6 +1250,11 @@ fn route_pointer(
             };
             (PointerEvent::Scrolled { amount, position, size }, true)
         }
+        // Heard for a drag whose release may never be. Not captured: every
+        // widget is told.
+        iced::Event::Mouse(mouse::Event::CursorLeft)
+        | iced::Event::Window(iced::window::Event::Unfocused) => (PointerEvent::Left, false),
+        iced::Event::Mouse(mouse::Event::CursorEntered) => (PointerEvent::Entered, false),
         // **A pen on Windows arrives here as a touch, never as a mouse.** winit
         // 0.30 turns a `WM_POINTER*` message whose pointer is `PT_PEN` into
         // `WindowEvent::Touch` and returns without calling `DefWindowProc`
@@ -1803,6 +1808,21 @@ mod tests {
             action.into_inner().0,
             Some(Message::Pointer(PointerEvent::Released { button: PointerButton::Left }))
         ));
+    }
+
+    /// The pointer going out of the window and coming in is heard, and left
+    /// for every other widget to hear.
+    #[test]
+    fn the_pointer_leaving_and_entering_the_window_is_heard() {
+        use iced::window::Event::Unfocused;
+        let heard = |event| {
+            route_pointer(&event, bounds(), mouse::Cursor::Unavailable).expect("not routed")
+        };
+        let left = iced::Event::Mouse(mouse::Event::CursorLeft);
+        assert!(matches!(heard(left), (PointerEvent::Left, false)));
+        assert!(matches!(heard(iced::Event::Window(Unfocused)), (PointerEvent::Left, false)));
+        let entered = iced::Event::Mouse(mouse::Event::CursorEntered);
+        assert!(matches!(heard(entered), (PointerEvent::Entered, false)));
     }
 
     #[test]

@@ -88,6 +88,8 @@ walk! {
         Message::Pointer(PointerEvent::Scrolled { amount: 1.0, position: AT, size: SIZE }),
     Message::Pointer(PointerEvent::Modifiers { .. }) =>
         Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+    Message::Pointer(PointerEvent::Left) => Message::Pointer(PointerEvent::Left),
+    Message::Pointer(PointerEvent::Entered) => Message::Pointer(PointerEvent::Entered),
     Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Down, .. }) =>
         Message::Pointer(PointerEvent::Touch {
             finger: 1,
@@ -490,6 +492,8 @@ fn what_keeps_the_rename_open() {
                 | Message::Frame
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
+                        | PointerEvent::Left
+                        | PointerEvent::Entered
                         | PointerEvent::Released { .. }
                         | PointerEvent::Scrolled { .. }
                         | PointerEvent::Modifiers { .. }
@@ -522,6 +526,8 @@ fn by_itself(message: &Message) -> bool {
             }
             | Message::Pointer(
                 PointerEvent::Moved { .. }
+                    | PointerEvent::Left
+                    | PointerEvent::Entered
                     | PointerEvent::Scrolled { .. }
                     | PointerEvent::Modifiers { .. }
                     | PointerEvent::Touch { phase: TouchPhase::Moved, .. }
@@ -652,6 +658,8 @@ fn what_lets_rows_wait() {
                 | Message::KeyPressed { .. }
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
+                        | PointerEvent::Left
+                        | PointerEvent::Entered
                         | PointerEvent::Released { .. }
                         | PointerEvent::Modifiers { .. }
                         | PointerEvent::Touch { phase: TouchPhase::Moved | TouchPhase::Up, .. }
@@ -686,7 +694,12 @@ fn what_lets_stamps_wait() {
                 | Message::PenSample(_)
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
-                | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Released { .. })
+                | Message::Pointer(
+                    PointerEvent::Moved { .. }
+                        | PointerEvent::Left
+                        | PointerEvent::Entered
+                        | PointerEvent::Released { .. }
+                )
         )
     });
 }
@@ -743,7 +756,13 @@ fn what_leaves_the_bench() {
 #[test]
 fn what_may_add_rows() {
     pin("may_add_rows", folds::may_add_rows, |message| {
-        !matches!(message, Message::Frame | Message::Pointer(PointerEvent::Moved { .. }))
+        !matches!(
+            message,
+            Message::Frame
+                | Message::Pointer(
+                    PointerEvent::Moved { .. } | PointerEvent::Left | PointerEvent::Entered
+                )
+        )
     });
 }
 

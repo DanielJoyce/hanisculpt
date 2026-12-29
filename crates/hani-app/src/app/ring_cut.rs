@@ -50,8 +50,9 @@ use hani_core::{NodeId, Undivided};
 use iced::widget::{button, text};
 use iced::{Alignment, Element};
 
-use super::Hani;
 use super::long_work::Words;
+use super::part_tool::CutDrag;
+use super::{DragKind, Hani};
 use crate::message::{Message, RingMessage};
 use crate::theme;
 
@@ -241,14 +242,17 @@ impl Hani {
     /// Put the ring away, proposed or being dragged, with no undo entry: on
     /// a change of workspace (issue 270, piece 3c), when Part is put down
     /// for another tool (`update_once`), and when the document is replaced
-    /// (`replace_document`). A ring's drag under way then ends with
-    /// nothing: its release finds no press (`ring_released`).
+    /// (`replace_document`). A ring's drag under way ends with it, and its
+    /// release does nothing.
     pub(super) fn drop_the_ring(&mut self) {
         let had = self.ring_cut.proposal.is_some() || self.ring_cut.press.is_some();
         self.ring_cut.proposal = None;
         self.ring_cut.press = None;
         self.ring_cut.held = None;
         self.ring_cut.radius_px = 0.0;
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(CutDrag::Ring, _))) {
+            self.abandon_a_line_in_hand();
+        }
         if had {
             self.refresh_overlay();
         }
@@ -611,8 +615,7 @@ impl Hani {
             // Part's (issue 270, piece 3c).
             RingMessage::Way(way) if self.tool == super::Tool::Part => {
                 self.ring_cut.way = way;
-                self.ring_cut.proposal = None;
-                self.ring_cut.press = None;
+                self.drop_the_ring();
             }
             RingMessage::Way(_) => return,
             RingMessage::Split => self.split_by_the_ring(false),

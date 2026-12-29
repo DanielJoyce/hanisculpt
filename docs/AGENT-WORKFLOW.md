@@ -67,8 +67,10 @@ were already running. The lead's own cache is not this setting's.
    pull requests made, 9 conflicted in `CHANGELOG.md`, and the second of such
    a pair waits for a merge of `main`, a gate and a run of CI (issue 720).
 3. A `reviewer` attacks the pull request with probes of its own and posts a
-   report: what holds the merge, what is a ticket, what it could not break.
-4. What holds the merge goes back to the same fixer as a second commit,
+   report: what holds the merge, what else to mend, what it could not break.
+4. What holds the merge, and the nits and edge cases with it, go back to the
+   same fixer as a second commit (a ticket is the exception: "Wrap it up, do
+   not ticket it" in `CLAUDE.md`),
    gated by `scripts/gate.sh --tests NAME...`, and the same reviewer re-checks it.
    A third failed round goes to a `fixer-hard` agent, which is a fixer at
    xhigh effort (effort is set by an agent's definition and not on the
