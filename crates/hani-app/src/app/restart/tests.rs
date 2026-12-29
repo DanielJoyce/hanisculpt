@@ -42,7 +42,14 @@ fn work(app: &mut Hani) -> PathBuf {
 /// Send `message`, and what its tasks answer with, and whether the window is
 /// closed by the end of it.
 fn closes(app: &mut Hani, message: Message) -> bool {
-    let mut tasks = VecDeque::from([app.update(message)]);
+    let task = app.update(message);
+    run_all(app, [task])
+}
+
+/// Run `tasks` in their order, and what comes of them, and say whether the
+/// window is closed by the end of it.
+fn run_all<const N: usize>(app: &mut Hani, tasks: [Task<Message>; N]) -> bool {
+    let mut tasks = VecDeque::from(tasks);
     let mut closed = false;
     while let Some(task) = tasks.pop_front() {
         for action in answers_of(task) {
@@ -244,4 +251,155 @@ fn the_document_to_open_again_goes_only_into_a_marker_never_launched() {
         assert_eq!(read(), Some(Pending { resume, ..pending }), "build {build}, {attempt}");
     }
     let _ = std::fs::remove_file(&marker);
+}
+
+/// Two presses that wait for one save start the new build once, and nothing
+/// that comes after starts it again: a second one takes the first for dead,
+/// and puts the old build back.
+#[test]
+fn a_new_build_that_was_started_is_not_started_again() {
+    let scratch = Scratch::new("restart-once");
+    let (mut app, started) = installing(&scratch);
+    app.project_path = Some(scratch.join("a.hani"));
+    work(&mut app);
+    assert!(!ends(&mut app) && asks(&app), "it did not ask");
+    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel));
+    let save = app.update(Message::SaveRequested);
+    let first = app.update(Message::UpdateInstallRequested(Id::unique()));
+    let second = app.update(Message::UpdateInstallRequested(Id::unique()));
+    assert_eq!((app.saves.held().len(), started.get()), (2, 0), "the presses did not wait");
+
+    assert!(run_all(&mut app, [save, first, second]), "the window stays: {}", app.status);
+    assert_eq!(started.get(), 1, "after two presses held for one save");
+
+    app.crash_revert = Some(1);
+    for (late, message) in [
+        ("a press", Message::UpdateInstallRequested(Id::unique())),
+        ("an install's end", Message::UpdateInstalled(Id::unique(), Ok(2))),
+        ("a refusal", Message::UpdateInstalled(Id::unique(), Err("no".to_string()))),
+        ("Go back", Message::UpdateRevertRequested),
+        ("a press after them", Message::UpdateInstallRequested(Id::unique())),
+    ] {
+        closes(&mut app, message);
+        assert_eq!(started.get(), 1, "{late} started it again");
+        assert_eq!(app.restart.install, Install::Started, "{late}");
+    }
+    let (label, action) = app.update_button().expect("a button");
+    assert!(action.is_none(), "{label} can be pressed");
+}
+
+/// Where other copies took names of the autosave while the new build was
+/// tried, the failure says where this session's went, or that it is off.
+#[test]
+fn a_restart_that_fails_says_where_the_autosave_went() {
+    for (copies, said) in [(0, None), (1, Some("; autosaving to ")), (9, Some("; autosave is off"))]
+    {
+        let scratch = Scratch::new("restart-net-moved");
+        let (mut app, _) = installing(&scratch);
+        // Nothing is in no file, so no net stands at the name, and a copy
+        // that comes writes there.
+        let net = app.net.written().expect("the session writes").to_path_buf();
+        let (others, places) = (Rc::new(RefCell::new(Vec::new())), scratch.places());
+        let opened = Rc::clone(&others);
+        app.restart.start = Box::new(move |_| {
+            opened.borrow_mut().extend((0..copies).map(|_| app_over(places.clone())));
+            Err(Refused { error: std::io::ErrorKind::PermissionDenied.into(), tries: 3 })
+        });
+        assert!(!ends(&mut app), "the window closed with nothing started");
+
+        let failed = "close it and start HaniSculpt again";
+        let (_, after) = app.status.split_once(failed).expect("the failure is not said");
+        match said {
+            None => assert_eq!(after, "", "said of an autosave that is where it was"),
+            Some(said) => assert!(after.starts_with(said), "{copies}: {}", app.status),
+        }
+        assert_eq!(app.net.written() == Some(net.as_path()), copies == 0, "{copies} copies");
+        assert_eq!(app.net.written().is_none(), copies == 9, "{copies} copies");
+    }
+}
+
+/// Discard at Open's question is for the file about to be chosen. A restart
+/// that comes while the chooser is up asks for itself, and staying then
+/// leaves Open's answer to Open.
+#[test]
+fn an_answer_to_open_is_not_an_answer_to_the_restart() {
+    let scratch = Scratch::new("restart-open-first");
+    let (mut app, started) = installing(&scratch);
+    work(&mut app);
+    // The chooser's own task is let fall: it is still up.
+    drop(app.update(Message::OpenRequested));
+    assert_eq!(app.confirm, Some(PendingAction::Open));
+    drop(app.update(Message::ConfirmAnswered(ConfirmChoice::Discard)));
+
+    assert!(!ends(&mut app), "the window closed on Open's answer");
+    assert!(asks(&app), "it did not ask");
+    assert_eq!(started.get(), 0);
+    assert!(!closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel)));
+    assert!(app.the_answer_stands(LetGoFor::AFile), "Open's answer was taken");
+}
+
+/// The other way about: an answer to the restart is none to a file.
+#[test]
+fn an_answer_to_the_restart_is_not_an_answer_to_open() {
+    let scratch = Scratch::new("restart-then-open");
+    let mut app = app_over(scratch.places());
+    with_an_update(&mut app, &scratch);
+    work(&mut app);
+    update(&mut app, Message::UpdateInstallRequested(Id::unique()));
+    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    assert!(matches!(app.restart.install, Install::UnderWay { .. }), "{}", app.status);
+    let before = digest(&app);
+
+    let file = PendingAction::OpenRecent(scratch.join("other.hani"));
+    drop(app.replace_now(LetGoFor::AFile, Some(file.clone())));
+    assert_eq!(app.confirm, Some(file), "the file came in on the restart's answer");
+    assert_eq!(digest(&app), before);
+}
+
+/// Going back takes out what is at the target: the build in place if one is,
+/// and this window's own if not. That is the one it names and skips. While a
+/// build is being put there, and once it was started, it does nothing.
+#[test]
+fn going_back_names_and_skips_the_build_it_takes_out() {
+    let in_place = Install::InPlace { build: 2, name: "build 2".to_string() };
+    let under_way = Install::UnderWay { name: "build 2".to_string() };
+    for (install, out) in [
+        (in_place, Some((2, "went back from build 2, and the next start uses this build"))),
+        (Install::None, Some((1, "went back from build 1: restart HaniSculpt to use it"))),
+        (under_way, None),
+        (Install::Started, None),
+    ] {
+        let scratch = Scratch::new("restart-go-back");
+        let mut app = app_over(scratch.places());
+        with_an_update(&mut app, &scratch);
+        let target = app.exe.clone().expect("a target");
+        std::fs::write(&target.path, b"new").expect("the build at the target");
+        std::fs::write(target.old(), b"old").expect("the kept copy");
+        let kept = apply::sha256_of(&target.old()).expect("its hash");
+        let marker = apply::marker_path(&target).expect("a test's state folder");
+        let pending = Pending { build: 2, attempt: 0, resume: None, path: target.path.clone() };
+        apply::write_marker(&marker, &pending).expect("the marker");
+        app.crash_revert = Some(1);
+        app.update_settings.skip_build = None;
+        app.restart.install = install.clone();
+
+        app.go_back(Some(kept));
+
+        let skipped = app.update_settings.skip_build;
+        assert_eq!(skipped, out.map(|(build, _)| build), "{install:?}");
+        match out {
+            Some((_, said)) => {
+                assert_eq!(app.status, said);
+                assert_file_holds(&target.path, b"old", "the target");
+                assert!(!marker.exists(), "{install:?}: the marker is left");
+                assert_eq!(app.restart.install, Install::None);
+            }
+            None => {
+                assert_file_holds(&target.path, b"new", "the target");
+                assert!(marker.exists() && target.old().exists(), "{install:?}");
+                assert_eq!(app.restart.install, install);
+                let _ = std::fs::remove_file(&marker);
+            }
+        }
+    }
 }

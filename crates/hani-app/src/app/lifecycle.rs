@@ -5,6 +5,7 @@
 //! said of an update. Its install and restart are in `app/restart.rs`. Moved
 //! out of `app.rs` (issue 189).
 
+use super::let_go::LetGoFor;
 use super::*;
 
 /// Close the window there is. It may not be the one that was asked to close:
@@ -91,7 +92,7 @@ impl Hani {
             // These three replace the document when there is a file to
             // replace it with: see `app/let_go.rs`.
             PendingAction::Open => {
-                self.let_the_document_go();
+                self.let_the_document_go(LetGoFor::AFile);
                 Task::perform(pick_project_to_open(), Message::OpenChosen)
             }
             PendingAction::OpenRecent(path) => {
@@ -103,7 +104,7 @@ impl Hani {
                 Task::none()
             }
             PendingAction::OpenStored(name) => {
-                self.let_the_document_go();
+                self.let_the_document_go(LetGoFor::AFile);
                 let changes = self.shelf.changes(&name);
                 self.fetch_kept(name, crate::message::AfterFetch::Open { changes })
             }
@@ -112,7 +113,7 @@ impl Hani {
                 Task::none()
             }
             PendingAction::Import => {
-                self.let_the_document_go();
+                self.let_the_document_go(LetGoFor::AFile);
                 Task::perform(pick_mesh_to_import(), Message::ImportChosen)
             }
             PendingAction::ImportRead(read) => {

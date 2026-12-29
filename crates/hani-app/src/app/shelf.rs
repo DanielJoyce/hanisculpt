@@ -36,6 +36,7 @@ use std::sync::Arc;
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
+use super::let_go::LetGoFor;
 use super::panel::{Reply, question_card};
 use super::saving::SaveTo;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
@@ -280,16 +281,13 @@ impl Hani {
             ShelfMessage::Fetched { name, result, then } => {
                 let file = format!("{name}.{PROJECT_EXTENSION}");
                 if matches!(then, AfterFetch::Open { .. }) && !matches!(result, Ok(Some(_))) {
-                    let _ = self.replace_now(None);
+                    let _ = self.replace_now(LetGoFor::AFile, None);
                 }
                 match result {
                     Ok(Some(found)) => match then {
                         AfterFetch::Open { changes } => {
-                            return self.replace_now(Some(PendingAction::OpenFetched {
-                                name,
-                                changes,
-                                found,
-                            }));
+                            let read = PendingAction::OpenFetched { name, changes, found };
+                            return self.replace_now(LetGoFor::AFile, Some(read));
                         }
                         AfterFetch::Download => self.hand_over(&file, &found.bytes),
                     },
@@ -410,7 +408,7 @@ impl Hani {
     /// told, with the warning down. The page may stay, and the sculpt with
     /// it, so what was let go counts as unsaved still (`app/let_go.rs`).
     pub(super) fn leave_to_the_host(&mut self) {
-        self.let_the_document_go();
+        self.let_the_document_go(LetGoFor::TheHost);
         self.shelf.leaving = true;
         self.warn_if_unsaved();
         crate::web::tell_host("close");

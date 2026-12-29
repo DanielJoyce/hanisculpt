@@ -262,6 +262,7 @@ use hani_core::{
 use hani_core::{MAX_VOLUME_BYTES, Volume};
 use iced::{Subscription, Task};
 
+use self::let_go::LetGoFor;
 use crate::camera::OrbitCamera;
 use crate::cursor;
 use crate::gizmo;
@@ -2271,10 +2272,7 @@ impl Hani {
                 }
             } else {
                 // The previous launch died before it drew anything.
-                let recorded = crate::paths::state_file("update.state")
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .and_then(|text| crate::update::previous_sha256_from(&text));
-                match recorded {
+                match crate::update::previous_sha256() {
                     Some(digest) => match crate::update::apply::revert(target, &digest) {
                         Ok(()) => {
                             // Stop revert -> notify -> update -> crash -> revert
@@ -3344,45 +3342,7 @@ impl Hani {
                     Err(why) => self.update_says(crate::update::journal::Step::Download, why),
                 }
             }
-            Message::UpdateRevertRequested => {
-                let Some(build) = self.crash_revert.take() else {
-                    return Task::none();
-                };
-                let Some(target) = self.exe.clone() else {
-                    return Task::none();
-                };
-                let recorded = crate::paths::state_file("update.state")
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .and_then(|text| crate::update::previous_sha256_from(&text));
-                let Some(digest) = recorded else {
-                    self.update_says_of(
-                        crate::update::journal::Step::Revert,
-                        Some(build),
-                        "there is no verified copy to go back to".to_string(),
-                    );
-                    return Task::none();
-                };
-                match crate::update::apply::revert(&target, &digest) {
-                    Ok(()) => {
-                        // Stop revert -> notify -> update -> crash -> revert
-                        // becoming a loop with a network fetch per cycle.
-                        self.update_settings.skip_build = Some(build);
-                        crate::update::store(&self.update_settings);
-                        crate::update::journal::ok(
-                            crate::update::journal::Step::Revert,
-                            Some(build),
-                        );
-                        self.no_update_in_place();
-                        self.status =
-                            format!("went back from build {build}: restart HaniSculpt to use it");
-                    }
-                    Err(why) => self.update_says_of(
-                        crate::update::journal::Step::Revert,
-                        Some(build),
-                        why.to_string(),
-                    ),
-                }
-            }
+            Message::UpdateRevertRequested => self.go_back(crate::update::previous_sha256()),
             Message::UpdateInstalled(id, outcome) => return self.update_installed(id, outcome),
             Message::UpdateInstallPressed => {
                 return iced::window::latest()
@@ -4195,7 +4155,7 @@ impl Hani {
             Message::ImportRequested => return self.guard(PendingAction::Import),
             Message::ImportChosen(path) => {
                 let Some(path) = path else {
-                    return self.replace_now(None);
+                    return self.replace_now(LetGoFor::AFile, None);
                 };
                 self.status = format!("importing {}…", crate::files::shown_path(&path));
                 let voxel_size = self.doc.voxel_size();
@@ -4257,7 +4217,8 @@ impl Hani {
                 match payload.take() {
                     Some(Ok(imported)) => {
                         let read = crate::message::ImportPayload::new(Ok(imported));
-                        return self.replace_now(Some(PendingAction::ImportRead(read)));
+                        return self
+                            .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
                     }
                     // The "could not" prefix is load bearing: the header colours
                     // the status line by that substring, so a message without it
@@ -4265,7 +4226,7 @@ impl Hani {
                     Some(Err(error)) => {
                         self.status = format!("could not import: {error}");
                         log::error!("{}", self.status);
-                        return self.replace_now(None);
+                        return self.replace_now(LetGoFor::AFile, None);
                     }
                     // Already taken, which can only happen if the message were
                     // delivered twice. Nothing to do, and nothing is lost.
@@ -4273,7 +4234,7 @@ impl Hani {
                 }
             }
             Message::OpenChosen(path) => {
-                return self.replace_now(path.map(PendingAction::OpenRecent));
+                return self.replace_now(LetGoFor::AFile, path.map(PendingAction::OpenRecent));
             }
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]

@@ -459,6 +459,9 @@ enum Place {
 pub(super) struct Settled {
     pub(super) net: Net,
     refusals: Vec<Refusal>,
+    /// Another copy has the name this session wrote at, so the autosave is
+    /// not where it was.
+    anothers: bool,
 }
 
 /// Settle the nets whose names are in `folder`: look at every name with
@@ -484,6 +487,7 @@ pub(super) fn settle(
     let mut refusals = Vec::new();
     let mut own = before.writes.or(before.lost);
     let mut own_is_held = false;
+    let mut anothers = false;
     let mut free: Option<Own> = None;
     let mut standing: Vec<PathBuf> = Vec::new();
     for number in 1..=NET_NAMES {
@@ -501,6 +505,7 @@ pub(super) fn settle(
         let Some(claim) = claim else {
             if ours.is_some() {
                 own = None;
+                anothers = true;
             }
             continue;
         };
@@ -537,7 +542,7 @@ pub(super) fn settle(
         let written = std::fs::metadata(path).and_then(|data| data.modified()).ok();
         (std::cmp::Reverse(written), number_of(path))
     });
-    Settled { net: Net { writes, lost, standing }, refusals }
+    Settled { net: Net { writes, lost, standing }, refusals, anothers }
 }
 
 /// What `path`, the net name numbered `number`, holds once what `found`
@@ -616,7 +621,8 @@ fn kept(path: &Path, set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAsi
 impl Settled {
     /// What the start says of the nets, if anything: each refusal and where
     /// it went, where the autosave writes if a refused net holds a name
-    /// before it, that it is off, and that a net is offered.
+    /// before it or another copy has come to its own, that it is off, and that
+    /// a net is offered.
     pub(super) fn said_at_start(&self) -> Option<String> {
         let mut said = Vec::new();
         for refusal in &self.refusals {
@@ -628,7 +634,8 @@ impl Settled {
     }
 
     /// What follows Recover's or Discard's refusal, which has said what was
-    /// refused: where it went, and where the autosave writes.
+    /// refused, and a restart's that did not start: where it went, and where
+    /// the autosave writes.
     pub(super) fn said_after_refusal(&self) -> String {
         let mut said: Vec<String> =
             self.refusals.iter().map(|refusal| refusal.became.words(&refusal.at)).collect();
@@ -642,9 +649,10 @@ impl Settled {
             None => said.push("autosave is off".to_string()),
             Some(path) => {
                 let at = number_of(path);
-                if self.refusals.iter().any(|refusal| {
+                let passed_over = self.refusals.iter().any(|refusal| {
                     !matches!(refusal.became, Became::Moved(_)) && Some(refusal.number) < at
-                }) {
+                });
+                if self.anothers || passed_over {
                     said.push(format!("autosaving to {}", crate::files::shown_path(path)));
                 }
             }

@@ -240,7 +240,7 @@ fn an_update_in_place_asks_when_the_save_before_it_fails() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     // As the press of Install does.
-    it.app.let_the_document_go();
+    it.app.let_the_document_go(super::let_go::LetGoFor::ARestart);
     it.app.restart.install = super::restart::Install::UnderWay { name: "build 2".to_string() };
     it.send(Message::UpdateInstalled(id, Ok(2)));
     block_the_rename(&path);

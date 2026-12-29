@@ -27,15 +27,27 @@
 //! 5. **The new build is started**, in the same update as step 4, so that
 //!    nothing can be done in this window that the net does not know of. It is
 //!    tried for up to two seconds, and the window stands still for as long.
-//!    Started, the window closes. Not started, the window stays, the net's
-//!    name is claimed again, and the failure is said.
+//!    Started, the window closes, and nothing starts, installs or goes back
+//!    in what is left of it ([`Install::Started`]). Not started, the window
+//!    stays, the net's name is claimed again, and the failure is said, with
+//!    where the autosave writes if a copy has come to that name.
+//!
+//! A new build is started once. It writes in the marker that it was
+//! launched, and takes that away when it has drawn a frame; a second one
+//! started before then reads there that a launch died, and puts the old build
+//! back (`Hani::new`).
+//!
+//! **Going back to the build before** takes a build in place out again
+//! ([`Hani::go_back`]).
 //!
 //! The window closed by its own button during step 2 ends the process, and
 //! the install with it, wherever it is.
 
 use std::path::{Path, PathBuf};
 
+use super::let_go::LetGoFor;
 use super::*;
+use crate::sha256::Hash;
 use crate::update::apply::{self, Pending, Refused, Target};
 use crate::update::journal::{self, Step};
 
@@ -62,6 +74,9 @@ pub(super) enum Install {
     UnderWay { name: String },
     /// In place, and not started: this window is the old build still.
     InPlace { build: u64, name: String },
+    /// Started, and this window is about to go. The last there is: what was
+    /// pressed before the window went, or held for a save, is still to come.
+    Started,
 }
 
 impl Default for Restart {
@@ -154,7 +169,7 @@ impl Hani {
     pub(super) fn update_in_place(&self) -> Option<&str> {
         match &self.restart.install {
             Install::InPlace { name, .. } => Some(name),
-            Install::None | Install::UnderWay { .. } => None,
+            Install::None | Install::UnderWay { .. } | Install::Started => None,
         }
     }
 
@@ -166,6 +181,7 @@ impl Hani {
             Install::InPlace { name, .. } => {
                 return Some((format!("Restart into {name}"), Some(Message::UpdateInstallPressed)));
             }
+            Install::Started => return Some(("Restarting…".to_string(), None)),
             Install::None => {}
         }
         let offer = self.offer.as_ref()?;
@@ -197,7 +213,7 @@ impl Hani {
         match self.restart.install {
             // A second press changes nothing at all: not the note on the card
             // either, which says what is going on.
-            Install::UnderWay { .. } => Task::none(),
+            Install::UnderWay { .. } | Install::Started => Task::none(),
             Install::None if self.downloaded_update.is_none() => {
                 // Through the one writer like every other update outcome: this
                 // is reachable from the welcome card's own button, so the
@@ -213,7 +229,7 @@ impl Hani {
     pub(super) fn go_on_with_the_restart(&mut self, id: iced::window::Id) -> Task<Message> {
         match self.restart.install {
             Install::None => self.install_the_update(id),
-            Install::UnderWay { .. } => Task::none(),
+            Install::UnderWay { .. } | Install::Started => Task::none(),
             Install::InPlace { build, .. } => self.start_the_new_build(build),
         }
     }
@@ -255,7 +271,7 @@ impl Hani {
         };
         // What the prompt let go is not asked about again unless something
         // changes until the file is in place. See `app/let_go.rs`.
-        self.let_the_document_go();
+        self.let_the_document_go(LetGoFor::ARestart);
         self.restart.install = Install::UnderWay { name: offer.name() };
         // Said before the work starts, because the work can take a minute and a
         // button that does nothing visible is indistinguishable from a broken
@@ -273,6 +289,9 @@ impl Hani {
         id: iced::window::Id,
         outcome: Result<u64, String>,
     ) -> Task<Message> {
+        if self.restart.install == Install::Started {
+            return Task::none();
+        }
         match outcome {
             Ok(build) => {
                 self.note_in_place(build);
@@ -282,12 +301,12 @@ impl Hani {
                 // A question that is up is answered first: the person's next
                 // press is meant for it. The build stays in place meanwhile.
                 let restart = self.confirm.is_none().then_some(PendingAction::Restart(id));
-                flushed.chain(self.replace_now(restart))
+                flushed.chain(self.replace_now(LetGoFor::ARestart, restart))
             }
             // Written to the journal already by the task that raised it.
             Err(why) => {
                 self.restart.install = Install::None;
-                let stays = self.replace_now(None);
+                let stays = self.replace_now(LetGoFor::ARestart, None);
                 self.update_shows(why);
                 stays
             }
@@ -306,8 +325,8 @@ impl Hani {
         let failure = std::mem::take(&mut self.status);
         self.note_in_place(build);
         self.status = failure;
-        self.the_answer_stands();
-        if self.confirm.is_some() {
+        self.the_answer_stands(LetGoFor::ARestart);
+        if self.confirm.is_some() || self.restart.install == Install::Started {
             return Task::none();
         }
         self.guard(PendingAction::Restart(id))
@@ -315,9 +334,10 @@ impl Hani {
 
     /// The build is in place, and says so until something else is said.
     fn note_in_place(&mut self, build: u64) {
-        let name = match std::mem::replace(&mut self.restart.install, Install::None) {
-            Install::UnderWay { name } | Install::InPlace { name, .. } => name,
+        let name = match &self.restart.install {
+            Install::UnderWay { name } | Install::InPlace { name, .. } => name.clone(),
             Install::None => format!("build {build}"),
+            Install::Started => return,
         };
         self.restart.install = Install::InPlace { build, name };
         // It is not beside the old build any more.
@@ -333,11 +353,47 @@ impl Hani {
         }
     }
 
-    /// The file put in place was taken back out: `Help`, go back.
-    pub(super) fn no_update_in_place(&mut self) {
-        if self.update_in_place().is_some() {
-            self.restart.install = Install::None;
+    /// Go back to the build before the last update, whose hash is `kept`:
+    /// `Help`, offered after a crash.
+    ///
+    /// What is taken out is the build at the target: the one in place, if one
+    /// is, and this window's own otherwise. It is the one to skip from now
+    /// on, and its marker goes with it. Nothing is done while a build is
+    /// being put there, nor once it was started: the file is not to be
+    /// changed under either.
+    pub(super) fn go_back(&mut self, kept: Option<Hash>) {
+        let in_place = match &self.restart.install {
+            Install::None => None,
+            Install::InPlace { build, name } => Some((*build, name.clone())),
+            Install::UnderWay { .. } | Install::Started => return,
+        };
+        let (Some(crashed), Some(target)) = (self.crash_revert.take(), self.exe.clone()) else {
+            return;
+        };
+        let build = in_place.as_ref().map_or(crashed, |(build, _)| *build);
+        let Some(kept) = kept else {
+            let why = "there is no verified copy to go back to".to_string();
+            self.update_says_of(Step::Revert, Some(build), why);
+            return;
+        };
+        if let Err(why) = apply::revert(&target, &kept) {
+            self.update_says_of(Step::Revert, Some(build), why.to_string());
+            return;
         }
+        // Stop revert -> notify -> update -> crash -> revert becoming a loop
+        // with a network fetch per cycle.
+        self.update_settings.skip_build = Some(build);
+        crate::update::store(&self.update_settings);
+        journal::ok(Step::Revert, Some(build));
+        // Left, it would take the next start of the old build for one of this.
+        if let Some(marker) = apply::marker_path(&target) {
+            let _ = std::fs::remove_file(marker);
+        }
+        self.restart.install = Install::None;
+        self.status = match in_place {
+            Some((_, name)) => format!("went back from {name}, and the next start uses this build"),
+            None => format!("went back from build {build}: restart HaniSculpt to use it"),
+        };
     }
 
     /// Steps 4 and 5: leave this window for the build in place, or stay and
@@ -373,32 +429,33 @@ impl Hani {
         // no terminal and no way to tell whether their install survived.
         match (self.restart.start)(&target.path) {
             Ok(()) => {
+                self.restart.install = Install::Started;
                 // Nothing is written from here on, wherever the close is.
                 self.net = super::net::Net::off();
                 lifecycle::close_the_window()
             }
             Err(refused) => {
-                self.claim_the_net_again();
+                let autosave = self.claim_the_net_again();
                 let name = self.update_in_place().unwrap_or("the update").to_string();
                 let why = not_started(&name, &refused);
                 journal::failed(Step::Relaunch, Some(build), &why);
-                self.update_shows(why);
+                self.update_shows(why + &autosave);
                 Task::none()
             }
         }
     }
 
     /// This window stays: its net's name is its own again, or another is, if
-    /// a copy has come to it.
-    fn claim_the_net_again(&mut self) {
+    /// a copy has come to it. What is to be said of that after the failure.
+    fn claim_the_net_again(&mut self) -> String {
         if self.net.claimed() {
-            return;
+            return String::new();
         }
         let folder = self.net.written().and_then(Path::parent).map(Path::to_path_buf);
-        if let Some(folder) = folder {
-            let said = self.settle_the_nets(&folder, super::net::look);
-            log::warn!("another copy has come to this session's autosave{said}");
-        }
+        let Some(folder) = folder else { return String::new() };
+        let said = self.settle_the_nets(&folder, super::net::look);
+        log::warn!("another copy has come to this session's autosave{said}");
+        said
     }
 }
 
