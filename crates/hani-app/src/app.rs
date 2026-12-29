@@ -370,6 +370,13 @@ pub(crate) const MAX_RADIUS_VOXELS: f32 = 100.0;
 pub(crate) const MIN_STRENGTH: f32 = 0.02;
 pub(crate) const MAX_STRENGTH: f32 = 0.80;
 
+/// The highest strength a brush of this kind may have, which its slider, a
+/// brush file and an opened view all go by. Move and Paint start at 1, past
+/// what suits a brush that is laid down stamp by stamp.
+pub(crate) fn most_strength(kind: BrushKind) -> f32 {
+    MAX_STRENGTH.max(kind.default_strength())
+}
+
 /// The most a MASK stroke's strength may be, which is higher than a sculpt
 /// brush's ceiling.
 ///

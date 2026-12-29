@@ -475,6 +475,7 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
     app.welcome = false;
     choose(&mut app, "Clay");
     size(&mut app, 7.0);
+    update(&mut app, Message::BrushStrengthChanged(0.6));
     studio(&mut app, StudioMessage::LazyChanged(9.0));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     save_as(&mut app, "My ball");
@@ -486,7 +487,26 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
     assert_eq!((app.brush.kind, app.studio.lazy_px), (BrushKind::Clay, 9.0));
     assert_eq!(save_over(&app).as_deref(), Some("Clay"));
     save(&mut app);
-    assert_eq!(says(&app, "Clay").0, Some(7.0), "the size set before the part");
+    assert_eq!(says(&app, "Clay"), (Some(7.0), Some(0.6)), "as set before the part");
+}
+
+/// Move and Paint start stronger than a brush laid down stamp by stamp may
+/// be. Kept so, they come back so, and the slider goes as far.
+#[test]
+fn a_brush_kept_at_its_whole_strength_comes_back_at_it() {
+    for rail in [Rail::Move, Rail::Paint] {
+        let mut app = app_of_its_own();
+        app.welcome = false;
+        update(&mut app, Message::RailChosen(rail));
+        assert_eq!((app.brush.strength, app.max_strength()), (1.0, 1.0), "{rail:?}");
+        save_as(&mut app, "Tug");
+        let mut app = app_over(app.places.clone());
+        app.welcome = false;
+        app.palette_at_start();
+        choose(&mut app, "Tug");
+        assert_eq!((app.brush.strength, save_over(&app)), (1.0, None), "{rail:?}");
+        assert_eq!(says(&app, "Tug").1, Some(1.0), "{rail:?}");
+    }
 }
 
 /// A part kept in Transform is in hand as that brush when Transform is come

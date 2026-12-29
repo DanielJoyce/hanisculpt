@@ -177,7 +177,7 @@ impl Hani {
         take_up: impl FnOnce(&mut Self),
     ) {
         let was = self.owned.first.clone();
-        let under = self.brush_under_its_own_part();
+        let under = self.studio.under_part.clone().filter(|_| self.inserting());
         take_up(self);
         let (owners, part) = (self.brush_owners(), self.part_over_a_brush());
         let of = |owner| was.iter().find(|first| first.owner == owner && first.part == part);
@@ -190,14 +190,12 @@ impl Hani {
         }
         self.numbers_taken_up();
         if let Some(under) = under.filter(|_| self.inserting()) {
-            // Over the brush it was over, whose numbers a part shares.
+            // Over the brush it was over, whose size a part shares. It has no
+            // strength, and leaves the brush's alone.
             let size = self.own(owners.radius).radius;
-            let strength = self.own(owners.strength).strength;
             self.retool(|app| app.brush.kind = under.kind);
             self.studio.under_part = Some(under);
-            let owners = self.brush_owners();
-            self.set_own(owners.radius, |own| own.radius = size);
-            self.set_own(owners.strength, |own| own.strength = strength);
+            self.set_own(self.brush_owners().radius, |own| own.radius = size);
             self.owned.first.extend(was.iter().filter(|first| !first.part));
             self.numbers_kept();
         }

@@ -76,11 +76,12 @@
 //! not change it: put away, the brush comes back as it was
 //! ([`Hani::give_back_the_brush_under`]), and the workspace left, it is
 //! the brush under that is kept ([`Hani::brush_under`]). A shape shares the
-//! brush's size; a cable has a thickness of its own (issue 446). Each
-//! is in hand as a kept brush of its own, which differ once a part is kept
-//! over a brush; what is changed with a part in hand goes with the part. The stamp taken up, or amounts of the
-//! brush's own, put the part away first and are taken up on the brush
-//! under it, so that a part and a stamp are never in hand at once.
+//! brush's size; a cable has a thickness of its own (issue 446). Each is in
+//! hand as a kept brush of its own, which differ once a part is kept over a
+//! brush; what is changed with a part in hand goes with the part. The stamp
+//! taken up, or amounts of the brush's own, put the part away first and are
+//! taken up on the brush under it, so that a part and a stamp are never in
+//! hand at once.
 //!
 //! It is the one mechanism for both workspaces: it is in
 //! `Hani::add_changed`, which every part taken up goes through, Transform's
@@ -269,13 +270,6 @@ impl Hani {
     /// Whether the part in hand is over a brush held under it.
     pub(super) fn part_over_a_brush(&self) -> bool {
         self.inserting() && self.studio.under_part.is_some()
-    }
-
-    /// The brush under a part that is in hand as another kept brush, which
-    /// *Revert* of the part leaves as it is.
-    pub(super) fn brush_under_its_own_part(&self) -> Option<Held> {
-        let under = self.studio.under_part.as_ref().filter(|_| self.inserting())?;
-        (under.from != self.kept_as.from).then(|| under.clone())
     }
 
     /// The palette as it is kept, read when the application starts, and the
