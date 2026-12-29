@@ -183,6 +183,15 @@ fn the_largest_shape_to_set_down_goes_by_the_charge() {
     with_room_for(&mut app, 16 << 30);
     let four = app.largest_insert_mm();
     assert!(one > least && (four / one - 2.0).abs() < 1e-3, "{least}, {one}, {four}");
+
+    // The layer shown again is charged what it was hidden, and holds more.
+    update(&mut app, Message::Layers(LayersMessage::Shown(0)));
+    with_room_for(&mut app, 4 << 30);
+    let shown = app.largest_insert_mm();
+    update(&mut app, Message::Layers(LayersMessage::Shown(0)));
+    with_room_for(&mut app, 4 << 30);
+    assert!(shown > least, "{shown} is the least there is, whatever the room");
+    assert_eq!(app.largest_insert_mm(), shown, "hiding a layer made room");
 }
 
 /// The resample's end, which begins it again where it came to too much.
