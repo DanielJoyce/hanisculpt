@@ -54,7 +54,7 @@ use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
-use crate::brush::behind::{self, BEYOND, Behind, Under};
+use crate::brush::behind::{self, BEYOND, Behind, Twins, Under};
 use crate::brush::facing::{self, Side, on_its_side};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
@@ -64,7 +64,7 @@ use crate::volume::plan::Visit;
 use crate::paint::ball::field_read_within;
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::far_field::Region;
-use crate::paint::mirror::{Alike, Asks};
+use crate::paint::mirror::Asks;
 use crate::paint::{Finish, linear, srgb};
 use crate::surface;
 use crate::volume::Volume;
@@ -316,7 +316,7 @@ pub struct PaintStroke {
     last: Option<End>,
     /// Where the model is its own mirror image: of the field and not of the
     /// stroke, so the next stroke has it as well.
-    alike: Alike,
+    twins: Twins,
     scratch: CatchScratch,
 }
 
@@ -471,11 +471,12 @@ impl Sweep {
         asks: &Asks,
         bricks: &[(BrickCoord, IVec3, IVec3)],
         sides: &[Side],
+        twins: &mut Twins,
     ) -> Option<Behind> {
         let (lo, hi) = Self { radius: self.radius * BEYOND, ..*self }.bounds(volume);
         let within = |at: Vec3, times: f32| self.reach_down(at, times).0 <= 1.0;
         let from = [self.from, self.to];
-        Under { volume, flip: asks.flip, bricks, from, lo, hi, within }.behind(sides)
+        Under { volume, flip: asks.flip, bricks, from, lo, hi, within }.behind(sides, twins)
     }
 }
 
@@ -495,11 +496,17 @@ pub(crate) struct Pressed {
 
 impl Pressed {
     /// `twin` set down on `volume`, asked as `asks` says.
-    pub(super) fn new(volume: &Volume, brush: &Brush, twin: &Stamp, asks: &Asks) -> Self {
+    pub(super) fn new(
+        volume: &Volume,
+        brush: &Brush,
+        twin: &Stamp,
+        asks: &Asks,
+        twins: &mut Twins,
+    ) -> Self {
         let here = End::of(&asks.stamp);
         let sweep = Sweep::between(here, here, brush.radius);
         let bricks = dab_bricks(volume, brush, twin, asks);
-        let behind = sweep.behind(volume, asks, &bricks, &[sweep.side]);
+        let behind = sweep.behind(volume, asks, &bricks, &[sweep.side], twins);
         Self { sweep, falloff: brush.falloff, behind }
     }
 
@@ -678,6 +685,7 @@ impl PaintStroke {
         let here = End::of(stamp);
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
+        self.twins.start();
         for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
             // Where a twin is swept from is the mirror image of where the
             // stamp is.
@@ -737,7 +745,7 @@ impl PaintStroke {
         let moved_across =
             if sweep.per_length > 0.0 { sweep.per_length.recip().sqrt() } else { 0.0 };
         let per_reach = moved_across / (2.0 * radius * falloff_mean(brush.falloff)) * COAT as f32;
-        let Self { coverage, scratch, alike, .. } = self;
+        let Self { coverage, scratch, twins, .. } = self;
         // The box the stamp asked of lies in, and the one the paint goes in.
         let asked = sweep.bounds(volume);
         let (lo, hi) = asks.covers(asked);
@@ -753,7 +761,7 @@ impl PaintStroke {
         };
         let places: Vec<(BrickCoord, IVec3, IVec3)> = place.bricks(voxel_size, (lo, hi)).collect();
         let sides = [sweep.side, dab.as_ref().map_or(sweep.side, |dab| dab.side)];
-        let behind = sweep.behind(volume, &asks, &places, &sides);
+        let behind = sweep.behind(volume, &asks, &places, &sides, twins);
         let behind = behind.as_ref();
         // Of a twin, the bricks round which the model is the image of the
         // model it is carried from: there it reads the ball the stamp read.
@@ -761,7 +769,7 @@ impl PaintStroke {
             (Some(ball), Some(flip)) => {
                 let within = field_read_within(voxel_size, ball) / voxel_size + NARROW_BAND + 2.0;
                 let bricks: Vec<BrickCoord> = places.iter().map(|place| place.0).collect();
-                alike.round(volume, flip, &bricks, within.ceil() as i32)
+                twins.alike.round(volume, flip, &bricks, within.ceil() as i32)
             }
             _ => vec![false; places.len()],
         };

@@ -50,6 +50,7 @@ use super::layers::Blend;
 use super::mirror::Asks;
 use super::stroke::{Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
+use crate::brush::behind::Twins;
 use crate::brush::facing::{on_its_side, speaks};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
@@ -290,9 +291,10 @@ impl Brush {
         let mut places = Vec::new();
         let mut visits: Vec<Visit<Reached>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
+        let mut twins = Twins::default();
         for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
             let asks = Asks::of(&stamp, &twin, flip, voxel_size);
-            let pressed = Pressed::new(volume, self, &twin, &asks);
+            let pressed = Pressed::new(volume, self, &twin, &asks, &mut twins);
             let Some(mean) = volume.mean_paint_under(self, &twin, &asks, &pressed, varnish) else {
                 continue;
             };

@@ -627,7 +627,13 @@ impl Volume {
         }
         let stamp = crate::brush::facing::on_its_side(self, &stamp, radius);
         let asks = Asks::of(&stamp, &stamp, Flip::IDENTITY, voxel_size);
-        let dab = crate::paint::stroke::Pressed::new(self, &brush, &stamp, &asks);
+        let dab = crate::paint::stroke::Pressed::new(
+            self,
+            &brush,
+            &stamp,
+            &asks,
+            &mut Default::default(),
+        );
         let pattern = brush.pattern.prepare(voxel_size, &stamp);
         let mask = self.mask();
         let (lo, hi) =

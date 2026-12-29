@@ -28,7 +28,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::brush::behind::{self, BEYOND, Behind, Under};
+use crate::brush::behind::{self, BEYOND, Behind, Twins, Under};
 use crate::brush::facing::{Side, on_its_side};
 use crate::brush::{Flip, Stamp};
 use crate::paint::field::bricks_between;
@@ -105,6 +105,7 @@ impl OneSide {
         twin: &Stamp,
         flip: Flip,
         radius: f32,
+        twins: &mut Twins,
     ) -> Self {
         let voxel_size = volume.voxel_size();
         let way = twin.surface.way();
@@ -112,7 +113,7 @@ impl OneSide {
         let axis = (0..3).fold(0, |most, axis| if size[axis] > size[most] { axis } else { most });
         Self {
             side: twin.surface,
-            behind: behind(volume, stamp, twin, flip, radius),
+            behind: behind(volume, stamp, twin, flip, radius, twins),
             axis,
             up: if way[axis] < 0.0 { -1 } else { 1 },
             far: (2.0 * radius / voxel_size).ceil() as i32,
@@ -362,7 +363,14 @@ impl OneSide {
 
 /// What is behind the side of `twin`, asked as `stamp` asks it where `flip`
 /// takes voxels to voxels, of what is within the brush's ball.
-fn behind(volume: &Volume, stamp: &Stamp, twin: &Stamp, flip: Flip, radius: f32) -> Option<Behind> {
+fn behind(
+    volume: &Volume,
+    stamp: &Stamp,
+    twin: &Stamp,
+    flip: Flip,
+    radius: f32,
+    twins: &mut Twins,
+) -> Option<Behind> {
     if radius <= 0.0 {
         return None;
     }
@@ -382,7 +390,7 @@ fn behind(volume: &Volume, stamp: &Stamp, twin: &Stamp, flip: Flip, radius: f32)
     let (lo, hi) = over(BEYOND);
     let within = |at: Vec3, times: f32| at.distance(asked.centre) <= radius * times;
     Under { volume, flip, bricks: &bricks, from: [asked.centre; 2], lo, hi, within }
-        .behind(&[asked.surface])
+        .behind(&[asked.surface], twins)
 }
 
 /// The first and the last surface along each line of a brick.

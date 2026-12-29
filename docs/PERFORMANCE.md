@@ -7341,25 +7341,39 @@ Paint is asked for more than the way a surface faces where some of it is turned
 away from the stamp (`brush/behind.rs`). A ball of 400 voxels across, a wall 8
 voxels through, and a saw of ridges 34 voxels high on a deep block, 0.1 mm a
 voxel, one stamp a stroke; medians of 12, by turns with the rule as it was in one
-build, in milliseconds. A container with 4 cores and no graphics card, under a
-load of 1.8 to 2.9. The mask is its brush with *Through* off.
+release build, in milliseconds. A container with 4 cores and no graphics card,
+under a load of 2.7 to 3. The mask is its brush with *Through* off.
 
 | | Loaded, before | After | Smooth, before | After | Mask, before | After |
 |---|---:|---:|---:|---:|---:|---:|
-| Ball, radius 12 voxels | 0.29 | 0.40 | 0.51 | 0.65 | 0.98 | 1.01 |
-| Ball, 48 | 2.2 | 2.7 | 3.8 | 4.0 | 7.1 | 7.5 |
-| Ball, 100 | 10.6 | 12.5 | 16.7 | 18.6 | 43.1 | 45.2 |
-| Wall, 12 | 0.32 | 0.74 | 0.55 | 0.97 | 1.2 | 1.5 |
-| Wall, 48 | 2.5 | 6.8 | 4.8 | 8.8 | 5.5 | 9.7 |
-| Wall, 100 | 11.1 | 28.3 | 21.0 | 38.4 | 25.1 | 43.3 |
-| Saw, 12 | 0.29 | 0.44 | 0.52 | 0.62 | 1.4 | 1.7 |
-| Saw, 48 | 3.6 | 19.4 | 6.2 | 21.6 | 9.1 | 23.7 |
-| Saw, 100 | 19.6 | 101 | 29.8 | 114 | 43.9 | 117 |
+| Ball, radius 12 voxels | 0.39 | 0.49 | 0.59 | 0.77 | 1.5 | 1.6 |
+| Ball, 48 | 3.4 | 3.4 | 4.6 | 5.1 | 10.7 | 9.3 |
+| Ball, 100 | 11.4 | 14.5 | 18.3 | 21.0 | 54.4 | 49.5 |
+| Wall, 12 | 0.37 | 0.83 | 0.56 | 1.0 | 1.2 | 1.7 |
+| Wall, 48 | 2.9 | 7.7 | 5.3 | 10.0 | 6.2 | 10.7 |
+| Wall, 100 | 11.7 | 31.2 | 22.6 | 41.5 | 27.1 | 44.5 |
+| Saw, 12 | 0.37 | 0.47 | 0.52 | 0.70 | 1.6 | 1.8 |
+| Saw, 48 | 4.1 | 21.6 | 7.9 | 25.1 | 11.2 | 26.7 |
+| Saw, 100 | 18.1 | 110 | 32.0 | 124 | 45.3 | 125 |
+
+With mirrors on, the second stamp of a loaded stroke, medians of 7 in the same
+build, on forms that are the same on both sides of x and of y:
+
+| Radius 48, then 100 | No mirror, before | After | X, before | After | X, Y and Z, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Flat | 2.8, 9.4 | 3.3, 11.7 | 4.5, 17.7 | 6.4, 20.8 | 18.8, 69.8 | 25.2, 85.4 |
+| Wall of 8 voxels | 4.1, 14.3 | 9.3, 32.7 | 7.5, 28.4 | 12.6, 52.9 | 27.9, 108 | 45.1, 144 |
+| Ridges of 66 degrees | 4.8, 20.4 | 16.9, 65.6 | 10.4, 41.7 | 23.9, 91.3 | 41.6, 172 | 90.3, 313 |
+| Saw | 4.3, 14.9 | 22.7, 106 | 8.9, 31.3 | 31.3, 116 | 31.3, 125 | 76.9, 328 |
 
 On open ground it is one look for a surface turned away, at the voxels beside the
 surface alone. On the saw nearly half of what is under the brush is turned away,
-and the cost is the line let through the form from each cell of it. **Not met:**
-15 to 20 ms a stamp at a radius of 100 voxels on such a shape.
+and the cost is the line let through the form from each cell of it: of 92 ms at
+100 voxels some 10 were the way over the surface and 59 the rest (measured in the
+test profile). A mirror's twin has the answer of the first twin round which the
+model is the same to the bit, so it is worked out once for a form that is
+mirrored, and again for each twin where it is not. **Not met:** 15 to 20 ms a
+stamp at a radius of 100 voxels on such shapes.
 
 **Tried on the way:** the first form asked each voxel by itself and took 109 ms
 on the wall at 48 and 464 at 100, and 1282 on the saw at 100. A cell of the

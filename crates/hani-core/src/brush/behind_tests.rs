@@ -8,7 +8,7 @@ use glam::{IVec3, Quat, Vec2, Vec3};
 
 use super::super::facing::tests::{BLUE, RED, Touch, covered, on, paint_of, slab, solid};
 use super::*;
-use crate::brush::{Flip, Stamp, Symmetry};
+use crate::brush::{Flip, MirrorAxis, Stamp, Symmetry};
 use crate::paint::field::BARE;
 
 const VOXEL: f32 = 0.25;
@@ -16,9 +16,17 @@ const VOXEL: f32 = 0.25;
 /// A ridge along y whose flanks rise at `degrees`, its crest at 2 mm, on a
 /// flat at nought.
 fn ridge(degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
+    ridge_on(0.0, degrees)
+}
+
+/// The same on a flat at `foot`.
+fn ridge_on(foot: f32, degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
     let (sin, cos) = degrees.to_radians().sin_cos();
     move |at: Vec3| {
-        (at.x.abs() * sin + (at.z - 2.0) * cos).max(at.y.abs() - 9.0).min(at.z).max(-6.0 - at.z)
+        (at.x.abs() * sin + (at.z - 2.0) * cos)
+            .max(at.y.abs() - 9.0)
+            .min(at.z - foot)
+            .max(-9.0 - at.z)
     }
 }
 
@@ -36,20 +44,23 @@ fn along_a_flank(degrees: f32, turn: Quat) -> Vec<Stamp> {
 
 /// A stroke along one flank of a ridge covers the other, in plain sight across
 /// the crest, whichever way the crest lies to the lattice. Until issue 706, 91
-/// to 112 of some 120 vertices of a ridge of 60 degrees were left bare.
+/// to 112 of some 120 vertices of a low ridge of 60 degrees were left bare. A
+/// tall one, all of whose near flank the brush is on, is a leaf's edge from 60.
 #[test]
 fn the_far_flank_of_a_ridge_is_covered() {
-    for degrees in [45.0_f32, 60.0, 66.0, 72.0] {
+    for (foot, degrees) in
+        [(0.0_f32, 45.0_f32), (0.0, 60.0), (0.0, 66.0), (-6.0, 50.0), (-6.0, 55.0)]
+    {
         for turned in [0.0_f32, 17.0, 30.0, 45.0] {
             let turn = Quat::from_rotation_z(turned.to_radians());
-            let shape = ridge(degrees);
+            let shape = ridge_on(foot, degrees);
             let mut volume = solid(VOXEL, false, |at| shape(turn.inverse() * at), |_| BARE);
             Touch::Loaded.stroke(&mut volume, 3.0, &along_a_flank(degrees, turn), Symmetry::OFF);
             let (_, least) = covered(&volume, |at, normal| {
                 let (at, normal) = (turn.inverse() * at, turn.inverse() * normal);
                 at.y.abs() < 1.5 && at.z > 0.8 && normal.x < -0.3
             });
-            assert!(least > 0.5, "{degrees} turned {turned}: {least} at the least");
+            assert!(least > 0.5, "{degrees} on {foot} turned {turned}: {least}");
         }
     }
 }
@@ -136,6 +147,82 @@ fn the_underside_of_a_limb_stays_bare() {
     }
 }
 
+/// How far from the middle of a leaf 12 by 7 mm a place is, one at its rim.
+fn out_on_a_leaf(at: Vec3) -> f32 {
+    (at.x / 6.0).powi(2) + (at.y / 3.5).powi(2)
+}
+
+/// Such a leaf, `half` as thick from its middle, thinning to its rim.
+fn leaf(half: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
+    move |at: Vec3| {
+        let slope = Vec2::new(at.x / 18.0, at.y / 6.125) * half;
+        (at.z.abs() - half * (1.0 - out_on_a_leaf(at))) / (1.0 + slope.length_squared()).sqrt()
+    }
+}
+
+/// A stamp set down on a body from above.
+fn from_above(volume: &Volume, x: f32, y: f32) -> Stamp {
+    let hit = crate::raycast(volume, Vec3::new(x, y, 9.0), -Vec3::Z, 20.0).expect("the leaf");
+    on(hit.position, volume.gradient_world(hit.position))
+}
+
+/// What the way it faces alone keeps off the back of a leaf stays off it, though
+/// its rim is as blunt as a ridge the paint goes over: however thick, whatever
+/// the brush, in the middle and toward the rim. It is asked of each stamp, so it
+/// holds for any number of strokes.
+#[test]
+fn the_back_of_a_leaf_takes_no_more_than_the_way_it_faces_says() {
+    for (half, from_the_middle) in [(0.4_f32, 2.4_f32), (0.8, 2.4), (1.2, 1.5)] {
+        let volume = solid(VOXEL, false, leaf(half), |_| BARE);
+        for radius in [2.0_f32, 4.0, 6.0] {
+            for (x, y) in [(0.0, 0.0), (3.3, 0.0), (0.0, from_the_middle), (-2.0, from_the_middle)]
+            {
+                let stamp = from_above(&volume, x, y);
+                let Some(behind) = asked(&volume, &stamp, radius) else {
+                    continue;
+                };
+                let side = super::super::facing::on_its_side(&volume, &stamp, radius).surface;
+                let (lo, hi) = volume.voxel_bounds(stamp.centre - radius, stamp.centre + radius);
+                for coord in crate::paint::field::bricks_between(
+                    BrickCoord::containing(lo).0,
+                    BrickCoord::containing(hi).0,
+                ) {
+                    let (lo, hi) = (lo.max(coord.origin()), hi.min(coord.max_voxel()));
+                    for (voxel, _) in each(coord, lo, hi) {
+                        let at = voxel.as_vec3() * VOXEL;
+                        let slope = surface::gradient(|voxel| volume.sample_voxel(voxel), voxel);
+                        if at.z >= 0.0 || slope.z >= -0.5 || out_on_a_leaf(at) > 0.85 {
+                            continue;
+                        }
+                        let (now, faces) =
+                            (takes(Some(&behind), &side, voxel, slope), side.takes(slope));
+                        assert!(
+                            now <= faces + 0.02,
+                            "{half} thick, {radius} mm at {x}, {y}: {now} at {at}, not {faces}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Five strokes down the middle of a leaf, of a brush as wide as it is, leave
+/// its back bare but by the rim.
+#[test]
+fn strokes_down_a_leaf_leave_its_back_bare() {
+    let mut volume = solid(VOXEL, false, leaf(1.2), |_| BARE);
+    let stamps: Vec<Stamp> =
+        (0..12).map(|step| from_above(&volume, step as f32 * 0.6 - 3.3, 0.0)).collect();
+    for _ in 0..5 {
+        Touch::Loaded.stroke(&mut volume, 4.0, &stamps, Symmetry::OFF);
+        let _ = volume.end_stroke();
+    }
+    let (back, _) =
+        covered(&volume, |at, normal| normal.z < -0.5 && at.z < 0.0 && out_on_a_leaf(at) < 0.7);
+    assert!(back < 0.05, "{back} of its back");
+}
+
 /// A plate the stamp does not get to and that is behind nothing takes what it
 /// always did: the one beside the plate the stamp is on.
 #[test]
@@ -170,7 +257,7 @@ fn asked(volume: &Volume, stamp: &Stamp, radius: f32) -> Option<Behind> {
         .collect();
     let within = |to: Vec3, times: f32| to.distance(at) <= radius * times;
     let stamp = super::super::facing::on_its_side(volume, stamp, radius);
-    under(volume, &bricks, at, (lo, hi), within).behind(&[stamp.surface])
+    under(volume, &bricks, at, (lo, hi), within).behind(&[stamp.surface], &mut Twins::default())
 }
 
 /// Ground with nothing turned away from the stamp is not asked about, so its
@@ -250,6 +337,51 @@ fn a_mirror_paints_a_fold_alike() {
     }
 }
 
+/// The marks a twin has from another are those it would work out for itself, on
+/// a body the same on all eight sides; and round one that is not, it does.
+#[test]
+fn a_twin_has_the_marks_it_would_work_out() {
+    let symmetry = Symmetry::X.with_axis(MirrorAxis::Y, true).with_axis(MirrorAxis::Z, true);
+    let radius = 3.0;
+    for dented in [false, true] {
+        // Pleats of 4 mm across x, above and below.
+        let shape = move |at: Vec3| {
+            let along = at.x.abs().rem_euclid(4.0);
+            let body = (at.z.abs() - 1.0 - 1.25 * along.min(4.0 - along)) / 1.6;
+            if dented && at.x < -2.0 && at.y < 0.0 { body + 0.3 } else { body }
+        };
+        let volume = solid(VOXEL, false, shape, |_| BARE);
+        let from = crate::raycast(&volume, Vec3::new(1.2, 0.8, 9.0), -Vec3::Z, 20.0);
+        let at = from.expect("the body").position;
+        let stamp =
+            super::super::facing::on_its_side(&volume, &on(at, volume.gradient_world(at)), radius);
+        let (lo, hi) = volume.voxel_bounds(at - radius, at + radius);
+        let mut twins = Twins::default();
+        for (flip, _) in symmetry.twins(Vec3::ZERO).stamps(&stamp) {
+            let flip = VoxelFlip::of(flip, VOXEL);
+            let image = |voxel: IVec3| flip.map_or(voxel, |flip| flip.image(voxel));
+            let (one, other) = (image(lo), image(hi));
+            let (first, last) = (one.min(other), one.max(other));
+            let (from, to) = (BrickCoord::containing(first).0, BrickCoord::containing(last).0);
+            let bricks: Vec<_> = crate::paint::field::bricks_between(from, to)
+                .map(|coord| (coord, first.max(coord.origin()), last.min(coord.max_voxel())))
+                .collect();
+            let within = |to: Vec3, times: f32| to.distance(at) <= radius * times;
+            let asked = Under { flip, ..under(&volume, &bricks, at, (lo, hi), within) };
+            let given = asked.behind(&[stamp.surface], &mut twins).expect("something to ask");
+            let own = asked.behind(&[stamp.surface], &mut Twins::default()).expect("the same");
+            assert!(!own.marks.is_empty(), "the fixture");
+            for (coord, lo, hi) in &bricks {
+                for (voxel, _) in each(*coord, *lo, *hi) {
+                    assert_eq!(given.mark(voxel), own.mark(voxel), "{voxel} by {flip:?}");
+                }
+            }
+        }
+        let worked_out = twins.known.len();
+        assert!(if dented { worked_out > 1 } else { worked_out == 1 }, "{worked_out} times");
+    }
+}
+
 /// Smooth on the near side of a fold mixes no paint of its back in and leaves
 /// it as it was.
 #[test]
@@ -290,7 +422,8 @@ fn a_mark_is_what_it_says() {
     marks[0] = REACHED | CLEAR;
     marks[1] = REACHED;
     marks[2] = 0;
-    let behind = Behind { marks: [(BrickCoord(IVec3::ZERO), marks)].into_iter().collect() };
+    let marks: Marks = [(BrickCoord(IVec3::ZERO), marks)].into_iter().collect();
+    let behind = Behind { marks: Arc::new(marks), of: None };
     let share = |x: i32, faces: f32| behind.share(IVec3::new(x, 0, 0), faces);
     assert_eq!([share(0, 0.0), share(1, 0.0), share(1, 0.4)], [1.0, 0.0, 0.4]);
     assert_eq!([share(2, 1.0), share(3, 0.3), share(-1, 0.3)], [0.0, 0.3, 0.3]);

@@ -68,6 +68,16 @@ impl VoxelFlip {
         })
     }
 
+    /// The copy that takes the side of one twin to the side of another, each
+    /// given by its own from the stamp's; `None` where they are one side.
+    pub(crate) fn between(one: Option<Self>, other: Option<Self>) -> Option<Self> {
+        let still = Self { turn: Mat3::IDENTITY, by: IVec3::ZERO };
+        let (one, other) = (one.unwrap_or(still), other.unwrap_or(still));
+        let turn = other.turn * one.turn.transpose();
+        let between = Self { turn, by: other.by - (turn * one.by.as_vec3()).as_ivec3() };
+        (between != still).then_some(between)
+    }
+
     /// Where the stamp's `voxel` is on the twin's side.
     #[inline]
     pub(crate) fn image(&self, voxel: IVec3) -> IVec3 {
@@ -151,7 +161,7 @@ impl Asks {
 /// for as long as the field stays as it is, which paint leaves it: for a wide
 /// brush the comparison is most of what a mirror's first stamp costs.
 #[derive(Debug, Default)]
-pub(super) struct Alike {
+pub(crate) struct Alike {
     generation: u64,
     seen: Vec<(VoxelFlip, FxHashMap<BrickCoord, bool>)>,
 }
@@ -159,7 +169,7 @@ pub(super) struct Alike {
 impl Alike {
     /// For each of `bricks`, whether the field in it and for `within` voxels
     /// round it is `flip`'s image of the field where it comes from.
-    pub(super) fn round(
+    pub(crate) fn round(
         &mut self,
         volume: &Volume,
         flip: VoxelFlip,

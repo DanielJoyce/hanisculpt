@@ -764,8 +764,8 @@ nothing on a surface turned away from it, `brush/facing.rs`: turned away
 both from the surface at the point it is pressed on and from the surface
 under the whole brush, as seen from that side. Where a pen points has no
 say in it. Since issue 706 it lays on one that is turned away and in plain
-sight all the same, the far flank of a ridge, and not on one that leans toward
-it and is behind, the back of a fold, `brush/behind.rs`.)
+sight all the same, the far flank of a low ridge, and not on one that leans
+toward it and is behind, the back of a fold, `brush/behind.rs`.)
 
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a

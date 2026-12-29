@@ -17,16 +17,22 @@
 //! 3. Whether the two are **back to back** ([`back_to_back`]).
 //!
 //! A surface is behind the stamp's side where across the form from it is one
-//! the stamp reaches, back to back with it. Then ([`Behind::share`]) a
-//! surface turned away that the stamp reaches takes paint all the same unless
-//! it is behind: a ridge's far flank, the far side of a bump on rough ground,
-//! the next flank of a fold. And one turned toward the stamp that it does not
-//! reach takes none where it is behind: the back of that fold. One it does
-//! not reach and is not behind anything, a plate beside another, takes what
-//! it always did.
+//! the stamp reaches, back to back with it. Then ([`Behind::share`]) a surface
+//! turned away that the stamp reaches takes paint all the same unless it is
+//! behind: a ridge's far flank, the far side of a bump on rough ground, the
+//! next flank of a fold. But never one turned right about from the ground under
+//! the stamp ([`Side::opposed`]): the rim of a leaf is as blunt as many a
+//! ridge, and what is round it from the broad face is the leaf's back. And one
+//! turned toward the stamp that it does not reach takes none where it is
+//! behind: the back of that fold. One it does not reach and is not behind
+//! anything, a plate beside another, takes what it always did.
 //!
 //! None of it is asked of a stamp with no surface turned away from it in
-//! reach, which is nearly all of them ([`Under::behind`]).
+//! reach, which is nearly all of them, nor of one with nothing but surface
+//! turned right about ([`Under::behind`]).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
@@ -34,10 +40,10 @@ use rustc_hash::FxHashMap;
 
 use super::facing::Side;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::paint::field::{PaintField, can_hold_paint};
-use crate::paint::mirror::VoxelFlip;
+use crate::paint::field::{PaintField, bricks_between, can_hold_paint};
+use crate::paint::mirror::{Alike, VoxelFlip};
 use crate::surface::{self, Foot};
-use crate::volume::Volume;
+use crate::volume::{Bits, NO_BITS, Volume};
 
 /// The cosine of the angle between two surfaces, one turned about, from which
 /// they begin to be back to back and at which they are, where the surface is
@@ -92,10 +98,41 @@ type Mark = u8;
 const REACHED: Mark = 0x80;
 const CLEAR: Mark = 0x7f;
 
+type Marks = FxHashMap<BrickCoord, Box<[Mark; BRICK_VOXELS]>>;
+
 /// What the way it faces does not say of the voxels under one stamp.
 #[derive(Debug, Default)]
 pub(crate) struct Behind {
-    marks: FxHashMap<BrickCoord, Box<[Mark; BRICK_VOXELS]>>,
+    marks: Arc<Marks>,
+    /// Where the marks are another twin's: the copy from its side to this one.
+    of: Option<VoxelFlip>,
+}
+
+/// What has been worked out for the twins of one stamp, so that it is worked
+/// out once for those round which the model is the same: a copy of it, to the
+/// bit, as [`Alike`] has it.
+#[derive(Debug, Default)]
+pub(crate) struct Twins {
+    pub(crate) alike: Alike,
+    known: Vec<Known>,
+}
+
+#[derive(Debug)]
+struct Known {
+    flip: Option<VoxelFlip>,
+    /// Where it was asked, and of which sides: a twin whose copy takes voxels
+    /// between voxels asks for itself.
+    from: [Vec3; 2],
+    sides: Vec<Side>,
+    /// None where the way each surface faces said all there is.
+    marks: Option<Arc<Marks>>,
+}
+
+impl Twins {
+    /// Before the first twin of a stamp.
+    pub(crate) fn start(&mut self) {
+        self.known.clear();
+    }
 }
 
 /// Where a stamp is asked about: in the room, or, for a mirror's twin whose
@@ -117,31 +154,46 @@ pub(crate) struct Under<'a, W> {
 }
 
 impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
-    /// What is behind the side the stamp is on, or `None` where every surface
-    /// under it is turned toward all of `sides`, or side on: then they say all
-    /// there is.
-    pub(crate) fn behind(&self, sides: &[Side]) -> Option<Behind> {
-        if !self.any_turned_away(sides) {
-            return None;
-        }
+    /// What is behind the side the stamp is on, or `None` where the way each
+    /// surface under it faces says all there is.
+    pub(crate) fn behind(&self, sides: &[Side], twins: &mut Twins) -> Option<Behind> {
         let field = Field::over(self.volume, self.flip, self.lo, self.hi);
-        let reached = self.reached(&field);
+        let Twins { alike, known } = twins;
+        for one in known.iter().filter(|one| one.from == self.from && one.sides == sides) {
+            let Some(of) = VoxelFlip::between(one.flip, self.flip) else {
+                continue;
+            };
+            if alike.round(self.volume, of, &field.coords(), 0).into_iter().all(|image| image) {
+                let marks = Arc::clone(one.marks.as_ref()?);
+                return Some(Behind { marks, of: Some(of) });
+            }
+        }
+        let marks = self.anything_to_ask(sides).then(|| Arc::new(self.all_marks(&field, sides)));
+        let (flip, from) = (self.flip, self.from);
+        known.push(Known { flip, from, sides: sides.to_vec(), marks: marks.clone() });
+        Some(Behind { marks: marks?, of: None })
+    }
+
+    fn all_marks(&self, field: &Field<'_>, sides: &[Side]) -> Marks {
+        let reached = self.reached(field);
         let marked = |(coord, lo, hi): &(BrickCoord, IVec3, IVec3)| {
-            let marks = self.marks(&field, &reached, sides, *coord, *lo, *hi)?;
+            let marks = self.marks(field, &reached, sides, *coord, *lo, *hi)?;
             Some((*coord, marks))
         };
-        let marks = if self.bricks.len() < ACROSS_FROM {
+        if self.bricks.len() < ACROSS_FROM {
             self.bricks.iter().filter_map(marked).collect()
         } else {
             self.bricks.par_iter().filter_map(marked).collect::<Vec<_>>().into_iter().collect()
-        };
-        Some(Behind { marks })
+        }
     }
 
-    /// Whether any surface under the stamp is turned away from it, by the
-    /// voxels beside the surface: of the whole band they are a third.
-    fn any_turned_away(&self, sides: &[Side]) -> bool {
+    /// Whether the way the surfaces under the stamp face leaves anything to ask:
+    /// one is turned away and not right about, or some are turned right about
+    /// and others toward it, which may be behind those. By the voxels beside
+    /// the surface: of the whole band they are a third.
+    fn anything_to_ask(&self, sides: &[Side]) -> bool {
         let voxel_size = self.volume.voxel_size();
+        let (toward, about) = (AtomicBool::new(false), AtomicBool::new(false));
         let any = |(coord, lo, hi): &(BrickCoord, IVec3, IVec3)| {
             let Some(field @ Brick::Dense(values)) = self.volume.brick(*coord) else {
                 return false;
@@ -149,13 +201,28 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
             rows(*coord, *lo, *hi).any(|(first, row)| {
                 let held = &values[row..row + (hi.x - first.x + 1) as usize];
                 held.iter().zip(0..).any(|(value, along)| {
-                    value.abs() < BESIDE && {
-                        let voxel = first + IVec3::X * along;
-                        let slope = self.volume.slope_in(field, voxel, row + along as usize);
-                        let slope = self.asked_slope(slope);
-                        sides.iter().any(|side| side.takes(slope) < 1.0)
-                            && (self.within)(self.asked(voxel).as_vec3() * voxel_size, 1.0)
+                    if value.abs() >= BESIDE {
+                        return false;
                     }
+                    let voxel = first + IVec3::X * along;
+                    let slope = self.volume.slope_in(field, voxel, row + along as usize);
+                    let slope = self.asked_slope(slope);
+                    let seen = if sides.iter().all(|side| side.takes(slope) >= 1.0) {
+                        Some(&toward)
+                    } else {
+                        (opposed(sides, slope) >= 1.0).then_some(&about)
+                    };
+                    // Of its kind one is enough.
+                    if seen.is_some_and(|seen| seen.load(Relaxed))
+                        || !(self.within)(self.asked(voxel).as_vec3() * voxel_size, 1.0)
+                    {
+                        return false;
+                    }
+                    let Some(seen) = seen else {
+                        return true;
+                    };
+                    seen.store(true, Relaxed);
+                    toward.load(Relaxed) && about.load(Relaxed)
                 })
             })
         };
@@ -232,6 +299,11 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
             if slope.length() < super::facing::A_SLOPE {
                 continue;
             }
+            // Turned right about: none of it, whatever is across from it.
+            let opposed = opposed(sides, slope);
+            if opposed >= 1.0 {
+                continue;
+            }
             let Some((foot, (cell, there))) = surface::foot_of(asked, value, slope)
                 .and_then(|foot| Some((foot, field.cell_of(reached, foot.at, foot.normal)?)))
             else {
@@ -259,7 +331,9 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
                 }
                 _ => self.behind_what_is_reached(field, reached, foot),
             };
-            let clear = ((1.0 - behind) * f32::from(CLEAR)).round() as Mark;
+            // One toward the stamp is not opposed at all.
+            let clear = (1.0 - behind) * (1.0 - opposed);
+            let clear = (clear * f32::from(CLEAR)).round() as Mark;
             let mark = if there { clear | REACHED } else { clear };
             if mark != CLEAR {
                 marks.get_or_insert_with(|| Box::new([CLEAR; BRICK_VOXELS]))[index] = mark;
@@ -321,6 +395,7 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
 impl Behind {
     #[inline]
     fn mark(&self, voxel: IVec3) -> Mark {
+        let voxel = self.of.map_or(voxel, |of| of.source(voxel));
         let coord = BrickCoord::containing(voxel);
         self.marks.get(&coord).map_or(CLEAR, |marks| {
             let local = voxel - coord.origin();
@@ -355,6 +430,12 @@ impl Behind {
 pub(crate) fn takes(behind: Option<&Behind>, side: &Side, voxel: IVec3, slope: Vec3) -> f32 {
     let faces = side.takes(slope);
     behind.map_or(faces, |behind| behind.share(voxel, faces))
+}
+
+/// How much a surface is turned right about from every one of `sides`.
+#[inline]
+fn opposed(sides: &[Side], slope: Vec3) -> f32 {
+    sides.iter().map(|side| side.opposed(slope)).fold(1.0, f32::min)
 }
 
 /// The first voxel of each row of a brick that is in the box from `lo` to
@@ -479,6 +560,11 @@ impl<'a> Field<'a> {
             turned.dot(IVec3::new(1, BRICK_DIM as i32, (BRICK_DIM * BRICK_DIM) as i32)) as isize
         });
         Self { flip, lo, hi, first, count, bricks, steps }
+    }
+
+    /// The bricks it is read in.
+    fn coords(&self) -> Vec<BrickCoord> {
+        bricks_between(self.first, self.first + self.count - IVec3::ONE).collect()
     }
 
     /// The field at a voxel, and outside past the box: by the box and not by
@@ -660,45 +746,46 @@ impl<'a> Field<'a> {
     }
 }
 
-/// Some of the cells of a box, a bit each.
+/// Some of the cells of a box, a bit each, by the bricks the box is over.
 struct Cells {
-    lo: IVec3,
-    size: IVec3,
-    bits: Vec<u64>,
+    first: IVec3,
+    count: IVec3,
+    bricks: Vec<Bits>,
 }
 
 impl Cells {
     fn none(lo: IVec3, hi: IVec3) -> Self {
-        let size = hi - lo + IVec3::ONE;
-        let count = size.as_i64vec3().element_product() as usize;
-        Self { lo, size, bits: vec![0; count.div_ceil(64)] }
+        let first = BrickCoord::containing(lo).0;
+        let count = BrickCoord::containing(hi).0 - first + IVec3::ONE;
+        Self { first, count, bricks: vec![NO_BITS; count.element_product() as usize] }
     }
 
+    /// The brick a cell is in, the row of it and the bit of that.
     #[inline]
-    fn place(&self, cell: IVec3) -> Option<(usize, u64)> {
-        let at = cell - self.lo;
-        if at.cmplt(IVec3::ZERO).any() || at.cmpge(self.size).any() {
+    fn place(&self, cell: IVec3) -> Option<(usize, usize, u32)> {
+        let coord = BrickCoord::containing(cell);
+        let (at, local) = (coord.0 - self.first, cell - coord.origin());
+        if at.cmplt(IVec3::ZERO).any() || at.cmpge(self.count).any() {
             return None;
         }
-        let size = self.size.as_i64vec3();
-        let at = at.as_i64vec3();
-        let index = (at.x + (at.y + at.z * size.y) * size.x) as usize;
-        Some((index / 64, 1 << (index % 64)))
+        let brick = at.x + (at.y + at.z * self.count.y) * self.count.x;
+        Some((brick as usize, local.y as usize + local.z as usize * BRICK_DIM, 1 << local.x))
     }
 
     /// Whether the cell is of the box and was not among them.
     fn add(&mut self, cell: IVec3) -> bool {
-        let Some((word, bit)) = self.place(cell) else {
+        let Some((brick, row, bit)) = self.place(cell) else {
             return false;
         };
-        let new = self.bits[word] & bit == 0;
-        self.bits[word] |= bit;
+        let held = &mut self.bricks[brick][row];
+        let new = *held & bit == 0;
+        *held |= bit;
         new
     }
 
     #[inline]
     fn has(&self, cell: IVec3) -> bool {
-        self.place(cell).is_some_and(|(word, bit)| self.bits[word] & bit != 0)
+        self.place(cell).is_some_and(|(brick, row, bit)| self.bricks[brick][row] & bit != 0)
     }
 }
 

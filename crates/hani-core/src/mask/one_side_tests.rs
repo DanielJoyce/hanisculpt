@@ -220,7 +220,8 @@ fn a_mask_fades_where_the_surface_turns_away() {
     let stamp = on(Vec3::Z * 18.0, Vec3::Z);
     let radius = 40.0;
     let side = OneSide::found(&bare, &stamp, radius * VOXEL);
-    let one = OneSide::of(&bare, &side, &side, Flip::IDENTITY, radius * VOXEL);
+    let one =
+        OneSide::of(&bare, &side, &side, Flip::IDENTITY, radius * VOXEL, &mut Default::default());
     let bricks: Vec<BrickCoord> =
         crate::paint::field::bricks_between(IVec3::splat(-1), IVec3::splat(0)).collect();
     let shares = one.of_bricks(&bare, &bricks);
@@ -324,14 +325,14 @@ fn a_rivet_s_far_flank_is_on_the_side_of_the_brush_on_its_near_one() {
 /// of it, which leans toward the stamp, is left free (`brush/behind.rs`).
 #[test]
 fn a_pleat_is_masked_on_the_side_the_brush_is_on() {
-    // Pleats of 24 voxels, their flanks at 63 degrees, 4 voxels through.
+    // Pleats of 24 voxels, their flanks at 51 degrees, 4 voxels through.
     let middle = |at: Vec3| {
         let along = (at.x + 6.0).rem_euclid(24.0);
-        (at.z - 2.0 * (along.min(24.0 - along) - 6.0)) / 5.0_f32.sqrt()
+        (at.z - 1.25 * (along.min(24.0 - along) - 6.0)) / 2.5625_f32.sqrt()
     };
     let mut volume = solid(|at| (middle(at).abs() - 2.0).max(at.abs().max_element() - 22.0));
     let bare = volume.duplicated(IVec3::ZERO);
-    let (from, way) = (Vec3::new(4.0, 0.0, 8.0), Vec3::new(-2.0, 0.0, 1.0).normalize());
+    let (from, way) = (Vec3::new(4.0, 0.0, 5.0), Vec3::new(-1.25, 0.0, 1.0).normalize());
     stroke(&mut volume, MaskOp::Raise, MaskReach::OneSide, 12.0, &[on(from + way * 2.0, way)]);
     let (mut next, mut back) = ((0, 0), (0, 0));
     for voxel in voxels().filter(|voxel| on_a_surface(&bare, *voxel)) {
@@ -516,7 +517,7 @@ proptest! {
         let radius = 40.0 * VOXEL;
         let stamp = on(way * (shift + thick * 0.5), way);
         let found = OneSide::found(&volume, &stamp, 8.0 * VOXEL);
-        let one = OneSide::of(&volume, &found, &found, Flip::IDENTITY, radius);
+        let one = OneSide::of(&volume, &found, &found, Flip::IDENTITY, radius, &mut Default::default());
         let bricks: Vec<BrickCoord> = crate::paint::field::bricks_between(
             IVec3::splat(-1), IVec3::splat(0),
         ).collect();

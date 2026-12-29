@@ -45,6 +45,7 @@ use std::collections::HashMap;
 use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::brush::behind::Twins;
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::one_side::{BESIDE, OneSide, Share, SharesRound};
 use crate::mask::{PROTECTED, UNMASKED};
@@ -111,13 +112,14 @@ pub struct MaskStroke {
     op: MaskOp,
     reach: MaskReach,
     held: HashMap<BrickCoord, Held>,
+    twins: Twins,
 }
 
 impl MaskStroke {
     /// A stroke that is to do `op`, through the model, and has reached
     /// nothing yet.
     pub fn new(op: MaskOp) -> Self {
-        Self { op, reach: MaskReach::Through, held: HashMap::new() }
+        Self { op, reach: MaskReach::Through, held: HashMap::new(), twins: Twins::default() }
     }
 
     /// The stroke, before its first stamp, going as far into the model as
@@ -152,9 +154,10 @@ impl MaskStroke {
             MaskReach::Through => *stamp,
             MaskReach::OneSide => OneSide::found(volume, stamp, brush.radius),
         };
+        self.twins.start();
         for (flip, twin) in symmetry.twins(centre).stamps(stamp) {
             let side = (self.reach == MaskReach::OneSide)
-                .then(|| OneSide::of(volume, stamp, &twin, flip, brush.radius));
+                .then(|| OneSide::of(volume, stamp, &twin, flip, brush.radius, &mut self.twins));
             match self.op {
                 MaskOp::Blur => brush.blur_mask(volume, &twin, side.as_ref(), scratch),
                 MaskOp::Raise | MaskOp::Lower => self.one(brush, volume, &twin, side.as_ref()),
