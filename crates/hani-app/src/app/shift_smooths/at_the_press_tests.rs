@@ -99,12 +99,16 @@ impl By {
 fn hold(app: &mut Hani, by: By, down: bool) {
     match by {
         By::Shift => keys(app, down),
-        By::Pen => update(app, Message::PenButton(PenButton::Upper, down)),
+        By::Pen => {
+            update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::of(down)))
+        }
         By::Ctrl => {
             let keys = PointerEvent::Modifiers { shift: false, control: down, alt: false };
             update(app, Message::Pointer(keys));
         }
-        By::PenInverts => update(app, Message::PenButton(PenButton::Lower, down)),
+        By::PenInverts => {
+            update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::of(down)))
+        }
     }
 }
 
@@ -166,7 +170,7 @@ struct Left {
 
 fn left(app: &mut Hani) -> Left {
     app.finish_placed();
-    Left { body: body_bytes(app), undo_entries: app.history_stats.undo_entries }
+    Left { body: body_bytes(app), undo_entries: app.history.stats().undo_entries }
 }
 
 /// The stroke laid at `pace` with `held`, a key, down from before its press
@@ -174,7 +178,7 @@ fn left(app: &mut Hani) -> Left {
 /// the stroke that their key does, so either's half-way case is held to this.
 fn laid_throughout(with: With, held: Option<By>, pace: Pace) -> Left {
     let mut app = holding(with);
-    let before = app.history_stats.undo_entries;
+    let before = app.history.stats().undo_entries;
     if let Some(key) = held {
         hold(&mut app, key, true);
     }

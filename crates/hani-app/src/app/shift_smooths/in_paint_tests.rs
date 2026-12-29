@@ -120,13 +120,13 @@ fn a_blend_is_one_entry_on_the_active_layer() {
         let mut app = two_layers_painted();
         let (before, shape) = (paint_of_each_layer(&mut app), digest(&app));
         update(&mut app, Message::PaintTouchChosen(touch));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         if touch == PaintTouch::Smooth {
             drag(&mut app, &down(), 1);
         } else {
             shift_drag(&mut app, &down());
         }
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "{touch:?}: not one entry");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{touch:?}: not one entry");
         let after = paint_of_each_layer(&mut app);
         assert_eq!(digest(&app), shape, "{touch:?}: the shape changed");
         assert_eq!(after[0], before[0], "{touch:?}: the layer under changed");
@@ -229,20 +229,20 @@ fn a_blend_is_refused_on_a_layer_that_takes_none() {
         let mut app = two_layers_painted();
         let before = paint_of_each_layer(&mut app);
         update(&mut app, Message::Layers(message));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         shift_drag(&mut app, &down());
         assert!(app.status.ends_with(why), "{why}: {}", app.status);
-        assert_eq!(app.history_stats.undo_entries, entries, "{why}: an entry");
+        assert_eq!(app.history.stats().undo_entries, entries, "{why}: an entry");
         assert!(paint_of_each_layer(&mut app) == before, "{why}: blended all the same");
     }
 
     let mut app = in_paint();
     drag(&mut app, &across(), 1);
     update(&mut app, Message::Layers(LayersMessage::Added));
-    let entries = app.history_stats.undo_entries;
+    let entries = app.history.stats().undo_entries;
     shift_drag(&mut app, &down());
     assert_eq!(app.status, "nothing is painted on this layer to smooth");
-    assert_eq!(app.history_stats.undo_entries, entries, "an entry for nothing");
+    assert_eq!(app.history.stats().undo_entries, entries, "an entry for nothing");
 }
 
 /// A Line of the Stroke strip let go with Shift held blends along the line,
@@ -253,11 +253,11 @@ fn a_sketch_applied_with_shift_held_blends() {
     drag(&mut app, &across(), 1);
     update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
     assert!(app.stroke_sketches(), "no line on the strip");
-    let (before, shape, entries) = (painted(&app), digest(&app), app.history_stats.undo_entries);
+    let (before, shape, entries) = (painted(&app), digest(&app), app.history.stats().undo_entries);
     shift_drag(&mut app, &down());
     assert!(painted(&app) != before, "nothing was blended");
     assert_eq!(digest(&app), shape, "the shape changed");
-    assert_eq!(app.history_stats.undo_entries, entries + 1, "not one entry");
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry");
 }
 
 /// In Sculpt the paint brush keeps Sculpt's rule: Shift smooths the shape.

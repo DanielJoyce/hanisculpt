@@ -293,11 +293,11 @@ fn a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock() {
     // Asked at an instant before the press, at which its row is lit
     // whenever the press came: no clock decides it.
     let now = web_time::Instant::now();
-    update(&mut app, Message::PenButton(PenButton::Lower, true));
+    update(&mut app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
     assert!(app.pen_button_lit(PenButton::Lower), "the press lit nothing");
     assert_eq!(app.status, status, "the press did something");
     assert_eq!(app.next_pen_row_out(now), None, "a row not drawn set the clock");
     update(&mut app, Message::PreferencesFolded(PreferencesPanel::TabletButtons));
     assert!(app.next_pen_row_out(now).is_some(), "the row drawn again is not set to go out");
-    update(&mut app, Message::PenButton(PenButton::Lower, false));
+    update(&mut app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
 }

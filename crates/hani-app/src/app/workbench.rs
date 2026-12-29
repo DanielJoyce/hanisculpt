@@ -144,7 +144,6 @@ impl Hani {
         }
         // The piece's history is its own, and begins empty.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.unsaved = false;
         // A ball is looked at as a new sculpt is. A copy of the body in
         // hand is looked at as that body was.
@@ -169,7 +168,6 @@ impl Hani {
         // history goes with it (`app/flush.rs`).
         let (_piece, paid) = self.replace_document(|_| bench.doc);
         self.history = bench.history;
-        self.history_stats = self.history.stats();
         // Through the lens as it is now, which may have changed on the
         // bench: the same size at the target (`app/view_lens.rs`).
         self.camera = bench.camera.with_lens(self.camera.lens());

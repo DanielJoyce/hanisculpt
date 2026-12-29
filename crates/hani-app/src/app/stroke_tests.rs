@@ -52,7 +52,7 @@ fn the_stats_readout_starts_collapsed_and_the_icon_toggles_it() {
 fn the_history_budget_is_reported_before_anything_is_drawn() {
     let app = app();
     assert!(
-        app.history_stats.budget_bytes > 0,
+        app.history.stats().budget_bytes > 0,
         "the overlay would show a zero byte history budget until the first stroke"
     );
 }
@@ -90,11 +90,12 @@ fn a_finished_stroke_becomes_exactly_one_undo_entry() {
             size: SIZE,
         });
     }
-    assert_eq!(app.history_stats.undo_entries, 0, "history should wait for the button up");
+    assert_eq!(app.history.stats().undo_entries, 0, "history should wait for the button up");
 
     release(&mut app);
     assert_eq!(
-        app.history_stats.undo_entries, 1,
+        app.history.stats().undo_entries,
+        1,
         "a whole drag is one entry, not one per pointer event"
     );
 }
@@ -110,23 +111,13 @@ fn a_finished_stroke_becomes_exactly_one_undo_entry() {
 #[test]
 fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
     let mut app = app();
-    let mut second = Volume::new(app.doc.voxel_size());
-    second.seed_sphere(Vec3::new(60.0, 0.0, 0.0), 10.0);
-    let doomed = app.doc.add_body("Body 2", second);
-    app.remesh_dirty();
-
-    // An allowance of one byte, so the next push evicts the delete while
-    // the stroke budget is nowhere near its ceiling.
-    app.history = History::with_budgets(hani_core::DEFAULT_HISTORY_BUDGET, 1);
-    let at = app.doc.index_of(doomed).expect("the second body");
-    let node = app.doc.remove(at);
-    app.history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+    with_a_deleted_body_next_to_go(&mut app);
     assert!(app.status.is_empty(), "nothing has been evicted yet");
 
     press(&mut app, centre_of_viewport());
     release(&mut app);
 
-    assert_eq!(app.history_stats.dropped_bodies, 1, "the delete was not evicted");
+    assert_eq!(app.history.stats().dropped_bodies, 1, "the delete was not evicted");
     assert!(
         app.status.contains("deleted body"),
         "the eviction left the user nothing to read: {:?}",
@@ -351,7 +342,7 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     let mut pen = app();
     smooth_at(&mut pen);
     update(&mut pen, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
-    update(&mut pen, Message::PenButton(PenButton::Upper, true));
+    update(&mut pen, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
     strokes(&mut pen);
 
     let smoothed = digest(&brush);
@@ -529,7 +520,7 @@ fn holding_the_sizing_key_and_dragging_scales_the_radius_reversibly() {
         app.brush.radius
     );
 
-    update(&mut app, Message::SizingEnded);
+    update(&mut app, Message::SizingEnded(crate::app::SizingTarget::Radius));
     assert!(app.sizing.is_none());
     // ...and the pointer goes back to sculpting.
     app.on_pointer(PointerEvent::Moved { position: at(200.0), size: SIZE });
@@ -652,7 +643,7 @@ fn a_move_drag_keeps_working_past_the_edge_of_the_model() {
         before,
         "the drag stopped at the silhouette, so it is still raycasting the surface"
     );
-    assert!(app.history_stats.undo_entries > 0, "a long drag recorded no undo entry");
+    assert!(app.history.stats().undo_entries > 0, "a long drag recorded no undo entry");
 }
 
 /// Move through the APPLICATION, not through `Brush::apply`.
@@ -682,7 +673,7 @@ fn dragging_with_move_selected_actually_changes_the_model() {
     release(&mut app);
 
     assert!(
-        app.history_stats.undo_entries > 0,
+        app.history.stats().undo_entries > 0,
         "a Move drag recorded no undo entry, so it did nothing at all"
     );
     assert_ne!(
@@ -728,10 +719,10 @@ fn undoing_a_move_under_a_mask_puts_the_mask_back() {
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
         update(&mut app, Message::BrushKindChanged(BrushKind::Move));
         update(&mut app, Message::BrushRadiusChanged(10.0));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         drag(&mut app, centre, Vector::new(0.0, -4.0), 12);
         let carried = mask_bytes(&app);
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "one Move, one entry");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "one Move, one entry");
         assert!(carried != masked, "hidden {hidden}: the Move did not carry the mask");
 
         update(&mut app, Message::Undo);
@@ -1815,7 +1806,7 @@ fn every_brush_can_be_driven_from_the_interface_without_panicking() {
             size: SIZE,
         });
         release(&mut app);
-        assert_eq!(app.history_stats.undo_entries, 1, "{kind} recorded no undo entry");
+        assert_eq!(app.history.stats().undo_entries, 1, "{kind} recorded no undo entry");
     }
 }
 
