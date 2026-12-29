@@ -147,7 +147,7 @@ fn drag(app: &mut Hani, from: Vec2, to: Vec2) {
 /// 2): two shapes set down in Sculpt with BODIES shut, the second baking
 /// the first, then two undos. The first takes the second shape away with
 /// its folder; the second takes the bake back and brings the first
-/// shape's folder back, which `inserts.placed` no longer names, so the
+/// shape's folder back, which `inserts.placed` did not name then, so the
 /// count round it grew and it opened BODIES. Redone, and undone again, by
 /// every road, BODIES stays shut.
 #[test]

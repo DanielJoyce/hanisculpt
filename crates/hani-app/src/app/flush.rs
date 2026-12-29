@@ -254,15 +254,20 @@ impl Hani {
     /// field that keeps one gets a line here, and a line in
     /// `app/names_that_outlive_tests.rs`.
     fn let_go_of_what_it_named(&mut self) {
-        // The shape placed in Sculpt and not joined, and a body lent as a
-        // shape, in hand or kept for a workspace's way back in. A form, a
-        // model or a map in hand is no part of a document, and stays.
-        self.inserts.placed = None;
-        if matches!(self.inserts.what, Some(super::Insert::Body(_))) {
-            self.inserts.put_away();
+        // The shapes placed in Sculpt, and a body lent as a shape: in hand,
+        // whose brush under it comes back, or kept for a workspace's way back
+        // in or for the rail's. A form, a model or a map is no part of a
+        // document, and stays.
+        self.inserts.placed.clear();
+        let lent = |what: &super::Insert| matches!(what, super::Insert::Body(_));
+        if self.inserts.what.as_ref().is_some_and(lent) {
+            self.put_the_part_away();
         }
         for memory in &mut self.desk.memory {
-            memory.insert = memory.insert.filter(|what| !matches!(what, super::Insert::Body(_)));
+            memory.insert = memory.insert.filter(|what| !lent(what));
+        }
+        if let Some((_, part)) = &mut self.rail_last_brush {
+            *part = part.filter(|what| !lent(what));
         }
         // The folder in hand, the row held to be dragged, and the folder
         // whose soft joins are up.

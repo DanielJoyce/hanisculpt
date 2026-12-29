@@ -430,7 +430,11 @@ fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
         assert!(same_field(&app, &by_the_brush), "{what:?}, {how:?}: not the Smooth brush's");
         assert_eq!(app.doc.node_count(), nodes, "{what:?}, {how:?}: the Shift drag added a body");
         assert!(app.waiting_shape().is_none(), "{what:?}, {how:?}: a shape was placed");
-        assert_eq!(app.history.stats().undo_entries, entries + 1, "{what:?}, {how:?}: not one entry");
+        assert_eq!(
+            app.history.stats().undo_entries,
+            entries + 1,
+            "{what:?}, {how:?}: not one entry"
+        );
         update(&mut app, Message::Undo);
         assert_eq!(digest(&app), fresh, "{what:?}, {how:?}: one undo is not back to the bit");
     }

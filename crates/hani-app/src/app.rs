@@ -2711,12 +2711,8 @@ impl Hani {
         }
         let shown = self.saved_nodes();
         let before = self.body_ids();
-        let placed = self.placed_is_there();
         match self.history.undo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
-                self.placed_was_undone(placed);
-            }
+            UndoOutcome::Applied(_) => self.after_history_step(&before),
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => {}
         }
@@ -3016,6 +3012,7 @@ impl Hani {
         let rows = folds::may_add_rows(&message).then(|| self.rows());
         let parting = self.tool == Tool::Part;
         let layer = self.layer_in_hand();
+        let inserting = self.inserting();
         // One message is one change of tool, with the messages it sends and
         // with what the mode makes of the tool: the numbers of a tool passed
         // through on the way are neither put away nor first brought out. Not
@@ -3035,7 +3032,7 @@ impl Hani {
         }
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
-        self.finish_placed_when_put_away();
+        self.finish_placed_when_put_away(inserting);
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`.
         let task = Task::batch([task, self.keep_to_the_mode()]);

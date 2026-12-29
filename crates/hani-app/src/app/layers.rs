@@ -383,10 +383,8 @@ impl Hani {
         // (`app/coats.rs`): a brush that covers leaves it be while the
         // varnish is in hand, and leaves it for a colour's layer when a
         // colour is (a colour chosen while erasing, then Paint).
-        let layers = self.doc.active_volume().layers();
-        let on = layers.metas().get(layers.active()).map(|meta| meta.blend);
         if blend == Blend::Normal
-            && on == Some(Blend::Varnish)
+            && self.on_a_varnish_layer()
             && metal.is_none()
             && self.painting.varnish
         {
@@ -418,8 +416,7 @@ impl Hani {
 
     /// Whether the active layer is a Varnish layer.
     pub(super) fn on_a_varnish_layer(&self) -> bool {
-        let layers = self.doc.active_volume().layers();
-        layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish)
+        self.doc.active_volume().layers().active_blend() == Blend::Varnish
     }
 
     /// After a way of painting or a touch is chosen: a varnish in hand is

@@ -609,6 +609,11 @@ impl Layers {
         self.metas.get(self.active).map_or(0, |meta| meta.id)
     }
 
+    /// How the active layer goes over those below it.
+    pub fn active_blend(&self) -> Blend {
+        self.metas.get(self.active).map_or(Blend::Normal, |meta| meta.blend)
+    }
+
     /// Whether the stack is one plain layer, whose paint is the composite.
     pub fn is_plain(&self) -> bool {
         plain(&self.metas)

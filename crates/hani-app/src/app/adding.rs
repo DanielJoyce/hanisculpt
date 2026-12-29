@@ -383,10 +383,11 @@ pub(super) struct AddState {
     /// `app/insert_turn.rs`.
     pub turn: glam::Quat,
     pub(super) view: super::insert_turn::TurnView,
-    /// The folder the last shape set down in Sculpt was placed in, kept
-    /// once it is joined, for an undo of the join to have it wait again:
-    /// `Hani::waiting_shape` says whether it waits. See `app/placed.rs`.
-    pub(super) placed: Option<NodeId>,
+    /// The folders the shapes set down in Sculpt by the insert in hand were
+    /// placed in, the last one last, kept once they are joined or undone, for
+    /// an undo or a redo to have them wait again: `Hani::waiting_shape` says
+    /// which waits. See `app/placed.rs`.
+    pub(super) placed: Vec<NodeId>,
 }
 
 impl Default for AddState {
@@ -415,7 +416,7 @@ impl Default for AddState {
             held: false,
             preview: Vec::new(),
             sketched: None,
-            placed: None,
+            placed: Vec::new(),
             turn: glam::Quat::IDENTITY,
             view: super::insert_turn::TurnView::default(),
         }
@@ -556,13 +557,7 @@ impl Hani {
         let state = &mut self.inserts;
         match message {
             AddMessage::Chosen(None) => {
-                let had = state.what.is_some();
-                state.put_away();
-                // The brush under it comes back. See
-                // `app/brush_in_hand.rs`.
-                if had {
-                    self.give_back_the_brush_under();
-                }
+                self.put_the_part_away();
             }
             AddMessage::Chosen(Some(what)) => {
                 let had = state.what.is_some();
@@ -1276,6 +1271,9 @@ impl Hani {
         self.history.push(Entry::new(vec![Change::NodeAdded { at, id }]));
         self.record_history(before);
         self.unsaved = true;
+        // A folder in hand is put down, as by any body added (issue 364). The
+        // body it was set down on stays in hand, for the next drag on it.
+        self.body_picked();
         self.status = format!("{name} added as a body of its own");
         self.remesh_dirty();
         self.refresh_overlay();

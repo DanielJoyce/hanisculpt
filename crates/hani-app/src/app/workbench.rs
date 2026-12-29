@@ -190,10 +190,10 @@ impl Hani {
 
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
-        // The bench is for the brush: a shape or the measure in hand is put
-        // away with the swap. What names a body or a point of the other
-        // document went in `replace_document`.
-        self.inserts.put_away();
+        // The bench is for the brush: a shape in hand is put away with the
+        // swap, for the brush under it, and so is the measure. What names a
+        // body or a point of the other document went in `replace_document`.
+        self.put_the_part_away();
         self.measure.armed = false;
         self.rebuild_everything();
         self.refresh_overlay();

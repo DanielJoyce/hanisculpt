@@ -23,7 +23,8 @@ use super::{CubeMenu, Hani, Tool};
 use crate::message::{
     AddMessage, AfterFetch, ConfirmChoice, FacingMessage, HollowMessage, ImportPayload,
     LayersMessage, MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection,
-    PointerButton, PointerEvent, RackMessage, ShelfMessage, WorkbenchMessage, Workspace,
+    PointerButton, PointerEvent, RackMessage, Rail, ShelfMessage, StudioMessage, WorkbenchMessage,
+    Workspace,
 };
 
 /// Every road that puts another document in this one's place for good.
@@ -230,35 +231,109 @@ fn a_shape_placed_is_joined_before_the_workbench() {
     }
 }
 
-/// An undo past the shape's own entry takes the shape away, and nothing is
-/// placed from there on: not after the undo, nor when a redo brings its
-/// folder back, which is then a folder as any other (issue 360).
+/// An undo past the shape's own entry takes the shape away, and nothing
+/// waits (issue 360). A redo brings it back, and it waits as it did: the next
+/// press or the shape put away joins it, as Help says of every shape placed.
 #[test]
-fn an_undo_past_the_shape_leaves_nothing_placed() {
-    let mut app = a_shape_in_hand();
-    set_one_down(&mut app, 0.0);
-    assert!(waits(&app));
-    update(&mut app, Message::Undo);
-    assert_eq!(app.doc.node_count(), 1);
-    assert!(!waits(&app), "the panel says a shape waits, and there is none");
-    update(&mut app, Message::Redo);
-    assert_eq!(app.doc.node_count(), 3);
-    assert!(!waits(&app), "a shape the history put back is placed again");
+fn a_shape_undone_does_not_wait_and_one_redone_does() {
+    let there_and_back = || {
+        let mut app = a_shape_in_hand();
+        set_one_down(&mut app, 0.0);
+        assert!(waits(&app));
+        update(&mut app, Message::Undo);
+        assert_eq!(app.doc.node_count(), 1);
+        assert!(!waits(&app), "the panel says a shape waits, and there is none");
+        update(&mut app, Message::Redo);
+        assert_eq!(app.doc.node_count(), 3);
+        assert!(waits(&app), "the redo has the shape back and not waiting");
+        app
+    };
+    let mut app = there_and_back();
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
-    assert_eq!(app.doc.node_count(), 3, "putting the shape away joined what a redo put back");
+    assert_eq!(app.doc.node_count(), 1, "putting the shape away did not join it");
+    assert_eq!(app.history.stats().undo_entries, 2);
 
-    // And the undo that takes the second shape away takes back no more than
-    // it: the first, whose join is the entry under it, is not waiting.
-    let mut app = a_shape_in_hand();
-    set_one_down(&mut app, 0.0);
+    let mut app = there_and_back();
     set_one_down(&mut app, -40.0);
-    assert!(waits(&app));
-    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 3, "the next press did not join it: {}", app.status);
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 1);
-    assert!(!waits(&app));
+}
+
+/// Two shapes placed, and both undone step by step: each waits while it is
+/// there, the first too once its join is taken back, and each redo is the
+/// same the other way. Undone wholly and put away, there is nothing to join.
+#[test]
+fn two_shapes_undone_wait_again_as_they_come_back() {
+    let mut app = a_shape_in_hand();
+    let plain = digest(&app);
+    set_one_down(&mut app, 0.0);
+    let first = digest(&app);
+    set_one_down(&mut app, -40.0);
+    let both = digest(&app);
+    // The second's own entry, the first's join, and the first's own.
+    let steps = [(1, false), (3, true), (1, false)];
+    for (step, (rows, waiting)) in steps.into_iter().enumerate() {
+        update(&mut app, Message::Undo);
+        assert_eq!((app.doc.node_count(), waits(&app)), (rows, waiting), "undo {step}");
+        if step == 1 {
+            assert_eq!(digest(&app), first);
+        }
+    }
+    assert_eq!(digest(&app), plain);
+    for (step, (rows, waiting)) in [(3, true), (1, false), (3, true)].into_iter().enumerate() {
+        update(&mut app, Message::Redo);
+        assert_eq!((app.doc.node_count(), waits(&app)), (rows, waiting), "redo {step}");
+    }
+    assert_eq!(digest(&app), both);
+
+    // The first is back, and putting the shape away joins it.
     update(&mut app, Message::Undo);
-    assert_eq!(app.doc.node_count(), 3);
-    assert!(!waits(&app), "only the shape last placed is remembered");
+    update(&mut app, Message::Undo);
+    assert!(waits(&app));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 1, "the first shape was left in its folder");
+}
+
+/// A shape hidden in the list is not joined, for it would be lost. Put away,
+/// it is said once and left as it is; the next shape taken up finds it
+/// waiting still, and joins it once it is shown.
+#[test]
+fn a_shape_that_could_not_be_joined_still_waits() {
+    let mut app = a_shape_in_hand();
+    let ball = app.doc.active();
+    set_one_down(&mut app, 0.0);
+    let shape = app.doc.bodies().map(|(id, _)| id).find(|id| *id != ball).expect("the shape");
+    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 3, "a hidden shape was joined");
+    assert!(app.status.starts_with("not baked"), "{}", app.status);
+    update(&mut app, Message::BodyVisibilityToggled(shape));
+    assert_eq!(app.doc.node_count(), 3, "it was joined with nothing in hand");
+    assert!(!app.status.starts_with("not baked"), "it is said again after every message");
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert!(waits(&app), "the shape is forgotten in its folder");
+    let entries = app.history.stats().undo_entries;
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 1);
+    assert_eq!(app.history.stats().undo_entries, entries + 1);
+
+    // With another set down over the hidden one, both wait, and are joined
+    // by the one put away, as one step.
+    let mut app = a_shape_in_hand();
+    let ball = app.doc.active();
+    set_one_down(&mut app, 0.0);
+    let shape = app.doc.bodies().map(|(id, _)| id).find(|id| *id != ball).expect("the shape");
+    update(&mut app, Message::BodyVisibilityToggled(shape));
+    set_one_down(&mut app, -40.0);
+    assert_eq!(app.doc.node_count(), 5, "{}", app.status);
+    update(&mut app, Message::BodyVisibilityToggled(shape));
+    let entries = app.history.stats().undo_entries;
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 1, "one of the two was left: {}", app.status);
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "not one step");
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 5);
 }
 
 /// The next press joins the shape that waits, and is then given up. One undo
@@ -404,8 +479,7 @@ fn take_up_gloss(app: &mut Hani) {
 }
 
 fn active_blend(app: &Hani) -> Blend {
-    let layers = app.doc.active_volume().layers();
-    layers.metas()[layers.active()].blend
+    app.doc.active_volume().layers().active_blend()
 }
 
 fn layers_of(app: &Hani, body: NodeId) -> usize {
@@ -466,6 +540,33 @@ fn a_varnish_waiting_goes_with_its_document() {
         road.take(&mut app, &kept);
         assert!(!app.painting.varnish, "{road:?}: the varnish waits in the new document");
     }
+}
+
+/// Whether a varnish is in hand is asked inside the message that changed the
+/// body, where whose the radius, the falloff and the strength are is held
+/// (`app/tool_own.rs`). The varnish is the paint brush's and no tool of its
+/// own, so going down it takes none of the three with it, nor coming back.
+#[test]
+fn a_varnish_put_down_leaves_the_tool_its_numbers() {
+    let (mut app, first, second) = a_varnish_and_a_second_body();
+    update(&mut app, Message::BrushRadiusChanged(3.25));
+    let numbers = |app: &Hani| {
+        (app.brush.radius, app.brush.falloff, app.brush.strength, app.studio.round, app.owners())
+    };
+    let was = numbers(&app);
+    for (body, varnish) in [(second, false), (first, true)] {
+        update(&mut app, Message::BodySelected(body));
+        assert_eq!(app.painting.varnish, varnish);
+        assert_eq!(numbers(&app), was, "varnish {varnish}");
+    }
+    // One taken up while erasing waits for Paint on the layer it was taken
+    // up over: a change of body puts it down, as a change of layer does.
+    update(&mut app, Message::BodySelected(second));
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
+    take_up_gloss(&mut app);
+    assert!(app.painting.varnish && active_blend(&app) == Blend::Normal, "{}", app.status);
+    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    assert!(!app.painting.varnish, "it waits over another body");
 }
 
 /// The card that says how much is masked is of the document in place, though
@@ -618,6 +719,27 @@ fn a_body_taken_in_hand_puts_the_folder_down() {
     assert_eq!(app.gizmo_folder(), None, "a plate extracted left the folder in hand");
 }
 
+/// A shape dragged out in Transform is a body added, and puts the folder down
+/// like any other: back at the gizmo, it is on the body in hand, which is
+/// still the one the shape was set down on, for the next drag on it.
+#[test]
+fn a_shape_set_down_as_a_body_puts_the_folder_down() {
+    let mut app = with_ball(8.0);
+    let ball = app.doc.active();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::BodyGrouped);
+    let folder = a_folder(&app);
+    update(&mut app, Message::BodySelected(folder));
+    update(&mut app, Message::RailChosen(Rail::Place));
+    assert_eq!(app.gizmo_folder(), Some(folder), "taking a shape up puts no folder down");
+    set_one_down(&mut app, 0.0);
+    assert_eq!(app.doc.body_count(), 2, "{}", app.status);
+    assert_eq!(app.gizmo_folder(), None, "the folder is still in hand");
+    assert_eq!(app.doc.active(), ball);
+    update(&mut app, Message::RailChosen(Rail::Transform));
+    assert_eq!(app.gizmo.as_ref().map(|gizmo| gizmo.body), Some(ball));
+}
+
 /// Two bodies drawn apart, and then another document: it is drawn as it
 /// would be had they never been apart, and nothing of the view that was is
 /// put back over it later.
@@ -718,26 +840,95 @@ fn a_turn_of_the_model_leaves_no_point_of_it_behind() {
     assert_eq!((app.camera.target, app.camera.distance), view);
 }
 
+/// Where a body lent as a shape is when its document goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lent {
+    InHand,
+    /// Kept for Sculpt's way back in.
+    InSculpt,
+    /// Kept for the rail's Brush, from Move or from Paint.
+    ByTheRail(Rail),
+}
+
 /// A body lent as a shape is a body of its document, and is let go with it:
 /// the next drag would set down a copy of a body that is not there, and the
-/// way back into the workspace took up whatever body had its number.
+/// way back to it, into the workspace or by the rail's Brush, took up
+/// whatever body had its number.
 #[test]
 fn a_body_lent_as_a_shape_goes_with_its_document() {
     let kept = kept("360-lent");
+    let places =
+        [Lent::InHand, Lent::InSculpt, Lent::ByTheRail(Rail::Move), Lent::ByTheRail(Rail::Paint)];
     for road in ROADS {
-        for elsewhere in [false, true] {
+        for place in places {
+            let case = format!("{road:?}, {place:?}");
             let mut app = with_ball(8.0);
             let lent = app.doc.active();
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
             update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Body(lent)))));
             assert_eq!(app.inserts.what, Some(Insert::Body(lent)), "{}", app.status);
-            if elsewhere {
-                update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            match place {
+                Lent::InHand => {}
+                Lent::InSculpt => update(&mut app, Message::WorkspaceChosen(Workspace::Paint)),
+                Lent::ByTheRail(rail) => {
+                    update(&mut app, Message::RailChosen(rail));
+                    assert!(!app.inserting(), "{case}: the rail left it in hand");
+                }
             }
             road.take(&mut app, &kept);
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-            assert_eq!(app.inserts.what, None, "{road:?}, elsewhere {elsewhere}");
-            assert!(app.inserts.lent.is_none(), "{road:?}, elsewhere {elsewhere}");
+            update(&mut app, Message::RailChosen(Rail::Brush));
+            assert_eq!(app.inserts.what, None, "{case}");
+            assert!(app.inserts.lent.is_none(), "{case}");
+            assert_eq!(app.brush.kind, BrushKind::Clay, "{case}: the brush went with the body");
         }
+    }
+}
+
+/// The part goes and the brush under it does not: put away by another
+/// document or by the workbench, it leaves the brush as it was, as one put
+/// away by hand does.
+#[test]
+fn the_brush_under_a_part_let_go_comes_back() {
+    let kept = kept("360-under");
+    let set = |app: &Hani| {
+        let studio = &app.studio;
+        (app.brush.kind, app.brush.radius, studio.plateau, studio.dabs, studio.under_part.is_some())
+    };
+    let with = |what: fn(&Hani) -> Insert| {
+        let mut app = with_ball(8.0);
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.4)));
+        update(&mut app, Message::Studio(StudioMessage::DabsChanged(0.7)));
+        let brush = set(&app);
+        assert_eq!((brush.2, brush.3, brush.4), (0.4, 0.7, false));
+        let what = what(&app);
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(what))));
+        assert_eq!((app.studio.plateau, app.studio.dabs), (0.0, 0.0), "a part takes neither");
+        (app, brush)
+    };
+    // The radius is held to what the document in place allows, and an import
+    // sets it by the mesh: neither is this rule's.
+    let but_the_radius = |now: (BrushKind, f32, f32, f32, bool)| (now.0, now.2, now.3, now.4);
+    for road in ROADS {
+        let (mut app, brush) = with(|app| Insert::Body(app.doc.active()));
+        road.take(&mut app, &kept);
+        assert!(!app.inserting(), "{road:?}");
+        assert_eq!(but_the_radius(set(&app)), but_the_radius(brush), "{road:?}");
+    }
+    let whats: [fn(&Hani) -> Insert; 2] =
+        [|app| Insert::Body(app.doc.active()), |_| Insert::Shape(Form::Ball)];
+    for (which, what) in whats.into_iter().enumerate() {
+        let (mut app, brush) = with(what);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        assert!(app.on_the_bench() && !app.inserting(), "{which}");
+        assert_eq!(set(&app), brush, "{which}: onto the bench");
+        // And one taken up on the bench, on the way back.
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert!(!app.on_the_bench() && !app.inserting(), "{which}");
+        assert_eq!(set(&app), brush, "{which}: back from the bench");
     }
 }

@@ -133,7 +133,9 @@ impl Hani {
         let placed = self
             .inserts
             .placed
-            .and_then(|folder| self.doc.subtree_of(folder))
+            .iter()
+            .rev()
+            .find_map(|folder| self.doc.subtree_of(*folder))
             .map_or(0, |rows| rows.len().saturating_sub(1));
         Rows {
             document: self.documents,
