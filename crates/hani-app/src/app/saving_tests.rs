@@ -444,6 +444,7 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
         "a field version past this build's was read"
     );
     std::fs::write(&path, &from_the_future).expect("write failed");
+    drop(app);
 
     let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
     older.net = crate::app::net::Net::at(path.clone());
@@ -461,12 +462,14 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
 
     // A second one does not overwrite the first.
     std::fs::write(&path, &from_the_future).expect("write failed");
+    older.net = crate::app::net::Net::at(path.clone());
     let said = older.settle_net_at_start().expect("the second should be kept too");
     assert!(said.ends_with("autosave-unreadable-2.hani"), "{said}");
     assert!(aside.exists(), "the second refusal destroyed the first one");
 
     // And a file this build CAN read is left exactly where it is.
     std::fs::write(&path, &good).expect("write failed");
+    older.net = crate::app::net::Net::at(path.clone());
     assert_eq!(
         older.settle_net_at_start().as_deref(),
         Some("an autosave from a previous session is in File > Recover"),
@@ -518,6 +521,7 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
     assert!(hani_core::project::read_outline(&mut damaged.as_slice()).is_ok());
     assert!(hani_core::project::read(&mut damaged.as_slice()).is_err());
     std::fs::write(&path, &damaged).expect("write failed");
+    drop(saver);
 
     let mut app = app_over(places);
     assert_eq!(app.status, "an autosave from a previous session is in File > Recover");
@@ -564,6 +568,7 @@ fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
     net.extend_from_slice(&(paint.len() as u64).to_le_bytes());
     net.extend_from_slice(&paint);
     std::fs::write(&path, &net).expect("write failed");
+    drop(saver);
 
     let mut app = app_over(places);
     let before = app.doc.body_count();
@@ -595,6 +600,7 @@ fn the_autosave_round_trips_but_is_not_a_save() {
 
     let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
     recovered.net = crate::app::net::Net::offering(app.net.written().expect("a net").to_path_buf());
+    app.net.let_go();
     recovered.recover_autosave();
 
     assert_eq!(
@@ -787,13 +793,16 @@ fn a_failed_autosave_leaves_the_last_one_recoverable() {
     app.net = crate::app::net::Net::at(path.clone());
     app.write_autosave();
     let kept = std::fs::read(&path).expect("the first autosave was not written");
-    let recovered = || {
+    // As the next start would, with this session gone.
+    let recovered = |app: &mut Hani| {
+        app.net.let_go();
         let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
         recovered.net = crate::app::net::Net::offering(path.clone());
         recovered.recover_autosave();
+        recovered.net = crate::app::net::Net::off();
         recovered
     };
-    let first = recovered();
+    let first = recovered(&mut app);
     assert!(same_field(&first, &app), "the first autosave did not hold the work");
 
     press(&mut app, centre_of_viewport());
@@ -810,7 +819,7 @@ fn a_failed_autosave_leaves_the_last_one_recoverable() {
     drop(blocked);
     assert!(!app.autosave_left_a_part(), "the failed autosave left its part");
 
-    assert!(same_field(&recovered(), &first), "the crash net was not the first's work");
+    assert!(same_field(&recovered(&mut app), &first), "the crash net was not the first's work");
 }
 
 /// The save reads its own output back before it deletes the crash net.

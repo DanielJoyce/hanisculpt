@@ -39,6 +39,7 @@ impl Running {
         let mut app = app_with_unsaved_work();
         app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
         app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
+        with_an_update(&mut app, &folder);
         let path = folder.join("sculpt.hani");
         Self { app, tasks: VecDeque::new(), closed: false, path, folder }
     }
@@ -230,7 +231,7 @@ fn a_quit_and_an_open_do_not_follow_a_save_that_fails() {
 }
 
 /// An update that has put the new build in place is not asked for twice:
-/// where the save before it fails, the close is asked about instead.
+/// where the save before it fails, the restart asks about the work.
 #[test]
 fn an_update_in_place_asks_when_the_save_before_it_fails() {
     let mut it = Running::new("save-fails-then-update");
@@ -238,15 +239,19 @@ fn an_update_in_place_asks_when_the_save_before_it_fails() {
     let id = iced::window::Id::unique();
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
-    it.app.installing_update = true;
+    // As the press of Install does.
+    it.app.let_the_document_go();
+    it.app.restart.install = super::restart::Install::UnderWay { name: "build 2".to_string() };
     it.send(Message::UpdateInstalled(id, Ok(2)));
     block_the_rename(&path);
     drop(held);
     it.run();
 
     assert!(!it.closed, "the window closed on work in no file");
-    assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)));
-    assert!(!it.app.installing_update, "the install is still said to run");
+    assert_eq!(it.app.confirm, Some(PendingAction::Restart(id)));
+    assert_eq!(it.app.update_in_place(), Some("build 2"), "the install is still said to run");
+    assert!(it.app.status.starts_with("could not"), "{}", it.app.status);
+    assert!(it.app.let_go.is_none(), "the document is still taken for one let go");
 }
 
 /// A quit after a change made while the save was written asks about that

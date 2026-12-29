@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The restart into an update, in the order it is done (issues 568, 569).
+//!
+//! 1. **Install is pressed.** Work in no file is asked about, by the prompt a
+//!    close asks ([`Hani::guard`]). *Cancel* ends it with nothing done.
+//! 2. **The file is put in place**, on a thread of its own, while the window
+//!    goes on working and the document can still be changed
+//!    ([`put_in_place`]): the updater's lock is taken, what may be replaced is
+//!    looked at, the old file is hashed, the new one is swapped in, the log
+//!    says so, the floor is raised, the marker for the rollback is written,
+//!    and the lock is let go. A refusal leaves the old build as it was, and
+//!    the document with it.
+//! 3. **The window hears of it** ([`Hani::update_installed`]), once any save
+//!    under way is answered. What was done since step 1 is asked about, by
+//!    the same prompt. *Cancel* stays in the old build with nothing lost: the
+//!    next start uses the new file, and Install, pressed again, comes back to
+//!    this step and installs nothing. Where another question is up already,
+//!    that one stands, and the restart waits for the next press.
+//! 4. **What a close owes is paid** ([`Hani::start_the_new_build`]). With work
+//!    in no file, let go at a prompt, this session's crash net is left for the
+//!    next start to offer, and one still being written is waited for; with
+//!    none, the net is taken away. The document to open again goes into the
+//!    marker. Then the claim on the net's name is let go: the new build
+//!    offers no net that another copy has claimed (`app/net.rs`), and it looks
+//!    as it starts, while this window may still be there.
+//! 5. **The new build is started**, in the same update as step 4, so that
+//!    nothing can be done in this window that the net does not know of. It is
+//!    tried for up to two seconds, and the window stands still for as long.
+//!    Started, the window closes. Not started, the window stays, the net's
+//!    name is claimed again, and the failure is said.
+//!
+//! The window closed by its own button during step 2 ends the process, and
+//! the install with it, wherever it is.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::update::apply::{self, Pending, Refused, Target};
+use crate::update::journal::{self, Step};
+
+/// Starts the build at a path.
+type Start = Box<dyn FnMut(&Path) -> Result<(), Refused>>;
+
+/// How far a restart into an update has come, and what starts the new build.
+pub(super) struct Restart {
+    pub(super) install: Install,
+    /// [`starts_a_process`] in the application, set by [`Hani::new`] beside
+    /// the executable it starts. It refuses until then, so that no test starts
+    /// a process by leaving it out.
+    pub(super) start: Start,
+}
+
+/// Where the new build's file is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Install {
+    /// Not put in place by this session.
+    None,
+    /// Being put in place. The Windows path can spend up to a minute waiting
+    /// for antivirus to let go of the staged file, so a second press in that
+    /// time would start a second swap.
+    UnderWay { name: String },
+    /// In place, and not started: this window is the old build still.
+    InPlace { build: u64, name: String },
+}
+
+impl Default for Restart {
+    fn default() -> Self {
+        Self {
+            install: Install::None,
+            start: Box::new(|_| {
+                Err(Refused { error: std::io::ErrorKind::NotFound.into(), tries: 1 })
+            }),
+        }
+    }
+}
+
+/// Start the build at `path` as a process of its own.
+pub(super) fn starts_a_process(path: &Path) -> Result<(), Refused> {
+    apply::relaunch(path).map(drop)
+}
+
+/// The downloaded file, and what it is to replace.
+struct Swap {
+    staged: PathBuf,
+    offer: crate::update::Offer,
+    target: Target,
+}
+
+/// Put the new file in the old one's place: step 2, off the interface thread.
+/// Which build is in place, or why none is.
+///
+/// Every refusal is written down here, where it is raised. Everything before
+/// the rename in [`apply::install`] destroys nothing, so a refusal leaves the
+/// old build as it was.
+fn put_in_place(Swap { staged, offer, target }: Swap) -> Result<u64, String> {
+    let build = Some(offer.build);
+    let refused = |why: crate::update::Refusal| {
+        let why = why.to_string();
+        journal::failed(Step::Install, build, &why);
+        why
+    };
+    // Never waited on: another copy mid-apply means this one says so rather
+    // than blocking behind someone else's 33 MB.
+    let lock = apply::lock().map_err(refused)?;
+    apply::gates(&target, build_number(), build_commit()).map_err(refused)?;
+    // What we are reverting TO, recorded before anything moves.
+    let previous = apply::sha256_of(&target.path).map_err(refused)?;
+    apply::install(&target, &staged, &previous).map_err(refused)?;
+    // **The swap is done, so the record goes down before anything that follows
+    // can fail.** A log that said only "relaunch failed" would leave a
+    // maintainer unable to tell whether the new build is at the target path,
+    // which is the first thing they need.
+    journal::ok(Step::Install, build);
+    // **The floor rises here and nowhere else.** Only a completed apply may
+    // move it, so merely being shown a manifest cannot. After the swap rather
+    // than before: a floor raised for an update that then failed would refuse
+    // the manifest that could fix it.
+    crate::update::record_applied(offer.seq, offer.key_epoch, offer.build);
+    // Before the new build can be started by anybody, by this window or by
+    // hand: it is how a build that dies as it starts is known for one.
+    if let Some(marker) = apply::marker_path(&target) {
+        let pending =
+            Pending { build: offer.build, attempt: 0, resume: None, path: target.path.clone() };
+        if let Err(why) = apply::write_marker(&marker, &pending) {
+            log::warn!("the update's marker could not be written: {why}");
+        }
+    }
+    // The build started next opens its own handle, and would be refused its
+    // own first state write.
+    lock.let_go();
+    Ok(offer.build)
+}
+
+/// Say in the marker of the build just installed which document to open again.
+///
+/// The marker is the channel that survives the restart: argv would not,
+/// because a rollback can start an OLDER binary that has never heard of the
+/// flag. Only in a marker that is there and was never launched: a copy of the
+/// new build started by hand may have proved it already.
+fn open_again(target: &Target, build: u64, resume: Option<PathBuf>) {
+    let Some(marker) = apply::marker_path(target) else { return };
+    let pending = std::fs::read_to_string(&marker).ok().and_then(|text| apply::marker_from(&text));
+    let Some(pending) = pending.filter(|it| it.build == build && it.attempt == 0) else {
+        return;
+    };
+    if let Err(why) = apply::write_marker(&marker, &Pending { resume, ..pending }) {
+        log::warn!("the document to open again could not be noted: {why}");
+    }
+}
+
+impl Hani {
+    /// The build in place that this window has not been left for.
+    pub(super) fn update_in_place(&self) -> Option<&str> {
+        match &self.restart.install {
+            Install::InPlace { name, .. } => Some(name),
+            Install::None | Install::UnderWay { .. } => None,
+        }
+    }
+
+    /// The welcome card's button about an update: what it says, and what it
+    /// sends unless something is under way. None with no update to speak of.
+    pub(super) fn update_button(&self) -> Option<(String, Option<Message>)> {
+        match &self.restart.install {
+            Install::UnderWay { name } => return Some((format!("Installing {name}…"), None)),
+            Install::InPlace { name, .. } => {
+                return Some((format!("Restart into {name}"), Some(Message::UpdateInstallPressed)));
+            }
+            Install::None => {}
+        }
+        let offer = self.offer.as_ref()?;
+        if self.downloading_update {
+            return Some((format!("Downloading {}…", offer.name()), None));
+        }
+        // Three states, in the order a user meets them: install what is
+        // already verified on disk, download it, or, for a build that needs
+        // the whole archive, the release page, which is the honest answer
+        // rather than handing over a bare executable that will not work on
+        // its own.
+        Some(if self.downloaded_update.is_some() {
+            let label = format!("Install {} and restart", offer.name());
+            (label, Some(Message::UpdateInstallPressed))
+        } else {
+            let fetched = offer.payload.is_some() && !offer.requires_reinstall;
+            let action = if fetched {
+                Message::UpdateDownloadRequested
+            } else {
+                Message::LinkOpened(crate::links::RELEASE_PAGE.to_string())
+            };
+            (format!("{}. Get it", offer.headline()), Some(action))
+        })
+    }
+
+    /// Install, or restart into what is installed, was pressed: step 1, or
+    /// step 3 again.
+    pub(super) fn install_requested(&mut self, id: iced::window::Id) -> Task<Message> {
+        match self.restart.install {
+            // A second press changes nothing at all: not the note on the card
+            // either, which says what is going on.
+            Install::UnderWay { .. } => Task::none(),
+            Install::None if self.downloaded_update.is_none() => {
+                // Through the one writer like every other update outcome: this
+                // is reachable from the welcome card's own button, so the
+                // status line alone would put it behind the card.
+                self.update_says(Step::Install, "download the update first".to_string());
+                Task::none()
+            }
+            Install::None | Install::InPlace { .. } => self.guard(PendingAction::Restart(id)),
+        }
+    }
+
+    /// The work is answered for: go on with the restart from where it is.
+    pub(super) fn go_on_with_the_restart(&mut self, id: iced::window::Id) -> Task<Message> {
+        match self.restart.install {
+            Install::None => self.install_the_update(id),
+            Install::UnderWay { .. } => Task::none(),
+            Install::InPlace { build, .. } => self.start_the_new_build(build),
+        }
+    }
+
+    /// Begin step 2, or say why not.
+    ///
+    /// **Off the interface thread, and that is not an optimisation.** An earlier
+    /// revision did all of this inline, reasoning that after the download only
+    /// "a handful of filesystem operations" remain. True on Linux. On Windows
+    /// the sequence opens the staged file for exclusive access first and retries
+    /// for up to sixty seconds, which is where antivirus interference is
+    /// absorbed, so inline meant the window froze solid for up to a minute
+    /// with nothing drawn and nothing said. A Windows tester clicked install and
+    /// reported that nothing happened, which is exactly what that looks like.
+    fn install_the_update(&mut self, id: iced::window::Id) -> Task<Message> {
+        // A new attempt, so last attempt's refusal stops being the answer.
+        self.update_failure = None;
+        let Some(staged) = self.downloaded_update.clone() else {
+            self.update_says(Step::Install, "there is no downloaded update to install".to_string());
+            return Task::none();
+        };
+        let Some(offer) = self.offer.clone() else {
+            // **Reachable, and it used to return in silence.** Turning update
+            // checking off clears `self.offer` but leaves `downloaded_update`
+            // alone, and the Help entry that starts an install is gated on the
+            // download alone, so a user who downloads, unticks Check for
+            // updates, then presses Install lands exactly here. With the clear
+            // above and nothing said, the card would go blank and the press
+            // would look like a dead button.
+            self.update_says(
+                Step::Install,
+                "the update was withdrawn -- switch checking back on and look again".to_string(),
+            );
+            return Task::none();
+        };
+        let Some(target) = self.exe.clone() else {
+            self.update_says(Step::Install, "this copy cannot update itself".to_string());
+            return Task::none();
+        };
+        // What the prompt let go is not asked about again unless something
+        // changes until the file is in place. See `app/let_go.rs`.
+        self.let_the_document_go();
+        self.restart.install = Install::UnderWay { name: offer.name() };
+        // Said before the work starts, because the work can take a minute and a
+        // button that does nothing visible is indistinguishable from a broken
+        // one, which is how this was reported.
+        self.status = format!("installing {}…", offer.name());
+        let swap = Swap { staged, offer, target };
+        Task::perform(async move { put_in_place(swap) }, move |outcome| {
+            Message::UpdateInstalled(id, outcome)
+        })
+    }
+
+    /// The file is in place, or was refused: step 3. No save is under way.
+    pub(super) fn update_installed(
+        &mut self,
+        id: iced::window::Id,
+        outcome: Result<u64, String>,
+    ) -> Task<Message> {
+        match outcome {
+            Ok(build) => {
+                self.note_in_place(build);
+                // What changed meanwhile is paid as the close pays it
+                // (`app/flush.rs`), before it is asked whether anything did.
+                let flushed = self.flush_settings();
+                // A question that is up is answered first: the person's next
+                // press is meant for it. The build stays in place meanwhile.
+                let restart = self.confirm.is_none().then_some(PendingAction::Restart(id));
+                flushed.chain(self.replace_now(restart))
+            }
+            // Written to the journal already by the task that raised it.
+            Err(why) => {
+                self.restart.install = Install::None;
+                let stays = self.replace_now(None);
+                self.update_shows(why);
+                stays
+            }
+        }
+    }
+
+    /// The end of an install that waited for a save, and the save failed.
+    /// The words of the failure are on the status line, and what is in no
+    /// file is asked about whatever was let go: whoever pressed Install over a
+    /// save under way took it for saved.
+    pub(super) fn update_installed_unsaved(
+        &mut self,
+        id: iced::window::Id,
+        build: u64,
+    ) -> Task<Message> {
+        let failure = std::mem::take(&mut self.status);
+        self.note_in_place(build);
+        self.status = failure;
+        self.the_answer_stands();
+        if self.confirm.is_some() {
+            return Task::none();
+        }
+        self.guard(PendingAction::Restart(id))
+    }
+
+    /// The build is in place, and says so until something else is said.
+    fn note_in_place(&mut self, build: u64) {
+        let name = match std::mem::replace(&mut self.restart.install, Install::None) {
+            Install::UnderWay { name } | Install::InPlace { name, .. } => name,
+            Install::None => format!("build {build}"),
+        };
+        self.restart.install = Install::InPlace { build, name };
+        // It is not beside the old build any more.
+        self.downloaded_update = None;
+        self.say_it_is_in_place();
+    }
+
+    /// What the status line says while the old build runs on beside an
+    /// installed one.
+    pub(super) fn say_it_is_in_place(&mut self) {
+        if let Some(name) = self.update_in_place() {
+            self.status = format!("{name} is in place, and the next start uses it");
+        }
+    }
+
+    /// The file put in place was taken back out: `Help`, go back.
+    pub(super) fn no_update_in_place(&mut self) {
+        if self.update_in_place().is_some() {
+            self.restart.install = Install::None;
+        }
+    }
+
+    /// Steps 4 and 5: leave this window for the build in place, or stay and
+    /// say why.
+    fn start_the_new_build(&mut self, build: u64) -> Task<Message> {
+        self.update_failure = None;
+        let Some(target) = self.exe.clone() else {
+            self.update_says(Step::Relaunch, "this copy cannot update itself".to_string());
+            return Task::none();
+        };
+        let kept = if self.document_unsaved() {
+            // A disk that does not answer is not waited for without end: the
+            // net before it stands.
+            self.wait_for_the_net()
+        } else {
+            self.clear_autosave();
+            Ok(())
+        };
+        match kept {
+            Ok(()) => open_again(&target, build, self.project_path.clone()),
+            // The new build may run in a moment and this window go, so the
+            // update's log is what can tell of it. Nothing more is asked of a
+            // disk that did not answer.
+            Err(why) => journal::failed_as_it_closes(
+                Step::Close,
+                Some(build),
+                format!("closed without the autosave of unsaved work: {why}"),
+            ),
+        }
+        self.net.let_go();
+        // **Start first; the window closes only if this worked.** A user who
+        // clicked restart and got a closed window with nothing coming back has
+        // no terminal and no way to tell whether their install survived.
+        match (self.restart.start)(&target.path) {
+            Ok(()) => {
+                // Nothing is written from here on, wherever the close is.
+                self.net = super::net::Net::off();
+                lifecycle::close_the_window()
+            }
+            Err(refused) => {
+                self.claim_the_net_again();
+                let name = self.update_in_place().unwrap_or("the update").to_string();
+                let why = not_started(&name, &refused);
+                journal::failed(Step::Relaunch, Some(build), &why);
+                self.update_shows(why);
+                Task::none()
+            }
+        }
+    }
+
+    /// This window stays: its net's name is its own again, or another is, if
+    /// a copy has come to it.
+    fn claim_the_net_again(&mut self) {
+        if self.net.claimed() {
+            return;
+        }
+        let folder = self.net.written().and_then(Path::parent).map(Path::to_path_buf);
+        if let Some(folder) = folder {
+            let said = self.settle_the_nets(&folder, super::net::look);
+            log::warn!("another copy has come to this session's autosave{said}");
+        }
+    }
+}
+
+/// What is said of a new build that would not start.
+///
+/// The count is what tells a permanent block apart from the transient hold the
+/// retry assumes ([`apply::Refused`]).
+fn not_started(name: &str, refused: &Refused) -> String {
+    let tries = match refused.tries {
+        1 => "one try".to_string(),
+        tries => format!("{tries} tries"),
+    };
+    format!(
+        "{name} is installed, but starting it failed after {tries} ({}) -- this window is still \
+         the old build; close it and start HaniSculpt again",
+        refused.error
+    )
+}
+
+#[cfg(test)]
+mod tests;

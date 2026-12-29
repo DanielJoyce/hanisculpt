@@ -731,30 +731,8 @@ impl Hani {
         // reported that nothing happened. Accent-filled and padded like every
         // other primary action in the application, so it reads as pressable and
         // has a target worth aiming at.
-        let update: Element<'_, Message> = match &self.offer {
-            Some(offer) => {
-                let busy = self.downloading_update || self.installing_update;
-                let label = if self.installing_update {
-                    format!("Installing {}…", offer.name())
-                } else if self.downloading_update {
-                    format!("Downloading {}…", offer.name())
-                } else if self.downloaded_update.is_some() {
-                    format!("Install {} and restart", offer.name())
-                } else {
-                    format!("{}. Get it", offer.headline())
-                };
-                // Three states, in the order a user meets them: install what is
-                // already verified on disk, download it, or -- for a build that
-                // needs the whole archive -- the release page, which is the
-                // honest answer rather than handing over a bare executable that
-                // will not work on its own.
-                let action = if self.downloaded_update.is_some() {
-                    Message::UpdateInstallPressed
-                } else if offer.payload.is_some() && !offer.requires_reinstall {
-                    Message::UpdateDownloadRequested
-                } else {
-                    Message::LinkOpened(crate::links::RELEASE_PAGE.to_string())
-                };
+        let update: Element<'_, Message> = match self.update_button() {
+            Some((label, action)) => {
                 // **No `on_press` while busy**, which is what actually disables
                 // an iced button -- and the swap can take a minute on Windows,
                 // where it waits for antivirus to release the staged file.
@@ -767,7 +745,7 @@ impl Hani {
                             right: theme::S4,
                         })
                         .style(theme::tool_button_active)
-                        .on_press_maybe((!busy).then_some(action)),
+                        .on_press_maybe(action),
                     "The build on offer: fetch it, put it in place, or see its release",
                 )
             }
@@ -1331,7 +1309,13 @@ impl Hani {
                 // `entry` borrows its label and a formatted one cannot outlive
                 // the call; the numbers are in the status line and on the card.
                 {
-                    let offer: Element<'_, Message> = if self.downloaded_update.is_some() {
+                    let offer: Element<'_, Message> = if self.update_in_place().is_some() {
+                        entry(
+                            "Restart into the update",
+                            "Start the build that is in place, and leave this one",
+                            Message::UpdateInstallPressed,
+                        )
+                    } else if self.downloaded_update.is_some() {
                         entry(
                             "Install the update and restart",
                             "Put the downloaded build in place and start it",

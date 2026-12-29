@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The application's own life: the window title, what it listens to, the
-//! actions that would discard work and the prompt that guards them, and an
-//! update's install and restart. Moved out of `app.rs` (issue 189).
+//! actions that would discard work and the prompt that guards them, and what is
+//! said of an update. Its install and restart are in `app/restart.rs`. Moved
+//! out of `app.rs` (issue 189).
 
 use super::*;
 
@@ -133,7 +134,7 @@ impl Hani {
                 Task::none()
             }
             PendingAction::Quit(_) => self.close_for_good(),
-            PendingAction::Restart(id) => self.install_and_restart(id),
+            PendingAction::Restart(id) => self.go_on_with_the_restart(id),
         }
     }
 
@@ -144,168 +145,13 @@ impl Hani {
     /// the document. A quit comes by [`Hani::run_pending`], in the same
     /// call to `update` as the answer (nothing unsaved, Discard in the
     /// prompt, or a save that is down with nothing changed since its press,
-    /// `app/saving.rs`), so nothing can change between. A restart for an update comes once
-    /// the install is done, and only with nothing unsaved in the document
-    /// ([`Hani::document_unsaved`]); otherwise the window closes and the
-    /// net is left, the work let go at the ask with any done since, to be
-    /// offered at the next start (`Message::UpdateInstalled`). A crash or
-    /// a kill does not come here, and leaves the net.
+    /// `app/saving.rs`), so nothing can change between. A restart for an
+    /// update does not come here: it takes the net away before it starts the
+    /// new build, and only with nothing in no file (`app/restart.rs`). A crash
+    /// or a kill does not either, and leaves the net.
     pub(super) fn close_for_good(&mut self) -> Task<Message> {
         self.clear_autosave();
         close_the_window()
-    }
-
-    /// Swap the binary and relaunch, or say why not.
-    ///
-    /// Everything before the `rename` inside `apply::install` is
-    /// non-destructive, so every refusal here leaves the install exactly as it
-    /// was. Runs on the interface thread deliberately: the download already
-    /// happened, so what is left is a handful of filesystem operations, and
-    /// doing them in a task would mean the window could be closed underneath a
-    /// half-finished swap.
-    /// Swap the binary and relaunch, or say why not.
-    ///
-    /// **Off the interface thread, and that is not an optimisation.** An earlier
-    /// revision did all of this inline, reasoning that after the download only
-    /// "a handful of filesystem operations" remain. True on Linux. On Windows
-    /// the sequence opens the staged file for exclusive access first and retries
-    /// for up to sixty seconds, which is where antivirus interference is
-    /// absorbed -- so inline meant the window froze solid for up to a minute
-    /// with nothing drawn and nothing said. A Windows tester clicked install and
-    /// reported that nothing happened, which is exactly what that looks like.
-    ///
-    /// Everything before the rename is non-destructive, so a refusal here leaves
-    /// the install exactly as it was.
-    pub(super) fn install_and_restart(&mut self, id: iced::window::Id) -> Task<Message> {
-        // **First, above everything, including the clear below.** A second
-        // press while a swap is running must change nothing at all: clearing
-        // the note first and then returning would wipe "Installing build N…"
-        // off the card and leave a running install saying nothing, which is the
-        // "clicked install, nothing happened" report this whole path exists to
-        // stop producing.
-        if self.installing_update {
-            return Task::none();
-        }
-        // A new attempt, so last attempt's refusal stops being the answer.
-        self.update_failure = None;
-        let Some(staged) = self.downloaded_update.clone() else {
-            self.update_says(
-                crate::update::journal::Step::Install,
-                "there is no downloaded update to install".to_string(),
-            );
-            return Task::none();
-        };
-        let Some(offer) = self.offer.clone() else {
-            // **Reachable, and it used to return in silence.** Turning update
-            // checking off clears `self.offer` but leaves `downloaded_update`
-            // alone, and the Help entry that starts an install is gated on the
-            // download alone -- so a user who downloads, unticks Check for
-            // updates, then presses Install lands exactly here. With the clear
-            // above and nothing said, the card would go blank and the press
-            // would look like a dead button.
-            self.update_says(
-                crate::update::journal::Step::Install,
-                "the update was withdrawn -- switch checking back on and look again".to_string(),
-            );
-            return Task::none();
-        };
-        let Some(target) = self.exe.clone() else {
-            self.update_says(
-                crate::update::journal::Step::Install,
-                "this copy cannot update itself".to_string(),
-            );
-            return Task::none();
-        };
-        self.installing_update = true;
-        // Said before the work starts, because the work can take a minute and a
-        // button that does nothing visible is indistinguishable from a broken
-        // one -- which is how this was reported.
-        self.status = format!("installing {}…", offer.name());
-
-        let running_build = build_number();
-        let running_commit = build_commit();
-        let resume = self.project_path.clone();
-        Task::perform(
-            async move {
-                use crate::update::journal::{self, Step};
-                // Every refusal below is written down where it is raised, and
-                // not back in the message arm: only here is it known whether
-                // the swap or the relaunch after it was the thing that refused,
-                // and that distinction is the point of `Step::Relaunch`.
-                let build = Some(offer.build);
-                let refused_at = |step: Step, why: String| {
-                    journal::failed(step, build, &why);
-                    why
-                };
-                // Never waited on: another copy mid-apply means this one says so
-                // rather than blocking behind someone else's 33 MB.
-                let lock = crate::update::apply::Lock::take()
-                    .map_err(|why| refused_at(Step::Install, why.to_string()))?;
-                crate::update::apply::gates(&target, running_build, running_commit)
-                    .map_err(|why| refused_at(Step::Install, why.to_string()))?;
-                // What we are reverting TO, recorded before anything moves.
-                let previous = crate::update::apply::sha256_of(&target.path)
-                    .map_err(|why| refused_at(Step::Install, why.to_string()))?;
-                crate::update::apply::install(&target, &staged, &previous)
-                    .map_err(|why| refused_at(Step::Install, why.to_string()))?;
-                // **The swap is done, so the record goes down before anything
-                // that follows can fail.** What follows moves the floor and
-                // spawns a process, and a log that said only "relaunch failed"
-                // would leave a maintainer unable to tell whether the new build
-                // is at the target path -- which is the first thing they need.
-                journal::ok(Step::Install, build);
-                // **The floor rises here and nowhere else.** Only a completed
-                // apply may move it, so merely being shown a manifest cannot.
-                // After the swap rather than before: a floor raised for an update
-                // that then failed would refuse the manifest that could fix it.
-                crate::update::record_applied(offer.seq, offer.key_epoch, offer.build);
-                // `resume` is the channel that survives the restart -- argv would
-                // not, because a rollback can spawn an OLDER binary that has
-                // never heard of the flag.
-                if let Some(marker) = crate::update::apply::marker_path(&target) {
-                    let _ = crate::update::apply::write_marker(
-                        &marker,
-                        &crate::update::apply::Pending {
-                            build: offer.build,
-                            attempt: 0,
-                            resume,
-                            path: target.path.clone(),
-                        },
-                    );
-                }
-                // Released before the spawn: the child opens its own handle and
-                // would otherwise race the parent's exit and be refused its own
-                // first state write.
-                lock.release();
-                // **Spawn first; the caller exits only if this worked.** A user
-                // who clicked restart and got a closed window with nothing
-                // coming back has no terminal and no way to tell whether their
-                // install survived.
-                //
-                // Retried, because nothing re-waits for antivirus after the new
-                // file lands at the target path. The attempt count rides along
-                // in the message and in the log: it is what tells a permanent
-                // block apart from the transient hold this assumes, and until
-                // one of those two is confirmed the count is worth more than
-                // the retry is.
-                crate::update::apply::relaunch(&target.path).map_err(|refused| {
-                    let tries = if refused.tries == 1 {
-                        "one try".to_string()
-                    } else {
-                        format!("{} tries", refused.tries)
-                    };
-                    let why = format!(
-                        "{} is installed, but starting it failed after {tries} ({}) -- this \
-                         window is still the old build; close it and start HaniSculpt again",
-                        offer.name(),
-                        refused.error
-                    );
-                    refused_at(Step::Relaunch, why)
-                })?;
-                Ok(offer.build)
-            },
-            move |outcome: Result<u64, String>| Message::UpdateInstalled(id, outcome),
-        )
     }
 
     /// Do `action`, or ask first if there is work to lose.
@@ -317,7 +163,9 @@ impl Hani {
         let flushed = if action.closes().is_some() { self.flush_settings() } else { Task::none() };
         if self.would_lose_work(&action) {
             // The prompt is about to draw over the viewport, and a menu left
-            // open would sit on top of it.
+            // open would sit on top of it. So would the welcome screen, which
+            // has the button that installs an update on it.
+            self.welcome = false;
             self.top_menu = None;
             self.menu = None;
             self.confirm = Some(action);
@@ -350,9 +198,13 @@ impl Hani {
     pub(super) fn answer_confirm(&mut self, choice: ConfirmChoice) -> Task<Message> {
         match choice {
             ConfirmChoice::Cancel => {
-                if let Some(PendingAction::ImportRead(_)) = self.confirm.take() {
+                match self.confirm.take() {
                     // In place of "importing ...", which was up till now.
-                    self.status = "the mesh was not imported".to_string();
+                    Some(PendingAction::ImportRead(_)) => {
+                        self.status = "the mesh was not imported".to_string();
+                    }
+                    Some(PendingAction::Restart(_)) => self.say_it_is_in_place(),
+                    _ => {}
                 }
                 Task::none()
             }
@@ -413,10 +265,10 @@ impl Hani {
 
     /// Show an update outcome that has ALREADY been written down.
     ///
-    /// Separate from [`Hani::update_says`] because the failures raised inside
-    /// the install task record themselves: only there is it known whether the
-    /// swap or the relaunch after it was the thing that refused, and a record
-    /// written back here would have to guess from the wording.
+    /// Separate from [`Hani::update_says`] because the refusals raised inside
+    /// the install task record themselves, where they are raised, and one of
+    /// the start after it is about the build in place and not the one on offer
+    /// (`app/restart.rs`).
     pub(super) fn update_shows(&mut self, why: String) {
         self.update_failure = Some(why.clone());
         self.status = why;

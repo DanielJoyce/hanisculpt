@@ -16,6 +16,10 @@
 //! What the answer let go is still in no file, so it counts as unsaved until
 //! then ([`Hani::document_unsaved`]), and is put back when the way ends with
 //! the document still here: a chooser dismissed, a file that cannot be read.
+//!
+//! A restart into an update is asked the same way: at the press, and again
+//! when the new build is in place, of what was done while it was being put
+//! there (`app/restart.rs`, issue 568).
 
 use super::*;
 

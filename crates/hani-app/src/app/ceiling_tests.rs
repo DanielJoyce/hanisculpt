@@ -251,6 +251,7 @@ fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
     saver.net = crate::app::net::Net::at(path.clone());
     saver.write_autosave();
     assert!(wrote_a_net(&saver), "the crash net was not written");
+    drop(saver);
 
     let mut app = app_over(places);
     with_ceiling(&mut app, ceiling);

@@ -492,8 +492,8 @@ impl Message {
                 | ShelfMessage::Fetched { then: AfterFetch::Download, .. }
                 | ShelfMessage::Deleted { .. },
             ) => ANSWER,
-            // The end of an update closes the window, and waits for a save
-            // under way.
+            // The end of an update asks about the document and closes the
+            // window, as a close does, and waits for a save under way.
             Message::UpdateInstalled(_, Ok(_)) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
@@ -505,7 +505,7 @@ impl Message {
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
                 reads_the_films: false,
-                leaves_the_bench: false,
+                leaves_the_bench: true,
                 may_add_rows: true,
                 lets_a_stroke_go_on: true,
                 waits_for_a_save: true,

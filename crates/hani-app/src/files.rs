@@ -31,6 +31,8 @@
 //!   through a buffer, and [`write_replacing`] writes bytes. In a browser
 //!   the same writer hands its bytes over as a download of the file's name
 //!   when it is finished.
+//! - A file locked to say which copy of the application has something is a
+//!   [`Lock`] (`files/lock.rs`).
 //!
 //! Every file dialog of the application is here. Each is async, and driven
 //! through a `Task`, because the portal dialog is a round trip to another
@@ -48,8 +50,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod lock;
 mod replacing;
 
+pub use lock::{Lock, NotLocked};
 #[cfg(test)]
 pub(crate) use replacing::{
     InTheWay, Part, is_part, mark_read_only, part_of, parts_in, refused_write, this_process,

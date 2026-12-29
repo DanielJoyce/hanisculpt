@@ -1817,9 +1817,10 @@ pub enum Message {
     /// frame, so the user is at a window and can decide. The automatic revert
     /// exists for the user who never got one.
     UpdateRevertRequested,
-    /// The Install button. Resolves the window the way `WindowClose` does --
-    /// the view has no window id to hand, and `iced::window::latest()` is how
-    /// this application gets one.
+    /// The Install button, or the one to restart into what is installed.
+    /// Resolves the window the way `WindowClose` does: the view has no window
+    /// id to hand, and `iced::window::latest()` is how this application gets
+    /// one.
     UpdateInstallPressed,
     /// Install the downloaded build and restart into it.
     ///
@@ -1831,8 +1832,9 @@ pub enum Message {
     /// so `PendingAction::Restart` goes through it and nothing touches the disk
     /// until the work question is settled.
     UpdateInstallRequested(iced::window::Id),
-    /// The swap finished, or said why not. Carries the window because only the
-    /// interface thread may close it, and the swap does not run there.
+    /// The new build's file is in place, or why it is not. What was done
+    /// meanwhile is asked about next, and then it is started
+    /// (`app/restart.rs`). Carries the window as the request did.
     UpdateInstalled(iced::window::Id, Result<u64, String>),
     /// Where the verified payload landed, or why it did not.
     UpdateDownloaded(Result<std::path::PathBuf, String>),

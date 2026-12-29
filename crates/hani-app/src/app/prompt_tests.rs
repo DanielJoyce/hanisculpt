@@ -367,7 +367,11 @@ fn an_update_refusal_reaches_the_card_that_covers_the_status_line() {
          install button is on"
     );
     assert_eq!(app.status, "starting the new build failed (os error 5)");
-    assert!(!app.installing_update, "the install was left marked in flight");
+    assert_eq!(
+        app.restart.install,
+        super::restart::Install::None,
+        "the install was left marked in flight"
+    );
 }
 
 /// Every refusal in the install path reaches the card, not just the first.
@@ -397,7 +401,7 @@ fn every_refusal_in_the_install_path_reaches_the_card() {
     // own sentence and its own arm.
     {
         let mut nothing = app();
-        let _ = nothing.install_and_restart(iced::window::Id::unique());
+        let _ = nothing.go_on_with_the_restart(iced::window::Id::unique());
         assert_eq!(
             nothing.update_failure.as_deref(),
             Some("there is no downloaded update to install"),
@@ -410,7 +414,7 @@ fn every_refusal_in_the_install_path_reaches_the_card() {
         let mut withdrawn = app();
         withdrawn.downloaded_update = Some(std::path::PathBuf::from("/tmp/does-not-matter"));
         withdrawn.offer = None;
-        let _ = withdrawn.install_and_restart(iced::window::Id::unique());
+        let _ = withdrawn.go_on_with_the_restart(iced::window::Id::unique());
         assert_eq!(
             withdrawn.update_failure.as_deref(),
             Some("the update was withdrawn -- switch checking back on and look again"),
@@ -436,9 +440,8 @@ fn starting_another_install_clears_the_previous_refusal() {
     // the app where every arm is silent, and check the field is empty.
     app.downloaded_update = Some(std::path::PathBuf::from("/tmp/does-not-matter"));
     app.offer = None;
-    app.installing_update = false;
     app.update_failure = Some("a reason from last time".to_string());
-    let _ = app.install_and_restart(iced::window::Id::unique());
+    let _ = app.go_on_with_the_restart(iced::window::Id::unique());
     assert_ne!(
         app.update_failure.as_deref(),
         Some("a reason from last time"),
@@ -456,11 +459,11 @@ fn starting_another_install_clears_the_previous_refusal() {
 #[test]
 fn a_second_install_press_during_a_swap_does_not_wipe_what_the_card_is_saying() {
     let mut app = app();
-    app.installing_update = true;
+    app.restart.install = super::restart::Install::UnderWay { name: "build 1042".to_string() };
     app.update_failure = Some("installing build 1042…".to_string());
     app.status = "installing build 1042…".to_string();
 
-    let _ = app.install_and_restart(iced::window::Id::unique());
+    let _ = app.go_on_with_the_restart(iced::window::Id::unique());
 
     assert_eq!(
         app.update_failure.as_deref(),

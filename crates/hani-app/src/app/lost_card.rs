@@ -47,6 +47,7 @@ use super::autosave::net_part;
 use super::close_waits::PATIENCE;
 use super::lifecycle::close_the_window;
 use super::writer::{Copied, Unsaved, Writing};
+use crate::files::Lock;
 use crate::message::Message;
 
 /// Lost again sooner than this after the last time, or after the start, and
@@ -116,6 +117,9 @@ impl Work {
 struct Lent {
     /// What is in no file, or `None` with everything saved.
     work: Option<Work>,
+    /// The claim on the crash net's name, which the copy started again is to
+    /// find let go, or it would not offer the net (`app/net.rs`).
+    claim: Option<Arc<Lock>>,
     /// When the application started.
     since: Instant,
 }
@@ -139,7 +143,8 @@ fn why(unsaved: &Unsaved) -> String {
 /// Whether to start again, or `None` where nothing was lent and this is a
 /// panic like any other.
 pub(crate) fn rescue(reported: impl FnOnce(Result<(), String>)) -> Option<bool> {
-    let Lent { work, since } = LENT.try_with(|lent| lent.try_borrow_mut().ok()?.take()).ok()??;
+    let Lent { work, claim, since } =
+        LENT.try_with(|lent| lent.try_borrow_mut().ok()?.take()).ok()??;
     let kept = match work {
         None => Ok(()),
         // On a thread of its own, so that a second panic is an answer and not
@@ -148,6 +153,9 @@ pub(crate) fn rescue(reported: impl FnOnce(Result<(), String>)) -> Option<bool> 
             .join()
             .unwrap_or_else(|_| Err("the thread that writes it stopped".to_string())),
     };
+    if let Some(claim) = claim {
+        claim.let_go();
+    }
     reported(kept);
     Some(since.elapsed() >= SOON)
 }
@@ -176,7 +184,7 @@ impl Hani {
     /// it until the next change.
     pub(super) fn lend_the_document(&self) {
         if let Some(since) = self.lost_card.lends_since {
-            LENT.set(Some(Lent { work: self.unsaved_work(), since }));
+            LENT.set(Some(Lent { work: self.unsaved_work(), claim: self.net.lock(), since }));
         }
     }
 
