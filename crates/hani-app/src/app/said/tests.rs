@@ -907,19 +907,19 @@ fn a_cable_s_prompt_follows_the_stroke_strip() {
     let shape = |app: &mut Hani, shape| {
         update(app, Message::Sketch(SketchMessage::StrokeShape(shape)));
     };
-    for (cable, drag) in [
+    for (cable, by_a_drag) in [
         (Insert::Laid, "Drag along the model; the brush's radius is its thickness"),
         (Insert::Hung, "Press at one end, drag to the other"),
     ] {
         let mut app = app();
         choose(&mut app, cable);
-        assert_eq!(shown(&app), drag);
+        assert_eq!(shown(&app), by_a_drag);
         for chosen in Shape::ALL {
             shape(&mut app, Some(chosen));
             assert_eq!(shown(&app), LINE, "{cable:?}, {chosen:?}");
         }
         shape(&mut app, None);
-        assert_eq!(shown(&app), drag, "{cable:?}: back to Drawn");
+        assert_eq!(shown(&app), by_a_drag, "{cable:?}: back to Drawn");
 
         // The shape first.
         choose(&mut app, Insert::Shape(Form::Ball));
@@ -927,9 +927,30 @@ fn a_cable_s_prompt_follows_the_stroke_strip() {
         choose(&mut app, cable);
         assert_eq!(shown(&app), LINE, "{cable:?}: the shape was chosen first");
 
-        app.status = "said by an action".to_string();
+        // After an Apply, and one with Shift, which smooths, the prompt says
+        // what the next press does.
+        shape(&mut app, Some(Shape::Line));
+        update(&mut app, Message::BrushRadiusChanged(2.0));
+        for smooths in [false, true] {
+            let entries = app.history.stats().undo_entries;
+            let keys = |shift| PointerEvent::Modifiers { shift, control: false, alt: false };
+            update(&mut app, Message::Pointer(keys(smooths)));
+            drag(&mut app, Vector::new(60.0, 0.0));
+            update(&mut app, Message::Pointer(keys(false)));
+            app.finish_owed_rows();
+            assert_eq!(app.history.stats().undo_entries, entries + 1, "{cable:?}, {smooths}");
+            // A hung cable is placed, and that is said.
+            let placed = cable == Insert::Hung && !smooths;
+            let wanted = if placed { "Cable placed, adding: joined when done" } else { LINE };
+            assert_eq!(shown(&app), wanted, "{cable:?}, {smooths}");
+            // Joined, for what follows.
+            app.finish_placed();
+        }
+        // What a refusal says stands over the prompt, until another shape.
+        click(&mut app, MIDDLE);
+        assert_eq!(shown(&app), "no cable: draw a longer line", "{cable:?}");
         shape(&mut app, Some(Shape::Polyline));
-        assert_eq!(shown(&app), LINE, "{cable:?}: a shape chosen");
+        assert_eq!(shown(&app), LINE, "{cable:?}: another shape");
     }
 }
 
