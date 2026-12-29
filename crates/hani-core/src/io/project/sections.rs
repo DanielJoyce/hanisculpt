@@ -4,7 +4,7 @@
 //! and written by one loop.
 //!
 //! Each row of [`TABLE`] is one section: what it is ([`Section`]), the eight
-//! bytes that mark it, the most bytes it may hold, and how it is encoded and
+//! bytes that mark it, what bounds its length, and how it is encoded and
 //! decoded. On disk a section is its tag, a `u64` LE length, then that many
 //! bytes. A new section is a new row, and nothing else here changes.
 //!
@@ -22,10 +22,11 @@
 //!
 //! **Nothing here is skipped.** A tag that is no row of the table is refused
 //! with the tag named ([`ProjectError::UnknownSection`]), a length past its
-//! row's cap is refused before a byte of it is read, a section the file does
-//! not hold to its length is [`ProjectError::Truncated`], and one whose bytes
-//! do not decode is [`ProjectError::UnreadableSection`]. The same caps hold
-//! on the way out, so this build never writes a section its reader refuses.
+//! row's bound ([`Most`]) is refused before a byte of it is read, a section
+//! the file does not hold to its length is [`ProjectError::Truncated`], and
+//! one whose bytes do not decode is [`ProjectError::UnreadableSection`]. The
+//! same bounds hold on the way out, so this build never writes a section its
+//! reader refuses.
 //!
 //! **What a section expands to is charged before it is made** (issue 529).
 //! The bodies' running total goes on through every decoder, which charges a
@@ -65,17 +66,36 @@ impl Section {
         row(self).tag
     }
 
-    /// The most bytes the section may hold.
-    pub fn cap(self) -> u64 {
-        row(self).cap
+    /// The most bytes the section may hold whatever the ceiling is, where
+    /// it has such a bound.
+    #[cfg(test)]
+    pub(super) fn cap(self) -> Option<u64> {
+        match row(self).most {
+            Most::Bytes(cap) => Some(cap),
+            Most::WhatIsLeft => None,
+        }
     }
+}
+
+/// What bounds the length a section claims, before a byte of it is read.
+#[derive(Debug, Clone, Copy)]
+enum Most {
+    /// So many bytes: the section holds in memory what its bytes hold.
+    Bytes(u64),
+    /// What the document's memory ceiling has left: the section is bricks,
+    /// each no longer in the file than it is charged once read
+    /// ([`Charge::could_hold_a_section`]). A number here would be a second
+    /// ceiling, which one set higher in Preferences would not move (issue
+    /// 666). On the way out the bricks have been charged already, so there
+    /// is nothing left to ask.
+    WhatIsLeft,
 }
 
 /// One row of the table.
 struct Row {
     section: Section,
     tag: [u8; 8],
-    cap: u64,
+    most: Most,
     /// The section, as bytes. One that can be long in the making (the paint,
     /// the layers) looks at whether it is still wanted as it goes.
     encode: fn(&Document, &ProjectState, Wanted) -> Encoded,
@@ -101,35 +121,35 @@ const TABLE: [Row; 5] = [
     Row {
         section: Section::Paint,
         tag: *b"HANIPAIN",
-        cap: super::MAX_DOCUMENT_BYTES,
+        most: Most::WhatIsLeft,
         encode: encode_paint,
         decode: decode_paint,
     },
     Row {
         section: Section::Layers,
         tag: *b"HANILAYR",
-        cap: super::MAX_DOCUMENT_BYTES,
+        most: Most::WhatIsLeft,
         encode: encode_layers,
         decode: decode_layers,
     },
     Row {
         section: Section::References,
         tag: *b"HANIREFS",
-        cap: crate::reference::MOST_SECTION_BYTES,
+        most: Most::Bytes(crate::reference::MOST_SECTION_BYTES),
         encode: |_, state, _| Ok(state.references.encode()),
         decode: decode_references,
     },
     Row {
         section: Section::Combine,
         tag: *b"HANIBOOL",
-        cap: crate::combine::MOST_SECTION_BYTES,
+        most: Most::Bytes(crate::combine::MOST_SECTION_BYTES),
         encode: |doc, _, _| Ok(crate::combine::encode(doc)),
         decode: decode_combine,
     },
     Row {
         section: Section::Symmetry,
         tag: *b"HANISYMM",
-        cap: crate::symmetry_frames::MOST_SECTION_BYTES,
+        most: Most::Bytes(crate::symmetry_frames::MOST_SECTION_BYTES),
         encode: |doc, _, _| Ok(crate::symmetry_frames::encode(doc)),
         decode: decode_symmetry,
     },
@@ -157,12 +177,10 @@ pub(super) fn write(
             continue;
         };
         let length = bytes.len() as u64;
-        if length > row.cap {
-            return Err(ProjectError::SectionTooLong {
-                section: row.section,
-                length,
-                cap: row.cap,
-            });
+        if let Most::Bytes(cap) = row.most
+            && length > cap
+        {
+            return Err(ProjectError::SectionTooLong { section: row.section, length, cap });
         }
         out.write_all(&row.tag)?;
         write_u64(out, length)?;
@@ -194,12 +212,14 @@ pub(super) fn read(
         }
         next = at + 1;
         let length = read_u64(input)?;
-        if length > row.cap {
-            return Err(ProjectError::SectionTooLong {
-                section: row.section,
-                length,
-                cap: row.cap,
-            });
+        match row.most {
+            Most::Bytes(cap) if length > cap => {
+                return Err(ProjectError::SectionTooLong { section: row.section, length, cap });
+            }
+            Most::Bytes(_) => {}
+            Most::WhatIsLeft => charge
+                .could_hold_a_section(length)
+                .map_err(|over| over.at(Charged::Section(row.section)))?,
         }
         // Grown as the bytes arrive rather than allocated at the length
         // claimed, so a claim the file does not meet costs what it holds.

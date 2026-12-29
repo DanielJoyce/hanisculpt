@@ -241,7 +241,8 @@ fn a_file_past_the_ceiling_is_refused_by_open_with_its_words() {
 }
 
 /// A crash net whose paint passes the ceiling is refused by Recover with
-/// the same words, and set aside.
+/// the same words, and is left where it is and offered still: nothing is
+/// wrong with it (issue 757, and `read_room/tests.rs`).
 #[test]
 fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
     let directory = Scratch::new("ceiling-recover");
@@ -260,9 +261,37 @@ fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
         app.status.starts_with("could not read ")
             && app.status.contains(": with its paint layers it comes to about ")
             && app.status.contains(WHAT_TO_DO)
-            && app.status.ends_with("autosave-unreadable-1.hani"),
+            && app.status.ends_with("; an autosave from a previous session is in File > Recover"),
         "the refused recover said: {}",
         app.status
     );
     assert!(app.doc.active_volume().paint().is_empty(), "a refused net's paint came in");
+    assert!(path.exists() && app.net.read() == Some(path.as_path()), "the net was set aside");
+}
+
+/// Issue 666: a sculpt a person can make is one they can save. A body of
+/// more than 65,536 bricks, nearly all of them the solid middle of the
+/// sculpt and a map entry each, is far under the ceiling and was refused by
+/// Save for its count.
+#[test]
+fn a_body_of_very_many_bricks_is_saved_and_opened_again() {
+    let directory = Scratch::new("ceiling-many-bricks");
+    let path = directory.join("sculpt.hani");
+    let mut writer = with_ball(10.0);
+    // 41 to the cube is 68,921.
+    let solid = hani_core::testing::solid_bricks(writer.doc.voxel_size(), 41);
+    writer.doc.add_body("Solid", solid);
+    assert!(charged(&writer) < 100 << 20, "charged {} bytes", charged(&writer));
+
+    update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    let _ = writer.settle_saves();
+    assert!(writer.status.starts_with("saved"), "the save said: {}", writer.status);
+
+    let mut opener = app();
+    update(&mut opener, Message::OpenChosen(Some(path.clone())));
+    assert_eq!(opener.project_path.as_ref(), Some(&path), "the open said: {}", opener.status);
+    assert_eq!(opener.doc.body_count(), 2);
+    for ((_, wrote), (_, read)) in writer.doc.bodies().zip(opener.doc.bodies()) {
+        assert!(hani_core::testing::same_bricks_and_field(wrote, read), "a body came back changed");
+    }
 }

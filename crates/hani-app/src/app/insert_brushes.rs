@@ -57,6 +57,7 @@ use super::insert_turn::{Pictured, Sheet};
 use super::library;
 use super::models::{self, Fineness, MOST_MODELS, Model, SIMPLE_SHAPES};
 use super::presets::{Preset, Presets};
+use super::read_room::ReadRoom;
 use super::{Hani, MapName};
 use crate::message::{AddMessage, Message, ModelsMessage, StudioMessage};
 use crate::sha256::Hash;
@@ -194,8 +195,8 @@ fn pictures() -> std::sync::MutexGuard<'static, HashMap<PictureOf, Handle>> {
 
 /// The pixels of a model's picture, standing as it goes on: `PICTURE_WIDTH`
 /// by `PICTURE_HEIGHT` RGBA. Nothing for a model that cannot be found or
-/// made ready, or a project over `ceiling` bytes (`app/models.rs`).
-pub(super) fn picture_pixels(model: Model, ceiling: u64) -> Option<Vec<u8>> {
+/// made ready, or a project there is no `room` for (`app/models.rs`).
+pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
     let sheet =
         Sheet { width: PICTURE_WIDTH, height: PICTURE_HEIGHT, span: PICTURE_SPAN, surface: false };
     match model {
@@ -203,7 +204,7 @@ pub(super) fn picture_pixels(model: Model, ceiling: u64) -> Option<Vec<u8>> {
             Some(super::insert_turn::small_picture(&Pictured::Shape(form), &sheet))
         }
         Model::Kept(name) => {
-            let ready = models::ready(name, Fineness::Preview, ceiling).ok()?;
+            let ready = models::ready(name, Fineness::Preview, room).ok()?;
             Some(super::insert_turn::small_picture(
                 &Pictured::Model(&ready.volume, ready.extent),
                 &sheet,
@@ -214,7 +215,7 @@ pub(super) fn picture_pixels(model: Model, ceiling: u64) -> Option<Vec<u8>> {
 
 /// A model's picture, drawn the first time it is wanted and kept for the
 /// session by what the model is made of.
-fn picture(model: Model, ceiling: u64) -> Option<Handle> {
+fn picture(model: Model, room: ReadRoom) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
         Model::Kept(name) => {
@@ -224,7 +225,7 @@ fn picture(model: Model, ceiling: u64) -> Option<Handle> {
     if let Some(handle) = pictures().get(&key) {
         return Some(handle.clone());
     }
-    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model, ceiling)?);
+    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model, room)?);
     pictures().insert(key, handle.clone());
     Some(handle)
 }
@@ -232,12 +233,12 @@ fn picture(model: Model, ceiling: u64) -> Option<Handle> {
 /// Ask for a file to be a model, and keep it. `None` when the dialog is
 /// dismissed. A file too big to be a model is refused by `files::pick`
 /// before it is read, on the desktop and in a browser, and a project
-/// over `ceiling` bytes as it is read (`app/models.rs`).
-async fn pick(ceiling: u64) -> Option<Result<MapName, String>> {
+/// there is no `room` for as it is read (`app/models.rs`).
+async fn pick(room: ReadRoom) -> Option<Result<MapName, String>> {
     let picked = crate::files::pick("Model", models::READABLE).await?;
     Some(
         picked.map_err(|refused| refused.to_string()).and_then(
-            |crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, ceiling),
+            |crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, room),
         ),
     )
 }
@@ -265,7 +266,7 @@ impl Hani {
                     self.status = why;
                     return iced::Task::none();
                 }
-                return iced::Task::perform(pick(self.ceiling), |taken| {
+                return iced::Task::perform(pick(self.read_room()), |taken| {
                     Message::Models(ModelsMessage::FileTaken(taken))
                 });
             }
@@ -345,7 +346,7 @@ impl Hani {
         if self.doc.active_volume().surface_bounds().is_none() {
             return Err(format!("{name} has nothing in it to keep as a model"));
         }
-        let bytes = models::exemplar_of_body(self.doc.active_volume())?;
+        let bytes = models::exemplar_of_body(self.doc.active_volume(), self.ceiling)?;
         let kept = models::keep(&name, &bytes, models::HANI)?;
         self.put_in_group(Model::Kept(kept));
         Ok(())
@@ -466,7 +467,7 @@ impl Hani {
         let in_hand = self.inserts.what.and_then(model_of);
         let tiles = group.models.iter().map(|model| {
             let lit = in_hand == Some(*model);
-            let face: Element<'_, Message> = match picture(*model, self.ceiling) {
+            let face: Element<'_, Message> = match picture(*model, self.read_room()) {
                 Some(handle) => image(handle)
                     .width(Length::Fixed(PICTURE_WIDTH as f32))
                     .height(Length::Fixed(PICTURE_HEIGHT as f32))

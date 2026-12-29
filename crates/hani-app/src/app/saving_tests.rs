@@ -548,10 +548,11 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
 }
 
 /// A crash net whose paint would take more memory than a document may is
-/// refused by Recover by the same road as Open, with the paint named, and
-/// set aside; the document on screen is left as it was (issue 529). Its
-/// paint says it holds four thousand million bricks, which the reader
-/// refuses before it makes one.
+/// refused by Recover by the same road as Open, with the paint named; the
+/// document on screen is left as it was (issue 529). Its paint says it holds
+/// four thousand million bricks, which the reader refuses before it makes
+/// one. That may be damage, but a refusal for want of memory cannot tell, so
+/// the net is kept and offered still (issue 757).
 #[test]
 fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
     let directory = Scratch::new("autosave-past-the-ceiling");
@@ -576,10 +577,11 @@ fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
     assert!(
         app.status.starts_with("could not read ")
             && app.status.contains(": with its paint it comes to ")
-            && app.status.ends_with("autosave-unreadable-1.hani"),
+            && app.status.ends_with("; an autosave from a previous session is in File > Recover"),
         "the refusal said: {}",
         app.status
     );
+    assert_eq!(std::fs::read(&path).ok(), Some(net), "the net was not kept as it was");
     assert_eq!(app.doc.body_count(), before, "a refused net put something in the document");
     assert!(!app.unsaved, "a refused net marked the document as changed");
 }

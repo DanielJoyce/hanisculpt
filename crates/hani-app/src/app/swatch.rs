@@ -56,6 +56,7 @@ use iced::widget::image::Handle;
 
 use super::adding::Kind;
 use super::presets::{Preset, StampOf};
+use super::read_room::ReadRoom;
 
 /// How big a picture is, in pixels, which is also the slab's size in
 /// voxels: a pixel a voxel.
@@ -212,8 +213,8 @@ fn ground_for(actions: &Actions) -> Ground {
 }
 
 /// The slab after a stroke of the brush. A model kept as a project is
-/// read under `ceiling` bytes (`app/models.rs`).
-fn stroked(preset: &Preset, ceiling: u64) -> Volume {
+/// read where there is `room` for it (`app/models.rs`).
+fn stroked(preset: &Preset, room: ReadRoom) -> Volume {
     let radius = radius_of(preset);
     if let Some(Kind::Map(map)) = preset.add.map(|setup| setup.what) {
         // A map, stamped in the middle of flat ground. One whose file is
@@ -297,8 +298,7 @@ fn stroked(preset: &Preset, ceiling: u64) -> Volume {
                             ..seat
                         },
                     );
-                let ready =
-                    super::models::ready(name, super::models::Fineness::Preview, ceiling).ok();
+                let ready = super::models::ready(name, super::models::Fineness::Preview, room).ok();
                 if let (Some(ready), Some(seat)) = (ready, seat) {
                     let lent = solid::Lent::on(
                         &ready.volume,
@@ -477,20 +477,20 @@ fn seen(volume: &Volume) -> Vec<u8> {
 
 /// The picture of a brush: `WIDTH` by `HEIGHT` pixels of red, green, blue
 /// and alpha.
-pub(super) fn pixels(preset: &Preset, ceiling: u64) -> Vec<u8> {
-    seen(&stroked(preset, ceiling))
+pub(super) fn pixels(preset: &Preset, room: ReadRoom) -> Vec<u8> {
+    seen(&stroked(preset, room))
 }
 
 /// The picture of a brush, as something to draw: made the first time it
 /// is asked for and kept. See the module documentation.
-pub(super) fn handle(preset: &Preset, ceiling: u64) -> Handle {
+pub(super) fn handle(preset: &Preset, room: ReadRoom) -> Handle {
     static KEPT: LazyLock<Mutex<HashMap<String, Handle>>> = LazyLock::new(Mutex::default);
     let key = preset.key();
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(found) = kept.get(&key) {
         return found.clone();
     }
-    let made = Handle::from_rgba(WIDTH as u32, HEIGHT as u32, pixels(preset, ceiling));
+    let made = Handle::from_rgba(WIDTH as u32, HEIGHT as u32, pixels(preset, room));
     kept.insert(key, made.clone());
     made
 }
@@ -499,7 +499,7 @@ pub(super) fn handle(preset: &Preset, ceiling: u64) -> Handle {
 mod tests {
     use super::super::presets::{Presets, core};
     use super::*;
-    use hani_core::project::MAX_DOCUMENT_BYTES;
+    use crate::app::read_room::ROOMY;
 
     /// How many pixels of two pictures differ by more than a shade.
     fn apart(one: &[u8], other: &[u8]) -> usize {
@@ -521,10 +521,8 @@ mod tests {
         assert_eq!(flat.len(), WIDTH * HEIGHT * 4);
         assert!(apart(flat, rippled) > WIDTH * HEIGHT / 3, "the rippled slab is not rippled");
         assert!(apart(flat, ridged) > 150, "the ridged slab has no ridge");
-        let pictures: Vec<(&str, Vec<u8>)> = core()
-            .iter()
-            .map(|preset| (preset.name.as_str(), pixels(preset, MAX_DOCUMENT_BYTES)))
-            .collect();
+        let pictures: Vec<(&str, Vec<u8>)> =
+            core().iter().map(|preset| (preset.name.as_str(), pixels(preset, ROOMY))).collect();
         for (name, picture) in &pictures {
             assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{name}");
             assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{name} has holes in it");
@@ -557,10 +555,7 @@ mod tests {
         };
         // The stroke's line crosses the middle of the picture half way.
         let (mid_x, mid_y) = (WIDTH as f32 * 0.5, HEIGHT as f32 * 0.5);
-        let (draw, band) = (
-            stroked(&named("Draw"), MAX_DOCUMENT_BYTES),
-            stroked(&named("Band"), MAX_DOCUMENT_BYTES),
-        );
+        let (draw, band) = (stroked(&named("Draw"), ROOMY), stroked(&named("Band"), ROOMY));
         let (top, shoulder) = (height(&draw, mid_x, mid_y), height(&draw, mid_x, mid_y + 3.0));
         assert!(top > 1.0, "Draw raised its picture by only {top} voxels");
         let (flat_top, flat_shoulder) =
@@ -575,12 +570,12 @@ mod tests {
         );
 
         assert!(
-            height(&stroked(&named("Crease"), MAX_DOCUMENT_BYTES), mid_x, mid_y) < -0.5,
+            height(&stroked(&named("Crease"), ROOMY), mid_x, mid_y) < -0.5,
             "Crease is no groove"
         );
 
         // Rivets in a row: up at one, down between two.
-        let row = stroked(&named("Rivet row"), MAX_DOCUMENT_BYTES);
+        let row = stroked(&named("Rivet row"), ROOMY);
         let along: Vec<f32> = (9..WIDTH - 9).map(|x| height(&row, x as f32, mid_y)).collect();
         let rivets = along.windows(2).filter(|pair| pair[0] <= 0.3 && pair[1] > 0.3).count();
         assert!(rivets >= 3, "a row of {rivets} rivets");
@@ -590,7 +585,7 @@ mod tests {
         let does =
             |preset: &Preset| preset.custom.or_else(|| Actions::of(preset.kind)).expect("a brush");
         assert_eq!(ground_for(&does(&smooth)), Ground::Rippled);
-        let (before, after) = (slab(Ground::Rippled), stroked(&smooth, MAX_DOCUMENT_BYTES));
+        let (before, after) = (slab(Ground::Rippled), stroked(&smooth, ROOMY));
         let rough = |volume: &Volume, y: f32| {
             let heights: Vec<f32> = (26..46).map(|x| height(volume, x as f32, y)).collect();
             heights.iter().copied().fold(f32::MIN, f32::max)
@@ -624,7 +619,7 @@ mod tests {
         let ridge = slab(Ground::Ridged);
         assert!(top(&ridge) > 2.5, "the fixture's ridge is {} voxels tall", top(&ridge));
         let after = |name: &str| {
-            let volume = stroked(&named(name), MAX_DOCUMENT_BYTES);
+            let volume = stroked(&named(name), ROOMY);
             (wide(&volume), top(&volume))
         };
         let (was_wide, was_tall) = (wide(&ridge), top(&ridge));
@@ -648,30 +643,18 @@ mod tests {
     #[test]
     fn a_picture_is_made_once_and_follows_its_brush() {
         let draw = core().iter().find(|preset| preset.name == "Draw").expect("Draw").clone();
+        assert_eq!(pixels(&draw, ROOMY), pixels(&draw, ROOMY), "a picture came out two ways");
         assert_eq!(
-            pixels(&draw, MAX_DOCUMENT_BYTES),
-            pixels(&draw, MAX_DOCUMENT_BYTES),
-            "a picture came out two ways"
-        );
-        assert_eq!(
-            handle(&draw, MAX_DOCUMENT_BYTES).id(),
-            handle(&draw, MAX_DOCUMENT_BYTES).id(),
+            handle(&draw, ROOMY).id(),
+            handle(&draw, ROOMY).id(),
             "the picture was made twice"
         );
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
-        assert_eq!(
-            handle(&renamed, MAX_DOCUMENT_BYTES).id(),
-            handle(&draw, MAX_DOCUMENT_BYTES).id()
-        );
+        assert_eq!(handle(&renamed, ROOMY).id(), handle(&draw, ROOMY).id());
         let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
-        assert_ne!(
-            handle(&changed, MAX_DOCUMENT_BYTES).id(),
-            handle(&draw, MAX_DOCUMENT_BYTES).id()
-        );
-        assert!(
-            apart(&pixels(&changed, MAX_DOCUMENT_BYTES), &pixels(&draw, MAX_DOCUMENT_BYTES)) > 20
-        );
+        assert_ne!(handle(&changed, ROOMY).id(), handle(&draw, ROOMY).id());
+        assert!(apart(&pixels(&changed, ROOMY), &pixels(&draw, ROOMY)) > 20);
     }
 
     mod properties {
@@ -702,7 +685,7 @@ mod tests {
             ) {
                 let line = format!("A brush = {}", parts.join(", "));
                 let preset = Presets::parse(&line).list.remove(0);
-                let picture = pixels(&preset, MAX_DOCUMENT_BYTES);
+                let picture = pixels(&preset, ROOMY);
                 prop_assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{}", line);
                 prop_assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{}", line);
             }
@@ -713,6 +696,7 @@ mod tests {
 #[cfg(test)]
 mod timing {
     use super::*;
+    use crate::app::read_room::ROOMY;
 
     /// What the pictures of every brush that comes with the application
     /// cost to make, which is what the first draw of the palette waits
@@ -726,7 +710,7 @@ mod timing {
         let mut slowest = (0.0_f64, "");
         for preset in brushes {
             let one = web_time::Instant::now();
-            std::hint::black_box(pixels(preset, hani_core::project::MAX_DOCUMENT_BYTES));
+            std::hint::black_box(pixels(preset, ROOMY));
             let took = one.elapsed().as_secs_f64() * 1000.0;
             if took > slowest.0 {
                 slowest = (took, preset.name.as_str());

@@ -254,6 +254,13 @@ pub(super) fn with_ceiling(app: &mut Hani, bytes: u64) {
     app.ceiling = bytes;
 }
 
+/// Have `app`'s machine say that it can spare `memory` as a project is opened
+/// (`app/read_room.rs`): `|| Some(1 << 30)`. A test's application is told
+/// nothing until then.
+pub(super) fn with_spare(app: &mut Hani, memory: super::read_room::Spare) {
+    app.spare = memory;
+}
+
 /// What the document of `app` is charged against the ceiling, to the byte:
 /// the writer's census (`hani_core::project::charged`).
 pub(super) fn charged(app: &Hani) -> u64 {

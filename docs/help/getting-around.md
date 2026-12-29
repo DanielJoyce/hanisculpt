@@ -722,7 +722,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   a folder at its name, is left as it is, and the work is saved aside under
   the next free name instead, which the status line names. In a folder that
   cannot be written nothing is saved aside, and the status line says the
-  autosave is off.
+  autosave is off. A copy there is no memory to open is not one of these: it
+  keeps its name, and **File > Recover** goes on offering it.
 - A save is written in the background, and you can go on working. The file
   holds the sculpt as it was when you pressed Save. The status line says
   *saving* until it is down, and the `*` in the title, which marks work in
@@ -767,6 +768,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   through at once (of the saving aside it says so once, until the sculpt
   has been saved again or another is opened). A file or a model that comes to more
   than the ceiling is not opened, and the status line says both numbers.
+- **What the computer can spare.** A file or a model that comes to more than
+  the memory the computer has free as you open it is not opened either: the
+  status line says how much is free, and closing other programs makes room.
+  One that comes to about 1 GB or less is opened however little is free. The
+  sculpt you have stays as it is, and so does the file.
 - Setting the ceiling under the sculpt you have loses nothing: the status
   line says so, and the sculpt stays as it is, with what adds to it, a
   stroke and Save refused until it is smaller or the ceiling higher. In a
