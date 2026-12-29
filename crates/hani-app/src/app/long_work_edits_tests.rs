@@ -426,22 +426,24 @@ fn a_merge_leaves_a_dynamic_brush_the_size_it_was() {
 }
 
 /// The new body is asked room for beside a save's copy, by what it holds: with
-/// room for no more than the document as it is, the save is waited for first.
+/// room for no more than the document as it is, the save's copy is waited for
+/// first.
 #[test]
 fn a_revolve_is_asked_room_for_beside_a_save() {
     for has_room in [true, false] {
         let (mut app, hold) = Work::Revolve.begun();
         let folder = Scratch::new("revolved-beside-a-save");
         let charged = charged(&app);
-        let _over = busy_until_waited_for(&app);
+        let waited_for = busy_until_waited_for(&app);
         drop(app.begin_save(folder.join("held.hani")));
         with_ceiling(&mut app, charged * if has_room { 20 } else { 2 });
         app.make_room_to_change(0);
-        assert!(app.saves.under_way(), "the fixture has no room for the copy alone");
+        let waited = || waited_for.load(std::sync::atomic::Ordering::Acquire);
+        assert!(!waited(), "the fixture has no room for the copy alone");
         let_it_land(&mut app, hold);
         assert_eq!(app.doc.body_count(), 3, "{}", app.status);
-        assert_eq!(app.saves.under_way(), has_room, "whether the save was waited for");
-        app.take_every_answer();
+        assert_eq!(!waited(), has_room, "whether the save was waited for");
+        drop(app.settle_saves());
     }
 }
 

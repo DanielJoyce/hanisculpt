@@ -259,7 +259,7 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     let _held = HeldBack::of(&app);
     update(&mut app, Message::SaveChosen(Some(scratch.join("sculpt.hani"))));
     update(&mut app, Message::CloseRequested(gone));
-    closes(&mut app, Message::CloseAnswered(crate::message::CloseChoice::Close));
+    closes(&mut app, Message::WaitAnswered(crate::message::WaitChoice::GoOn));
     // With nothing to ask about.
     let scratch = Scratch::new("card-quit-saved");
     let mut app = lending_over(&scratch);

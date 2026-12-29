@@ -44,8 +44,8 @@ use web_time::Instant;
 
 use super::Hani;
 use super::autosave::net_part;
-use super::close_waits::PATIENCE;
 use super::lifecycle::close_the_window;
+use super::save_waits::PATIENCE;
 use super::writer::{Copied, Unsaved, Writing};
 use crate::files::Lock;
 use crate::message::Message;

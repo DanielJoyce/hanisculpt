@@ -1026,8 +1026,10 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
 /// documents of [`what_syncing_costs`]: at the press, by the message the
 /// file dialog sends, of which the copy of the document is timed alone too,
 /// and at the answer. And how long the save takes from the one to the other,
-/// on the thread that writes, and what a dab of Draw takes, made at once after
-/// the press and so while the copy is held, and made with no save under way.
+/// on the thread that writes, and how long of that it holds its copy, which
+/// is what a change with no room beside it waits for (issue 747). And what a
+/// dab of Draw takes, made at once after the press and so while the copy is
+/// held, and made with no save under way.
 /// Printed, not asserted; the folder is named as there.
 ///
 /// ```text
@@ -1058,7 +1060,7 @@ fn what_a_save_holds() {
             resampled_to(&mut app, voxel);
         }
         let path = folder.join("kept.hani");
-        let mut spent = [const { Vec::new() }; 6];
+        let mut spent = [const { Vec::new() }; 7];
         for _ in 0..11 {
             let began = Instant::now();
             let copy = app.doc.snapshot();
@@ -1067,6 +1069,10 @@ fn what_a_save_holds() {
             let began = Instant::now();
             update(&mut app, Message::SaveChosen(Some(path.clone())));
             spent[1].push(began.elapsed());
+            while app.saves.copies_held() > 0 {
+                std::thread::sleep(std::time::Duration::from_micros(50));
+            }
+            spent[6].push(began.elapsed());
             app.autosave.writer.settle();
             spent[2].push(began.elapsed());
             let began = Instant::now();
@@ -1087,7 +1093,8 @@ fn what_a_save_holds() {
         }
         let held = app.doc.active_volume().stats();
         println!(
-            "{what}, {} bytes, {} dense bricks and {} of paint, of 11:",
+            "{what}, charged {} bytes, {} bytes of file, {} dense bricks and {} of paint, of 11:",
+            hani_core::project::charged(&app.doc),
             std::fs::metadata(&path).unwrap().len(),
             held.dense_bricks,
             held.paint_dense_bricks
@@ -1099,6 +1106,7 @@ fn what_a_save_holds() {
             "the answer",
             "a dab while it is written",
             "a dab with no save",
+            "until its copy is let go",
         ];
         for (name, mut spent) in named.into_iter().zip(spent) {
             spent.sort();

@@ -75,7 +75,7 @@ impl Hani {
     ///   once.
     ///
     /// Both name the voxel size that would fit, from the same square law
-    /// [`Hani::too_fine_for_the_pool`] uses: a surface has a fixed area, so
+    /// [`Hani::too_fine_to_hold`] uses: a surface has a fixed area, so
     /// halving the voxel quadruples the shell that stores it.
     pub(super) fn arm_gizmo(&mut self) -> Result<(), String> {
         if self.gizmo.is_some() {
@@ -95,39 +95,46 @@ impl Hani {
         let Some((low, high)) = volume.world_bounds() else {
             return Err("there is nothing in this body to move".to_string());
         };
-        let stats = volume.stats();
-        let resident = stats.resident_bytes;
+        // Undo is held to what an entry holds, and the ceiling to what the
+        // document is charged (issue 607).
+        let resident = volume.stats().resident_bytes;
         let entry_bytes = size_of::<hani_core::Volume>() + resident;
 
-        let coarser = |headroom: f64| self.doc.voxel_size() / headroom.sqrt() as f32 * 1.03;
+        let finest = |headroom: f64| self.doc.voxel_size() / headroom.sqrt() as f32 * 1.03;
         if entry_bytes as f64 > hani_core::DEFAULT_RECLAIM_BUDGET as f64 {
             let headroom = hani_core::DEFAULT_RECLAIM_BUDGET as f64 / entry_bytes.max(1) as f64;
             return Err(format!(
                 "this body is {:.0} MB and undo can hold {:.0} MB, so the move could not be \
-                 undone; {:.3} mm is the coarsest voxel that would fit",
+                 undone; {:.3} mm is the finest voxel that would fit",
                 entry_bytes as f64 / (1024.0 * 1024.0),
                 hani_core::DEFAULT_RECLAIM_BUDGET as f64 / (1024.0 * 1024.0),
-                coarser(headroom),
+                finest(headroom),
             ));
         }
         // Base and baked are both resident for as long as the gizmo is up.
-        let ceiling = self.ceiling as f64;
-        let peak = self.doc_stats.resident_bytes as f64 + resident as f64;
-        if peak > ceiling {
-            let headroom = ceiling / peak.max(1.0);
-            return Err(format!(
-                "moving this body needs about {:.1} GB while the gizmo is up, against a {:.0} GB \
-                 ceiling; {:.3} mm is the coarsest voxel that would fit",
-                peak / (1024.0 * 1024.0 * 1024.0),
-                ceiling / (1024.0 * 1024.0 * 1024.0),
-                coarser(headroom),
-            ));
-        }
+        let charge = hani_core::project::charged_body(volume);
+        self.room_to_hold_twice("this body", charge.total())?;
 
-        let max_scale = self.largest_scale_that_fits(stats);
+        let max_scale = self.largest_scale_that_fits(charge);
         self.gizmo = Some(gizmo::Gizmo::new(body, low, high, max_scale));
         self.refresh_gizmo();
         Ok(())
+    }
+
+    /// Why `what`, charged `bytes`, cannot be held a second time while a gizmo
+    /// is up over it, where the ceiling has no room for that.
+    pub(super) fn room_to_hold_twice(&self, what: &str, bytes: u64) -> Result<(), String> {
+        let Some(past) = self.room().past_the_ceiling(bytes) else {
+            return Ok(());
+        };
+        let over = past.bytes as f64 / past.ceiling.max(1) as f64;
+        Err(format!(
+            "moving {what} needs about {} while the gizmo is up, against a {:.0} ceiling; {:.3} \
+             mm is the finest voxel that would fit",
+            hani_core::Gigabytes::rounded_up(past.bytes as f64),
+            hani_core::Gigabytes(past.ceiling as f64),
+            self.doc.voxel_size() * over.sqrt() as f32 * 1.03,
+        ))
     }
 
     /// The largest TOTAL scale a bake of this body could be built at.
@@ -168,14 +175,14 @@ impl Hani {
     /// Never below 1.0: a body can always be placed at the size it already is,
     /// and a ceiling that said otherwise would make even the identity
     /// unreachable at the moment the document is fullest.
-    pub(super) fn largest_scale_that_fits(&self, stats: hani_core::VolumeStats) -> f32 {
+    pub(super) fn largest_scale_that_fits(&self, body: hani_core::project::BodyCharge) -> f32 {
         // What the BAKED field may occupy. The base is held aside for as long
-        // as the gizmo is up and `doc_stats` was measured with it still in the
-        // document, so the two cancel: the room left for the baked field is the
-        // room left beside the document as it stands.
-        let headroom = self.ceiling as f64 - self.doc_stats.resident_bytes as f64;
-        let mask = stats.mask_bytes as f64;
-        let field = (stats.resident_bytes as f64 - mask).max(0.0);
+        // as the gizmo is up, and the document is charged with it still in:
+        // the two cancel, and the room for the baked field is what is left
+        // beside the document as it stands.
+        let headroom = self.ceiling as f64 - self.charged() as f64;
+        let mask = body.mask as f64;
+        let field = body.without_its_mask() as f64;
         let cost =
             |scale: f64| (field * scale * scale + mask * scale.powi(3)) * SCALE_GROWTH_MARGIN;
 
@@ -284,7 +291,7 @@ impl Hani {
         // without this the renderer keeps drawing triangles nothing will ever
         // overwrite. The same rule `Document::resample` follows.
         baked.mark_where_it_was(stale);
-        self.make_room_to_change(baked.stats().resident_bytes as u64);
+        self.make_room_to_change(hani_core::project::charged_body(&baked).total());
         self.doc.replace_volume(body, baked);
         self.gizmo_base = Some(base);
         self.gizmo_baked = Some(gizmo.placement);
@@ -1654,17 +1661,15 @@ pub(super) mod gizmo_tests {
     /// dense destination brick grid with no cap of its own and `arm_gizmo`'s
     /// refusals were evaluated once, against the UNSCALED body.
     ///
-    /// The document is stuffed rather than a huge body being built, for the
-    /// reason `a_body_the_pool_cannot_hold_is_refused` gives: the ceiling is
-    /// read off `doc_stats`, so a fixture that writes `doc_stats` exercises the
-    /// same arithmetic in a fraction of the time.
+    /// The ceiling is brought down to the document rather than a huge body being
+    /// built: the arithmetic is the same in a fraction of the time.
     #[test]
     fn a_scale_the_bake_could_not_afford_is_never_offered_by_the_gesture() {
         let mut app = app();
-        let resident = app.doc.active_volume().stats().resident_bytes as f64;
+        let body = hani_core::project::charged_body(app.doc.active_volume()).total();
         // Room for about four times the body, so a ceiling near two -- small
         // enough that the bakes this test really does run stay cheap.
-        app.doc_stats.resident_bytes = (MAX_VOLUME_BYTES - resident * 4.0) as usize;
+        app.ceiling = app.charged() + body * 4;
 
         arm(&mut app);
         let ceiling = app.gizmo.expect("armed").max_scale;
@@ -1712,19 +1717,15 @@ pub(super) mod gizmo_tests {
     /// refuse to leave it alone.
     #[test]
     fn the_scale_ceiling_falls_as_the_document_fills_and_never_below_one() {
-        let stats = app().doc.active_volume().stats();
-        let resident = stats.resident_bytes as f64;
-
-        let mut roomy = app();
-        roomy.doc_stats.resident_bytes = (resident * 4.0) as usize;
-        let mut tight = app();
-        tight.doc_stats.resident_bytes = (MAX_VOLUME_BYTES - resident * 4.0) as usize;
-        let mut full = app();
-        full.doc_stats.resident_bytes = MAX_VOLUME_BYTES as usize;
-
-        let roomy = roomy.largest_scale_that_fits(stats);
-        let tight = tight.largest_scale_that_fits(stats);
-        let full = full.largest_scale_that_fits(stats);
+        let mut app = app();
+        let body = hani_core::project::charged_body(app.doc.active_volume());
+        let mut largest = |room: u64| {
+            app.ceiling = app.charged() + room;
+            app.largest_scale_that_fits(body)
+        };
+        let roomy = largest(body.total() * 400);
+        let tight = largest(body.total() * 4);
+        let full = largest(0);
 
         assert!(roomy > tight, "an empty document offered no more room than a nearly full one");
         assert!(tight > 1.0, "a document with room for four copies refused to scale at all");

@@ -10,13 +10,15 @@
 //! by the one safe writer (`files/replacing.rs`), read back, synced and
 //! renamed over it. Where they differ is only in who waits for whom. An
 //! autosave is given up when a save is asked for, or the document let go
-//! ([`Writing::give_up`]); a save never is.
+//! ([`Writing::give_up`]); a save never is, but one on a disk that does not
+//! answer can be left to itself (`app/save_waits.rs`), and the next is then
+//! written by another [`Writer`].
 
 use std::fmt::Display;
 use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -136,7 +138,7 @@ impl Writer {
     }
 
     /// Somebody begins to wait for the thread, here or for its answer
-    /// (`Hani::take_every_answer`).
+    /// (`Hani::let_a_copy_go`, `Hani::settle_saves`).
     #[cfg(test)]
     pub(super) fn is_waited_for(&self) {
         self.until_waited_for.lock().expect("the writer").clear();
@@ -164,6 +166,29 @@ pub(super) struct Copied {
     pub(super) ceiling: u64,
 }
 
+/// Something said once, and heard by whoever waits for it, then or later.
+#[derive(Default)]
+struct Said {
+    said: Mutex<bool>,
+    heard: Condvar,
+}
+
+impl Said {
+    fn say(&self) {
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.heard.notify_all();
+    }
+
+    fn is_said(&self) -> bool {
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait(&self) {
+        let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.heard.wait_while(said, |said| !*said).unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
 /// A copy of the document on its way to a file, held by the thread that
 /// writes it and by whoever may give it up.
 #[derive(Clone)]
@@ -177,17 +202,40 @@ struct OnItsWay {
     copy: Mutex<Option<Copied>>,
     /// Set once the copy is let go. Not read off the lock: the thread takes
     /// it for a moment to find a copy given up before it came (issue 797).
-    let_go: AtomicBool,
+    let_go: Said,
     given_up: AtomicBool,
+    /// Said once nothing more is done to the file, for a save
+    /// ([`OnAThread`]).
+    over: Said,
 }
 
 /// Says that the copy is let go when it is dropped, so that a write that
 /// panics says it too.
-struct LetsGo<'a>(&'a AtomicBool);
+struct LetsGo<'a>(&'a Said);
 
 impl Drop for LetsGo<'_> {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.say();
+    }
+}
+
+/// A write handed to a thread, for as long as that thread is at it. However
+/// it ends, by a panic, before the document was looked at or with no thread to
+/// begin it, the copy is let go then and the write is over, and whoever waits
+/// for either goes on.
+pub(super) struct OnAThread(Writing);
+
+impl OnAThread {
+    /// [`Writing::write`].
+    pub(super) fn write(&self, part: Result<Replacement, Unsaved>) -> Result<(), Unsaved> {
+        self.0.write(part)
+    }
+}
+
+impl Drop for OnAThread {
+    fn drop(&mut self) {
+        self.0.let_the_copy_go();
+        self.0.0.over.say();
     }
 }
 
@@ -195,8 +243,13 @@ impl Writing {
     pub(super) fn of(copied: Copied) -> Self {
         let charged = hani_core::project::charged(&copied.doc);
         let copy = Mutex::new(Some(copied));
-        let (let_go, given_up) = (AtomicBool::new(false), AtomicBool::new(false));
-        Self(Arc::new(OnItsWay { charged, copy, let_go, given_up }))
+        let (let_go, given_up, over) = (Said::default(), AtomicBool::new(false), Said::default());
+        Self(Arc::new(OnItsWay { charged, copy, let_go, given_up, over }))
+    }
+
+    /// The same write, for the thread it is handed to.
+    pub(super) fn on_a_thread(&self) -> OnAThread {
+        OnAThread(self.clone())
     }
 
     /// Nobody wants the file any more. The thread that writes it looks at
@@ -224,7 +277,24 @@ impl Writing {
     /// thread that writes, or that thread reads it. Waits for neither, and
     /// once it is false it stays so.
     pub(super) fn holds_a_copy(&self) -> bool {
-        !self.0.let_go.load(Ordering::Acquire)
+        !self.0.let_go.is_said()
+    }
+
+    /// Wait until the copy is let go: for the encoding, and not for the disk
+    /// after it.
+    pub(super) fn wait_for_the_copy(&self) {
+        self.0.let_go.wait();
+    }
+
+    /// Wait until nothing more is done to the file.
+    pub(super) fn wait_until_over(&self) {
+        self.0.over.wait();
+    }
+
+    fn let_the_copy_go(&self) {
+        let mut copy = self.0.copy.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lets_go = LetsGo(&self.0.let_go);
+        drop(copy.take());
     }
 
     /// What the copy may come to hold of its own, as every brick it shares is
@@ -235,8 +305,8 @@ impl Writing {
 
     /// Write the document to `part`, read it back against the outline of what
     /// it was meant to be, and put it in place of its file: whole or not at
-    /// all. The copy is let go as soon as it is encoded, before the disk is
-    /// waited for.
+    /// all. The copy is let go as soon as it is encoded, before the last of
+    /// the disk is waited for.
     pub(super) fn write(&self, part: Result<Replacement, Unsaved>) -> Result<(), Unsaved> {
         self.write_checked(part?, |out| self.encode(out))
     }
@@ -377,6 +447,33 @@ mod tests {
         drop(let_go);
         assert!(writer.settle_within(Duration::from_secs(60)), "it never ended");
         assert_eq!(said.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+    }
+
+    /// Whoever waits for the copy, or for the end of the write, goes on
+    /// however the thread leaves it: with no file to write to, with a panic,
+    /// and with no thread to begin it.
+    #[test]
+    fn a_write_that_never_comes_to_its_copy_holds_nobody() {
+        let ends: [(&str, fn(OnAThread)); 3] = [
+            ("no file", |write| {
+                let no_part = Err(Unsaved::written("there is no such folder"));
+                assert!(write.write(no_part).is_err());
+            }),
+            ("a panic", |_write| panic!("as the test asks")),
+            ("no thread", drop),
+        ];
+        for (what, end) in ends {
+            let writing = Writing::of(copied());
+            let on_a_thread = writing.on_a_thread();
+            assert!(writing.holds_a_copy());
+            let _ = std::thread::spawn(move || end(on_a_thread)).join();
+            let waits = writing.clone();
+            waited_for(what, move || {
+                waits.wait_for_the_copy();
+                waits.wait_until_over();
+            });
+            assert!(!writing.holds_a_copy(), "{what}: the copy was kept");
+        }
     }
 
     fn copied() -> Copied {

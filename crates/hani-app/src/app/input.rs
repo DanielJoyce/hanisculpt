@@ -331,8 +331,8 @@ impl Hani {
             // See `app/snip.rs`.
             || self.snipping()
             || self.confirm.is_some()
-            // See `app/close_waits.rs`.
-            || self.offers_to_close()
+            // See `app/save_waits.rs`.
+            || self.offers_to_go_on()
             || self.orient_prompt.is_some()
             || self.bug_report.is_some()
             || self.pending_delete.is_some()
@@ -365,8 +365,8 @@ impl Hani {
                 if self.snip_escaped() {
                     return Task::none();
                 }
-                // A close that waits for a save, over the rest.
-                if self.close_offer_escaped() {
+                // What waits for a save, over the rest.
+                if self.offer_escaped() {
                     return Task::none();
                 }
                 // The welcome screen first, and unlike the bug report it DOES

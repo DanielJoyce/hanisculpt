@@ -6,6 +6,66 @@
 
 use super::*;
 
+/// How often a mesh is made into a body at most, for one that comes to more
+/// than was worked out.
+const TRIES: usize = 4;
+
+/// The mesh of a file made into a body, for the document that is to be it:
+/// what an import does off the thread that draws. It is made at the size that
+/// suits the mesh, or at the finest that keeps to `ceiling` bytes.
+/// `voxel_size` is the document's, for a mesh that suggests none.
+///
+/// What a size comes to is worked out from the mesh's surface before it is
+/// made, and is a guess: one that comes to more is made again, coarser by the
+/// square law, and one that still does after [`TRIES`] is the caller's to
+/// refuse.
+pub(super) fn mesh_to_import(
+    path: std::path::PathBuf,
+    voxel_size: f32,
+    ceiling: u64,
+) -> Result<crate::message::Imported, hani_core::import::ImportError> {
+    use hani_core::voxelise::{VoxeliseOptions, voxel_for_mesh, voxelise};
+    let started = Instant::now();
+    // A file picked in a browser is held by name. See `files.rs`.
+    let mesh = crate::files::read_mesh(&path)?;
+    // Measured on the mesh, because by the time there is a volume the mesh is
+    // gone and its bounding box has been centred on the origin -- which
+    // destroys the one tell there is.
+    let resting_up = hani_core::resting_up(&mesh.positions);
+    // `already_reserved` stays at zero, which is what `at` gives and what a
+    // REPLACING import needs: `adopt_import` swaps the whole document and
+    // `rebuild_everything` empties the pool, so the model on screen while this
+    // runs is not competing with the one being built. An import that JOINS a
+    // document has to pass the pool's watermark here instead, or the two will
+    // overflow it between them with nothing reporting it.
+    let options = VoxeliseOptions::at(voxel_size).within(ceiling);
+    // Asked of the MESH, not of the document. The document's size is whatever
+    // the last thing on screen was built at -- 0.25 mm for the starting ball --
+    // and inheriting it meant a three million triangle model was voxelised at
+    // the resolution chosen for a sphere, and that the same file imported twice
+    // gave two different results.
+    let mut options = VoxeliseOptions { voxel_size: voxel_for_mesh(&mesh, &options), ..options };
+    let (mut volume, mut report) = voxelise(&mesh, &options)?;
+    for _ in 1..TRIES {
+        let bytes = hani_core::project::charged_body(&volume).total();
+        if bytes <= ceiling {
+            break;
+        }
+        let over = bytes as f64 / ceiling.max(1) as f64;
+        options.voxel_size = volume.voxel_size() * over.sqrt() as f32 * 1.03;
+        // Let go first: there is room for one of them.
+        drop(volume);
+        (volume, report) = voxelise(&mesh, &options)?;
+    }
+    Ok(crate::message::Imported {
+        volume,
+        report,
+        source: path,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        resting_up,
+    })
+}
+
 impl Hani {
     /// Throw the sculpt away and start again from a fresh sphere.
     ///
@@ -540,6 +600,26 @@ impl Hani {
         self.rebuild_everything();
         self.refresh_detail_advice();
         self.refresh_overlay();
+    }
+
+    /// Why an imported model is not taken in, where the document it would be
+    /// is past the memory ceiling: Save would refuse it, and the one in hand
+    /// would be gone for it (issue 607). It was made to fit the ceiling by an
+    /// estimate ([`mesh_to_import`]), so this is for where that fell short, or
+    /// the ceiling was lowered meanwhile.
+    pub(super) fn no_room_to_import(&self, imported: &crate::message::Imported) -> Option<String> {
+        let bytes = hani_core::project::charged_body(&imported.volume).total();
+        (bytes > self.ceiling).then(|| {
+            // "could not" is what the header colours a refusal by.
+            format!(
+                "could not import {}: it comes to about {}, past the {:.0} memory ceiling, until \
+                 it is smaller{}",
+                crate::files::shown_path(&imported.source),
+                hani_core::Gigabytes::rounded_up(bytes as f64),
+                hani_core::Gigabytes(self.ceiling as f64),
+                super::ceiling::OR_RAISED,
+            )
+        })
     }
 
     /// Swap an imported model in, modelled on `open_project`.
@@ -1459,32 +1539,20 @@ mod export_tests {
 
     /// **The detail guard measures the whole document, not the active body.**
     ///
-    /// It never did: `too_fine_for_the_pool` reads `doc_stats`, which is a sum
-    /// over every body, and the numbers below are what makes the difference
-    /// visible. Two bodies of 0.8 GiB each is 1.6 GiB, and one halving of the
-    /// voxel quadruples a shell -- 6.4 GiB, past the ceiling. Either body ALONE
-    /// would come to 3.2 GiB and be admitted. A guard that asked the active
-    /// body would step straight past the ceiling with the second body's bricks
-    /// unaccounted for, and the first thing to report it would be the machine
-    /// swapping.
+    /// One halving of the voxel quadruples a shell. The ceiling here holds
+    /// three times what the document is charged, so either body ALONE would be
+    /// admitted, and a guard that asked the active body would step straight past
+    /// it with the second body's bricks unaccounted for.
     #[test]
     fn a_two_body_document_over_the_ceiling_refuses_the_finer_step() {
         let mut app = app_with_bodies(2);
         assert_eq!(app.doc.body_count(), 2);
 
-        // `doc_stats` really is the sum, measured rather than assumed.
-        let per_body: usize =
-            app.doc.bodies().map(|(_, volume)| volume.stats().resident_bytes).sum();
-        assert_eq!(app.doc_stats.resident_bytes, per_body);
-        assert!(
-            app.doc_stats.resident_bytes > app.doc.active_volume().stats().resident_bytes,
-            "the fixture's two bodies must not cost the same as one"
-        );
-
-        let each = 0.8 * 1024.0 * 1024.0 * 1024.0;
-        assert!(each * 4.0 < MAX_VOLUME_BYTES, "either body alone has to be admitted");
-        assert!(each * 2.0 * 4.0 > MAX_VOLUME_BYTES, "the pair has to be refused");
-        app.doc_stats.resident_bytes = (each * 2.0) as usize;
+        app.ceiling = app.charged() * 3;
+        for (_, volume) in app.doc.bodies() {
+            let alone = hani_core::project::charged_body(volume).total();
+            assert!(alone * 4 < app.ceiling, "either body alone has to be admitted");
+        }
 
         let before = app.doc.voxel_size();
         update(&mut app, Message::Resample(before / 2.0));
@@ -1492,7 +1560,7 @@ mod export_tests {
 
         assert!(app.doc.voxel_size() > before / 2.0, "the halving should not have been allowed");
         assert!(
-            app.status.contains("finest the mesh pool holds"),
+            app.status.contains("the finest that fits"),
             "the cap should be reported: {}",
             app.status
         );

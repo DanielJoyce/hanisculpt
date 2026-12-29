@@ -22,8 +22,12 @@
 //! - **The crash net** goes when the file is in its place, and not before.
 //! - **What puts another document in this one's place, or closes the
 //!   window,** waits for the answer: `Class::waits_for_a_save`, asked of
-//!   every message in one place ([`Hani::held_for_a_save`]). A close that
-//!   has waited long can be told not to (`app/close_waits.rs`).
+//!   every message in one place ([`Hani::held_for_a_save`]). What has waited
+//!   long can be told to go on without it (`app/save_waits.rs`), and the save
+//!   is then left to itself ([`Left`]).
+//! - **A change** waits for nothing, but where the memory ceiling has no room
+//!   for it beside a save's copy, and then only until that copy is let go
+//!   ([`Hani::let_a_copy_go`]).
 //!
 //! Saves are written one after another in the order they were pressed. One
 //! that has not begun when the same file is asked for again is left out for
@@ -37,6 +41,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(test)]
 use hani_core::project::Outline;
@@ -139,9 +144,26 @@ enum Answer {
     Thread {
         writing: Writing,
         answer: Receiver<Result<(), Unsaved>>,
+        net: NetToRemove,
     },
     /// A message, which cannot be waited for ([`Hani::stored_in_browser`]).
     Browser,
+}
+
+/// The crash net that a save makes needless and takes away once it is down,
+/// or none. Taken back from a save left to itself: the net may be another
+/// document's by the time that one is down.
+type NetToRemove = Arc<Mutex<Option<PathBuf>>>;
+
+/// A save that somebody was told not to wait for (`app/save_waits.rs`). It is
+/// still written, by a thread that nothing else is written by, and what it
+/// comes to is still said.
+struct Left {
+    path: PathBuf,
+    writing: Writing,
+    answer: Receiver<Result<(), Unsaved>>,
+    /// Which document it was of (`Hani::documents`).
+    document: u64,
 }
 
 /// The saves under way, and what waits for them.
@@ -160,9 +182,21 @@ pub(super) struct Saves {
     /// The status line as it was left by a save that failed. While it still
     /// reads so, nobody has been told anything since.
     failure_said: Option<String>,
-    /// A close among what waits, and how long it has. See
-    /// `app/close_waits.rs`.
-    pub(super) close: super::close_waits::CloseWaits,
+    /// How long what waits has waited. See `app/save_waits.rs`.
+    pub(super) waits: super::save_waits::SaveWaits,
+    /// The saves left to themselves.
+    left: Vec<Left>,
+    /// Up while what waited goes on without them, and so asks nothing about
+    /// the work in them.
+    told_to_go_on: bool,
+    /// The word that is to come of a save begun by a change that waited for
+    /// the one before it ([`Hani::let_a_copy_go`]), until there is a task to
+    /// hand it back with.
+    word: Option<Task<Message>>,
+    /// What the next save's thread waits for with the file written and its
+    /// answer not said, for a test of what waits for which.
+    #[cfg(test)]
+    pub(super) held_once_written: Option<Receiver<()>>,
     /// What the last store begun may write over, which the browser is told
     /// and nothing else shows, for a test to look at.
     #[cfg(test)]
@@ -176,8 +210,8 @@ impl Saves {
     }
 
     /// Whether what waited for the saves is still to be done or dropped
-    /// ([`Hani::after_the_saves`]): a change may have waited for them since
-    /// ([`Hani::take_every_answer`]).
+    /// ([`Hani::after_the_saves`]): a change may have taken their answers since
+    /// ([`Hani::let_a_copy_go`]).
     fn owe_an_end(&self) -> bool {
         self.go_on || !self.held.is_empty() || !self.failed.is_empty()
     }
@@ -192,11 +226,44 @@ impl Saves {
         &self.held
     }
 
-    /// Where every save not answered goes, for a person to read.
+    /// Where every save not answered goes, those left to themselves first, for
+    /// a person to read.
     pub(super) fn not_written(&self) -> String {
+        let left = self.left.iter().map(|save| crate::files::shown_path(&save.path));
         let running = self.running.as_ref().map(|save| save.to.shown());
         let waiting = self.waiting.iter().map(|save| save.to.shown());
-        running.into_iter().chain(waiting).collect::<Vec<_>>().join(", ")
+        left.chain(running).chain(waiting).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Whether there is a save under way, and every one is a thread's, which
+    /// goes on by itself.
+    pub(super) fn can_be_left(&self) -> bool {
+        let to_a_file = |save: &Save| matches!(save.what, What::File { .. });
+        matches!(&self.running, Some(Running { answer: Answer::Thread { .. }, .. }))
+            && self.waiting.iter().all(to_a_file)
+    }
+
+    /// Whether a save left to itself has not been answered.
+    pub(super) fn any_left(&self) -> bool {
+        !self.left.is_empty()
+    }
+
+    /// Whether what waited for the saves goes on without them, just now.
+    pub(super) fn told_to_go_on(&self) -> bool {
+        self.told_to_go_on
+    }
+
+    /// Wait until every save left to itself has its answer to give.
+    #[cfg(test)]
+    pub(super) fn wait_for_those_left(&self) {
+        self.left.iter().for_each(|save| save.writing.wait_until_over());
+    }
+
+    /// The writes left to themselves that go to the file at `path`, which a
+    /// later one is not to come before.
+    fn left_at(&self, path: &Path) -> Vec<Writing> {
+        let there = self.left.iter().filter(|save| save.path == path);
+        there.map(|save| save.writing.clone()).collect()
     }
 
     /// Whether a change is in a save not answered, and so in no file yet.
@@ -224,7 +291,8 @@ impl Saves {
     }
 
     /// What the copies of the saves not answered may come to hold of their
-    /// own ([`Writing::copy_held`]). A browser's has the bytes of its file.
+    /// own ([`Writing::copy_held`]), and those of the saves left to themselves,
+    /// which nothing waits for. A browser's has the bytes of its file.
     pub(super) fn copies_held(&self) -> u64 {
         let running = self.running.as_ref().map_or(0, |save| match &save.answer {
             Answer::Thread { writing, .. } => writing.copy_held(),
@@ -234,7 +302,8 @@ impl Saves {
             What::File { writing, .. } => writing.copy_held(),
             What::Browser { .. } => 0,
         });
-        waiting.fold(running, u64::saturating_add)
+        let left = self.left.iter().map(|save| save.writing.copy_held());
+        waiting.chain(left).fold(running, u64::saturating_add)
     }
 
     /// Whether `status` is the line that says that a save failed.
@@ -271,18 +340,13 @@ impl Hani {
     /// thread waits until it has stopped, and takes the net away once the
     /// save is down.
     ///
-    /// Where the memory ceiling has no room for a copy the save is waited
-    /// for, on the thread that draws. Nothing changes the document in that
-    /// time, so its copy shares every brick to the end and takes no memory
-    /// of its own. One that had room as it began, and has none for a change
-    /// made while it is written, is waited for before that change
-    /// (`Hani::make_room_to_change`).
+    /// Nor is the save waited for where the memory ceiling has no room for a
+    /// second document: its copy shares every brick until one is changed, and
+    /// what would change one makes room first (`Hani::make_room_to_change`).
     pub(super) fn begin_save(&mut self, path: PathBuf) -> Task<Message> {
         self.give_up_autosave();
-        let room = self.has_room_for_a_copy();
         let writing = Writing::of(self.copied());
-        let answered = self.queue_a_save(SaveTo::File(path.clone()), What::File { path, writing });
-        if room { answered } else { self.settle_saves() }
+        self.queue_a_save(SaveTo::File(path.clone()), What::File { path, writing })
     }
 
     /// Have the browser keep `bytes`, which are the document as it is now,
@@ -298,7 +362,7 @@ impl Hani {
         self.saves.go_on |= go_on;
         let to = SaveTo::Browser(name.clone());
         let stored = self.queue_a_save(to, What::Browser { name, bytes, if_taken });
-        self.note_a_close_that_waits(self.window_the_prompt_closes());
+        self.note_what_waits(self.window_the_prompt_closes());
         stored
     }
 
@@ -331,22 +395,13 @@ impl Hani {
     /// second press is the first again.
     pub(super) fn save_and_go_on(&mut self, path: PathBuf) -> Task<Message> {
         if self.saves.go_on_after(&SaveTo::File(path.clone())) {
-            self.note_a_close_that_waits(self.window_the_prompt_closes());
+            self.note_what_waits(self.window_the_prompt_closes());
             return Task::none();
         }
         self.saves.go_on = true;
         let begun = self.begin_save(path);
-        self.note_a_close_that_waits(self.window_the_prompt_closes());
+        self.note_what_waits(self.window_the_prompt_closes());
         begun
-    }
-
-    /// Whether the memory ceiling has room for one more copy of the document
-    /// beside it and the copies the saves hold, each counted at its full size.
-    /// That is what one comes to if every brick is changed while it is written;
-    /// one that is not changed shares its bricks and takes much less.
-    pub(super) fn has_room_for_a_copy(&self) -> bool {
-        let charged = hani_core::project::charged(&self.doc);
-        charged.saturating_mul(2).saturating_add(self.saves.copies_held()) <= self.ceiling
     }
 
     /// Hand the next save waiting to whoever writes it, if none is written.
@@ -375,36 +430,153 @@ impl Hani {
                 });
             }
         };
-        let (answer_out, answer) = channel();
-        let answer = Answer::Thread { writing: writing.clone(), answer };
-        self.saves.running = Some(Running { to, was_unsaved, answer });
         // The net this session writes, and never one that stands, offered and
         // not dealt with (issue 558).
-        let net = self.net.written().map(Path::to_path_buf);
-        // With no thread the answer's other end is gone, which is taken for a
-        // save that failed, by the same road.
-        self.autosave.writer.start("save", move || {
+        let net = Arc::new(Mutex::new(self.net.written().map(Path::to_path_buf)));
+        let (answer, nudge) = self.write_on_a_thread(path, &writing, Arc::clone(&net));
+        let answer = Answer::Thread { writing, answer, net };
+        self.saves.running = Some(Running { to, was_unsaved, answer });
+        nudge
+    }
+
+    /// Hand `writing` to the thread that writes, for the file at `path`: where
+    /// its answer comes, and the word that it is there. With no thread the
+    /// answer's other end is gone, which is taken for a save that failed, by
+    /// the same road.
+    fn write_on_a_thread(
+        &mut self,
+        path: PathBuf,
+        writing: &Writing,
+        net: NetToRemove,
+    ) -> (Receiver<Result<(), Unsaved>>, Task<Message>) {
+        let (answer_out, answer) = channel();
+        let before = self.saves.left_at(&path);
+        let write = writing.on_a_thread();
+        #[cfg(test)]
+        let held = self.saves.held_once_written.take();
+        let nudge = self.autosave.writer.start("save", move || {
+            // An older one to the same file is not to land over this one.
+            before.iter().for_each(Writing::wait_until_over);
             // The file is begun here too: a disk that does not answer holds
             // whoever makes a file on it (issue 747).
-            let saved = writing.write(save_part(&path));
+            let saved = write.write(save_part(&path));
+            #[cfg(test)]
+            if let Some(held) = held {
+                // Not for ever, so that a test of who waits for this fails.
+                let _ = held.recv_timeout(std::time::Duration::from_secs(20));
+            }
             // The work is in a file the person chose, so the net has nothing
             // left to protect, and one left would only offer to bring back
             // something older. Here and not with the answer: no autosave
             // begins while a save is under way, one given up for this save is
             // over, and a large file is not removed at no cost.
             if saved.is_ok()
-                && let Some(net) = net
+                && let Some(net) = net.lock().unwrap_or_else(PoisonError::into_inner).take()
             {
                 std::fs::remove_file(net).ok();
             }
             let _ = answer_out.send(saved);
-        })
+            // Over, for one to the same file, once all of this is.
+            drop(write);
+        });
+        (answer, nudge)
+    }
+
+    /// Go on with what waits for the saves under way, and leave them to
+    /// themselves: *Go on without waiting* (`app/save_waits.rs`).
+    ///
+    /// They are still written, one after another, by the thread that has them,
+    /// and what each comes to is said ([`Hani::hear_those_left`]). What is
+    /// saved after them is another thread's, so that it does not stand behind
+    /// a disk that does not answer; an autosave given up for one of them, and
+    /// stuck too, may then land beside the next, which writes over it.
+    ///
+    /// What they hold is in no file until they are down, so the document is
+    /// marked for as long as it is here still, a chooser dismissed say. The
+    /// mark outlasts them: saved once more is better than taken for saved.
+    pub(super) fn leave_the_saves(&mut self) -> Task<Message> {
+        log::warn!("gone on with {} not written", self.saves.not_written());
+        *self.document_marker() |= self.saves.hold_a_change();
+        let document = self.documents;
+        let mut tasks = Vec::new();
+        if let Some(Running { to: SaveTo::File(path), answer, .. }) = self.saves.running.take()
+            && let Answer::Thread { writing, answer, net } = answer
+        {
+            *net.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            self.saves.left.push(Left { path, writing, answer, document });
+        }
+        for save in std::mem::take(&mut self.saves.waiting) {
+            if let What::File { path, writing } = save.what {
+                let net = NetToRemove::default();
+                let (answer, nudge) = self.write_on_a_thread(path.clone(), &writing, net);
+                tasks.push(nudge);
+                self.saves.left.push(Left { path, writing, answer, document });
+            }
+        }
+        self.autosave.writer = super::writer::Writer::default();
+        self.saves.waits = super::save_waits::SaveWaits::Not;
+        // Said as they failed, and what they held is in the ones just left.
+        self.saves.failed.clear();
+        let go_on = std::mem::take(&mut self.saves.go_on);
+        let held = std::mem::take(&mut self.saves.held);
+        self.saves.told_to_go_on = true;
+        if go_on && let Some(action) = self.confirm.take() {
+            tasks.push(self.run_pending(action));
+        }
+        for message in held {
+            tasks.push(self.update_once(message));
+        }
+        self.saves.told_to_go_on = false;
+        Task::batch(tasks)
+    }
+
+    /// Take the answers there are of the saves left to themselves, and say what
+    /// each came to. One that failed stops a close that waited for it, once.
+    fn hear_those_left(&mut self) {
+        // Asked first: with the last of them taken, no close waits for one.
+        let closing = self.window_waiting_to_close().is_some();
+        for save in std::mem::take(&mut self.saves.left) {
+            let saved = match save.answer.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    self.saves.left.push(save);
+                    continue;
+                }
+                Err(TryRecvError::Disconnected) => Err(nobody_answered()),
+                Ok(saved) => saved,
+            };
+            let to = SaveTo::File(save.path.clone());
+            match saved {
+                Ok(()) => {
+                    self.recent.record(&save.path);
+                    if save.document == self.documents {
+                        *self.document_file() = Some(save.path);
+                    }
+                    self.status = to.saved_words();
+                }
+                Err(why) => {
+                    let why = to.failed_words(why);
+                    log::error!("{why}");
+                    self.status.clone_from(&why);
+                    self.saves.failure_said = Some(why.clone());
+                    if closing {
+                        self.saves.failed.push((to, why));
+                    }
+                }
+            }
+        }
     }
 
     /// A save may have been answered: take the answer if there is one. If it
     /// was taken already, by a change that waited for it, what waited for the
     /// save is done now.
     pub(super) fn save_may_be_done(&mut self) -> Task<Message> {
+        let word = self.saves.word.take().unwrap_or_else(Task::none);
+        self.hear_those_left();
+        let heard = self.hear_the_save();
+        Task::batch([word, heard])
+    }
+
+    fn hear_the_save(&mut self) -> Task<Message> {
         let Some(running) = &self.saves.running else {
             return self.after_the_saves();
         };
@@ -480,32 +652,77 @@ impl Hani {
         Task::batch([next, self.after_the_saves()])
     }
 
-    /// Wait for every save under way, on this thread, and take the answers.
-    /// One a browser is keeping cannot be waited for, and stays under way.
-    /// What waited for them is not done here: [`Hani::after_the_saves`], at
-    /// once ([`Hani::settle_saves`]) or as the first of their threads says that
-    /// it is over ([`Hani::save_may_be_done`]).
-    pub(super) fn take_every_answer(&mut self) {
-        while let Some(Running { to, was_unsaved, answer: Answer::Thread { answer, .. } }) =
-            self.saves.running.take_if(|running| matches!(running.answer, Answer::Thread { .. }))
-        {
+    /// Wait on this thread until one more of the saves' copies is let go, and
+    /// say whether one was: nothing, where the copies still held are of saves
+    /// left to themselves, or there is none.
+    ///
+    /// The save being written lets its copy go once it is encoded, and is not
+    /// waited for further: the disk's last word may be long in coming (issue
+    /// 747). A copy of one that has not begun goes only after the save before
+    /// it is down, so for that one the answer is taken, and the next is begun.
+    /// What waited for the saves is not done here: it comes with the word of
+    /// the first of their threads ([`Hani::save_may_be_done`]).
+    pub(super) fn let_a_copy_go(&mut self) -> bool {
+        let Some(Running { answer: Answer::Thread { writing, .. }, .. }) = &self.saves.running
+        else {
+            return false;
+        };
+        if writing.holds_a_copy() {
             #[cfg(test)]
             self.autosave.writer.is_waited_for();
-            let saved = answer.recv().unwrap_or_else(|_| Err(nobody_answered()));
-            self.save_answered(&to, was_unsaved, saved);
-            // Its answer is waited for here, so nobody need be told of it.
-            let _ = self.start_the_next_save();
+            writing.wait_for_the_copy();
+            return true;
         }
+        let holds = |save: &Save| match &save.what {
+            What::File { writing, .. } => writing.holds_a_copy(),
+            What::Browser { .. } => false,
+        };
+        if !self.saves.waiting.iter().any(holds) {
+            return false;
+        }
+        let next = self.wait_for_the_answer();
+        let word = self.saves.word.take().unwrap_or_else(Task::none);
+        self.saves.word = Some(Task::batch([word, next]));
+        true
     }
 
-    /// Wait for every save under way, and do what waited for them. For a
-    /// replay's end, and the tests.
+    /// Wait for the save being written, take its answer and begin the next,
+    /// whose word is given back. Nothing, for one a browser is keeping, which
+    /// cannot be waited for.
+    fn wait_for_the_answer(&mut self) -> Task<Message> {
+        let threads = |running: &mut Running| matches!(running.answer, Answer::Thread { .. });
+        let Some(Running { to, was_unsaved, answer: Answer::Thread { answer, .. } }) =
+            self.saves.running.take_if(threads)
+        else {
+            return Task::none();
+        };
+        #[cfg(test)]
+        self.autosave.writer.is_waited_for();
+        let saved = answer.recv().unwrap_or_else(|_| Err(nobody_answered()));
+        self.save_answered(&to, was_unsaved, saved);
+        self.start_the_next_save()
+    }
+
+    /// Wait for every save under way, on this thread, and do what waited for
+    /// them. One a browser is keeping stays under way. For a replay's end, and
+    /// the tests.
     pub(super) fn settle_saves(&mut self) -> Task<Message> {
         if !self.saves.under_way() {
             return Task::none();
         }
-        self.take_every_answer();
+        while matches!(&self.saves.running, Some(Running { answer: Answer::Thread { .. }, .. })) {
+            // Its answer is waited for here, so nobody need be told of it.
+            let _ = self.wait_for_the_answer();
+        }
         self.after_the_saves()
+    }
+
+    /// The file the document is in, where the workbench has set it aside too.
+    fn document_file(&mut self) -> &mut Option<PathBuf> {
+        match &mut self.bench {
+            Some(bench) => &mut bench.project_path,
+            None => &mut self.project_path,
+        }
     }
 
     /// What a save came to: the document's file, its marker, and what the
@@ -525,19 +742,14 @@ impl Hani {
             }
             self.saves.failed.push((to.clone(), why));
         } else {
-            // The workbench has the document, and its file, aside.
-            let file = match &mut self.bench {
-                Some(bench) => &mut bench.project_path,
-                None => &mut self.project_path,
-            };
             match to {
                 SaveTo::File(path) => {
-                    *file = Some(path.clone());
+                    *self.document_file() = Some(path.clone());
                     self.recent.record(path);
                 }
                 // The recent list is of files; the shelf lists these, and
                 // has noted it.
-                SaveTo::Browser(_) => *file = None,
+                SaveTo::Browser(_) => *self.document_file() = None,
             }
             self.autosave.next_failure_is_news();
             if self.saves.waiting.is_empty() {
@@ -570,13 +782,17 @@ impl Hani {
     /// what was asked for is asked for again by whoever wants it with that
     /// known.
     pub(super) fn after_the_saves(&mut self) -> Task<Message> {
-        if self.saves.under_way() || self.shelf.asks() {
+        // A close waits for the saves left to themselves too.
+        if self.saves.under_way()
+            || self.shelf.asks()
+            || self.window_waiting_to_close().is_some() && self.saves.failed.is_empty()
+        {
             return Task::none();
         }
         let go_on = std::mem::take(&mut self.saves.go_on);
         let held = std::mem::take(&mut self.saves.held);
         let failed = std::mem::take(&mut self.saves.failed);
-        self.saves.close = super::close_waits::CloseWaits::Not;
+        self.saves.waits = super::save_waits::SaveWaits::Not;
         if !failed.is_empty() {
             // A change that waited for the save may have said its own words
             // since, and nobody has read these.
@@ -613,15 +829,20 @@ impl Hani {
     /// Keep `message` until the saves under way are answered, if it is one
     /// that waits for them; it is given back otherwise.
     pub(super) fn held_for_a_save(&mut self, message: Message) -> Option<Message> {
-        let waits = self.saves.under_way() || self.saves.owe_an_end() || self.shelf.asks();
+        let closes = self.window_closed_by(&message);
+        let waits = self.saves.under_way()
+            || self.saves.owe_an_end()
+            || self.shelf.asks()
+            || closes.is_some() && self.saves.any_left();
         if waits && waits_for_a_save(&message) {
             // The save may take long, or never be answered.
             if let Some(to) = self.saves.last_to() {
                 self.status = to.waiting_words();
+            } else if let Some(left) = self.saves.left.last() {
+                self.status = SaveTo::File(left.path.clone()).waiting_words();
             }
-            let closes = self.window_closed_by(&message);
             self.saves.held.push(message);
-            self.note_a_close_that_waits(closes);
+            self.note_what_waits(closes);
             return None;
         }
         Some(message)

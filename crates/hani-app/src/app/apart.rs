@@ -42,7 +42,7 @@ impl Hani {
                 Ok((apart, says)) => Ok((apart.meshed(ahead, progress.stretch(meshing))?, says)),
                 Err(why) => Err(why),
             };
-            let holds = divided.as_ref().map_or(0, |(apart, _)| apart.resident_bytes() as u64);
+            let holds = divided.as_ref().map_or(0, |(apart, _)| apart.charged());
             Some(Box::new(move |app: &mut Hani, _| match divided {
                 Ok((apart, says)) => {
                     app.make_room_to_change(holds);

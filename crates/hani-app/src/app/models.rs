@@ -275,8 +275,7 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8], room: ReadRoom) -> Result
     // What was read is what its first use makes, and is held as that.
     let field = extension == HANI;
     let fineness = (!field).then(|| fineness_bits(Fineness::Preview));
-    let ceiling = field.then_some(room.ceiling());
-    made().put(Key { hash: Hash::of(bytes), fineness, ceiling }, Arc::new(preview));
+    made().put(Key { hash: Hash::of(bytes), fineness }, Arc::new(preview));
     Ok(kept)
 }
 
@@ -309,6 +308,10 @@ pub(super) struct Ready {
     /// Which making this is, one number each, for what is drawn of it to
     /// be drawn again when another is in hand.
     pub serial: u64,
+    /// What the project a field was kept as is charged (`app/ceiling.rs`), and
+    /// 0 for a model made from a mesh and for a body lent, which are held to no
+    /// ceiling.
+    charged: u64,
 }
 
 impl Ready {
@@ -317,7 +320,7 @@ impl Ready {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let extent = volume.surface_bounds()?;
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(Self { volume, extent, meshed, serial })
+        Some(Self { volume, extent, meshed, serial, charged: 0 })
     }
 
     /// The fineness that sets this model down `half` from its middle, as
@@ -332,14 +335,11 @@ impl Ready {
 }
 
 /// What a made model is kept under: the exemplar's hash, and the fineness
-/// for one made from a mesh (nothing for a field, which is made one way),
-/// and the memory ceiling a field was read under, so that one read under a
-/// higher ceiling is not handed out under a lower (issue 557).
+/// for one made from a mesh (nothing for a field, which is made one way).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key {
     hash: Hash,
     fineness: Option<u32>,
-    ceiling: Option<u64>,
 }
 
 /// What has been made, the most lately wanted last, and its bytes, and
@@ -361,8 +361,14 @@ fn made() -> MutexGuard<'static, Made> {
 }
 
 impl Made {
-    fn get(&mut self, key: Key) -> Option<Arc<Ready>> {
-        let at = self.entries.iter().position(|(held, _, _)| *held == key)?;
+    /// What was made under `key`, where `ceiling` holds it: a field read under
+    /// a higher ceiling is not handed out under a lower (issue 557), and is
+    /// kept once, whatever ceilings it has been read under (issue 607).
+    fn get(&mut self, key: Key, ceiling: u64) -> Option<Arc<Ready>> {
+        let at = self
+            .entries
+            .iter()
+            .position(|(held, ready, _)| *held == key && ready.charged <= ceiling)?;
         let entry = self.entries.remove(at);
         let ready = entry.1.clone();
         self.entries.push(entry);
@@ -406,7 +412,7 @@ pub(super) fn times_made(hash: Hash) -> usize {
 /// `fineness`, for the tests.
 #[cfg(test)]
 pub(super) fn is_made(hash: Hash, fineness: Option<Fineness>) -> bool {
-    let key = Key { hash, fineness: fineness.map(fineness_bits), ceiling: None };
+    let key = Key { hash, fineness: fineness.map(fineness_bits) };
     made().entries.iter().any(|(held, _, _)| *held == key)
 }
 
@@ -439,12 +445,8 @@ pub(super) fn ready(
         (located, extension)
     };
     let field = extension == HANI;
-    let key = Key {
-        hash: located.hash,
-        fineness: (!field).then(|| fineness_bits(fineness)),
-        ceiling: field.then_some(room.ceiling()),
-    };
-    if let Some(ready) = made().get(key) {
+    let key = Key { hash: located.hash, fineness: (!field).then(|| fineness_bits(fineness)) };
+    if let Some(ready) = made().get(key, room.ceiling()) {
         return Ok(ready);
     }
     let bytes = located.at.bytes()?;
@@ -470,9 +472,11 @@ fn make(
         if bodies != 1 {
             return Err(format!("it holds {bodies} bodies, and a model is one"));
         }
+        let charged = hani_core::project::charged(&doc);
         let voxel = doc.voxel_size();
         let volume = std::mem::replace(doc.active_volume_mut(), Volume::new(voxel));
         return Ready::of(volume.shape_only(), false)
+            .map(|ready| Ready { charged, ..ready })
             .ok_or_else(|| "it has nothing in it to set down".to_string());
     }
     let mesh = hani_core::import::read_named(Path::new(&format!("model.{extension}")), bytes)

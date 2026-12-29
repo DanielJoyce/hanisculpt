@@ -187,9 +187,13 @@ enum PictureOf {
     Kept(Hash),
 }
 
-fn pictures() -> std::sync::MutexGuard<'static, HashMap<PictureOf, Handle>> {
-    static PICTURES: LazyLock<Mutex<HashMap<PictureOf, Handle>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The pictures drawn, each with the memory ceiling it was drawn under, or
+/// found to have none: a model kept as a project may be past another
+/// (`app/ceiling.rs`).
+type Drawn = HashMap<PictureOf, (Option<Handle>, u64)>;
+
+fn pictures() -> std::sync::MutexGuard<'static, Drawn> {
+    static PICTURES: LazyLock<Mutex<Drawn>> = LazyLock::new(Mutex::default);
     PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -214,7 +218,9 @@ pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
 }
 
 /// A model's picture, drawn the first time it is wanted and kept for the
-/// session by what the model is made of.
+/// session by what the model is made of. A kept model's is drawn again when
+/// the memory ceiling has changed, so that one the ceiling refuses to set down
+/// shows no picture, and shows it once the ceiling is raised (issue 607).
 fn picture(model: Model, room: ReadRoom) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
@@ -222,12 +228,15 @@ fn picture(model: Model, room: ReadRoom) -> Option<Handle> {
             PictureOf::Kept(library::library().find(library::Kind::Shape, name)?.hash)
         }
     };
-    if let Some(handle) = pictures().get(&key) {
-        return Some(handle.clone());
+    if let Some((handle, ceiling)) = pictures().get(&key)
+        && (matches!(key, PictureOf::BuiltIn(_)) || *ceiling == room.ceiling())
+    {
+        return handle.clone();
     }
-    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model, room)?);
-    pictures().insert(key, handle.clone());
-    Some(handle)
+    let handle = picture_pixels(model, room)
+        .map(|pixels| Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, pixels));
+    pictures().insert(key, (handle.clone(), room.ceiling()));
+    handle
 }
 
 /// Ask for a file to be a model, and keep it. `None` when the dialog is

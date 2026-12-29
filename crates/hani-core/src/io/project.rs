@@ -750,37 +750,105 @@ fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
     let censuses: Vec<(&Volume, VolumeStats)> =
         doc.bodies().map(|(_, volume)| (volume, volume.stats())).collect();
     for (_, stats) in &censuses {
-        // `mask_bricks` counts EVERY mask brick and `mask_dense_bricks` the
-        // subset carrying an array, so the uniform ones are the difference.
-        // Charging `mask_bricks` at the uniform rate on top of the dense rate
-        // would bill every dense mask brick twice. The paint likewise.
-        let uniform_masks = stats.mask_bricks.saturating_sub(stats.mask_dense_bricks);
-        for (of, dense, count) in [
-            (BrickOf::Field, true, stats.dense_bricks),
-            (BrickOf::Field, false, stats.uniform_bricks),
-            (BrickOf::Mask, true, stats.mask_dense_bricks),
-            (BrickOf::Mask, false, uniform_masks),
-        ] {
-            charge.bricks(of, dense, count as u64).map_err(|over| over.at(Charged::Bodies))?;
+        for (of, dense, count) in shape_rows(stats) {
+            charge.bricks(of, dense, count).map_err(|over| over.at(Charged::Bodies))?;
         }
     }
-    let paint = |charge: &mut Charge, stats: &VolumeStats, section: Section| {
-        let uniform = stats.paint_bricks.saturating_sub(stats.paint_dense_bricks);
-        charge
-            .bricks(BrickOf::Paint, true, stats.paint_dense_bricks as u64)
-            .and_then(|()| charge.bricks(BrickOf::Paint, false, uniform as u64))
-            .map_err(|over| over.at(Charged::Section(section)))
-    };
-    for (_, stats) in censuses.iter().filter(|(volume, _)| volume.layers().is_implicit()) {
-        paint(&mut charge, stats, Section::Paint)?;
-    }
-    for (volume, stats) in censuses.iter().filter(|(volume, _)| !volume.layers().is_implicit()) {
-        paint(&mut charge, stats, Section::Layers)?;
-        charge
-            .bricks(BrickOf::Paint, true, volume.most_composed())
-            .map_err(|over| over.at(Charged::Section(Section::Layers)))?;
+    let sections = [(true, Section::Paint), (false, Section::Layers)];
+    for (implicit, section) in sections {
+        let of_it = censuses.iter().filter(|(volume, _)| volume.layers().is_implicit() == implicit);
+        for (volume, stats) in of_it {
+            for (dense, count) in paint_rows(volume, stats) {
+                charge
+                    .bricks(BrickOf::Paint, dense, count)
+                    .map_err(|over| over.at(Charged::Section(section)))?;
+            }
+        }
     }
     Ok(charge.total())
+}
+
+/// The bricks of a body's field and mask, by what each is charged: the kind,
+/// whether it has an array, and how many there are.
+fn shape_rows(stats: &VolumeStats) -> [(BrickOf, bool, u64); 4] {
+    // `mask_bricks` counts EVERY mask brick and `mask_dense_bricks` the
+    // subset carrying an array, so the uniform ones are the difference.
+    // Charging `mask_bricks` at the uniform rate on top of the dense rate
+    // would bill every dense mask brick twice. The paint likewise.
+    let uniform_masks = stats.mask_bricks.saturating_sub(stats.mask_dense_bricks);
+    [
+        (BrickOf::Field, true, stats.dense_bricks as u64),
+        (BrickOf::Field, false, stats.uniform_bricks as u64),
+        (BrickOf::Mask, true, stats.mask_dense_bricks as u64),
+        (BrickOf::Mask, false, uniform_masks as u64),
+    ]
+}
+
+/// The bricks of a body's paint, its layers' among them, and the most a
+/// stack of layers is put together into: none for one plain layer.
+fn paint_rows(volume: &Volume, stats: &VolumeStats) -> [(bool, u64); 3] {
+    let uniform = stats.paint_bricks.saturating_sub(stats.paint_dense_bricks);
+    [
+        (true, stats.paint_dense_bricks as u64),
+        (false, uniform as u64),
+        (true, volume.most_composed()),
+    ]
+}
+
+/// What one body is charged, by what it holds: [`charged_body`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BodyCharge {
+    /// Its distance field.
+    pub field: u64,
+    pub mask: u64,
+    /// Its paint, every layer's, and the most they can be put together into.
+    pub paint: u64,
+}
+
+impl BodyCharge {
+    /// What the body adds to the document's charge.
+    pub fn total(self) -> u64 {
+        self.field.saturating_add(self.mask).saturating_add(self.paint)
+    }
+
+    /// The body without its mask, which grows with the space it covers where
+    /// the rest grows with the surface.
+    pub fn without_its_mask(self) -> u64 {
+        self.field.saturating_add(self.paint)
+    }
+}
+
+/// Several bodies' charges together, a folder's say.
+impl std::ops::AddAssign for BodyCharge {
+    fn add_assign(&mut self, other: Self) {
+        self.field = self.field.saturating_add(other.field);
+        self.mask = self.mask.saturating_add(other.mask);
+        self.paint = self.paint.saturating_add(other.paint);
+    }
+}
+
+/// What a body adds to what a document is charged ([`charged`]): the measure
+/// for whatever is about to make one, scale one or put one in (issue 607). A
+/// document is charged the sum of its bodies and nothing beside.
+pub fn charged_body(volume: &Volume) -> BodyCharge {
+    let stats = volume.stats();
+    let mut charge = BodyCharge::default();
+    for (of, dense, count) in shape_rows(&stats) {
+        let part = if of == BrickOf::Mask { &mut charge.mask } else { &mut charge.field };
+        *part = part.saturating_add(count.saturating_mul(of.bytes(dense)));
+    }
+    for (dense, count) in paint_rows(volume, &stats) {
+        charge.paint =
+            charge.paint.saturating_add(count.saturating_mul(BrickOf::Paint.bytes(dense)));
+    }
+    charge
+}
+
+/// What a mask adds to that, on its own: one made and not yet put on a body.
+pub fn charged_mask(mask: &MaskField) -> u64 {
+    let mut stats = VolumeStats::default();
+    mask.add_to_stats(&mut stats);
+    shape_rows(&stats).iter().map(|&(of, dense, count)| count.saturating_mul(of.bytes(dense))).sum()
 }
 
 /// What the document is charged, as the writer charges it, with no ceiling.
@@ -788,7 +856,8 @@ fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
 /// The one measure the memory ceiling is held to (issue 557): the growth
 /// guard ([`Document::growth_guard`]) starts from it, so a stroke, a layer
 /// or a body the guard admits is one [`write_under`] writes under the same
-/// ceiling. The arithmetic saturates, so there is no limit to pass.
+/// ceiling. The arithmetic saturates, so there is no limit to pass. One
+/// body's part of it is [`charged_body`].
 pub fn charged(doc: &Document) -> u64 {
     refuse_bytes(doc, u64::MAX).unwrap_or(u64::MAX)
 }

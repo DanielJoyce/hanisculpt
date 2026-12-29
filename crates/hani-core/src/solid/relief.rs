@@ -95,7 +95,7 @@ use crate::export::ExportMesh;
 use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Held, Volume, VoxelEdit};
-use crate::voxelise::{VoxeliseOptions, voxelise};
+use crate::voxelise::{MAX_IMPORT_BYTES, VoxeliseOptions, voxelise};
 
 /// The most texels along one side of a map. A stamp is a few dozen
 /// voxels across on the model, as [`crate::brush::alpha::MAX_ALPHA_SIZE`]
@@ -388,6 +388,7 @@ impl Level {
             coarsen_to_fit: false,
             refine_to_resolve: false,
             already_reserved: 0.0,
+            most_bytes: MAX_IMPORT_BYTES,
         };
         let (body, _) = voxelise(&mesh, &options).ok()?;
         let mut field = FieldRegion::new();

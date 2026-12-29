@@ -33,7 +33,7 @@ use contracts::{debug_ensures, debug_requires};
 use iced::Task;
 
 use super::Hani;
-use super::close_waits::PATIENCE;
+use super::save_waits::PATIENCE;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
 use crate::files::{Links, Replacement};
 use crate::message::Message;
@@ -297,10 +297,10 @@ impl Hani {
     pub(super) fn may_change_the_document(&self, message: &Message) -> bool {
         match message {
             Message::Frame => self.a_frame_may_change_the_document(),
-            Message::SaveAnswered | Message::CloseAnswered(_) => false,
+            Message::SaveAnswered | Message::WaitAnswered(_) => false,
             // Held until the saves are answered (`Hani::held_for_a_save`),
             // so that a close waits for a disk that does not answer where
-            // it can be called off (`app/close_waits.rs`), and not here.
+            // it can be called off (`app/save_waits.rs`), and not here.
             message if self.saves.under_way() && super::saving::waits_for_a_save(message) => false,
             Message::WindowClose => false,
             Message::Pointer(event) => !self.only_hovers(event),
@@ -347,6 +347,7 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::Tool;
+    use crate::app::adding::Insert;
     use crate::app::test_support::{
         HeldBack, Scratch, StuckDisk, busy_until_waited_for, centre_of_viewport,
         interval_and_pause_gone_by, painted_all_over, update, waited_for, with_ceiling,
@@ -673,8 +674,22 @@ mod tests {
 
     /// A ball dragged out on the model and set down.
     fn a_ball_set_down(app: &mut Hani, own_body: bool) {
-        let ball = crate::app::adding::Insert::Shape(hani_core::solid::Form::Ball);
-        update(app, Message::Add(crate::message::AddMessage::Chosen(Some(ball))));
+        set_down(app, Insert::Shape(hani_core::solid::Form::Ball), own_body);
+    }
+
+    /// The same of a model of the user's, a gear kept once for the tests.
+    fn a_model_set_down(app: &mut Hani, own_body: bool) {
+        use crate::app::models;
+        static GEAR: std::sync::OnceLock<crate::app::maps::MapName> = std::sync::OnceLock::new();
+        let gear = *GEAR.get_or_init(|| {
+            let obj = models::tests::gear_obj(12, 9.0, 12.0, 4.0);
+            models::keep("Gear of every door", obj.as_bytes(), "obj").expect("kept")
+        });
+        set_down(app, Insert::Model(gear), own_body);
+    }
+
+    fn set_down(app: &mut Hani, what: Insert, own_body: bool) {
+        update(app, Message::Add(crate::message::AddMessage::Chosen(Some(what))));
         update(app, Message::Add(crate::message::AddMessage::SeparateToggled(own_body)));
         crate::app::test_support::press(app, centre_of_viewport());
         let position = centre_of_viewport() + Vector::new(45.0, 10.0);
@@ -738,6 +753,22 @@ mod tests {
             gizmo.placement.scale = glam::Vec3::splat(1.2);
             app.rebake_gizmo();
         };
+        // Another part, clear of the ball that is there, and the parts found.
+        let in_two_parts: Does = |app| {
+            app.doc.active_volume_mut().seed_sphere(glam::Vec3::X * 16.0, 4.0);
+            app.remesh_dirty();
+            crate::app::test_support::look_for_parts(app);
+        };
+        let taken_apart: Does = |app| {
+            update(app, Message::BodySplitConfirmed);
+            settle_long_work(app);
+        };
+        let capped: Does = |app| {
+            let volume = app.doc.active_volume_mut();
+            hani_core::extract::mask_where(volume, |world| world.y > 3.0);
+        };
+        let extracted: Does =
+            |app| update(app, Message::Hollow(crate::message::HollowMessage::ExtractApplied));
         let nothing: Does = |_| {};
         for (what, ready, does) in [
             ("a fill of paint", nothing, painted),
@@ -749,6 +780,10 @@ mod tests {
             ("a mask's filter", filtering, filtered),
             ("a shape set down", nothing, |app| a_ball_set_down(app, false)),
             ("a shape set down as a body", nothing, |app| a_ball_set_down(app, true)),
+            ("a model set down", nothing, |app| a_model_set_down(app, false)),
+            ("a model set down as a body", nothing, |app| a_model_set_down(app, true)),
+            ("a body taken apart", in_two_parts, taken_apart),
+            ("a plate extracted", capped, extracted),
             ("a gizmo's bake", armed, baked),
             ("a gizmo's bake of a folder", armed_on_a_folder, baked),
         ] {

@@ -91,7 +91,7 @@ impl Hani {
         let bodies = self.bodies_under(folder);
         let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         let mut resident = 0usize;
-        let mut max_scale = f32::MAX;
+        let mut charged = hani_core::project::BodyCharge::default();
         for body in &bodies {
             let Some(volume) = self.doc.volume(*body) else {
                 continue;
@@ -100,9 +100,8 @@ impl Hani {
                 low = low.min(min);
                 high = high.max(max);
             }
-            let stats = volume.stats();
-            resident += size_of::<Volume>() + stats.resident_bytes;
-            max_scale = max_scale.min(self.largest_scale_that_fits(stats));
+            resident += size_of::<Volume>() + volume.stats().resident_bytes;
+            charged += hani_core::project::charged_body(volume);
         }
         if low.x > high.x {
             return Err("there is nothing in this folder to move".to_string());
@@ -115,10 +114,10 @@ impl Hani {
                 hani_core::DEFAULT_RECLAIM_BUDGET as f64 / (1024.0 * 1024.0),
             ));
         }
-        if self.doc_stats.resident_bytes as f64 + resident as f64 > self.ceiling as f64 {
-            return Err("moving this folder would hold more than the memory allows".to_string());
-        }
-        self.gizmo = Some(Gizmo::new(folder, low, high, max_scale.clamp(1.0, f32::MAX)));
+        self.room_to_hold_twice("this folder", charged.total())?;
+        // Of all of them together: they are scaled as one.
+        let max_scale = self.largest_scale_that_fits(charged);
+        self.gizmo = Some(Gizmo::new(folder, low, high, max_scale));
         self.refresh_gizmo();
         Ok(())
     }
@@ -156,7 +155,7 @@ impl Hani {
             };
             let mut baked = super::bake_placed(&base, gizmo.placement, route);
             baked.mark_where_it_was(stale);
-            self.make_room_to_change(baked.stats().resident_bytes as u64);
+            self.make_room_to_change(hani_core::project::charged_body(&baked).total());
             self.doc.replace_volume(body, baked);
             self.group_gizmo.bases.push((body, base));
             // Released and not forgotten: see `rebake_gizmo`.

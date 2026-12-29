@@ -38,7 +38,9 @@
 //!
 //! A picture is a few thousand voxels and a few thousand rays, and is
 //! made the first time its brush is drawn and kept by the brush's
-//! settings ([`Preset::key`]) for as long as the application runs. iced
+//! settings ([`Preset::key`]) for as long as the application runs. One of a
+//! model kept in the library is made again when the memory ceiling has
+//! changed, which may refuse the model or let it through. iced
 //! gives every image handle an identity of its own, so making one afresh
 //! on every draw would also upload it afresh on every draw.
 
@@ -484,14 +486,18 @@ pub(super) fn pixels(preset: &Preset, room: ReadRoom) -> Vec<u8> {
 /// The picture of a brush, as something to draw: made the first time it
 /// is asked for and kept. See the module documentation.
 pub(super) fn handle(preset: &Preset, room: ReadRoom) -> Handle {
-    static KEPT: LazyLock<Mutex<HashMap<String, Handle>>> = LazyLock::new(Mutex::default);
+    /// Each picture, with the memory ceiling it was made under.
+    static KEPT: LazyLock<Mutex<HashMap<String, (Handle, u64)>>> = LazyLock::new(Mutex::default);
     let key = preset.key();
+    let of_a_model = matches!(preset.add.map(|setup| setup.what), Some(Kind::Model(_)));
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(found) = kept.get(&key) {
+    if let Some((found, ceiling)) = kept.get(&key)
+        && (!of_a_model || *ceiling == room.ceiling())
+    {
         return found.clone();
     }
     let made = Handle::from_rgba(WIDTH as u32, HEIGHT as u32, pixels(preset, room));
-    kept.insert(key, made.clone());
+    kept.insert(key, (made.clone(), room.ceiling()));
     made
 }
 

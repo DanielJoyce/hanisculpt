@@ -21,6 +21,10 @@ mod in_browser;
 #[cfg(test)]
 mod closing;
 
+/// *New* and *Open*, on one.
+#[cfg(test)]
+mod going_on;
+
 /// An application with its tasks run, as the window's runtime runs them:
 /// what a task answers is sent back, and a window asked to close is noted.
 struct Running {
@@ -572,36 +576,57 @@ fn the_answer_reaches_a_document_put_aside_by_the_workbench() {
 }
 
 /// With no room under the memory ceiling for a copy that does not share its
-/// bricks, a save is waited for where it is asked for, so that nothing changes
-/// one: slower, and never past the ceiling.
+/// bricks, a save holds nobody at the press: its copy shares them all, until
+/// the first change, which waits until it is let go.
 #[test]
-fn with_no_room_for_a_copy_a_save_is_waited_for_at_the_press() {
+fn with_no_room_for_a_copy_a_save_is_waited_for_by_the_first_change() {
     let mut it = Running::new("save-in-place");
     let path = it.path.clone();
-    let charged = hani_core::project::charged(&it.app.doc);
+    let at_the_press = digest(&it.app);
+    let charged = charged(&it.app);
     with_ceiling(&mut it.app, charged * 2 - 1);
     it.app.write_autosave();
+    let waited_for = busy_until_waited_for(&it.app);
     it.save_to(&path);
-    assert!(!it.app.saves.under_way(), "the window went on with a copy past the ceiling");
-    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
-    assert!(path.is_file() && !it.app.unsaved && !wrote_a_net(&it.app));
-
-    with_ceiling(&mut it.app, charged * 2);
-    it.save_to(&path);
-    assert!(it.app.saves.under_way(), "with room for a copy it was waited for");
-
-    // Room for that copy and not for another beside it.
-    let second = it.folder.join("second.hani");
-    with_ceiling(&mut it.app, charged * 3 - 1);
-    it.save_to(&second);
-    assert!(!it.app.saves.under_way(), "the copy being written was not counted");
-    assert!(path.is_file() && second.is_file(), "{}", it.app.status);
+    assert!(!waited_for.load(Ordering::Acquire), "the press waited for the save");
+    assert!(it.app.saves.under_way(), "{}", it.app.status);
+    it.change();
+    assert!(waited_for.load(Ordering::Acquire), "a second document past the ceiling");
     it.run();
+    assert!(it.app.status.starts_with("saved "), "{}", it.app.status);
+    assert_eq!(in_file(&path), at_the_press, "the file has what was done after the press");
+    assert!(it.app.unsaved && !wrote_a_net(&it.app));
 }
 
-/// A change that the ceiling has no room for beside a save's copy waits for
-/// the save, which is never given up, and is made. What waited for the save
-/// goes on after it, with one save under way and with two.
+/// A change that waits for room waits until the save's copy is let go, and not
+/// for what the disk still has to do for the file (issue 747): the rest of the
+/// save here has the change made before it.
+#[test]
+fn a_change_waits_for_the_copy_and_not_for_the_disk() {
+    let mut it = Running::new("save-copy-let-go");
+    let path = it.path.clone();
+    let charged = charged(&it.app);
+    let (go, held) = std::sync::mpsc::channel();
+    // Not begun before the change waits for it, so the copy is there to wait
+    // for.
+    let waited_for = busy_until_waited_for(&it.app);
+    it.app.saves.held_once_written = Some(held);
+    it.save_to(&path);
+    with_ceiling(&mut it.app, charged);
+    it.change();
+    assert!(waited_for.load(Ordering::Acquire), "the change was made beside the copy");
+    assert_eq!(it.app.saves.copies_held(), 0);
+    // The thread is still held with its file written: one that waited for the
+    // rest of the save would have been let go by the thread's own patience.
+    assert!(go.send(()).is_ok(), "the change waited for the disk: {}", it.app.status);
+    assert!(it.app.saves.under_way(), "the answer was taken: {}", it.app.status);
+    it.run();
+    assert!(path.is_file() && !it.app.saves.under_way(), "{}", it.app.status);
+}
+
+/// A change that the ceiling has no room for beside the saves' copies waits
+/// until they are let go, and is made. The saves are never given up, and what
+/// waited for them goes on after them, with one under way and with two.
 #[test]
 fn a_change_with_no_room_beside_a_save_waits_for_it() {
     for saves in [1, 2] {
@@ -610,8 +635,6 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
         let second = it.folder.join("second.hani");
         let before = charged(&it.app);
         let at_the_press = digest(&it.app);
-        // Room for the copies, and for a second body with none of them.
-        with_ceiling(&mut it.app, before * (1 + saves) + before / 2);
         let waited_for = busy_until_waited_for(&it.app);
         it.save_to(&path);
         if saves == 2 {
@@ -619,17 +642,19 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
         }
         let id = iced::window::Id::unique();
         it.send(Message::CloseRequested(id));
-        assert!(it.app.saves.under_way(), "with room for the copies it was waited for");
         assert!(!waited_for.load(Ordering::Acquire), "the close waited for the save");
 
+        // Room for a second body with none of the copies.
+        with_ceiling(&mut it.app, before * 2 + before / 2);
         it.send(Message::BodyDuplicated);
         assert!(waited_for.load(Ordering::Acquire), "the copy was made beside the save's");
+        assert_eq!(it.app.saves.copies_held(), 0, "{saves} saves");
         assert!(charged(&it.app) > before, "the change was not made: {}", it.app.status);
+        assert!(it.app.unsaved && !it.closed && it.app.confirm.is_none());
+        it.run();
         assert!(!it.app.saves.under_way());
         assert_eq!(in_file(&path), at_the_press, "the save was given up");
         assert_eq!(second.is_file(), saves == 2);
-        assert!(it.app.unsaved && !it.closed);
-        it.run();
         assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)), "the close was forgotten");
     }
 }
@@ -651,7 +676,8 @@ fn a_hover_waits_for_no_save_and_a_stroke_does() {
             press(&mut it.app, position);
             assert!(it.app.drag.is_some(), "the fixture needs a stroke");
         }
-        busy_until_waited_for(&it.app);
+        let waited_for = busy_until_waited_for(&it.app);
+        let waited = || waited_for.load(Ordering::Acquire);
         // Not by its message, which would end the stroke.
         let saved = it.app.begin_save(it.path.clone());
         it.tasks.push_back(saved);
@@ -659,12 +685,10 @@ fn a_hover_waits_for_no_save_and_a_stroke_does() {
         with_ceiling(&mut it.app, no_room);
         update(&mut it.app, Message::Pointer(event));
         // Before the frame, which asks for a stroke under way too.
-        assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited at once");
+        assert_eq!(waited(), waits, "{what}: whether it waited at once");
         update(&mut it.app, Message::Frame);
         assert!(it.app.moves.is_empty(), "{what}: the move was not handled");
-        // Under way until its answer is taken, however soon it is written,
-        // and what waits for it takes the answer.
-        assert_eq!(!it.app.saves.under_way(), waits, "{what}: whether it waited");
+        assert_eq!(waited(), waits, "{what}: whether it waited");
         release(&mut it.app);
         it.app.autosave.writer.settle_or_fail();
         it.run();
@@ -674,24 +698,32 @@ fn a_hover_waits_for_no_save_and_a_stroke_does() {
 
 /// A save that a change waited for and that failed says so, over whatever the
 /// change said, and what waited for the save is not done, nor is what comes
-/// before it was told.
+/// before it was told. With a second save behind it the change takes the
+/// first one's answer itself.
 #[test]
 fn a_save_waited_for_by_a_change_can_fail() {
-    let mut it = Running::new("save-waited-for-fails");
-    let path = it.path.clone();
-    block_the_rename(&path);
-    let before = charged(&it.app);
-    with_ceiling(&mut it.app, before * 2 + before / 2);
-    it.save_to(&path);
-    it.send(Message::BodyDuplicated);
-    assert!(charged(&it.app) > before && !it.app.saves.under_way(), "{}", it.app.status);
-    let work = digest(&it.app);
-    it.send(Message::NewSculpt);
-    assert!(it.app.confirm.is_none(), "asked before the failure was told");
-    it.run();
-    assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
-    assert_eq!(digest(&it.app), work, "the document was let go");
-    assert!(it.app.unsaved);
+    for saves in [1, 2] {
+        let mut it = Running::new("save-waited-for-fails");
+        let path = it.path.clone();
+        block_the_rename(&path);
+        let before = charged(&it.app);
+        it.save_to(&path);
+        if saves == 2 {
+            let second = it.folder.join("second.hani");
+            it.save_to(&second);
+        }
+        with_ceiling(&mut it.app, before * 2 + before / 2);
+        it.send(Message::BodyDuplicated);
+        assert!(charged(&it.app) > before, "{}", it.app.status);
+        assert_eq!(it.app.saves.copies_held(), 0, "{saves} saves");
+        let work = digest(&it.app);
+        it.send(Message::NewSculpt);
+        assert!(it.app.confirm.is_none(), "asked before the failure was told");
+        it.run();
+        assert!(it.app.status.contains("could not replace "), "{}", it.app.status);
+        assert_eq!(digest(&it.app), work, "the document was let go");
+        assert!(it.app.unsaved);
+    }
 }
 
 /// The failure of a save stays on the status line until something else is

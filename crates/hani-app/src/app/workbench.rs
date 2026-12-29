@@ -87,9 +87,7 @@ impl Hani {
     /// (`app/saving.rs`), and so does work let go and not yet replaced
     /// (`app/let_go.rs`).
     pub(super) fn document_unsaved(&self) -> bool {
-        self.bench.as_ref().map_or(self.unsaved, |bench| bench.unsaved)
-            || self.saves.hold_a_change()
-            || self.let_go_of_a_change()
+        self.document_marked() || self.saves.hold_a_change() || self.let_go_of_a_change()
     }
 
     /// Whether the title bar marks what is on the screen as not saved.

@@ -423,6 +423,32 @@ fn a_model_s_picture_is_drawn_from_it() {
     );
 }
 
+/// A picture of a model kept as a project goes by the ceiling as it is now:
+/// not shown once the ceiling is under what the model is charged, shown again
+/// when it is raised, and drawn once for as long as it does not change. So is
+/// the picture on its brush's button, which is bare without it (issue 607).
+#[test]
+fn a_kept_model_s_pictures_follow_the_ceiling() {
+    let mut app = app();
+    new_brush(&mut app, "Pictured under a ceiling");
+    send(&mut app, ModelsMessage::BodyAdded);
+    let Some(Insert::Model(name)) = app.inserts.what else { panic!("the body was not added") };
+    let shown = |room| picture(Model::Kept(name), room).map(|handle| handle.id());
+    let high = shown(ROOMY).expect("a picture under the shipped ceiling");
+    assert_eq!(shown(ROOMY), Some(high), "the picture was drawn twice");
+    assert_eq!(shown(ReadRoom::under(1)), None, "a model past the ceiling shows its picture");
+    assert!(shown(ROOMY).is_some(), "raised again, the ceiling shows no picture");
+
+    let line = "Pictured = brush:Draw, add:ball";
+    let mut preset = super::super::presets::Presets::parse(line).list.remove(0);
+    let button = |preset: &Preset, room| super::super::swatch::handle(preset, room).id();
+    assert_eq!(button(&preset, ROOMY), button(&preset, ReadRoom::under(1)), "a shape is no model");
+    preset.add.as_mut().expect("an insert brush").what = super::super::adding::Kind::Model(name);
+    let high = button(&preset, ROOMY);
+    assert_eq!(button(&preset, ROOMY), high, "the button was drawn twice");
+    assert_ne!(button(&preset, ReadRoom::under(1)), high, "a refused model stays on the button");
+}
+
 /// The pictures to look at: a row of models, written where
 /// `HANI_DUMP_FRAMES` says as `models-<name>.png`, and a gear set down on
 /// the ball written there as `gear-on-the-ball.hani` for the offscreen

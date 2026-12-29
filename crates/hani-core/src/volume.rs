@@ -426,6 +426,16 @@ impl Freedom<'_> {
         self.slab.fill().map(|byte| mask::free(mask::resolved(byte, self.inverted)))
     }
 
+    /// [`Freedom::uniform`], with a brick that holds all its voxels read
+    /// through for whether they are one value. For a cut, which is made once
+    /// and does for a brick that is wholly free or wholly protected what it
+    /// does for no other (issue 394). **Not for a brush**: that asks for each
+    /// brick at every stamp, and would read 32 KB to be told no.
+    pub(crate) fn uniform_read_through(&self) -> Option<f32> {
+        let byte = self.slab.fill_read_through()?;
+        Some(mask::free(mask::resolved(byte, self.inverted)))
+    }
+
     /// The factor for one voxel of a brick that carries detail.
     #[inline]
     pub(crate) fn at(&self, index: usize) -> f32 {

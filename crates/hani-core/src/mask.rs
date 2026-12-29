@@ -316,12 +316,15 @@ impl MaskBrick {
     pub(crate) fn is_collapsible(&self) -> Option<u8> {
         match self {
             MaskBrick::Uniform(value) => Some(*value),
-            MaskBrick::Dense(data) => {
-                let first = data[0];
-                data.iter().all(|byte| *byte == first).then_some(first)
-            }
+            MaskBrick::Dense(data) => one_byte(data),
         }
     }
+}
+
+/// The byte every voxel of a brick holds, or `None` when they are not one.
+fn one_byte(data: &[u8; BRICK_VOXELS]) -> Option<u8> {
+    let first = data[0];
+    data.iter().all(|byte| *byte == first).then_some(first)
 }
 
 /// One body's mask.
@@ -392,6 +395,16 @@ impl MaskSlab<'_> {
             MaskSlab::Free => Some(UNMASKED),
             MaskSlab::Uniform(byte) => Some(*byte),
             MaskSlab::Dense(_) => None,
+        }
+    }
+
+    /// [`MaskSlab::fill`], with a brick that holds all its voxels read
+    /// through: a mask painted over the whole of one leaves it so until
+    /// [`MaskField::collapse`].
+    pub(crate) fn fill_read_through(&self) -> Option<u8> {
+        match self {
+            MaskSlab::Dense(data) => one_byte(data),
+            _ => self.fill(),
         }
     }
 }
@@ -764,7 +777,8 @@ impl MaskField {
     ///
     /// # The two parameters the plan did not have
     ///
-    /// `resident_bytes` is the whole DOCUMENT's, not this body's: the ceiling is
+    /// `charged` is what the whole DOCUMENT is charged
+    /// ([`crate::project::charged`]), not this body: the ceiling is
     /// document-wide, and a mask that fits beside its own body can still be the
     /// thing that pushes a five-body document over. `voxel_size` is the
     /// document's too. **A `MaskField` can derive neither** -- it holds bricks
@@ -778,12 +792,12 @@ impl MaskField {
     /// are held to.
     pub fn would_fit(
         &self,
-        extra: usize,
-        resident_bytes: usize,
+        extra: u64,
+        charged: u64,
         voxel_size: f32,
         ceiling: u64,
     ) -> Option<(String, f32)> {
-        let wanted = resident_bytes as f64 + extra as f64;
+        let wanted = charged as f64 + extra as f64;
         let ceiling = ceiling as f64;
         if wanted <= ceiling {
             return None;
@@ -864,9 +878,10 @@ impl MaskField {
     ///
     /// **What a global filter has to predict before it runs.** A filter needs
     /// the old mask while it writes the new one, and history then holds the old
-    /// one, so the peak is `field + 2 x mask` -- and `resident_bytes` already
-    /// counts one of those two. This is the other. See the caller's guard and
-    /// [`MaskField::would_fit`].
+    /// one, so the peak is `field + 2 x mask`: what the document is charged
+    /// ([`crate::project::charged`]) counts one of those two, and
+    /// [`crate::project::BodyCharge::mask`] is the other. See the caller's
+    /// guard and [`MaskField::would_fit`].
     pub fn bytes(&self) -> usize {
         self.bricks.values().map(MaskBrick::heap_bytes).sum::<usize>() + self.map_bytes()
     }
@@ -1296,7 +1311,7 @@ impl Across {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{MAX_DOCUMENT_BYTES, MAX_VOLUME_BYTES};
+    use crate::project::MAX_DOCUMENT_BYTES;
 
     fn cell(x: i32, y: i32, z: i32) -> IVec3 {
         IVec3::new(x, y, z)
@@ -1489,9 +1504,9 @@ mod tests {
     fn a_mask_over_the_ceiling_names_a_coarser_voxel_that_would_fit() {
         let mask = MaskField::default();
         // Four times the ceiling, so the square law wants twice the voxel size.
-        let resident = (MAX_VOLUME_BYTES * 4.0) as usize;
+        let charged = MAX_DOCUMENT_BYTES * 4;
         let (why, coarser) = mask
-            .would_fit(0, resident, 0.25, MAX_DOCUMENT_BYTES)
+            .would_fit(0, charged, 0.25, MAX_DOCUMENT_BYTES)
             .expect("four times the ceiling has to refuse");
         assert!(why.contains("24.0 GB"), "the message should name the cost: {why}");
         assert!(why.contains("0.515 mm"), "the message should name a coarser voxel: {why}");
@@ -1974,9 +1989,8 @@ mod tests {
     #[test]
     fn the_filter_refusal_fires_just_past_a_four_gibibyte_field() {
         let mask = MaskField::default();
-        let gibibyte = 1024.0 * 1024.0 * 1024.0;
-        let field = (4.0 * gibibyte) as usize;
-        // What a fully painted mask on that field costs, and what `resident`
+        let field = 4u64 << 30;
+        // What a fully painted mask on that field costs, and what `charged`
         // already counts one copy of.
         let painted = field / 4;
 

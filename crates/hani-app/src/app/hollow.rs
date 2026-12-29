@@ -187,7 +187,7 @@ impl Hani {
             let depth = self.doc.node(id)?.depth();
             Some((at + 1, depth))
         });
-        self.make_room_to_change(volume.stats().resident_bytes as u64);
+        self.make_room_to_change(hani_core::project::charged_body(&volume).total());
         let (at, id) = match placed {
             Some((at, depth)) => (at, self.doc.insert_body(at, depth, name, volume)),
             None => {

@@ -889,7 +889,7 @@ impl Message {
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
             | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
-            | Message::CloseAnswered(_)
+            | Message::WaitAnswered(_)
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)

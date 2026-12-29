@@ -448,9 +448,15 @@ pub struct Taken {
 }
 
 impl Resampled {
-    /// What the bodies hold, by the measure of [`Document::totals`].
-    pub fn resident_bytes(&self) -> usize {
-        self.bodies.iter().map(|(_, volume)| volume.stats().resident_bytes).sum()
+    /// What a document of these bodies is charged
+    /// ([`crate::project::charged`]).
+    pub fn charged(&self) -> u64 {
+        self.bodies.iter().map(|(_, volume)| crate::project::charged_body(volume).total()).sum()
+    }
+
+    /// The voxel size they are at.
+    pub fn voxel_size(&self) -> f32 {
+        self.voxel_size
     }
 }
 

@@ -18,7 +18,7 @@ use glam::Vec3;
 use hani_core::paint::catch::Coat;
 use hani_core::paint::field::Rgba;
 use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
-use hani_core::{Brush, BrushDirection, Stamp};
+use hani_core::{Brush, BrushDirection, PastCeiling, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
 
@@ -71,6 +71,10 @@ pub(super) struct PaintingState {
     /// levels of 255.
     pub fill_like: u8,
     pub(super) stroke: PaintStroke,
+    /// How many times a fill has been poured, taken or refused, for the
+    /// tests.
+    #[cfg(test)]
+    pub(super) pours: usize,
     /// Stamps waiting for the shape to be read. See `app/shape_reading.rs`.
     pub(super) waiting: super::shape_reading::Waiting,
     /// The layers block's gesture under way. See `app/layers.rs`.
@@ -106,6 +110,8 @@ impl Default for PaintingState {
             held_off: false,
             fill_like: USUAL_LIKENESS,
             stroke: PaintStroke::new(),
+            #[cfg(test)]
+            pours: 0,
             waiting: Default::default(),
             layers: Default::default(),
             rack: Default::default(),
@@ -136,30 +142,64 @@ impl PaintingState {
     }
 }
 
+/// What is on the brush: all that taking up a paint, a touch or a way of
+/// painting sets. Kept from before one is taken up and put back where the
+/// layer it wants is refused, so that what is in hand is always what a stroke
+/// would lay (issue 607).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct OnTheBrush {
+    colour: [u8; 3],
+    metal: super::layers::Metal,
+    varnish: bool,
+    finish: hani_core::paint::Finish,
+    touch: PaintTouch,
+    mode: PaintMode,
+}
+
 fn swatch_colour(colour: [u8; 3]) -> iced::Color {
     iced::Color::from_rgb8(colour[0], colour[1], colour[2])
 }
 
 impl Hani {
+    /// What is on the brush now.
+    pub(super) fn on_the_brush(&self) -> OnTheBrush {
+        OnTheBrush {
+            colour: self.painting.colour,
+            metal: self.painting.metal,
+            varnish: self.painting.varnish,
+            finish: self.painting.coats.varnish,
+            touch: self.touch.kind,
+            mode: self.painting.mode,
+        }
+    }
+
+    /// What was on the brush put back on it.
+    pub(super) fn put_back_on_the_brush(&mut self, was: OnTheBrush) {
+        self.painting.colour = was.colour;
+        self.painting.metal = was.metal;
+        self.painting.varnish = was.varnish;
+        self.painting.coats.varnish = was.finish;
+        self.touch.kind = was.touch;
+        self.painting.mode = was.mode;
+    }
+
     pub(super) fn painting_changed(&mut self, message: PaintingMessage) {
         match message {
             PaintingMessage::Colour(colour) => {
-                self.painting.colour = colour;
-                self.painting.metal = super::layers::Metal::No;
-                self.colour_taken();
+                self.take_up_colour(colour);
             }
             PaintingMessage::Channel(channel, level) => {
-                if let Some(slot) = self.painting.colour.get_mut(channel) {
+                let mut colour = self.painting.colour;
+                if let Some(slot) = colour.get_mut(channel) {
                     *slot = level;
                 }
-                self.painting.metal = super::layers::Metal::No;
-                self.colour_taken();
+                self.take_up_colour(colour);
             }
             PaintingMessage::Opacity(opacity) => {
                 self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
             }
             PaintingMessage::Mode(mode) => {
-                let before = (self.touch.kind, self.painting.mode);
+                let was = self.on_the_brush();
                 // What is lit is what is in hand: a layer chosen by hand, an
                 // undo or another body may have changed the layer under the
                 // brush since the touch was chosen (`Hani::touch_in_hand`).
@@ -188,7 +228,7 @@ impl Hani {
                     self.suit_the_layer_to_the_brush(None, None)
                 };
                 if refused {
-                    (self.touch.kind, self.painting.mode) = before;
+                    self.put_back_on_the_brush(was);
                     return;
                 }
                 self.varnish_left_or_kept();
@@ -304,11 +344,11 @@ impl Hani {
             self.painting.picking = false;
             return;
         }
-        let before = (self.touch.kind, self.painting.mode);
+        let was = self.on_the_brush();
         self.touch.kind = touch;
         self.painting.mode = self.mode_in_hand();
         if self.suit_the_layer_to_the_brush(None, None) {
-            (self.touch.kind, self.painting.mode) = before;
+            self.put_back_on_the_brush(was);
             return;
         }
         self.varnish_left_or_kept();
@@ -324,11 +364,10 @@ impl Hani {
             self.status = "nothing is painted there to take a colour from".to_string();
             return;
         }
-        self.painting.colour = [paint[0], paint[1], paint[2]];
-        self.painting.metal = super::layers::Metal::No;
+        // Said first, so that what the layer did is said over it.
         self.status =
             format!("took the colour {} {} {} from the model", paint[0], paint[1], paint[2]);
-        self.colour_taken();
+        self.take_up_colour([paint[0], paint[1], paint[2]]);
     }
 
     /// Lay one stamp of the stroke in colour. `coat` is the stroke's own
@@ -396,15 +435,35 @@ impl Hani {
         // What a fill adds is known once it has run, so it is poured under
         // the room beside a copy being written, and again if it was only the
         // copy that it had none for. See `app/ceiling.rs`.
+        // What the ceiling itself has no room for is refused as it stands: to
+        // run it over the body again would find the same (issue 747).
         let beside = Fill { room: self.room_beside_the_copies(), ..lines };
-        let mut filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, beside);
+        let mut filled = self.poured(point, pigment, like, beside);
         if let Ended::PastTheCeiling(past) = filled.ended {
             if past.bytes <= self.ceiling {
-                self.make_room_to_change(past.bytes - hani_core::project::charged(&self.doc));
+                self.make_room_to_change(past.bytes - self.charged());
+                filled = self.poured(point, pigment, like, lines);
+            } else {
+                let past = PastCeiling { ceiling: self.ceiling, ..past };
+                filled.ended = Ended::PastTheCeiling(past);
             }
-            filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, lines);
         }
         self.say_what_was_filled(filled);
+    }
+
+    /// One pour of the active body.
+    fn poured(
+        &mut self,
+        point: Vec3,
+        pigment: Pigment,
+        like: u8,
+        fill: hani_core::paint::fill::Fill,
+    ) -> hani_core::paint::fill::Filled {
+        #[cfg(test)]
+        {
+            self.painting.pours += 1;
+        }
+        self.doc.active_volume_mut().fill_colour(point, pigment, like, fill)
     }
 
     /// How alike to where it began the paint a fill runs through must be,
