@@ -31,7 +31,8 @@
 //! pixel, spins into a solid with no hole down its middle
 //! ([`stuck_to_the_axis`]); and a Freehand line with
 //! either end that near the axis is left open, however near its ends are,
-//! for the axis to close (`crate::sketch::OpenBeside`). The core's own
+//! for the axis to close, and so is one too small to have been a loop
+//! (`crate::sketch::OpenBeside`). The core's own
 //! snap, half a voxel, is the floor under this one when the view is far
 //! out.
 //!

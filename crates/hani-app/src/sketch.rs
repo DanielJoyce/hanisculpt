@@ -210,6 +210,11 @@ pub fn ends_meet(path: &[Vec2]) -> bool {
 /// arc drawn from the axis round and back to it has its ends a ball's
 /// width apart, within [`CLOSE_REACH_PX`] for a small one, and closed by
 /// its chord it would spin into a ring round a hole (issue 389).
+///
+/// One drawn a little further off stays open too, unless it is a loop: the
+/// pointer has been further than [`CLOSE_REACH_PX`] from where it began and
+/// come back (issue 412). The outline of a ball 28 pixels or less across
+/// never goes that far, and it is the axis that closes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenBeside {
     pub x: f32,
@@ -217,12 +222,14 @@ pub struct OpenBeside {
 }
 
 impl OpenBeside {
-    /// Whether either end of `path` is within the reach.
+    /// Whether either end of `path` is within the reach, or none of it is
+    /// further from its first point than the reach that closes it.
     fn holds_open(&self, path: &[Vec2]) -> bool {
-        [path.first(), path.last()]
-            .into_iter()
-            .flatten()
-            .any(|end| (end.x - self.x).abs() <= self.reach)
+        let (Some(first), Some(last)) = (path.first(), path.last()) else {
+            return true;
+        };
+        [first, last].into_iter().any(|end| (end.x - self.x).abs() <= self.reach)
+            || path.iter().all(|point| point.distance(*first) <= CLOSE_REACH_PX)
     }
 }
 
@@ -590,7 +597,8 @@ impl Sketcher {
                 }
                 // Ends within the reach close it, whether or not the pointer
                 // ever left the reach: a small loop is a small loop, and its
-                // chord of a few pixels says no side.
+                // chord of a few pixels says no side. Not so beside an axis,
+                // which closes what is open: see [`OpenBeside`].
                 let closed = closes && freehand_closes(&path, self.open_beside);
                 let sketch =
                     Sketch { shape: Shape::Freehand, knots: fitted(&path, closed), closed };

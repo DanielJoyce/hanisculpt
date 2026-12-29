@@ -897,14 +897,13 @@ impl MaskField {
     /// polarity, Shrink and Sharpen outward under inversion, where an absent
     /// brick resolves to [`PROTECTED`] rather than to nothing.
     pub fn filtered(&self, filter: MaskFilter, amount: f32) -> MaskField {
-        let amount = amount.clamp(0.0, 1.0);
         // An empty map is a constant field under either polarity -- stored 0
         // everywhere, resolving to 0 or to 255 -- and all four filters are the
         // identity on a constant. Nothing to walk and nothing to allocate.
         if self.bricks.is_empty() {
             return self.cleared(self.inverted);
         }
-
+        // Every brick held, and those round it.
         let mut wanted: FxHashSet<BrickCoord> = FxHashSet::default();
         wanted.reserve(self.bricks.len() * 2);
         for coord in self.bricks.keys() {
@@ -917,7 +916,19 @@ impl MaskField {
             }
         }
 
-        let coords: Vec<BrickCoord> = wanted.into_iter().collect();
+        self.filtered_at(&wanted.into_iter().collect::<Vec<_>>(), filter, amount)
+    }
+
+    /// [`MaskField::filtered`] in the bricks at `coords` and in no other: what
+    /// it holds there to the bit, and nothing elsewhere. What it costs goes
+    /// with those bricks and not with the mask (issue 405).
+    pub(crate) fn filtered_at(
+        &self,
+        coords: &[BrickCoord],
+        filter: MaskFilter,
+        amount: f32,
+    ) -> MaskField {
+        let amount = amount.clamp(0.0, 1.0);
         let built: Vec<(BrickCoord, MaskBrick)> = coords
             .par_iter()
             // One padded block per WORKER and not one per brick. It is 39,304

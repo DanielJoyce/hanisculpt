@@ -687,6 +687,17 @@ pub struct ViewFrame {
 }
 
 impl ViewFrame {
+    /// Where a sight line, an origin and a direction, meets the plane facing
+    /// the eye at `depth` along the view.
+    pub fn on_facing_plane(&self, (origin, ray): (Vec3, Vec3), depth: f32) -> Option<Vec3> {
+        let along = ray.dot(self.forward);
+        if along.abs() < 1.0e-6 {
+            return None;
+        }
+        let plane = self.eye + self.forward * depth;
+        Some(origin + ray * ((plane - origin).dot(self.forward) / along))
+    }
+
     /// Where the sight line from `origin` along `direction` is on the
     /// picture, or nothing for one that does not go into the view.
     pub fn picture(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {

@@ -63,7 +63,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::apron::ApronBuffer;
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, NARROW_BAND, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, brick_index};
 use crate::cavity::thin_voxels;
 use crate::clip::{ClipPlane, Cut};
 use crate::mask::{MaskBrick, MaskField, MaskFilter, PROTECTED, UNMASKED};
@@ -320,6 +320,33 @@ impl Volume {
                     if thin.has(voxel) {
                         *value = PROTECTED;
                     }
+                }
+                (coord, brick)
+            })
+            .collect();
+
+        // **The air beside a thin part is held with it**, as the mask's brush
+        // holds it: the surface is drawn with, and moved by, what the voxels
+        // either side of it hold. With the solid alone marked, the blur and
+        // the free air made a part three voxels thick half protected (issue
+        // 749). Two voxels of air, so that the first is whole after the blur.
+        // Only air: the solid beside a thin part is thick, and stays free.
+        let marked = self.mask().generated(built);
+        let round = marked.filtered(MaskFilter::Grow, 1.0).filtered(MaskFilter::Grow, 1.0);
+        let coords: Vec<BrickCoord> = round.brick_coords().collect();
+        let built: Vec<(BrickCoord, MaskBrick)> = coords
+            .par_iter()
+            .map(|&coord| {
+                let (thin, near) = (marked.slab(coord), round.slab(coord));
+                let mut brick = MaskBrick::dense_filled(UNMASKED);
+                let field = self.brick(coord);
+                for (voxel, value) in brick.make_dense().iter_mut().enumerate() {
+                    let air = match field {
+                        None => true,
+                        Some(Brick::Uniform(value)) => *value > 0.0,
+                        Some(Brick::Dense(values)) => values[voxel] > 0.0,
+                    };
+                    *value = if air { near.byte_at(voxel) } else { thin.byte_at(voxel) };
                 }
                 (coord, brick)
             })
@@ -629,7 +656,7 @@ fn smoothstep(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brick::{Brick, INSIDE, OUTSIDE};
+    use crate::brick::{INSIDE, OUTSIDE};
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp, Symmetry};
     use crate::mask::MaskField;
 
@@ -1040,6 +1067,55 @@ mod tests {
             })
             .count();
         assert!(middling > 100, "a thickness mask that never blurred: {middling} soft voxels");
+    }
+
+    /// **A thin part is held whole** (issue 749): a slanted fin three voxels
+    /// thick, a slanted rod four, each with every corner of every cell its
+    /// surface passes through whole, away from where it ends. With the solid
+    /// alone marked, the surface was drawn, and moved, at about half.
+    #[test]
+    fn a_thin_part_is_held_whole_and_a_thick_one_beside_it_is_free() {
+        let across = Vec3::new(0.4, 1.0, 0.3).normalize();
+        let fin = |at: Vec3| at.dot(across).abs() - 1.5 * VOXEL;
+        let rod = |at: Vec3| (at - at.dot(across) * across).length() - 2.0 * VOXEL;
+        for (name, thin) in [("fin", &fin as &(dyn Fn(Vec3) -> f32 + Sync)), ("rod", &rod)] {
+            let mut volume = Volume::new(VOXEL);
+            volume.edit_box(-Vec3::splat(12.0), Vec3::splat(12.0), |at, _| {
+                (thin(at) / VOXEL).clamp(INSIDE, OUTSIDE)
+            });
+            let mask = volume.generated_mask(MaskRecipe::Thickness { voxels: 6 });
+            let mut cells = 0;
+            for cell in cells_near_the_surface(&volume, NARROW_BAND) {
+                if cell.abs().max_element() as f32 * VOXEL > 8.0 {
+                    continue;
+                }
+                let corners = [0, 1, 2, 3, 4, 5, 6, 7]
+                    .map(|bits| cell + IVec3::new(bits & 1, bits >> 1 & 1, bits >> 2));
+                let inside = corners.iter().filter(|at| volume.sample_voxel(**at) < 0.0).count();
+                if inside == 0 || inside == 8 {
+                    continue;
+                }
+                cells += 1;
+                let least = corners.iter().map(|at| mask.at(*at)).min();
+                assert_eq!(least, Some(PROTECTED), "{name}: the cell at {cell}");
+            }
+            assert!(cells > 300, "{name}: {cells} cells of surface");
+        }
+
+        // A fin out of a block: the block's far faces have nothing.
+        let mut volume = Volume::new(VOXEL);
+        volume.edit_box(-Vec3::splat(14.0), Vec3::splat(14.0), |at, _| {
+            let block = (at + Vec3::Y * 5.0).abs().max_element() - 5.0;
+            let fin = (at.z.abs() - VOXEL).max(at.x.abs() - 5.0).max((at.y - 5.0).abs() - 6.0);
+            (block.min(fin) / VOXEL).clamp(INSIDE, OUTSIDE)
+        });
+        let mask = volume.generated_mask(MaskRecipe::Thickness { voxels: 6 });
+        let at = |place: Vec3| mask.at((place / VOXEL).round().as_ivec3());
+        assert_eq!(at(Vec3::new(0.0, 6.0, 0.0)), PROTECTED, "the fin");
+        for far in [Vec3::new(5.0, -5.0, 0.0), Vec3::new(0.0, -10.0, 0.0), Vec3::new(0.0, 0.0, 3.0)]
+        {
+            assert_eq!(at(far), UNMASKED, "the block at {far}");
+        }
     }
 
     // ------------------------------------------------------------ half-space

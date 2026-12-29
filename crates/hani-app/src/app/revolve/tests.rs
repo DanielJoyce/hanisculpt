@@ -677,6 +677,45 @@ fn a_ball_drawn_from_the_axis_and_back_is_solid() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// **A small ball drawn a little off the axis is solid too** (issue 412):
+/// its outline never goes further from where it began than the reach that
+/// closes a line, so it is no loop, and the axis closes it. From 5 pixels
+/// off, past the snap, it was spun round a hole. A loop that size out there
+/// and back, drawn further round than the reach, is a ring still.
+#[test]
+fn a_small_ball_drawn_a_little_off_the_axis_is_solid() {
+    let mut faults = Vec::new();
+    for radius in [8.0f32, 10.0, 12.0, 13.5] {
+        for off in [4.5f32, 5.0, 6.0, 8.0, -5.0, -8.0] {
+            for edit in [true, false] {
+                let (mut app, axis_x) = armed_with(edit);
+                let bodies = app.doc.body_count();
+                let mut arc = ball(axis_x, radius, off.abs(), off.abs());
+                if off < 0.0 {
+                    // Drawn up from its foot, on the other side.
+                    arc = arc.iter().rev().map(|(x, y)| (2.0 * axis_x - x, *y)).collect();
+                }
+                draw(&mut app, &arc);
+                let case = format!("r {radius} off {off} edit {edit}");
+                match spun(&mut app, edit, bodies) {
+                    Err(why) => faults.push(format!("{case}: nothing made: {why}")),
+                    Ok(()) => {
+                        let middle = made(&app).sample_world(app.camera.target);
+                        if middle >= 0.0 {
+                            faults.push(format!("{case}: outside at the middle, {middle:.2}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+
+    let (mut app, axis_x) = armed_with(true);
+    draw(&mut app, &round(axis_x + 40.0, 300.0, 16.0));
+    assert!(app.revolve_profile_drawn().expect("the loop is up").closed, "a loop 32 px across");
+}
+
 /// The cut's Freehand line still closes on its ends wherever it is drawn:
 /// the axis keeps only the revolve's open.
 #[test]
