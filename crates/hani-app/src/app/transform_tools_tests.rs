@@ -315,3 +315,20 @@ fn the_gizmo_under_the_axis_is_taken_up_and_not_put_down() {
     assert_eq!((app.tool, app.rail_lit()), (Tool::Transform, Rail::Transform));
     assert!(app.gizmo.is_some(), "the gizmo is lit and not up");
 }
+
+/// W and C with a part in hand put the part down for the gizmo and Part, as
+/// their buttons do: the mode took the part up again, and the line said the
+/// gizmo was up.
+#[test]
+fn a_tools_key_over_a_part_takes_the_tool_up() {
+    for (tool, rail) in [(Tool::Transform, Rail::Transform), (Tool::Part, Rail::Part)] {
+        let mut app = app();
+        enter(&mut app, Workspace::Transform);
+        take_up_the_box(&mut app);
+        update(&mut app, Message::ToolChanged(tool));
+        assert_eq!((app.tool, app.rail_lit()), (tool, rail), "{tool:?}: {}", app.status);
+        assert_eq!(app.gizmo.is_some(), tool == Tool::Transform, "{tool:?}: the gizmo");
+        update(&mut app, Message::RailChosen(Rail::Place));
+        assert_eq!(app.inserts.what, Some(a_box()), "{tool:?}: Place took another part up");
+    }
+}

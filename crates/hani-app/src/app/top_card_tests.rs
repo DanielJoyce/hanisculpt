@@ -143,3 +143,20 @@ fn the_question_is_over_a_snip_at_every_stage() {
         assert_eq!((app.top_card(), drawn(&app)), (Some(TopCard::Snip), snip), "stage {at}");
     }
 }
+
+/// Escape at a card is for the card, whether it goes or stays: what is in
+/// hand under it is there afterwards.
+#[test]
+fn escape_at_a_card_puts_nothing_down_under_it() {
+    for (card, stays) in
+        [(TopCard::Designer, true), (TopCard::BugReport, true), (TopCard::Orient, false)]
+    {
+        let mut app = app();
+        app.welcome = false;
+        update(&mut app, Message::Measure(crate::message::MeasureMessage::Armed(true)));
+        assert!(open(&mut app, card));
+        escape(&mut app);
+        assert!(app.measure.armed, "{card:?}: Escape put Measure down under it");
+        assert_eq!(app.top_card(), stays.then_some(card), "{card:?} after Escape");
+    }
+}

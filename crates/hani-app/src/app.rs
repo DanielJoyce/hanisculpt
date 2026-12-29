@@ -2739,6 +2739,13 @@ impl Hani {
         }
     }
 
+    /// Say it, if a push has noted it, and once.
+    fn say_a_body_went(&mut self) {
+        if std::mem::take(&mut self.let_a_body_go) {
+            self.status = LET_A_BODY_GO.to_string();
+        }
+    }
+
     /// Undo and redo both count as changes. Whoever asks for one has made
     /// room for it beside the copies being written (`app/ceiling.rs`): what
     /// every message passes, or `Hani::run_puck_button`.
@@ -3104,9 +3111,7 @@ impl Hani {
                 let kept = self.keep_to_the_mode(&before);
                 // A deleted body let go is said last, whatever the message
                 // said of itself after it filed its entry.
-                if std::mem::take(&mut self.let_a_body_go) {
-                    self.status = LET_A_BODY_GO.to_string();
-                }
+                self.say_a_body_went();
                 Task::batch([task, kept])
             }
             None => task,
@@ -3667,6 +3672,11 @@ impl Hani {
                 if self.pending_split.take().is_some() {
                     return Task::none();
                 }
+                // And which way up an import goes: declining to turn the model
+                // leaves it exactly as it was imported.
+                if self.orient_prompt.take().is_some() {
+                    return Task::none();
+                }
                 // And one card further down: Escape against a rename means
                 // "keep the old name", which is the harmless answer, and it
                 // must not also disarm the cut on its way past.
@@ -3770,11 +3780,6 @@ impl Hani {
                 self.menu = None;
                 self.top_menu = None;
                 self.cube_menu = None;
-                // Unlike `confirm` above, this one IS cleared: declining to
-                // turn the model is the safe answer and leaves it exactly as
-                // imported, where declining to answer "you have unsaved work"
-                // loses the work.
-                self.orient_prompt = None;
             }
             Message::FieldEdited(key, typed) => {
                 self.drafts.insert(key, typed);
@@ -3848,6 +3853,11 @@ impl Hani {
                 }
                 // Another tool than measuring and the axis, by whatever road.
                 self.put_measuring_down();
+                // Over a part in hand, which goes down for either, or the mode
+                // would take the part up again and leave the key dead.
+                if matches!(tool, Tool::Transform | Tool::Part) {
+                    self.put_the_part_down_for_a_tool();
+                }
                 if self.revolve.armed && self.tool == tool {
                     self.revolve_changed(crate::message::RevolveMessage::Armed(false));
                 }
