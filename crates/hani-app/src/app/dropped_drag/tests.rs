@@ -877,3 +877,29 @@ fn the_window_s_edge_with_nothing_held_is_nothing() {
     came_back(&mut app);
     assert!(app.drag.is_none(), "a key was taken for the pointer");
 }
+
+/// A finger's drag is not the pointer's: the pointer coming back into the
+/// window leaves it, and the finger's own lift ends it.
+#[test]
+fn a_finger_s_drag_does_not_end_as_the_pointer_comes_back() {
+    use crate::message::TouchPhase;
+    let mut app = holding(With::STROKES[0]);
+    let touch = |app: &mut Hani, phase, at: [f32; 2]| {
+        let position = iced::Vector::new(at[0], at[1]);
+        let size = row_tests::SIZE;
+        update(app, Message::Pointer(PointerEvent::Touch { finger: 1, phase, position, size }));
+    };
+    touch(&mut app, TouchPhase::Down, CENTRE);
+    for at in across() {
+        touch(&mut app, TouchPhase::Moved, at);
+    }
+    settle(&mut app);
+    assert!(app.drag.is_some(), "the finger draws nothing");
+    went(&mut app);
+    came_back(&mut app);
+    assert!(app.drag.is_some(), "the pointer ended the finger's drag");
+    touch(&mut app, TouchPhase::Up, end());
+    settle(&mut app);
+    assert!(app.drag.is_none());
+    assert_eq!(app.history.stats().undo_entries, 1);
+}

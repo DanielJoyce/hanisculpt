@@ -826,6 +826,26 @@ fn another_live_brush_chosen_mid_line_keeps_the_line() {
     assert_eq!(app.history.stats().undo_entries, 1, "not laid: {}", app.status);
 }
 
+/// A Freehand line for a cable, shorter than the reach in which its ends
+/// close, is told to be longer, and not that it encloses nothing.
+#[test]
+fn a_short_freehand_cable_is_told_to_be_longer() {
+    for length in [3.0, 5.0, 12.0] {
+        let mut app = brushing(Workspace::Sculpt);
+        let cable = Some(crate::app::adding::Insert::Laid);
+        update(&mut app, Message::Add(crate::message::AddMessage::Chosen(cable)));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Freehand))));
+        let (middle, _) = ball(&app);
+        pressed(&mut app, middle);
+        for step in 1..=4 {
+            moved(&mut app, middle + v(length * step as f32 / 4.0, 0.0));
+        }
+        released(&mut app);
+        assert_eq!(app.status, "no cable: draw a longer line", "{length} px");
+        assert_eq!(app.history.stats().undo_entries, 0, "{length} px");
+    }
+}
+
 // --- another body (issue 415) -------------------------------------------------------
 
 /// A second ball in front of the left of the first, the first in hand.

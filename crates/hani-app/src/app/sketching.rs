@@ -630,6 +630,9 @@ impl Hani {
         };
         match why {
             Undrawn::Click(_) | Undrawn::Short => format!("{refused}: {wanted}"),
+            // A stroke or a cable goes along the line, and need enclose
+            // nothing: a short Freehand line closes on itself by its length.
+            Undrawn::Empty if what == CutDrag::Stroke => format!("{refused}: {wanted}"),
             Undrawn::Empty => format!("{refused}: the shape encloses nothing"),
         }
     }

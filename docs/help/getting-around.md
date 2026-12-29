@@ -301,8 +301,8 @@ Rest the pointer on a button to see what it does.
     (or **Escape**) puts it away with nothing laid. Edit is off to begin
     with.
   - The line is laid on the body in hand, wherever it begins. A click
-    on another body with Line chosen takes that body up, as it does with
-    Drawn; with Polyline or Curve a click is a point.
+    on another body with Line chosen, or Freehand with a cable, takes
+    that body up, as it does with Drawn; with Polyline or Curve a click is a point.
   - Stroke is greyed for a brush that a line means nothing to: Move, a
     picture pressed once as a stamp (a row of them, with *Along*, is
     laid along the line), a part being added, and the paint brush's
