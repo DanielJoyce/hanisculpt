@@ -305,11 +305,7 @@ mod tests {
         // A brush of the palette other than the first, so coming back to
         // the first would not pass for coming back to it.
         drop(app.update(Message::Studio(StudioMessage::PresetChosen(3))));
-        let held = {
-            let now = app.preset_now(String::new());
-            let palette = app.studio.presets.palette();
-            Hani::lit(&palette, &now)
-        };
+        let held = { app.lit() };
         assert_eq!(held, Some(3));
         // The brush under the modes: what the rail lights when a mode is
         // put down again.
@@ -337,11 +333,7 @@ mod tests {
         }
         press(&mut app, Rail::Paint);
         press(&mut app, Rail::Brush);
-        let back = {
-            let now = app.preset_now(String::new());
-            let palette = app.studio.presets.palette();
-            Hani::lit(&palette, &now)
-        };
+        let back = { app.lit() };
         assert_eq!(back, Some(3), "Brush did not bring back the brush in hand");
     }
 

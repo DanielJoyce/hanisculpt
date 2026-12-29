@@ -75,6 +75,8 @@ use super::presets::Preset;
 use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
 use crate::message::PaintTouch;
 
+mod since_taken;
+
 /// Whose a radius, a falloff or a strength is: a tool, as a person would
 /// name one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,12 +162,15 @@ pub(crate) struct Owned {
     kept: Vec<(Owner, Own)>,
     /// Within [`Hani::retool`]: nothing is settled until it is done.
     held: bool,
+    /// What the numbers were when the brush in hand was taken up. See
+    /// `app/tool_own/since_taken.rs`.
+    first: Vec<since_taken::First>,
 }
 
 impl Owned {
     /// The table at the start, with the live numbers `of`'s.
     pub(crate) fn new(of: Owners) -> Self {
-        Self { of, kept: Vec::new(), held: false }
+        Self { of, kept: Vec::new(), held: false, first: Vec::new() }
     }
 
     /// `owner`'s numbers as last put away, if it has been in hand.
@@ -273,9 +278,17 @@ impl Hani {
     /// The radius brought out is held to what the document allows, which
     /// a file opened while it was kept may have made smaller.
     pub(super) fn settle_own(&mut self) {
+        if self.owned.held {
+            return;
+        }
+        self.settle_whose();
+        self.note_the_first();
+    }
+
+    fn settle_whose(&mut self) {
         let now = self.owners();
         let was = self.owned.of;
-        if now == was || self.owned.held {
+        if now == was {
             return;
         }
         let live = self.live_own();
@@ -373,6 +386,9 @@ impl Hani {
         let most = self.max_radius();
         for (_, own) in &mut self.owned.kept {
             own.radius = size(own.radius).clamp(MIN_RADIUS_MM, most);
+        }
+        for first in &mut self.owned.first {
+            first.radius = size(first.radius).clamp(MIN_RADIUS_MM, most);
         }
     }
 

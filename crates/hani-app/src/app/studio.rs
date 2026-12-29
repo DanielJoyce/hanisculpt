@@ -66,7 +66,7 @@ use super::Hani;
 use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
-use super::presets::{Place, Preset, Presets, StampOf};
+use super::presets::{Arriving, Place, Preset, Presets, StampOf, lines_of};
 use super::takes::Greyable;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
@@ -554,13 +554,17 @@ impl Hani {
     }
 
     /// Take in the brushes of the files that were picked: each is kept as
-    /// if it had been kept here, in a file of its own, in place of one of
-    /// the same name.
+    /// if it had been kept here, in a file of its own. None is kept over a
+    /// brush there is (issue 817): one that is the same in every setting is
+    /// passed over, and one that differs comes in under a name counted on
+    /// from its own. See `app/presets/new_name.rs`.
     fn brushes_imported(&mut self, read: Option<Vec<Result<(String, String), String>>>) {
         let Some(read) = read else {
             return;
         };
-        let (mut taken, mut refused): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let (mut came, mut refused): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let (mut renamed, mut there) = (0, 0);
+        let mut taken = self.studio.presets.taken(&self.places);
         for file in read {
             let (name, text) = match file {
                 Ok(read) => read,
@@ -569,27 +573,58 @@ impl Hani {
                     continue;
                 }
             };
-            let brushes = Presets::parse(&text).list;
+            let brushes: Vec<Preset> = lines_of(&text).collect();
             if brushes.is_empty() {
                 refused.push(format!("{} holds no brush", crate::files::shown(&name)));
             }
-            for brush in brushes {
+            for mut brush in brushes {
+                let shown = self.studio.presets.palette();
+                let on_the_palette = |name: &str| shown.iter().any(|(held, _)| held.name == name);
+                let read_as = brush.name.clone();
+                let new = match taken.arriving(&brush) {
+                    Arriving::There(name) if on_the_palette(&name) => {
+                        there += 1;
+                        continue;
+                    }
+                    // On the disk alone, kept by a second copy of the
+                    // application: on the palette it is new.
+                    Arriving::There(name) => {
+                        brush.name = name;
+                        false
+                    }
+                    Arriving::New(name) => {
+                        brush.name = name;
+                        true
+                    }
+                };
+                drop(shown);
                 if !self.studio.presets.put(brush.clone()) {
                     refused.push(format!("no room for {}", crate::files::shown(&brush.name)));
                     continue;
                 }
-                if let Err(why) = Presets::write(&self.places, &brush) {
+                if new && let Err(why) = Presets::write(&self.places, &brush) {
                     refused.push(why);
                 }
-                taken.push(crate::files::shown(&brush.name));
+                taken.add(&brush);
+                renamed += usize::from(brush.name != read_as);
+                came.push(crate::files::shown(&brush.name));
             }
         }
-        self.status = match (taken.len(), refused.first()) {
-            (0, Some(why)) => format!("no brush imported: {why}"),
-            (0, None) => "no brush imported".to_string(),
-            (count, None) => format!("imported {count}: {}", taken.join(", ")),
-            (count, Some(why)) => format!("imported {count}: {}; but {why}", taken.join(", ")),
+        let mut said = match came.len() {
+            0 => "no brush imported".to_string(),
+            count => format!("imported {count}: {}", came.join(", ")),
         };
+        if renamed > 0 {
+            said += &format!("; {renamed} renamed");
+        }
+        if there > 0 {
+            said += &format!("; {there} already here");
+        }
+        if let Some(why) = refused.first() {
+            said += if came.is_empty() && there == 0 { ": " } else { "; but " };
+            said += why;
+        }
+        self.status = said;
     }
 
     /// Put the palette at the pointer away, and say whether it was up: a
@@ -661,28 +696,21 @@ impl Hani {
         .settled()
     }
 
-    /// Which brush on the palette the brush in hand is, if it is one.
+    /// Which brush on the palette `now` is, if it is one, for a brush in
+    /// hand that was not taken up as any ([`Hani::lit`]).
     ///
     /// More than one may answer: Draw says nothing of its size, and a
     /// brush kept as Draw at two millimetres is Draw too. The one that
     /// says the most is the one that is lit, and the earlier of two that
     /// say as much.
-    pub(super) fn lit(palette: &[(&Preset, Place)], now: &Preset) -> Option<usize> {
+    pub(super) fn same_as(palette: &[(&Preset, Place)], now: &Preset) -> Option<usize> {
         let says = |preset: &Preset| {
             usize::from(preset.size_mm.is_some()) + usize::from(preset.strength.is_some())
         };
         palette
             .iter()
             .enumerate()
-            // Baked in or a body of its own is the mode's to say and not the
-            // brush's (`app/workspace.rs`), so it is not asked about.
-            .filter(|(_, (preset, _))| {
-                let mut asked = (*preset).clone();
-                if let (Some(add), Some(held)) = (asked.add.as_mut(), now.add.as_ref()) {
-                    add.separate = held.separate;
-                }
-                asked.is(now)
-            })
+            .filter(|(_, (preset, _))| preset.is(now))
             .max_by_key(|(index, (preset, _))| (says(preset), std::cmp::Reverse(*index)))
             .map(|(index, _)| index)
     }
@@ -746,6 +774,7 @@ impl Hani {
                     self.take_up(setup);
                 }
                 self.preset_numbers(&preset);
+                self.numbers_taken_up();
                 self.status = match missing {
                     Some(why) => format!("brush: {}, but {why}", preset.name),
                     None => format!("brush: {}", preset.name),
@@ -783,6 +812,11 @@ impl Hani {
                     return;
                 }
                 self.studio.presets.remove(&name);
+                // The one put back has the size in hand, as when it is
+                // taken up.
+                if self.kept_as.from.as_deref() == Some(name.as_str()) {
+                    self.numbers_taken_up();
+                }
                 let done = Presets::erase(&self.places, &name);
                 self.status = match (place, done) {
                     (Place::Changed, Ok(())) => format!("{name} is back as it came"),
@@ -989,34 +1023,22 @@ impl Hani {
         }
     }
 
-    /// What the brush in hand is called, for the panel's heading: its
-    /// name on the palette when it is one of those, and otherwise the
-    /// classic brush it goes by, marked as changed when it is not that
-    /// brush either.
+    /// What the brush in hand is called, for the panel's heading: the
+    /// kept brush it was taken up as, marked as changed while it differs,
+    /// which is the brush *Save* writes over (issue 325). For one of
+    /// another sort than that, a part taken up over a brush, the palette
+    /// brush it is, or what it adds.
     pub(super) fn live_brush_name(&self) -> String {
-        let now = self.preset_now(String::new());
-        let palette = self.studio.presets.palette();
-        if let Some(index) = Self::lit(&palette, &now) {
-            return palette[index].0.name.to_uppercase();
+        if let Some(taken) = self.taken_up() {
+            let name = taken.preset.name.to_uppercase();
+            return if taken.changed { format!("{name}, CHANGED") } else { name };
+        }
+        if let Some(index) = self.lit() {
+            return self.studio.presets.palette()[index].0.name.to_uppercase();
         }
         // Something to add that is none of the palette's: a copy of a
         // body, or a shape with settings of its own.
-        if let Some(adding) = self.adding_name() {
-            return adding;
-        }
-        if self.stamping() {
-            return "STAMP".to_string();
-        }
-        // A brush on the field that is none of the palette's is not the
-        // classic brush it goes by either, which is on the palette: it
-        // has amounts of its own, or a profile, a tip or a lead that one
-        // does not.
-        // Named for the brush it was taken up as. See `app/keeping.rs`.
-        if let Some((_, from, _)) = self.changed_from() {
-            return format!("{}, CHANGED", from.name.to_uppercase());
-        }
-        let family = self.brush.kind.label().to_uppercase();
-        if Actions::of(self.brush.kind).is_some() { format!("{family}, CHANGED") } else { family }
+        self.adding_name().unwrap_or_else(|| self.brush.kind.label().to_uppercase())
     }
 
     /// Lay one stamp of the field brush, and its mirrors.
@@ -1258,14 +1280,24 @@ impl Hani {
         )
     }
 
+    /// The brush *Forget this brush* under the grid means: the one in hand,
+    /// if it is the user's and the open workspace's grid shows it. In
+    /// Transform a sculpting brush is on no tile (issue 329).
+    pub(super) fn forgettable(&self) -> Option<usize> {
+        let palette = self.studio.presets.palette();
+        self.lit().filter(|index| {
+            palette[*index].1 != Place::Core
+                && self.offered().iter().any(|group| group.places.contains(index))
+        })
+    }
+
     /// The palette on the dock's Library: adding a brush, then each group
     /// of brushes in a block that folds, then forgetting the one lit.
     pub(super) fn palette_blocks(&self) -> Vec<Block<'_>> {
         let changed = |message: StudioMessage| Message::Studio(message);
-        let now = self.preset_now(String::new());
         let palette = self.studio.presets.palette();
-        let lit = Self::lit(&palette, &now);
-        let forgettable = lit.filter(|index| palette[*index].1 != Place::Core);
+        let forgettable = self.forgettable();
+        let keeps = self.keeps_here();
         // **Adding a brush is at the top, behind a button that says so.**
         // A brush is added in one of two ways: the one in hand, as it is set
         // up now, kept under a name; or brush files taken in from elsewhere.
@@ -1287,7 +1319,7 @@ impl Hani {
                 crate::ui::tip(
                     button(text("Keep").size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
-                        .on_press(changed(StudioMessage::PresetSaved)),
+                        .on_press_maybe(keeps.then(|| changed(StudioMessage::PresetSaved))),
                     "Keep the brush in hand as one of your own, under this name"
                 ),
             ]
@@ -1340,7 +1372,9 @@ impl Hani {
             .width(Length::Fill)
             .padding(theme::PAD_CHOICE)
             .style(if self.studio.adding { theme::tool_button_active } else { theme::tool_button })
-            .on_press(changed(StudioMessage::AddToggled)),
+            .on_press_maybe(
+                (keeps || self.studio.adding).then(|| changed(StudioMessage::AddToggled)),
+            ),
             "Keep the brush in hand as a brush of your own",
         );
         let mut panel = column![heading].spacing(theme::S1);
@@ -1403,9 +1437,8 @@ impl Hani {
         across: usize,
         own_across: usize,
     ) -> Vec<(super::offered::Group, Element<'_, Message>)> {
-        let now = self.preset_now(String::new());
         let palette = self.studio.presets.palette();
-        let lit = Self::lit(&palette, &now);
+        let lit = self.lit();
         let brush = |index: usize| {
             let (preset, place) = palette[index];
             // One kept under the name of one that came with the
@@ -2813,9 +2846,8 @@ mod tests {
 
     /// Which brush on the palette is lit.
     fn lit(app: &Hani) -> Option<String> {
-        let now = app.preset_now(String::new());
         let palette = app.studio.presets.palette();
-        Hani::lit(&palette, &now).map(|index| palette[index].0.name.clone())
+        app.lit().map(|index| palette[index].0.name.clone())
     }
 
     /// Choosing a brush sets up the whole brush at once, the classic
@@ -3901,8 +3933,8 @@ mod tests {
     }
 
     /// Brush files taken in are brushes kept: every brush of every file,
-    /// a pack's among them, in place of one of the same name, with a file
-    /// that is no brush said and not fatal.
+    /// a pack's among them, with a file that is no brush said and not
+    /// fatal. One whose name is taken: `keeping/import_tests.rs`.
     #[test]
     fn brush_files_are_taken_in() {
         let mut app = app();
@@ -3921,14 +3953,6 @@ mod tests {
         assert_eq!(app.studio.custom.map(|actions| actions.push), Some(-1.0));
         assert_eq!(app.brush.radius, 2.0);
         drop(app.palette_blocks());
-
-        // The same name again is the same brush, changed, and not a second.
-        let again = vec![Ok(("one.brush".to_string(), "Gouge = push:-0.5\n".to_string()))];
-        set(&mut app, StudioMessage::BrushImported(Some(again)));
-        assert_eq!(app.studio.presets.list.len(), 3);
-        assert_eq!(app.status, "imported 1: Gouge");
-        choose(&mut app, "Gouge");
-        assert_eq!(app.studio.custom.map(|actions| actions.push), Some(-0.5));
 
         // Nothing picked, and nothing in what was picked.
         let status = app.status.clone();

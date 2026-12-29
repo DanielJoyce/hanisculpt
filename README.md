@@ -731,7 +731,8 @@ true of it too, and what it adds is this.
   brush you keep is one small
   file in your data directory (`~/.local/share/hanisculpt/brushes` on
   Linux), so a brush can be handed to somebody else, and *Import*, behind
-  the same button, takes one in. Press **b** for the palette under the
+  the same button, takes one in, under a name with a number if another brush
+  has its name. Press **b** for the palette under the
   pointer. A picture of your own (PNG or JPEG), added from the picture
   picker for the stamp or the tip, is kept in your library beside your
   brushes (`~/.local/share/hanisculpt/library`), listed after the six that

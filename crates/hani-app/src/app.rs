@@ -2625,6 +2625,9 @@ impl Hani {
             log::warn!("{said}");
             app.status = said;
         }
+        // The first brush is in hand at the numbers it starts with, before
+        // a message can change them. See `app/tool_own/since_taken.rs`.
+        app.settle_own();
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
         // unprompted.
@@ -3182,6 +3185,7 @@ impl Hani {
                 self.kept_as.from = None;
                 self.kept_as.took_up();
                 self.inserts.put_away();
+                self.numbers_taken_up();
             }
             Message::FalloffChanged(curve) => {
                 self.brush.falloff = curve;
