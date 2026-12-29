@@ -192,7 +192,8 @@ Rest the pointer on a button to see what it does.
   *Smooth* touch, and not with those of Sculpt's Smooth. The
   paint brush taken up in Sculpt keeps numbers apart from the one in
   Paint. A tool you have not used yet starts at the size and falloff in
-  hand when you first pick it. The mask's falloff is its own, and choosing
+  hand when you first pick it: what the ring shows, which is the mask's
+  while the mask is up. The mask's falloff is its own, and choosing
   one with the mask in hand leaves the brush's Round alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
@@ -206,7 +207,9 @@ Rest the pointer on a button to see what it does.
   **S**, **[**, **]** and **U** do nothing; with a stamp pressed once
   **S**, **[** and **]** do nothing; and **U** does nothing where the
   strength is greyed. A press with the key held then does what the tool
-  does. With a cable in hand on Transform's Place, **S**, **[** and **]**
+  does. Held through a change of brush, the drag goes on from the new
+  brush's own number; with both held, the first has the pointer, and
+  letting go of one leaves the other. With a cable in hand on Transform's Place, **S**, **[** and **]**
   set its thickness, which the bar and the Space card show.
 - **What the tool in hand does not use is greyed**, on the bar over the
   view, on the Space card and in the Tool tab alike, says why when the
@@ -375,8 +378,8 @@ Rest the pointer on a button to see what it does.
   still under way when you switch ends there. None of this is kept when
   the application closes.
 - **A stroke interrupted is kept.** Another button pressed, another brush
-  or tool taken up, or a card such as Preferences opened while you are
-  still drawing ends the stroke where it is: what you drew stays, and one
+  or tool taken up, a falloff or a spacing changed, or a card such as
+  Preferences opened while you are still drawing ends the stroke where it is: what you drew stays, and one
   undo takes it back. Undo pressed in the middle of a stroke takes back
   that stroke. A shape or a cable still being dragged out is dropped
   instead, and undo pressed then drops it and takes back nothing else. A

@@ -138,7 +138,7 @@ walk! {
     Message::Radial(_) => Message::Radial(RadialMessage::Copies(4.0)),
     Message::BrushRadiusScaled(_) => Message::BrushRadiusScaled(1.1),
     Message::SizingStarted(_) => Message::SizingStarted(SizingTarget::Radius),
-    Message::SizingEnded => Message::SizingEnded,
+    Message::SizingEnded(_) => Message::SizingEnded(crate::app::SizingTarget::Radius),
     Message::DynamicRadiusToggled(_) => Message::DynamicRadiusToggled(true),
     Message::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift), .. } => Message::KeyPressed {
         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
@@ -229,7 +229,7 @@ walk! {
         eraser: false,
         tilt: glam::Vec2::ZERO,
     }),
-    Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, true),
+    Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, crate::pen::PenPress::Down),
     Message::PenButtonSet(..) =>
         Message::PenButtonSet(crate::pen::PenButton::Lower, crate::pen::PenAction::Right),
     Message::PressureToggled(_) => Message::PressureToggled(true),
@@ -432,7 +432,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::KeyPressed { .. }
                 | Message::MenuClosed
                 | Message::ToolChanged(_)
-                | Message::SizingEnded
+                | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
                 | Message::SaveAnswered
@@ -485,7 +485,7 @@ fn what_keeps_the_rename_open() {
             Message::BodyRenameEdited(_)
                 | Message::KeyPressed { .. }
                 | Message::MenuClosed
-                | Message::SizingEnded
+                | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
@@ -812,7 +812,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::Redo
                 | Message::MenuClosed
                 | Message::SizingStarted(_)
-                | Message::SizingEnded
+                | Message::SizingEnded(_)
                 | Message::BrushRadiusScaled(_)
                 | Message::BrushRadiusChanged(_)
                 | Message::BrushStrengthChanged(_)

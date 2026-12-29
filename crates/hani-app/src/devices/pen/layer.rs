@@ -38,7 +38,7 @@ use iced::advanced::{Clipboard, Shell, Widget};
 use iced::time::Instant;
 use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse, window};
 
-use super::{Action, PenButton, PenInput, Routing, Step};
+use super::{Action, PenButton, PenInput, PenPress, Routing, Step};
 use crate::tablet::PenState;
 
 /// `content`, taking a pen as it takes a mouse.
@@ -53,7 +53,7 @@ pub fn layer<'a, Message, Theme, Renderer>(
     scale: f32,
     on_sample: fn(PenState) -> Message,
     routing: Routing,
-    on_button: fn(PenButton, bool) -> Message,
+    on_button: fn(PenButton, PenPress) -> Message,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -79,7 +79,7 @@ struct PenLayer<'a, Message, Theme, Renderer> {
 /// mouse's.
 struct Hands<Message> {
     routing: Routing,
-    on_button: fn(PenButton, bool) -> Message,
+    on_button: fn(PenButton, PenPress) -> Message,
 }
 
 impl<Message> Clone for Hands<Message> {
@@ -481,6 +481,7 @@ where
 #[cfg(debug_assertions)]
 #[cfg(test)]
 mod tests {
+    use super::super::DeviceButtons;
     use glam::Vec2;
     use iced::advanced::clipboard;
     use iced::{Point, Theme};
@@ -501,14 +502,14 @@ mod tests {
         /// By the overlay.
         Over(mouse::Event),
         /// A button that is not a mouse's.
-        Button(PenButton, bool),
+        Button(PenButton, PenPress),
     }
 
     fn sample(state: PenState) -> Said {
         Said::Sample(state.pressure)
     }
 
-    fn button_said(button: PenButton, pressed: bool) -> Said {
+    fn button_said(button: PenButton, pressed: PenPress) -> Said {
         Said::Button(button, pressed)
     }
 
@@ -996,7 +997,7 @@ mod tests {
     fn routed(change: impl FnOnce(&mut PenButtons)) -> Routing {
         let mut buttons = PenButtons::default();
         change(&mut buttons);
-        Routing { buttons, trying: false }
+        Routing { buttons, does: DeviceButtons::Act }
     }
 
     /// One frame of a fresh interface, with nothing of a mouse.
@@ -1042,7 +1043,10 @@ mod tests {
         let said = frame_of(routing, Element::new(Probe));
         assert_eq!(
             buttons_said(&said),
-            [Said::Button(PenButton::Lower, true), Said::Button(PenButton::Lower, false)]
+            [
+                Said::Button(PenButton::Lower, PenPress::Down),
+                Said::Button(PenButton::Lower, PenPress::Up)
+            ]
         );
         assert_eq!(mouse_buttons(&said), [], "{said:?}");
     }
@@ -1067,7 +1071,7 @@ mod tests {
     #[test]
     fn with_preferences_up_every_button_is_said_as_itself_and_none_is_a_mouses() {
         forget();
-        let routing = Routing { buttons: PenButtons::default(), trying: true };
+        let routing = Routing { buttons: PenButtons::default(), does: DeviceButtons::Light };
         pose(100.0, 120.0, 0.0);
         say(Raw::Frame);
         press(STYLUS, true);
@@ -1080,12 +1084,12 @@ mod tests {
         assert_eq!(
             buttons_said(&said),
             [
-                Said::Button(PenButton::Lower, true),
-                Said::Button(PenButton::Upper, true),
-                Said::Button(PenButton::Pad(2), true),
-                Said::Button(PenButton::Lower, false),
-                Said::Button(PenButton::Upper, false),
-                Said::Button(PenButton::Pad(2), false),
+                Said::Button(PenButton::Lower, PenPress::Under(DeviceButtons::Light)),
+                Said::Button(PenButton::Upper, PenPress::Under(DeviceButtons::Light)),
+                Said::Button(PenButton::Pad(2), PenPress::Under(DeviceButtons::Light)),
+                Said::Button(PenButton::Lower, PenPress::Up),
+                Said::Button(PenButton::Upper, PenPress::Up),
+                Said::Button(PenButton::Pad(2), PenPress::Up),
             ]
         );
         assert_eq!(mouse_buttons(&said), [], "{said:?}");
@@ -1101,7 +1105,11 @@ mod tests {
             say(Raw::Frame);
             press(STYLUS, true);
             let said = frame_of(routing, Element::new(Covered));
-            assert_eq!(buttons_said(&said), [Said::Button(PenButton::Lower, true)], "at {x}");
+            assert_eq!(
+                buttons_said(&said),
+                [Said::Button(PenButton::Lower, PenPress::Down)],
+                "at {x}"
+            );
             assert!(
                 !said.iter().any(|said| matches!(
                     said,
@@ -1124,7 +1132,7 @@ mod tests {
         say(Raw::Pad { index: 0, pressed: true });
         let probe = || Element::new(Probe);
         let said = frame_routed(probe(), 1.0, routing, &mut cache, &[], mouse, Instant::now());
-        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Pad(0), true)]);
+        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Pad(0), PenPress::Down)]);
         let click = [Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))];
         let said = frame_routed(probe(), 1.0, routing, &mut cache, &click, mouse, Instant::now());
         assert_eq!(
@@ -1167,11 +1175,14 @@ mod tests {
         assert_eq!(buttons_said(&said), []);
 
         press(STYLUS2, true);
-        let said = frame(Routing { trying: true, ..Routing::default() });
-        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, true)]);
+        let said = frame(Routing { does: DeviceButtons::Light, ..Routing::default() });
+        assert_eq!(
+            buttons_said(&said),
+            [Said::Button(PenButton::Upper, PenPress::Under(DeviceButtons::Light))]
+        );
         press(STYLUS2, false);
         let said = frame(Routing::default());
-        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, false)]);
+        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, PenPress::Up)]);
         assert_eq!(mouse_buttons(&said), [], "a release of a press that was no mouse's");
     }
 }

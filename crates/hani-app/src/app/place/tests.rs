@@ -229,7 +229,7 @@ fn drag(app: &mut Hani, what: SizingTarget) -> bool {
         update(app, Message::Frame);
         assert_eq!(app.cursor, Some(at), "the move was not taken in");
     }
-    update(app, Message::SizingEnded);
+    update(app, Message::SizingEnded(what));
     owned
 }
 

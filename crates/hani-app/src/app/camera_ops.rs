@@ -349,7 +349,6 @@ impl Hani {
         // exceed the history budget on any real model, and it is not needed:
         // turning back is the undo, and it is exact.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.rebuild_everything();
         self.refresh_overlay();
 

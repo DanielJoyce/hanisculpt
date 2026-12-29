@@ -233,7 +233,7 @@ fn what_the_rows_come_to() {
         drag(&mut app, &points, per_frame);
         let laid = digest(&app);
         assert_ne!(fresh, laid, "{name}: the drag laid nothing");
-        println!("{laid:016x}  {} undo  {name}", app.history_stats.undo_entries);
+        println!("{laid:016x}  {} undo  {name}", app.history.stats().undo_entries);
     }
 }
 
@@ -276,7 +276,7 @@ fn every_stamp_of_a_row_is_meshed_in_the_frame_it_is_laid_in() {
         for _ in 0..4 {
             update(&mut app, Message::Frame);
         }
-        assert_eq!(app.history_stats.undo_entries, 1, "{per_frame} moves a frame laid no row");
+        assert_eq!(app.history.stats().undo_entries, 1, "{per_frame} moves a frame laid no row");
         assert_eq!(
             left, 0,
             "{per_frame} moves a frame: {left} frames of {frames} left a stamp laid and not \

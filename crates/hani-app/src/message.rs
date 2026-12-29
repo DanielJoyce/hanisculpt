@@ -1644,7 +1644,7 @@ pub enum Message {
     /// and `u`: the fast path for radius in every sculpting tool is a drag
     /// against a live ring, not a slider in a panel.
     SizingStarted(SizingTarget),
-    SizingEnded,
+    SizingEnded(SizingTarget),
     /// Whether the radius tracks the model's size (ZBrush calls it Dynamic)
     /// rather than staying a fixed number of millimetres.
     DynamicRadiusToggled(bool),
@@ -1765,10 +1765,10 @@ pub enum Message {
     /// How the pen was held at the step whose pointer event comes next,
     /// from the compositor. See `pen.rs` and `app/pen.rs`.
     PenSample(crate::tablet::PenState),
-    /// A button of the pen or of the tablet pressed (`true`) or let go, that
-    /// is not a mouse button: set to something else, or pressed with
+    /// A button of the pen or of the tablet pressed or let go, that is not a
+    /// mouse button: set to something else, or pressed with
     /// Preferences up. See `pen/buttons.rs` and `app/pen_buttons.rs`.
-    PenButton(crate::pen::PenButton, bool),
+    PenButton(crate::pen::PenButton, crate::pen::PenPress),
     /// What a button of the pen or the tablet is set to, from its row in
     /// Preferences.
     PenButtonSet(crate::pen::PenButton, crate::pen::PenAction),
