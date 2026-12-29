@@ -520,13 +520,6 @@ impl Hani {
             self.refresh_overlay();
             return;
         };
-        if !sketch.spans(CLICK_SLOP_PX) {
-            // A click is not a cut. Without this, taking the tool up and
-            // clicking once would take an arbitrary half of the model away.
-            self.status = format!("{verb} cancelled: draw a line across the model");
-            self.refresh_overlay();
-            return;
-        }
 
         // **Part keeps both sides, and keys them.** One whole plane through
         // one body, so neither the cap nor the mirror applies to it.

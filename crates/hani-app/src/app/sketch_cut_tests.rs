@@ -914,7 +914,7 @@ fn a_loop_that_encloses_nothing_cuts_nothing() {
             assert!(shown.closed, "{case} flip {flip}: the loop did not close");
             assert!(shown.region.is_empty(), "{case} flip {flip}: shaded {:?}", agreement);
             assert_eq!(
-                app.status, "cut cancelled: draw a line across the model",
+                app.status, "cut cancelled: the shape encloses nothing",
                 "{case} flip {flip}"
             );
             assert!(!app.unsaved, "{case} flip {flip}: the document was changed");

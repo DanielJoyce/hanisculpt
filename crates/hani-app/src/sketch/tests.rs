@@ -63,11 +63,11 @@ fn a_click_is_not_a_sketch() {
         sketcher.moved(v(12.0, 11.0), false);
         let event = sketcher.release(v(12.0, 11.0), t0, false, false, true, SLOP);
         if matches!(shape, Shape::Line | Shape::Freehand) {
-            assert_eq!(event, Event::Refused, "{shape:?}");
+            assert_eq!(event, Event::Refused(Undrawn::Click(v(10.0, 10.0))), "{shape:?}");
             assert!(!sketcher.is_up());
         } else {
             // One point placed; Enter finds too few.
-            assert_eq!(sketcher.enter(false, SLOP), Event::Refused, "{shape:?}");
+            assert_eq!(sketcher.enter(false, SLOP), Event::Refused(Undrawn::Short), "{shape:?}");
         }
     }
 }

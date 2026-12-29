@@ -250,7 +250,7 @@ impl Message {
             // the messages there are, and what every held thing waits
             // through. Every event of the pointer keeps a gizmo armed: the
             // gesture itself, and the camera moves made round it.
-            Message::Frame | Message::Pointer(PointerEvent::Moved { .. }) => Class {
+            Message::Frame | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Left | PointerEvent::Entered) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,

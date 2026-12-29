@@ -774,38 +774,243 @@ fn the_strip_is_not_shown_where_the_click_is_not_the_brush_s() {
 }
 
 /// **A line whose brush went while its button was held is not laid**: Move
-/// chosen by its key mid-line, the release says so and leaves the body as
-/// it was.
+/// chosen by its key mid-line drops the line and its drag there and then,
+/// and the moves and the release after it do nothing (issue 406).
 #[test]
 fn a_line_whose_brush_went_is_not_laid() {
     let mut app = stroking(Workspace::Sculpt, Shape::Line);
     let before = body_bytes(&app);
     let (from, to) = across(&app);
     pressed(&mut app, from);
-    moved(&mut app, to);
+    moved(&mut app, from.lerp(to, 0.5));
     update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-    assert!(app.sketch.sketcher.is_up(), "the line went while its button was held");
+    assert!(sketch_gone(&app), "the line stayed up");
+    assert!(app.drag.is_none(), "a drag is held");
+    moved(&mut app, to);
     released(&mut app);
     assert!(body_bytes(&app) == before, "Move was laid along the line");
-    assert!(app.drag.is_none(), "a drag is held");
-    assert!(sketch_gone(&app), "the line stayed up");
-    assert_eq!(app.status, "no stroke: the brush was put down");
+    assert_eq!(app.history.stats().undo_entries, 0);
 }
 
-/// **A shape chosen while the line's button is held keeps the line**, as
-/// the cut's does: the release lays what was drawn.
+/// **A shape chosen while the line's button is held drops the line**, and
+/// nothing is laid; the same shape chosen again is no change, and keeps it.
 #[test]
-fn a_shape_chosen_mid_line_keeps_the_line() {
+fn a_shape_chosen_mid_line_drops_the_line() {
+    for (shape, kept) in [(Some(Shape::Polyline), false), (None, false), (Some(Shape::Line), true)]
+    {
+        let mut app = stroking(Workspace::Sculpt, Shape::Line);
+        let before = body_bytes(&app);
+        let (from, to) = across(&app);
+        pressed(&mut app, from);
+        moved(&mut app, from.lerp(to, 0.5));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(shape)));
+        assert_eq!(app.sketch.sketcher.is_up(), kept, "{shape:?}");
+        assert_eq!(app.drag.is_some(), kept, "{shape:?}");
+        moved(&mut app, to);
+        released(&mut app);
+        assert_eq!(before.field != body_bytes(&app).field, kept, "{shape:?}: {}", app.status);
+    }
+}
+
+/// Another brush that a line can be laid with, chosen mid-line by its key,
+/// keeps the line, as it does with the button up: the line is laid with it.
+#[test]
+fn another_live_brush_chosen_mid_line_keeps_the_line() {
     let mut app = stroking(Workspace::Sculpt, Shape::Line);
-    let before = body_bytes(&app);
     let (from, to) = across(&app);
     pressed(&mut app, from);
-    moved(&mut app, from.lerp(to, 0.5));
-    update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
-    assert!(app.sketch.sketcher.is_up(), "the line went with the shape chosen");
     moved(&mut app, to);
+    update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+    assert!(app.drag.is_some(), "the drag went with the brush");
     released(&mut app);
-    assert!(before.field != body_bytes(&app).field, "the line was not laid: {}", app.status);
+    assert_eq!(app.history.stats().undo_entries, 1, "not laid: {}", app.status);
+}
+
+// --- another body (issue 415) -------------------------------------------------------
+
+/// A second ball in front of the left of the first, the first in hand.
+/// Its node, and the pixel in the middle of it.
+fn beside(app: &mut Hani) -> (hani_core::NodeId, Vec2) {
+    let first = app.doc.active();
+    let at = Vec3::new(-0.6 * MODEL_RADIUS_MM, 0.0, 1.1 * MODEL_RADIUS_MM);
+    let mut volume = hani_core::Volume::new(app.doc.voxel_size());
+    volume.seed_sphere(at, 0.25 * MODEL_RADIUS_MM);
+    volume.mark_everything_dirty();
+    let second = app.doc.add_body("Beside", volume);
+    app.publish_visibility();
+    app.select_body(first);
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let pixel = super::measure::to_pixels(&app.camera, at, size).expect("off the view");
+    // The view's size is known from the pointer.
+    moved(app, pixel);
+    update(app, Message::Frame);
+    assert_eq!(app.pick(pixel).map(|(body, _)| body), Some(second), "not in front");
+    assert_eq!(app.doc.active(), first);
+    (second, pixel)
+}
+
+/// **A line that begins over another body is laid on the one in hand**,
+/// drawn and released or applied from Edit, and as one undo entry; the
+/// other is not chosen and not touched.
+#[test]
+fn a_line_that_begins_over_another_body_is_laid_on_the_one_in_hand() {
+    for edit in [false, true] {
+        let mut app = stroking(Workspace::Sculpt, Shape::Line);
+        update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(edit)));
+        let (second, from) = beside(&mut app);
+        let (first, entries) = (app.doc.active(), app.history.stats().undo_entries);
+        let before = body_bytes(&app);
+        let other = app.doc.volume(second).expect("a body").brick_coords().count();
+        let (_, to) = across(&app);
+        pressed(&mut app, from);
+        moved(&mut app, to);
+        released(&mut app);
+        if edit {
+            assert!(before == body_bytes(&app), "laid before it was applied");
+            key(&mut app, Named::Enter);
+        }
+        assert_eq!(app.doc.active(), first, "edit {edit}: the other body was chosen");
+        assert!(before.field != body_bytes(&app).field, "edit {edit}: not laid: {}", app.status);
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "edit {edit}");
+        assert_eq!(app.doc.volume(second).expect("a body").brick_coords().count(), other);
+        update(&mut app, Message::Undo);
+        assert!(before.field == body_bytes(&app).field, "edit {edit}: one undo is not all of it");
+    }
+}
+
+/// **A click on another body chooses it**, with a Line or Freehand on the
+/// strip and Edit on or off, as with Drawn; and a click on the body in hand,
+/// or beside every body, is told what to draw.
+#[test]
+fn a_click_on_another_body_with_a_shape_chosen_chooses_it() {
+    for edit in [false, true] {
+        for cable in [None, Some(crate::app::adding::Insert::Laid)] {
+            for shape in [Shape::Line, Shape::Freehand] {
+                let case = format!("{shape:?}, {cable:?}, edit {edit}");
+                if cable.is_none() && shape == Shape::Freehand {
+                    continue;
+                }
+                let mut app = brushing(Workspace::Sculpt);
+                let (second, at) = beside(&mut app);
+                if cable.is_some() {
+                    update(&mut app, Message::Add(crate::message::AddMessage::Chosen(cable)));
+                }
+                update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(shape))));
+                update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(edit)));
+                let first = app.doc.active();
+                let entries = app.history.stats().undo_entries;
+                let (middle, radius) = ball(&app);
+                let wanted = match cable {
+                    Some(_) => "no cable: draw a longer line",
+                    None => "no stroke: draw a longer line",
+                };
+                for aside in [middle, middle + v(0.0, 1.3 * radius)] {
+                    clicked(&mut app, aside);
+                    assert_eq!(app.doc.active(), first, "{case}");
+                    assert_eq!(app.status, wanted, "{case}");
+                }
+                clicked(&mut app, at);
+                assert_eq!(app.doc.active(), second, "{case}: {}", app.status);
+                assert!(sketch_gone(&app), "{case}: a sketch is up");
+                assert_eq!(app.history.stats().undo_entries, entries, "{case}: it wrote");
+            }
+        }
+    }
+}
+
+/// **A line up in Edit is laid on the body in hand when it is applied**:
+/// one drawn before another body was chosen from the list goes on that one.
+#[test]
+fn a_line_up_across_a_change_of_body_is_laid_on_the_one_in_hand() {
+    let mut app = stroking(Workspace::Sculpt, Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+    let (second, middle) = beside(&mut app);
+    let first = body_bytes(&app);
+    let one = app.doc.active();
+    pressed(&mut app, middle - v(20.0, 0.0));
+    moved(&mut app, middle + v(20.0, 5.0));
+    released(&mut app);
+    app.select_body(second);
+    let before = body_bytes(&app);
+    key(&mut app, Named::Enter);
+    assert!(before.field != body_bytes(&app).field, "not laid: {}", app.status);
+    app.select_body(one);
+    assert!(first == body_bytes(&app), "laid on the body it was drawn over");
+}
+
+/// **A line is not laid on a body that is not drawn**, and says why: hidden,
+/// or outside the solo scope, while the line was up, with another body still
+/// drawn under the line's beginning.
+#[test]
+fn a_line_is_not_laid_on_a_body_that_is_not_drawn() {
+    for (solo, why) in [
+        (false, "is hidden; show it before sculpting it"),
+        (true, "is outside the solo scope; escape leaves solo"),
+    ] {
+        let mut app = stroking(Workspace::Sculpt, Shape::Line);
+        update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+        let (second, from) = beside(&mut app);
+        let (_, to) = across(&app);
+        pressed(&mut app, from);
+        moved(&mut app, to);
+        released(&mut app);
+        let body = app.doc.active();
+        if solo {
+            update(&mut app, Message::SoloEntered(second));
+        } else {
+            update(&mut app, Message::BodyVisibilityToggled(body));
+        }
+        // Hiding a body puts another in hand: chosen again from the list.
+        app.select_body(body);
+        assert!(!app.active_is_drawn(), "{why}: it is drawn");
+        assert!(app.sketch.sketcher.editing(), "{why}: the line went");
+        let (before, entries) = (body_bytes(&app), app.history.stats().undo_entries);
+        key(&mut app, Named::Enter);
+        assert!(before == body_bytes(&app), "{why}: it was sculpted");
+        assert_eq!(app.history.stats().undo_entries, entries, "{why}");
+        assert_eq!(app.doc.active(), body, "{why}: the other body was chosen");
+        assert!(app.status.ends_with(why), "{}", app.status);
+    }
+}
+
+/// **A line is laid at full pressure though the pen's samples wait**: a
+/// light touch and its moves, over the line's knots and not yet handled,
+/// when Enter is pressed. The same bytes as with no pen, and the pen is as
+/// it was last said to be after.
+#[test]
+fn a_line_applied_with_the_pen_s_samples_waiting_is_laid_at_full_pressure() {
+    let light = crate::tablet::PenState {
+        in_proximity: true,
+        pressure: 0.1,
+        eraser: false,
+        tilt: Vec2::new(0.4, 0.2),
+    };
+    let laid = |pen: bool| {
+        let mut app = stroking(Workspace::Sculpt, Shape::Line);
+        update(&mut app, Message::PressureToggled(true));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+        let (from, to) = across(&app);
+        pressed(&mut app, from);
+        moved(&mut app, to);
+        released(&mut app);
+        update(&mut app, Message::Frame);
+        if pen {
+            for step in 0..3 {
+                update(&mut app, Message::PenSample(light));
+                moved(&mut app, to + v(step as f32, 30.0));
+            }
+            assert!(!app.moves.is_empty(), "no move waits");
+        }
+        key(&mut app, Named::Enter);
+        app.finish_owed_rows();
+        assert_eq!(app.history.stats().undo_entries, 1, "pen {pen}: {}", app.status);
+        assert!(app.moves.is_empty(), "pen {pen}: a move still waits");
+        if pen {
+            assert_eq!(app.tablet.state().pressure, light.pressure, "the pen was forgotten");
+        }
+        body_bytes(&app)
+    };
+    assert!(laid(true) == laid(false), "the pen's touch was laid along the line");
 }
 
 // --- kept -----------------------------------------------------------------------

@@ -509,14 +509,16 @@ fn the_bar_has_the_shapes_and_edit_and_revolve_only_while_a_profile_is_up() {
     assert_eq!(tips[5], "Spin the line round the axis into a new body (Enter)");
     assert_eq!(tips[6], "Put the line away without revolving (Escape)");
     update(&mut app, Message::Revolve(RevolveMessage::Armed(false)));
-    // What is left is the tool's own bar: the brush's Stroke strip under
-    // Sculpt (`app/sketch_stroke.rs`).
-    let tips = tips_of(|| app.sketch_bar());
-    assert!(
-        tips.iter().all(|tip| !tip.contains("axis") && !tip.contains("spun")),
-        "the revolve's bar outlived its axis under {:?}: {tips:?}",
-        app.tool
-    );
+    // What is left is the tool's own bar, the brush's Stroke strip under
+    // Sculpt (`app/sketch_stroke.rs`), as it is with no axis ever armed.
+    let left = tips_of(|| app.sketch_bar());
+    let own = super::super::test_support::app();
+    assert_eq!(app.tool, own.tool);
+    assert_eq!(left, tips_of(|| own.sketch_bar()), "the revolve's bar outlived its axis");
+    assert!(!left.is_empty(), "no Stroke strip under Sculpt");
+    for tip in [&tips[0], &tips[4], &tips[5], &tips[6]] {
+        assert!(!left.contains(tip), "the revolve's own {tip:?} is on the bar: {left:?}");
+    }
 }
 
 /// The shape changed with a profile up takes the profile, which was drawn

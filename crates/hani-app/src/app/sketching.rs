@@ -13,13 +13,14 @@
 //! # Whose sketch
 //!
 //! A press of the cut or of Part's Line begins a sketch for that tool
-//! (`part_tool::CutDrag`), and the release does what the press began, as a
-//! drag of the cut always has, whatever a key put in hand meanwhile. With no
-//! button down, a sketch whose tool is no longer in hand (another tool, the
-//! other way of Part, another workspace) is dropped after the message that
-//! put it down (`Hani::sketch_follows_the_tool`), and so is one over a
-//! document that went (`Hani::replace_document`). Undo leaves it up: it is
-//! drawn on the glass and not on the model.
+//! (`part_tool::CutDrag`). A sketch whose tool is no longer in hand (another
+//! tool, the other way of Part, another workspace) is dropped after the
+//! message that put it down (`Hani::sketch_follows_the_tool`), one whose
+//! shape is no longer the strip's with the message that chose another, and
+//! one over a document that went with it (`Hani::replace_document`). Its
+//! button may still be down: the drag ends there, and the release lays
+//! nothing (issue 406). Undo leaves a sketch up: it is drawn on the glass
+//! and not on the model.
 //!
 //! # On the glass
 //!
@@ -43,9 +44,9 @@ use web_time::Instant;
 use super::part_tool::CutDrag;
 use super::shift_smooths::Begun;
 use super::sketch_twin::SketchTwin;
-use super::{CLICK_SLOP_PX, DragKind, Hani, Tool};
+use super::{CLICK_SLOP_PX, Hani, Tool};
 use crate::message::{Message, SketchMessage};
-use crate::sketch::{self, Event, Offer, Shape, Sketcher};
+use crate::sketch::{self, Event, Offer, Shape, Sketcher, Undrawn};
 use crate::theme;
 
 /// The settings' file.
@@ -461,10 +462,7 @@ impl Hani {
     /// smooths with (`app/shift_smooths.rs`).
     pub(super) fn sketch_released(&mut self, origin: Vec2, what: CutDrag, begun: Begun) {
         let at = self.cursor.unwrap_or(origin);
-        // A sketch whose tool a key put down during the drag is applied at
-        // once: the release does what the press began, and nothing would be
-        // left to apply it with.
-        let edit = self.sketch_edit(what) && self.sketch_fits(what);
+        let edit = self.sketch_edit(what);
         let closes = self.offer(what).closed;
         let now = self.sketch_now();
         let steps = self.sketch_steps(what);
@@ -479,7 +477,7 @@ impl Hani {
         let Some(what) = self.sketch.purpose else {
             return;
         };
-        let edit = self.sketch_edit(what) && self.sketch_fits(what);
+        let edit = self.sketch_edit(what);
         let event = self.sketch.sketcher.enter(edit, CLICK_SLOP_PX);
         self.sketch_event(event, what, self.begun_now());
     }
@@ -516,15 +514,24 @@ impl Hani {
         true
     }
 
-    /// Whatever is drawn, gone, and nothing done with it.
+    /// Whatever is drawn, gone, and nothing done with it; and the drag that
+    /// was drawing it, so that no release still to come applies it.
     pub(super) fn drop_the_sketch(&mut self) {
+        self.abandon_a_line_in_hand();
         self.sketch.sketcher.drop_it();
         self.sketch.purpose = None;
     }
 
+    /// The shape a sketch for `what` is drawn as was changed: one being
+    /// drawn, or up, was drawn as the other and goes.
+    fn sketch_reshaped(&mut self, what: CutDrag) {
+        if self.sketch.purpose == Some(what) {
+            self.drop_the_sketch();
+        }
+    }
+
     /// After every message: a sketch whose tool is no longer in hand goes,
-    /// unless its button is still down, for the release does what the
-    /// press began. And Flip is off once the cut is put down.
+    /// its button down or not. And Flip is off once the cut is put down.
     pub(super) fn sketch_follows_the_tool(&mut self) {
         if self.tool != Tool::Cut {
             self.sketch.flip = false;
@@ -539,8 +546,7 @@ impl Hani {
             self.sketch.purpose = None;
             return;
         }
-        let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
-        if !held && !self.sketch_fits(what) {
+        if !self.sketch_fits(what) {
             self.drop_the_sketch();
         }
     }
@@ -589,25 +595,42 @@ impl Hani {
                     self.apply_sketch(sketch, what, begun);
                 }
             }
-            Event::Refused => {
+            Event::Refused(why) => {
                 self.sketch.purpose = None;
-                self.status = match what {
-                    CutDrag::Line => "part cancelled: draw a line across the body".to_string(),
-                    CutDrag::Carve | CutDrag::Ring => {
-                        let verb = if self.control { "mask" } else { "cut" };
-                        format!("{verb} cancelled: draw a line across the model")
-                    }
-                    CutDrag::Mask => "mask cancelled: draw a line across the model".to_string(),
-                    CutDrag::Revolve => "nothing revolved: draw a line beside the axis".to_string(),
-                    CutDrag::Stroke if self.cable_in_hand() => {
-                        "no cable: draw a longer line".to_string()
-                    }
-                    CutDrag::Stroke => "no stroke: draw a longer line".to_string(),
-                };
+                // A click with a Line or Freehand on the Stroke strip is the
+                // click it is with the strip at Drawn: another body is
+                // chosen with it (issue 415).
+                if what == CutDrag::Stroke
+                    && let Undrawn::Click(at) = why
+                    && self.selected_at(at)
+                {
+                    return;
+                }
+                self.status = self.undrawn_says(what, why);
             }
             Event::Dropped => {
                 self.sketch.purpose = None;
             }
+        }
+    }
+
+    /// The status line for a gesture for `what` that drew nothing.
+    fn undrawn_says(&self, what: CutDrag, why: Undrawn) -> String {
+        let (refused, wanted) = match what {
+            CutDrag::Line => ("part cancelled", "draw a line across the body"),
+            CutDrag::Carve | CutDrag::Ring if !self.control => {
+                ("cut cancelled", "draw a line across the model")
+            }
+            CutDrag::Carve | CutDrag::Ring | CutDrag::Mask => {
+                ("mask cancelled", "draw a line across the model")
+            }
+            CutDrag::Revolve => ("nothing revolved", "draw a line beside the axis"),
+            CutDrag::Stroke if self.cable_in_hand() => ("no cable", "draw a longer line"),
+            CutDrag::Stroke => ("no stroke", "draw a longer line"),
+        };
+        match why {
+            Undrawn::Click(_) | Undrawn::Short => format!("{refused}: {wanted}"),
+            Undrawn::Empty => format!("{refused}: the shape encloses nothing"),
         }
     }
 
@@ -617,11 +640,8 @@ impl Hani {
         match message {
             SketchMessage::Shape(shape) => {
                 self.sketch.settings.cut_shape = shape;
-                // What was being drawn was drawn as the other shape.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
-                if self.sketch.purpose == Some(CutDrag::Carve) && !held && shape != before.cut_shape
-                {
-                    self.drop_the_sketch();
+                if shape != before.cut_shape {
+                    self.sketch_reshaped(CutDrag::Carve);
                 }
             }
             SketchMessage::Edit(on) => self.sketch.settings.cut_edit = on,
@@ -630,12 +650,8 @@ impl Hani {
             SketchMessage::PartEdit(on) => self.sketch.settings.part_edit = on,
             SketchMessage::MaskShape(shape) => {
                 self.sketch.settings.mask_shape = shape;
-                // What was being drawn was drawn as the other shape; and
-                // Brush puts the sketch down with the shapes.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
-                if self.sketch.purpose == Some(CutDrag::Mask) && !held && shape != before.mask_shape
-                {
-                    self.drop_the_sketch();
+                if shape != before.mask_shape {
+                    self.sketch_reshaped(CutDrag::Mask);
                 }
             }
             SketchMessage::MaskEdit(on) => self.sketch.settings.mask_edit = on,
@@ -647,24 +663,16 @@ impl Hani {
             }
             SketchMessage::RevolveShape(shape) => {
                 self.sketch.settings.revolve_shape = shape;
-                // What was being drawn was drawn as the other shape.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
-                if self.sketch.purpose == Some(CutDrag::Revolve)
-                    && !held
-                    && shape != before.revolve_shape
-                {
-                    self.drop_the_sketch();
+                if shape != before.revolve_shape {
+                    self.sketch_reshaped(CutDrag::Revolve);
                 }
             }
             SketchMessage::RevolveEdit(on) => self.sketch.settings.revolve_edit = on,
             SketchMessage::StrokeShape(shape) => {
                 let was = self.sketch.stroke_shape;
                 self.sketch.stroke_shape = shape;
-                // What was being drawn was drawn as the other shape; and
-                // Drawn puts the sketch down with the shapes.
-                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(..)));
-                if self.sketch.purpose == Some(CutDrag::Stroke) && !held && shape != was {
-                    self.drop_the_sketch();
+                if shape != was {
+                    self.sketch_reshaped(CutDrag::Stroke);
                 }
             }
             SketchMessage::StrokeEdit(on) => self.sketch.settings.stroke_edit = on,
