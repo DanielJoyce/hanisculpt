@@ -86,6 +86,19 @@ fn the_hook_says_how_it_went() {
     assert!(kept.is_err(), "work that is in no file is said to be kept");
 }
 
+/// The hook lets the net's name go, so that the copy it starts again offers
+/// the net though this process has not ended yet.
+#[test]
+fn the_hook_lets_the_nets_name_go() {
+    let scratch = Scratch::new("card-claim");
+    let mut app = lending_over(&scratch);
+    pressed(&mut app);
+    let net = app.net.written().expect("a net").to_path_buf();
+    assert_eq!(rescued(), Some((false, Ok(()))));
+    let next = app_over(scratch.places());
+    assert_eq!(next.net.read(), Some(net.as_path()), "the net is not offered: {}", next.status);
+}
+
 /// A change ends the loan: it is made to the document in place, with no copy,
 /// and a panic in the middle of it finds nothing to save half changed.
 #[test]
@@ -150,7 +163,9 @@ fn a_card_lost_twice_is_given_up() {
     assert!(!report.exists(), "given up at the first loss");
     update(&mut app, Message::CardLost);
     assert!(report.exists(), "a card lost twice is tried for ever");
+    // The process ends, and what the hook was lent goes with it.
     drop(app);
+    drop(LENT.take());
 
     let next = app_over(scratch.places());
     assert!(next.status.starts_with("the graphics card stopped answering"), "{}", next.status);
@@ -228,17 +243,15 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
             .collect();
         assert_eq!(closed, [the_window()], "not the window that is there");
     };
-    for ends_with in [
-        Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard),
-        Message::UpdateInstalled(gone, Ok(2)),
-    ] {
+    for asked_by in [Message::CloseRequested(gone), Message::UpdateInstalled(gone, Ok(2))] {
         let scratch = Scratch::new("card-quit");
         let mut app = lending_over(&scratch);
+        with_an_update(&mut app, &scratch);
         pressed(&mut app);
         pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });
-        update(&mut app, Message::CloseRequested(gone));
+        update(&mut app, asked_by);
         assert!(app.confirm.is_some(), "it did not ask");
-        closes(&mut app, ends_with);
+        closes(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard));
     }
     // Told not to wait for a save.
     let scratch = Scratch::new("card-quit-saving");
@@ -249,6 +262,9 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     closes(&mut app, Message::CloseAnswered(crate::message::CloseChoice::Close));
     // With nothing to ask about.
     let scratch = Scratch::new("card-quit-saved");
-    closes(&mut lending_over(&scratch), Message::UpdateInstalled(gone, Ok(2)));
+    let mut app = lending_over(&scratch);
+    with_an_update(&mut app, &scratch);
+    closes(&mut app, Message::UpdateInstalled(gone, Ok(2)));
+    drop(app);
     closes(&mut lending_over(&scratch), Message::CloseRequested(gone));
 }

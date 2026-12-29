@@ -168,21 +168,17 @@ impl Hani {
         // Not over a net this build refuses, whoever put it there since the
         // start settled it (issue 535): it is settled again, and the write
         // goes where that says an interval later (`AUTOSAVE_INTERVAL`). So is
-        // one that had nowhere to go the last time.
-        let refused = matches!(super::net::look(&path), super::net::Found::Refused(_));
-        if refused || self.net.written().is_none() {
+        // one that had nowhere to go the last time, and one whose name
+        // another copy came to while no claim was on it (issue 569).
+        let claimed = self.net.claimed();
+        let refused = claimed && matches!(super::net::look(&path), super::net::Found::Refused(_));
+        if refused || !claimed || self.net.written().is_none() {
             // One given up may be just landing there.
             self.autosave.writer.settle();
-            let settled =
-                super::net::settle(folder, Some(&path), super::net::look, crate::files::set_aside);
+            let said = self.settle_the_nets(folder, super::net::look);
             if refused {
-                log::warn!(
-                    "the autosave found a net it refuses at {}{}",
-                    path.display(),
-                    settled.said_after_refusal()
-                );
+                log::warn!("the autosave found a net it refuses at {}{said}", path.display());
             }
-            self.net = settled.net;
             if self.net.written().is_none() {
                 let folder = crate::files::shown_path(folder);
                 self.autosave_failed(&format!("nothing can be written in {folder}"));
@@ -268,6 +264,8 @@ impl Hani {
     /// it is not down, if it is not: the net before it stands then.
     pub(super) fn wait_for_the_net(&mut self) -> Result<(), String> {
         if !self.autosave.writer.settle_within(A_NETS_TIME) {
+            // It is not to land once the net's name is let go.
+            self.autosave.give_up();
             return Err(format!("still being written after {} s", A_NETS_TIME.as_secs()));
         }
         let Some(under_way) = self.autosave.under_way.take() else {

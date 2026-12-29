@@ -8,7 +8,7 @@
 
 use super::super::lighting::{LightingMessage, LightingState};
 use super::super::pooling;
-use super::super::test_support::{app_of_its_own, update};
+use super::super::test_support::{Scratch, app_of_its_own, update, with_an_update};
 use super::*;
 use crate::message::{DockWidthMessage, PaintingMessage, SpaceMouseSetting};
 
@@ -224,6 +224,7 @@ fn a_replay_that_quits_keeps_what_is_owed() {
 #[test]
 fn a_restart_for_an_update_keeps_the_lights_not_yet_kept() {
     let mut app = app_of_its_own();
+    with_an_update(&mut app, &Scratch::new("flush-restart"));
     update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
     update(&mut app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)));
     let kept = LightingState::kept(&app.places).setting;

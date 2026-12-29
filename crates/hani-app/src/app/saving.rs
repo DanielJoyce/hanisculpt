@@ -585,17 +585,14 @@ impl Hani {
                 self.status = whys.join("; ");
                 self.saves.failure_said = Some(self.status.clone());
             }
-            // All but the end of an update, which is not asked for twice: the
-            // new build is in its place, and it is asked about as a quit is.
+            // All but the end of an update, which comes once: the new build is
+            // in its place, and the restart asks about the work.
             let ends = held.into_iter().find_map(|message| match message {
-                Message::UpdateInstalled(id, _) => Some(id),
+                Message::UpdateInstalled(id, Ok(build)) => Some((id, build)),
                 _ => None,
             });
             return match ends {
-                Some(id) => {
-                    self.installing_update = false;
-                    self.guard(PendingAction::Quit(id))
-                }
+                Some((id, build)) => self.update_installed_unsaved(id, build),
                 None => Task::none(),
             };
         }

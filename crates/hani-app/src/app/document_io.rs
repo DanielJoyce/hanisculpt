@@ -319,9 +319,16 @@ impl Hani {
     /// what a later build or a hex editor will make of it.
     pub(super) fn settle_net_at_start(&mut self) -> Option<String> {
         let folder = self.net.written()?.parent()?.to_path_buf();
-        let settled = super::net::settle(&folder, None, super::net::look, crate::files::set_aside);
-        self.net = settled.net.clone();
-        settled.said_at_start()
+        // No name is this session's yet.
+        let settled = super::net::settle(
+            &folder,
+            super::net::Net::off(),
+            super::net::look,
+            crate::files::set_aside,
+        );
+        let said = settled.said_at_start();
+        self.net = settled.net;
+        said
     }
 
     /// Load the crash net, and deliberately do not adopt its path.
@@ -342,12 +349,14 @@ impl Hani {
     /// The net recovered is this session's from now on: the autosave writes
     /// there, and the save that follows takes it away (issue 558), the
     /// autosave coming on there if it was off. Another that stands is
-    /// offered next.
+    /// offered next. One that another copy has come to is left alone
+    /// ([`Self::claim_the_offered_net`]).
     pub(super) fn recover_autosave(&mut self) {
         use super::net::{Found, Why};
-        let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
+        let Some(offered) = self.claim_the_offered_net() else {
             return;
         };
+        let path = offered.path().to_path_buf();
         match self.read_project(&path) {
             Ok((doc, state)) => self.adopt_project(&path, doc, state),
             Err(refused) => {
@@ -367,6 +376,7 @@ impl Hani {
                     NotOpened::Unreadable => Found::Refused(Why::WillNotRead),
                     NotOpened::Unopenable => super::net::look(&path),
                 };
+                drop(offered);
                 self.settle_refused_net(&path, found);
                 return;
             }
@@ -379,7 +389,7 @@ impl Hani {
         // A write in flight is of what the recovery let go, to the name
         // this session wrote at, which is taken away.
         self.autosave.stop();
-        let on = self.net.recovered();
+        let on = self.net.recovered(offered);
         self.status =
             said_with_what_stands("recovered the autosave; save it somewhere", on, &self.net);
     }
@@ -395,14 +405,16 @@ impl Hani {
     /// on at the name freed.
     pub(super) fn discard_autosave(&mut self) {
         use super::net::Found;
-        let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
+        let Some(offered) = self.claim_the_offered_net() else {
             return;
         };
+        let path = offered.path().to_path_buf();
         match super::net::look(&path) {
             Found::Reads => {}
             Found::Nothing => {}
             Found::Refused(why) => {
                 self.status = why.words();
+                drop(offered);
                 self.settle_refused_net(&path, Found::Refused(why));
                 return;
             }
@@ -419,7 +431,7 @@ impl Hani {
                 return;
             }
         }
-        let on = self.net.discarded();
+        let on = self.net.discarded(offered);
         self.status = said_with_what_stands("discarded the autosave", on, &self.net);
     }
 
@@ -428,14 +440,35 @@ impl Hani {
     /// what the status line says already.
     fn settle_refused_net(&mut self, path: &std::path::Path, found: super::net::Found) {
         let Some(folder) = path.parent() else { return };
-        let settled = super::net::settle(
-            folder,
-            self.net.tried(),
-            |at| if at == path { found } else { super::net::look(at) },
-            crate::files::set_aside,
-        );
-        self.status.push_str(&settled.said_after_refusal());
+        let said = self
+            .settle_the_nets(folder, |at| if at == path { found } else { super::net::look(at) });
+        self.status.push_str(&said);
+    }
+
+    /// Settle the nets in `folder` once more, this session's own staying its
+    /// own, and return what is to be said of the ones refused.
+    pub(super) fn settle_the_nets(
+        &mut self,
+        folder: &std::path::Path,
+        found: impl Fn(&std::path::Path) -> super::net::Found,
+    ) -> String {
+        let before = std::mem::replace(&mut self.net, super::net::Net::off());
+        let settled = super::net::settle(folder, before, found, crate::files::set_aside);
+        let said = settled.said_after_refusal();
         self.net = settled.net;
+        said
+    }
+
+    /// The net offered, claimed for Recover or Discard to deal with. One that
+    /// another copy has come to since it was looked at is left to it, and
+    /// that is said, with the next that is offered (issue 569).
+    fn claim_the_offered_net(&mut self) -> Option<super::net::Offered> {
+        self.net.read()?;
+        let offered = self.net.claim_offered();
+        if offered.is_none() {
+            self.status = said_with_what_stands(super::net::ANOTHERS, false, &self.net);
+        }
+        offered
     }
 
     pub(super) fn open_project(&mut self, path: &std::path::Path) {

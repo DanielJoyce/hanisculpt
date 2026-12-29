@@ -1089,6 +1089,13 @@ pub fn previous_sha256_from(text: &str) -> Option<Hash> {
         .and_then(|(_, value)| Hash::from_hex(value))
 }
 
+/// The hash of the build before the last one installed, from `update.state`.
+pub fn previous_sha256() -> Option<Hash> {
+    crate::paths::state_file("update.state")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| previous_sha256_from(&text))
+}
+
 /// Read the persisted floor.
 pub fn floor() -> Floor {
     crate::paths::state_file("update.state")

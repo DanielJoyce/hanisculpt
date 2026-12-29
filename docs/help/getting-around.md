@@ -694,6 +694,17 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   without saving, when you choose to let the work go, leaves no autosave
   of that session. A restart into an update on which you let unsaved work
   go keeps its last autosave, and the next start offers it.
+- You can go on working while an update installs. When it is in place you
+  are asked about what you have done since, as when you quit. *Cancel*
+  stays in the build you are in with nothing lost: the next start uses the
+  new one, and *Restart into* it on the welcome screen or in the Help menu
+  asks again. If a question is up already when the update is in place, that
+  one stays, and you restart from there when you like.
+- Two HaniSculpts can be open at once. Each saves aside under a name of its
+  own, and neither offers, moves or takes away the copy the other is
+  writing. If one of them crashes, the next start offers its work. A folder
+  that cannot hold a lock, as on some network drives, gives no such
+  protection.
 - If the graphics card stops, as it does when its driver is updated or
   resets itself, your work is saved aside first. Mostly the window closes
   and opens again as it was, undo included, and the status line says so.

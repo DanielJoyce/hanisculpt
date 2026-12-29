@@ -564,6 +564,27 @@ pub(super) fn imported_with(resting_up: Option<hani_core::Facing>) -> crate::mes
     }
 }
 
+/// Give `app` an update that is downloaded, to put in place in `folder`, and
+/// a new build that starts, which is none: no test starts a process.
+pub(super) fn with_an_update(app: &mut Hani, folder: &Scratch) {
+    app.downloaded_update = Some(folder.join("staged"));
+    app.offer = Some(crate::update::Offer {
+        build: 2,
+        version: None,
+        running: 1,
+        known_bad: false,
+        requires_reinstall: false,
+        payload: None,
+        seq: 2,
+        key_epoch: 1,
+    });
+    app.exe = Some(crate::update::apply::Target {
+        path: folder.join("hanisculpt"),
+        directory: folder.join(""),
+    });
+    app.restart.start = Box::new(|_| Ok(()));
+}
+
 /// Whether this session's own crash net is on disk: not one a previous
 /// session left, which `Hani::offers_a_net` asks.
 pub(super) fn wrote_a_net(app: &Hani) -> bool {

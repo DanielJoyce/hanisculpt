@@ -93,7 +93,7 @@ pub enum Step {
     Install,
     /// Starting the build that was just installed.
     Relaunch,
-    /// Closing the old build's window, with the new one started.
+    /// Leaving the old build's window for the new one, about to be started.
     Close,
     /// Going back to the kept copy.
     Revert,

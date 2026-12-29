@@ -205,6 +205,8 @@ mod presets;
 mod replay;
 // When the window asks for frames, and why. See `app/redraw.rs`.
 mod redraw;
+// The restart into an update, and its order. See `app/restart.rs`.
+mod restart;
 // A row of stamps, a frame's worth to a frame. See `app/rows.rs`.
 mod rows;
 // The timer what is kept for later waits on. See `app/clock.rs`.
@@ -262,6 +264,7 @@ use hani_core::{
 use hani_core::{MAX_VOLUME_BYTES, Volume};
 use iced::{Subscription, Task};
 
+use self::let_go::LetGoFor;
 use crate::camera::OrbitCamera;
 use crate::cursor;
 use crate::gizmo;
@@ -605,10 +608,8 @@ pub struct Hani {
     /// view, for the reason `signing_in` is: a second press would start a
     /// second 33 MB transfer into the same file.
     downloading_update: bool,
-    /// An install is in flight. The Windows path can spend up to a minute
-    /// waiting for antivirus to let go of the staged file, so a second press
-    /// during that window would start a second swap.
-    installing_update: bool,
+    /// How far a restart into an update has come. See `app/restart.rs`.
+    restart: restart::Restart,
     /// The last update FAILURE, shown ON the welcome card rather than only in
     /// the status line.
     ///
@@ -619,9 +620,10 @@ pub struct Hani {
     /// card the button is on. That is why the Windows spawn failure has been
     /// reported more than once and its error text has never been read.
     ///
-    /// Failures only, and that is the whole scope. A successful install closes
-    /// the window, and a successful download changes the button's own label, so
-    /// neither has an outcome anyone needs to go looking for. Only a refusal
+    /// Failures only, and that is the whole scope. A successful install ends in
+    /// the new build, or asks a question that puts the card away, and a
+    /// successful download changes the button's own label, so neither has an
+    /// outcome anyone needs to go looking for. Only a refusal
     /// leaves the user on the same screen with nothing to read.
     ///
     /// Not a general notification system and deliberately not a new layer: the
@@ -1577,7 +1579,9 @@ pub(crate) enum PendingAction {
     /// Carries the window, because with `exit_on_close_request(false)` the
     /// close has to be issued by us against that specific window.
     Quit(iced::window::Id),
-    /// Install a downloaded update and restart into it.
+    /// Install a downloaded update and restart into it, or restart into one
+    /// that is in place: asked before the install, and again after it about
+    /// what was done meanwhile. See `app/restart.rs`.
     ///
     /// **The update question is NOT asked here.** That is its own always-shown
     /// modal, because `guard` only prompts `if would_lose_work`, so routing the
@@ -2245,6 +2249,7 @@ impl Hani {
         // a suite that resolved the test binary's own path would be one
         // mistake away from a test that swaps it.
         app.exe = crate::update::apply::Target::resolve().ok();
+        app.restart.start = Box::new(restart::starts_a_process);
         // Before the file that was open when an update was put in is opened.
         app.spare = crate::web::spare_memory;
         // Sweep whatever a killed attempt left beside the binary before doing
@@ -2275,10 +2280,7 @@ impl Hani {
                 }
             } else {
                 // The previous launch died before it drew anything.
-                let recorded = crate::paths::state_file("update.state")
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .and_then(|text| crate::update::previous_sha256_from(&text));
-                match recorded {
+                match crate::update::previous_sha256() {
                     Some(digest) => match crate::update::apply::revert(target, &digest) {
                         Ok(()) => {
                             // Stop revert -> notify -> update -> crash -> revert
@@ -2393,7 +2395,7 @@ impl Hani {
             // ran it would pass or fail by machine. `new` overwrites this.
             update_settings: crate::update::Settings::default(),
             downloading_update: false,
-            installing_update: false,
+            restart: restart::Restart::default(),
             update_failure: None,
             downloaded_update: None,
             exe: None,
@@ -3349,98 +3351,13 @@ impl Hani {
                     Err(why) => self.update_says(crate::update::journal::Step::Download, why),
                 }
             }
-            Message::UpdateRevertRequested => {
-                let Some(build) = self.crash_revert.take() else {
-                    return Task::none();
-                };
-                let Some(target) = self.exe.clone() else {
-                    return Task::none();
-                };
-                let recorded = crate::paths::state_file("update.state")
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .and_then(|text| crate::update::previous_sha256_from(&text));
-                let Some(digest) = recorded else {
-                    self.update_says_of(
-                        crate::update::journal::Step::Revert,
-                        Some(build),
-                        "there is no verified copy to go back to".to_string(),
-                    );
-                    return Task::none();
-                };
-                match crate::update::apply::revert(&target, &digest) {
-                    Ok(()) => {
-                        // Stop revert -> notify -> update -> crash -> revert
-                        // becoming a loop with a network fetch per cycle.
-                        self.update_settings.skip_build = Some(build);
-                        crate::update::store(&self.update_settings);
-                        crate::update::journal::ok(
-                            crate::update::journal::Step::Revert,
-                            Some(build),
-                        );
-                        self.status =
-                            format!("went back from build {build}: restart HaniSculpt to use it");
-                    }
-                    Err(why) => self.update_says_of(
-                        crate::update::journal::Step::Revert,
-                        Some(build),
-                        why.to_string(),
-                    ),
-                }
-            }
-            Message::UpdateInstalled(_, outcome) => {
-                self.installing_update = false;
-                match outcome {
-                    // What changed while the update was put in place is
-                    // paid as the close pays it (`app/flush.rs`).
-                    Ok(build) => {
-                        let flushed = self.flush_settings();
-                        // Work unsaved, let go at the ask or done since: the
-                        // net is left, to be offered at the next start
-                        // (issue 558). Taking it only for what was let go
-                        // waits for the close to ask again (issue 568).
-                        if self.document_unsaved() {
-                            // One still being written ends with the process,
-                            // and a disk that does not answer is not waited
-                            // for without end: the net before it stands.
-                            // The new build runs already and this window goes,
-                            // so the update's log is what can tell of it.
-                            if let Err(why) = self.wait_for_the_net() {
-                                crate::update::journal::failed_as_it_closes(
-                                    crate::update::journal::Step::Close,
-                                    Some(build),
-                                    format!("closed without the autosave of unsaved work: {why}"),
-                                );
-                            }
-                            return flushed.chain(lifecycle::close_the_window());
-                        }
-                        return flushed.chain(self.close_for_good());
-                    }
-                    // The install refused, and this is the one that has never
-                    // been read: on Windows the swap completes and the relaunch
-                    // is what fails, so the user is left looking at the old
-                    // build with the reason behind the welcome card. Already
-                    // written to the journal by the task that raised it, which
-                    // is the only place that knows which step refused.
-                    Err(why) => self.update_shows(why),
-                }
-            }
+            Message::UpdateRevertRequested => self.go_back(crate::update::previous_sha256()),
+            Message::UpdateInstalled(id, outcome) => return self.update_installed(id, outcome),
             Message::UpdateInstallPressed => {
                 return iced::window::latest()
                     .and_then(|id| Task::done(Message::UpdateInstallRequested(id)));
             }
-            Message::UpdateInstallRequested(id) => {
-                if self.downloaded_update.is_none() {
-                    // Through the one writer like every other update outcome:
-                    // this is reachable from the welcome card's own button, so
-                    // the status line alone would put it behind the card.
-                    self.update_says(
-                        crate::update::journal::Step::Install,
-                        "download the update first".to_string(),
-                    );
-                    return Task::none();
-                }
-                return self.guard(PendingAction::Restart(id));
-            }
+            Message::UpdateInstallRequested(id) => return self.install_requested(id),
             Message::UpdateCheckSet(on) => {
                 // `Always` rather than `Welcome` when switched back on, matching
                 // the default settled 2026-08-30: the person who most needs to
@@ -4247,7 +4164,7 @@ impl Hani {
             Message::ImportRequested => return self.guard(PendingAction::Import),
             Message::ImportChosen(path) => {
                 let Some(path) = path else {
-                    return self.replace_now(None);
+                    return self.replace_now(LetGoFor::AFile, None);
                 };
                 self.status = format!("importing {}…", crate::files::shown_path(&path));
                 let voxel_size = self.doc.voxel_size();
@@ -4309,7 +4226,8 @@ impl Hani {
                 match payload.take() {
                     Some(Ok(imported)) => {
                         let read = crate::message::ImportPayload::new(Ok(imported));
-                        return self.replace_now(Some(PendingAction::ImportRead(read)));
+                        return self
+                            .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
                     }
                     // The "could not" prefix is load bearing: the header colours
                     // the status line by that substring, so a message without it
@@ -4317,7 +4235,7 @@ impl Hani {
                     Some(Err(error)) => {
                         self.status = format!("could not import: {error}");
                         log::error!("{}", self.status);
-                        return self.replace_now(None);
+                        return self.replace_now(LetGoFor::AFile, None);
                     }
                     // Already taken, which can only happen if the message were
                     // delivered twice. Nothing to do, and nothing is lost.
@@ -4325,7 +4243,7 @@ impl Hani {
                 }
             }
             Message::OpenChosen(path) => {
-                return self.replace_now(path.map(PendingAction::OpenRecent));
+                return self.replace_now(LetGoFor::AFile, path.map(PendingAction::OpenRecent));
             }
             // In a browser, kept there. See `app/shelf.rs`.
             #[cfg(target_arch = "wasm32")]
@@ -4445,6 +4363,10 @@ mod net_tests;
 // `app/offered_net_tests.rs`.
 #[cfg(test)]
 mod offered_net_tests;
+// Two copies over one state folder (issue 569). See
+// `app/two_copies_tests.rs`.
+#[cfg(test)]
+mod two_copies_tests;
 // LAYERS pressed in the middle of a stroke (issue 684). See
 // `app/layers_in_a_stroke_tests.rs`.
 #[cfg(test)]

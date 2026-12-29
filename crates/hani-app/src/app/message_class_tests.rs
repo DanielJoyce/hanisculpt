@@ -723,6 +723,7 @@ fn what_leaves_the_bench() {
                 | Message::ImportRequested
                 | Message::ImportChosen(_)
                 | Message::ImportLoaded(_)
+                | Message::UpdateInstalled(_, Ok(_))
                 | Message::WindowClose
                 | Message::CloseRequested(_)
                 | Message::RecoverAutosave

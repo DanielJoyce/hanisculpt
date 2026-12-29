@@ -119,7 +119,7 @@ fn nets_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder)
         .expect("the state folder")
         .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("autosave"))
+        .filter(|name| name.starts_with("autosave") && name.ends_with(".hani"))
         .collect();
     names.sort();
     names
@@ -196,21 +196,24 @@ fn a_crash_net_refused_for_memory_is_recovered_when_there_is_room() {
     saver.net = Net::at(net);
     saver.write_autosave();
     assert!(wrote_a_net(&saver), "the crash net was not written");
+    let (work, charge) = (digest(&saver), charged(&saver));
+    // A copy that runs still has its net to itself (issue 569).
+    drop(saver);
 
     let mut app = app_over(places);
     let enough = app.ceiling;
-    with_ceiling(&mut app, charged(&saver) - 1);
+    with_ceiling(&mut app, charge - 1);
     update(&mut app, Message::RecoverAutosave);
     assert!(
         app.status.starts_with("could not read "),
         "read under too low a ceiling: {}",
         app.status
     );
-    assert_ne!(digest(&app), digest(&saver));
+    assert_ne!(digest(&app), work);
 
     with_ceiling(&mut app, enough);
     update(&mut app, Message::RecoverAutosave);
-    assert_eq!(digest(&app), digest(&saver), "not recovered: {}", app.status);
+    assert_eq!(digest(&app), work, "not recovered: {}", app.status);
     assert!(app.marked_unsaved(), "recovered work is in no file");
 }
 

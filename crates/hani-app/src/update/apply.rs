@@ -44,6 +44,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::Refusal;
+use crate::files::{Lock, NotLocked};
 use crate::sha256::Hash;
 
 /// The name the superseded binary is parked under, beside the target.
@@ -486,59 +487,24 @@ unsafe extern "C" {
     fn libc_getuid() -> u32;
 }
 
-/// An exclusive lock over the whole apply, and over every read-modify-write of
-/// `update.state`.
+/// The lock over the whole apply, and over every read-modify-write of
+/// `update.state`: [`Lock`], which says why it is a lock of the system's and
+/// never deleted.
 ///
-/// `std::fs::File::try_lock` -- stable since 1.89, inside this workspace's 1.90
-/// MSRV, so **zero new crates**. `flock(LOCK_EX | LOCK_NB)` on Unix and
-/// `LockFileEx` with `LOCKFILE_FAIL_IMMEDIATELY` on Windows. The kernel drops it
-/// when the handle closes, including on process death, which is the whole reason
-/// to prefer it to an `O_EXCL` lock file: that shape needs a staleness policy
-/// and a PID check, and an updater killed mid-apply leaves one behind that
-/// wedges every future update on the machine with nothing on screen to say why.
-///
-/// **Never waited on.** An instance that cannot take it says so and does
-/// nothing, because the user is looking at a modal and a blocking wait behind
-/// someone else's 33 MB download is a hung window.
-pub struct Lock(std::fs::File);
-
-impl Lock {
-    pub fn take() -> Result<Self, Refusal> {
-        let path = crate::paths::state_file("update.lock")
-            .ok_or_else(|| Refusal::CannotReplace("there is nowhere to keep the lock".into()))?;
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+/// Not waited on: an instance that cannot take it says so and does nothing,
+/// because the user is looking at a modal and a blocking wait behind someone
+/// else's 33 MB download is a hung window. Let go before the replacement is
+/// started ([`Lock::let_go`]), or the newly installed build would silently skip
+/// its own first state write.
+pub fn lock() -> Result<Lock, Refusal> {
+    let path = crate::paths::state_file("update.lock")
+        .ok_or_else(|| Refusal::CannotReplace("there is nowhere to keep the lock".into()))?;
+    Lock::take(&path).map_err(|why| match why {
+        NotLocked::ByAnother => Refusal::AlreadyUpdating,
+        NotLocked::TakesNone(why) => {
+            Refusal::CannotReplace(format!("could not take the lock ({why})"))
         }
-        // `.read(true).write(true)`: the std docs are explicit that on Windows a
-        // handle opened only for append cannot be locked.
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|why| Refusal::CannotReplace(format!("could not open the lock ({why})")))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self(file)),
-            Err(_) => Err(Refusal::AlreadyUpdating),
-        }
-    }
-
-    /// Release before spawning the replacement.
-    ///
-    /// Not because the child inherits it -- `std::fs::File` is opened
-    /// close-on-exec, so it does not -- but because the child races the parent's
-    /// exit: it opens its own handle, and while the parent is still winding down
-    /// that handle gets `WouldBlock`, under which rule the newly installed build
-    /// would silently skip its own first state write.
-    ///
-    /// **The lock file is created once and never deleted.** Unlinking a file
-    /// another process holds flocked lets the next process create a fresh inode
-    /// and lock that instead, so a tidy-up sweep that removes it removes the
-    /// mutual exclusion while appearing to work.
-    pub fn release(self) {
-        let _ = self.0.unlock();
-    }
+    })
 }
 
 /// Put a verified file in place of the running binary.
@@ -758,7 +724,8 @@ fn swap_windows(
 /// **Deliberately short.** The hypothesis this exists for is a transient
 /// antivirus hold on a file renamed a moment ago, which clears in well under a
 /// second; two seconds crosses that with room to spare. Longer was considered
-/// and refused twice over. A user is watching a window that says "installing"
+/// and refused twice over. The window stands still for as long, since nothing
+/// may be done in it that the crash net does not know of (`app/restart.rs`),
 /// and a ten-second stall is the "froze solid with nothing said" symptom that
 /// has already produced one wrong bug report here. And the apply lock is
 /// released before the spawn, so every second of retrying is a second in which
@@ -2043,11 +2010,11 @@ mod tests {
     /// Two instances must not both apply. The second is told, not blocked.
     #[test]
     fn a_second_instance_is_refused_the_lock_rather_than_made_to_wait() {
-        let Ok(first) = Lock::take() else {
+        let Ok(first) = lock() else {
             return; // no state directory in this environment
         };
-        let second = Lock::take();
-        assert_eq!(second.err(), Some(Refusal::AlreadyUpdating), "the second must not block");
-        first.release();
+        assert_eq!(lock().err(), Some(Refusal::AlreadyUpdating), "the second must not block");
+        first.let_go();
+        assert!(lock().is_ok(), "let go, and refused still");
     }
 }

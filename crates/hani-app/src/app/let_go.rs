@@ -16,13 +16,34 @@
 //! What the answer let go is still in no file, so it counts as unsaved until
 //! then ([`Hani::document_unsaved`]), and is put back when the way ends with
 //! the document still here: a chooser dismissed, a file that cannot be read.
+//!
+//! A restart into an update is asked the same way: at the press, and again
+//! when the new build is in place, of what was done while it was being put
+//! there (`app/restart.rs`, issue 568).
+//!
+//! An answer is for what it was asked for ([`LetGoFor`]): Discard at *Open*
+//! gives the work up for the file about to be chosen, and says nothing of a
+//! restart that comes while the chooser is up. There is one answer at a time,
+//! the last; what was let go at the one before is asked about again.
 
 use super::*;
+
+/// What the document was let go for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LetGoFor {
+    /// A file being chosen, fetched or read, to go in its place.
+    AFile,
+    /// The restart into an update.
+    ARestart,
+    /// The end of the page, in a browser.
+    TheHost,
+}
 
 /// The document may be replaced: it was answered so, or there was nothing in
 /// it to lose.
 #[derive(Debug)]
 pub(super) struct LetGo {
+    asked_for: LetGoFor,
     /// Whether it had work in no file at the answer.
     had_a_change: bool,
 }
@@ -57,16 +78,17 @@ impl Hani {
         since || before
     }
 
-    /// The document may be replaced by what is about to be chosen.
-    pub(super) fn let_the_document_go(&mut self) {
+    /// The document may be replaced by what is about to come of `asked_for`.
+    pub(super) fn let_the_document_go(&mut self, asked_for: LetGoFor) {
         let had_a_change = self.take_the_changes();
-        self.let_go = Some(LetGo { had_a_change });
+        self.let_go = Some(LetGo { asked_for, had_a_change });
     }
 
-    /// End the letting go, and say whether its answer still covers what is in
-    /// the document: whether nothing has changed since.
-    pub(super) fn the_answer_stands(&mut self) -> bool {
-        let Some(let_go) = self.let_go.take() else {
+    /// End the letting go for `asked_for`, and say whether its answer still
+    /// covers what is in the document: whether nothing has changed since. An
+    /// answer for anything else is no answer to this, and is left as it is.
+    pub(super) fn the_answer_stands(&mut self, asked_for: LetGoFor) -> bool {
+        let Some(let_go) = self.let_go.take_if(|let_go| let_go.asked_for == asked_for) else {
             return false;
         };
         let marker = self.document_marker();
@@ -76,19 +98,26 @@ impl Hani {
     }
 
     /// What was to be put in the document's place is here: do `action`, and
-    /// ask first if there is work the answer before it was not about. Or
+    /// ask first if there is work the answer `asked_for` it was not about. Or
     /// nothing is (`None`), and the document stays.
     ///
     /// A gesture in hand is ended before the marker is looked at: some mark
     /// the document only at their release, which may be owed still.
-    pub(super) fn replace_now(&mut self, action: Option<PendingAction>) -> Task<Message> {
+    pub(super) fn replace_now(
+        &mut self,
+        asked_for: LetGoFor,
+        action: Option<PendingAction>,
+    ) -> Task<Message> {
         let Some(action) = action else {
-            self.the_answer_stands();
+            self.the_answer_stands(asked_for);
             return Task::none();
         };
         let ended = self.end_gestures();
-        let replaced =
-            if self.the_answer_stands() { self.run_pending(action) } else { self.guard(action) };
+        let replaced = if self.the_answer_stands(asked_for) {
+            self.run_pending(action)
+        } else {
+            self.guard(action)
+        };
         Task::batch([ended, replaced])
     }
 }

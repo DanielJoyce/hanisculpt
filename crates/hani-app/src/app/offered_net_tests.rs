@@ -278,7 +278,8 @@ fn what_a_start_settles_by_what_the_first_two_names_hold() {
                 Held => Found::Refused(Why::WillNotRead),
             }
         };
-        let settled = settle(&folder, None, holds, |_, _| Err(std::io::Error::other("refused")));
+        let settled =
+            settle(&folder, Net::off(), holds, |_, _| Err(std::io::Error::other("refused")));
         let case = format!("{first:?}, {second:?}");
         assert_eq!(settled.net.written(), written.map(name).as_deref(), "{case}");
         let standing: Vec<PathBuf> = offered.iter().copied().map(name).collect();
@@ -291,7 +292,7 @@ fn what_a_start_settles_by_what_the_first_two_names_hold() {
     // And every name held or read: written nowhere, and said to be off.
     for every in [Found::Reads, Found::Refused(Why::WillNotRead)] {
         let settled =
-            settle(&folder, None, |_| every, |_, _| Err(std::io::Error::other("refused")));
+            settle(&folder, Net::off(), |_| every, |_, _| Err(std::io::Error::other("refused")));
         assert_eq!(settled.net.written(), None, "{every:?}");
         let said = settled.said_at_start().expect("something is said");
         assert!(said.contains("autosave is off"), "{every:?}: {said}");
@@ -365,7 +366,8 @@ fn the_nets_writer_refuses_a_link_at_its_name() {
     );
 }
 
-/// Every file in the state folder of `places`, by name, with its bytes.
+/// Every file in the state folder of `places`, by name, with its bytes. Not
+/// the locks on the nets' names, which are made once and hold nothing.
 fn the_state_folder(places: &crate::paths::Places) -> BTreeMap<String, Vec<u8>> {
     let net = places.state_file(NET).expect("a state folder");
     let Ok(entries) = std::fs::read_dir(net.parent().expect("a folder")) else {
@@ -373,6 +375,7 @@ fn the_state_folder(places: &crate::paths::Places) -> BTreeMap<String, Vec<u8>> 
     };
     entries
         .flatten()
+        .filter(|entry| entry.path().extension().is_none_or(|kind| kind != "lock"))
         .filter_map(|entry| {
             let bytes = std::fs::read(entry.path()).ok()?;
             Some((entry.file_name().to_string_lossy().into_owned(), bytes))
@@ -429,34 +432,24 @@ fn nine_quits_that_let_the_work_go_leave_no_net() {
 /// Returns the window's id, for the install's answer.
 fn restart(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
     let id = iced::window::Id::unique();
-    app.downloaded_update = Some(scratch.join("staged"));
-    app.offer = Some(crate::update::Offer {
-        build: 2,
-        version: None,
-        running: 1,
-        known_bad: false,
-        requires_reinstall: false,
-        payload: None,
-        seq: 2,
-        key_epoch: 1,
-    });
-    app.exe = Some(crate::update::apply::Target {
-        path: scratch.join("hanisculpt"),
-        directory: scratch.join(""),
-    });
+    with_an_update(app, scratch);
     update(app, Message::UpdateInstallRequested(id));
     if app.confirm.is_some() {
         update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
     }
-    assert!(app.installing_update, "the install did not begin: {}", app.status);
+    assert!(
+        matches!(app.restart.install, super::restart::Install::UnderWay { .. }),
+        "the install did not begin: {}",
+        app.status
+    );
     id
 }
 
 /// A restart on which the work was let go keeps the last autosave of it:
 /// the net stands after the install, and the next start offers it, with
 /// its Recover and its Discard. One still being written as the install ends
-/// is waited for, or the process would end before it. Taking it only for what
-/// was let go waits for the close to ask again (issue 568).
+/// is waited for, or the process would end before it. What was done while it
+/// ran is asked about first (issue 568).
 #[test]
 fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     let scratch = Scratch::new("offered-restart");
@@ -474,6 +467,8 @@ fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     update(&mut app, Message::Wake);
     assert!(app.autosave.in_flight(), "no autosave was begun: {}", app.status);
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+    assert_eq!(app.confirm, Some(PendingAction::Restart(id)), "it did not ask");
+    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
 
     assert_file_holds(&net, &bytes, "the restart took the net away");
     drop(app);
@@ -502,6 +497,8 @@ fn an_install_that_ends_on_the_workbench_leaves_the_models_net() {
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
     assert!(app.on_the_bench() && !app.unsaved, "the piece is not what is in hand");
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+    assert_eq!(app.confirm, Some(PendingAction::Restart(id)), "it did not ask about the model");
+    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
 
     assert_file_holds(&net, &written, "the restart took the stroke's net away");
 }
@@ -532,7 +529,7 @@ fn an_install_that_refuses_changes_nothing_unsaved() {
     let mut app = app_over(scratch.places());
     stroke_and_autosave(&mut app);
     let id = restart(&mut app, &scratch);
-    assert!(app.unsaved, "Discard marked the work saved");
+    assert!(app.document_unsaved(), "Discard marked the work saved");
     update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
     assert!(app.unsaved, "the refusal marked the work saved");
 
@@ -695,8 +692,9 @@ fn the_sessions_own_net_is_never_offered_when_settled_again() {
         if path == name(1) || path == name(2) { Found::Reads } else { Found::Nothing }
     };
     let own = name(2);
-    let settled =
-        settle(&folder, Some(&own), reads_at, |_, _| Err(std::io::Error::other("refused")));
+    let settled = settle(&folder, Net::at(own.clone()), reads_at, |_, _| {
+        Err(std::io::Error::other("refused"))
+    });
     assert_eq!(settled.net.written(), Some(own.as_path()));
     assert_eq!(settled.net.standing(), &[name(1)], "the session's own net is offered");
 }

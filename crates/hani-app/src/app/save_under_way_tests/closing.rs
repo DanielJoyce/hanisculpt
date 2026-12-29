@@ -305,7 +305,7 @@ fn a_close_makes_no_room_beside_a_save() {
     it.app.autosave.writer.settle_or_fail();
 }
 
-/// An update in place closes the window on work in no file once the autosave
+/// A restart on which the work is let go closes the window once the autosave
 /// of it that is being written is down, and not before.
 #[test]
 fn an_update_in_place_waits_for_the_autosave_of_unsaved_work() {
@@ -317,8 +317,11 @@ fn an_update_in_place_waits_for_the_autosave_of_unsaved_work() {
         std::thread::sleep(std::time::Duration::from_millis(500));
         drop(held);
     });
-    let task = it.app.update(Message::UpdateInstalled(iced::window::Id::unique(), Ok(2)));
-    assert!(wrote_a_net(&it.app), "it closed without the autosave");
+    update(&mut it.app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(2)));
+    assert!(it.app.confirm.is_some(), "it did not ask");
+    let net = it.app.net.written().expect("an autosave file").to_path_buf();
+    let task = it.app.update(Message::ConfirmAnswered(ConfirmChoice::Discard));
+    assert!(net.is_file(), "it closed without the autosave");
     assert!(closes(task), "the window did not close");
     disk.join().unwrap();
 }
