@@ -98,6 +98,9 @@ pub(super) enum Pointed {
         control: bool,
         alt: bool,
     },
+    /// The pointer out of the window, and in: `app/dropped_drag.rs`.
+    Left,
+    Entered,
     /// A finger: `app/touch.rs`.
     Touch {
         finger: u64,
@@ -124,6 +127,8 @@ impl From<PointerEvent> for Pointed {
             PointerEvent::Modifiers { shift, control, alt } => {
                 Pointed::Modifiers { shift, control, alt }
             }
+            PointerEvent::Left => Pointed::Left,
+            PointerEvent::Entered => Pointed::Entered,
             PointerEvent::Touch { finger, phase, position, size } => {
                 Pointed::Touch { finger, phase, at: pair(position), size: pair(size) }
             }
@@ -148,6 +153,8 @@ impl From<Pointed> for PointerEvent {
             Pointed::Modifiers { shift, control, alt } => {
                 PointerEvent::Modifiers { shift, control, alt }
             }
+            Pointed::Left => PointerEvent::Left,
+            Pointed::Entered => PointerEvent::Entered,
             Pointed::Touch { finger, phase, at, size } => {
                 PointerEvent::Touch { finger, phase, position: vector(at), size: vector(size) }
             }
@@ -198,6 +205,8 @@ impl Step {
             Step::Pointer(Pointed::Modifiers { shift, control, alt }) => {
                 format!("keys {} {} {}", flag(*shift), flag(*control), flag(*alt))
             }
+            Step::Pointer(Pointed::Left) => "left".to_string(),
+            Step::Pointer(Pointed::Entered) => "entered".to_string(),
             Step::Pointer(Pointed::Touch { finger, phase, at, size }) => format!(
                 "touch {finger} {} {} {} {} {}",
                 match phase {
@@ -260,6 +269,8 @@ impl Step {
                     alt: alt != 0.0,
                 })
             }
+            "left" => Step::Pointer(Pointed::Left),
+            "entered" => Step::Pointer(Pointed::Entered),
             "touch" => {
                 let finger = words.next()?.parse().ok()?;
                 let phase = match words.next()? {
@@ -696,6 +707,8 @@ mod tests {
                 Step::Pointer(Pointed::Moved { at: [410.0, 300.0], size: SIZE }),
                 Step::Pointer(Pointed::Scrolled { amount: -1.5, at: [1.0, 2.0], size: SIZE }),
                 Step::Frame,
+                Step::Pointer(Pointed::Left),
+                Step::Pointer(Pointed::Entered),
                 Step::Pointer(Pointed::Released { button: PointerButton::Left }),
             ],
         };

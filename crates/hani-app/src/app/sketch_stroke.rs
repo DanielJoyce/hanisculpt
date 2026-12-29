@@ -12,7 +12,7 @@
 //! layer draws the line and its knots.
 //!
 //! Applied, the brush is laid along the line as one stroke, by the very
-//! code a pointer's stroke is: [`Hani::sculpt_press`] and
+//! code a pointer's stroke is: [`Hani::press_in_hand`] and
 //! [`Hani::drag_begun`] for the press, [`Hani::sculpt_to`] for a move to
 //! each pixel of the line in steps of at most [`STEP_PX`], and
 //! [`Hani::finish_stroke`] for the release. So a sketched stroke is
@@ -21,6 +21,10 @@
 //! (`surface_under` finds nothing) and the stroke goes on from its last
 //! stamp when the line comes back over it; mirrored as the brush mirrors;
 //! and a closed sketch is stroked round the loop and ends where it began.
+//! It differs in one thing: a line that begins over another body is still
+//! laid on the one in hand, where a pointer's press chooses the other. A
+//! click with a Line or Freehand chosen is no line, and chooses it (issue
+//! 415); with a Polyline or a Curve a click is a point.
 //!
 //! **It is laid over the frames after Apply**, a frame's worth to a frame,
 //! from the queue a row of stamps waits in (`app/rows.rs`, issue 414), and
@@ -174,14 +178,8 @@ impl Hani {
         self.moves.is_empty() && !self.rows_owed() && self.painting.waiting.is_empty(),
         "a stroke before the line is not finished"
     )]
+    #[contracts::debug_requires(self.stroke_sketches(), "a line outlived its brush")]
     pub(super) fn lay_stroke_along(&mut self, sketch: &Sketch, begun: Begun) {
-        // A key may have put the brush down while the line's button was
-        // held: the release applies what the press began, and there is no
-        // brush left to lay.
-        if !self.stroke_strip_shown() || !self.stroke_live() {
-            self.status = "no stroke: the brush was put down".to_string();
-            return;
-        }
         let pixels = stroke_pixels(&sketch.line(), sketch.closed);
         let Some(&first) = pixels.first() else {
             return;
@@ -194,9 +192,10 @@ impl Hani {
 
         // The press, as `on_pointer`'s: what it begins, then the drag
         // held and its first stamp. What it smooths is `begun`, the
-        // Apply's (`Hani::sketch_event`). See `app/shift_smooths.rs`.
+        // Apply's (`Hani::sketch_event`). See `app/shift_smooths.rs`. It is
+        // the body in hand's, whatever the line begins over (issue 415).
         self.cursor = Some(first);
-        let kind = self.sculpt_press(first, begun);
+        let kind = self.press_in_hand(first, begun);
         self.drag_begun(PointerButton::Left, kind, first);
         // Whether the moves are a row's is asked with the drag held, which
         // is what knows whether it smooths instead.
@@ -208,7 +207,7 @@ impl Hani {
         self.cursor = cursor;
         self.hover = hover;
 
-        // A press may choose another body, or be refused: no stroke.
+        // A press may be refused: no stroke.
         if let DragKind::Sculpt(direction, begun) = kind {
             self.owe_a_line(Line { moves: &pixels[1..], direction, begun, origin: first, row });
             // The release: ended now, or when the last of it is laid.

@@ -2415,6 +2415,30 @@ mod body_panel_tests {
         drag_row(app, row, 0, 0.1);
     }
 
+    /// **A row's drag whose release was not heard ended where the pointer was
+    /// last over the list** when it comes back into the window (issue 398):
+    /// the row is where a release there puts it, and follows nothing after.
+    #[test]
+    fn a_row_dragged_off_the_window_lands_where_it_was_last_seen() {
+        let mut app = app();
+        let mut volume = Volume::new(app.doc.voxel_size());
+        volume.seed_sphere(Vec3::new(30.0, 0.0, 0.0), 6.0);
+        let second = app.doc.add_body("Body 2", volume);
+        let before = names(&app);
+        press_row(&mut app, second);
+        update(&mut app, Message::BodyRowDragged { over: 0, fraction: 0.1 });
+        update(&mut app, Message::Pointer(PointerEvent::Left));
+        assert!(app.row_drag.is_some(), "leaving the window let go of the row");
+        assert_eq!(names(&app), before);
+        update(&mut app, Message::Pointer(PointerEvent::Entered));
+        assert!(app.row_drag.is_none(), "the row is held with no button down");
+        let landed = names(&app);
+        assert_ne!(landed, before, "the row was not moved");
+        assert_eq!(app.history.stats().undo_entries, 1);
+        update(&mut app, Message::BodyRowDragged { over: 1, fraction: 0.9 });
+        assert_eq!(names(&app), landed);
+    }
+
     /// Open the tool's own controls the way the user does: Space with the
     /// pointer over the viewport (a right click did until issue 240).
     ///

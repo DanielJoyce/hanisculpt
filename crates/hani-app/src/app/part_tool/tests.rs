@@ -271,91 +271,58 @@ fn solid_points(app: &Hani) -> usize {
     solid
 }
 
-/// A line across the middle of the view by the application's pointer
-/// messages, with a key pressed after the move and before the release.
+/// [`a_line_under_way`], with a key pressed before the release.
 fn a_line_with_a_key_before_the_release(app: &mut Hani, character: &str) {
-    let middle_y = SIZE.y / 2.0;
-    let pointer = |app: &mut Hani, event: PointerEvent| update(app, Message::Pointer(event));
-    pointer(
-        app,
-        PointerEvent::Pressed {
-            button: crate::message::PointerButton::Left,
-            position: Vector::new(SIZE.x * 0.1, middle_y),
-            size: SIZE,
-        },
-    );
-    pointer(app, PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
+    a_line_under_way(app);
     update(app, key(character));
-    pointer(app, PointerEvent::Released { button: crate::message::PointerButton::Left });
+    update(
+        app,
+        Message::Pointer(PointerEvent::Released { button: crate::message::PointerButton::Left }),
+    );
     land_what_was_begun(app);
 }
 
 /// Part's line under way in Transform, and a key pressed before the
 /// release that puts Part down (W for the gizmo, C for Part again) or
-/// takes a part to place up (1): the release parts, for the press began
-/// a parting, and carves nothing. The reviewer's probe of pull request
-/// 352 (H1), kept: the release asked the tool in hand then, which was no
-/// longer Part, and carved the body in Transform, solid 625 to 300, with
-/// the gizmo's hint on the status line.
+/// takes a part to place up (1): the line goes with its tool there and
+/// then (issue 406), and the release neither parts nor carves. The
+/// reviewer's probe of pull request 352 (H1), kept: the release asked the
+/// tool in hand then, which was no longer Part, and carved the body in
+/// Transform, solid 625 to 300.
 #[test]
-fn a_key_during_part_s_line_parts_and_carves_nothing() {
+fn a_key_during_part_s_line_drops_it() {
     for character in ["w", "c", "1"] {
         let mut app = app();
         take_up_part_with_a_line(&mut app);
         let solid = solid_points(&app);
-        a_line_with_a_key_before_the_release(&mut app, character);
+        a_line_under_way(&mut app);
+        assert!(app.sketch_drawing().is_some(), "{character}: no line is drawn");
+        update(&mut app, key(character));
+        assert!(app.drag.is_none(), "{character}: the drag is still open");
+        assert!(app.sketch_drawing().is_none(), "{character}: the line is still drawn");
+        release(&mut app);
         // The gizmo is armed again by the frame.
         update(&mut app, Message::Frame);
         assert_eq!(app.desk.now, Workspace::Transform);
-        assert_eq!(app.doc.body_count(), 2, "{character}: the line did not part the body");
-        let after = solid_points(&app);
-        assert!(
-            after * 100 >= solid * 95,
-            "{character}: the line carved, solid {solid} to {after}"
-        );
-        assert!(app.drag.is_none(), "{character}: the drag is still open");
-        assert!(!app.sketch.sketcher.is_up(), "{character}: the line is still drawn");
-        assert!(
-            app.status.starts_with("parted "),
-            "{character}: the parting's word was written over: {}",
-            app.status
-        );
+        assert_eq!(app.doc.body_count(), 1, "{character}: the line parted the body");
+        assert_eq!(solid_points(&app), solid, "{character}: the line carved");
+        assert_eq!(app.history.stats().undo_entries, 0, "{character}");
         if character == "1" {
             // The part to place is still in hand: the release put nothing
             // down over it.
             assert_eq!(app.rail_lit(), crate::message::Rail::Place, "1: Place was put down");
         } else {
-            let gizmo = app.gizmo.as_ref().expect("the gizmo was not armed again");
-            assert!(
-                app.doc.node(gizmo.body).is_some(),
-                "{character}: the gizmo is on a body that is gone"
-            );
+            assert!(app.gizmo.is_some(), "the gizmo was not armed again");
         }
     }
 }
 
-/// Part's line stays drawn while it is under way, whatever key has put
-/// Part down since its press, for the release still parts along it. Drawn
-/// only while Part or the cut was in hand, it went from the screen at W
-/// and the release parted along a line no longer shown.
-#[test]
-fn part_s_line_stays_drawn_after_a_key_puts_part_down() {
-    let mut app = app();
-    take_up_part_with_a_line(&mut app);
-    a_line_under_way(&mut app);
-    update(&mut app, key("w"));
-    assert_ne!(app.tool, Tool::Part, "W did not put Part down");
-    let drawing = app.sketch_drawing().expect("the line went from the screen at W");
-    assert!(drawing.line.len() >= 2, "the line went from the screen at W");
-}
-
 /// The mirror, in Sculpt: a key pressed during the carving cut's drag (C,
 /// which puts the cut down, or M, which takes the mask up) and then the
-/// release. The release carves, for the press began a carving cut, and
-/// never parts; the drag is closed; and what the key took up is still in
-/// hand after it, for the cut is put down only if it is still in hand.
+/// release. Nothing is carved or parted, and what the key took up is still
+/// in hand.
 #[test]
-fn a_key_during_the_cut_s_drag_carves_and_never_parts() {
+fn a_key_during_the_cut_s_drag_drops_it() {
     for (character, then) in [("c", Tool::Sculpt), ("m", Tool::Mask)] {
         let mut app = app();
         app.camera.yaw = 0.0;
@@ -364,12 +331,10 @@ fn a_key_during_the_cut_s_drag_carves_and_never_parts() {
         update(&mut app, Message::ToolChanged(Tool::Cut));
         assert_eq!(app.tool, Tool::Cut);
         let solid = solid_points(&app);
-        let undo = app.history.stats().undo_entries;
         a_line_with_a_key_before_the_release(&mut app, character);
         assert_eq!(app.doc.body_count(), 1, "{character}: the cut parted the body");
-        let after = solid_points(&app);
-        assert!(after < solid, "{character}: the cut carved nothing, solid {solid} to {after}");
-        assert_eq!(app.history.stats().undo_entries, undo + 1, "{character}: no undo entry");
+        assert_eq!(solid_points(&app), solid, "{character}: the cut carved");
+        assert_eq!(app.history.stats().undo_entries, 0, "{character}: an undo entry");
         assert!(app.drag.is_none(), "{character}: the drag is still open");
         assert!(!app.sketch.sketcher.is_up(), "{character}: the line is still drawn");
         assert_eq!(app.tool, then, "{character}: the release put down what the key took up");
