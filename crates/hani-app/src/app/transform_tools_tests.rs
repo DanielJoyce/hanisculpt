@@ -217,7 +217,21 @@ fn undo_names_the_split_it_takes_back() {
     drag(&mut app, &line([100.0, 300.0], [700.0, 300.0], 8), 1);
     settle_long_work(&mut app);
     update(&mut app, Message::Undo);
-    assert!(app.status.starts_with(&format!("undid: parted {name} in two")), "{}", app.status);
+    assert_eq!(app.status, format!("undid: parted {name} in two"));
+}
+
+/// With nothing left to take back or do again, the line says so and does not
+/// go on naming the last step.
+#[test]
+fn undo_and_redo_with_nothing_left_say_so() {
+    let mut app = app();
+    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Undo);
+    update(&mut app, Message::Undo);
+    assert_eq!(app.status, "nothing to undo");
+    update(&mut app, Message::Redo);
+    update(&mut app, Message::Redo);
+    assert_eq!(app.status, "nothing to redo");
 }
 
 /// An entry given no name is not passed over in silence, or the line would
@@ -236,4 +250,75 @@ fn a_part_chosen_puts_measuring_down() {
     update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
     take_up_the_box(&mut app);
     assert_eq!(app.rail_lit(), Rail::Place, "Measure has the part's press");
+}
+
+/// Issue 721 by its other roads: a tool taken up by its key, a brush by the
+/// palette or its message, and a paint from the rack each put measuring down,
+/// and what was asked for is in hand.
+#[test]
+fn whatever_is_taken_up_puts_measuring_down() {
+    use hani_core::BrushKind;
+    let palette = Message::Studio(StudioMessage::PresetChosen(0));
+    let clay = Message::BrushKindChanged(BrushKind::Clay);
+    let paint = Message::Rack(crate::message::RackMessage::Picked(0));
+    for (workspace, message, lit) in [
+        (Workspace::Sculpt, Message::ToolChanged(Tool::Mask), Rail::Mask),
+        (Workspace::Sculpt, Message::ToolChanged(Tool::Cut), Rail::Cut),
+        (Workspace::Sculpt, palette, Rail::Brush),
+        (Workspace::Sculpt, clay, Rail::Brush),
+        (Workspace::Transform, Message::ToolChanged(Tool::Transform), Rail::Transform),
+        (Workspace::Transform, Message::ToolChanged(Tool::Part), Rail::Part),
+        (Workspace::Paint, Message::ToolChanged(Tool::Mask), Rail::Mask),
+        (Workspace::Paint, paint, Rail::Paint),
+    ] {
+        let mut app = app();
+        enter(&mut app, workspace);
+        update(&mut app, Message::RailChosen(Rail::Measure));
+        assert!(app.measure.armed, "the fixture is not measuring in {workspace:?}");
+        update(&mut app, message.clone());
+        assert!(!app.measure.armed, "{message:?} in {workspace:?} left Measure armed");
+        assert_eq!(app.rail_lit(), lit, "{message:?} in {workspace:?}");
+    }
+}
+
+/// Measure armed over a tool, by the viewport's own button: one press of that
+/// tool's button or key takes it up again, and the next puts it down.
+#[test]
+fn a_tool_under_measuring_is_taken_up_and_not_put_down() {
+    for (workspace, tool, rail) in [
+        (Workspace::Sculpt, Tool::Mask, Rail::Mask),
+        (Workspace::Sculpt, Tool::Cut, Rail::Cut),
+        (Workspace::Transform, Tool::Part, Rail::Part),
+        (Workspace::Transform, Tool::Transform, Rail::Transform),
+    ] {
+        for press in [Message::RailChosen(rail), Message::ToolChanged(tool)] {
+            let mut app = app();
+            enter(&mut app, workspace);
+            if app.tool != tool {
+                update(&mut app, Message::ToolChanged(tool));
+            }
+            update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+            assert_eq!((app.tool, app.rail_lit()), (tool, Rail::Measure), "the fixture");
+            update(&mut app, press.clone());
+            assert_eq!((app.tool, app.rail_lit()), (tool, rail), "{press:?} over measuring");
+            assert_eq!(app.gizmo.is_some(), tool == Tool::Transform, "{press:?}: the gizmo");
+            if workspace == Workspace::Sculpt {
+                update(&mut app, press.clone());
+                assert_eq!(app.tool, Tool::Sculpt, "{press:?} again");
+            }
+        }
+    }
+}
+
+/// And under the revolve's axis: W put the gizmo down with the axis, and left
+/// the brush in hand in Transform until the next message.
+#[test]
+fn the_gizmo_under_the_axis_is_taken_up_and_not_put_down() {
+    let mut app = app();
+    enter(&mut app, Workspace::Transform);
+    update(&mut app, Message::Revolve(RevolveMessage::Armed(true)));
+    update(&mut app, Message::ToolChanged(Tool::Transform));
+    assert!(!app.revolve.armed, "the axis stayed up");
+    assert_eq!((app.tool, app.rail_lit()), (Tool::Transform, Rail::Transform));
+    assert!(app.gizmo.is_some(), "the gizmo is lit and not up");
 }

@@ -5,6 +5,7 @@
 //! the mirror planes a body allows, and the rows' pictures. Moved out of
 //! `app.rs` (issue 189).
 
+use super::apart::Said;
 use super::long_work::{Of, Witness, Words, made_then_meshed};
 use super::*;
 
@@ -536,7 +537,11 @@ impl Hani {
         }
         self.begin_taking_apart(source, words, move |taking, telling| {
             let divided = taking.by_plan(&plan, telling)?;
-            Some(divided.map(|apart| (apart, says)).map_err(|_| format!("{name} not split")))
+            Some(
+                divided
+                    .map(|apart| (apart, Said::just(says)))
+                    .map_err(|_| format!("{name} not split")),
+            )
         });
     }
 

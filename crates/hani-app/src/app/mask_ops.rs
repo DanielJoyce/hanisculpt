@@ -4,6 +4,7 @@
 //! filters, the generated masks, the mask cutter, and splitting or parting a
 //! body along a mask or a line. Moved out of `app.rs` (issue 189).
 
+use super::apart::Said;
 use super::long_work::Words;
 use super::*;
 
@@ -605,7 +606,7 @@ impl Hani {
             // total can still sit entirely off the material.
             Some(
                 divided
-                    .map(|apart| (apart, format!("split {name} along its mask")))
+                    .map(|apart| (apart, Said::just(format!("split {name} along its mask"))))
                     .map_err(|_| format!("the mask on {name} does not divide it")),
             )
         });
@@ -666,7 +667,10 @@ impl Hani {
             Some(
                 taking
                     .by_plane(&plan, telling)?
-                    .map(|apart| (apart, format!("parted {name} in two: {summary}")))
+                    .map(|apart| {
+                        let done = format!("parted {name} in two");
+                        (apart, Said { done, more: Some(summary) })
+                    })
                     .map_err(|_| format!("not parted: the line only grazes {name}")),
             )
         });

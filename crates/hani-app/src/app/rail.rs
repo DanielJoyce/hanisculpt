@@ -70,9 +70,11 @@ impl Hani {
                 app.update(Message::ToolChanged(Tool::Sculpt))
             }
         };
-        // Measuring is put down by any other button, as Escape puts it down.
-        if chosen != Rail::Measure && self.measure.armed {
-            self.measure_changed(crate::message::MeasureMessage::Armed(false));
+        // Measuring is put down by any other button. A button that is a
+        // change of tool leaves it to that, which has to see what is over the
+        // tool it is given (`Message::ToolChanged`).
+        if matches!(chosen, Rail::Brush | Rail::Place | Rail::Move | Rail::Paint | Rail::Look) {
+            self.put_measuring_down();
         }
         match chosen {
             Rail::Measure => {
@@ -80,6 +82,7 @@ impl Hani {
                 // nothing in hand without it: the brush put in hand there
                 // came back with Print, and the Space card said DRAW (the
                 // review of pull request 352, T3).
+                let arming = !self.measure.armed;
                 let task = if self.desk.now.holds(Tool::Look) {
                     if self.tool == Tool::Look {
                         iced::Task::none()
@@ -91,9 +94,7 @@ impl Hani {
                 };
                 iced::Task::batch([
                     task,
-                    self.update(Message::Measure(crate::message::MeasureMessage::Armed(
-                        !self.measure.armed,
-                    ))),
+                    self.update(Message::Measure(crate::message::MeasureMessage::Armed(arming))),
                 ])
             }
             Rail::Place => {

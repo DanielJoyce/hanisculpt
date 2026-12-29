@@ -221,8 +221,8 @@ impl Hani {
                     self.put_the_part_down_for_a_tool();
                 }
                 // A measurement being taken would have the press first.
-                if armed && self.measure.armed {
-                    self.measure_changed(MeasureMessage::Armed(false));
+                if armed {
+                    self.put_measuring_down();
                 }
                 self.revolve = RevolveState { armed, with: armed.then_some(self.tool) };
                 if armed {

@@ -606,4 +606,25 @@ mod tests {
             "the picture on the screen is where it was"
         );
     }
+
+    /// And not by the size of a piece on the workbench: the pictures are the
+    /// model's, which comes back the size it was.
+    #[test]
+    fn a_new_size_on_the_workbench_leaves_the_reference_pictures() {
+        use crate::app::workbench::Piece;
+        use crate::message::WorkbenchMessage;
+        let mut app = app();
+        update(
+            &mut app,
+            Message::Reference(ReferenceMessage::Loaded(Plane::Front, Some(Ok(taken(40, 20))))),
+        );
+        let shown = format!("{:?}", app.shared.reference_quads());
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        let voxel = app.doc.voxel_size();
+        app.working_size_field = "30".into();
+        update(&mut app, Message::WorkingSizeCommitted);
+        assert_ne!(app.doc.voxel_size(), voxel, "the fixture did not change size");
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert_eq!(format!("{:?}", app.shared.reference_quads()), shown);
+    }
 }

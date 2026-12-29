@@ -701,6 +701,7 @@ impl Hani {
                 // not there, the one in hand stays in hand, which a test
                 // of exactly that caught.
                 self.inserts.put_away();
+                self.put_measuring_down();
                 // The brush as `BrushKindChanged` sets it. Its radius,
                 // falloff and strength are set last, when what it is in
                 // hand as is settled.

@@ -247,9 +247,12 @@ impl Hani {
         // The history too: what an undo puts back is on the lattice then.
         self.doc.rescale(factor, &mut self.history);
         // What is up over the model, in its millimetres, and the pictures
-        // it is lined up with (issue 774).
-        self.references.rescale(factor);
-        self.publish_reference_quads();
+        // it is lined up with (issue 774): not by the size of a piece on the
+        // workbench, which goes and leaves them with the model.
+        if !self.on_the_bench() {
+            self.references.rescale(factor);
+            self.publish_reference_quads();
+        }
         self.drop_the_ring();
         self.measure.rescale(factor);
         self.explode.rescale(factor);
