@@ -70,9 +70,17 @@
 //! # Mirrors
 //!
 //! Each twin has its own copy, taken before anything was written. Where two
-//! twins' boxes overlap, near a mirror plane, both ask every twin how high
-//! its stamp is at the voxel and both take the highest, so they agree and
-//! the order they are written in does not show.
+//! twins' boxes overlap, near a mirror plane, both ask every twin how far
+//! its stamp shifts the voxel and both take the furthest, so they agree and
+//! the order they are written in does not show. How far, and not how high the
+//! picture is there: a voxel deep under one twin's face is not that twin's,
+//! which shifts nothing so deep (issue 291).
+//!
+//! Two twins on faces that look apart, or at each other over a gap, are over
+//! each other's voxels all through ([`BACK_TO_BACK`]). There the nearer face
+//! has the voxel, and a stamp reads no further in than the middle between the
+//! two ([`room_beside`]): a wall thinner than the stamp is tall rises on both
+//! sides and stays one wall.
 //!
 //! # What a press passes over
 //!
@@ -255,6 +263,14 @@ impl Twin {
             Some(value) => !self.fills.all_hold(read_lo, read_hi, value),
             None => true,
         }
+    }
+
+    /// How far along this twin's normal `position` is from its face, if it is
+    /// over the square of the stamp.
+    fn along_if_over(&self, position: Vec3, radius: f32) -> Option<f32> {
+        let offset = position - self.centre;
+        let over = offset.dot(self.right).abs() <= radius && offset.dot(self.up).abs() <= radius;
+        over.then(|| offset.dot(self.normal))
     }
 
     /// Where this twin's stamp is, for `press`.
@@ -506,6 +522,29 @@ fn near(along: f32, height: f32, band: f32, voxel_size: f32) -> f32 {
     let whole_down_to = -band - (-height).max(0.0);
     let fade = 2.0 * height.abs() + voxel_size;
     ((along - whole_down_to) / fade + 1.0).clamp(0.0, 1.0)
+}
+
+/// Two twins whose normals' product is under this are on faces that look apart
+/// or at each other, a body or a gap between them, and not on one surface that
+/// bends: more than 120 degrees from one another.
+const BACK_TO_BACK: f32 = -0.5;
+
+/// How far a stamp may shift a point that is `along` its own normal from its
+/// face and `theirs` along the other's, that of a twin back to back with it.
+///
+/// Nothing where the point is nearer the other's face, which has it. On its
+/// own side of a body between the two, no further than the middle: past that
+/// it would read the other face and what is beyond it, and the wall would come
+/// apart in two. An engraving reads outward and a gap is read from its own
+/// side, so neither is held.
+fn room_beside(along: f32, theirs: f32, height: f32) -> f32 {
+    if along.abs() > theirs.abs() {
+        0.0
+    } else if height > 0.0 && along + theirs < 0.0 {
+        (along - theirs) * 0.5
+    } else {
+        f32::INFINITY
+    }
 }
 
 /// A stamp being placed.
@@ -761,32 +800,44 @@ impl StampGesture {
         let twins = &self.twins[..self.count];
         let stamps = self.stamps.as_slice();
         let (radius, height) = (placement.radius, placement.height);
+        // Which twin moves a voxel, and how far: see the module
+        // documentation.
+        let moved_by = |position: Vec3, free: f32| {
+            if free <= 0.0 {
+                return None;
+            }
+            let mut most = 0.0_f32;
+            let mut by = None;
+            for twin in twins {
+                let offset = position - twin.centre;
+                let level =
+                    alpha.sample(offset.dot(twin.right) / radius, offset.dot(twin.up) / radius);
+                if level <= 0.0 {
+                    continue;
+                }
+                let along = offset.dot(twin.normal);
+                let mut shift = height.abs() * level * near(along, height, band, voxel_size);
+                for other in twins {
+                    if other.normal.dot(twin.normal) < BACK_TO_BACK
+                        && let Some(theirs) = other.along_if_over(position, radius)
+                    {
+                        shift = shift.min(room_beside(along, theirs, height));
+                    }
+                }
+                if shift > most {
+                    most = shift;
+                    by = Some(twin);
+                }
+            }
+            by.map(|twin| (twin, most.copysign(height)))
+        };
         for twin in twins {
             let own = &twin.locked;
             let edit = |voxel: IVec3, position: Vec3, _: f32, free: f32| {
                 let was = own.get(voxel);
-                // The highest stamp over this voxel, of every twin's.
-                let mut highest = 0.0_f32;
-                let mut by = twin;
-                for other in twins {
-                    let offset = position - other.centre;
-                    let level = alpha
-                        .sample(offset.dot(other.right) / radius, offset.dot(other.up) / radius);
-                    if level > highest {
-                        highest = level;
-                        by = other;
-                    }
-                }
-                if highest <= 0.0 || free <= 0.0 {
+                let Some((by, shift)) = moved_by(position, free) else {
                     return was;
-                }
-                // A voxel under a twin's stamp is inside that twin's
-                // box, so that twin's copy covers the read.
-                let along = (position - by.centre).dot(by.normal);
-                let shift = height * highest * near(along, height, band, voxel_size);
-                if shift == 0.0 {
-                    return was;
-                }
+                };
                 let from = position - by.normal * shift;
                 let target = by.locked.sample(from / voxel_size);
                 if free >= 1.0 { target } else { was + (target - was) * free }
@@ -1384,6 +1435,88 @@ mod tests {
         let one = pressed(&dome, on_top(1.5, 0.0, 4.0, 2.0), Symmetry::OFF);
         assert!((rise(&close, 0.0, 0.0) - rise(&one, 0.0, 0.0)).abs() < 0.05);
         assert!(rise(&close, 0.0, 0.0) > 1.0);
+    }
+
+    /// The block cut down to a wall across X, `half` millimetres each side of
+    /// the plane; or with `half` negative, the block with a slot that wide
+    /// through it.
+    fn across(half: f32) -> Volume {
+        let mut volume = Volume::new(VOXEL);
+        let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
+        volume.edit_box(-reach, reach, move |position, _| {
+            let outside = position.abs() - Vec3::splat(HALF);
+            let block = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            let wall = position.x.abs() - half.abs();
+            (block.max(wall * half.signum()) / VOXEL).clamp(INSIDE, OUTSIDE)
+        });
+        volume.take_dirty(&mut Vec::new());
+        volume
+    }
+
+    /// Where the surface is along the line at `y`, `z`, going from `from`
+    /// millimetres along X by `step`: the first place the field changes sign.
+    fn crossing(volume: &Volume, from: f32, step: f32, y: f32, z: f32) -> Option<f32> {
+        let at = |x: f32| volume.sample_world(Vec3::new(x, y, z));
+        (0..900).map(|i| from + step * i as f32).find(|x| (at(*x) < 0.0) != (at(x + step) < 0.0))
+    }
+
+    /// Issue 291: on a face that looks along the mirror's axis both sides
+    /// take the picture, each by its height, however near the two are to one
+    /// another: a block, a wall, a wall thinner than the stamp is tall and a
+    /// slot whose sides look at each other. A wall stays one wall, solid
+    /// between the two. And pressed a little askew, where the two pictures
+    /// are not quite equally high over a voxel and there is no tie.
+    #[test]
+    fn a_mirrored_stamp_on_faces_that_look_along_the_axis_presses_both() {
+        let alpha = Alpha::built_in(BuiltIn::Rivet);
+        let mut wrong = Vec::new();
+        for half in [12.0_f32, 3.0, 1.5, 1.0, -3.0] {
+            for (askew, height) in [(0.0_f32, 1.5_f32), (0.05, 1.5), (0.0, 2.5), (0.05, -0.5)] {
+                let outward = half.signum();
+                let placement = Placement {
+                    centre: Vec3::new(half.abs(), 0.0, 0.7),
+                    normal: Vec3::new(outward, askew, 0.0).normalize(),
+                    up: Vec3::Y,
+                    radius: 4.0,
+                    height,
+                };
+                let case = format!("half {half}, askew {askew}, height {height}");
+                let mut volume = across(half);
+                let mut gesture = StampGesture::new();
+                gesture.begin();
+                gesture
+                    .apply(
+                        BrushScratch::new().settle(&mut volume),
+                        &alpha,
+                        &placement,
+                        Symmetry::X,
+                        Vec3::ZERO,
+                    )
+                    .expect("a stamp");
+                gesture.end();
+                // From the air toward each face, at the middle of the rivet.
+                let (from, step) = if half > 0.0 { (18.0, -0.02) } else { (0.0, 0.02) };
+                for side in [1.0_f32, -1.0] {
+                    let x = crossing(&volume, side * from, side * step, 0.0, 0.7);
+                    let rose = x.map(|x| (x.abs() - half.abs()) * outward);
+                    if !rose.is_some_and(|rose| (rose - height).abs() < 0.2) {
+                        wrong.push(format!("{case}, side {side}: rose {rose:?}"));
+                    }
+                }
+                if half > 0.0 && height > 0.0 {
+                    let mut x = 0.1 - half;
+                    while x < half - 0.05 {
+                        let inside = volume.sample_world(Vec3::new(x, 0.0, 0.7));
+                        if inside >= 0.0 {
+                            wrong.push(format!("{case}: a hollow at {x}"));
+                            break;
+                        }
+                        x += 0.1;
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// A plate six millimetres thick, top at z = 3 and underside at z = -3.
