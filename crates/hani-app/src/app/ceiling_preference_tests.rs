@@ -422,6 +422,35 @@ fn a_coat_over_itself_adds_nothing_and_is_not_refused() {
 
 // --- the Fill, the strokes and the decal ---------------------------------
 
+/// A fill refused at the ceiling is refused for the drag, and not worked out
+/// again at each event over what it would have taken; the next press asks
+/// anew (the review of pull request 830).
+#[test]
+fn a_fill_refused_is_not_poured_again_in_its_drag() {
+    let mut app = coated_and_a_layer();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
+    under_the_charge(&mut app, 0);
+    let before = kept(&app);
+    let ceiling = app.ceiling;
+    let mut down = a_stroke();
+    let up = down.pop().expect("the button's release");
+    for message in down {
+        update(&mut app, message);
+        update(&mut app, Message::Frame);
+    }
+    assert_eq!(app.painting.pours, 1, "the refused fill was poured again");
+    assert!(app.status.starts_with("no room for the fill: "), "{}", app.status);
+    update(&mut app, up);
+    assert_eq!(kept(&app), before, "a refused fill changed something");
+
+    with_ceiling(&mut app, 2 * ceiling);
+    for message in a_stroke() {
+        update(&mut app, message);
+    }
+    assert!(app.status.starts_with("filled "), "the next press: {}", app.status);
+}
+
 /// A Fill poured on the empty layer is refused at the ceiling and pours
 /// under the shipped one.
 #[test]

@@ -499,7 +499,8 @@ impl Hani {
     ///
     /// `what` is what the press began, Part's Line, the cut or the mask,
     /// carried in the drag (`part_tool::CutDrag`) and not read from the tool
-    /// now. `begun` is whether the mask's shape softens (`mask_sketch_op`).
+    /// now. `begun` is whether the mask's shape softens, and which way it goes
+    /// (`mask_sketch_op`).
     pub(super) fn apply_sketch(
         &mut self,
         sketch: Sketch,
@@ -589,7 +590,7 @@ impl Hani {
         // **The mask's own shape lays its region on the mask**, added or
         // taken away, and the mask stays in hand. See `app/sketch_mask.rs`.
         if what == CutDrag::Mask {
-            let op = self.mask_sketch_op(begun);
+            let op = Self::mask_sketch_op(begun);
             self.mask_sketch_applied(op, &cutters, region.as_deref(), depth, &mirrored, name);
             self.refresh_overlay();
             return;

@@ -977,7 +977,8 @@ fn radial_and_framed_copies_carry_the_sweep_round() {
 // ---------------------------------------------------------------- the mask
 
 /// A mask drawn with a sweep is the feather of its value, byte for byte, at
-/// every voxel of the body.
+/// every voxel of the body; its cap by a feather no wider than the band
+/// (issue 407).
 #[test]
 fn the_mask_through_a_sweep_is_the_feather_of_its_value() {
     let volume = ball(VOXEL, Vec3::new(0.5, -0.25, 0.0), 14.0);
@@ -985,12 +986,20 @@ fn the_mask_through_a_sweep_is_the_feather_of_its_value() {
         for feather_mm in [0.1, 2.0 * VOXEL, 5.0] {
             let mask = volume.cutters_mask(&[Cutter::Sweep(sweep.clone())], feather_mm);
             let feather = feather_mm.max(VOXEL);
+            let of_the_cap = feather.min(crate::NARROW_BAND * VOXEL);
+            let (line, cap) = sweep.apart();
             for coord in volume.brick_coords() {
                 for z in 0..BRICK_DIM as i32 {
                     for y in 0..BRICK_DIM as i32 {
                         for x in 0..BRICK_DIM as i32 {
                             let cell = coord.origin() + IVec3::new(x, y, z);
-                            let want = feathered(sweep.value(cell.as_vec3() * VOXEL) / feather);
+                            let at = cell.as_vec3() * VOXEL;
+                            let short = cap.map_or(f32::INFINITY, |cap| cap.short_of(at));
+                            let line = line.value(at);
+                            assert_eq!(line.min(short), sweep.value(at), "{what}: {cell}");
+                            // As the mask scales it, to the bit.
+                            let short = short * (feather / of_the_cap);
+                            let want = feathered(line.min(short) / feather);
                             assert_eq!(mask.at(cell), want, "{what}, feather {feather_mm}: {cell}");
                         }
                     }

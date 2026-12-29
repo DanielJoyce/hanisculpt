@@ -271,6 +271,28 @@ pub struct Sweep {
     facets: Vec<Facet>,
 }
 
+/// The cap of a [`Sweep`], apart from it.
+#[derive(Clone, Copy)]
+pub(crate) struct Cap {
+    depth: f32,
+    frame: Frame,
+}
+
+impl Cap {
+    /// How far `at` is short of the cap, in millimetres; negative past it.
+    pub(crate) fn short_of(&self, at: Vec3) -> f32 {
+        self.depth - self.frame.local(at).z
+    }
+
+    /// The least and the most of [`Cap::short_of`] in a box, from its middle
+    /// and its half extent.
+    pub(crate) fn range_over_box(&self, centre: Vec3, half: Vec3) -> (f32, f32) {
+        let middle = self.short_of(centre);
+        let along = (half * self.frame.axes[2]).abs().element_sum();
+        (middle - along, middle + along)
+    }
+}
+
 /// What a crossed brick keeps between voxels, reused from brick to brick.
 #[derive(Default)]
 pub(crate) struct Workspace {
@@ -395,6 +417,13 @@ impl Sweep {
 
     pub fn cap(&self) -> Option<f32> {
         self.cap
+    }
+
+    /// The sweep without its cap, and how far short of the cap a place is,
+    /// for what treats the two apart. The smaller of the two is the value.
+    pub(crate) fn apart(&self) -> (Sweep, Option<Cap>) {
+        let cap = self.cap.map(|depth| Cap { depth, frame: self.frame });
+        (Sweep { cap: None, ..self.clone() }, cap)
     }
 
     /// The sweep sent through a mirror or a turn. Its value at `flip.point(p)`
