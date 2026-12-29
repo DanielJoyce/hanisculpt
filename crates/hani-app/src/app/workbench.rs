@@ -60,6 +60,9 @@ pub(super) struct Bench {
     /// (`app/saving.rs`).
     pub(super) unsaved: bool,
     pub(super) project_path: Option<std::path::PathBuf>,
+    /// The shapes placed in it that could not be joined, which wait there
+    /// (`app/placed.rs`).
+    placed: Vec<super::placed::Placed>,
     piece: Piece,
 }
 
@@ -128,12 +131,14 @@ impl Hani {
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
         let ended = self.end_gestures();
-        // And a shape placed in the document is joined in it, so that
-        // nothing waits across the bench (issue 360). One placed on a piece
-        // goes with the piece.
-        if !self.on_the_bench() {
-            self.finish_placed();
+        // And a shape placed in the document is joined in it, the insert in
+        // hand being put away for the piece (issue 360). One that could not
+        // be is set aside with the document. One placed on a piece goes with
+        // the piece.
+        if !self.on_the_bench() && self.placing_in().is_some() {
+            self.done_placing();
         }
+        let placed = std::mem::take(&mut self.inserts.placed);
         let (doc, paid) =
             self.replace_document(|app| Document::from_volume(app.test_piece(piece)).into());
         let paid = Task::batch([ended, paid]);
@@ -146,6 +151,7 @@ impl Hani {
                     camera: self.camera,
                     unsaved: self.unsaved,
                     project_path: self.project_path.take(),
+                    placed,
                     piece,
                 }));
             }
@@ -183,6 +189,9 @@ impl Hani {
         self.publish_camera();
         self.unsaved = bench.unsaved;
         self.project_path = bench.project_path;
+        // What waits in it waits again, but for one whose folder is gone.
+        self.inserts.placed = bench.placed;
+        self.forget_what_does_not_wait();
         self.swapped();
         self.status = "back at the model, with the brush in hand".to_string();
         paid

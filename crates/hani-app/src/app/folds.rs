@@ -129,14 +129,8 @@ impl Hani {
         // A shape set down in Sculpt is a folder round the body it was set
         // down on, with the shape in it, until it is joined (`app/placed.rs`):
         // two rows that are the shape on its way into the body, not rows the
-        // user added to the list. The folder and all in it but the one body.
-        let placed = self
-            .inserts
-            .placed
-            .iter()
-            .rev()
-            .find_map(|folder| self.doc.subtree_of(*folder))
-            .map_or(0, |rows| rows.len().saturating_sub(1));
+        // user added to the list.
+        let placed = self.inserts.placed.iter().rev().find_map(|p| self.doc.subtree_of(p.rows()[0])).map_or(0, |rows| rows.len().saturating_sub(1));
         Rows {
             document: self.documents,
             steps: self.history_steps,

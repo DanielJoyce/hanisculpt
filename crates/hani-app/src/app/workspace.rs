@@ -227,6 +227,11 @@ impl Hani {
         // goes with no undo entry and nothing left on screen (issue 270,
         // piece 3c). See `app/part_tool.rs`.
         self.drop_the_ring();
+        // A shape placed in Sculpt is joined in Sculpt, before the workspace
+        // is another: in Transform it is not. See `app/placed.rs`.
+        if self.placing_in().is_some() {
+            self.done_placing();
+        }
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;

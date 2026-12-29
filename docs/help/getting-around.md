@@ -613,7 +613,8 @@ under the plane will be inside the model.
 In Sculpt, a shape you drag out is **placed**: it sits beside the body in a
 folder that combines them (see Boolean groups above). It is joined into the
 body when you set down the next one or choose another brush, or with Bake. Undo
-after that puts it back to placed. With Ctrl or Alt held the shape is cut
+after that puts it back to placed. A folder you have added a row to, or taken
+one out of, is yours: only Bake joins it. With Ctrl or Alt held the shape is cut
 out of the body instead, and that is done at once. *Soft join* rounds
 where the shape meets the body, one voxel unless you set it, and draws
 together shapes nearer each other than its width, touching or not: at one

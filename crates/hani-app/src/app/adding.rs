@@ -383,11 +383,11 @@ pub(super) struct AddState {
     /// `app/insert_turn.rs`.
     pub turn: glam::Quat,
     pub(super) view: super::insert_turn::TurnView,
-    /// The folders the shapes set down in Sculpt by the insert in hand were
-    /// placed in, the last one last, kept once they are joined or undone, for
-    /// an undo or a redo to have them wait again: `Hani::waiting_shape` says
-    /// which waits. See `app/placed.rs`.
-    pub(super) placed: Vec<NodeId>,
+    /// The shapes set down in Sculpt by the insert in hand, the last one
+    /// last, kept once they are joined or undone, for an undo or a redo to
+    /// have them wait again: `Hani::waiting_shape` says which waits. See
+    /// `app/placed.rs`.
+    pub(super) placed: Vec<super::placed::Placed>,
 }
 
 impl Default for AddState {

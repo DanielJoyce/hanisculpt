@@ -3035,7 +3035,7 @@ impl Hani {
         let rows = folds::may_add_rows(&message).then(|| self.rows());
         let parting = self.tool == Tool::Part;
         let layer = self.layer_in_hand();
-        let inserting = self.inserting();
+        let placing = self.placing_in();
         // One message is one change of tool, with the messages it sends and
         // with what the mode makes of the tool: the numbers of a tool passed
         // through on the way are neither put away nor first brought out. Not
@@ -3055,7 +3055,7 @@ impl Hani {
         }
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
-        self.finish_placed_when_put_away(inserting);
+        self.finish_placed_when_put_away(placing);
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`.
         let task = Task::batch([task, self.keep_to_the_mode()]);

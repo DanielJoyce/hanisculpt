@@ -334,6 +334,266 @@ fn a_shape_that_could_not_be_joined_still_waits() {
     assert_eq!(app.history.stats().undo_entries, entries + 1, "not one step");
     update(&mut app, Message::Undo);
     assert_eq!(app.doc.node_count(), 5);
+
+    // And both hidden: neither can be joined when the insert is put away, and
+    // both are remembered, the folder of the first with the second's in it.
+    let (mut app, first) = one_hidden();
+    let before: Vec<NodeId> = app.doc.bodies().map(|(id, _)| id).collect();
+    set_one_down(&mut app, -40.0);
+    let second = app.doc.bodies().map(|(id, _)| id).find(|id| !before.contains(id));
+    let second = second.expect("the second shape");
+    update(&mut app, Message::BodyVisibilityToggled(second));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 5, "{}", app.status);
+    update(&mut app, Message::BodyVisibilityToggled(first));
+    update(&mut app, Message::BodyVisibilityToggled(second));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 1, "one of the two was forgotten: {}", app.status);
+}
+
+/// A shape placed in Sculpt, hidden, and the insert put away: it could not be
+/// joined, and is remembered. Shown again, and its row given.
+fn one_remembered() -> (Hani, NodeId) {
+    let (mut app, shape) = one_hidden();
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 3, "a hidden shape was joined");
+    update(&mut app, Message::BodyVisibilityToggled(shape));
+    (app, shape)
+}
+
+/// A shape placed in Sculpt and hidden, the insert still in hand.
+fn one_hidden() -> (Hani, NodeId) {
+    let mut app = a_shape_in_hand();
+    let ball = app.doc.active();
+    set_one_down(&mut app, 0.0);
+    let shape = app.doc.bodies().map(|(id, _)| id).find(|id| *id != ball).expect("the shape");
+    update(&mut app, Message::BodyVisibilityToggled(shape));
+    (app, shape)
+}
+
+/// In Transform a part set down is a body of its own, and nothing there joins
+/// a shape placed in Sculpt: Place taken up, a part set down with it, and the
+/// gizmo taken up after leave the rows as they are, and make no undo entry of
+/// their own. Back in Sculpt the shape waits as it did, but where the part
+/// was set down on the body in the shape's folder: a part goes in beside the
+/// body it was set down on, and that folder holds a row more than the shape
+/// left, which a join would swallow.
+#[test]
+fn a_shape_that_waits_is_left_alone_in_transform() {
+    for part in [false, true] {
+        let (mut app, _) = one_remembered();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        let (mut rows, mut entries) = (app.doc.node_count(), app.history.stats().undo_entries);
+        update(&mut app, Message::RailChosen(Rail::Place));
+        assert!(app.inserting(), "Place took nothing up: {}", app.status);
+        assert!(!waits(&app), "Transform says a shape waits to be joined");
+        if part {
+            set_one_down(&mut app, -40.0);
+            (rows, entries) = (rows + 1, entries + 1);
+            assert_eq!(app.doc.node_count(), rows, "a press joined it: {}", app.status);
+        }
+        update(&mut app, Message::RailChosen(Rail::Transform));
+        assert!(!app.inserting());
+        assert_eq!(app.doc.node_count(), rows, "part {part}: the gizmo joined it");
+        assert_eq!(app.history.stats().undo_entries, entries, "part {part}: an entry unasked");
+
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        assert_eq!(waits(&app), !part, "part {part}: {}", app.status);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        let left = if part { rows } else { 1 };
+        assert_eq!(app.doc.node_count(), left, "part {part}: {}", app.status);
+    }
+}
+
+/// Nor is it forgotten there: a shape undone in Sculpt, and Place taken up and
+/// put down in Transform, waits again once it is redone.
+#[test]
+fn a_shape_undone_is_not_forgotten_in_transform() {
+    let (mut app, _) = one_remembered();
+    let mut steps = 0;
+    while app.doc.node_count() > 1 {
+        update(&mut app, Message::Undo);
+        steps += 1;
+    }
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::RailChosen(Rail::Place));
+    assert!(app.inserting(), "Place took nothing up: {}", app.status);
+    update(&mut app, Message::RailChosen(Rail::Transform));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    for _ in 0..steps {
+        update(&mut app, Message::Redo);
+    }
+    assert_eq!(app.doc.node_count(), 3, "{}", app.status);
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert!(waits(&app), "Transform had the shape forgotten");
+}
+
+/// Leaving Sculpt is an insert put away, for Transform too, and though Place
+/// is what Transform takes up on the way in: the shape is joined.
+#[test]
+fn a_shape_placed_is_joined_on_the_way_into_transform() {
+    for place in [false, true] {
+        let mut app = with_ball(8.0);
+        if place {
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::RailChosen(Rail::Place));
+        }
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        set_one_down(&mut app, 0.0);
+        assert!(waits(&app), "{}", app.status);
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        assert_eq!(app.inserting(), place, "the fixture is not what it says");
+        assert_eq!(app.doc.node_count(), 1, "Place {place}: left in its folder");
+        assert!(app.inserts.placed.is_empty(), "Place {place}: a joined shape is remembered");
+    }
+}
+
+/// A shape's folder the user has made something else of is theirs: a row of
+/// it duplicated, one moved out, one deleted, a row of another's moved in, or
+/// the folder no longer combining. It is not offered, the next press and the
+/// insert put away leave it, and then it is forgotten. A duplicate undone
+/// before that has the shape wait again.
+#[test]
+fn a_folder_changed_by_hand_is_the_user_s_own() {
+    type Change = fn(&mut Hani, NodeId);
+    let changes: [(&str, Change); 6] = [
+        ("duplicated", |app, shape| {
+            update(app, Message::BodySelected(shape));
+            update(app, Message::BodyDuplicated);
+        }),
+        ("moved out", |app, shape| {
+            app.doc.move_to_folder(shape, None).expect("it moves");
+        }),
+        ("deleted", |app, shape| {
+            update(app, Message::BodySelected(shape));
+            update(app, Message::BodyDeleted);
+        }),
+        ("moved in", |app, _| {
+            let folder = a_folder(app);
+            update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+            let cube = app.doc.active();
+            app.doc.move_to_folder(cube, Some(folder)).expect("it moves");
+        }),
+        ("moved out for another", |app, shape| {
+            let folder = a_folder(app);
+            update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+            let cube = app.doc.active();
+            app.doc.move_to_folder(cube, Some(folder)).expect("it moves");
+            app.doc.move_to_folder(shape, None).expect("it moves");
+        }),
+        ("not combining", |app, _| {
+            let folder = a_folder(app);
+            update(app, Message::Boolean(BooleanMessage::Combine(folder)));
+        }),
+    ];
+    for (what, change) in changes {
+        let (mut app, shape) = one_remembered();
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        assert!(waits(&app), "{what}: the fixture does not wait");
+        let folder = a_folder(&app);
+        change(&mut app, shape);
+        assert!(!waits(&app), "{what}: the user's folder waits to be joined");
+        if what == "duplicated" {
+            update(&mut app, Message::Undo);
+            assert!(waits(&app), "undone, the shape does not wait again");
+            update(&mut app, Message::Redo);
+            assert!(!waits(&app));
+        }
+        let (rows, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert!(app.doc.node(folder).is_some(), "{what}: it was joined");
+        assert_eq!(app.doc.node_count(), rows, "{what}");
+        assert_eq!(app.history.stats().undo_entries, entries, "{what}: an entry unasked");
+        assert!(app.inserts.placed.is_empty(), "{what}: it is not forgotten");
+    }
+}
+
+/// A shape set down over a hidden one is in the hidden one's folder. The user
+/// moves the hidden one into the folder of the second: neither folder is as it
+/// was left, though between them they hold the same rows.
+#[test]
+fn a_folder_within_a_folder_changed_by_hand_is_the_user_s_own() {
+    let (mut app, first) = one_hidden();
+    set_one_down(&mut app, -40.0);
+    update(&mut app, Message::BodyVisibilityToggled(first));
+    let inner = app.waiting_shape().expect("the second waits");
+    app.doc.move_to_folder(first, Some(inner)).expect("it moves");
+    assert_eq!(app.doc.subtree_of(inner).map(|rows| rows.len()), Some(4));
+    assert!(app.waiting_shape().is_none(), "one of the two still waits");
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 5, "{}", app.status);
+}
+
+/// A hidden shape is set aside with its document when the workbench comes up,
+/// and waits in it when the document is back. What is taken up and put away
+/// on the bench does not touch it. One undone before the bench has no folder
+/// to come back to, and is forgotten.
+#[test]
+fn a_hidden_shape_waits_across_the_workbench() {
+    for in_hand in [true, false] {
+        let (mut app, shape) = one_hidden();
+        if !in_hand {
+            update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        }
+        app.unsaved = false;
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        assert!(app.on_the_bench(), "{}", app.status);
+        assert!(app.inserts.placed.is_empty(), "it waits on the piece");
+        update(&mut app, Message::Workbench(WorkbenchMessage::Fresh));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert!(app.status.starts_with("back at the model"), "{}", app.status);
+        assert_eq!(app.doc.node_count(), 3);
+
+        update(&mut app, Message::BodyVisibilityToggled(shape));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        assert!(waits(&app), "in hand {in_hand}: the bench had it forgotten");
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(app.doc.node_count(), 1, "in hand {in_hand}: {}", app.status);
+    }
+
+    let (mut app, _) = one_remembered();
+    while app.doc.node_count() > 1 {
+        update(&mut app, Message::Undo);
+    }
+    assert_eq!(app.inserts.placed.len(), 1, "the fixture remembers nothing");
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    assert!(app.inserts.placed.is_empty(), "a shape with no folder came back");
+}
+
+/// A shape shown again waits for the next insert taken up in Sculpt, and the
+/// workbench is not one: the document comes back as it was set aside, with
+/// nothing joined in it.
+#[test]
+fn the_workbench_joins_nothing_with_nothing_in_hand() {
+    let (mut app, _) = one_remembered();
+    let (before, entries) = (digest(&app), app.history.stats().undo_entries);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    assert_eq!(app.doc.node_count(), 3, "it was joined: {}", app.status);
+    assert_eq!(digest(&app), before);
+    assert_eq!(app.history.stats().undo_entries, entries);
+}
+
+/// A shape set down over one that could not be joined is no more a row the
+/// user added than the first was: BODIES stays shut. A copy of a shape in its
+/// folder is the user's own row, and opens it.
+#[test]
+fn a_shape_set_down_over_a_hidden_one_leaves_bodies_shut() {
+    let (mut app, shape) = one_hidden();
+    shut_bodies(&mut app);
+    set_one_down(&mut app, -40.0);
+    assert_eq!(app.doc.node_count(), 5, "{}", app.status);
+    assert!(!app.expanded[PanelSection::Bodies as usize], "the second opened BODIES");
+    update(&mut app, Message::BodySelected(shape));
+    update(&mut app, Message::BodyDuplicated);
+    assert_eq!(app.doc.node_count(), 6, "{}", app.status);
+    assert!(app.expanded[PanelSection::Bodies as usize], "a copy did not open BODIES");
 }
 
 /// The next press joins the shape that waits, and is then given up. One undo
