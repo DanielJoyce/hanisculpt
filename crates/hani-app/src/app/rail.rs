@@ -139,7 +139,10 @@ impl Hani {
                     let under = self.brush_under();
                     let held = if matches!(under.kind, BrushKind::Move | BrushKind::Paint) {
                         let was = self.rail_last_brush.0.take();
-                        was.map(|was| super::brush_in_hand::Held { from: under.from, ..was })
+                        was.map(|was| super::brush_in_hand::Held {
+                            part_from: under.part_from,
+                            ..was
+                        })
                     } else {
                         Some(under)
                     };

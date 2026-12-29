@@ -490,6 +490,28 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
     assert_eq!(says(&app, "Clay"), (Some(7.0), Some(0.6)), "as set before the part");
 }
 
+/// A part kept over Move, which was taken up from a changed Clay: the
+/// rail's Brush gives back the part as it was kept, and Clay under it as
+/// Clay, changed. Neither is taken for the other, or for Move.
+#[test]
+fn a_part_kept_over_move_comes_back_over_the_brush_before_it() {
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    choose(&mut app, "Clay");
+    studio(&mut app, StudioMessage::LazyChanged(9.0));
+    update(&mut app, Message::RailChosen(Rail::Move));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    save_as(&mut app, "My ball");
+    update(&mut app, Message::RailChosen(Rail::Paint));
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert!(app.inserting());
+    let taken = |app: &Hani| app.taken_up().map(|taken| taken.preset.name);
+    assert_eq!(taken(&app).as_deref(), Some("My ball"));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!((app.brush.kind, app.studio.lazy_px), (BrushKind::Clay, 9.0));
+    assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+}
+
 /// Move and Paint start stronger than a brush laid down stamp by stamp may
 /// be. Kept so, they come back so, and the slider goes as far.
 #[test]

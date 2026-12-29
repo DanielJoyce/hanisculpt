@@ -334,9 +334,10 @@ impl Hani {
         let gone = |from: &Option<String>| {
             from.as_ref().is_some_and(|name| palette.iter().all(|(held, _)| held.name != *name))
         };
-        let put_by = [&mut self.studio.other, &mut self.studio.under_part].into_iter().flatten();
-        let rail = self.rail_last_brush.iter_mut().map(|(held, _)| held);
-        let every = put_by.chain(rail).flat_map(|held| [&mut held.from, &mut held.part_from]);
+        let put_by =
+            [&mut self.studio.other, &mut self.studio.under_part, &mut self.rail_last_brush.0];
+        let every =
+            put_by.into_iter().flatten().flat_map(|held| [&mut held.from, &mut held.part_from]);
         for from in every.chain([&mut self.kept_as.from]) {
             if gone(from) {
                 *from = None;
