@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 
-use super::net::{ANOTHERS, NET, Net, look, settle};
+use super::net::{ANOTHERS, NET, Net, look, settle, settle_pausing};
 use super::test_support::*;
 use super::*;
 use hani_core::testing::assert_file_holds;
@@ -173,4 +173,60 @@ fn a_folder_that_takes_no_lock_goes_on_without() {
     stroke_and_autosave(&mut next);
     update(&mut next, Message::DiscardAutosave);
     assert!(next.net.written() == Some(net.as_path()) && net.is_file(), "{}", next.status);
+}
+
+/// A folder that took no lock at the start and takes one later: the copy has
+/// one from its next autosave on, and another leaves its net alone (issue
+/// 823).
+#[test]
+fn a_folder_that_takes_a_lock_later_is_asked_again() {
+    for settles in [false, true] {
+        let scratch = Scratch::new("two-copies-lock-later");
+        let places = scratch.places();
+        let net = places.state_file(NET).expect("a state folder");
+        let lock = net.with_extension("lock");
+        std::fs::create_dir_all(&lock).expect("a folder in the lock's place");
+        let (mut first, _, _) = a_copy_at_work(&places);
+        assert_eq!(first.net.written(), Some(net.as_path()));
+        std::fs::remove_dir(&lock).expect("the lock's place");
+        if settles {
+            let folder = net.parent().expect("a folder").to_path_buf();
+            assert_eq!(first.settle_the_nets(&folder, look), "");
+        } else {
+            stroke_and_autosave(&mut first);
+        }
+        let bytes = std::fs::read(&net).expect("the net");
+        let mut second = app_over(places);
+        assert_eq!(second.net.read(), None, "settled {settles}: a net in use is offered");
+        stroke_and_autosave(&mut second);
+        assert_file_holds(&net, &bytes, "the first's net");
+    }
+}
+
+/// A net that another copy is only looking at is waited for, and one that a
+/// copy writes is not waited for longer than the looks there are (issue 823).
+#[test]
+fn a_net_another_copy_is_looking_at_is_offered_by_this_one_too() {
+    let scratch = Scratch::new("two-copies-looking");
+    let places = scratch.places();
+    let (died, net, _) = a_copy_at_work(&places);
+    drop(died);
+    let folder = net.parent().expect("a folder");
+    let lock = net.with_extension("lock");
+    let mut looking = Some(crate::files::Lock::take(&lock).expect("the other's look"));
+    let mut pauses = 0;
+    let settled = settle_pausing(folder, Net::off(), look, crate::files::set_aside, || {
+        pauses += 1;
+        if pauses == 2 {
+            looking = None;
+        }
+    });
+    assert_eq!(settled.net.read(), Some(net.as_path()), "the net was passed over");
+    assert_eq!(pauses, 2);
+    drop(settled);
+
+    let _writes = crate::files::Lock::take(&lock).expect("the other's net");
+    let mut pauses = 0;
+    let settled = settle_pausing(folder, Net::off(), look, crate::files::set_aside, || pauses += 1);
+    assert_eq!((settled.net.read(), pauses), (None, 5), "a net in use");
 }

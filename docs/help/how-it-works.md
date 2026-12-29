@@ -156,7 +156,7 @@ two shapes set down near each other and joined softly have a gap between
 them that is drawn as nothing, and a fill does not cross it. A fill stops
 where the mask is half or more, and lays lighter as the mask rises toward
 it. A fill begun where the mask is half or more lays nothing, and the
-status line says so.
+status line says so. Dragged, a fill fills each place it is taken to once.
 
 Because paint belongs to the material, it moves when the surface is moved and
 is cut when the model is cut.

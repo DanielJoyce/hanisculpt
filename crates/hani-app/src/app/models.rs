@@ -32,6 +32,7 @@
 //! * **Not super large**: an exemplar over [`MOST_BYTES`] is refused when it
 //!   is added, with its size and the limit on the status line.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
@@ -270,7 +271,7 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8], room: ReadRoom) -> Result
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
     let preview = make(bytes, &extension, Fineness::Preview, room)
-        .map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
+        .map_err(|refused| format!("{}: {}", crate::files::shown(file_name), refused.why))?;
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.
     let field = extension == HANI;
@@ -427,6 +428,46 @@ pub(super) fn ready(
     fineness: Fineness,
     room: ReadRoom,
 ) -> Result<Arc<Ready>, String> {
+    made_ready(name, fineness, room).map_err(|refused| refused.why)
+}
+
+/// The model kept as `name`, for a picture of it, which is drawn again and
+/// again. One refused for want of memory is not read again until there is
+/// more room ([`ReadRoom::is_more_than`]), and the refusal has the bytes it was
+/// held to, for whoever keeps a picture without it; `None` for one refused
+/// for anything else (issue 824).
+pub(super) fn ready_to_picture(name: MapName, room: ReadRoom) -> Result<Arc<Ready>, Option<u64>> {
+    static NO_ROOM: LazyLock<Mutex<HashMap<Hash, u64>>> = LazyLock::new(Mutex::default);
+    let no_room = || NO_ROOM.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let hash = library::library().find(library::Kind::Shape, name).map(|item| item.hash);
+    if let Some(limit) = hash.and_then(|hash| no_room().get(&hash).copied())
+        && !room.is_more_than(limit)
+    {
+        return Err(Some(limit));
+    }
+    made_ready(name, Fineness::Preview, room).map_err(|refused| {
+        if let (Some(hash), Some(limit)) = (hash, refused.limit) {
+            no_room().insert(hash, limit);
+        }
+        refused.limit
+    })
+}
+
+/// Why a model was not made ready.
+#[derive(Debug)]
+struct NotReady {
+    why: String,
+    /// The bytes it was held to, where it was refused for want of memory.
+    limit: Option<u64>,
+}
+
+impl From<String> for NotReady {
+    fn from(why: String) -> Self {
+        Self { why, limit: None }
+    }
+}
+
+fn made_ready(name: MapName, fineness: Fineness, room: ReadRoom) -> Result<Arc<Ready>, NotReady> {
     let (located, extension) = {
         let library = library::library();
         let item = library
@@ -463,17 +504,19 @@ fn make(
     extension: &str,
     fineness: Fineness,
     room: ReadRoom,
-) -> Result<Ready, String> {
+) -> Result<Ready, NotReady> {
     if extension == HANI {
-        let (mut doc, _) = room.read(&mut &bytes[..]).map_err(|why| why.words())?;
+        let (mut doc, _) = room
+            .read(&mut &bytes[..], Some(bytes.len() as u64))
+            .map_err(|refused| NotReady { why: refused.words(), limit: refused.limit() })?;
         let bodies = doc.body_count();
         if bodies != 1 {
-            return Err(format!("it holds {bodies} bodies, and a model is one"));
+            return Err(format!("it holds {bodies} bodies, and a model is one").into());
         }
         let voxel = doc.voxel_size();
         let volume = std::mem::replace(doc.active_volume_mut(), Volume::new(voxel));
         return Ready::of(volume.shape_only(), false)
-            .ok_or_else(|| "it has nothing in it to set down".to_string());
+            .ok_or_else(|| "it has nothing in it to set down".to_string().into());
     }
     let mesh = hani_core::import::read_named(Path::new(&format!("model.{extension}")), bytes)
         .map_err(|why| why.to_string())?;
@@ -483,14 +526,14 @@ fn make(
         });
     let longest = (high - low).max_element();
     if !longest.is_finite() || longest <= 0.0 {
-        return Err("it has nothing in it to set down".to_string());
+        return Err("it has nothing in it to set down".to_string().into());
     }
     let voxel = match fineness {
         Fineness::Preview => longest / PREVIEW_ACROSS,
         Fineness::Voxel(voxel) => voxel,
     };
     if !voxel.is_finite() || voxel <= 0.0 {
-        return Err("it cannot be made at that size".to_string());
+        return Err("it cannot be made at that size".to_string().into());
     }
     let options = hani_core::voxelise::VoxeliseOptions {
         // Its size is the drag's, so a mesh in metres or inches is as good
@@ -501,7 +544,7 @@ fn make(
     };
     let (volume, _) =
         hani_core::voxelise::voxelise(&mesh, &options).map_err(|why| why.to_string())?;
-    Ready::of(volume, true).ok_or_else(|| "it has nothing in it to set down".to_string())
+    Ready::of(volume, true).ok_or_else(|| "it has nothing in it to set down".to_string().into())
 }
 
 #[cfg(test)]
