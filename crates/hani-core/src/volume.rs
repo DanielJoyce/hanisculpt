@@ -2655,6 +2655,20 @@ impl Volume {
         self.mask_polarity = None;
     }
 
+    /// Whether the stroke being recorded has changed the paint of the
+    /// layer in hand at `point`, a world position. `false` with none open.
+    pub fn painted_this_stroke(&self, point: Vec3) -> bool {
+        let cell = (point / self.voxel_size).round().as_ivec3();
+        let recorded = self.paint_recorder.as_ref();
+        recorded.and_then(|bricks| bricks.get(&BrickCoord::containing(cell))).is_some_and(
+            |before| {
+                let before =
+                    before.as_ref().map_or(crate::paint::field::BARE, |brick| brick.at(cell));
+                self.paint().at(cell) != before
+            },
+        )
+    }
+
     /// Finish recording and return the undo entry, or `None` if the stroke
     /// changed nothing.
     ///

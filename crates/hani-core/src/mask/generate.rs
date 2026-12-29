@@ -1181,6 +1181,49 @@ mod tests {
         assert!(feathered(0.01) > middle, "just inside the region is not more protected");
     }
 
+    /// The half line is where the cutter's face is, however wide the feather:
+    /// a wider one fades further on both sides of it. So a Fill, a split and
+    /// Extract stop at the same place at every feather (issue 527, where the
+    /// same fill count at three of them was not explained).
+    #[test]
+    fn the_half_line_stays_at_the_cutters_face_at_every_feather() {
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 10.0);
+        let plane = ClipPlane::new(Vec3::new(2.1, 0.0, 0.0), Vec3::new(3.0, 1.0, 0.0)).unwrap();
+        let of = |feather: f32| volume.cutter_mask(&[plane], feather);
+        let (mut part_way, mut inside) = (0, 0);
+        for feather in [0.0, 1.0, 4.0] {
+            let mask = of(feather);
+            let mut partly = 0;
+            for coord in volume.brick_coords() {
+                let (lo, hi) = (coord.origin(), coord.max_voxel());
+                for z in lo.z..=hi.z {
+                    for y in lo.y..=hi.y {
+                        for x in lo.x..=hi.x {
+                            let cell = IVec3::new(x, y, z);
+                            let held = mask.at(cell);
+                            partly += usize::from(held != UNMASKED && held != PROTECTED);
+                            let depth = plane.distance(cell.as_vec3() * 0.5);
+                            // A voxel on the face to within a rounding is
+                            // either's.
+                            if depth.abs() > 0.01 {
+                                assert_eq!(
+                                    crate::mask::masked(held),
+                                    depth > 0.0,
+                                    "{feather}, {cell}"
+                                );
+                                inside += usize::from(depth > 0.0);
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(partly > part_way, "a feather of {feather} fades over {partly} voxels");
+            part_way = partly;
+        }
+        assert!(inside > 1000);
+    }
+
     /// The voxel a world point falls in, at this module's test voxel size.
     fn cell(at: Vec3) -> IVec3 {
         (at / VOXEL).round().as_ivec3()

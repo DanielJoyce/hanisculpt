@@ -254,9 +254,9 @@ use web_time::Instant;
 use glam::{Vec2, Vec3};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
-    DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskOp,
-    MaskRecipe, MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome,
-    VolumeStats, lean_normal,
+    DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskRecipe,
+    MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome, VolumeStats,
+    lean_normal,
 };
 // The tests of the body guards fill the pool to the shipped ceiling, and
 // many tests make bodies of their own.
@@ -474,15 +474,16 @@ enum DragKind {
     /// The pointer is dragging the line of a plane cut. Nothing happens to the
     /// model until the button comes back up, so the line can be adjusted.
     /// What it does when it comes up was settled at the press, by the tool
-    /// in hand then (`part_tool::CutDrag`), and so is whether Shift smooths
-    /// what a release that applies lays down (`app/shift_smooths.rs`).
+    /// in hand then (`part_tool::CutDrag`), and so are whether Shift smooths
+    /// what a release that applies lays down, and which way it goes
+    /// (`app/shift_smooths.rs`).
     Cutting(part_tool::CutDrag, shift_smooths::Begun),
     /// The pointer is painting the mask rather than the field.
     ///
     /// **What it does is taken at the press**, from Shift, the invert
     /// modifiers and the pen ([`Hani::mask_op`]), and held to the release, as
     /// a stroke of Sculpt's direction and smoothing are (issue 576).
-    Masking(MaskOp),
+    Masking(shift_smooths::Begun),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
     ///

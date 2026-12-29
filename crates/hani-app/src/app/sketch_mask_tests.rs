@@ -817,6 +817,40 @@ fn the_brush_s_through_masks_both_sides_and_off_only_the_one_pressed_on() {
     assert!(behind > 0 && back == behind, "{behind} behind, and then {back}");
 }
 
+/// **Feather sets how far a shape's mask fades** (issue 407): across a
+/// Line's edge, the voxels partly masked are as many as it says either side,
+/// it starts at the two a cut's mask has, and the half line stays put.
+#[test]
+fn feather_sets_how_far_a_shape_s_mask_fades() {
+    let across = |feather: Option<f32>| {
+        let mut app = mask_straight_on(Some(Shape::Line));
+        if let Some(voxels) = feather {
+            update(&mut app, Message::Sketch(SketchMessage::MaskFeather(voxels)));
+            update(&mut app, Message::Sketch(SketchMessage::MaskFeatherKept));
+        }
+        let x = SIZE.x * 0.5;
+        drawn_and_released(&mut app, &[Vector::new(x, SIZE.y - 60.0), Vector::new(x, 60.0)]);
+        let voxel = app.doc.voxel_size();
+        let row: Vec<u8> = (-40..=40)
+            .map(|step| {
+                protection(&app, Vec3::new(step as f32 * voxel, 0.0, MODEL_RADIUS_MM - 1.0))
+            })
+            .collect();
+        let partly = row.iter().filter(|held| (1..255).contains(*held)).count();
+        let held = row.iter().filter(|held| hani_core::mask::masked(**held)).count();
+        (partly, held)
+    };
+    let usual = across(None);
+    assert_eq!(usual, across(Some(HALFSPACE_FEATHER_VOXELS)), "the start is not a cut's");
+    for voxels in [1.0_f32, 2.0, 8.0, 20.0] {
+        let (partly, held) = across(Some(voxels));
+        // The curve rounds to an end within a voxel or two of it.
+        let wanted = 2.0 * voxels;
+        assert!((partly as f32 - wanted).abs() <= 3.0, "{voxels}: {partly} voxels fade");
+        assert_eq!(held, usual.1, "{voxels}: the half line moved");
+    }
+}
+
 // --- kept -----------------------------------------------------------------
 
 /// **The mask's settings are kept and read back**, nonsense reads as the
@@ -872,16 +906,17 @@ fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
 }
 
 /// **The mask's bar**: Brush and the four shapes on its strip, each with a
-/// tip; with a shape, Edit, Flip and Through; with Brush, its own Through.
+/// tip; with a shape, Edit, Flip, Through and Feather; with Brush, its own
+/// Through.
 #[test]
-fn the_mask_s_bar_has_its_strip_and_with_a_shape_edit_flip_and_through() {
+fn the_mask_s_bar_has_its_strip_and_with_a_shape_its_own_controls() {
     let app = mask_armed(None);
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), 1 + Shape::ALL.len() + 1, "the strip and Through: {tips:?}");
     assert!(tips.last().is_some_and(|tip| tip.contains("thin part")), "{tips:?}");
     let app = mask_armed(Some(Shape::Curve));
     let tips = tips_of(|| app.sketch_bar());
-    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 3, "Edit, Flip and Through: {tips:?}");
+    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 4, "Edit, Flip, Through, Feather: {tips:?}");
     assert!(tips.iter().all(|tip| !tip.is_empty()));
 }
 

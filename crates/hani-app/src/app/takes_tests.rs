@@ -948,6 +948,7 @@ const LEFT_OUT: &[(&str, Under, &str)] = &[
     ("amount.plane", Under::Effect, "an action of EFFECT, which is described whole"),
     ("amount.smooth", Under::Effect, "an action of EFFECT, which is described whole"),
     ("mask.amount", Under::Mask, "one of the mask's controls, described whole"),
+    ("mask.feather", Under::Own, "a mask's shape's own, on the bar beside its Through"),
     ("mask.feature", Under::Mask, "one of the mask's controls, described whole"),
     ("mask.thinner", Under::Mask, "one of the mask's controls, described whole"),
     ("mask.tint", Under::Mask, "one of the mask's controls, described whole"),

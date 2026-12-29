@@ -1570,6 +1570,51 @@ fn a_masked_body_is_tinted_beyond_anything_the_unmasked_one_can_be() {
     );
 }
 
+/// **The tint steps at half protection**, where a masked region ends
+/// (`hani_core::mask::masked`), and nowhere else (issue 527): 127 and 128 are
+/// told apart, where 120 and 127, or 128 and 135, are all but alike. The
+/// same with the mask inverted. And a soft edge drawn by a falloff from
+/// nothing to whole keeps its fade on both sides of the line.
+#[test]
+fn the_tint_steps_at_half_protection_and_only_there() {
+    let Some(harness) = Harness::new("mask half line") else {
+        return;
+    };
+    let distance = MODEL_RADIUS * 3.0;
+    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
+    renderer.resize(&harness.device, WIDTH, HEIGHT);
+    let mut volume = Volume::new(VOXEL_SIZE);
+    volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
+    upload_all(&mut renderer, &harness.device, &harness.queue, &mut volume);
+    let reach = IVec3::splat((MODEL_RADIUS / VOXEL_SIZE) as i32 + 4);
+    let middle = ((HEIGHT / 2) * WIDTH + WIDTH / 2) as usize;
+    for inverted in [false, true] {
+        let shown = Uniforms { mask_inverted: u32::from(inverted), ..uniforms(distance) };
+        renderer.write_uniforms(&harness.queue, &shown);
+        let mut tint = |protection: u8| {
+            let stored = if inverted { 255 - protection } else { protection };
+            volume.edit_mask(-reach, reach, |_, _, _| stored);
+            upload_dirty(&mut renderer, &harness.device, &harness.queue, &mut volume);
+            chroma(&harness.frame(&renderer))[middle]
+        };
+        let [under, just_under, over, well_over] = [120, 127, 128, 135].map(&mut tint);
+        let step = over - just_under;
+        println!("inverted {inverted}: {under} {just_under} | {over} {well_over}");
+        assert!(step >= 8, "inverted {inverted}: a step of {step} levels cannot be seen");
+        assert!(step <= 30, "inverted {inverted}: a step of {step} levels is an edge");
+        assert!((just_under - under).abs() * 3 <= step, "{under} {just_under} {over}");
+        assert!((well_over - over).abs() * 3 <= step, "{just_under} {over} {well_over}");
+    }
+
+    renderer.write_uniforms(&harness.queue, &uniforms(distance));
+    volume.edit_mask(-reach, reach, |cell, _, _| {
+        let t = (cell.as_vec3().y * VOXEL_SIZE / 15.0 + 0.5).clamp(0.0, 1.0);
+        (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8
+    });
+    upload_dirty(&mut renderer, &harness.device, &harness.queue, &mut volume);
+    dump("mask-soft-edge", &harness.frame(&renderer));
+}
+
 /// **Switching the tint off draws a masked body exactly as an unmasked one**,
 /// byte for byte, with no remesh and no upload.
 ///

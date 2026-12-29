@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Shift smooths, and what a stroke is is taken at its press (issues 570
-//! and 576).
+//! Shift smooths, and what a stroke is is taken at its press (issues 570,
+//! 576 and 601).
 //!
 //! Shift, or a pen's button set to smooth (`Hani::smooth_held`), makes a
 //! stroke of the brush the Smooth brush at its own strength
@@ -25,9 +25,10 @@
 //! down in the middle of a stroke of Draw does not make it a smoothing, and
 //! let go in the middle of a smoothing does not make it Draw again. The
 //! maintainer, 2026-12-21: "In general shift should be disabled while in a
-//! stroke." A stroke of the mask carries its whole op (`DragKind::Masking`),
-//! so whether it raises or lowers waits for the button too. Carried in the drag, the choice goes with it, by whatever road
-//! the drag ends.
+//! stroke." Which way it goes is taken with it, from Ctrl, Alt, the pen's
+//! Invert and its eraser: the maintainer, 2026-12-29, of Ctrl and Alt:
+//! "same for shift". Carried in the drag, the choice goes with it, by
+//! whatever road the drag ends.
 //!
 //! A line drawn on the Stroke strip or the mask's strip that applies at its
 //! release (Edit off: a Line, Freehand, the mask's shapes) is laid with
@@ -36,13 +37,15 @@
 //! Enter, the closing click of a Polyline or a Curve, Edit on) reads the
 //! keys at that press, even with a knot of the sketch held. Which it is,
 //! `Hani::sketch_event` is told by its caller, and passes on as a `Begun`:
-//! the Apply asks no drag. While a line's drag is held, the ring and the bar
+//! the Apply asks no drag. What a cut does with Ctrl held is another
+//! question, a selection in place of a cut, read at its Apply
+//! (`app/cutting.rs`). While a line's drag is held, the ring and the bar
 //! show what its release would apply; while a knot's is, whose release
 //! applies nothing, what an Apply now would.
 //!
-//! Here is the rule, once: [`Hani::smoothing`] and [`Hani::smooths_over`],
-//! each the stroke's while one is under way and the keys' otherwise. They
-//! are asked by the press (`Hani::sculpt_to`), the brush a stroke runs
+//! Here is the rule, once: [`Hani::smoothing`], [`Hani::smooths_over`],
+//! [`Hani::mask_op`] and [`Hani::stroke_direction`], each the stroke's while
+//! one is under way and the keys' otherwise. They are asked by the press (`Hani::sculpt_to`), the brush a stroke runs
 //! with, what the tool in hand reads (`Hani::tool_in_hand`, and through it
 //! the bar, the Space card, the ring, the S and U drags and the brackets),
 //! and the prompts. The Tool tab stays the tool in hand's, as it stays
@@ -56,35 +59,66 @@
 use super::picture_in_hand::Bench;
 use super::{DragKind, Hani, Tool};
 use crate::message::{Message, PaintTouch, PointerEvent, Workspace};
-use hani_core::MaskOp;
+use hani_core::{BrushDirection, MaskOp};
 
-/// Whether a stroke smooths, taken at its press and held to its release.
+/// What a stroke is by the keys and the pen, taken at its press and held to
+/// its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Begun {
+pub(super) struct Begun {
+    pub(super) smooths: Smooths,
+    /// The other way about, for what has one: carve, erase, unmask.
+    pub(super) inverted: bool,
+}
+
+/// Whether a stroke smooths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Smooths {
     /// Nothing that smooths was held: the tool in hand, as it is.
-    AsItIs,
+    No,
     /// Shift or the pen's Smooth was held: the Smooth brush, in Paint the
     /// Smooth touch, or for the mask its Blur.
-    Smooths,
+    Yes,
     /// Held over an insert, a cable or the stamp in Sculpt: a smoothing,
     /// and nothing in hand set down.
-    SmoothsOver,
+    Over,
+}
+
+impl Begun {
+    /// What a stroke of the mask begun so does. Shift outranks the
+    /// direction, as on the field: Smooth there whatever is inverted, Blur
+    /// here.
+    pub(super) fn mask_op(self) -> MaskOp {
+        match (self.smooths, self.inverted) {
+            (Smooths::Yes | Smooths::Over, _) => MaskOp::Blur,
+            (Smooths::No, true) => MaskOp::Lower,
+            (Smooths::No, false) => MaskOp::Raise,
+        }
+    }
 }
 
 impl Hani {
     /// What a press now would begin: asked of the keys and the pen's
-    /// buttons, and of what is in hand. An insert, a cable or the stamp in
+    /// buttons, and of what is in hand.
+    ///
+    /// The two inverts combine rather than override: a modifier held while
+    /// using the eraser gives back the additive brush, as every drawing
+    /// application has it. The modifiers do not (`Hani::inverting`).
+    pub(super) fn begun_now(&self) -> Begun {
+        Begun { smooths: self.smooths_now(), inverted: self.inverting() != self.eraser_in_use() }
+    }
+
+    /// Whether a press now would smooth. An insert, a cable or the stamp in
     /// hand outside Sculpt is set down whatever is held (`Hani::sculpt_to`),
     /// so there nothing smooths and nothing says it does.
-    pub(super) fn begun_now(&self) -> Begun {
+    fn smooths_now(&self) -> Smooths {
         if !self.smooth_held() {
-            Begun::AsItIs
+            Smooths::No
         } else if !self.sets_down_in_hand() {
-            Begun::Smooths
+            Smooths::Yes
         } else if self.desk.now == Workspace::Sculpt {
-            Begun::SmoothsOver
+            Smooths::Over
         } else {
-            Begun::AsItIs
+            Smooths::No
         }
     }
 
@@ -94,9 +128,9 @@ impl Hani {
     fn begun(&self) -> Option<Begun> {
         match self.drag?.kind {
             DragKind::Cutting(..) if self.sketch.sketcher.editing() => None,
-            DragKind::Sculpt(_, begun) | DragKind::Cutting(_, begun) => Some(begun),
-            DragKind::Masking(MaskOp::Blur) => Some(Begun::Smooths),
-            DragKind::Masking(MaskOp::Raise | MaskOp::Lower) => Some(Begun::AsItIs),
+            DragKind::Sculpt(_, begun) | DragKind::Cutting(_, begun) | DragKind::Masking(begun) => {
+                Some(begun)
+            }
             _ => None,
         }
     }
@@ -110,7 +144,7 @@ impl Hani {
     /// Whether a stroke smooths: the stroke under way's, taken at its
     /// press; with none, whether a press now would.
     pub(super) fn smoothing(&self) -> bool {
-        self.begun_or_now() != Begun::AsItIs
+        self.begun_or_now().smooths != Smooths::No
     }
 
     /// Whether a stroke of Sculpt smooths in place of the insert, cable or
@@ -118,7 +152,33 @@ impl Hani {
     /// whether a press now would. False with nothing of the kind in hand,
     /// where Shift smooths by `Hani::effective_brush` alone.
     pub(super) fn smooths_over(&self) -> bool {
-        self.begun_or_now() == Begun::SmoothsOver
+        self.begun_or_now().smooths == Smooths::Over
+    }
+
+    /// Which way a stroke of the brush goes: the stroke under way's, taken
+    /// at its press; with none, a press now's.
+    pub(super) fn stroke_direction(&self) -> BrushDirection {
+        self.direction_begun(self.begun_or_now())
+    }
+
+    /// Which way a stroke of the brush in hand begun as `begun` goes. Some
+    /// brushes have no opposite.
+    pub(super) fn direction_begun(&self, begun: Begun) -> BrushDirection {
+        if begun.inverted && self.brush.kind.is_directional() {
+            BrushDirection::Subtract
+        } else {
+            BrushDirection::Add
+        }
+    }
+
+    /// What a stroke of the mask does: raise, lower or blur. The stroke
+    /// under way's, taken at its press; with none, a press now's.
+    ///
+    /// Not [`Hani::stroke_direction`]'s, which asks whether the brush has an
+    /// opposite: Smooth, Flatten and Move have none, and with one of them
+    /// in hand Ctrl would mask in place of unmasking.
+    pub(super) fn mask_op(&self) -> MaskOp {
+        self.begun_or_now().mask_op()
     }
 
     /// Whether a stroke in Paint blends paint because Shift was held at its

@@ -439,28 +439,43 @@ impl Hani {
         }
     }
 
-    /// What a fill did, on the status line.
+    /// What the drag of a Fill has done, on the status line: all its fills
+    /// together, `filled` the last of them. What was refused of a drag that
+    /// also filled is said after what it filled.
     pub(super) fn say_what_was_filled(&mut self, filled: hani_core::paint::fill::Filled) {
         use hani_core::paint::fill::Ended;
+        let poured = &mut self.painting.poured;
+        poured.voxels += filled.voxels;
         match filled.ended {
-            Ended::AtTheLimit => {
-                self.status = format!(
-                    "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
-                     stopped it sooner. Coat the body paints all of it"
-                );
-            }
-            Ended::OnTheMask => {
-                self.status =
-                    format!("the mask on {} holds the fill off here", self.active_body_name());
-            }
-            Ended::RanOut if filled.voxels > 0 => {
-                self.status = format!("filled {} voxels", filled.voxels);
-            }
             Ended::RanOut => {}
-            Ended::PastTheCeiling(past) => {
-                self.status = super::ceiling::past_words("the fill", past);
-            }
+            Ended::AtTheLimit => poured.at_the_limit = true,
+            Ended::OnTheMask => poured.on_the_mask = true,
+            Ended::PastTheCeiling(past) => poured.past = Some(past),
         }
+        let poured = *poured;
+        let did = (poured.voxels > 0).then(|| format!("filled {} voxels", poured.voxels));
+        let refused = if let Some(past) = poured.past {
+            Some(super::ceiling::past_words("the fill", past))
+        } else if poured.at_the_limit {
+            Some(format!(
+                "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
+                 stopped it sooner. Coat the body paints all of it"
+            ))
+        } else if poured.on_the_mask {
+            Some(format!(
+                "a fill stops where the mask is half or more, as on {} here",
+                self.active_body_name()
+            ))
+        } else {
+            None
+        };
+        self.status = match (did, refused) {
+            // The limit's own line says how far it ran.
+            (Some(_), Some(refused)) if poured.at_the_limit && poured.past.is_none() => refused,
+            (Some(did), Some(refused)) => format!("{did}; {refused}"),
+            (Some(said), None) | (None, Some(said)) => said,
+            (None, None) => return,
+        };
     }
 
     /// TOUCH, on Paint's Tool tab under PAINT IN HAND while the paint brush
