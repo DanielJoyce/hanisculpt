@@ -2200,8 +2200,6 @@ impl Hani {
         // the developer's own `filaments.conf` would assert against whatever
         // happens to be loaded in their printer.
         app.palette = crate::palette::Palette::load(&app.places);
-        // And the brush presets, for it a third time.
-        app.studio.presets = presets::Presets::load(&app.places);
         // A row of stamps is laid a frame's worth to a frame where there
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
@@ -2226,6 +2224,9 @@ impl Hani {
         app.inserts.maps = maps::kept();
         // And the brush pictures: `app/brush_pictures.rs`.
         app.studio.own = brush_pictures::kept();
+        // And the brush presets, for the reason the palette is, after the
+        // pictures and maps one of them may name.
+        app.palette_at_start();
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();

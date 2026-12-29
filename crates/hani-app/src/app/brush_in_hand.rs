@@ -89,7 +89,7 @@
 //! brushes is put away there as it was, since the brush is changed then.
 //!
 //! None of it is kept in a file: a restart begins with the application's
-//! brush in both.
+//! brush in both, Draw as it was last saved ([`Hani::palette_at_start`]).
 //!
 //! # A change of workspace
 //!
@@ -233,12 +233,11 @@ impl Hani {
     }
 
     /// The brush of the bench that is open, whole: the one in hand, or the
-    /// one under the part in hand if there is a part. The kept brush it is
-    /// in hand as is the hand's, the part's and the brush's under it alike.
+    /// one under the part in hand if there is a part.
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
             Some(under) if self.inserting() => {
-                Held { from: self.kept_as.from.clone(), ..under.clone() }
+                Held { from: self.from_under(under), ..under.clone() }
             }
             _ => self.brush_held(),
         }
@@ -249,14 +248,44 @@ impl Hani {
     /// `AddMessage::Chosen` before it puts the brush's amounts away.
     pub(super) fn hold_the_brush_under(&mut self) {
         self.studio.under_part = Some(self.brush_held());
+        self.part_taken_up();
+    }
+
+    /// Whether the part in hand is over a brush held under it.
+    pub(super) fn part_over_a_brush(&self) -> bool {
+        self.inserting() && self.studio.under_part.is_some()
+    }
+
+    /// The kept brush the brush `under` a part is in hand as: the hand's,
+    /// and its own where the hand's is one that adds, the part kept as a
+    /// brush of its own while it was over this one.
+    fn from_under(&self, under: &Held) -> Option<String> {
+        let palette = self.studio.presets.palette();
+        let adds = |name: &String| {
+            palette.iter().any(|(held, _)| held.name == *name && held.add.is_some())
+        };
+        let hand = &self.kept_as.from;
+        if hand.as_ref().is_some_and(adds) { under.from.clone() } else { hand.clone() }
+    }
+
+    /// The palette as it is kept, read when the application starts, and the
+    /// brush it starts with taken up as that one is kept: Draw saved at a
+    /// size is in hand at that size.
+    pub(super) fn palette_at_start(&mut self) {
+        self.studio.presets = super::presets::Presets::load(&self.places);
+        if let Some(at) = self.start_brush_kept_otherwise() {
+            let status = std::mem::take(&mut self.status);
+            drop(self.studio_changed(crate::message::StudioMessage::PresetChosen(at)));
+            self.status = status;
+        }
     }
 
     /// The part in hand put away: the brush under it comes back as it was
     /// taken up over, with its own size, but for the kept brush it is in
-    /// hand as, which is the hand's ([`Hani::brush_under`]).
+    /// hand as ([`Hani::from_under`]).
     pub(super) fn give_back_the_brush_under(&mut self) {
         if let Some(under) = self.studio.under_part.take() {
-            let from = self.kept_as.from.clone();
+            let from = self.from_under(&under);
             self.take_back(&under);
             self.kept_as.from = from;
         }

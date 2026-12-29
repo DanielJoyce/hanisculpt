@@ -167,18 +167,26 @@ impl Hani {
         Some(TakenUp { at, preset: preset.clone(), place, saved, changed })
     }
 
+    /// The size and the strength the palette brush in hand says it has.
+    pub(super) fn kept_says(&self) -> (Option<f32>, Option<f32>) {
+        let taken = self.taken_up_of_any_sort();
+        taken.map_or((None, None), |taken| (taken.preset.size_mm, taken.preset.strength))
+    }
+
     /// The brush in hand as *Save* writes it over `kept`. Its size and its
     /// strength are what `kept` says of them, or that it says nothing,
     /// until the person changes them (issue 819): a size the model scaled,
-    /// a file opened set or the lattice holds down is not the brush's.
+    /// a file opened set or the lattice holds down is not the brush's. Nor
+    /// is one said of it since, by its file read again or the first
+    /// restored, what is in hand.
     fn saved_over(&self, kept: &Preset) -> Preset {
         let now = self.preset_now(kept.name.clone());
         let number = |kept: Option<f32>, now: Option<f32>, moved: bool| {
             if moved { now } else { kept }
         };
         Preset {
-            size_mm: number(kept.size_mm, now.size_mm, self.size_moved()),
-            strength: number(kept.strength, now.strength, self.strength_moved()),
+            size_mm: number(kept.size_mm, now.size_mm, self.size_moved(kept.size_mm)),
+            strength: number(kept.strength, now.strength, self.strength_moved(kept.strength)),
             ..now
         }
     }
@@ -213,6 +221,12 @@ impl Hani {
     #[cfg(test)]
     pub(super) fn changed_from(&self) -> Option<(usize, Preset, Place)> {
         self.changed(self.taken_up()).map(|taken| (taken.at, taken.preset, taken.place))
+    }
+
+    /// The place of the brush the application starts with, if it is kept
+    /// otherwise than it is in hand.
+    pub(super) fn start_brush_kept_otherwise(&self) -> Option<usize> {
+        self.changed(self.taken_up()).map(|taken| taken.at)
     }
 
     /// `taken`, if the brush in hand differs from it. The mask is no brush
@@ -254,8 +268,7 @@ impl Hani {
                     return;
                 }
                 self.kept_as.from = Some(from.name.clone());
-                // As if it had been taken up now, at what it was saved at.
-                self.numbers_taken_up();
+                self.numbers_kept();
                 self.status = match Presets::write(&self.places, &preset) {
                     Ok(()) => format!("brush saved: {}", from.name),
                     Err(why) => format!("brush saved until the application closes: {why}"),
@@ -330,7 +343,7 @@ impl Hani {
         }
         // It is what is in hand.
         self.kept_as.from = Some(name.clone());
-        self.numbers_taken_up();
+        self.numbers_kept();
         self.status = match Presets::write(&self.places, &preset) {
             Ok(()) => format!("brush kept: {name}"),
             Err(why) => format!("brush kept until the application closes: {why}"),

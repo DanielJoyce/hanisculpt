@@ -17,6 +17,10 @@
 //! changed here as well: every size when the model is scaled
 //! ([`Hani::sizes_kept`]), and what a file opened sets
 //! ([`Hani::numbers_set_by_a_file`]).
+//!
+//! What the kept brush **said** of them is noted with them. A brush whose
+//! file says another size since, read again or restored, is not in hand at
+//! that size, and is shown as changed though no hand moved it.
 
 use super::{Hani, Owner};
 use crate::app::MIN_RADIUS_MM;
@@ -26,8 +30,13 @@ use crate::app::picture_in_hand::Bench;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct First {
     pub owner: Owner,
+    /// Whether it is of a part over the brush, whose own are kept under it.
+    part: bool,
     pub radius: f32,
     pub strength: f32,
+    /// The size and the strength the kept brush said then, which these
+    /// stand for.
+    said: (Option<f32>, Option<f32>),
 }
 
 /// How far apart, as a share of the larger, two numbers are that are not
@@ -50,7 +59,8 @@ impl Owner {
 
 impl Hani {
     fn first(&self, owner: Owner) -> Option<First> {
-        self.owned.first.iter().find(|first| first.owner == owner).copied()
+        let part = self.part_over_a_brush();
+        self.owned.first.iter().find(|first| first.owner == owner && first.part == part).copied()
     }
 
     /// Note the numbers of the brush in hand, for a tool of it not noted
@@ -60,7 +70,13 @@ impl Hani {
         for owner in [owners.radius, owners.strength] {
             if self.first(owner).is_none() {
                 let own = self.own(owner);
-                self.owned.first.push(First { owner, radius: own.radius, strength: own.strength });
+                self.owned.first.push(First {
+                    owner,
+                    part: self.part_over_a_brush(),
+                    radius: own.radius,
+                    strength: own.strength,
+                    said: self.kept_says(),
+                });
             }
         }
     }
@@ -75,12 +91,47 @@ impl Hani {
             if aside { first.owner != owner } else { first.owner.bench() != bench }
         });
         self.note_the_first();
+        // Taken up by its family's own button, it is at the numbers its
+        // tool was left at, and not at those it was saved with.
+        let owners = self.brush_owners();
+        let (size, strength) = (self.own(owners.radius).radius, self.own(owners.strength).strength);
+        let (least, most) = (MIN_RADIUS_MM, self.max_radius());
+        for first in &mut self.owned.first {
+            if first.owner == owners.radius {
+                first.said.0 = first.said.0.filter(|said| !differ(said.clamp(least, most), size));
+            }
+            if first.owner == owners.strength {
+                first.said.1 = first.said.1.filter(|said| !differ(*said, strength));
+            }
+        }
+    }
+
+    /// The brush in hand kept as it is, by *Save* or *Save as new*: it is
+    /// changed from that from now on. Not the brush under a part.
+    pub(in crate::app) fn numbers_kept(&mut self) {
+        let (owners, part) = (self.brush_owners(), self.part_over_a_brush());
+        self.owned.first.retain(|first| {
+            first.part != part || (first.owner != owners.radius && first.owner != owners.strength)
+        });
+        self.note_the_first();
+    }
+
+    /// Another part taken up over the brush.
+    pub(in crate::app) fn part_taken_up(&mut self) {
+        self.owned.first.retain(|first| !first.part);
     }
 
     /// The live size and strength set by a file opened, and not by hand.
     pub(in crate::app) fn numbers_set_by_a_file(&mut self) {
-        let of = self.owned.of;
-        self.owned.first.retain(|first| first.owner != of.radius && first.owner != of.strength);
+        let (of, live) = (self.owned.of, self.brush);
+        for first in &mut self.owned.first {
+            if first.owner == of.radius {
+                first.radius = live.radius;
+            }
+            if first.owner == of.strength {
+                first.strength = live.strength;
+            }
+        }
         self.note_the_first();
     }
 
@@ -94,19 +145,24 @@ impl Hani {
         }
     }
 
-    /// Whether the size of the brush in hand has been changed since it was
-    /// taken up. A size the lattice holds down is compared as held.
-    pub(in crate::app) fn size_moved(&self) -> bool {
+    /// Whether the size of the brush in hand is not the one its kept brush
+    /// `says`: changed since it was taken up, or another said since. A size
+    /// the lattice holds down is compared as held.
+    pub(in crate::app) fn size_moved(&self, says: Option<f32>) -> bool {
         let owner = self.brush_owners().radius;
         self.first(owner).is_some_and(|first| {
-            differ(self.fitted(first.radius), self.fitted(self.own(owner).radius))
+            (says.is_some() && says != first.said.0)
+                || differ(self.fitted(first.radius), self.fitted(self.own(owner).radius))
         })
     }
 
-    /// Whether its strength has.
-    pub(in crate::app) fn strength_moved(&self) -> bool {
+    /// The same of its strength.
+    pub(in crate::app) fn strength_moved(&self, says: Option<f32>) -> bool {
         let owner = self.brush_owners().strength;
-        self.first(owner).is_some_and(|first| differ(first.strength, self.own(owner).strength))
+        self.first(owner).is_some_and(|first| {
+            (says.is_some() && says != first.said.1)
+                || differ(first.strength, self.own(owner).strength)
+        })
     }
 
     /// `radius` as the document allows it.
@@ -124,8 +180,8 @@ impl Hani {
     ) {
         let was = self.owned.first.clone();
         take_up(self);
-        let owners = self.brush_owners();
-        let of = |owner| was.iter().find(|first| first.owner == owner);
+        let (owners, part) = (self.brush_owners(), self.part_over_a_brush());
+        let of = |owner| was.iter().find(|first| first.owner == owner && first.part == part);
         if let Some(first) = of(owners.radius).filter(|_| !says.0) {
             let radius = self.fitted(first.radius);
             self.set_own(owners.radius, |own| own.radius = radius);

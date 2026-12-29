@@ -5,7 +5,7 @@
 
 use super::super::Insert;
 use super::super::presets::Presets;
-use super::super::test_support::{app_of_its_own, resampled_to};
+use super::super::test_support::{app_of_its_own, app_over, resampled_to};
 use super::*;
 use crate::message::{AddMessage, Rail};
 use hani_core::BrushKind;
@@ -331,6 +331,101 @@ fn a_brush_given_a_forgotten_ones_name_is_not_taken_for_it() {
             assert!(app.studio.presets.list.contains(&came.list[0]), "{away:?}");
         }
     }
+}
+
+/// Draw, which the application starts with, saved at a size and with a
+/// lead: started again, it is in hand as it was saved, and says nothing.
+#[test]
+fn the_application_starts_with_its_brush_as_it_was_saved() {
+    let mut app = app_of_its_own();
+    size(&mut app, 9.0);
+    studio(&mut app, StudioMessage::LazyChanged(8.0));
+    save(&mut app);
+    let mut app = app_over(app.places.clone());
+    assert_ne!(app.brush.radius, 9.0);
+    let status = app.status.clone();
+    app.palette_at_start();
+    assert_eq!((app.brush.radius, app.studio.lazy_px), (9.0, 8.0));
+    assert_eq!((save_over(&app), app.lit()), (None, Some(at(&app, "Draw"))));
+    assert_eq!(app.status, status, "it was said to be chosen");
+    // Its family's own button takes it up at the size its tool was left at,
+    // which is not the size it was saved with.
+    size(&mut app, 4.0);
+    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    studio(&mut app, StudioMessage::LazyChanged(8.0));
+    assert_eq!((app.brush.radius, save_over(&app).as_deref()), (4.0, Some("Draw")));
+}
+
+/// A brush whose file says another size since, read again, and one whose
+/// first size is restored: what is in hand is not that, says so, and
+/// Revert takes it up. In hand or put by, and a file opened after it.
+#[test]
+fn a_size_said_since_is_not_the_one_in_hand() {
+    for restored in [false, true] {
+        for away in [Rail::Brush, Rail::Move, Rail::Paint] {
+            let mut app = app_of_its_own();
+            app.welcome = false;
+            let (name, now) = if restored { ("Fine crease", 1.5) } else { ("Gouge", 2.5) };
+            choose(&mut app, "Fine crease");
+            size(&mut app, 3.0);
+            if restored {
+                save(&mut app);
+            } else {
+                save_as(&mut app, name);
+            }
+            assert_eq!(save_over(&app), None);
+            update(&mut app, Message::RailChosen(away));
+            if restored {
+                let at = at(&app, name);
+                studio(&mut app, StudioMessage::PresetRemoved(at));
+            } else {
+                let mut other = app.studio.presets.list[0].clone();
+                other.size_mm = Some(now);
+                Presets::write(&app.places, &other).expect("the file is written");
+                studio(&mut app, StudioMessage::BrushesReloaded);
+            }
+            update(&mut app, Message::RailChosen(Rail::Brush));
+            assert_eq!(says(&app, name).0, Some(now));
+            let told = (app.brush.radius, save_over(&app));
+            assert_eq!(told, (3.0, Some(name.to_string())), "{away:?}");
+            app.numbers_set_by_a_file();
+            assert_eq!(save_over(&app).as_deref(), Some(name), "a file opened");
+            update(&mut app, Message::Keep(KeepMessage::Revert));
+            assert_eq!((app.brush.radius, save_over(&app)), (now, None), "{away:?}");
+        }
+    }
+}
+
+/// A part over a changed Clay, kept as a brush, saved again and put away:
+/// Clay is changed still, and is what Save goes over. And the same where
+/// the brush under the part is one forgotten meanwhile, whose name another
+/// has been given.
+#[test]
+fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
+    let ball = || Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball))));
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    choose(&mut app, "Clay");
+    size(&mut app, 7.0);
+    update(&mut app, ball());
+    save_as(&mut app, "My ball");
+    assert_eq!(save_over(&app), None);
+    size(&mut app, 6.0);
+    assert_eq!(save_over(&app).as_deref(), Some("My ball"));
+    save(&mut app);
+    assert_eq!((says(&app, "My ball").0, save_over(&app)), (Some(6.0), None));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+
+    save_as(&mut app, "Gouge");
+    update(&mut app, ball());
+    save_as(&mut app, "My other ball");
+    let gouge = at(&app, "Gouge");
+    studio(&mut app, StudioMessage::PresetRemoved(gouge));
+    let file = ("g.brush".to_string(), "Gouge = brush:Clay, size:2\n".to_string());
+    studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(save_over(&app).as_deref(), Some("Clay"), "the new Gouge is not in hand");
 }
 
 /// A brush bigger than the document allows comes up at what it allows,
