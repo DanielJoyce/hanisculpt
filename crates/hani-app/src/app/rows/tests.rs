@@ -614,3 +614,34 @@ fn what_a_flick_costs_with_a_key_in_its_tail() {
         );
     }
 }
+
+/// Undo in the Edit menu can be pressed while the first stroke of a new
+/// document is still being laid, and takes the whole of it back (issue 669).
+#[test]
+fn undo_is_live_while_the_first_stroke_is_being_laid() {
+    let mut app = owing(true);
+    let fresh = digest(&super::super::test_support::app());
+    assert!(!app.history.can_undo() && app.can_undo(), "Undo is greyed");
+    update(&mut app, Message::Undo);
+    assert_eq!(digest(&app), fresh, "Undo did not take the stroke back");
+    assert!(!app.can_undo(), "Undo is live with nothing to take back");
+}
+
+/// A page that is hidden is given no frames, so what a stroke owes is laid
+/// then, and the document marked unsaved; and while it is owed the browser is
+/// asked to warn before the page is left (issue 669).
+#[test]
+fn a_page_that_is_hidden_finishes_the_stroke_and_is_warned_about() {
+    let mut whole = owing(true);
+    whole.finish_owed_rows();
+
+    let mut app = owing(true);
+    assert!(!app.document_unsaved(), "the stroke has ended, and this says nothing of one owed");
+    update(&mut app, Message::Frame);
+    assert!(app.rows_owed() && app.shelf.warning, "no warning over a stroke still being laid");
+    update(&mut app, Message::PageHidden);
+    assert!(!app.rows_owed() && app.document_unsaved(), "the stroke is not finished");
+    assert!(app.shelf.warning, "no warning over unsaved work");
+    assert_eq!(digest(&app), digest(&whole), "the stroke is not all there");
+    assert_eq!(app.history_stats.undo_entries, 1);
+}

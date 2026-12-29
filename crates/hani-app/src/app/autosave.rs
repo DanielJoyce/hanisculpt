@@ -482,6 +482,21 @@ mod tests {
         assert!(!app.autosave.in_flight(), "it began again at once");
     }
 
+    /// Where there is nowhere to write a net, none is begun and the clock is
+    /// not set for one, which would wake a window at rest without end.
+    #[test]
+    fn with_nowhere_to_write_no_net_is_due() {
+        let (mut app, _directory) = app("off");
+        dab(&mut app, BrushKind::Draw);
+        app.last_activity = Instant::now() - Duration::from_secs(600);
+        app.last_autosave = app.last_activity;
+        assert!(app.autosave_due().is_some(), "the fixture owes no net");
+        app.net = super::super::net::Net::off();
+        assert_eq!(app.autosave_due(), None, "a net is due with nowhere to write it");
+        frame(&mut app);
+        assert!(!app.autosave.in_flight(), "a net was begun with nowhere to write it");
+    }
+
     /// Past half the memory ceiling the net lets its copy go before the
     /// document changes, by a message or by a frame that lands work done
     /// beside the window; and the next pause writes it. A frame that changes

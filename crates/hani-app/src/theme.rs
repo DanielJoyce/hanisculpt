@@ -451,7 +451,9 @@ pub fn section_heading(
         background: None,
         text_color: match status {
             Status::Hovered | Status::Pressed => TEXT,
-            Status::Active | Status::Disabled => TEXT_MUTE,
+            Status::Active => TEXT_MUTE,
+            // Dimmer than one that can be pressed, or it looks as live.
+            Status::Disabled => Color { a: 0.5, ..TEXT_MUTE },
         },
         ..Default::default()
     }

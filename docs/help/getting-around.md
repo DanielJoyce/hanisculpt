@@ -709,7 +709,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   stays in the build you are in with nothing lost: the next start uses the
   new one, and *Restart into* it on the welcome screen or in the Help menu
   asks again. If a question is up already when the update is in place, that
-  one stays, and you restart from there when you like.
+  one stays, and you restart from there when you like. Quitting while it
+  installs only quits: the next start uses the new build.
 - Two HaniSculpts can be open at once. Each saves aside under a name of its
   own, and neither offers, moves or takes away the copy the other is
   writing. If one of them crashes, the next start offers its work. A folder
@@ -722,7 +723,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the work back; if the card had stopped less than a minute after the
   start, HaniSculpt closes, and you start it yourself. Not in a browser.
 - The copy discarded last is kept as `autosave-discarded.hani`, one
-  autosave's size on disk, until the next is discarded, in
+  autosave's size on disk, until the next is discarded (a file of that name
+  that HaniSculpt did not put there is not written over: move it, and
+  discard again), in
   `~/.local/state/hanisculpt` on Linux,
   `~/Library/Application Support/hanisculpt/State` on macOS and
   `%LOCALAPPDATA%\hanisculpt` on Windows.
@@ -733,7 +736,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the next free name instead, which the status line names. In a folder that
   cannot be written nothing is saved aside, and the status line says the
   autosave is off. A copy there is no memory to open is not one of these: it
-  keeps its name, and **File > Recover** goes on offering it.
+  keeps its name, and **File > Recover** goes on offering it, after the
+  others where there are several.
+- A recent file that is gone leaves the list when you press it. One this
+  build cannot read is greyed until the next start or until it opens, with
+  the reason in its tooltip.
 - A save is written in the background, and you can go on working. The file
   holds the sculpt as it was when you pressed Save. The status line says
   *saving* until it is down, and the `*` in the title, which marks work in

@@ -71,6 +71,13 @@ pub(super) const NET: &str = "autosave.hani";
 /// offer was passed over.
 pub(super) const NET_NAMES: u32 = 9;
 
+/// How many times a net that another copy has claimed is asked for again, and
+/// how long after the time before. A copy that looks at a net reads its
+/// outline, a few hundred bytes. A tenth of a second in all, which a start
+/// beside a copy that has work in its net takes longer.
+const LOOKS_AGAIN: u32 = 5;
+const LOOK_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// How many `autosave-unreadable-N.hani` names are tried. A folder holding
 /// this many refused nets is a bigger problem than the naming, and spinning
 /// here would be worse than leaving the net at its name.
@@ -216,18 +223,31 @@ impl Net {
         self.standing.first().map(PathBuf::as_path)
     }
 
+    /// The net at `path`, for which there was no memory, goes behind the
+    /// others that stand, so that Recover comes to those too: the one now
+    /// offered, as a status line names it, where that is another.
+    pub(super) fn passed_over(&mut self, path: &Path) -> Option<String> {
+        let at = self.standing.iter().position(|standing| standing == path)?;
+        let passed = self.standing.remove(at);
+        self.standing.push(passed);
+        self.read().filter(|next| *next != path).map(crate::files::shown_path)
+    }
+
     /// Whether the name this session writes at is claimed, claiming it if it
-    /// was not. Not where another copy has come to it: the nets are to be
-    /// settled again then.
+    /// was not, and asking again of a folder that took no lock the last time,
+    /// which may take one now (issue 823). Not where another copy has come to
+    /// it: the nets are to be settled again then.
     pub(super) fn claimed(&mut self) -> bool {
         match &mut self.writes {
-            Some(Own { path, claim: claim @ Claim::NotAsked }) => match Claim::on(path) {
-                Some(laid) => {
-                    *claim = laid;
-                    true
+            Some(Own { path, claim: claim @ (Claim::NotAsked | Claim::TakesNone) }) => {
+                match Claim::on(path) {
+                    Some(laid) => {
+                        *claim = laid;
+                        true
+                    }
+                    None => false,
                 }
-                None => false,
-            },
+            }
             _ => true,
         }
     }
@@ -336,9 +356,9 @@ impl Net {
 }
 
 /// Keep the net at `path`, discarded, under [`DISCARDED`] beside it, in
-/// place of the one discarded before it, which this code put there
-/// ([`crate::files::put_over_own`]: a link or a folder there is refused,
-/// and the net is not moved).
+/// place of the one discarded before it. Only of that one: a link, a folder
+/// or a file that anybody else put there is refused, and the net is not
+/// moved ([`crate::files::put_over_own`]).
 pub(super) fn keep_discarded(path: &Path) -> std::io::Result<()> {
     crate::files::put_over_own(path, &path.with_file_name(DISCARDED))
 }
@@ -476,18 +496,32 @@ pub(super) struct Settled {
 /// Each name is claimed before it is looked at, and one that another copy
 /// has claimed is passed over, this session's own with it if it had let its
 /// claim go. The claim on the name to be written at is kept. Two copies that
-/// start at one moment so never write at one name; one may pass over a net
-/// that the other is just looking at, and offers it at the next start.
+/// start at one moment so never write at one name. A net that another copy
+/// has claimed is asked for again a few times, since that copy may only be
+/// looking at it (issue 823); one still claimed after that is in use.
 pub(super) fn settle(
     folder: &Path,
     before: Net,
     found: impl Fn(&Path) -> Found,
     set_aside: impl Fn(&Path, &Path) -> std::io::Result<SetAside>,
 ) -> Settled {
+    settle_pausing(folder, before, found, set_aside, || std::thread::sleep(LOOK_AGAIN_AFTER))
+}
+
+/// [`settle`], with `pause` between the looks at a net that another copy has
+/// claimed: a test's door to what the other does meanwhile.
+pub(super) fn settle_pausing(
+    folder: &Path,
+    before: Net,
+    found: impl Fn(&Path) -> Found,
+    set_aside: impl Fn(&Path, &Path) -> std::io::Result<SetAside>,
+    mut pause: impl FnMut(),
+) -> Settled {
     let mut refusals = Vec::new();
     let mut own = before.writes.or(before.lost);
     let mut own_is_held = false;
     let mut anothers = false;
+    let mut held_by_another = Vec::new();
     let mut free: Option<Own> = None;
     let mut standing: Vec<PathBuf> = Vec::new();
     for number in 1..=NET_NAMES {
@@ -499,13 +533,15 @@ pub(super) fn settle(
             continue;
         }
         let claim = match &ours {
-            None | Some(Claim::NotAsked) => Claim::on(&path),
+            None | Some(Claim::NotAsked | Claim::TakesNone) => Claim::on(&path),
             Some(claim) => Some(claim.clone()),
         };
         let Some(claim) = claim else {
             if ours.is_some() {
                 own = None;
                 anothers = true;
+            } else if std::fs::symlink_metadata(&path).is_ok() {
+                held_by_another.push((number, path));
             }
             continue;
         };
@@ -518,6 +554,21 @@ pub(super) fn settle(
         } else if place == Place::Free && free.is_none() {
             free = Some(Own { path, claim });
         }
+    }
+    // A copy that is only looking lets a name go in a moment; one that writes
+    // there has it for as long as it runs. All of them share the pauses.
+    for _ in 0..LOOKS_AGAIN {
+        if held_by_another.is_empty() {
+            break;
+        }
+        pause();
+        held_by_another.retain(|(number, path)| {
+            let Some(_claim) = Claim::on(path) else { return true };
+            if place(*number, path, found(path), &set_aside, &mut refusals) == Place::Reads {
+                standing.push(path.clone());
+            }
+            false
+        });
     }
     // A folder that takes no part is written nowhere, whatever the names
     // hold; a net there that reads is still offered. Asked only where a net

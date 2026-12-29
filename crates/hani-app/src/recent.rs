@@ -26,6 +26,9 @@ pub struct Recent {
     /// temporary directory. Without it every test run would rewrite the real
     /// `~/.config/hanisculpt/recent`, which is someone's actual list.
     file: Option<PathBuf>,
+    /// The files among them that this build refused to read since it was
+    /// started, and why. Not kept: the next build may read them.
+    refused: Vec<(PathBuf, String)>,
 }
 
 impl Recent {
@@ -47,7 +50,7 @@ impl Recent {
             return Recent::default();
         };
         let Ok(text) = std::fs::read_to_string(&file) else {
-            return Recent { paths: Vec::new(), file: Some(file) };
+            return Recent { file: Some(file), ..Recent::default() };
         };
         let mut recent = Recent::parse(&text);
         recent.file = Some(file);
@@ -70,7 +73,7 @@ impl Recent {
             }
         }
         paths.truncate(CAPACITY);
-        Recent { paths, file: None }
+        Recent { paths, ..Recent::default() }
     }
 
     /// Write the list out, complaining to the log and nowhere else if it fails.
@@ -97,6 +100,7 @@ impl Recent {
         let Ok(absolute) = std::path::absolute(path) else {
             return;
         };
+        self.refused.retain(|(refused, _)| *refused != absolute);
         self.paths.retain(|existing| existing != &absolute);
         self.paths.insert(0, absolute);
         self.paths.truncate(CAPACITY);
@@ -107,6 +111,18 @@ impl Recent {
     pub fn forget(&mut self, path: &Path) {
         self.paths.retain(|existing| existing != path);
         self.save();
+    }
+
+    /// This build cannot read the file at `path`, for the reason `why`. Its
+    /// entry stands, since the file does and another build may read it.
+    pub fn refused(&mut self, path: &Path, why: String) {
+        self.refused.retain(|(refused, _)| refused != path);
+        self.refused.push((path.to_path_buf(), why));
+    }
+
+    /// Why the file at `path` cannot be opened, if this build refused it.
+    pub fn refusal(&self, path: &Path) -> Option<&str> {
+        self.refused.iter().find(|(refused, _)| refused == path).map(|(_, why)| why.as_str())
     }
 
     /// Forget every entry, and persist.

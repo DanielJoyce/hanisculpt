@@ -1563,6 +1563,7 @@ pub(super) mod gizmo_tests {
         arm(&mut app);
         drag_the_x_arrow(&mut app, 120.0);
         assert_ne!(digest(&app), before, "the fixture did not move the body");
+        assert!(!app.history.can_undo() && app.can_undo(), "Undo is greyed over the move");
 
         update(&mut app, Message::Undo);
 

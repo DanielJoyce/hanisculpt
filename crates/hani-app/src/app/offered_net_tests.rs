@@ -375,7 +375,7 @@ fn the_state_folder(places: &crate::paths::Places) -> BTreeMap<String, Vec<u8>> 
     };
     entries
         .flatten()
-        .filter(|entry| entry.path().extension().is_none_or(|kind| kind != "lock"))
+        .filter(|entry| entry.path().extension().is_none_or(|kind| kind != "lock" && kind != "own"))
         .filter_map(|entry| {
             let bytes = std::fs::read(entry.path()).ok()?;
             Some((entry.file_name().to_string_lossy().into_owned(), bytes))
@@ -504,17 +504,23 @@ fn an_install_that_ends_on_the_workbench_leaves_the_models_net() {
 }
 
 /// With nothing unsaved in the document, the restart closes as a quit
-/// does, and takes the session's own net with it.
+/// does, and takes the session's own net with it: here one of a sculpt that
+/// was let go for a new one.
 #[test]
 fn a_restart_with_nothing_unsaved_takes_the_sessions_net_away() {
     let scratch = Scratch::new("offered-restart-clean");
     let places = scratch.places();
     let mut app = app_over(places.clone());
-    stroke_and_autosave(&mut app);
-    assert!(wrote_a_net(&app), "the session wrote no net");
-    // The fixture's shortcut to a net of the session's own on disk with
-    // nothing unsaved.
-    app.unsaved = false;
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    interval_and_pause_gone_by(&mut app);
+    update(&mut app, Message::Wake);
+    app.autosave.writer.settle_or_fail();
+    app.hear_the_autosave();
+    assert!(wrote_a_net(&app), "the session wrote no net: {}", app.status);
+    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    assert!(!app.document_unsaved(), "the new sculpt is unsaved: {}", app.status);
     let id = restart(&mut app, &scratch);
     assert!(app.confirm.is_none(), "the restart asked with nothing unsaved");
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
