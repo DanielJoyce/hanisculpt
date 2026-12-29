@@ -40,6 +40,8 @@ enum Does {
     Hold,
     /// It answers one of the threads it holds.
     LetGo(usize),
+    /// It has answered the saves that nothing holds.
+    Answered,
 }
 
 /// The disk, held for one writing thread.
@@ -61,6 +63,10 @@ struct Run {
     /// Whether the prompt is answered with Save, where there is a file.
     saves_at_the_prompt: bool,
     strokes: u8,
+    /// The files of the saves asked for since the last were left to
+    /// themselves, and of those that were left while the disk holds any.
+    since: Vec<usize>,
+    behind: Vec<usize>,
 }
 
 impl Run {
@@ -86,6 +92,8 @@ impl Run {
             to_choose: None,
             saves_at_the_prompt,
             strokes: 0,
+            since: Vec::new(),
+            behind: Vec::new(),
         }
     }
 
@@ -97,6 +105,7 @@ impl Run {
     fn saved_to(&mut self, path: &Path) {
         let which = self.which(path);
         self.newest[which] = digest(&self.it.app);
+        self.since.push(which);
     }
 
     /// Whether the chooser that was asked for is up.
@@ -214,6 +223,7 @@ impl Run {
                     self.send(Message::WaitAnswered(WaitChoice::Wait));
                 }
                 if !self.it.app.saves.under_way() {
+                    self.behind.append(&mut self.since);
                     let asked = self.it.app.saves.asked();
                     for held in self.disk.iter_mut().filter(|held| held.left_at.is_none()) {
                         held.left_at = Some(asked);
@@ -243,8 +253,18 @@ impl Run {
                 }
             }
             Does::LetGo(_) => {}
+            // One to a file that a held save is still to reach waits for that.
+            Does::Answered => {
+                let held = self.disk.iter().any(|held| held.left_at.is_none());
+                if !held && !self.since.iter().any(|file| self.behind.contains(file)) {
+                    self.it.app.autosave.writer.settle_or_fail();
+                }
+            }
         }
         self.settle();
+        if self.disk.is_empty() {
+            self.behind.clear();
+        }
     }
 
     /// The disk answers everything, and what waited for it is done.
@@ -293,6 +313,7 @@ fn one_thing() -> impl Strategy<Value = Does> {
         3 => Just(Does::GoOn),
         3 => Just(Does::Hold),
         2 => (0..2usize).prop_map(Does::LetGo),
+        2 => Just(Does::Answered),
     ]
 }
 
@@ -314,12 +335,12 @@ proptest! {
 /// document in another file. The document stays in that one.
 #[test]
 fn a_save_left_takes_no_document_from_a_later_file() {
-    use Does::{Choose, GoOn, Hold, LetGo, SaveAs, Stroke};
-    let to_the_end = [Hold, SaveAs(0), Choose(None), GoOn, Stroke, SaveAs(1), LetGo(0)];
+    use Does::{Answered, Choose, GoOn, Hold, LetGo, SaveAs, Stroke};
+    let to_the_end = [Hold, SaveAs(0), Choose(None), GoOn, Stroke, SaveAs(1), Answered, LetGo(0)];
     let (file, said) = after(&to_the_end);
     assert_eq!(file.as_deref(), Some(Path::new("real/b.hani")), "{said}");
     assert!(said.starts_with("saved ") && said.contains("b.hani"), "{said}");
-    // Nor while the later one is still to come.
+    // Nor where both are heard at once.
     let (file, said) = after(&to_the_end[..6]);
     assert_eq!(file.as_deref(), Some(Path::new("real/b.hani")), "{said}");
 }

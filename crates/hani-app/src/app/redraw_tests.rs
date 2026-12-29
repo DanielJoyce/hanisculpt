@@ -350,6 +350,8 @@ fn the_puck_gets_frames_while_it_moves_and_until_a_press_is_taken() {
     assert_eq!(app.why_frames(), Some(Why::Puck));
     update(&mut app, Message::Frame);
     assert!(!app.spacemouse.presses_pending(), "the frame did not take the press");
+    // What the button did is said, "nothing to undo", and owed one frame.
+    update(&mut app, Message::Frame);
     assert!(!asks_for_frames(&app));
 }
 
@@ -367,6 +369,8 @@ fn the_puck_wakes_a_window_that_draws_nothing() {
     assert!(asks_for_frames(&app), "woken, the window asked for no frame");
     update(&mut app, Message::Frame);
     assert!(!app.spacemouse.presses_pending(), "the press was not taken");
+    // What the button did is said, "nothing to undo", and owed one frame.
+    update(&mut app, Message::Frame);
     assert!(!asks_for_frames(&app));
 }
 

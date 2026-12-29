@@ -62,10 +62,8 @@ impl Hani {
         self.finish_symmetry_drag();
         let active = self.doc.active();
         if let Some(change) = self.doc.set_symmetry_settings(active, settings) {
-            let before = self.history.stats();
-            self.history.push(Entry::new(vec![change]));
-            self.record_history(before);
-            self.unsaved = true;
+            let name = format!("changed the symmetry of {}", self.body_name(active));
+            self.commit(Entry::new(vec![change]), name);
         }
     }
 
@@ -96,9 +94,8 @@ impl Hani {
         if self.doc.symmetry(id) == before {
             return;
         }
-        let stats = self.history.stats();
-        self.history.push(Entry::new(vec![Change::Symmetry { id, symmetry: before }]));
-        self.record_history(stats);
+        let name = format!("changed the symmetry of {}", self.body_name(id));
+        self.commit(Entry::new(vec![Change::Symmetry { id, symmetry: before }]), name);
     }
 
     /// Whether the gizmo's row is the body or a folder above it.
@@ -189,10 +186,8 @@ impl Hani {
         let Some(change) = self.doc.set_symmetry_frame(body, SymmetryFrame::IDENTITY) else {
             return;
         };
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(before);
-        self.unsaved = true;
+        let name = format!("put the symmetry of {} back in the middle", self.body_name(body));
+        self.commit(Entry::new(vec![change]), name);
         self.status = "symmetry: back to the middle of the room".to_string();
         // A plane through the middle of the room may miss the body now.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");

@@ -721,6 +721,9 @@ fn same_ids(before: &[NodeMeta], after: &[NodeMeta]) -> bool {
 /// One gesture: everything it changed, across every body it touched.
 pub struct Entry {
     changes: Vec<Change>,
+    /// What the application calls it, to say when it is undone or redone;
+    /// empty if it was given no name. Nothing here reads it.
+    name: String,
     /// Which it is of those the history has taken in, by which the packing
     /// thread's answer finds it ([`packing`]). Nought until then.
     serial: u64,
@@ -732,17 +735,16 @@ impl Entry {
     /// Both byte counts are summed once, here, because a `NodeRemoved` costs a
     /// walk of a whole brick map to measure and the budget asks for it on every
     /// push, trim and eviction.
-    /// This entry, then `next`, as one: undone together, `next` first.
-    pub fn followed_by(self, next: Entry) -> Self {
-        let mut changes = self.changes;
-        changes.extend(next.changes);
-        Self::new(changes)
-    }
-
     pub fn new(changes: Vec<Change>) -> Self {
         let stroke_bytes = changes.iter().map(Change::stroke_bytes).sum();
         let reclaim_bytes = changes.iter().map(Change::reclaim_bytes).sum();
-        Self { changes, serial: 0, stroke_bytes, reclaim_bytes }
+        Self { changes, name: String::new(), serial: 0, stroke_bytes, reclaim_bytes }
+    }
+
+    /// This entry, called `name`. Its undo and its redo keep the name.
+    #[must_use]
+    pub fn named(self, name: impl Into<String>) -> Self {
+        Self { name: name.into(), ..self }
     }
 
     /// The common case: one stroke, on one body.
@@ -874,7 +876,7 @@ impl Entry {
         if let Some(next) = next {
             doc.set_active(next);
         }
-        Self::new(inverses)
+        Self::new(inverses).named(self.name)
     }
 }
 
@@ -1126,6 +1128,18 @@ impl History {
     #[inline]
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// What the entry the next undo takes back is called: after a redo, the
+    /// one redone. Empty if it has no name, `None` with nothing to undo.
+    pub fn undo_name(&self) -> Option<&str> {
+        self.undo.back().map(|entry| entry.name.as_str())
+    }
+
+    /// What the entry the next redo brings back is called: after an undo,
+    /// the one undone.
+    pub fn redo_name(&self) -> Option<&str> {
+        self.redo.back().map(|entry| entry.name.as_str())
     }
 
     /// Undo the most recent gesture.
@@ -2730,5 +2744,27 @@ mod tests {
         let mut history = History::new(DEFAULT_HISTORY_BUDGET);
         history.push(Entry::new(vec![Change::WholeVolume { body, volume: Box::new(previous) }]));
         assert_eq!(history.undo(&mut doc, &[false]), UndoOutcome::Refused(body));
+    }
+
+    /// The name an entry was given goes back and forth with it, and is read
+    /// off the side the step landed on.
+    #[test]
+    fn an_entry_keeps_its_name_through_undo_and_redo() {
+        let (mut doc, _, _) = sculpted();
+        let body = doc.active();
+        let mut history = History::new(DEFAULT_HISTORY_BUDGET);
+        for name in ["first", "second"] {
+            let moved = doc.volume(body).expect("a body").shifted(glam::IVec3::new(2, 0, 0));
+            let previous = doc.replace_volume(body, moved).expect("the body is in the document");
+            let change = Change::WholeVolume { body, volume: Box::new(previous) };
+            history.push(Entry::new(vec![change]).named(name));
+        }
+        assert_eq!((history.undo_name(), history.redo_name()), (Some("second"), None));
+        for _ in 0..2 {
+            assert!(matches!(undo(&mut history, &mut doc), UndoOutcome::Applied(_)));
+            assert_eq!((history.undo_name(), history.redo_name()), (Some("first"), Some("second")));
+            assert!(matches!(history.redo(&mut doc, &[true]), UndoOutcome::Applied(_)));
+            assert_eq!((history.undo_name(), history.redo_name()), (Some("second"), None));
+        }
     }
 }
