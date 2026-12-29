@@ -1634,7 +1634,7 @@ pub enum Message {
     /// and `u`: the fast path for radius in every sculpting tool is a drag
     /// against a live ring, not a slider in a panel.
     SizingStarted(SizingTarget),
-    SizingEnded(crate::app::SizingTarget),
+    SizingEnded(SizingTarget),
     /// Whether the radius tracks the model's size (ZBrush calls it Dynamic)
     /// rather than staying a fixed number of millimetres.
     DynamicRadiusToggled(bool),

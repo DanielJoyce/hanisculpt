@@ -2895,12 +2895,13 @@ impl Hani {
             self.pen_sample(state);
             return Task::none();
         }
-        // A button of the pen let go, or pressed with Preferences up, where
-        // it only says which it is: neither is anything done to the
+        // A button of the pen let go, or pressed under a card, where it does
+        // not do what it is set to: neither is anything done to the
         // document, and neither closes a rename or puts a gizmo down. See
         // `app/pen_buttons.rs`.
         if let Message::PenButton(button, press) = message
-            && (self.preferences || press != crate::pen::PenPress::Down)
+            && (press != crate::pen::PenPress::Down
+                || self.device_buttons() != crate::pen::DeviceButtons::Act)
         {
             self.pen_button(button, press);
             return Task::none();

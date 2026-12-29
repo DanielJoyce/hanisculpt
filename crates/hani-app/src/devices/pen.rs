@@ -60,7 +60,7 @@ pub mod layer;
 #[cfg(target_os = "linux")]
 mod seat;
 
-pub use buttons::{PenAction, PenButton, PenButtons, PenPress, Routing};
+pub use buttons::{DeviceButtons, PenAction, PenButton, PenButtons, PenPress, Routing};
 pub use layer::layer;
 
 /// How far a pen leans at the most this takes it to lean: the tilt at which
@@ -292,8 +292,7 @@ impl Translator {
                         self.say(Action::Pressed(button), out);
                     }
                     Became::Bound(button) => {
-                        let press =
-                            if self.routing.trying { PenPress::Tried } else { PenPress::Down };
+                        let press = PenPress::made(self.routing.does);
                         self.say(Action::Bound(button, press), out);
                     }
                     Became::Mouse(_) | Became::Nothing => {}
@@ -333,7 +332,7 @@ impl Translator {
             Source::Pad(index) if (index as usize) < buttons::PAD_MOST => PenButton::Pad(index),
             Source::Pad(_) => return None,
         };
-        if self.routing.trying {
+        if self.routing.does == DeviceButtons::Light {
             return Some(Became::Bound(button));
         }
         let action = self.routing.buttons.get(button);
@@ -947,7 +946,7 @@ mod tests {
         let mut buttons = PenButtons { third: PenAction::Middle, ..PenButtons::default() };
         buttons.pad[1] = PenAction::Run(crate::spacemouse::ButtonAction::Redo);
         let out = routed_steps(
-            Routing { buttons, trying: false },
+            Routing { buttons, does: DeviceButtons::Act },
             &[
                 Raw::Button { code: code::STYLUS3, pressed: true },
                 Raw::Frame,
@@ -975,7 +974,7 @@ mod tests {
     fn a_tablet_button_past_the_most_kept_is_nothing() {
         let index = buttons::PAD_MOST as u32;
         let out = routed_steps(
-            Routing { buttons: PenButtons::default(), trying: true },
+            Routing { buttons: PenButtons::default(), does: DeviceButtons::Light },
             &[
                 Raw::Pad { index, pressed: true },
                 Raw::Pad { index: u32::MAX, pressed: true },
@@ -991,7 +990,7 @@ mod tests {
     fn two_buttons_that_are_one_mouse_button_press_it_once() {
         let buttons = PenButtons { upper: PenAction::Right, ..PenButtons::default() };
         let out = routed_steps(
-            Routing { buttons, trying: false },
+            Routing { buttons, does: DeviceButtons::Act },
             &[
                 Raw::Button { code: code::STYLUS, pressed: true },
                 Raw::Button { code: code::STYLUS2, pressed: true },
@@ -1012,7 +1011,7 @@ mod tests {
     /// tip, and not of the tablet's, which are not on it.
     #[test]
     fn a_pen_that_leaves_lets_go_of_its_buttons_and_not_the_tablets() {
-        let routing = Routing { buttons: PenButtons::default(), trying: true };
+        let routing = Routing { buttons: PenButtons::default(), does: DeviceButtons::Light };
         let out = routed_steps(
             routing,
             &[
@@ -1028,8 +1027,8 @@ mod tests {
         assert_eq!(
             actions(&out),
             [
-                Action::Bound(PenButton::Upper, PenPress::Tried),
-                Action::Bound(PenButton::Pad(3), PenPress::Tried),
+                Action::Bound(PenButton::Upper, PenPress::Under(DeviceButtons::Light)),
+                Action::Bound(PenButton::Pad(3), PenPress::Under(DeviceButtons::Light)),
                 Action::Bound(PenButton::Upper, PenPress::Up),
                 Action::Left,
             ]
@@ -1050,12 +1049,20 @@ mod tests {
         proptest::sample::select(PenAction::ALL.to_vec())
     }
 
+    fn any_does() -> impl Strategy<Value = DeviceButtons> {
+        proptest::sample::select(vec![
+            DeviceButtons::Act,
+            DeviceButtons::Light,
+            DeviceButtons::Nothing,
+        ])
+    }
+
     fn any_routing() -> impl Strategy<Value = Routing> {
-        (any_action(), any_action(), any_action(), any_action(), any::<bool>()).prop_map(
-            |(lower, upper, third, pad, trying)| {
+        (any_action(), any_action(), any_action(), any_action(), any_does()).prop_map(
+            |(lower, upper, third, pad, does)| {
                 let mut buttons = PenButtons { lower, upper, third, ..PenButtons::default() };
                 buttons.pad[0] = pad;
-                Routing { buttons, trying }
+                Routing { buttons, does }
             },
         )
     }
@@ -1141,7 +1148,7 @@ mod tests {
             said in proptest::collection::vec(any_said(), 0..40),
         ) {
             let mut translator = Translator::default();
-            translator.route(Routing { trying: true, ..routing });
+            translator.route(Routing { does: DeviceButtons::Light, ..routing });
             let mut out = Vec::new();
             for said in &said {
                 if let Said::Raw(raw) = said {

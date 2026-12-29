@@ -111,17 +111,7 @@ fn a_finished_stroke_becomes_exactly_one_undo_entry() {
 #[test]
 fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
     let mut app = app();
-    let mut second = Volume::new(app.doc.voxel_size());
-    second.seed_sphere(Vec3::new(60.0, 0.0, 0.0), 10.0);
-    let doomed = app.doc.add_body("Body 2", second);
-    app.remesh_dirty();
-
-    // An allowance of one byte, so the next push evicts the delete while
-    // the stroke budget is nowhere near its ceiling.
-    app.history = History::with_budgets(hani_core::DEFAULT_HISTORY_BUDGET, 1);
-    let at = app.doc.index_of(doomed).expect("the second body");
-    let node = app.doc.remove(at);
-    app.history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+    with_a_deleted_body_next_to_go(&mut app);
     assert!(app.status.is_empty(), "nothing has been evicted yet");
 
     press(&mut app, centre_of_viewport());

@@ -481,6 +481,7 @@ where
 #[cfg(debug_assertions)]
 #[cfg(test)]
 mod tests {
+    use super::super::DeviceButtons;
     use glam::Vec2;
     use iced::advanced::clipboard;
     use iced::{Point, Theme};
@@ -996,7 +997,7 @@ mod tests {
     fn routed(change: impl FnOnce(&mut PenButtons)) -> Routing {
         let mut buttons = PenButtons::default();
         change(&mut buttons);
-        Routing { buttons, trying: false }
+        Routing { buttons, does: DeviceButtons::Act }
     }
 
     /// One frame of a fresh interface, with nothing of a mouse.
@@ -1070,7 +1071,7 @@ mod tests {
     #[test]
     fn with_preferences_up_every_button_is_said_as_itself_and_none_is_a_mouses() {
         forget();
-        let routing = Routing { buttons: PenButtons::default(), trying: true };
+        let routing = Routing { buttons: PenButtons::default(), does: DeviceButtons::Light };
         pose(100.0, 120.0, 0.0);
         say(Raw::Frame);
         press(STYLUS, true);
@@ -1083,9 +1084,9 @@ mod tests {
         assert_eq!(
             buttons_said(&said),
             [
-                Said::Button(PenButton::Lower, PenPress::Tried),
-                Said::Button(PenButton::Upper, PenPress::Tried),
-                Said::Button(PenButton::Pad(2), PenPress::Tried),
+                Said::Button(PenButton::Lower, PenPress::Under(DeviceButtons::Light)),
+                Said::Button(PenButton::Upper, PenPress::Under(DeviceButtons::Light)),
+                Said::Button(PenButton::Pad(2), PenPress::Under(DeviceButtons::Light)),
                 Said::Button(PenButton::Lower, PenPress::Up),
                 Said::Button(PenButton::Upper, PenPress::Up),
                 Said::Button(PenButton::Pad(2), PenPress::Up),
@@ -1174,8 +1175,11 @@ mod tests {
         assert_eq!(buttons_said(&said), []);
 
         press(STYLUS2, true);
-        let said = frame(Routing { trying: true, ..Routing::default() });
-        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, PenPress::Tried)]);
+        let said = frame(Routing { does: DeviceButtons::Light, ..Routing::default() });
+        assert_eq!(
+            buttons_said(&said),
+            [Said::Button(PenButton::Upper, PenPress::Under(DeviceButtons::Light))]
+        );
         press(STYLUS2, false);
         let said = frame(Routing::default());
         assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, PenPress::Up)]);
