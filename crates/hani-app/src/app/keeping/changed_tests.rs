@@ -416,7 +416,25 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     assert_eq!((says(&app, "My ball").0, save_over(&app)), (Some(6.0), None));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+    // And with another workspace, or Move, between.
+    for (away, back) in [
+        (Message::WorkspaceChosen(Workspace::Paint), Message::WorkspaceChosen(Workspace::Sculpt)),
+        (Message::RailChosen(Rail::Move), Message::RailChosen(Rail::Brush)),
+    ] {
+        update(&mut app, ball());
+        save_as(&mut app, if matches!(away, Message::RailChosen(_)) { "Two" } else { "One" });
+        let part = app.kept_as.from.clone();
+        let changed = app.brush.radius - 1.0;
+        size(&mut app, changed);
+        update(&mut app, away);
+        update(&mut app, back);
+        assert!(app.inserting());
+        assert_eq!(save_over(&app), part);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+    }
 
+    studio(&mut app, StudioMessage::LazyChanged(8.0));
     save_as(&mut app, "Gouge");
     update(&mut app, ball());
     save_as(&mut app, "My other ball");

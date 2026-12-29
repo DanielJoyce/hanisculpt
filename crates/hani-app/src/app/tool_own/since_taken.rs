@@ -116,11 +116,6 @@ impl Hani {
         self.note_the_first();
     }
 
-    /// Another part taken up over the brush.
-    pub(in crate::app) fn part_taken_up(&mut self) {
-        self.owned.first.retain(|first| !first.part);
-    }
-
     /// The live size and strength set by a file opened, and not by hand.
     pub(in crate::app) fn numbers_set_by_a_file(&mut self) {
         let (of, live) = (self.owned.of, self.brush);

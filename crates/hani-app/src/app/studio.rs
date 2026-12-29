@@ -779,7 +779,7 @@ impl Hani {
                 self.preset_numbers(&preset);
                 // What it is in hand as, for Save and Revert. See
                 // `app/keeping.rs`.
-                self.kept_as.from = Some(preset.name.clone());
+                self.in_hand_as(&preset.name);
                 self.numbers_taken_up();
                 self.status = match missing {
                     Some(why) => format!("brush: {}, but {why}", preset.name),

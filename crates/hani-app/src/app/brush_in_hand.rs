@@ -164,6 +164,9 @@ pub(super) struct Held {
     pub picture: InHand,
     /// The kept brush it was taken up as. See `app/keeping.rs`.
     pub from: Option<String>,
+    /// The one the part over it was in hand as, where it was left with a
+    /// part. The same, but for a part kept as a brush of its own.
+    pub part_from: Option<String>,
 }
 
 impl Held {
@@ -183,6 +186,7 @@ impl Held {
             stamp_on: false,
             picture: InHand::default(),
             from: None,
+            part_from: None,
             ..shaping.clone()
         }
     }
@@ -205,6 +209,7 @@ impl Hani {
             stamp_along: studio.stamp_along,
             picture: studio.in_hand(),
             from: self.kept_as.from.clone(),
+            part_from: None,
         }
     }
 
@@ -237,7 +242,7 @@ impl Hani {
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
             Some(under) if self.inserting() => {
-                Held { from: self.name_under(under), ..under.clone() }
+                Held { part_from: self.kept_as.from.clone(), ..under.clone() }
             }
             _ => self.brush_held(),
         }
@@ -248,24 +253,22 @@ impl Hani {
     /// `AddMessage::Chosen` before it puts the brush's amounts away.
     pub(super) fn hold_the_brush_under(&mut self) {
         self.studio.under_part = Some(self.brush_held());
-        self.part_taken_up();
+    }
+
+    /// The palette brush `name` is what is in hand, and the brush under its
+    /// part, if it has one, is its own.
+    pub(super) fn in_hand_as(&mut self, name: &str) {
+        self.kept_as.from = Some(name.to_string());
+        if self.inserting()
+            && let Some(under) = &mut self.studio.under_part
+        {
+            under.from = Some(name.to_string());
+        }
     }
 
     /// Whether the part in hand is over a brush held under it.
     pub(super) fn part_over_a_brush(&self) -> bool {
         self.inserting() && self.studio.under_part.is_some()
-    }
-
-    /// The kept brush the brush `under` a part is in hand as: the hand's,
-    /// and its own where the hand's is one that adds, the part kept as a
-    /// brush of its own while it was over this one.
-    fn name_under(&self, under: &Held) -> Option<String> {
-        let palette = self.studio.presets.palette();
-        let adds = |name: &String| {
-            palette.iter().any(|(held, _)| held.name == *name && held.add.is_some())
-        };
-        let hand = &self.kept_as.from;
-        if hand.as_ref().is_some_and(adds) { under.from.clone() } else { hand.clone() }
     }
 
     /// The palette as it is kept, read when the application starts, and the
@@ -281,13 +284,10 @@ impl Hani {
     }
 
     /// The part in hand put away: the brush under it comes back as it was
-    /// taken up over, with its own size, but for the kept brush it is in
-    /// hand as ([`Hani::name_under`]).
+    /// taken up over, with its own size and as the kept brush it was.
     pub(super) fn give_back_the_brush_under(&mut self) {
         if let Some(under) = self.studio.under_part.take() {
-            let from = self.name_under(&under);
             self.take_back(&under);
-            self.kept_as.from = from;
         }
     }
 
@@ -296,7 +296,7 @@ impl Hani {
     fn take_back_under(&mut self, held: &Held) {
         if self.inserting() {
             self.studio.under_part = Some(held.clone());
-            self.kept_as.from = held.from.clone();
+            self.kept_as.from = held.part_from.clone().or_else(|| held.from.clone());
             self.kept_as.took_up();
         } else {
             self.take_back(held);
@@ -314,7 +314,13 @@ impl Hani {
     ) -> iced::Task<Message> {
         self.take_back_under(held);
         match part {
-            Some(part) => self.update(Message::Add(AddMessage::Chosen(Some(part)))),
+            Some(part) => {
+                let task = self.update(Message::Add(AddMessage::Chosen(Some(part))));
+                if self.inserting() && held.part_from.is_some() {
+                    self.kept_as.from = held.part_from.clone();
+                }
+                task
+            }
             None => iced::Task::none(),
         }
     }
@@ -329,7 +335,7 @@ impl Hani {
         };
         let put_by = [&mut self.studio.other, &mut self.studio.under_part].into_iter().flatten();
         let rail = self.rail_last_brush.iter_mut().map(|(held, _)| held);
-        let every = put_by.chain(rail).map(|held| &mut held.from);
+        let every = put_by.chain(rail).flat_map(|held| [&mut held.from, &mut held.part_from]);
         for from in every.chain([&mut self.kept_as.from]) {
             if gone(from) {
                 *from = None;
