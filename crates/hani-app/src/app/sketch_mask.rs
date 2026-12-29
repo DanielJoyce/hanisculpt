@@ -129,10 +129,6 @@ impl Hani {
             return;
         }
         let touched = changes.len();
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
         self.remesh_dirty();
         let verb = match op {
             RegionOp::Add => "masked",
@@ -146,6 +142,7 @@ impl Hani {
         // An open line always goes through and has no depth to give, so
         // only a closed shape says how deep.
         let how_deep = if region.is_some() { depth.words() } else { String::new() };
+        self.commit(Entry::new(changes), format!("{verb} {where_} on {on}"));
         self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
     }
 

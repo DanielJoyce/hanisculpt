@@ -13,6 +13,7 @@
 
 use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::Actions;
+use hani_core::solid::Form;
 use hani_core::testing::Scratch;
 use hani_core::{BrushKind, FalloffCurve};
 use proptest::prelude::*;
@@ -24,7 +25,8 @@ use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released,
 use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
 use crate::message::{
-    AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
+    AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, WorkbenchMessage,
+    Workspace,
 };
 
 /// A change made by name, so that a failure says which.
@@ -823,6 +825,41 @@ fn transform_left_with_place_takes_the_part_up_over_the_brush() {
     assert_eq!(whole(&app), rivets);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), rivets);
+}
+
+/// Issue 334: the workbench opened put the part in hand away by a road of
+/// its own, which did not give back the brush under it: Rivets was left with
+/// Stamp off.
+#[test]
+fn the_workbench_leaves_the_brush_under_a_part_whole() {
+    let mut app = app();
+    choose(&mut app, "Rivets");
+    let rivets = whole(&app);
+    assert!(rivets.stamp_on);
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Box)))));
+    assert!(app.inserting() && !app.studio.stamp_on);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(super::super::Piece::Ball)));
+    assert!(!app.inserting(), "the part is in hand on the workbench");
+    assert_eq!(whole(&app), rivets, "on the workbench");
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    assert_eq!(whole(&app), rivets, "off the workbench");
+}
+
+/// Issue 334, its other half: a tool of the rail taken up over a part and
+/// put down again leaves the part over the same brush.
+#[test]
+fn a_tool_taken_up_over_a_part_keeps_the_brush_under_it() {
+    for tool in [Rail::Move, Rail::Mask, Rail::Cut] {
+        let mut app = app();
+        choose(&mut app, "Rivets");
+        let rivets = whole(&app);
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Box)))));
+        update(&mut app, Message::RailChosen(tool));
+        update(&mut app, Message::RailChosen(Rail::Brush));
+        assert!(app.inserting(), "{tool:?} lost the part");
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(whole(&app), rivets, "{tool:?}");
+    }
 }
 
 /// The part put away by the stamp taken up: the brush under it comes back

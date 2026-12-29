@@ -202,8 +202,8 @@ impl Hani {
         let volume = self.doc.active_volume_mut();
         let cleared = volume.mask().cleared(false);
         let previous = volume.replace_mask(cleared);
-        self.commit_whole_mask(body, previous);
-        self.status = format!("cleared the mask on {}", self.active_body_name());
+        let done = format!("cleared the mask on {}", self.active_body_name());
+        self.commit_whole_mask(body, previous, done);
     }
 
     /// Flip which side of the mask is protected.
@@ -214,16 +214,14 @@ impl Hani {
     pub(super) fn invert_mask(&mut self) {
         let body = self.doc.active();
         let edit = self.doc.active_volume_mut().flip_mask_polarity();
-        let before = self.history.stats();
-        self.history.push(Entry::stroke(body, edit));
-        self.record_history(before);
-        self.unsaved = true;
+        let done = format!("inverted the mask on {}", self.active_body_name());
+        self.commit(Entry::stroke(body, edit), done.clone());
         // The picture follows from `publish_mask_view`, which `update` runs
         // after every message: the polarity is a uniform and not a vertex
         // attribute, so there is deliberately nothing to remesh. The thumbnail
         // is a different matter -- see `geometry_changed`'s caller list.
         self.thumbs.geometry_changed(body);
-        self.status = format!("inverted the mask on {}", self.active_body_name());
+        self.status = done;
     }
 
     /// Protect the whole body: clear, then invert, as ONE change.
@@ -241,17 +239,15 @@ impl Hani {
         let volume = self.doc.active_volume_mut();
         let all = volume.mask().cleared(true);
         let previous = volume.replace_mask(all);
-        self.commit_whole_mask(body, previous);
-        self.status = format!("masked all of {}", self.active_body_name());
+        let done = format!("masked all of {}", self.active_body_name());
+        self.commit_whole_mask(body, previous, done);
     }
 
-    /// Push the entry a whole-mask change produced and put the picture back in
-    /// step with it.
-    fn commit_whole_mask(&mut self, body: NodeId, previous: MaskField) {
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]));
-        self.record_history(before);
-        self.unsaved = true;
+    /// Push the entry a whole-mask change produced, say what was `done`, and
+    /// put the picture back in step with it.
+    fn commit_whole_mask(&mut self, body: NodeId, previous: MaskField, done: String) {
+        self.status = done.clone();
+        self.commit(Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]), done);
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
     }
@@ -348,8 +344,7 @@ impl Hani {
         let verb = grab.filter.done();
         let body = grab.body;
         let name = self.body_name(body);
-        self.commit_whole_mask(body, grab.snapshot);
-        self.status = format!("{verb} the mask on {name}");
+        self.commit_whole_mask(body, grab.snapshot, format!("{verb} the mask on {name}"));
     }
 
     /// Why a global filter would not fit under the memory ceiling.
@@ -443,8 +438,7 @@ impl Hani {
 
         self.make_room_to_change(mask.bytes() as u64);
         let previous = self.doc.active_volume_mut().replace_mask(mask);
-        self.commit_whole_mask(body, previous);
-        self.status = format!("{} on {name}", recipe.done());
+        self.commit_whole_mask(body, previous, format!("{} on {name}", recipe.done()));
         if elapsed > SLOW {
             eprintln!("{} on {name} took {} ms", recipe.verb(), elapsed.as_millis());
         }
@@ -541,10 +535,6 @@ impl Hani {
             self.status = "the mask gesture missed the model".to_string();
             return;
         }
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
         self.remesh_dirty();
         // Names what was protected, and then names the thing to do next.
         // **Circling a lump and being told only that it is masked is half an
@@ -560,12 +550,15 @@ impl Hani {
             Some(body) => self.body_name(body),
             None => format!("{touched} bodies"),
         };
-        self.status = match region {
+        let done = match region {
             None => format!("masked that half of {where_}"),
-            Some(what) => {
-                format!("masked {what} on {where_}: {}", split_advice(touched_active, touched))
-            }
+            Some(what) => format!("masked {what} on {where_}"),
         };
+        self.status = match region {
+            None => done.clone(),
+            Some(_) => format!("{done}: {}", split_advice(touched_active, touched)),
+        };
+        self.commit(Entry::new(changes), done);
     }
 
     /// Split the active body in two along its mask.

@@ -571,4 +571,39 @@ mod tests {
             assert_eq!(floor_step(span), step, "span {span}");
         }
     }
+
+    /// Issue 774: a picture lined up with the model is so at the new size.
+    #[test]
+    fn a_new_working_size_scales_the_reference_pictures() {
+        let mut app = app();
+        update(
+            &mut app,
+            Message::Reference(ReferenceMessage::Loaded(Plane::Front, Some(Ok(taken(40, 20))))),
+        );
+        let place = |app: &Hani| {
+            let picture = app.references.on(Plane::Front).expect("the picture was placed");
+            (picture.centre, picture.depth, picture.width)
+        };
+        let (centre, depth, width) = place(&app);
+        let voxel = app.doc.voxel_size();
+        let shown = app.shared.reference_quads();
+        app.working_size_field = "30".into();
+        update(&mut app, Message::WorkingSizeCommitted);
+        let factor = app.doc.voxel_size() / voxel;
+        assert!((factor - 1.0).abs() > 0.1, "the fixture did not change size");
+        let (centre_now, depth_now, width_now) = place(&app);
+        for (was, now) in [
+            (centre[0], centre_now[0]),
+            (centre[1], centre_now[1]),
+            (depth, depth_now),
+            (width, width_now),
+        ] {
+            assert!((was * factor - now).abs() < 1.0e-3, "{was} by {factor} is not {now}");
+        }
+        assert_ne!(
+            format!("{shown:?}"),
+            format!("{:?}", app.shared.reference_quads()),
+            "the picture on the screen is where it was"
+        );
+    }
 }

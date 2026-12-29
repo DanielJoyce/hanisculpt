@@ -83,12 +83,9 @@ impl Hani {
         }
         self.let_go_of([source]);
 
-        let before = self.history.stats();
-        self.history.push(apart.entry);
-        self.unsaved = true;
-        self.status = says;
+        self.status = says.clone();
         // After the split's own line, so an eviction wins the status.
-        self.record_history(before);
+        self.commit(apart.entry, says);
 
         // Part with a ring proposed on the body, and the ring goes with it
         // (`Hani::drop_the_ring`).

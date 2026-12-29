@@ -645,11 +645,6 @@ impl Hani {
     fn put_cut_in_place(&mut self, away: hani_core::CutAway, how: &CutSaid, loose: &str) {
         let (outcome, taken) = self.doc.take_cut(away);
         if outcome.bricks > 0 {
-            let before = self.history.stats();
-            if let Some(entry) = outcome.entry {
-                self.history.push(entry);
-            }
-            self.unsaved = true;
             let body_count = if outcome.bodies_cut.len() > 1 {
                 format!(" across {} bodies", outcome.bodies_cut.len())
             } else {
@@ -662,7 +657,9 @@ impl Hani {
             );
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.
-            self.record_history(before);
+            if let Some(entry) = outcome.entry {
+                self.commit(entry, format!("cut {region}{body_count}"));
+            }
             self.show_what_was_taken(taken);
             self.remesh_dirty();
             self.refresh_overlay();

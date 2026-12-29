@@ -2159,6 +2159,15 @@ fn keeps_the_rename_open(message: &Message) -> bool {
     message.class().keeps_the_rename_open
 }
 
+/// What an undo or a redo of the entry called `name` says it did. Said of
+/// one with no name as well, or the line would go on naming what is undone.
+fn step_said(verb: &str, name: Option<&str>) -> String {
+    match name {
+        Some(name) if !name.is_empty() => format!("{verb}: {name}"),
+        _ => format!("{verb} one step"),
+    }
+}
+
 impl Hani {
     /// The application, and whatever it must do before the first frame.
     ///
@@ -2672,6 +2681,19 @@ impl Hani {
         app
     }
 
+    /// Put a change on the history, called `name`, by which undo and redo say
+    /// what they did ("undid: split Body 1 in two"): what was done, in the
+    /// past tense, without how long it took. The document is changed by it.
+    ///
+    /// After the action's own line on the status bar, where it has one, so
+    /// that an eviction wins the bar.
+    fn commit(&mut self, entry: Entry, name: impl Into<String>) {
+        let before = self.history.stats();
+        self.history.push(entry.named(name));
+        self.unsaved = true;
+        self.record_history(before);
+    }
+
     /// Say out loud when an eviction has taken a deleted body with it, which
     /// the history's counters `before` the push tell.
     ///
@@ -2712,6 +2734,7 @@ impl Hani {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before);
                 self.varnish_follows_the_layer(layer);
+                self.status = step_said("undid", self.history.redo_name());
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => {}
@@ -2729,6 +2752,7 @@ impl Hani {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before);
                 self.varnish_follows_the_layer(layer);
+                self.status = step_said("redid", self.history.undo_name());
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => {}
@@ -3019,6 +3043,7 @@ impl Hani {
         // the frame, which plays a recording's messages, each one of its
         // own. See `app/tool_own.rs`.
         let held = !framed && self.hold_own();
+        let said_before = (held || framed).then(|| self.status.clone());
         let task = self.dispatch(message);
         let task = match then {
             Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
@@ -3031,8 +3056,11 @@ impl Hani {
         // `app/placed.rs`.
         self.finish_placed_when_put_away();
         // What the open mode does with a drag is the mode's: see
-        // `app/workspace.rs`.
-        let task = Task::batch([task, self.keep_to_the_mode()]);
+        // `app/workspace.rs`. Of the outermost message, and of a frame.
+        let task = match said_before {
+            Some(before) => Task::batch([task, self.keep_to_the_mode(&before)]),
+            None => task,
+        };
         if held {
             self.let_go_of_own();
         }
@@ -4366,6 +4394,10 @@ mod net_tests;
 // `app/offered_net_tests.rs`.
 #[cfg(test)]
 mod offered_net_tests;
+// One of Transform's tools in hand at a time, and what undo says. See
+// `app/transform_tools_tests.rs`.
+#[cfg(test)]
+mod transform_tools_tests;
 // Two copies over one state folder (issue 569). See
 // `app/two_copies_tests.rs`.
 #[cfg(test)]

@@ -421,7 +421,45 @@ impl Default for AddState {
     }
 }
 
+/// How a part goes on, apart from what it is: what PLACE sets. Sculpt and
+/// Transform each keep that of their own part (`workspace::Memory`), as
+/// each keeps its own brush.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PartSetup {
+    blend: f32,
+    lift: f32,
+    start: End,
+    end: End,
+    sag: f32,
+    turn: glam::Quat,
+}
+
+impl Default for PartSetup {
+    fn default() -> Self {
+        AddState::default().part_setup()
+    }
+}
+
 impl AddState {
+    /// How the part in hand, or the next, goes on.
+    pub(super) fn part_setup(&self) -> PartSetup {
+        PartSetup {
+            blend: self.blend,
+            lift: self.lift,
+            start: self.start,
+            end: self.end,
+            sag: self.sag,
+            turn: self.turn,
+        }
+    }
+
+    /// Take `setup` up in place of the one there is.
+    pub(super) fn set_part_setup(&mut self, setup: PartSetup) {
+        let PartSetup { blend, lift, start, end, sag, turn } = setup;
+        (self.blend, self.lift, self.sag, self.turn) = (blend, lift, sag, turn);
+        (self.start, self.end) = (start, end);
+    }
+
     /// Back to an ordinary brush.
     pub(super) fn put_away(&mut self) {
         self.what = None;
@@ -602,6 +640,10 @@ impl Hani {
                     return;
                 }
                 state.what = Some(what);
+                // The next press is the part's, and not a point of a
+                // measurement.
+                self.measure_changed(crate::message::MeasureMessage::Armed(false));
+                let state = &mut self.inserts;
                 // Baked in in Sculpt, a body of its own in Transform: the
                 // mode says, whichever way it was chosen.
                 state.separate = self.desk.now == crate::message::Workspace::Transform;
@@ -1283,10 +1325,8 @@ impl Hani {
         let id = self.doc.insert_body(at, depth, name.clone(), made);
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::NodeAdded { at, id }]));
-        self.record_history(before);
-        self.unsaved = true;
+        let done = format!("added {name}");
+        self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), done);
         self.status = format!("{name} added as a body of its own");
         self.remesh_dirty();
         self.refresh_overlay();

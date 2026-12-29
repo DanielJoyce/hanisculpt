@@ -183,8 +183,9 @@ impl Hani {
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
         // What was in hand that names a body or a point of the other
-        // document.
-        self.inserts.put_away();
+        // document. The part goes by the road every part goes by, which
+        // gives back the brush under it (issue 334).
+        self.add_changed(crate::message::AddMessage::Chosen(None));
         self.measure = super::measure::MeasureState::default();
         self.rebuild_everything();
         // A row's picture is kept by the row's number, and the two

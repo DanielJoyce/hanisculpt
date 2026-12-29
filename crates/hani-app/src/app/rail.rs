@@ -71,11 +71,10 @@ impl Hani {
             }
         };
         // Measuring is put down by any other button, as Escape puts it down.
-        let mut measuring = iced::Task::none();
         if chosen != Rail::Measure && self.measure.armed {
-            measuring = self.update(Message::Measure(crate::message::MeasureMessage::Armed(false)));
+            self.measure_changed(crate::message::MeasureMessage::Armed(false));
         }
-        let task = match chosen {
+        match chosen {
             Rail::Measure => {
                 // Print has nothing in hand under Measure, as it has
                 // nothing in hand without it: the brush put in hand there
@@ -90,12 +89,12 @@ impl Hani {
                 } else {
                     to_sculpt(self)
                 };
-                return iced::Task::batch([
+                iced::Task::batch([
                     task,
                     self.update(Message::Measure(crate::message::MeasureMessage::Armed(
                         !self.measure.armed,
                     ))),
-                ]);
+                ])
             }
             Rail::Place => {
                 let task = to_sculpt(self);
@@ -134,34 +133,20 @@ impl Hani {
             }
             Rail::Mask => self.update(Message::ToolChanged(Tool::Mask)),
             Rail::Transform => {
-                // The part in hand is put down for the gizmo, and kept for
-                // Place to take up again.
-                let mut put_down = iced::Task::none();
-                if self.inserting() {
-                    self.desk.memory[crate::message::Workspace::Transform as usize].insert =
-                        self.inserts.what;
-                    put_down = self.update(Message::Add(crate::message::AddMessage::Chosen(None)));
-                }
-                iced::Task::batch([put_down, self.update(Message::ToolChanged(Tool::Transform))])
+                self.put_the_part_down_for_a_tool();
+                self.update(Message::ToolChanged(Tool::Transform))
             }
             Rail::Cut => self.update(Message::ToolChanged(Tool::Cut)),
             Rail::Part => {
                 // Transform's alone; the rail of no other has it, and a
                 // message from elsewhere is refused (`Workspace::allows`).
                 if self.desk.now != crate::message::Workspace::Transform {
-                    return measuring;
+                    return iced::Task::none();
                 }
-                // The part in hand is put down for Part, as for the gizmo,
-                // and kept for Place to take up again: Part with a part in
-                // hand would otherwise be Place again at once
-                // (`keep_to_the_mode` lights Place over it).
-                let mut put_down = iced::Task::none();
-                if self.inserting() {
-                    self.desk.memory[crate::message::Workspace::Transform as usize].insert =
-                        self.inserts.what;
-                    put_down = self.update(Message::Add(crate::message::AddMessage::Chosen(None)));
-                }
-                iced::Task::batch([put_down, self.update(Message::ToolChanged(Tool::Part))])
+                // Part with a part in hand would otherwise be Place again at
+                // once (`keep_to_the_mode` lights Place over it).
+                self.put_the_part_down_for_a_tool();
+                self.update(Message::ToolChanged(Tool::Part))
             }
             // Print's nothing in hand: never on a rail, lit when nothing else
             // is (`Workspace::first_tool`).
@@ -172,8 +157,17 @@ impl Hani {
                     self.update(Message::ToolChanged(Tool::Look))
                 }
             }
-        };
-        iced::Task::batch([measuring, task])
+        }
+    }
+
+    /// The part in hand in Transform put down for another of its tools (the
+    /// gizmo, Part, the revolve's axis), and kept for Place to take up again.
+    pub(super) fn put_the_part_down_for_a_tool(&mut self) {
+        if self.inserting() {
+            self.desk.memory[crate::message::Workspace::Transform as usize].insert =
+                self.inserts.what;
+            self.add_changed(crate::message::AddMessage::Chosen(None));
+        }
     }
 
     /// The Cut button's tip: Sculpt's cut carves, and that is all it does

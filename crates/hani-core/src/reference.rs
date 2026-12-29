@@ -153,6 +153,17 @@ impl References {
         self.planes[plane.index()].as_mut()
     }
 
+    /// Every picture at `factor` times its size, about the same point as the
+    /// bodies are (the world's middle), so that one lined up with the model
+    /// is so still when the model is given another size.
+    pub fn rescale(&mut self, factor: f32) {
+        for picture in self.planes.iter_mut().flatten() {
+            picture.centre = picture.centre.map(|along| along * factor);
+            picture.depth *= factor;
+            picture.width *= factor;
+        }
+    }
+
     /// Nothing to write: no picture and no floor.
     pub fn is_empty(&self) -> bool {
         !self.floor && self.planes.iter().all(Option::is_none)
@@ -290,6 +301,18 @@ mod tests {
             shown: seed.is_multiple_of(2),
             flipped: seed.is_multiple_of(3),
         }
+    }
+
+    /// About the world's middle, as the bodies are scaled, and nothing of
+    /// how a picture is shown changes.
+    #[test]
+    fn a_rescale_is_of_the_place_and_the_size_alone() {
+        let was = a_reference(4);
+        let mut references =
+            References { planes: [Some(was.clone()), None, None], ..References::default() };
+        references.rescale(0.5);
+        let scaled = Reference { centre: [0.75, -1.125], depth: -20.0, width: 60.0, ..was };
+        assert_eq!(references.planes, [Some(scaled), None, None]);
     }
 
     #[test]
