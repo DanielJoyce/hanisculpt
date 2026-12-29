@@ -90,6 +90,7 @@ impl Hani {
             }
             PendingAction::OpenRecent(path) => {
                 self.open_project(&path);
+                self.say_what_did_not_reach(&path);
                 Task::none()
             }
             PendingAction::RecoverAutosave => {

@@ -13,10 +13,14 @@
 //! ([`Writing::give_up`]); a save never is, but one on a disk that does not
 //! answer can be left to itself (`app/save_waits.rs`), and the next is then
 //! written by another [`Writer`].
+//!
+//! Only what reaches the disk is in order: a write whose turn has not come can
+//! have its bytes made before it ([`Writing::encode_ahead`]), so that a change
+//! need not wait for the disk to be rid of its copy.
 
 use std::fmt::Display;
 use std::io::{BufReader, BufWriter, Read, Seek, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
 use std::thread::JoinHandle;
@@ -203,10 +207,51 @@ struct OnItsWay {
     /// Set once the copy is let go. Not read off the lock: the thread takes
     /// it for a moment to find a copy given up before it came (issue 797).
     let_go: Said,
+    /// The file's bytes, where they were made before the write's turn came
+    /// ([`Writing::encode_ahead`]), until that write takes them.
+    ahead: Mutex<Option<Ahead>>,
+    /// How many those bytes are, until the last of them is at the disk.
+    ahead_bytes: AtomicU64,
     given_up: AtomicBool,
     /// Said once nothing more is done to the file, for a save
     /// ([`OnAThread`]).
     over: Said,
+}
+
+/// A file's bytes, waiting for the disk.
+struct Ahead {
+    chunks: Vec<Vec<u8>>,
+    meant: Outline,
+}
+
+/// Bytes kept a megabyte at a time, so that they are never there twice as they
+/// grow, and refused past `room`.
+struct Kept {
+    chunks: Vec<Vec<u8>>,
+    room: u64,
+}
+
+const CHUNK: usize = 1 << 20;
+
+impl Write for Kept {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let full = self.chunks.last().is_none_or(|chunk| chunk.len() == CHUNK);
+        if full {
+            if self.room < CHUNK as u64 {
+                return Err(std::io::ErrorKind::OutOfMemory.into());
+            }
+            self.room -= CHUNK as u64;
+            self.chunks.push(Vec::with_capacity(CHUNK));
+        }
+        let chunk = self.chunks.last_mut().expect("one was just put there");
+        let taken = bytes.len().min(CHUNK - chunk.len());
+        chunk.extend_from_slice(&bytes[..taken]);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Says that the copy is let go when it is dropped, so that a write that
@@ -243,8 +288,15 @@ impl Writing {
     pub(super) fn of(copied: Copied) -> Self {
         let charged = hani_core::project::charged(&copied.doc);
         let copy = Mutex::new(Some(copied));
-        let (let_go, given_up, over) = (Said::default(), AtomicBool::new(false), Said::default());
-        Self(Arc::new(OnItsWay { charged, copy, let_go, given_up, over }))
+        Self(Arc::new(OnItsWay {
+            charged,
+            copy,
+            let_go: Said::default(),
+            ahead: Mutex::default(),
+            ahead_bytes: AtomicU64::new(0),
+            given_up: AtomicBool::new(false),
+            over: Said::default(),
+        }))
     }
 
     /// The same write, for the thread it is handed to.
@@ -295,12 +347,48 @@ impl Writing {
         let mut copy = self.0.copy.lock().unwrap_or_else(PoisonError::into_inner);
         let _lets_go = LetsGo(&self.0.let_go);
         drop(copy.take());
+        drop(self.0.ahead.lock().unwrap_or_else(PoisonError::into_inner).take());
+        self.0.ahead_bytes.store(0, Ordering::Release);
     }
 
-    /// What the copy may come to hold of its own, as every brick it shares is
-    /// changed: what it is charged while it is there, and nothing after.
+    /// Make the file's bytes now, on this thread, and let the copy go: for a
+    /// write that waits for its turn, or for the disk, while a change waits
+    /// for its copy. They wait in its place and are far fewer. Whether that
+    /// was done: not if they come to more than `most`, nor if the thread that
+    /// writes is at the copy already, and then all is as it was.
+    pub(super) fn encode_ahead(&self, most: u64) -> bool {
+        let mut held = match self.0.copy.try_lock() {
+            Ok(held) => held,
+            Err(TryLockError::Poisoned(held)) => held.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        let Some(Copied { doc, state, ceiling }) = &*held else {
+            return false;
+        };
+        let mut out = Kept { chunks: Vec::new(), room: most };
+        let done = hani_core::project::write_while(&mut out, doc, state, *ceiling, &|| true);
+        if done.is_err() {
+            // Whatever it was, the write itself comes to it and says so.
+            return false;
+        }
+        let ahead = Ahead { chunks: out.chunks, meant: Outline::of(doc) };
+        let bytes = ahead.chunks.len() * CHUNK;
+        self.0.ahead_bytes.store(bytes as u64, Ordering::Release);
+        *self.0.ahead.lock().unwrap_or_else(PoisonError::into_inner) = Some(ahead);
+        let _lets_go = LetsGo(&self.0.let_go);
+        drop(held.take());
+        true
+    }
+
+    /// What is held for the file besides the document: what the copy may come
+    /// to hold of its own, as every brick it shares is changed, which is what
+    /// it is charged; or once it is let go, the bytes that wait for the disk.
     pub(super) fn copy_held(&self) -> u64 {
-        if self.holds_a_copy() { self.0.charged } else { 0 }
+        if self.holds_a_copy() {
+            self.0.charged
+        } else {
+            self.0.ahead_bytes.load(Ordering::Acquire)
+        }
     }
 
     /// Write the document to `part`, read it back against the outline of what
@@ -332,6 +420,18 @@ impl Writing {
 
     pub(super) fn encode(&self, mut out: &mut dyn Write) -> Result<Outline, Unsaved> {
         let mut held = self.0.copy.lock().unwrap_or_else(PoisonError::into_inner);
+        let ahead = self.0.ahead.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(Ahead { chunks, meant }) = ahead {
+            drop(held);
+            let written = chunks.into_iter().try_for_each(|chunk| {
+                if self.given_up() {
+                    return Err(Unsaved::GivenUp);
+                }
+                out.write_all(&chunk).map_err(Unsaved::written)
+            });
+            self.0.ahead_bytes.store(0, Ordering::Release);
+            return written.map(|()| meant);
+        }
         // The copy is dropped first, then this says so, then the lock goes.
         let _lets_go = LetsGo(&self.0.let_go);
         let Some(Copied { doc, state, ceiling }) = held.take() else {

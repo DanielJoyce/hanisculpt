@@ -55,8 +55,14 @@ impl Hani {
     }
 
     /// Resample at the finest size that fits where `wanted` does not, or say
-    /// why not where the document is at that size already.
-    fn resample_as_far_as_fits(&mut self, wanted: f32, (why, finest): (String, f32)) {
+    /// why not where the document is at that size already. What one of the
+    /// memory ceiling and the mesh pool leaves room for may still be too fine
+    /// for the other.
+    fn resample_as_far_as_fits(&mut self, wanted: f32, too_fine: (String, f32)) {
+        let (why, finest) = match self.past_the_pool(wanted) {
+            Some(pool) if pool.1 > too_fine.1 => pool,
+            _ => too_fine,
+        };
         let finest = Self::clamped_voxel_size(finest);
         if finest < self.doc.voxel_size() * 0.98 {
             self.begin_the_resample(finest, Some(wanted));
@@ -158,15 +164,19 @@ impl Hani {
 
     /// The words for a voxel size that comes to `bytes`, `over` times what the
     /// ceiling holds, and the finest size that would fit: by the square law
-    /// from `wanted`, and three percent on top.
-    fn no_memory_for(&self, wanted: f32, bytes: f64, over: f64) -> (String, f32) {
+    /// from `wanted`, and three percent on top. That size is not said of a
+    /// coarser voxel, to someone who did not ask for a fine one.
+    pub(super) fn no_memory_for(&self, wanted: f32, bytes: f64, over: f64) -> (String, f32) {
         let finest = wanted * over.sqrt() as f32 * 1.03;
-        let why = format!(
+        let mut why = format!(
             "could not resample to {wanted:.3} mm: it needs about {} of memory against a {:.0} \
-             ceiling -- {finest:.3} mm is the finest that fits",
+             ceiling",
             hani_core::Gigabytes::rounded_up(bytes),
             hani_core::Gigabytes(self.ceiling as f64),
         );
+        if wanted < self.doc.voxel_size() {
+            why.push_str(&format!(" -- {finest:.3} mm is the finest that fits"));
+        }
         (why, finest)
     }
 
@@ -201,7 +211,12 @@ impl Hani {
         if bytes > ceiling {
             return Some(self.no_memory_for(wanted, bytes, bytes / ceiling.max(1.0)));
         }
+        self.past_the_pool(wanted)
+    }
 
+    /// [`Self::too_fine_to_hold`], of the mesh pool alone.
+    fn past_the_pool(&self, wanted: f32) -> Option<(String, f32)> {
+        let growth = (self.doc.voxel_size() / wanted).powi(2) as f64;
         let pool = self.shared.stats();
         if pool.vertices_reserved == 0 {
             return None;

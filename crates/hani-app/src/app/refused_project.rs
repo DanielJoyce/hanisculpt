@@ -40,14 +40,14 @@ fn words_where(error: &ProjectError, most: Option<u64>) -> String {
             "its bodies and masks come to about {}, past the {:.0} memory ceiling{}",
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
-            what_to_do(None, *bytes, most)
+            what_to_do(None, *bytes, *limit, most)
         ),
         ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
             "with its {} it comes to about {}, past the {:.0} memory ceiling{}",
             section_words(*section),
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
-            what_to_do(Some(*section), *bytes, most)
+            what_to_do(Some(*section), *bytes, *limit, most)
         ),
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
@@ -119,10 +119,11 @@ pub(super) fn section_words(section: Section) -> &'static str {
 /// in Preferences, which lets the same file through at once (issue 557).
 /// Raising it is offered where `most`, what it can be raised to here, holds
 /// the `bytes` the document comes to, and where it does not that is said in
-/// its place (issue 607).
-fn what_to_do(section: Option<Section>, bytes: u64, most: Option<u64>) -> String {
+/// its place (issue 607), unless it is as high as that already.
+fn what_to_do(section: Option<Section>, bytes: u64, limit: u64, most: Option<u64>) -> String {
     let layers = matches!(section, Some(Section::Paint | Section::Layers));
     let (past_any, raise) = match most {
+        Some(most) if limit >= most => (String::new(), None),
         Some(most) if bytes > most => {
             (format!(", and past the {:.0} it can be raised to here", Gigabytes(most as f64)), None)
         }
@@ -175,6 +176,10 @@ mod tests {
             "with its paint it comes to about 32.1 GB, past the 6 GB memory ceiling, and past the \
              32 GB it can be raised to here; remove or merge paint layers"
         );
+        // Raised as far as it goes already: the one size is said once.
+        let highest =
+            ProjectError::TooMuchData { at: Charged::Bodies, bytes: most + 1, limit: most };
+        assert!(words(&highest).ends_with(", past the 32 GB memory ceiling"));
         let nowhere =
             ProjectError::TooMuchData { at: Charged::Bodies, bytes: most, limit: 4 << 30 };
         assert!(words_where(&nowhere, None).ends_with(" past the 4 GB memory ceiling"));

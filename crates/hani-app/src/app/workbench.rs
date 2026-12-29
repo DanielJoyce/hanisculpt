@@ -56,6 +56,8 @@ pub(super) struct Bench {
     pub(super) doc: super::lost_card::Lendable,
     history: History,
     camera: OrbitCamera,
+    /// Which one it is (`Hani::document`).
+    pub(super) document: u64,
     /// These two are also set by a save that is answered with the bench up
     /// (`app/saving.rs`).
     pub(super) unsaved: bool,
@@ -125,6 +127,7 @@ impl Hani {
         // Whatever gesture is in flight is on the document being set aside
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
+        let document = self.document;
         let (doc, paid) =
             self.replace_document(|app| Document::from_volume(app.test_piece(piece)).into());
         match &mut self.bench {
@@ -132,6 +135,7 @@ impl Hani {
             None => {
                 self.bench = Some(Box::new(Bench {
                     doc,
+                    document,
                     history: std::mem::take(&mut self.history),
                     camera: self.camera,
                     unsaved: self.unsaved,
@@ -165,6 +169,7 @@ impl Hani {
         // A gesture in flight is the piece's, and ends on the piece, whose
         // history goes with it (`app/flush.rs`).
         let (_piece, paid) = self.replace_document(|_| bench.doc);
+        self.document = bench.document;
         self.history = bench.history;
         // Through the lens as it is now, which may have changed on the
         // bench: the same size at the target (`app/view_lens.rs`).

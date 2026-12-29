@@ -51,9 +51,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod lock;
+mod place;
 mod replacing;
 
 pub use lock::{Lock, NotLocked};
+pub use place::Place;
 #[cfg(test)]
 pub(crate) use replacing::{
     InTheWay, Part, is_part, mark_read_only, part_of, parts_in, refused_write, this_process,

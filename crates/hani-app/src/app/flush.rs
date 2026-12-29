@@ -238,6 +238,7 @@ impl Hani {
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
         self.documents = self.documents.wrapping_add(1);
+        self.document = self.documents;
         // A failure said of the crash net was of the document that went;
         // one of this document is said anew. See `app/autosave.rs`.
         self.autosave.next_failure_is_news();

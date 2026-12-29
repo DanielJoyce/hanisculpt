@@ -469,7 +469,7 @@ fn set_aside_by(
 /// `path` with every link followed to the file it names, there or not: a
 /// relative link from the folder the link is in.
 #[cfg(not(target_arch = "wasm32"))]
-fn followed(path: &Path) -> std::io::Result<PathBuf> {
+pub(super) fn followed(path: &Path) -> std::io::Result<PathBuf> {
     /// As many links as Linux follows before it gives up (`ELOOP`).
     const MOST: usize = 40;
     let mut path = path.to_path_buf();

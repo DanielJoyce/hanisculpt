@@ -25,6 +25,10 @@ mod closing;
 #[cfg(test)]
 mod going_on;
 
+/// Saves that come down in another order than they were asked for.
+#[cfg(test)]
+mod any_order;
+
 /// An application with its tasks run, as the window's runtime runs them:
 /// what a task answers is sent back, and a window asked to close is noted.
 struct Running {
@@ -648,7 +652,8 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
         with_ceiling(&mut it.app, before * 2 + before / 2);
         it.send(Message::BodyDuplicated);
         assert!(waited_for.load(Ordering::Acquire), "the copy was made beside the save's");
-        assert_eq!(it.app.saves.copies_held(), 0, "{saves} saves");
+        let copies = it.app.saves.copies_held();
+        assert!(charged(&it.app) + copies <= it.app.ceiling, "{saves} saves: {copies}");
         assert!(charged(&it.app) > before, "the change was not made: {}", it.app.status);
         assert!(it.app.unsaved && !it.closed && it.app.confirm.is_none());
         it.run();
@@ -656,6 +661,42 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
         assert_eq!(in_file(&path), at_the_press, "the save was given up");
         assert_eq!(second.is_file(), saves == 2);
         assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)), "the close was forgotten");
+    }
+}
+
+/// Nor does a change wait for the disk with a second save behind the first, or
+/// one to the file that a save left to itself has still to reach: a save whose
+/// turn has not come is encoded where there is room for its bytes, and goes to
+/// the disk in its turn all the same.
+#[test]
+fn a_change_does_not_wait_for_the_disk_behind_a_second_save() {
+    for left in [false, true] {
+        let mut it = Running::new("save-behind-a-save");
+        let path = it.path.clone();
+        // Not let go, or the change would be waiting for this test.
+        let (go, held) = std::sync::mpsc::channel();
+        it.app.saves.held_once_written = Some(held);
+        it.save_to(&path);
+        it.app.saves.wait_for_the_copies();
+        if left {
+            it.send(Message::NewSculpt);
+            closing::a_long_wait(&mut it);
+            it.send(Message::WaitAnswered(crate::message::WaitChoice::GoOn));
+        }
+        it.change();
+        it.save_to(&path);
+        let at_the_press = digest(&it.app);
+        // Room for the bytes, and not for a copy.
+        let no_room = charged(&it.app) * 2 - 1;
+        with_ceiling(&mut it.app, no_room);
+        it.change();
+        assert!(it.app.saves.under_way(), "the answer was taken: {}", it.app.status);
+        let copies = it.app.saves.copies_held();
+        assert!(copies > 0 && charged(&it.app) + copies <= no_room, "left {left}: {copies}");
+        assert!(go.send(()).is_ok(), "the change waited for the disk: {}", it.app.status);
+        it.run();
+        assert_eq!(in_file(&path), at_the_press, "left {left}: {}", it.app.status);
+        assert_eq!(it.app.saves.copies_held(), 0);
     }
 }
 
@@ -698,8 +739,7 @@ fn a_hover_waits_for_no_save_and_a_stroke_does() {
 
 /// A save that a change waited for and that failed says so, over whatever the
 /// change said, and what waited for the save is not done, nor is what comes
-/// before it was told. With a second save behind it the change takes the
-/// first one's answer itself.
+/// before it was told.
 #[test]
 fn a_save_waited_for_by_a_change_can_fail() {
     for saves in [1, 2] {
@@ -715,7 +755,8 @@ fn a_save_waited_for_by_a_change_can_fail() {
         with_ceiling(&mut it.app, before * 2 + before / 2);
         it.send(Message::BodyDuplicated);
         assert!(charged(&it.app) > before, "{}", it.app.status);
-        assert_eq!(it.app.saves.copies_held(), 0, "{saves} saves");
+        let copies = it.app.saves.copies_held();
+        assert!(charged(&it.app) + copies <= it.app.ceiling, "{saves} saves: {copies}");
         let work = digest(&it.app);
         it.send(Message::NewSculpt);
         assert!(it.app.confirm.is_none(), "asked before the failure was told");

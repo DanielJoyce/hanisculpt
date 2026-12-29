@@ -257,6 +257,7 @@ use std::sync::Arc;
 use web_time::Instant;
 
 use glam::{Vec2, Vec3};
+use hani_core::resample::COARSEST_VOXEL_MM;
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
     DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskOp,
@@ -450,7 +451,6 @@ pub(crate) const HALFSPACE_FEATHER_VOXELS: f32 = 2.0;
 /// permanently one press out of reach. The print size field reaches
 /// intermediate sizes continuously; the buttons only halve.
 const FINEST_VOXEL_MM: f32 = 0.03;
-const COARSEST_VOXEL_MM: f32 = 2.0;
 
 /// Largest angle a fully tilted pen steers the stroke by.
 ///
@@ -798,6 +798,10 @@ pub struct Hani {
     /// a new sculpt, a file opened, a model imported, the workbench up or
     /// put away. A message that does it opens no panel. See `app/folds.rs`.
     documents: u64,
+    /// Which document is in place: what [`Self::documents`] was when it was put
+    /// there. One that comes back from the workbench is the one it was, so a
+    /// save that comes down late knows its own (`app/saving.rs`).
+    document: u64,
     /// How many undos and redos have been applied. A message that steps the
     /// history, by whatever road, opens no panel (issue 343). See
     /// `app/folds.rs`.
@@ -2468,6 +2472,7 @@ impl Hani {
             expanded: PanelSection::ALL
                 .map(|which| which.open_by_default(crate::message::Workspace::default())),
             documents: 0,
+            document: 0,
             history_steps: 0,
             stats_open: false,
             overlay: hani_gpu::OverlayBatch::default(),

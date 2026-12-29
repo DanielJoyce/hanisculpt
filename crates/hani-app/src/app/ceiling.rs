@@ -48,7 +48,8 @@
 //! copies are held to the ceiling together ([`Hani::make_room_to_change`],
 //! issue 702): past it the autosave is given up, and if that is not enough
 //! the change waits until enough of the saves' copies are let go, and not for
-//! what the disk still has to do then (issue 747). It waits and is not
+//! what the disk still has to do then (issue 747), unless there is no room for
+//! the bytes of the saves that wait behind another. It waits and is not
 //! refused: most of what changes the document asks for no room, and has no
 //! words to be refused with. What a change adds is known, and said, for paint, a body added,
 //! copied or set down, a resample, a gizmo's bake and a whole mask; what any
@@ -163,7 +164,7 @@ impl Hani {
         if self.autosave.copy_held() > 0 {
             self.give_up_autosave();
         }
-        while !self.has_room_to_change(growth) && self.let_a_copy_go() {}
+        while !self.has_room_to_change(growth) && self.let_a_copy_go(growth) {}
     }
 
     /// What the copies being written may come to hold of their own.

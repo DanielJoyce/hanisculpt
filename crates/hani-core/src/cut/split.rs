@@ -122,6 +122,7 @@ use crate::cavity::{DIRECTIONS, face_tables, neighbours_in_brick};
 use crate::mask::{MaskField, masked};
 use crate::progress::{Progress, Shared, Steps, Stretch, Told, goes_on};
 use crate::project::charged_body;
+use crate::resample::COARSEST_VOXEL_MM;
 use crate::volume::Volume;
 
 /// The volume below which a loose part is debris rather than a part.
@@ -1092,12 +1093,15 @@ fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<Str
     // `workable` is a LINEAR fraction and a body's cost is a shell over a
     // surface, so a body at that fraction of the size costs what this one costs
     // at `voxel_size / workable`. The same square law the resample guard runs,
-    // read the other way round.
+    // read the other way round. With next to no room left that is a size nobody
+    // is offered, and it is left out.
     let coarser = voxel_size / workable.max(f32::MIN_POSITIVE);
-    Some(format!(
-        "{why} -- a split holds the original and the parts at the same time, so resampling to \
-         about {coarser:.3} mm first is what would fit"
-    ))
+    let first = if coarser <= COARSEST_VOXEL_MM {
+        format!(", so resampling to about {coarser:.3} mm first is what would fit")
+    } else {
+        String::new()
+    };
+    Some(format!("{why} -- a split holds the original and the parts at the same time{first}"))
 }
 
 #[cfg(test)]
@@ -1776,6 +1780,18 @@ mod tests {
         // A quarter of the cost is half the linear size, so the size named has
         // to be about twice as coarse -- and it must itself be admitted.
         assert!(why.contains("0.11"), "0.0565 mm should double to about 0.113 mm: {why}");
+    }
+
+    /// With no room left at all no size would fit, and none is named.
+    #[test]
+    fn a_split_with_no_room_left_names_no_voxel_size() {
+        let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
+        for room in [0.0, 1024.0] {
+            let guard = GrowthGuard::of(MAX_VOLUME_BYTES - room, 0.0);
+            let why = split_refusal(&guard, wanted, 0.25).expect("there is no room");
+            assert!(why.contains("GB of memory"), "{why}");
+            assert!(why.ends_with("at the same time"), "{why}");
+        }
     }
 
     #[test]

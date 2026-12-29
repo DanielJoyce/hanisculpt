@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::app::test_support::*;
-use crate::message::{LayersMessage, MaskGenerator, PaintingMessage};
+use crate::message::{HollowMessage, LayersMessage, MaskGenerator, PaintingMessage};
 use hani_core::project::{charged_body, charged_mask};
 
 /// All a refusal must leave as it was.
@@ -101,6 +101,28 @@ fn a_copy_of_a_body_holds_to_the_charge() {
         },
         |app| app.doc.body_count() == 2,
     );
+}
+
+/// Extract and Peel off, which add a body made from another. Peeled off, the
+/// body it is taken from is not touched before the ceiling is asked.
+#[test]
+fn a_plate_extracted_or_peeled_off_holds_to_the_charge() {
+    for peel in [false, true] {
+        let extract = |app: &mut Hani| {
+            let changes = [HollowMessage::PeelChosen(peel), HollowMessage::ExtractApplied];
+            for change in changes {
+                update(app, Message::Hollow(change));
+            }
+        };
+        let mut made = a_body_of_everything();
+        let before = charged(&made);
+        extract(&mut made);
+        assert_eq!(made.doc.body_count(), 2, "{}", made.status);
+        let growth = charged(&made) - before;
+        let through = |app: &Hani| app.doc.body_count() == 2;
+        let door = if peel { "a plate peeled off" } else { "a plate" };
+        holds_to_the_byte(door, a_body_of_everything(), growth, extract, through);
+    }
 }
 
 #[test]
@@ -253,6 +275,49 @@ fn a_resample_refused_as_it_lands_leaves_everything_as_it_was() {
     assert_eq!(kept(&app), before);
     update(&mut app, Message::Undo);
     assert!(app.doc.active_volume().mask().is_free(), "the last entry was not undone");
+}
+
+/// What the ceiling leaves room for is asked of the mesh pool as well, at the
+/// press and again once it is made, and the coarser of the two is gone to.
+#[test]
+fn a_resample_held_by_memory_is_held_by_the_mesh_pool_too() {
+    let was = a_body_of_everything().doc.voxel_size();
+    let wanted = was / 2.0;
+    // Room for 1.2 times the vertices there are: 0.94 of the voxel size.
+    let pool = hani_gpu::PoolStats {
+        vertices_reserved: 1_000_000,
+        indices_reserved: 1_000_000,
+        vertex_capacity: 1_200_000,
+        index_capacity: 2_000_000,
+        ..Default::default()
+    };
+    for lowered_while_at_work in [false, true] {
+        let mut app = a_body_of_everything();
+        let room_for_more = charged(&app) * 2;
+        if lowered_while_at_work {
+            update(&mut app, Message::Resample(wanted));
+        }
+        app.shared.set_stats_for_tests(pool);
+        with_ceiling(&mut app, room_for_more);
+        if lowered_while_at_work {
+            settle_long_work_begun_again(&mut app);
+        } else {
+            update(&mut app, Message::Resample(wanted));
+            settle_long_work(&mut app);
+        }
+        let share = app.doc.voxel_size() / was;
+        assert!((0.93..0.96).contains(&share), "landed on {share} of the size: {}", app.status);
+    }
+}
+
+/// Someone who asked for a coarser voxel is not told which is the finest.
+#[test]
+fn a_coarser_voxel_refused_names_no_finest_size() {
+    let app = a_body_of_everything();
+    let was = app.doc.voxel_size();
+    let words = |wanted| app.no_memory_for(wanted, 9e9, 1.5).0;
+    assert!(words(was / 2.0).ends_with("is the finest that fits"), "{}", words(was / 2.0));
+    assert!(words(was * 2.0).ends_with(" GB ceiling"), "{}", words(was * 2.0));
 }
 
 /// A document past the ceiling is not kept from being made smaller, though

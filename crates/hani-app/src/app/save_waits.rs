@@ -28,6 +28,10 @@
 //!   save to the same file, and the window's closing, for which the card comes
 //!   up again. This is offered where every save is to a file. A browser's store
 //!   answers by the sculpt's name, and what it answers is the document's.
+//! - **An Open of the very file that a save has still to reach** is not gone on
+//!   with: what is there is what was there before the save. The card has *Keep
+//!   waiting* alone, and asking for anything else puts the Open aside
+//!   ([`Hani::held_for_a_save`]).
 
 use std::time::Duration;
 
@@ -71,6 +75,10 @@ enum Waits {
     AClose,
     /// Another document in this one's place.
     AnotherDocument,
+    /// The very file that is to be opened, which a save has still to reach:
+    /// going on without that is reading what was there before it. So there is
+    /// nothing to offer but to wait.
+    ItsFile,
 }
 
 impl Hani {
@@ -78,6 +86,9 @@ impl Hani {
     fn what_waits(&self) -> Option<Waits> {
         if self.window_waiting_to_close().is_some() {
             return Some(Waits::AClose);
+        }
+        if self.saves.file_waited_for().is_some() {
+            return Some(Waits::ItsFile);
         }
         let waits = self.saves.go_on() || !self.saves.held().is_empty();
         (waits && self.saves.can_be_left()).then_some(Waits::AnotherDocument)
@@ -125,7 +136,7 @@ impl Hani {
             SaveWaits::Since(since) if since.elapsed() >= PATIENCE => {
                 SaveWaits::Offered(Instant::now())
             }
-            SaveWaits::AsTold if closes.is_some() || waits == Waits::AnotherDocument => {
+            SaveWaits::AsTold if closes.is_some() || waits != Waits::AClose => {
                 SaveWaits::Offered(Instant::now())
             }
             as_it_is => as_it_is,
@@ -179,6 +190,8 @@ impl Hani {
                 self.saves.waits = SaveWaits::AsTold;
                 Task::none()
             }
+            // Not offered.
+            (WaitChoice::GoOn, Waits::ItsFile) => Task::none(),
             (WaitChoice::GoOn, Waits::AnotherDocument) => self.leave_the_saves(),
             (WaitChoice::GoOn, Waits::AClose) => {
                 log::warn!("closed with {} not written", self.saves.not_written());
@@ -198,20 +211,38 @@ impl Hani {
 
     pub(super) fn wait_card(&self) -> Option<Element<'_, Message>> {
         let waits = self.what_waits().filter(|_| self.offers_to_go_on())?;
+        let keep_waiting = |what| Reply {
+            label: "Keep waiting",
+            what,
+            sends: Some(Message::WaitAnswered(WaitChoice::Wait)),
+            style: theme::tool_button_active,
+        };
         let live = self.saves.waits == SaveWaits::Answerable;
-        let (doing, wait, label, go_on) = match waits {
+        let go_on = |label, what| Reply {
+            label,
+            what,
+            sends: live.then_some(Message::WaitAnswered(WaitChoice::GoOn)),
+            style: theme::danger_button,
+        };
+        let (doing, wait, go_on) = match waits {
             Waits::AClose => (
                 "Closing",
-                "Close once it is written",
-                "Close without waiting",
-                "Close now, written or not",
+                keep_waiting("Close once it is written"),
+                go_on("Close without waiting", "Close now, written or not"),
             ),
             Waits::AnotherDocument => (
                 "Going on",
-                "Go on once it is written",
-                "Go on without waiting",
-                "Go on now, written or not",
+                keep_waiting("Go on once it is written"),
+                go_on("Go on without waiting", "Go on now, written or not"),
             ),
+            Waits::ItsFile => {
+                let file = crate::files::shown_path(self.saves.file_waited_for()?);
+                return Some(question_card(
+                    "Still saving",
+                    format!("Not written yet: {file}. It opens once it is written."),
+                    [keep_waiting("Open it once it is written")],
+                ));
+            }
         };
         // Lowered at the press of Save, so it is what came after.
         let since = if self.document_marked() { " Changes made since are not saved." } else { "" };
@@ -221,20 +252,7 @@ impl Hani {
                 "Not written yet: {}. {doing} now may lose that work.{since}",
                 self.saves.not_written()
             ),
-            [
-                Reply {
-                    label: "Keep waiting",
-                    what: wait,
-                    sends: Some(Message::WaitAnswered(WaitChoice::Wait)),
-                    style: theme::tool_button_active,
-                },
-                Reply {
-                    label,
-                    what: go_on,
-                    sends: live.then_some(Message::WaitAnswered(WaitChoice::GoOn)),
-                    style: theme::danger_button,
-                },
-            ],
+            [wait, go_on],
         ))
     }
 }

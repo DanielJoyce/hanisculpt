@@ -447,6 +447,19 @@ fn a_revolve_is_asked_room_for_beside_a_save() {
     }
 }
 
+/// A new body that the ceiling has no room for is not put in the document.
+#[test]
+fn a_revolve_past_the_ceiling_is_refused() {
+    let (mut app, hold) = Work::Revolve.begun();
+    let (bodies, no_room) = (app.doc.body_count(), charged(&app));
+    let revision = app.history.revision();
+    with_ceiling(&mut app, no_room);
+    let_it_land(&mut app, hold);
+    assert_eq!(app.doc.body_count(), bodies, "{}", app.status);
+    assert!(app.status.contains("ceiling"), "{}", app.status);
+    assert_eq!(app.history.revision(), revision);
+}
+
 /// Another document, or this one at another voxel size, has no place for it.
 #[test]
 fn a_revolve_is_not_put_in_another_document() {
