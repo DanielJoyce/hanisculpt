@@ -3238,7 +3238,6 @@ impl Hani {
                 return tasks;
             }
             Message::BrushKindChanged(kind) => {
-                self.put_measuring_down();
                 // Remember what the outgoing brush was set to, and restore what
                 // this one was last on. While the MASK tool is live both sides
                 // are the mask's own, so choosing a different brush mid-mask

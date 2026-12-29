@@ -252,24 +252,17 @@ fn a_part_chosen_puts_measuring_down() {
     assert_eq!(app.rail_lit(), Rail::Place, "Measure has the part's press");
 }
 
-/// Issue 721 by its other roads: a tool taken up by its key, a brush by the
-/// palette or its message, and a paint from the rack each put measuring down,
-/// and what was asked for is in hand.
+/// Issue 721 by its other road: a tool taken up by its key puts measuring
+/// down and is in hand. A brush chosen is no change of tool, and is kept
+/// under Measure (`app/takes_reads_tests.rs`).
 #[test]
-fn whatever_is_taken_up_puts_measuring_down() {
-    use hani_core::BrushKind;
-    let palette = Message::Studio(StudioMessage::PresetChosen(0));
-    let clay = Message::BrushKindChanged(BrushKind::Clay);
-    let paint = Message::Rack(crate::message::RackMessage::Picked(0));
+fn a_tool_taken_up_by_its_key_puts_measuring_down() {
     for (workspace, message, lit) in [
         (Workspace::Sculpt, Message::ToolChanged(Tool::Mask), Rail::Mask),
         (Workspace::Sculpt, Message::ToolChanged(Tool::Cut), Rail::Cut),
-        (Workspace::Sculpt, palette, Rail::Brush),
-        (Workspace::Sculpt, clay, Rail::Brush),
         (Workspace::Transform, Message::ToolChanged(Tool::Transform), Rail::Transform),
         (Workspace::Transform, Message::ToolChanged(Tool::Part), Rail::Part),
         (Workspace::Paint, Message::ToolChanged(Tool::Mask), Rail::Mask),
-        (Workspace::Paint, paint, Rail::Paint),
     ] {
         let mut app = app();
         enter(&mut app, workspace);

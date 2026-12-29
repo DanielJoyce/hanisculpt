@@ -66,7 +66,7 @@ use super::part_tool::CutDrag;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{Drag, DragKind, Hani, Tool};
 use crate::camera::OrbitCamera;
-use crate::message::{MeasureMessage, Message, PointerButton, RevolveMessage, SketchMessage};
+use crate::message::{Message, PointerButton, RevolveMessage, SketchMessage};
 use crate::sketch::{OpenBeside, Shape, Sketch};
 use crate::theme;
 

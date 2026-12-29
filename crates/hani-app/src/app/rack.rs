@@ -743,7 +743,6 @@ impl Hani {
     /// on, and its kind's blend on the active layer. Puts the palette at
     /// the pointer away.
     fn take_up_paint(&mut self, paint: &RackPaint) {
-        self.put_measuring_down();
         if paint.kind == Kind::Varnish {
             self.take_up_varnish(paint);
             return;
