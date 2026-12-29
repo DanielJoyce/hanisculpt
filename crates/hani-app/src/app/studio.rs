@@ -519,7 +519,7 @@ impl Hani {
                 return Task::none();
             }
             StudioMessage::BrushesReloaded => {
-                self.studio.presets = Presets::load();
+                self.studio.presets = Presets::load(&self.places);
                 // And the library, whose index may have been mended by
                 // hand, and the folders pictures and maps were kept in
                 // before, which may have had a file put in them:
@@ -578,7 +578,7 @@ impl Hani {
                     refused.push(format!("no room for {}", crate::files::shown(&brush.name)));
                     continue;
                 }
-                if let Err(why) = Presets::write(&brush) {
+                if let Err(why) = Presets::write(&self.places, &brush) {
                     refused.push(why);
                 }
                 taken.push(crate::files::shown(&brush.name));
@@ -762,31 +762,14 @@ impl Hani {
                 self.studio.popup = None;
             }
             StudioMessage::PresetSaved => {
-                let Some(name) = super::presets::named(&self.studio.preset_name) else {
-                    self.status = "give the brush a name first".to_string();
-                    return;
-                };
-                let preset = self.preset_now(name.clone());
-                if preset.add.is_some_and(|setup| setup.what == super::adding::Kind::Body) {
-                    self.status = "a copy of a body cannot be kept as a brush: the body is this \
-                                   document's"
-                        .to_string();
-                    return;
+                // See `app/keeping.rs`.
+                let typed = self.studio.preset_name.clone();
+                if self.keep_as_new(&typed) {
+                    self.studio.preset_name.clear();
+                    // It is on the palette: the block that added it has done
+                    // what it was opened for.
+                    self.studio.adding = false;
                 }
-                if !self.studio.presets.put(preset.clone()) {
-                    self.status = "no room for another brush: forget one first".to_string();
-                    return;
-                }
-                self.studio.preset_name.clear();
-                // It is on the palette: the block that added it has done
-                // what it was opened for.
-                self.studio.adding = false;
-                // And it is what is in hand. See `app/keeping.rs`.
-                self.kept_as.from = Some(name.clone());
-                self.status = match Presets::write(&preset) {
-                    Ok(()) => format!("brush kept: {name}"),
-                    Err(why) => format!("brush kept until the application closes: {why}"),
-                };
             }
             StudioMessage::PresetRemoved(index) => {
                 let palette = self.studio.presets.palette();
@@ -800,7 +783,7 @@ impl Hani {
                     return;
                 }
                 self.studio.presets.remove(&name);
-                let done = Presets::erase(&name);
+                let done = Presets::erase(&self.places, &name);
                 self.status = match (place, done) {
                     (Place::Changed, Ok(())) => format!("{name} is back as it came"),
                     (_, Ok(())) => format!("brush forgotten: {name}"),
@@ -3208,10 +3191,10 @@ mod tests {
         assert_eq!((app.studio.lazy_px, app.studio.size_from_pressure), (25.0, 0.7));
         assert!(!app.studio.stamp_on);
 
-        // The same name again is the same brush, changed.
+        // Changed and saved, it is the same brush.
         update(&mut app, Message::BrushRadiusChanged(2.0));
-        set(&mut app, StudioMessage::PresetNamed("Puff up".to_string()));
-        set(&mut app, StudioMessage::PresetSaved);
+        update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
+        assert_eq!(app.status, "brush saved: Puff up");
         assert_eq!(app.studio.presets.list.len(), 1);
         assert_eq!(kept(&app, "Puff up").size_mm, Some(2.0));
 
@@ -3235,7 +3218,7 @@ mod tests {
     }
 
     /// A brush that came with the application cannot be forgotten. One
-    /// kept under its name stands where it stood, is marked as the user's,
+    /// saved over it stands where it stood, is marked as the user's,
     /// and forgetting that puts the first back.
     #[test]
     fn a_brush_that_came_can_be_changed_and_put_back_and_not_forgotten() {
@@ -3251,8 +3234,8 @@ mod tests {
         update(&mut app, Message::BrushRadiusChanged(5.0));
         update(&mut app, Message::BrushStrengthChanged(0.5));
         set(&mut app, StudioMessage::LazyChanged(10.0));
-        set(&mut app, StudioMessage::PresetNamed("Clay".to_string()));
-        set(&mut app, StudioMessage::PresetSaved);
+        update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
+        assert_eq!(app.status, "brush saved: Clay");
         let palette = app.studio.presets.palette();
         assert_eq!(palette.len(), came, "the changed brush is on the palette twice");
         assert_eq!(palette[clay].1, Place::Changed);

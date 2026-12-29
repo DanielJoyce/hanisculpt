@@ -445,8 +445,8 @@ pub enum StudioMessage {
     AddToggled,
     /// The name being typed for a brush about to be kept.
     PresetNamed(String),
-    /// Keep the brush as it is set up now under the name typed, in place
-    /// of the brush with that name if there is one.
+    /// Keep the brush as it is set up now as a new one under the name typed,
+    /// which no brush has: [`KeepMessage::Save`] changes one in place.
     PresetSaved,
     /// Forget a brush the user kept. The number is its place on the
     /// palette. One that came with the application stays; one kept under

@@ -16,7 +16,7 @@
 //! pinch is Pinch and turned round is Widen, a levelling brush that only
 //! cuts is Scrape, a push and upstream's pinch is Crease. Upstream's Pinch
 //! is not on the palette any more: see `core`. They cannot be forgotten. One can
-//! be changed, by keeping a brush under its name, and the changed one then
+//! be changed, by *Save* (`app/keeping.rs`), and the changed one then
 //! stands where it stood; forgetting that puts the first back.
 //!
 //! # The files
@@ -82,6 +82,9 @@ use super::maps::MapOf;
 use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
 use super::studio::{ALONG_RANGE, HEIGHT_RANGE, LAZY_RANGE, SIZE_RANGE};
 use super::{MAX_STRENGTH, MIN_RADIUS_MM, MIN_STRENGTH};
+use crate::paths::Places;
+
+mod new_name;
 
 /// The directory the brushes are in, under the data directory.
 const DIRECTORY: &str = "brushes";
@@ -1070,9 +1073,32 @@ impl Presets {
         self.list.windows(2).all(|pair| before(&pair[0].name, &pair[1].name))
     }
 
-    /// The brushes this machine has kept.
-    pub fn load() -> Self {
-        Self::load_from(crate::paths::data_file(DIRECTORY).as_deref())
+    /// The brushes kept in `places`.
+    pub fn load(places: &Places) -> Self {
+        Self::load_from(places.data_file(DIRECTORY).as_deref())
+    }
+
+    /// The name a new brush is kept under for the one `typed`: as a file
+    /// can hold it ([`named`]), or why not, when nothing is left of it or
+    /// a brush has it, on this palette or in the files of `places`. See
+    /// `app/presets/new_name.rs`.
+    #[debug_ensures(ret.as_ref().map_or(true, |name| self.palette().iter().all(|(held, _)| held.name != *name)))]
+    pub fn new_name(&self, places: &Places, typed: &str) -> Result<String, new_name::Refused> {
+        let name = named(typed).ok_or(new_name::Refused::Nameless)?;
+        match self.taken(places).by(&name) {
+            Some(held) => Err(new_name::Refused::Taken(held.to_string())),
+            None => Ok(name),
+        }
+    }
+
+    /// `name` with the first number that makes it a name
+    /// [`Presets::new_name`] takes as it is.
+    pub fn numbered(&self, places: &Places, name: &str) -> String {
+        self.taken(places).numbered(name)
+    }
+
+    fn taken(&self, places: &Places) -> new_name::Taken {
+        new_name::Taken::of(self, places.data_file(DIRECTORY).as_deref())
     }
 
     /// Split out so the tests can point it at a directory of their own:
@@ -1093,28 +1119,17 @@ impl Presets {
         presets
     }
 
-    /// Write a brush to its file on this machine.
-    ///
-    /// **Inert under `cfg(test)`**: an application test that keeps a brush
-    /// goes through the real `update`, and would otherwise write into the
-    /// brushes of whoever ran the tests.
-    pub fn write(preset: &Preset) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
-        }
-        let Some(directory) = crate::paths::data_file(DIRECTORY) else {
+    /// Write a brush to its file in `places`.
+    pub fn write(places: &Places, preset: &Preset) -> Result<(), String> {
+        let Some(directory) = places.data_file(DIRECTORY) else {
             return Err("no data directory to write to".to_string());
         };
         write_in(&directory, preset)
     }
 
-    /// Take a brush's file away from this machine. Inert under
-    /// `cfg(test)`, as [`Presets::write`] is.
-    pub fn erase(name: &str) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
-        }
-        let Some(directory) = crate::paths::data_file(DIRECTORY) else {
+    /// Take a brush's file away from `places`.
+    pub fn erase(places: &Places, name: &str) -> Result<(), String> {
+        let Some(directory) = places.data_file(DIRECTORY) else {
             return Err("no data directory to write to".to_string());
         };
         strike(&directory, name)

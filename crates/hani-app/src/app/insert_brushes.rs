@@ -309,20 +309,19 @@ impl Hani {
     /// *New insert brush*: one under the name typed on the palette, with no
     /// models, kept and taken up.
     fn new_insert_brush(&mut self) {
-        let Some(name) = super::presets::named(&self.studio.preset_name) else {
-            self.status = "give the insert brush a name first".to_string();
-            return;
+        let name = match self.studio.presets.new_name(&self.places, &self.studio.preset_name) {
+            Ok(name) => name,
+            Err(refused) => {
+                self.status = refused.to_string();
+                return;
+            }
         };
-        if self.studio.presets.palette().iter().any(|(preset, _)| preset.name == name) {
-            self.status = format!("there is a brush called {name} already");
-            return;
-        }
         let preset = Preset::insert_brush(&name);
         if !self.studio.presets.put(preset.clone()) {
             self.status = "no room for another brush: forget one first".to_string();
             return;
         }
-        let written = Presets::write(&preset);
+        let written = Presets::write(&self.places, &preset);
         self.studio.preset_name.clear();
         self.studio.adding = false;
         let at = self.studio.presets.palette().iter().position(|(held, _)| held.name == name);
@@ -456,7 +455,8 @@ impl Hani {
         if !self.studio.presets.put(preset.clone()) {
             return Err("but there is no room to keep the brush".to_string());
         }
-        Presets::write(&preset).map_err(|why| format!("kept until the application closes: {why}"))
+        Presets::write(&self.places, &preset)
+            .map_err(|why| format!("kept until the application closes: {why}"))
     }
 
     /// A row of the insert brush in hand's models, each its picture, the
