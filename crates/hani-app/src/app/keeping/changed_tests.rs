@@ -396,6 +396,25 @@ fn a_size_said_since_is_not_the_one_in_hand() {
     }
 }
 
+/// The same of a strength.
+#[test]
+fn a_strength_said_since_is_not_the_one_in_hand() {
+    let mut app = app_of_its_own();
+    let file = |strength: f32| {
+        let text = format!("Gouge = brush:Clay, strength:{strength}\n");
+        super::super::presets::lines_of(&text).next().expect("a brush")
+    };
+    Presets::write(&app.places, &file(0.5)).expect("the file is written");
+    studio(&mut app, StudioMessage::BrushesReloaded);
+    choose(&mut app, "Gouge");
+    assert_eq!((app.brush.strength, save_over(&app)), (0.5, None));
+    Presets::write(&app.places, &file(0.75)).expect("the file is written");
+    studio(&mut app, StudioMessage::BrushesReloaded);
+    assert_eq!((app.brush.strength, save_over(&app).as_deref()), (0.5, Some("Gouge")));
+    update(&mut app, Message::Keep(KeepMessage::Revert));
+    assert_eq!((app.brush.strength, save_over(&app)), (0.75, None));
+}
+
 /// A part over a changed Clay, kept as a brush, saved again and put away:
 /// Clay is changed still, and is what Save goes over. And the same where
 /// the brush under the part is one forgotten meanwhile, whose name another
@@ -410,6 +429,8 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     update(&mut app, ball());
     save_as(&mut app, "My ball");
     assert_eq!(save_over(&app), None);
+    app.set_working_size(120.0);
+    assert_eq!(save_over(&app), None, "the part scaled with the model");
     size(&mut app, 6.0);
     assert_eq!(save_over(&app).as_deref(), Some("My ball"));
     save(&mut app);
