@@ -117,10 +117,10 @@ impl Hani {
         if let DragKind::Sculpt(direction, _) = kind {
             self.sculpt_to(position, direction, true);
         }
-        if let DragKind::Masking(op) = kind {
+        if let DragKind::Masking(begun) = kind {
             // At the press and not at its first stamp, which a press off the
             // model has none of.
-            self.mask_stroke = Some(MaskStroke::new(op).reaching(self.mask_reach()));
+            self.mask_stroke = Some(MaskStroke::new(begun.mask_op()).reaching(self.mask_reach()));
             self.mask_to(position, true);
         }
         self.phases.leave(timed);
@@ -676,7 +676,7 @@ impl Hani {
                             self.sketch_pressed(position, CutDrag::Mask);
                             DragKind::Cutting(CutDrag::Mask, self.begun_now())
                         }
-                        Tool::Mask => DragKind::Masking(self.mask_op()),
+                        Tool::Mask => DragKind::Masking(self.begun_now()),
                         // With a shape chosen on the brush's Stroke strip,
                         // the drag is a point of the sketch the brush is
                         // then laid along (issue 390). See

@@ -862,7 +862,11 @@ mod mask_tool_tests {
             // ...and alt is its synonym, exactly as it is for the brush.
             app.control = false;
             app.alt = true;
-            assert_eq!(app.mask_op(), MaskOp::Lower, "{kind}: alt is not ctrl's synonym");
+            assert_eq!(
+                app.mask_op(),
+                hani_core::MaskOp::Lower,
+                "{kind}: alt is not ctrl's synonym"
+            );
         }
     }
 
@@ -872,7 +876,7 @@ mod mask_tool_tests {
     fn the_stylus_eraser_lowers_the_mask() {
         let mut app = app();
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        assert_eq!(app.mask_op(), MaskOp::Raise);
+        assert_eq!(app.mask_op(), hani_core::MaskOp::Raise);
 
         app.tablet.simulate(PenState {
             in_proximity: true,
@@ -880,17 +884,17 @@ mod mask_tool_tests {
             eraser: true,
             tilt: glam::Vec2::ZERO,
         });
-        assert_eq!(app.mask_op(), MaskOp::Lower, "the eraser end did not unmask");
+        assert_eq!(app.mask_op(), hani_core::MaskOp::Lower, "the eraser end did not unmask");
 
         // The two combine rather than override: holding the modifier while
         // using the eraser gives back the additive gesture.
         app.control = true;
-        assert_eq!(app.mask_op(), MaskOp::Raise);
+        assert_eq!(app.mask_op(), hani_core::MaskOp::Raise);
 
         // And shift outranks both, because blur is a different operation rather
         // than a direction.
         app.shift = true;
-        assert_eq!(app.mask_op(), MaskOp::Blur);
+        assert_eq!(app.mask_op(), hani_core::MaskOp::Blur);
     }
 
     /// **A mask-only stroke sets `unsaved` and pushes exactly one history

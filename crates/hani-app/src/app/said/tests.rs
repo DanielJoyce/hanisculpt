@@ -719,7 +719,7 @@ fn a_row_held_at_its_largest_is_shown_over_what_its_press_said() {
     let from = Vector::new(300.0, 300.0);
     move_to(&mut app, from);
     press(&mut app, from);
-    assert!(app.status.contains("protects"), "the fixture's press said {}", app.status);
+    assert!(app.status.contains("wholly masked"), "the fixture's press said {}", app.status);
     assert_eq!(shown(&app), app.status, "the fixture's press said nothing over the prompt");
     for step in 1..=20 {
         move_to(&mut app, from + Vector::new(10.0 * step as f32, 0.0));
