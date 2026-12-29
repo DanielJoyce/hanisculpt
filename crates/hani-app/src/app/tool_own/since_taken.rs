@@ -34,7 +34,7 @@ pub(super) struct First {
 /// the same number stepped up by a key and down again.
 const SAME: f32 = 1.0e-4;
 
-pub(in crate::app) fn differ(was: f32, now: f32) -> bool {
+fn differ(was: f32, now: f32) -> bool {
     (was - now).abs() > SAME * was.abs().max(now.abs())
 }
 

@@ -76,7 +76,6 @@ use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
 use crate::message::PaintTouch;
 
 mod since_taken;
-pub(super) use since_taken::differ;
 
 /// Whose a radius, a falloff or a strength is: a tool, as a person would
 /// name one.

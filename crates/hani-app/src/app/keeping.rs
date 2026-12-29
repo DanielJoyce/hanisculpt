@@ -57,7 +57,6 @@ use hani_core::BrushKind;
 use super::Hani;
 use super::adding::Kind;
 use super::presets::{Place, Preset, Presets};
-use super::tool_own::differ;
 use crate::message::{KeepMessage, Message, StudioMessage, Workspace};
 use crate::theme;
 
@@ -172,12 +171,10 @@ impl Hani {
     /// strength are what `kept` says of them, or that it says nothing,
     /// until the person changes them (issue 819): a size the model scaled,
     /// a file opened set or the lattice holds down is not the brush's.
-    /// Changed back to what `kept` says, they are that again.
     fn saved_over(&self, kept: &Preset) -> Preset {
         let now = self.preset_now(kept.name.clone());
         let number = |kept: Option<f32>, now: Option<f32>, moved: bool| {
-            let back = kept.zip(now).is_some_and(|(kept, now)| !differ(kept, now));
-            if moved && !back { now } else { kept }
+            if moved { now } else { kept }
         };
         Preset {
             size_mm: number(kept.size_mm, now.size_mm, self.size_moved()),
