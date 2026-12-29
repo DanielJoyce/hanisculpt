@@ -53,7 +53,8 @@ impl Hani {
             self.doc.node(row).filter(|node| !node.is_body()).map(|node| node.id);
     }
 
-    /// A body was picked on the model: the folder is put down.
+    /// A body was picked on the model, or made and taken in hand, or another
+    /// document took this one's place: the folder is put down.
     pub(super) fn body_picked(&mut self) {
         self.group_gizmo.folder_in_hand = None;
     }

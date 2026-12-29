@@ -1957,6 +1957,16 @@ pub(super) mod tests {
         assert!(app.ring_cut.proposal.is_none(), "the ring stayed where the body was");
     }
 
+    /// The model turned leaves the body elsewhere than under the ring too.
+    #[test]
+    fn a_turn_of_the_model_drops_the_ring_proposed() {
+        let mut app = armed_with_a_cut();
+        let up = hani_core::AxisRotation::taking(hani_core::Facing::Front, hani_core::Facing::Up);
+        app.orient(up);
+        assert!(app.status.starts_with("turned the model"), "{}", app.status);
+        assert!(app.ring_cut.proposal.is_none(), "the ring stayed where the body was");
+    }
+
     /// A new document puts the ring down: a cut proposed on a body of the
     /// document that went is not kept over the new one (the review of pull
     /// request 352, T1). It was, and *Split in two* on it was refused with

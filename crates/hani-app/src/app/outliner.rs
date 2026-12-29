@@ -39,12 +39,17 @@ impl Hani {
     /// the mirror and the solo scope would all then have to disambiguate
     /// against. A folder's own row keeps its own affordances: the chevron, the
     /// eye and the trash all name the folder they sit on.
+    ///
+    /// A folder in hand is put down for it: the body is what is in hand
+    /// now. A folder's own row takes the folder up again after this
+    /// (`Hani::row_pressed`).
     pub(super) fn select_body(&mut self, row: NodeId) {
         let Some(body) = self.first_body_in(row) else {
             return;
         };
         let name = self.doc.node(body).map_or("another body", |node| node.name.as_str());
         let note = format!("selected {name}");
+        self.body_picked();
         self.select_body_saying(body, note);
     }
 
@@ -154,6 +159,7 @@ impl Hani {
         self.unsaved = true;
 
         let note = format!("added a {} {:.1} mm across", kind.label().to_lowercase(), half * 2.0);
+        self.body_picked();
         self.select_body_saying(id, note);
         self.remesh_dirty();
         self.refresh_overlay();
@@ -257,6 +263,7 @@ impl Hani {
         self.record_history(before);
         self.unsaved = true;
 
+        self.body_picked();
         self.select_body_saying(new_id, format!("duplicated {name} as {copy_name}"));
         self.remesh_dirty();
         self.refresh_overlay();

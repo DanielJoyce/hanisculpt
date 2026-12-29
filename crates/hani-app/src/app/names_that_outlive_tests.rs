@@ -1,0 +1,736 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the application keeps that names a row, a layer or a point of the
+//! document, held past the thing it names (issues 360, 584, 346, 339 and
+//! 364).
+//!
+//! The rows of every document are numbered from one, so a name kept past its
+//! document names a row of the next one. Each rule here is held on every
+//! road that puts another document in place, by [`Road`]; the door they all
+//! go through is `Hani::replace_document` (`app/flush.rs`).
+
+use glam::{Vec2, Vec3};
+use hani_core::paint::layers::Blend;
+use hani_core::solid::Form;
+use hani_core::{BrushKind, Facing, NodeId, PrimitiveKind, Volume};
+
+use super::adding::{Insert, PLACED};
+use super::booleans::BooleanMessage;
+use super::row_tests::{CENTRE, SIZE, drag, line, moved, pressed, released};
+use super::test_support::{Scratch, digest, imported_with, solid_voxels, update, with_ball};
+use super::workbench::Piece;
+use super::{CubeMenu, Hani, Tool};
+use crate::message::{
+    AddMessage, AfterFetch, ConfirmChoice, FacingMessage, HollowMessage, ImportPayload,
+    LayersMessage, MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection,
+    PointerButton, PointerEvent, RackMessage, ShelfMessage, WorkbenchMessage, Workspace,
+};
+
+/// Every road that puts another document in this one's place for good.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Road {
+    NewSculpt,
+    ResetSphere,
+    Open,
+    Recent,
+    Shelf,
+    Recover,
+    Import,
+}
+
+const ROADS: [Road; 7] = [
+    Road::NewSculpt,
+    Road::ResetSphere,
+    Road::Open,
+    Road::Recent,
+    Road::Shelf,
+    Road::Recover,
+    Road::Import,
+];
+
+/// A plain sculpt saved in a folder of its own, for the roads that open one.
+struct Kept {
+    _folder: Scratch,
+    path: std::path::PathBuf,
+}
+
+fn kept(name: &str) -> Kept {
+    let folder = Scratch::new(name);
+    let path = folder.join("plain.hani");
+    with_ball(6.0).save_project(&path);
+    assert!(path.exists(), "the fixture saved nothing");
+    Kept { _folder: folder, path }
+}
+
+impl Road {
+    /// The road taken with nothing unsaved. An import over more bodies than
+    /// one asks all the same, and is told to go on.
+    fn take(self, app: &mut Hani, kept: &Kept) {
+        app.unsaved = false;
+        let documents = app.documents;
+        let path = kept.path.clone();
+        let message = match self {
+            Road::NewSculpt => Message::NewSculpt,
+            Road::ResetSphere => Message::ResetSphere,
+            Road::Open => Message::OpenChosen(Some(path)),
+            Road::Recent => Message::OpenRecent(path),
+            Road::Shelf => Message::Shelf(ShelfMessage::Fetched {
+                name: "plain".to_string(),
+                result: Ok(Some(crate::web::Found {
+                    bytes: std::sync::Arc::new(std::fs::read(&path).expect("the fixture")),
+                    stamp: crate::web::Stamp(1),
+                })),
+                then: AfterFetch::Open { changes: 0 },
+            }),
+            Road::Recover => {
+                app.net = super::net::Net::offering(path);
+                Message::RecoverAutosave
+            }
+            Road::Import => {
+                let mut read = imported_with(None);
+                read.volume.seed_sphere(Vec3::ZERO, 6.0);
+                read.volume.mark_everything_dirty();
+                Message::ImportLoaded(ImportPayload::new(Ok(read)))
+            }
+        };
+        update(app, message);
+        if self == Road::Import && app.confirm.is_some() {
+            update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        }
+        assert!(app.confirm.is_none(), "{self:?}: a card asked");
+        assert_ne!(app.documents, documents, "{self:?}: no other document: {}", app.status);
+    }
+}
+
+/// A small ball in Sculpt with a ball to bake in in hand, and BODIES shut.
+fn a_shape_in_hand() -> Hani {
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert!(app.inserting(), "{}", app.status);
+    shut_bodies(&mut app);
+    app
+}
+
+fn shut_bodies(app: &mut Hani) {
+    if app.expanded[PanelSection::Bodies as usize] {
+        update(app, Message::SectionToggled(PanelSection::Bodies));
+    }
+}
+
+/// A shape set down on the middle of the model, `aside` pixels from it.
+fn set_one_down(app: &mut Hani, aside: f32) {
+    let from = [CENTRE[0] + aside, CENTRE[1]];
+    drag(app, &line(from, [from[0] + 30.0, from[1] + 10.0], 5), 1);
+}
+
+/// A drag of the shape in hand begun, and given up by a press of another
+/// button: the press joins what waits, and the drag places nothing.
+fn give_one_up(app: &mut Hani) {
+    // Beside the shape that waits: a press on it takes it in hand.
+    let from = [CENTRE[0] - 40.0, CENTRE[1]];
+    update(app, pressed(from));
+    update(app, moved([from[0] + 30.0, from[1]]));
+    assert!(app.inserts.press.is_some(), "nothing was dragged");
+    let button = PointerButton::Right;
+    let position = iced::Vector::new(CENTRE[0] + 30.0, CENTRE[1]);
+    update(app, Message::Pointer(PointerEvent::Pressed { button, position, size: SIZE }));
+    update(app, Message::Pointer(PointerEvent::Released { button }));
+    update(app, released());
+    assert!(app.inserts.press.is_none() && app.inserting(), "the shape was put down with it");
+}
+
+fn a_folder(app: &Hani) -> NodeId {
+    app.doc.nodes().iter().find(|node| !node.is_body()).map(|node| node.id).expect("a folder")
+}
+
+/// How the panel says that a shape waits to be joined.
+fn waits(app: &Hani) -> bool {
+    app.insert_prompt() == Some(PLACED)
+}
+
+/// A shape placed and not joined, and then another document: the shape went
+/// with the one that went. A folder the user makes there is theirs, though
+/// it has the number the shape's folder had: it opens BODIES as any row
+/// added does, and neither the next press of the shape in hand nor putting
+/// it away joins it (issue 360).
+#[test]
+fn a_shape_placed_goes_with_its_document() {
+    let kept = kept("360-placed");
+    for road in ROADS {
+        let mut app = a_shape_in_hand();
+        set_one_down(&mut app, 0.0);
+        assert!(waits(&app), "{road:?}: no shape was placed: {}", app.status);
+        let placed = a_folder(&app);
+        road.take(&mut app, &kept);
+        assert!(app.inserting(), "{road:?}: the shape in hand is no part of the document");
+        assert!(!waits(&app), "{road:?}: the panel says a shape waits in the new document");
+
+        shut_bodies(&mut app);
+        update(&mut app, Message::BodyGrouped);
+        let theirs = a_folder(&app);
+        assert_eq!(theirs, placed, "{road:?}: the numbers do not meet, and this says nothing");
+        assert!(
+            app.expanded[PanelSection::Bodies as usize],
+            "{road:?}: the user's own folder did not open BODIES"
+        );
+        update(&mut app, Message::Boolean(BooleanMessage::Combine(theirs)));
+        assert!(app.doc.combines(theirs), "{road:?}");
+        assert!(!waits(&app), "{road:?}: the user's own folder waits to be joined");
+
+        let (rows, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
+        set_one_down(&mut app, 0.0);
+        assert!(app.doc.node(theirs).is_some(), "{road:?}: the next press joined it");
+        assert_eq!(app.doc.node_count(), rows + 2, "{road:?}: {}", app.status);
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{road:?}");
+        update(&mut app, Message::Undo);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert!(app.doc.node(theirs).is_some(), "{road:?}: putting the shape away joined it");
+        assert_eq!(app.history.stats().undo_entries, entries, "{road:?}: an entry unasked");
+    }
+}
+
+/// The workbench is another document for a while. The shape placed is joined
+/// before it comes up, in the document it was placed in, so that nothing
+/// waits across it: the way back finds one body, with the shape in it, and
+/// the piece on the bench loses nothing to it.
+#[test]
+fn a_shape_placed_is_joined_before_the_workbench() {
+    let joined = {
+        let mut app = a_shape_in_hand();
+        set_one_down(&mut app, 0.0);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        app
+    };
+    for piece in [Piece::Ball, Piece::Copy] {
+        let mut app = a_shape_in_hand();
+        let plain = solid_voxels(&app);
+        set_one_down(&mut app, 0.0);
+        app.unsaved = false;
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(piece)));
+        assert!(app.on_the_bench(), "{}", app.status);
+        assert_eq!(app.history.stats().undo_entries, 0, "{piece:?}: an entry on the bench");
+        if piece == Piece::Copy {
+            assert!(solid_voxels(&app) > plain, "the copy is of the model without the shape");
+        }
+
+        // One placed on the bench goes with the bench, and is not joined to
+        // the document on the way back.
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        set_one_down(&mut app, 20.0);
+        assert!(waits(&app), "{piece:?}: {}", app.status);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert!(!app.on_the_bench());
+        assert_eq!(app.doc.node_count(), 1, "{piece:?}: the shape was left placed");
+        assert_eq!(digest(&app), digest(&joined), "{piece:?}: not what the join leaves");
+        assert!(app.unsaved, "{piece:?}: a join is something to save");
+        assert_eq!(app.history_stats.undo_entries, 2, "{piece:?}: the shape, and its join");
+        update(&mut app, Message::Undo);
+        assert_eq!(app.doc.node_count(), 3, "{piece:?}: one undo is not the join's");
+    }
+}
+
+/// An undo past the shape's own entry takes the shape away, and nothing is
+/// placed from there on: not after the undo, nor when a redo brings its
+/// folder back, which is then a folder as any other (issue 360).
+#[test]
+fn an_undo_past_the_shape_leaves_nothing_placed() {
+    let mut app = a_shape_in_hand();
+    set_one_down(&mut app, 0.0);
+    assert!(waits(&app));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 1);
+    assert!(!waits(&app), "the panel says a shape waits, and there is none");
+    update(&mut app, Message::Redo);
+    assert_eq!(app.doc.node_count(), 3);
+    assert!(!waits(&app), "a shape the history put back is placed again");
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), 3, "putting the shape away joined what a redo put back");
+
+    // And the undo that takes the second shape away takes back no more than
+    // it: the first, whose join is the entry under it, is not waiting.
+    let mut app = a_shape_in_hand();
+    set_one_down(&mut app, 0.0);
+    set_one_down(&mut app, -40.0);
+    assert!(waits(&app));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 1);
+    assert!(!waits(&app));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 3);
+    assert!(!waits(&app), "only the shape last placed is remembered");
+}
+
+/// The next press joins the shape that waits, and is then given up. One undo
+/// takes back that join, and the shape waits as it did before the press: the
+/// panel says so, it counts for no row the user added, and the next press or
+/// the shape put away joins it (issue 584).
+#[test]
+fn an_undo_of_a_drag_given_up_leaves_the_shape_waiting() {
+    let mut app = a_shape_in_hand();
+    let (rows, plain) = (app.doc.node_count(), digest(&app));
+    set_one_down(&mut app, 0.0);
+    give_one_up(&mut app);
+    assert_eq!(app.doc.node_count(), rows, "the press joined nothing");
+    let joined = digest(&app);
+    assert_ne!(joined, plain);
+    assert!(!waits(&app));
+    assert_eq!(app.history.stats().undo_entries, 2);
+
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 3);
+    assert!(waits(&app), "the shape is back and does not wait");
+    // A redo joins it again, and another undo has it waiting again.
+    update(&mut app, Message::Redo);
+    assert!(!waits(&app));
+    update(&mut app, Message::Undo);
+    assert!(waits(&app));
+
+    shut_bodies(&mut app);
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.doc.node_count(), rows, "putting it away did not join it");
+    assert_eq!(digest(&app), joined);
+    assert!(!app.expanded[PanelSection::Bodies as usize], "the join opened BODIES");
+
+    // Put away, it is done, and an undo of that join is a step like any
+    // other: a folder with no shape in hand to wait for.
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.node_count(), 3);
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert!(!waits(&app));
+}
+
+/// A folder in hand goes with its document: Transform's gizmo in the next
+/// one is on the body in hand, not on a folder the user made there with the
+/// same number (issue 360, from 342).
+#[test]
+fn a_folder_in_hand_goes_with_its_document() {
+    let kept = kept("360-folder");
+    for road in ROADS {
+        let mut app = with_ball(8.0);
+        update(&mut app, Message::BodyGrouped);
+        let folder = a_folder(&app);
+        update(&mut app, Message::BodySelected(folder));
+        assert_eq!(app.gizmo_folder(), Some(folder));
+        road.take(&mut app, &kept);
+        update(&mut app, Message::BodyGrouped);
+        assert_eq!(a_folder(&app), folder, "{road:?}: the numbers do not meet");
+        assert_eq!(app.gizmo_folder(), None, "{road:?}: a folder nobody pressed is in hand");
+    }
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::BodyGrouped);
+    let folder = a_folder(&app);
+    update(&mut app, Message::BodySelected(folder));
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    update(&mut app, Message::BodyGrouped);
+    assert_eq!(app.gizmo_folder(), None, "a folder in hand crossed to the bench");
+}
+
+fn face(app: &mut Hani, from: Facing, to: Facing) {
+    update(app, Message::Facing(FacingMessage::From(from)));
+    update(app, Message::Facing(FacingMessage::To(to)));
+    update(app, Message::Facing(FacingMessage::Turned));
+}
+
+/// Whether *Turn* turns the model as it stands.
+fn turns(app: &mut Hani) -> bool {
+    // Off the middle, so that a turn shows.
+    let mut volume = Volume::new(app.doc.voxel_size());
+    volume.seed_sphere(Vec3::new(0.0, 10.0, 0.0), 4.0);
+    volume.mark_everything_dirty();
+    app.doc.replace_active_volume(volume);
+    let before = digest(app);
+    update(app, Message::Facing(FacingMessage::Turned));
+    digest(app) != before
+}
+
+/// A choice of SIZE AND FACING is spent on the model it turned, as it
+/// stands: another document, or a turn by the cube, and *Turn* turns again
+/// with neither list touched (issue 346).
+#[test]
+fn a_turn_is_spent_on_the_model_it_turned() {
+    let kept = kept("346-facing");
+    let turned = || {
+        let mut app = with_ball(8.0);
+        face(&mut app, Facing::Up, Facing::Front);
+        assert!(!turns(&mut app), "a choice turned is not spent");
+        app
+    };
+    for road in ROADS {
+        let mut app = turned();
+        road.take(&mut app, &kept);
+        assert!(turns(&mut app), "{road:?}: Turn is greyed on a model it never turned");
+        assert!(!turns(&mut app), "{road:?}: and is not spent by that");
+    }
+    let mut app = turned();
+    app.cube_menu = Some(CubeMenu { at: Vec2::ZERO, facing: Facing::Front });
+    update(&mut app, Message::OrientFace(Facing::Up));
+    assert!(turns(&mut app), "Turn is greyed after the cube turned the model back");
+    assert!(!turns(&mut app));
+}
+
+/// The varnish in hand and a second body, whose layer is paint.
+fn a_varnish_and_a_second_body() -> (Hani, NodeId, NodeId) {
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    let second = app.doc.active();
+    let first = app.doc.bodies().map(|(id, _)| id).find(|id| *id != second).expect("two");
+    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    // The body in hand has a varnish layer over its paint.
+    update(&mut app, Message::Layers(LayersMessage::Added));
+    take_up_gloss(&mut app);
+    assert!(app.painting.varnish && active_blend(&app) == Blend::Varnish, "{}", app.status);
+    (app, first, second)
+}
+
+/// A gloss varnish put on the rack and taken from it.
+fn take_up_gloss(app: &mut Hani) {
+    let gloss = crate::paint_index::index()
+        .iter()
+        .position(|paint| paint.brand == "AKRC" && paint.name == "Gloss Varnish")
+        .expect("AK's gloss varnish is in the index");
+    update(app, Message::Rack(RackMessage::Added(gloss)));
+    let at = app.painting.rack.rack().paints.len() - 1;
+    update(app, Message::Rack(RackMessage::Picked(at)));
+}
+
+fn active_blend(app: &Hani) -> Blend {
+    let layers = app.doc.active_volume().layers();
+    layers.metas()[layers.active()].blend
+}
+
+fn layers_of(app: &Hani, body: NodeId) -> usize {
+    app.doc.volume(body).expect("the body").layers().len()
+}
+
+/// A change of body puts the varnish in hand or out of it as a change of
+/// layer does, by every road to another body: Paint pressed on it then adds
+/// no layer (issue 339).
+#[test]
+fn a_varnish_follows_a_change_of_body() {
+    type To = (&'static str, fn(&mut Hani, NodeId));
+    let roads: [To; 5] = [
+        ("its row", |app, second| update(app, Message::BodySelected(second))),
+        ("a body added", |app, _| update(app, Message::PrimitiveAdded(PrimitiveKind::Sphere))),
+        ("the body deleted", |app, _| update(app, Message::BodyDeleted)),
+        ("a split's undo", |app, second| {
+            update(app, Message::BodySelected(second));
+            update(app, Message::BodyDuplicated);
+            update(app, Message::Undo);
+        }),
+        ("a new sculpt", |app, _| {
+            app.unsaved = false;
+            update(app, Message::NewSculpt);
+        }),
+    ];
+    for (says, to) in roads {
+        let (mut app, first, second) = a_varnish_and_a_second_body();
+        to(&mut app, second);
+        let now = app.doc.active();
+        assert!(now != first || says == "a new sculpt", "{says}: the body in hand is the first");
+        assert_eq!(active_blend(&app), Blend::Normal, "{says}");
+        assert!(!app.painting.varnish, "{says}: the varnish stayed in hand over a layer of paint");
+        let layers = layers_of(&app, now);
+        update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
+        assert_eq!(layers_of(&app, now), layers, "{says}: Paint added a layer unasked");
+        if says == "its row" {
+            update(&mut app, Message::BodySelected(first));
+            assert!(app.painting.varnish, "the varnish's own layer left it out of hand");
+        }
+    }
+}
+
+/// A varnish taken up while erasing is in hand over a layer of paint, and
+/// waits for Paint. It does not wait across documents, where Paint would lay
+/// a Varnish layer nobody asked for in the new one: its first body and that
+/// body's first layer are numbered as the old one's were.
+#[test]
+fn a_varnish_waiting_goes_with_its_document() {
+    let kept = kept("339-waiting");
+    for road in ROADS {
+        let mut app = with_ball(8.0);
+        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
+        take_up_gloss(&mut app);
+        assert!(app.painting.varnish && active_blend(&app) == Blend::Normal, "{road:?}");
+        road.take(&mut app, &kept);
+        assert!(!app.painting.varnish, "{road:?}: the varnish waits in the new document");
+    }
+}
+
+/// The card that says how much is masked is of the document in place, though
+/// the body and the count of its mask's changes are those of the one that
+/// went: here, one file opened twice.
+#[test]
+fn the_mask_s_card_goes_with_its_document() {
+    let folder = Scratch::new("360-mask");
+    let path = folder.join("masked.hani");
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::MaskAllApplied);
+    app.save_project(&path);
+    let open = |app: &mut Hani| {
+        update(app, Message::OpenChosen(Some(path.clone())));
+        update(app, Message::Frame);
+    };
+    open(&mut app);
+    let key = |app: &Hani| (app.doc.active(), app.doc.active_volume().mask().revision());
+    let was = key(&app);
+    app.mask_card.as_mut().expect("a mask shows a card").headline = "the old one's".to_string();
+    open(&mut app);
+    assert_eq!(key(&app), was, "the numbers do not meet, and this says nothing");
+    let headline = app.mask_card.as_ref().map(|card| card.headline.as_str());
+    assert_ne!(headline, Some("the old one's"), "the old document's card is still up");
+}
+
+/// A row's picture is kept by the row's number, so every picture is drawn
+/// anew for another document: a row folded into a folder's shape too, which
+/// has no mesh of its own.
+#[test]
+fn a_row_s_picture_goes_with_its_document() {
+    let folder = Scratch::new("360-pictures");
+    let path = folder.join("two.hani");
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::BodyGrouped);
+    let made = a_folder(&app);
+    update(&mut app, Message::Boolean(BooleanMessage::Combine(made)));
+    app.save_project(&path);
+    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    let bodies: Vec<NodeId> = app.doc.bodies().map(|(id, _)| id).collect();
+    for body in &bodies {
+        app.thumbs.requested(*body);
+    }
+    assert_eq!(app.thumbs.stale_count(), 0);
+    update(&mut app, Message::OpenChosen(Some(path)));
+    assert_eq!(app.thumbs.stale_count(), bodies.len(), "a row shows the old document's body");
+}
+
+/// A body added in Transform comes under the gizmo, from the gizmo and from
+/// the measure Transform falls back on where the body in hand is hidden and
+/// can take none; in Print and in Sculpt the tool in hand stays. With a folder
+/// in hand or none: the new body is the one in hand, and the folder is let go
+/// (issue 364).
+#[test]
+fn a_body_added_comes_under_the_gizmo_in_transform_alone() {
+    for now in [Workspace::Transform, Workspace::Print, Workspace::Sculpt] {
+        for folder in [false, true] {
+            for hidden in [false, true] {
+                // A folder pressed is in hand in the hidden body's place.
+                if hidden && (folder || now != Workspace::Transform) {
+                    continue;
+                }
+                let case = format!("{now:?}, folder {folder}, hidden {hidden}");
+                let mut app = with_ball(8.0);
+                update(&mut app, Message::WorkspaceChosen(now));
+                if folder {
+                    update(&mut app, Message::BodyGrouped);
+                    let made = a_folder(&app);
+                    update(&mut app, Message::BodySelected(made));
+                    assert_eq!(app.gizmo_folder(), Some(made), "{case}");
+                }
+                if hidden {
+                    let body = app.doc.active();
+                    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+                    update(&mut app, Message::BodyVisibilityToggled(body));
+                    update(&mut app, Message::BodySelected(body));
+                    assert!(app.hidden_bodies.contains(&body), "{case}");
+                    // The measure is taken up with the next message.
+                    shut_bodies(&mut app);
+                    update(&mut app, Message::SectionToggled(PanelSection::Bodies));
+                    assert!(app.measure.armed && app.tool == Tool::Sculpt, "{case}");
+                }
+                let (tool, bodies) = (app.tool, app.doc.body_count());
+                assert!(!app.inserting(), "{case}");
+                update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+                let added = app.doc.active();
+                assert_eq!(app.doc.body_count(), bodies + 1, "{case}: {}", app.status);
+                assert_eq!(app.gizmo_folder(), None, "{case}: the folder is still in hand");
+                let on = app.gizmo.as_ref().map(|gizmo| gizmo.body);
+                if now == Workspace::Transform {
+                    assert_eq!(app.tool, Tool::Transform, "{case}: {}", app.status);
+                    assert_eq!(on, Some(added), "{case}: the gizmo is not on the new body");
+                    assert!(!app.measure.armed, "{case}: the measure has the next press");
+                } else {
+                    assert_eq!((app.tool, on), (tool, None), "{case}");
+                }
+                assert!(app.status.starts_with("added a cube"), "{case}: {}", app.status);
+            }
+        }
+    }
+}
+
+/// A shape to set down in hand in Transform stays in hand over a body added:
+/// what the next drag does is not changed under the hand.
+#[test]
+fn a_body_added_keeps_a_shape_in_hand() {
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert_eq!(app.tool, Tool::Sculpt);
+    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    assert_eq!(app.doc.body_count(), 2);
+    assert!(app.inserting() && app.tool == Tool::Sculpt && app.gizmo.is_none());
+    assert!(app.status.starts_with("added a cube"), "{}", app.status);
+}
+
+/// A body picked on the model with a brush in hand puts the folder down, as
+/// one picked in Transform does and its row does; and so does a copy of the
+/// body, which is the one in hand.
+#[test]
+fn a_body_taken_in_hand_puts_the_folder_down() {
+    let in_hand = || {
+        let mut app = with_ball(8.0);
+        let ball = app.doc.active();
+        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        let cube = app.doc.active();
+        update(&mut app, Message::BodyGrouped);
+        let folder = a_folder(&app);
+        update(&mut app, Message::BodySelected(folder));
+        assert_eq!((app.gizmo_folder(), app.doc.active()), (Some(folder), cube));
+        (app, ball)
+    };
+    let (mut app, ball) = in_hand();
+    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, pressed(CENTRE));
+    update(&mut app, released());
+    assert_eq!(app.doc.active(), ball, "the press picked no body: {}", app.status);
+    assert_eq!(app.gizmo_folder(), None, "a press on another body left the folder in hand");
+
+    let (mut app, _) = in_hand();
+    update(&mut app, Message::BodyDuplicated);
+    assert_eq!(app.gizmo_folder(), None, "a copy made left the folder in hand");
+
+    let (mut app, _) = in_hand();
+    let bodies = app.doc.body_count();
+    hani_core::extract::mask_where(app.doc.active_volume_mut(), |_| true);
+    update(&mut app, Message::Hollow(HollowMessage::ExtractApplied));
+    assert_eq!(app.doc.body_count(), bodies + 1, "{}", app.status);
+    assert_eq!(app.gizmo_folder(), None, "a plate extracted left the folder in hand");
+}
+
+/// Two bodies drawn apart, and then another document: it is drawn as it
+/// would be had they never been apart, and nothing of the view that was is
+/// put back over it later.
+#[test]
+fn bodies_drawn_apart_go_with_their_document() {
+    let kept = kept("360-explode");
+    let two = || {
+        let mut app = with_ball(8.0);
+        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        app
+    };
+    let seen = |app: &Hani| (app.camera.target, app.camera.distance);
+    for road in ROADS {
+        // Read and let go: two applications do not recover one autosave.
+        let together = {
+            let mut app = two();
+            road.take(&mut app, &kept);
+            seen(&app)
+        };
+        let mut app = two();
+        update(&mut app, Message::ExplodeToggled);
+        app.settle_explode();
+        assert!(app.exploded(), "{}", app.status);
+        road.take(&mut app, &kept);
+        assert!(!app.exploded(), "{road:?}: the new document is drawn apart");
+        assert_eq!(seen(&app), together, "{road:?}: the view of the parts apart stayed");
+        let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
+        let modifiers = iced::keyboard::Modifiers::empty();
+        update(&mut app, Message::KeyPressed { key, modifiers });
+        app.settle_explode();
+        assert_eq!(seen(&app), together, "{road:?}: the old document's view came back");
+    }
+    // The bench, and the way back from it: the view as it was together.
+    let (mut app, together) = (two(), seen(&two()));
+    update(&mut app, Message::ExplodeToggled);
+    app.settle_explode();
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Copy)));
+    assert!(!app.exploded(), "the piece on the bench is drawn apart");
+    assert_eq!(seen(&app), together);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    assert_eq!((app.exploded(), seen(&app)), (false, together));
+}
+
+/// The rest that names a row or a point of the document that went: points
+/// measured, the folder whose soft joins are up, a row held to be dragged,
+/// and the question whether a model that lay down is to be stood up.
+#[test]
+fn what_is_measured_shown_or_asked_goes_with_its_document() {
+    let kept = kept("360-rest");
+    for road in ROADS {
+        let mut app = with_ball(8.0);
+        update(&mut app, Message::BodyGrouped);
+        let folder = a_folder(&app);
+        update(&mut app, Message::Boolean(BooleanMessage::Combine(folder)));
+        update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+        update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+        update(&mut app, pressed(CENTRE));
+        update(&mut app, released());
+        assert!(app.measure.from.is_some(), "{road:?}: nothing was measured from");
+        app.orient_prompt = Some(Facing::Front);
+        // A row pressed, the button still down, and the ring over the model.
+        let body = app.doc.active();
+        update(&mut app, Message::BodySelected(body));
+        app.hover = Some(Vec3::ZERO);
+        app.hover_body = Some(body);
+        assert!(app.row_drag.is_some(), "{road:?}: no row was taken up");
+        road.take(&mut app, &kept);
+        assert!(app.hover.is_none() && app.hover_body.is_none(), "{road:?}: the ring stayed");
+        assert!(app.measure.from.is_none(), "{road:?}: a point of the old model stayed");
+        assert!(app.measure.armed, "{road:?}: the measure was put down");
+        assert!(app.orient_prompt.is_none(), "{road:?}: the question outlived its model");
+        assert!(app.row_drag.is_none(), "{road:?}");
+        update(&mut app, Message::BodyGrouped);
+        let theirs = a_folder(&app);
+        update(&mut app, Message::Boolean(BooleanMessage::Combine(theirs)));
+        assert_eq!(theirs, folder);
+        assert!(!app.joins_shown().is_some(), "{road:?}: joins nobody asked for are up");
+    }
+}
+
+/// The model turned, and what is drawn on it by points of it goes: a
+/// distance measured, and the bodies drawn apart come together first.
+#[test]
+fn a_turn_of_the_model_leaves_no_point_of_it_behind() {
+    let mut app = with_ball(8.0);
+    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    let view = (app.camera.target, app.camera.distance);
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    update(&mut app, pressed(CENTRE));
+    update(&mut app, released());
+    assert!(app.measure.from.is_some(), "nothing was measured from");
+    update(&mut app, Message::ExplodeToggled);
+    app.settle_explode();
+    face(&mut app, Facing::Up, Facing::Front);
+    assert!(app.measure.from.is_none(), "a point of the model as it stood stayed");
+    assert!(app.measure.armed, "the measure was put down");
+    assert!(!app.exploded(), "the parts are apart by where they were");
+    assert_eq!((app.camera.target, app.camera.distance), view);
+}
+
+/// A body lent as a shape is a body of its document, and is let go with it:
+/// the next drag would set down a copy of a body that is not there, and the
+/// way back into the workspace took up whatever body had its number.
+#[test]
+fn a_body_lent_as_a_shape_goes_with_its_document() {
+    let kept = kept("360-lent");
+    for road in ROADS {
+        for elsewhere in [false, true] {
+            let mut app = with_ball(8.0);
+            let lent = app.doc.active();
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Body(lent)))));
+            assert_eq!(app.inserts.what, Some(Insert::Body(lent)), "{}", app.status);
+            if elsewhere {
+                update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            }
+            road.take(&mut app, &kept);
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            assert_eq!(app.inserts.what, None, "{road:?}, elsewhere {elsewhere}");
+            assert!(app.inserts.lent.is_none(), "{road:?}, elsewhere {elsewhere}");
+        }
+    }
+}

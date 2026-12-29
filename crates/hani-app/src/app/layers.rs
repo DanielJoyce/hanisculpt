@@ -97,7 +97,6 @@ impl Hani {
         let metas = self.doc.active_volume().layers().metas();
         let len = metas.len();
         let meta_of = |index: usize| metas.get(index).cloned();
-        let was = self.layer_in_hand();
         // What the change would add to the document, asked before it is
         // made (issue 557, `app/ceiling.rs`). A layer settled or put
         // together by a blend can compose more than it did; a merge, a
@@ -283,28 +282,25 @@ impl Hani {
         if let Some(status) = status {
             self.status = status;
         }
-        // Another layer made active by hand, or the active one made or
-        // unmade a Varnish layer: a varnish is in hand on a Varnish layer
-        // and not on any other. A setting of the same layer changes nothing
-        // (a varnish taken up while erasing stays in hand).
-        self.varnish_follows_the_layer(was);
     }
 
     /// The body and layer a stroke goes to, and whether that is a Varnish
-    /// layer: asked before a change to the layers, by hand or by an undo or
-    /// a redo, for [`Hani::varnish_follows_the_layer`] after it.
+    /// layer: asked before every message (`Hani::update_once`), for
+    /// [`Hani::varnish_follows_the_layer`] after it.
     pub(super) fn layer_in_hand(&self) -> (hani_core::NodeId, LayerId, bool) {
         let layers = self.doc.active_volume().layers();
         (self.doc.active(), layers.active_id(), self.on_a_varnish_layer())
     }
 
-    /// After a change to the layers: if another layer is now where a stroke
-    /// goes, or that layer was made or unmade a Varnish layer, a varnish is
-    /// in hand on a Varnish layer and not on any other. A change that
-    /// leaves it be (a setting of the same layer) leaves the varnish in hand
-    /// as it was, so one taken up while erasing stays. Found in review: an
-    /// undo took away the Varnish layer a varnish had made and left the
-    /// varnish in hand, so that Paint made a new one.
+    /// After every message: if another layer is now where a stroke goes, or
+    /// that layer was made or unmade a Varnish layer, a varnish is in hand on
+    /// a Varnish layer and not on any other. What leaves it be (a setting of
+    /// the same layer) leaves the varnish in hand as it was, so one taken up
+    /// while erasing stays. Found in review: an undo took away the Varnish
+    /// layer a varnish had made and left the varnish in hand, so that Paint
+    /// made a new one. It was asked by each change to the layers and by an
+    /// undo and a redo, and not by a change of body, which has layers of its
+    /// own (issue 339): now it is asked once, for whatever changed it.
     pub(super) fn varnish_follows_the_layer(&mut self, was: (hani_core::NodeId, LayerId, bool)) {
         let now = self.layer_in_hand();
         if now != was {

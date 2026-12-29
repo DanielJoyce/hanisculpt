@@ -596,7 +596,7 @@ fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
         assert_ne!(super::test_support::digest(&app), fresh, "{cable:?}: nothing was smoothed");
         assert!(same_field(&app, &by_the_brush), "{cable:?}: not the Smooth brush along the line");
         assert_eq!(app.doc.node_count(), nodes, "{cable:?}: a body was added");
-        assert!(app.inserts.placed.is_none(), "{cable:?}: a cable was placed");
+        assert!(app.waiting_shape().is_none(), "{cable:?}: a cable was placed");
         assert!(app.inserts.press.is_none(), "{cable:?}: a press is held");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{cable:?}: not one entry");
         update(&mut app, Message::Undo);

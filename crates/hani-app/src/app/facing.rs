@@ -15,9 +15,11 @@
 //! They start the same, Top to Top, so that *Turn* starts greyed: a turn
 //! clears the undo history (turning back is its undo), and a press that
 //! had not been chosen should not do that. A choice once turned is spent,
-//! and *Turn* is greyed again until either list changes: the cube's card
-//! is gone once a face is chosen on it, and a second press would turn the
-//! model on from where the first left it and clear the undo again.
+//! and *Turn* is greyed again until either list changes, the model is
+//! turned some other way (`Hani::orient`) or another document takes its
+//! place (issue 346): the cube's card is gone once a face is chosen on it,
+//! and a second press would turn the model on from where the first left it
+//! and clear the undo again.
 
 use hani_core::Facing;
 use iced::widget::{pick_list, row, space, text};
@@ -33,10 +35,11 @@ use crate::theme;
 pub(super) struct FacingChoice {
     pub from: Facing,
     pub to: Facing,
-    /// The choice was turned, and neither list has changed since: *Turn*
-    /// is greyed and refused, as the cube's card is gone once a face is
-    /// chosen on it. A second press would turn the model again, from where
-    /// the first left it, and clear the undo again.
+    /// The choice was turned, and the model stands as that left it, with
+    /// neither list changed since: *Turn* is greyed and refused, as the
+    /// cube's card is gone once a face is chosen on it. A second press would
+    /// turn the model again, from where the first left it, and clear the
+    /// undo again.
     pub spent: bool,
 }
 
@@ -80,9 +83,10 @@ impl Hani {
                 if !choice.turns() {
                     return;
                 }
-                choice.spent = true;
                 let FacingChoice { from, to, .. } = *choice;
                 self.orient(hani_core::AxisRotation::taking(from, to));
+                // After the turn, which makes any choice one to turn again.
+                self.facing.spent = true;
             }
         }
     }
@@ -227,6 +231,16 @@ mod tests {
             "a new choice did not turn the model"
         );
         assert!(!app.history.can_undo(), "the new turn left the history");
+
+        // The face it turns from is half of the choice.
+        assert!(!app.facing.turns());
+        update(&mut app, Message::Facing(FacingMessage::From(Facing::Up)));
+        assert!(!app.facing.turns(), "choosing the same face made Turn live");
+        update(&mut app, Message::Facing(FacingMessage::From(Facing::Down)));
+        assert!(app.facing.turns(), "another face to turn from left Turn greyed");
+        assert!(app.doc.active_volume().sample_world(IN_FRONT) >= 0.0);
+        update(&mut app, Message::Facing(FacingMessage::Turned));
+        assert!(app.doc.active_volume().sample_world(IN_FRONT) < 0.0, "nothing turned");
     }
 
     /// The choices start the same, so *Turn* starts greyed; and pressed

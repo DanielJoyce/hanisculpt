@@ -513,13 +513,6 @@ impl Hani {
         state: hani_core::ProjectState,
     ) {
         self.put_document(doc);
-        // The mask card is keyed on `(body, mask revision)`, and a mask read
-        // from a file has the revision the READER left on it -- which counts
-        // the bricks it inserted. Two projects whose active body shares an id
-        // and a mask brick count would then hit each other's cache and the
-        // card would stand there naming the wrong percentage. Nothing of the
-        // old document survives an open, this included.
-        self.mask_card = None;
         // Before `apply_view`, so that a mirror plane the loaded body does not
         // straddle wins the status line: which file was opened is visible in
         // the title and the recent list, and a mirror plane going off is not

@@ -88,6 +88,12 @@ pub(super) struct MeasureState {
 }
 
 impl MeasureState {
+    /// The points let go, and the measure in hand as it was: the model is
+    /// not where they were put.
+    pub(super) fn forget_the_points(&mut self) {
+        *self = Self { armed: self.armed, ..Self::default() };
+    }
+
     /// The two ends of the line to draw, and whether the second is fixed.
     fn line(&self) -> Option<(Vec3, Vec3, bool)> {
         let from = self.from?;

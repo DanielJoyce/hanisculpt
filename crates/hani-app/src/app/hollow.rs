@@ -206,6 +206,7 @@ impl Hani {
         self.record_history(before);
         self.unsaved = true;
         if chosen {
+            self.body_picked();
             self.select_body_saying(id, note);
         } else {
             self.status = note;

@@ -924,7 +924,7 @@ mod tests {
         // layer and in Erase. An Erase case coats in Paint first, so that
         // there is something to take off.
         // A varnish in hand on a paint layer is had only while erasing:
-        // another layer chosen or added puts it down, and Paint with it in
+        // another layer or another body puts it down, and Paint with it in
         // hand suits the layer to it (`Hani::varnish_follows_the_layer`).
         type Road = Box<dyn Fn(&mut Hani)>;
         let cases: [(&str, bool, bool, Road); 13] = [

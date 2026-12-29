@@ -18,6 +18,18 @@
 //! brush, bakes the folder into the body (one undo puts the folder back),
 //! as does Bake under the list.
 //!
+//! # What an undo leaves waiting
+//!
+//! The folder is remembered past its join (`AddState::placed`), and it waits
+//! while it is there and combines ([`Hani::waiting_shape`]). So an undo that
+//! takes back a join made by the next press, or by Bake, with the insert
+//! still in hand has the shape waiting as it was before (issue 584). An undo
+//! that takes back the shape itself has nothing placed from there on: a redo
+//! brings back a folder like any other, which nothing joins unasked (issue
+//! 360). Only the last shape placed is remembered, and an insert put away is
+//! done with it. The document replaced lets it go, for its number is a row of
+//! the next one's; before the workbench comes up it is joined.
+//!
 //! **A cut, where Ctrl or Alt was held, is not placed: it is made at
 //! once**, through the same folder and the same bake, as one undo step. It
 //! was placed too at first, its shape drawn see-through over the hole until
@@ -42,7 +54,7 @@
 //! machine's kernel killed one for memory.
 
 use hani_core::combine::{BoolOp, BoolState, MOST_BLEND_HALVES};
-use hani_core::{Change, Entry, Volume};
+use hani_core::{Change, Entry, NodeId, Volume};
 
 use super::Hani;
 
@@ -132,15 +144,31 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// Join the shape last placed, if it is still placed: the next shape set
-    /// down, or the insert put away, is what "done" is.
+    /// The folder of the shape last placed, while it waits to be joined.
+    pub(super) fn waiting_shape(&self) -> Option<NodeId> {
+        self.inserts.placed.filter(|folder| self.doc.combines(*folder))
+    }
+
+    /// After an undo: one that took the folder of the shape last placed away
+    /// took back the shape, and nothing is placed. `there` is whether the
+    /// folder was there before it. One that was not there had been joined.
+    pub(super) fn placed_was_undone(&mut self, there: bool) {
+        if there && !self.placed_is_there() {
+            self.inserts.placed = None;
+        }
+    }
+
+    /// Whether the folder of the shape last placed is a row of the document.
+    pub(super) fn placed_is_there(&self) -> bool {
+        self.inserts.placed.is_some_and(|folder| self.doc.node(folder).is_some())
+    }
+
+    /// Join the shape last placed, if it still waits: the next shape set
+    /// down, the insert put away, or the workbench, is what "done" is.
     pub(super) fn finish_placed(&mut self) {
-        let Some(folder) = self.inserts.placed.take() else {
+        let Some(folder) = self.waiting_shape() else {
             return;
         };
-        if !self.doc.combines(folder) {
-            return;
-        }
         let changes = self.bake_folder(folder);
         if changes.is_empty() {
             return;
@@ -166,6 +194,7 @@ impl Hani {
     pub(super) fn finish_placed_when_put_away(&mut self) {
         if self.inserts.placed.is_some() && self.inserts.what.is_none() {
             self.finish_placed();
+            self.inserts.placed = None;
         }
     }
 }

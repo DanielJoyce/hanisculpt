@@ -127,8 +127,16 @@ impl Hani {
         // Whatever gesture is in flight is on the document being set aside
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
+        let ended = self.end_gestures();
+        // And a shape placed in the document is joined in it, so that
+        // nothing waits across the bench (issue 360). One placed on a piece
+        // goes with the piece.
+        if !self.on_the_bench() {
+            self.finish_placed();
+        }
         let (doc, paid) =
             self.replace_document(|app| Document::from_volume(app.test_piece(piece)).into());
+        let paid = Task::batch([ended, paid]);
         match &mut self.bench {
             Some(bench) => bench.piece = piece,
             None => {
@@ -184,18 +192,12 @@ impl Hani {
 
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
-        // What was in hand that names a body or a point of the other
-        // document.
+        // The bench is for the brush: a shape or the measure in hand is put
+        // away with the swap. What names a body or a point of the other
+        // document went in `replace_document`.
         self.inserts.put_away();
-        self.measure = super::measure::MeasureState::default();
+        self.measure.armed = false;
         self.rebuild_everything();
-        // A row's picture is kept by the row's number, and the two
-        // documents number their rows alike.
-        let bodies: Vec<_> =
-            self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect();
-        for body in bodies {
-            self.thumbs.geometry_changed(body);
-        }
         self.refresh_overlay();
     }
 

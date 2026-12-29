@@ -736,8 +736,6 @@ impl Hani {
                             match chosen {
                                 Some(body) if body != self.doc.active() => {
                                     self.disarm_gizmo(true);
-                                    // See `app/group_gizmo.rs`.
-                                    self.body_picked();
                                     self.select_body(body);
                                     if let Err(why) = self.arm_gizmo() {
                                         self.status = why;

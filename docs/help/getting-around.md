@@ -83,7 +83,8 @@ Rest the pointer on a button to see what it does.
     HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
     adds, deletes, duplicates, merges, splits and groups bodies and shows
     them all. A body added in Sculpt leaves the tool in hand as it was:
-    switch to Transform to move it. RESHAPE holds bulk, gain and Deform.
+    switch to Transform to move it. RESHAPE holds bulk, gain, Deform
+    and Smooth.
     In Paint the tab is
     **Layers**, with LAYERS (with each layer's *Metal* and *Chrome*),
     FILM (*Pooling*, *Pooling reach* and *Sparkle*), COATS and VARNISH;
