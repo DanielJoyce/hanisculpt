@@ -467,6 +467,99 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     assert_eq!(save_over(&app).as_deref(), Some("Clay"), "the new Gouge is not in hand");
 }
 
+/// A part kept over a changed Clay, changed and put back by Revert: Clay is
+/// under it still, and changed.
+#[test]
+fn revert_of_a_part_leaves_the_brush_under_it() {
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    choose(&mut app, "Clay");
+    size(&mut app, 7.0);
+    studio(&mut app, StudioMessage::LazyChanged(9.0));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    save_as(&mut app, "My ball");
+    size(&mut app, 2.0);
+    update(&mut app, Message::Keep(KeepMessage::Revert));
+    assert!(app.inserting());
+    assert_eq!((app.brush.radius, save_over(&app)), (7.0, None));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!((app.brush.kind, app.studio.lazy_px), (BrushKind::Clay, 9.0));
+    assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+}
+
+/// A part kept in Transform is in hand as that brush when Transform is come
+/// back to, where the rail takes the part up before the brush under it;
+/// and one forgotten while it was away is not the next of its name.
+#[test]
+fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
+    let ball = Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball))));
+    for (home, forgotten) in [
+        (Workspace::Transform, false),
+        (Workspace::Transform, true),
+        (Workspace::Sculpt, false),
+        (Workspace::Sculpt, true),
+    ] {
+        let mut app = app_of_its_own();
+        app.welcome = false;
+        choose(&mut app, "Clay");
+        update(&mut app, Message::WorkspaceChosen(home));
+        update(&mut app, ball.clone());
+        save_as(&mut app, "My ball");
+        let changed = app.brush.radius + 1.0;
+        size(&mut app, changed);
+        assert_eq!(save_over(&app).as_deref(), Some("My ball"));
+        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        if forgotten {
+            let at = at(&app, "My ball");
+            studio(&mut app, StudioMessage::PresetRemoved(at));
+            let file = ("b.brush".to_string(), "My ball = add:ball, size:2\n".to_string());
+            studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
+            assert_eq!(app.status, "imported 1: My ball");
+        }
+        update(&mut app, Message::WorkspaceChosen(home));
+        assert!(app.inserting(), "{home:?}");
+        let over = (!forgotten).then(|| "My ball".to_string());
+        assert_eq!(save_over(&app), over, "{home:?}, forgotten {forgotten}");
+    }
+}
+
+/// A paint brush of one's own, changed, with the mask over it and the
+/// rail's Paint pressed: it is that brush still, and changed.
+#[test]
+fn a_changed_paint_brush_is_still_that_brush_after_the_mask() {
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    save_as(&mut app, "My paint");
+    size(&mut app, 5.0);
+    assert_eq!(save_over(&app).as_deref(), Some("My paint"));
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    update(&mut app, Message::RailChosen(Rail::Paint));
+    assert_eq!((app.brush.radius, save_over(&app).as_deref()), (5.0, Some("My paint")));
+}
+
+/// A change of what a brush does brings out the numbers of another tool:
+/// Save keeps those, which are in hand, and not the ones it had.
+#[test]
+fn save_keeps_the_numbers_a_change_of_effect_brings_out() {
+    let mut app = app_of_its_own();
+    choose(&mut app, "Fine crease");
+    let had = says(&app, "Fine crease");
+    studio(&mut app, StudioMessage::ActionsChosen(Actions::PINCH));
+    let now = (Some(app.brush.radius), Some(app.brush.strength));
+    assert_ne!(had, now);
+    save(&mut app);
+    assert_eq!((says(&app, "Fine crease"), save_over(&app)), (now, None));
+
+    choose(&mut app, "Rivet row");
+    let had = says(&app, "Rivet row").0;
+    studio(&mut app, StudioMessage::StampAlongChanged(0.0));
+    let now = Some(app.brush.radius);
+    assert_ne!(had, now);
+    save(&mut app);
+    assert_eq!((says(&app, "Rivet row").0, save_over(&app)), (now, None));
+}
+
 /// A brush bigger than the document allows comes up at what it allows,
 /// which is no change, and another change saved leaves its size be.
 #[test]

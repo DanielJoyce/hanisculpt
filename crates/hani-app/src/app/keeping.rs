@@ -444,6 +444,8 @@ mod import_tests;
 mod new_name_tests;
 #[cfg(test)]
 mod sort_tests;
+#[cfg(test)]
+mod walk_tests;
 
 #[cfg(test)]
 mod tests {

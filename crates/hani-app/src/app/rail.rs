@@ -130,6 +130,11 @@ impl Hani {
                 }
                 let task = to_sculpt(self);
                 let kind = if chosen == Rail::Move { BrushKind::Move } else { BrushKind::Paint };
+                // In hand already, under the mask or as the workspace gave
+                // it back, it stays the kept brush it was taken up as.
+                if self.brush.kind == kind && !self.inserting() {
+                    return task;
+                }
                 iced::Task::batch([task, self.update(Message::BrushKindChanged(kind))])
             }
             Rail::Mask => self.update(Message::ToolChanged(Tool::Mask)),

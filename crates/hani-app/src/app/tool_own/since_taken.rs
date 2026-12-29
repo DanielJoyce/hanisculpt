@@ -64,18 +64,22 @@ impl Hani {
     }
 
     /// Note the numbers of the brush in hand, for a tool of it not noted
-    /// since the brush was taken up.
+    /// since the brush was taken up. What the kept brush says is noted with
+    /// them only where they are what it says: a tool that the brush came to
+    /// by a change of what it does, or by its family's own button, is at
+    /// the numbers it was left at.
     pub(super) fn note_the_first(&mut self) {
         let owners = self.brush_owners();
         for owner in [owners.radius, owners.strength] {
             if self.first(owner).is_none() {
-                let own = self.own(owner);
+                let (own, (size, strength)) = (self.own(owner), self.kept_says());
+                let is = |size: &f32| !differ(self.fitted(*size), self.fitted(own.radius));
                 self.owned.first.push(First {
                     owner,
                     part: self.part_over_a_brush(),
                     radius: own.radius,
                     strength: own.strength,
-                    said: self.kept_says(),
+                    said: (size.filter(is), strength.filter(|says| !differ(*says, own.strength))),
                 });
             }
         }
@@ -91,29 +95,27 @@ impl Hani {
             if aside { first.owner != owner } else { first.owner.bench() != bench }
         });
         self.note_the_first();
-        // Taken up by its family's own button, it is at the numbers its
-        // tool was left at, and not at those it was saved with.
-        let owners = self.brush_owners();
-        let (size, strength) = (self.own(owners.radius).radius, self.own(owners.strength).strength);
-        let (least, most) = (MIN_RADIUS_MM, self.max_radius());
-        for first in &mut self.owned.first {
-            if first.owner == owners.radius {
-                first.said.0 = first.said.0.filter(|said| !differ(said.clamp(least, most), size));
-            }
-            if first.owner == owners.strength {
-                first.said.1 = first.said.1.filter(|said| !differ(*said, strength));
-            }
-        }
     }
 
     /// The brush in hand kept as it is, by *Save* or *Save as new*: it is
-    /// changed from that from now on. Not the brush under a part.
+    /// changed from that from now on, and what is in hand stands for what
+    /// the kept brush now says, though the model has been scaled since.
+    /// Not the brush under a part.
     pub(in crate::app) fn numbers_kept(&mut self) {
         let (owners, part) = (self.brush_owners(), self.part_over_a_brush());
         self.owned.first.retain(|first| {
             first.part != part || (first.owner != owners.radius && first.owner != owners.strength)
         });
         self.note_the_first();
+        let (size, strength) = self.kept_says();
+        for first in self.owned.first.iter_mut().filter(|first| first.part == part) {
+            if first.owner == owners.radius {
+                first.said.0 = size;
+            }
+            if first.owner == owners.strength {
+                first.said.1 = strength;
+            }
+        }
     }
 
     /// The live size and strength set by a file opened, and not by hand.
@@ -167,13 +169,15 @@ impl Hani {
 
     /// Make a change that takes a brush up again, *Revert*, and give it
     /// back the size and the strength it was taken up at, where it `says`
-    /// none of its own: the size, then the strength.
+    /// none of its own: the size, then the strength. A part put back so
+    /// leaves the brush under it, and what was noted of that, alone.
     pub(in crate::app) fn taking_up_again(
         &mut self,
         says: (bool, bool),
         take_up: impl FnOnce(&mut Self),
     ) {
         let was = self.owned.first.clone();
+        let under = self.brush_under_its_own_part();
         take_up(self);
         let (owners, part) = (self.brush_owners(), self.part_over_a_brush());
         let of = |owner| was.iter().find(|first| first.owner == owner && first.part == part);
@@ -185,5 +189,9 @@ impl Hani {
             self.set_own(owners.strength, |own| own.strength = first.strength);
         }
         self.numbers_taken_up();
+        if under.is_some() && self.inserting() {
+            self.studio.under_part = under;
+            self.owned.first.extend(was.iter().filter(|first| !first.part));
+        }
     }
 }

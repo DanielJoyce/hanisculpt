@@ -204,7 +204,7 @@ impl Hani {
         let cable = self.inserts.what.is_some_and(|what| what.is_cable());
         let radius = if cable || self.placing_a_cable() {
             Owner::Cable
-        } else if self.stamping() && self.studio.stamp_along > 0.0 {
+        } else if self.stamps_in_a_row() {
             Owner::StampRow
         } else {
             brush
