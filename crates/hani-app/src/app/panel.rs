@@ -260,7 +260,7 @@ impl Hani {
         // The topmost card, over everything and an open menu too: it is modal,
         // and a menu drawn over it would be reachable while it is not. See
         // `app/top_card.rs`.
-        if let Some(card) = self.top_card_drawn() {
+        if let Some((_, card)) = self.top_card_drawn() {
             return stack![body, card, self.resize_frame()].into();
         }
 

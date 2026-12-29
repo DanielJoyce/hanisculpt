@@ -110,6 +110,7 @@ impl Recent {
     /// Drop one entry, for a file that has since gone away.
     pub fn forget(&mut self, path: &Path) {
         self.paths.retain(|existing| existing != path);
+        self.refused.retain(|(refused, _)| refused != path);
         self.save();
     }
 
@@ -128,6 +129,7 @@ impl Recent {
     /// Forget every entry, and persist.
     pub fn clear(&mut self) {
         self.paths.clear();
+        self.refused.clear();
         self.save();
     }
 

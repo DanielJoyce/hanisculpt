@@ -13,6 +13,17 @@ fn escape(app: &mut Hani) {
     update(app, Message::KeyPressed { key, modifiers: iced::keyboard::Modifiers::empty() });
 }
 
+/// The window, frozen for a snip.
+fn frozen() -> iced::window::Screenshot {
+    let size = iced::Size::new(80, 60);
+    iced::window::Screenshot { rgba: vec![0; 80 * 60 * 4].into(), size, scale_factor: 1.0 }
+}
+
+/// The card that is drawn.
+fn drawn(app: &Hani) -> Option<TopCard> {
+    app.top_card_drawn().map(|(card, _)| card)
+}
+
 /// Open `card`, if a person may have it open when the window is closed or an
 /// install ends.
 fn open(app: &mut Hani, card: TopCard) -> bool {
@@ -20,13 +31,8 @@ fn open(app: &mut Hani, card: TopCard) -> bool {
         // Over the question by design, and the question itself.
         TopCard::StillSaving | TopCard::NameTaken | TopCard::Confirm => return false,
         TopCard::Snip => {
-            let screenshot = iced::window::Screenshot {
-                rgba: vec![0; 16].into(),
-                size: iced::Size::new(2, 2),
-                scale_factor: 1.0,
-            };
             update(app, Message::Snip(SnipMessage::Started));
-            update(app, Message::Snip(SnipMessage::Captured(screenshot)));
+            update(app, Message::Snip(SnipMessage::Captured(frozen())));
         }
         TopCard::Welcome => update(app, Message::WelcomeOpened),
         TopCard::Shortcuts => app.shortcuts = true,
@@ -40,12 +46,23 @@ fn open(app: &mut Hani, card: TopCard) -> bool {
             app.delete_prompt_bytes = 0;
             update(app, Message::BodyDeleted);
         }
-        // Raised as that one is, and drawn after it.
-        TopCard::Merge | TopCard::Split => return false,
+        TopCard::Merge | TopCard::Split => {
+            update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+            let upper = app.doc.nodes()[0].id;
+            update(app, Message::BodySelected(upper));
+            if card == TopCard::Merge {
+                app.merge_prompt_bytes = 0;
+                merge_down(app);
+            } else {
+                merge_down(app);
+                look_for_parts(app);
+            }
+        }
         TopCard::BugReport => update(app, Message::BugReportOpened),
         TopCard::Orient => app.orient_prompt = Some(hani_core::Facing::Up),
     }
-    assert_eq!(app.top_card(), Some(card), "the fixture did not open it");
+    assert_eq!(app.top_card(), Some(card), "the fixture did not open it: {}", app.status);
+    assert_eq!(drawn(app), Some(card), "it is not drawn");
     true
 }
 
@@ -80,6 +97,7 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             );
             let case = format!("{card:?}, restart {restart}");
             assert_eq!(app.top_card(), Some(TopCard::Confirm), "{case}: the question is under it");
+            assert_eq!(drawn(&app), Some(TopCard::Confirm), "{case}: the question is not drawn");
             // Escape answers the question, and the card is there again. The
             // welcome screen went as the question came.
             escape(&mut app);
@@ -88,5 +106,32 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             assert_eq!(app.top_card(), under, "{case}: Escape took more than the question");
         }
     }
-    assert_eq!(opened, 22, "cards that were opened");
+    assert_eq!(opened, 26, "cards that were opened");
+}
+
+/// So it is over a snip, however far that has come, and the snip is there
+/// again after it.
+#[test]
+fn the_question_is_over_a_snip_at_every_stage() {
+    let to = |x, y| iced::Point::new(x, y);
+    let stages = [
+        SnipMessage::Started,
+        SnipMessage::Captured(frozen()),
+        SnipMessage::Corner(to(5.0, 5.0)),
+        SnipMessage::Dragged(to(60.0, 50.0)),
+        SnipMessage::Chosen,
+    ];
+    let mut app = app_with_unsaved_work();
+    app.welcome = false;
+    for (at, stage) in stages.into_iter().enumerate() {
+        update(&mut app, Message::Snip(stage));
+        // The first has no picture yet, so there is nothing of it to draw.
+        let snip = (at > 0).then_some(TopCard::Snip);
+        assert_eq!((app.top_card(), drawn(&app)), (Some(TopCard::Snip), snip), "stage {at}");
+        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        let question = Some(TopCard::Confirm);
+        assert_eq!((app.top_card(), drawn(&app)), (question, question), "stage {at}");
+        escape(&mut app);
+        assert_eq!((app.top_card(), drawn(&app)), (Some(TopCard::Snip), snip), "stage {at}");
+    }
 }

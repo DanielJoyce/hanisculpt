@@ -90,7 +90,9 @@ const OFFERED: &str = "an autosave from a previous session is in File > Recover"
 pub(super) const ON: &str = "autosave is on";
 
 /// Where the net discarded last is kept, beside the nets: not a net name,
-/// so never offered, and replaced by the next one discarded.
+/// so never offered, and replaced by the next one discarded. Where a file
+/// stands there that is not known for that one, `autosave-discarded-2.hani`
+/// and on ([`keep_discarded`]).
 pub(super) const DISCARDED: &str = "autosave-discarded.hani";
 
 /// The net name numbered `number`: [`NET`] for the first, and
@@ -356,11 +358,27 @@ impl Net {
 }
 
 /// Keep the net at `path`, discarded, under [`DISCARDED`] beside it, in
-/// place of the one discarded before it. Only of that one: a link, a folder
-/// or a file that anybody else put there is refused, and the net is not
-/// moved ([`crate::files::put_over_own`]).
+/// place of the one discarded before it. Only of that one
+/// ([`crate::files::put_over_own`]): what else stands there, a link, a folder
+/// or a file not known for it, is left as it is, and the next name is taken.
+/// So there is one of a session's own at a time, and a Discard is not refused
+/// for a file in its way until [`ASIDE_NAMES`] of them are.
 pub(super) fn keep_discarded(path: &Path) -> std::io::Result<()> {
-    crate::files::put_over_own(path, &path.with_file_name(DISCARDED))
+    let mut number = 1;
+    loop {
+        let name = match number {
+            1 => DISCARDED.to_string(),
+            _ => format!("autosave-discarded-{number}.hani"),
+        };
+        match crate::files::put_over_own(path, &path.with_file_name(name)) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists && number < ASIDE_NAMES =>
+            {
+                number += 1;
+            }
+            kept => return kept,
+        }
+    }
 }
 
 /// Take away a net this session wrote, if it is there.

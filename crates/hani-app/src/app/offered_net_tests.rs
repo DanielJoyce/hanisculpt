@@ -664,6 +664,30 @@ fn a_second_discard_replaces_the_first_and_changes_nothing_else() {
     assert!(the_state_folder(&places) == expected, "the folder is not as two Discards leave it");
 }
 
+/// A file at the discarded net's name that is not known for one, as an
+/// earlier build leaves it or a person, is left as it is, and Discard goes
+/// through all the same, under one other name however often (issue 580).
+#[test]
+fn a_file_in_the_discarded_nets_way_is_left_and_discard_goes_through() {
+    let scratch = Scratch::new("offered-discard-in-the-way");
+    let places = scratch.places();
+    let mut kept = Vec::new();
+    for _ in 0..2 {
+        let (net, bytes) = a_net_left_at(&places, NET);
+        std::fs::write(net.with_file_name(DISCARDED), b"theirs").expect("write failed");
+        let mut app = app_over(places.clone());
+        update(&mut app, Message::DiscardAutosave);
+        assert_eq!(app.status, "discarded the autosave");
+        assert!(!app.offers_a_net(), "it is offered still");
+        kept = bytes;
+    }
+    let expected = [
+        (DISCARDED.to_string(), b"theirs".to_vec()),
+        ("autosave-discarded-2.hani".to_string(), kept),
+    ];
+    assert!(the_state_folder(&places) == expected.into(), "the folder is not as it should be");
+}
+
 /// The look again before Discard: a net that stopped reading since the
 /// start is not the net that was offered, and is set aside as one refused,
 /// not kept where the next Discard would replace it.

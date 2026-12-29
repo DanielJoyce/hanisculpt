@@ -723,12 +723,12 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the work back; if the card had stopped less than a minute after the
   start, HaniSculpt closes, and you start it yourself. Not in a browser.
 - The copy discarded last is kept as `autosave-discarded.hani`, one
-  autosave's size on disk, until the next is discarded (a file of that name
-  that HaniSculpt did not put there is not written over: move it, and
-  discard again), in
+  autosave's size on disk, until the next is discarded, in
   `~/.local/state/hanisculpt` on Linux,
   `~/Library/Application Support/hanisculpt/State` on macOS and
-  `%LOCALAPPDATA%\hanisculpt` on Windows.
+  `%LOCALAPPDATA%\hanisculpt` on Windows. Where another file has that name,
+  one from an earlier version too, it is left alone, and the copy is kept as
+  `autosave-discarded-2.hani`.
 - A copy saved aside that this build cannot read, or a link put where it
   goes, is renamed `autosave-unreadable-1.hani` (the next free number) in
   its folder, where nothing writes over it. One that cannot be renamed, or

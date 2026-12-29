@@ -100,8 +100,15 @@ impl Hani {
 
     /// The topmost card, drawn. A snip whose picture is still being taken
     /// draws none, and what is open under it is in the picture.
-    pub(super) fn top_card_drawn(&self) -> Option<Element<'_, Message>> {
-        TopCard::ALL.into_iter().filter(|card| self.has_open(*card)).find_map(|card| match card {
+    pub(super) fn top_card_drawn(&self) -> Option<(TopCard, Element<'_, Message>)> {
+        TopCard::ALL
+            .into_iter()
+            .filter(|card| self.has_open(*card))
+            .find_map(|card| Some((card, self.drawn(card)?)))
+    }
+
+    fn drawn(&self, card: TopCard) -> Option<Element<'_, Message>> {
+        match card {
             TopCard::StillSaving => self.close_offer_card(),
             TopCard::NameTaken => self.taken_card(),
             TopCard::Confirm => self.confirm.as_ref().map(|pending| self.confirm_card(pending)),
@@ -118,7 +125,7 @@ impl Hani {
             TopCard::Split => self.pending_split.as_ref().map(|it| self.split_card(it)),
             TopCard::BugReport => self.bug_report.as_ref().map(|it| self.bug_report_card(it)),
             TopCard::Orient => self.orient_prompt.map(|up| self.orient_prompt_card(up)),
-        })
+        }
     }
 
     /// Escape, with a card up or none: the harmless answer to the topmost.

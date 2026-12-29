@@ -404,7 +404,18 @@ fn a_sculpt_opened_again_waits_for_the_memory() {
     }
     assert_eq!((tries, app.project_path.is_none()), (10, true));
 
-    // Let be: a stroke, and another document.
+    // Let be: work saved in a file of its own, a stroke, and another document.
+    let mut app = refused();
+    let mine = folder.join("mine.hani");
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    update(&mut app, Message::SaveChosen(Some(mine.clone())));
+    let _ = app.settle_saves();
+    assert!(!app.document_unsaved(), "the fixture did not save: {}", app.status);
+    with_spare(&mut app, || Some(64 * GIB));
+    app.go_on_with_the_resume(at(1));
+    assert_eq!(app.project_path, Some(mine), "a sculpt just saved was taken away");
+    assert_eq!(app.resume_due(), None);
     let mut app = refused();
     press(&mut app, centre_of_viewport());
     release(&mut app);

@@ -9,7 +9,8 @@
 //! where there is no memory for it the refusal is said, and it is tried again
 //! by the clock, once a second for [`TRIES`] seconds, and read again only once
 //! there is more room than it was refused at. It is let be as soon as there
-//! is anything of the person's to lose, or another document is in place.
+//! is anything of the person's to lose, the document in hand has been saved,
+//! or another is in place.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -28,6 +29,8 @@ pub(super) struct Resume {
     path: PathBuf,
     /// The document that was in place when it was refused.
     document: u64,
+    /// The file it was in, if any: one saved since is the person's.
+    file: Option<PathBuf>,
     /// The bytes it was held to.
     limit: u64,
     tries: u32,
@@ -44,8 +47,14 @@ impl Hani {
         match self.read_project(&path) {
             Ok((doc, state)) => self.adopt_project(&path, doc, state),
             Err(NotOpened::NoRoom { limit }) => {
-                let (document, due) = (self.documents, now + APART);
-                self.resume = (tries > 0).then_some(Resume { path, document, limit, tries, due });
+                self.resume = (tries > 0).then(|| Resume {
+                    path,
+                    document: self.documents,
+                    file: self.project_path.clone(),
+                    limit,
+                    tries,
+                    due: now + APART,
+                });
             }
             Err(NotOpened::Unopenable | NotOpened::Unreadable) => {}
         }
@@ -60,6 +69,7 @@ impl Hani {
     pub(super) fn go_on_with_the_resume(&mut self, now: Instant) {
         let Some(mut resume) = self.resume.take_if(|resume| resume.due <= now) else { return };
         if self.documents != resume.document
+            || self.project_path != resume.file
             || self.document_unsaved()
             || self.has_a_body_in_hand()
             || self.on_the_bench()
