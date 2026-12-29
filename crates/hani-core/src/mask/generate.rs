@@ -330,7 +330,9 @@ impl Volume {
         // either side of it hold. With the solid alone marked, the blur and
         // the free air made a part three voxels thick half protected (issue
         // 749). Two voxels of air, so that the first is whole after the blur.
-        // Only air: the solid beside a thin part is thick, and stays free.
+        // Only air: the solid beside a thin part is thick, and is not marked.
+        // The blur reaches it with fewer than three voxels of air between them,
+        // with a third of the hold at most across from a flat one.
         let marked = self.mask().generated(built);
         let round = marked.filtered(MaskFilter::Grow, 1.0).filtered(MaskFilter::Grow, 1.0);
         let coords: Vec<BrickCoord> = round.brick_coords().collect();
@@ -1115,6 +1117,22 @@ mod tests {
         for far in [Vec3::new(5.0, -5.0, 0.0), Vec3::new(0.0, -10.0, 0.0), Vec3::new(0.0, 0.0, 3.0)]
         {
             assert_eq!(at(far), UNMASKED, "the block at {far}");
+        }
+
+        // A sheet over a block: the block is reached over two voxels of
+        // air, a third held, and over three not at all.
+        for (gap, held) in [(2, PROTECTED / 3), (3, UNMASKED)] {
+            let mut volume = Volume::new(VOXEL);
+            volume.edit_box(-Vec3::splat(14.0), Vec3::splat(14.0), |at, _| {
+                let up = at.y / VOXEL;
+                let across = at.x.abs().max(at.z.abs()) / VOXEL - 20.0;
+                let block = up.max(-20.0 - up) - 0.5;
+                let sheet = (up - (gap as f32 + 2.0)).abs() - 1.5;
+                block.min(sheet).max(across).clamp(INSIDE, OUTSIDE)
+            });
+            let mask = volume.generated_mask(MaskRecipe::Thickness { voxels: 6 });
+            assert_eq!(mask.at(IVec3::new(0, gap + 2, 0)), PROTECTED, "the sheet over {gap}");
+            assert_eq!(mask.at(IVec3::ZERO), held, "the block's top under a gap of {gap}");
         }
     }
 

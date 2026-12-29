@@ -679,9 +679,9 @@ fn a_ball_drawn_from_the_axis_and_back_is_solid() {
 
 /// **A small ball drawn a little off the axis is solid too** (issue 412):
 /// its outline never goes further from where it began than the reach that
-/// closes a line, so it is no loop, and the axis closes it. From 5 pixels
-/// off, past the snap, it was spun round a hole. A loop that size out there
-/// and back, drawn further round than the reach, is a ring still.
+/// closes a line, and its ends are further from each other than from the
+/// axis, so the axis closes it. From 5 pixels off, past the snap, it was spun
+/// round a hole. A loop is a ring still, a small one let go short too.
 #[test]
 fn a_small_ball_drawn_a_little_off_the_axis_is_solid() {
     let mut faults = Vec::new();
@@ -714,6 +714,23 @@ fn a_small_ball_drawn_a_little_off_the_axis_is_solid() {
     let (mut app, axis_x) = armed_with(true);
     draw(&mut app, &round(axis_x + 40.0, 300.0, 16.0));
     assert!(app.revolve_profile_drawn().expect("the loop is up").closed, "a loop 32 px across");
+
+    for radius in [8.0f32, 10.0, 13.0] {
+        for off in [20.0f32, 40.0, 100.0] {
+            for short in [4.0f32, 8.0, 12.0] {
+                let (mut app, axis_x) = armed_with(true);
+                let turn = std::f32::consts::TAU - short / radius;
+                let middle = axis_x + off + radius;
+                let arc: Vec<(f32, f32)> = (0..=40)
+                    .map(|k| std::f32::consts::PI + turn * k as f32 / 40.0)
+                    .map(|at| (middle + radius * at.cos(), 300.0 + radius * at.sin()))
+                    .collect();
+                draw(&mut app, &arc);
+                let closed = app.revolve_profile_drawn().expect("the loop is up").closed;
+                assert!(closed, "a loop of {radius} px, {off} off, let go {short} short");
+            }
+        }
+    }
 }
 
 /// The cut's Freehand line still closes on its ends wherever it is drawn:

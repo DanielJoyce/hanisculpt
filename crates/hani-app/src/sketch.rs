@@ -211,10 +211,11 @@ pub fn ends_meet(path: &[Vec2]) -> bool {
 /// width apart, within [`CLOSE_REACH_PX`] for a small one, and closed by
 /// its chord it would spin into a ring round a hole (issue 389).
 ///
-/// One drawn a little further off stays open too, unless it is a loop: the
-/// pointer has been further than [`CLOSE_REACH_PX`] from where it began and
-/// come back (issue 412). The outline of a ball 28 pixels or less across
-/// never goes that far, and it is the axis that closes it.
+/// A small ball's outline drawn a little further off stays open too (issue
+/// 412): never further than [`CLOSE_REACH_PX`] from where it began, and with
+/// an end nearer the axis than its ends are to each other. A small loop let
+/// go a little short of its start has its ends near each other and closes,
+/// as one that has been further than the reach and come back does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenBeside {
     pub x: f32,
@@ -222,14 +223,16 @@ pub struct OpenBeside {
 }
 
 impl OpenBeside {
-    /// Whether either end of `path` is within the reach, or none of it is
-    /// further from its first point than the reach that closes it.
+    /// Whether either end of `path` is within the reach, or it is as a small
+    /// ball's outline is: see the type.
     fn holds_open(&self, path: &[Vec2]) -> bool {
         let (Some(first), Some(last)) = (path.first(), path.last()) else {
             return true;
         };
-        [first, last].into_iter().any(|end| (end.x - self.x).abs() <= self.reach)
-            || path.iter().all(|point| point.distance(*first) <= CLOSE_REACH_PX)
+        let off = (first.x - self.x).abs().min((last.x - self.x).abs());
+        off <= self.reach
+            || off < first.distance(*last)
+                && path.iter().all(|point| point.distance(*first) <= CLOSE_REACH_PX)
     }
 }
 

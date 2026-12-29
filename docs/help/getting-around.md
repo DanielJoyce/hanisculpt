@@ -514,8 +514,9 @@ brush's stroke are drawn the same way.
 - A Freehand line begun or ended at the axis stays **open**, however near
   its two ends come: the axis closes it. Draw a ball's outline from the
   top of the axis round to its foot, and it spins into a ball. Away from
-  the axis, a loop closes when it comes back near where it began; a line
-  that never went far from there is open, and the axis closes it.
+  the axis, a loop closes when it comes back near where it began. A small
+  ball's outline drawn a little off the axis stays open, and the axis
+  closes it.
 - With Edit on, a line refused stays up, with the reason on the status
   line: drag its points to mend it and press **Revolve** again. With Edit
   off it goes.

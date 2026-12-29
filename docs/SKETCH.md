@@ -632,10 +632,11 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   release collection is gone. A Freehand line is fitted as every sketch's
   is, within 6 px of the path drawn (`FIT_BOUND_PX`), so the profile spun
   is the fitted line and not every point of the drag; a Freehand line let
-  go with its ends within the closing reach (28 px), having been further
-  than that from where it began, closes, and is spun as
-  a ring (a small ball's outline drawn a little off the axis never goes
-  that far, and closed it was spun round a hole, issue 412), unless either
+  go with its ends within the closing reach (28 px) closes, and is spun as
+  a ring, unless it is a small ball's outline drawn a little off the axis
+  (never further than the reach from where it began, and an end nearer the
+  axis than its ends are to each other: closed, it was spun round a hole,
+  issue 412), or either
   end is within the axis' snap (`AXIS_SNAP_PX`,
   4 px), when it stays open whatever the distance between its ends: the
   axis closes it, and a ball's outline drawn from the axis and back is a
@@ -663,7 +664,8 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   tell (issue 410). One with points more than half a voxel either
   side is refused (`CrossesAxis`). A line of either kind nowhere half a
   voxel deep is `TooThin`, which is asked of the outline and not of the
-  table's points, so it does not go by where the line is drawn (issue 409).
+  table's points, so it does not go by where the line is drawn (issue 409), but for widths
+  within a few hundredths of a voxel of the least.
 - The axis is sticky by pixels. Half a voxel is 1 px at the opening view
   (0.125 mm at 0.1245 mm a pixel, arithmetic), which no hand holds: a half
   disc drawn 1 to 5 px off the axis spun round a hole, and 2 px across it
