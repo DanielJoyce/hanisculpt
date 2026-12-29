@@ -41,11 +41,28 @@ const LEAST: u64 = super::ceiling::bytes(super::ceiling::FLOOR);
 /// the task that reads it.
 pub(crate) type Spare = fn() -> Option<u64>;
 
+/// Who is asked about the machine's memory.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Machine {
+    /// What it can spare now.
+    pub(super) spare: Spare,
+    /// What it has in all: `web::memory`, which reads it once.
+    pub(super) total: Spare,
+}
+
+impl Machine {
+    /// The one this runs on.
+    pub(super) const THIS: Self =
+        Self { spare: crate::web::spare_memory, total: crate::web::memory };
+    /// One that says nothing.
+    pub(super) const SILENT: Self = Self { spare: || None, total: || None };
+}
+
 /// What a project read now is held to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReadRoom {
     ceiling: u64,
-    spare: Spare,
+    machine: Machine,
 }
 
 impl ReadRoom {
@@ -53,7 +70,7 @@ impl ReadRoom {
     /// what it can spare.
     #[cfg(test)]
     pub(crate) const fn under(ceiling: u64) -> Self {
-        Self { ceiling, spare: || None }
+        Self { ceiling, machine: Machine::SILENT }
     }
 
     /// The memory ceiling, in bytes.
@@ -64,17 +81,40 @@ impl ReadRoom {
     /// The bytes a project may come to now, and what the machine said it can
     /// spare where that is what holds it.
     fn now(self) -> (u64, Option<u64>) {
-        match (self.spare)().filter(|spare| *spare > 0) {
+        match (self.machine.spare)().filter(|spare| *spare > 0) {
             Some(spare) if spare.max(LEAST) < self.ceiling => (spare.max(LEAST), Some(spare)),
             _ => (self.ceiling, None),
         }
     }
 
+    /// The bytes a project may come to now.
+    pub(super) fn limit(self) -> u64 {
+        self.now().0
+    }
+
+    /// Whether there is room enough more than the `limit` a read was refused
+    /// at for it to be worth another try: an eighth of it. For what is drawn
+    /// again and again, which would else read the file at every drawing.
+    pub(super) fn is_more_than(self, limit: u64) -> bool {
+        self.now().0.saturating_sub(limit) >= limit / 8
+    }
+
     /// Read a project whole, held to the ceiling and to what the machine can
-    /// spare now.
-    pub(crate) fn read(self, input: &mut impl Read) -> Result<(Document, ProjectState), Refusal> {
+    /// spare now. `length` is how many bytes `input` has, where that is
+    /// known: a claim of more than those is damage, and not a want of memory.
+    pub(crate) fn read(
+        self,
+        input: &mut impl Read,
+        length: Option<u64>,
+    ) -> Result<(Document, ProjectState), Refusal> {
         let (limit, spare) = self.now();
-        hani_core::project::read_under(input, limit).map_err(|error| Refusal { error, spare })
+        hani_core::project::read_under(input, length, limit).map_err(|error| Refusal {
+            error,
+            limit,
+            length: length.unwrap_or(0),
+            spare,
+            total: (self.machine.total)(),
+        })
     }
 }
 
@@ -87,9 +127,15 @@ pub(crate) const ROOMY: ReadRoom = ReadRoom::under(hani_core::project::MAX_DOCUM
 #[derive(Debug)]
 pub(crate) struct Refusal {
     error: ProjectError,
+    /// The bytes it was held to.
+    limit: u64,
+    /// How many bytes the file has, or nought where that is not known.
+    length: u64,
     /// What the machine said it can spare, where the read was held to that
     /// and not to the ceiling.
     spare: Option<u64>,
+    /// What the machine has in all, where it says.
+    total: Option<u64>,
 }
 
 impl Refusal {
@@ -99,26 +145,51 @@ impl Refusal {
         matches!(self.error, ProjectError::TooMuchData { .. })
     }
 
+    /// The bytes it was held to, where it was refused for want of memory.
+    pub(super) fn limit(&self) -> Option<u64> {
+        self.for_want_of_memory().then_some(self.limit)
+    }
+
     /// The words, after "could not read <file>: ". Held to the ceiling they
     /// are [`words`]'s; held to what the machine can spare they say that, and
     /// not that the ceiling should be raised, which would open nothing.
     pub(crate) fn words(&self) -> String {
+        self.words_beside(0)
+    }
+
+    /// [`Refusal::words`], with a document of `in_hand` bytes held as the file
+    /// was read. What they say to do is what would help (issue 824): nothing,
+    /// for a file of more than the whole machine has; to put the sculpt in
+    /// hand away, where it holds half or more of the memory that is taken; and
+    /// if neither, to close other programs.
+    pub(super) fn words_beside(&self, in_hand: u64) -> String {
         let (Some(spare), ProjectError::TooMuchData { at, bytes, .. }) = (self.spare, &self.error)
         else {
             return words(&self.error);
         };
+        // As far as it was read, and no less than there is of the file.
+        let needs = (*bytes).max(self.length);
         let what = match at {
+            _ if self.length > *bytes => "it comes".to_string(),
             Charged::Bodies => "its bodies and masks come".to_string(),
             Charged::Section(section) => format!("with its {} it comes", section_words(*section)),
         };
         // The total where it passed, since the read goes no further.
-        let bytes = Gigabytes::rounded_up(*bytes as f64);
-        let spare = Gigabytes::rounded_down(spare as f64);
-        let (who, lever) = if BROWSER {
-            ("this page", "")
+        let bytes = Gigabytes::rounded_up(needs as f64);
+        let who = if BROWSER { "this page" } else { "this computer" };
+        if let Some(total) = self.total.filter(|total| needs >= *total) {
+            let total = Gigabytes::rounded_down(total as f64);
+            return format!("{what} to {bytes} or more, and {who} has {total} of memory in all");
+        }
+        let taken = self.total.map(|total| total.saturating_sub(spare));
+        let lever = if in_hand > 0 && taken.is_some_and(|taken| in_hand >= taken / 2) {
+            "; save the sculpt in hand, start a new one and open it again"
+        } else if BROWSER {
+            ""
         } else {
-            ("this computer", "; close other programs and open it again")
+            "; close other programs and open it again"
         };
+        let spare = Gigabytes::rounded_down(spare as f64);
         format!("{what} to {bytes} or more, and {who} has {spare} of memory to spare{lever}")
     }
 }
@@ -126,7 +197,7 @@ impl Refusal {
 impl Hani {
     /// What a project read now is held to.
     pub(super) fn read_room(&self) -> ReadRoom {
-        ReadRoom { ceiling: self.ceiling, spare: self.spare }
+        ReadRoom { ceiling: self.ceiling, machine: self.machine }
     }
 }
 
