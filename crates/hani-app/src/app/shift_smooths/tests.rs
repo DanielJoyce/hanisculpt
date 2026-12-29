@@ -183,7 +183,7 @@ fn shift_over_every_insert_and_the_stamp_smooths_at_smooths_own_strength() {
             let mut app = opened();
             mirror(&mut app, way);
             take_up(&mut app, what.0);
-            let (nodes, entries) = (app.doc.node_count(), app.history_stats.undo_entries);
+            let (nodes, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
             let fresh = digest(&app);
             keys(&mut app, true);
             let brush = app.effective_brush();
@@ -195,7 +195,7 @@ fn shift_over_every_insert_and_the_stamp_smooths_at_smooths_own_strength() {
             assert!(same_field(&app, by_the_brush), "{what:?}: not the Smooth brush at its own");
             assert_eq!(app.doc.node_count(), nodes, "{what:?}: something was added");
             assert!(app.waiting_shape().is_none(), "{what:?}: a shape was placed");
-            assert_eq!(app.history_stats.undo_entries, entries + 1, "{what:?}: not one entry");
+            assert_eq!(app.history.stats().undo_entries, entries + 1, "{what:?}: not one entry");
             update(&mut app, Message::Undo);
             assert_eq!(digest(&app), fresh, "{what:?}: the undo did not take the smoothing away");
             assert_eq!(app.doc.node_count(), nodes, "{what:?}: the undo took away a body");
@@ -259,9 +259,9 @@ fn the_pens_smooth_button_smooths_over_an_insert() {
     update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
     take_up(&mut app, InHand::Insert(Insert::Shape(Form::Ball)));
     let nodes = app.doc.node_count();
-    update(&mut app, Message::PenButton(PenButton::Upper, true));
+    update(&mut app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
     drag(&mut app, &across(), 1);
-    update(&mut app, Message::PenButton(PenButton::Upper, false));
+    update(&mut app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Up));
     assert!(same_field(&app, &by_the_brush), "the pen's button did not smooth over the insert");
     assert_eq!(app.doc.node_count(), nodes);
     assert!(app.waiting_shape().is_none());
@@ -296,7 +296,7 @@ fn a_drag_is_what_it_began_as() {
         // Shift let go after the press.
         let mut early = opened();
         take_up(&mut early, what);
-        let entries = early.history_stats.undo_entries;
+        let entries = early.history.stats().undo_entries;
         keys(&mut early, true);
         lay(&mut early, first, rest, false);
         assert!(
@@ -305,7 +305,7 @@ fn a_drag_is_what_it_began_as() {
         );
         assert_eq!(early.doc.node_count(), nodes, "{what:?}: Shift let go mid-drag added a body");
         assert!(early.waiting_shape().is_none(), "{what:?}: a shape was placed");
-        assert_eq!(early.history_stats.undo_entries, entries + 1, "{what:?}: not one entry");
+        assert_eq!(early.history.stats().undo_entries, entries + 1, "{what:?}: not one entry");
     }
 }
 
@@ -394,7 +394,7 @@ fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
         let mut app = opened();
         take_up(&mut app, what);
         let (nodes, entries, fresh) =
-            (app.doc.node_count(), app.history_stats.undo_entries, digest(&app));
+            (app.doc.node_count(), app.history.stats().undo_entries, digest(&app));
         // The drag, ended before its button comes up.
         held(&mut app, &points, 1);
         match how {
@@ -430,7 +430,7 @@ fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
         assert!(same_field(&app, &by_the_brush), "{what:?}, {how:?}: not the Smooth brush's");
         assert_eq!(app.doc.node_count(), nodes, "{what:?}, {how:?}: the Shift drag added a body");
         assert!(app.waiting_shape().is_none(), "{what:?}, {how:?}: a shape was placed");
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "{what:?}, {how:?}: not one entry");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{what:?}, {how:?}: not one entry");
         update(&mut app, Message::Undo);
         assert_eq!(digest(&app), fresh, "{what:?}, {how:?}: one undo is not back to the bit");
     }
@@ -492,7 +492,7 @@ fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
         update(&mut app, Message::Frame);
     }
     let (nodes, entries, before) =
-        (app.doc.node_count(), app.history_stats.undo_entries, digest(&app));
+        (app.doc.node_count(), app.history.stats().undo_entries, digest(&app));
 
     keys(&mut app, true);
     held(&mut app, &across(), 1);
@@ -506,7 +506,7 @@ fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
     assert_eq!(app.doc.node_count(), nodes, "{road}: the Shift drag set a body down");
     assert!(app.waiting_shape().is_none(), "{road}: a shape was placed");
     assert!(app.inserts.press.is_none(), "{road}: the press left behind was kept");
-    assert_eq!(app.history_stats.undo_entries, entries + 1, "{road}: not one entry");
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "{road}: not one entry");
     update(&mut app, Message::Undo);
     assert_eq!(digest(&app), before, "{road}: one undo is not back to the bit");
 }

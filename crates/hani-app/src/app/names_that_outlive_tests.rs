@@ -224,7 +224,7 @@ fn a_shape_placed_is_joined_before_the_workbench() {
         assert_eq!(app.doc.node_count(), 1, "{piece:?}: the shape was left placed");
         assert_eq!(digest(&app), digest(&joined), "{piece:?}: not what the join leaves");
         assert!(app.unsaved, "{piece:?}: a join is something to save");
-        assert_eq!(app.history_stats.undo_entries, 2, "{piece:?}: the shape, and its join");
+        assert_eq!(app.history.stats().undo_entries, 2, "{piece:?}: the shape, and its join");
         update(&mut app, Message::Undo);
         assert_eq!(app.doc.node_count(), 3, "{piece:?}: one undo is not the join's");
     }

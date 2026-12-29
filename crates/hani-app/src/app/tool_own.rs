@@ -24,9 +24,12 @@
 //! or of the stamp's spacing cannot be missed by a handler that forgot;
 //! and before and after a change that must set the new tool's numbers in
 //! the same message (a brush from the palette, a bench's brush taken back:
-//! [`Hani::retool`]). A change of workspace is one such change, and
-//! nothing is settled inside one: it passes through other tools on its
-//! way, and none of them is put away or first brought out (issue 585).
+//! [`Hani::retool`]). A message is one such change, with the messages it
+//! sends itself and with what the mode puts down after it, and nothing is
+//! settled inside one: a change of workspace, a button of the rail and a
+//! part the mode refuses pass through other tools on their way, and none of
+//! them is put away or first brought out (issues 585 and 597). A frame is
+//! not one, since a replay's holds messages of its own.
 //! A brush whose actions make it go by another family is that family's
 //! tool, with that family's numbers, by the same door (issue 578).
 //!
@@ -158,7 +161,8 @@ pub(crate) struct Owned {
     of: Owners,
     /// A handful at most, one for each tool: looked through, not hashed.
     kept: Vec<(Owner, Own)>,
-    /// Within [`Hani::retool`]: nothing is settled until it is done.
+    /// Within [`Hani::retool`], or a message ([`Hani::hold_own`]): nothing
+    /// is settled until it is done.
     held: bool,
 }
 
@@ -320,12 +324,25 @@ impl Hani {
     /// stay the old tool's, and [`Hani::set_own`] changes the new tool's
     /// where they are kept.
     pub(super) fn retool<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
-        self.settle_own();
-        let outer = std::mem::replace(&mut self.owned.held, true);
+        let held = self.hold_own();
         let done = change(self);
-        self.owned.held = outer;
-        self.settle_own();
+        if held {
+            self.let_go_of_own();
+        }
         done
+    }
+
+    /// Begin one change of tool, for [`Hani::let_go_of_own`] to end: true
+    /// if it is this one's to end, and not within another.
+    pub(super) fn hold_own(&mut self) -> bool {
+        self.settle_own();
+        !std::mem::replace(&mut self.owned.held, true)
+    }
+
+    /// End the change of tool begun by [`Hani::hold_own`].
+    pub(super) fn let_go_of_own(&mut self) {
+        self.owned.held = false;
+        self.settle_own();
     }
 
     /// A brush from the palette taken up, the rest of it set: its size,

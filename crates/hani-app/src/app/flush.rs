@@ -354,6 +354,9 @@ impl Hani {
             // `app/mask_ops.rs`
             self.mask_amount_released();
         }
+        // S or U held: the number it moved is the brush's, and is nothing
+        // of the document, but its anchor is. `app/sizing.rs`
+        self.sizing = None;
         // `app/booleans.rs`
         self.boolean_changed(super::BooleanMessage::SoftDone);
         // `app/symmetry_frame.rs`

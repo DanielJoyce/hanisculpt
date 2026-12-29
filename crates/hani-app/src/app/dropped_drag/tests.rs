@@ -228,7 +228,7 @@ fn left(app: &Hani) -> Left {
     Left {
         body: body_bytes(app),
         nodes: app.doc.node_count(),
-        entries: app.history_stats.undo_entries,
+        entries: app.history.stats().undo_entries,
         unsaved: app.unsaved,
     }
 }
@@ -388,10 +388,10 @@ fn nothing_held_reaches_another_sculpt() {
             assert_eq!(app.confirm.is_some(), stroke, "{case}: the card asks about what was kept");
             nothing_is_held(&app, &case);
             if stroke {
-                assert_eq!(app.history_stats.undo_entries, 1, "{case}");
+                assert_eq!(app.history.stats().undo_entries, 1, "{case}");
                 update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
             }
-            assert_eq!(app.history_stats.undo_entries, 0, "{case}");
+            assert_eq!(app.history.stats().undo_entries, 0, "{case}");
             update(&mut app, moved(end()));
             update(&mut app, released());
             settle(&mut app);
@@ -444,8 +444,8 @@ impl By {
             By::Pen => {
                 // Bound without a message, which would end the drag itself.
                 app.pen_buttons.bindings.set(PenButton::Upper, PenAction::Run(action));
-                update(app, Message::PenButton(PenButton::Upper, true));
-                update(app, Message::PenButton(PenButton::Upper, false));
+                update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
+                update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Up));
             }
         }
     }

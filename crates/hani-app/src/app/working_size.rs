@@ -107,7 +107,6 @@ impl Hani {
         // History refers to bricks of a volume that no longer exists, and at a
         // different resolution, so keeping it would splice nonsense back in.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.rebuild_everything_from(drawn);
         self.refresh_detail_advice();
 

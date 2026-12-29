@@ -557,7 +557,7 @@ mod tests {
         use crate::message::WorkbenchMessage;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         app.unsaved = false;
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         let model = app.doc.nodes()[0].id;
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
         update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
@@ -575,7 +575,7 @@ mod tests {
         );
         update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
         assert!(!app.on_the_bench());
-        assert_eq!(app.history_stats.undo_entries, entries, "an entry crossed");
+        assert_eq!(app.history.stats().undo_entries, entries, "an entry crossed");
         assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
         assert_eq!(app.confirm, None, "the close asked about a saved sculpt");
         assert_eq!(app.doc.bool_state(model), BoolState::default());
@@ -587,12 +587,12 @@ mod tests {
     fn the_soft_join_is_set_by_its_slider_in_one_entry() {
         let (mut app, first, _) = two();
         update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, Message::Boolean(BooleanMessage::Soft(first, 1.0)));
         update(&mut app, Message::Boolean(BooleanMessage::Soft(first, 2.5)));
         update(&mut app, Message::Boolean(BooleanMessage::SoftDone));
         assert_eq!(app.doc.bool_state(first).blend, 5);
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "not one entry for the drag");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the drag");
         update(&mut app, Message::Undo);
         assert_eq!(app.doc.bool_state(first).blend, 0);
         assert_eq!(app.doc.bool_state(first).op, BoolOp::Cut, "the undo took the cut as well");

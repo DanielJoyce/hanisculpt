@@ -284,10 +284,10 @@ mod tests {
             let now = middle(&app, *body);
             assert!((now - (*was + step)).length() < 1e-3, "{body:?} went from {was} to {now}");
         }
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, Message::ToolChanged(super::super::Tool::Transform));
         assert!(app.gizmo.is_none());
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "not one entry for the folder");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the folder");
         update(&mut app, Message::Undo);
         for (body, was) in bodies.iter().zip(&before) {
             assert!((middle(&app, *body) - *was).length() < 1e-3, "{body:?} not put back");
