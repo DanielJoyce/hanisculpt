@@ -95,8 +95,7 @@ use glam::{IVec3, Vec3};
 
 use crate::body::{Document, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId, NodeMeta};
 use crate::brick::{
-    BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, Kind, Malformed, NARROW_BAND, OUTSIDE,
-    read_stored,
+    BRICK_DIM, Brick, BrickCoord, INSIDE, Kind, Malformed, NARROW_BAND, OUTSIDE, read_stored,
 };
 use crate::mask::{MaskBrick, MaskField};
 use crate::volume::{Volume, VolumeStats};
@@ -134,24 +133,6 @@ const CONTAINER_VERSION: u16 = 5;
 /// container's. 3 is the first whose dense bricks are packed (issue 674).
 const FIELD_VERSION: u16 = 3;
 
-/// Largest sculpt this will read, as a guard against a corrupt or hostile
-/// header asking for an allocation the machine cannot serve.
-///
-/// Eight gigabytes is far above any real sculpt (the densest measured model,
-/// eleven million triangles at a 0.055 mm voxel, is about 1 GB resident) and
-/// far below anything that would take the process down.
-///
-/// **It is a running DOCUMENT total and not a per-body one.** Checked per body
-/// it would let a file claiming 64 bodies ask for 64 times this, which is the
-/// whole cap gone for the price of one extra node record. The ceiling is
-/// closer than it looks: the 6 GiB the renderer's own guard allows is 49,152
-/// dense bricks, so this count cap sits only 33% above the RAM cap.
-///
-/// Note this is an *absolute* cap and not a compression ratio test. SindriCAD
-/// tried a ratio test and removed it because it fires on legitimately sparse
-/// data, and a narrow band field clamped to ±3 is about as sparse as data gets.
-const MAX_BRICKS: u64 = 8 * 1024 * 1024 * 1024 / BRICK_BYTES as u64;
-
 /// How much system memory the whole DOCUMENT may occupy in voxel data.
 ///
 /// The mesh pool grows itself buffers now, so it is no longer the first thing
@@ -159,17 +140,15 @@ const MAX_BRICKS: u64 = 8 * 1024 * 1024 * 1024 / BRICK_BYTES as u64;
 /// pool and 4.15 GB of RAM. Without this the detail buttons would walk a
 /// machine into swap.
 ///
-/// Matches [`crate::voxelise`]'s own import ceiling, and carries the same
-/// caveat: it is a guess at what a machine can spare, made without asking the
-/// machine. Reading the available memory and taking a fraction of it is the
-/// honest version and is not done.
+/// Matches [`crate::voxelise`]'s own import ceiling. It is the ceiling a
+/// build ships with, and asks the machine nothing: the application has it as
+/// a Preference, and holds what it reads to what the machine can spare as
+/// well (`hani-app`'s `app/read_room.rs`, issue 757).
 ///
-/// **It lives here, beside [`MAX_BRICKS`], rather than in `hani-app` where
-/// it was written.** It was read by exactly one function -- the resample guard
-/// -- so `hani-core` could not reach it, and `hani-core` is where the two
-/// things that have to agree with it now are: [`Document::growth_guard`],
-/// which refuses a body the document has no room for, and the mask field,
-/// whose bytes ride beside the field they mask. CI fails the build if the
+/// **It lives here rather than in `hani-app`**, because `hani-core` is where
+/// the things that have to agree with it are: [`Document::growth_guard`],
+/// which refuses a body the document has no room for, the import, and the
+/// project file's [`MAX_DOCUMENT_BYTES`]. CI fails the build if the
 /// dependency ever runs the other way, so a constant the engine needs cannot
 /// live in the shell.
 ///
@@ -249,9 +228,6 @@ fn checked_distance(value: f32) -> Result<f32> {
     }
     Ok(value)
 }
-
-/// Bytes a dense brick occupies in memory, and the most it does in the file.
-const BRICK_BYTES: usize = BRICK_VOXELS * 4;
 
 /// `mask_flags` bit 0: this body's mask is read inverted.
 ///
@@ -397,20 +373,15 @@ pub enum ProjectError {
         found: f64,
         expected: f64,
     },
-    /// The header asks for more than this will read.
-    TooLarge {
-        bricks: u64,
-        limit: u64,
-    },
     /// The document's bricks pass the memory ceiling: its bodies and masks,
     /// then its paint, then its layers' paint and what they are put together
     /// into, counted up in that order to `bytes`, and `at` the part where the
     /// total passed `limit`. See `project/charge.rs`.
     ///
-    /// Separate from [`ProjectError::TooLarge`], which bounds the field
-    /// stream's *declared count* before a brick of it is read. This one is the
-    /// running total of memory, charged before each brick is allocated, and it
-    /// is what bounds the mask and the paint, whose counts nothing else bounds.
+    /// The one bound on how much a file may hold (issue 666). Each brick is
+    /// charged before it is allocated, and a count a file claims, or the
+    /// length of a section of paint, is held to it before a byte of what it
+    /// counts is read.
     TooMuchData {
         at: Charged,
         bytes: u64,
@@ -658,12 +629,8 @@ pub fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Resu
 
 /// [`write`] under a memory ceiling of `ceiling` bytes in place of
 /// [`MAX_DOCUMENT_BYTES`]: refused, before a byte goes out, where the
-/// document would cost more than that once read back.
-///
-/// The application holds its ceiling as a value so that its tests can make
-/// one small enough to reach (see [`refuse_bytes`] for why the real one
-/// cannot be). Nothing in a shipped build passes anything but
-/// [`MAX_DOCUMENT_BYTES`].
+/// document would cost more than that once read back. The application passes
+/// the one set in Preferences.
 pub fn write_under(
     out: &mut impl Write,
     doc: &Document,
@@ -729,7 +696,7 @@ fn write_head(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Res
 /// Refuse to write a file this build's own reader would refuse.
 ///
 /// **Every one of these was a read-side check only, and that asymmetry is the
-/// bug.** Add bodies over an afternoon, cross the brick cap, press ctrl+S: the
+/// bug.** Add bodies over an afternoon, cross a cap, press ctrl+S: the
 /// write succeeds, the status says "saved", the asterisk clears and the crash
 /// net is deleted -- and reopening the file refuses it. The work is then in a
 /// file nothing will open, with every safety net cleared on the writer's word.
@@ -750,12 +717,9 @@ fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()
     if bodies > MAX_BODIES {
         return Err(ProjectError::TooManyBodies { found: bodies, limit: MAX_BODIES });
     }
-    // The document total, exactly as the reader accumulates it.
-    let bricks: u64 = doc.bodies().map(|(_, volume)| volume.brick_count() as u64).sum();
-    if bricks > MAX_BRICKS {
-        return Err(ProjectError::TooLarge { bricks, limit: MAX_BRICKS });
-    }
-    // And the running BYTE total, which is the one the mask rides in.
+    // And the running total of memory, exactly as the reader accumulates it.
+    // Nothing else bounds how much a document holds: what is in memory under
+    // the ceiling can be saved (issue 666).
     refuse_bytes(doc, ceiling)?;
     Ok(())
 }
@@ -779,7 +743,8 @@ fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()
 /// suite still green. That is the exact shape of the save gate this file's
 /// history is about. `GrowthGuard::of` in `body.rs` is a `#[cfg(test)]`
 /// constructor for the same reason and says so. The application's tests
-/// reach it by [`write_under`] with a ceiling of their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
+/// reach it by [`write_under`] with a ceiling of their own, as a person does
+/// with the one in Preferences.
 fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
     let mut charge = Charge::under(limit);
     let censuses: Vec<(&Volume, VolumeStats)> =
@@ -1205,12 +1170,10 @@ fn read_within(
     // folder declares no stream at all, which is what `kind` is for and why it
     // is refused rather than repaired: a wrong `kind` would misalign every
     // stream after it.
-    let mut total = 0u64;
-    // And `charge`, the running total of memory, which the mask and the
-    // sections after the bodies ride in. Two counters rather than one because
-    // they bound different things: `charge` is memory and is the ceiling the
-    // running application is held to, while `total` bounds a *declared* count
-    // before the stream it describes is entered at all.
+    //
+    // `charge` is the running total of memory, which the masks and the
+    // sections after the bodies ride in, and the one bound there is on what
+    // the file holds.
     let mut loaded: Vec<(NodeMeta, Option<Volume>)> = Vec::with_capacity(rows.len());
     for row in rows {
         if !row.is_body {
@@ -1218,20 +1181,18 @@ fn read_within(
             continue;
         }
         let count = read_u64(input)?;
-        // The running DOCUMENT total, checked before this body's bricks are
-        // touched. A per-body check would let sixty-four bodies ask for
-        // sixty-four times the cap.
+        // The claim, at the least so many bricks can cost, against what the
+        // DOCUMENT has left, before this body's bricks are touched. A
+        // per-body check would let sixty-four bodies ask for sixty-four
+        // times the ceiling.
         //
         // It cannot be a *sum of every count up front*: the counts are
         // interleaved with the streams they describe and the reader never
         // seeks, so a file whose first body alone is legal necessarily gets
-        // that body read before the second count is even visible. What this
-        // does buy is that no body is allocated once the declared total is
-        // past the cap, which is what bounds the damage.
-        total = total.saturating_add(count);
-        if total > MAX_BRICKS {
-            return Err(ProjectError::TooLarge { bricks: total, limit: MAX_BRICKS });
-        }
+        // that body read before the second count is even visible. The claim
+        // allocates nothing by itself, and each brick is charged what it
+        // costs as it arrives.
+        charge.could_hold(BrickOf::Field, count).map_err(|over| over.at(Charged::Bodies))?;
         let mut volume = read_bricks(input, count, header.voxel_size, charge, progress)?;
         // This body's mask, immediately after its bricks and before the next
         // body's count.
@@ -1350,9 +1311,27 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -
 mod tests {
     use super::*;
     use crate::body::NodeId;
-    use crate::brick::{Packs, Stored};
+    use crate::brick::{BRICK_VOXELS, Packs, Stored};
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
-    use crate::testing::{Noise, assert_same_bytes};
+    use crate::testing::{Noise, assert_same_bytes, solid_bricks};
+
+    /// Bytes a dense brick occupies in memory, and the most it does in the file.
+    const BRICK_BYTES: usize = BRICK_VOXELS * 4;
+
+    /// The bricks' refusal for a claim of `count` of them over `charged` bytes
+    /// charged already: at the bodies, at the least they can cost.
+    #[track_caller]
+    fn assert_claim_refused(read: Result<(Document, ProjectState)>, charged: u64, count: u64) {
+        match read {
+            Err(ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit }) => {
+                let least = count.saturating_mul(BrickOf::Field.bytes(false));
+                assert_eq!(bytes, charged.saturating_add(least));
+                assert_eq!(limit, MAX_DOCUMENT_BYTES);
+            }
+            Ok(_) => panic!("a claim of {count} bricks was accepted"),
+            Err(other) => panic!("expected the ceiling's refusal, got {other:?}"),
+        }
+    }
 
     fn sculpted() -> Volume {
         let mut volume = Volume::new(0.5);
@@ -1632,14 +1611,7 @@ mod tests {
 
         let mut absurd = bytes.clone();
         absurd[count_at..count_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-        match read(&mut absurd.as_slice()) {
-            Err(ProjectError::TooLarge { bricks, limit }) => {
-                assert_eq!(bricks, u64::MAX);
-                assert_eq!(limit, MAX_BRICKS);
-            }
-            Ok(_) => panic!("an absurd brick count was accepted"),
-            Err(other) => panic!("expected a size refusal, got {other:?}"),
-        }
+        assert_claim_refused(read(&mut absurd.as_slice()), 0, u64::MAX);
     }
 
     #[test]
@@ -2821,10 +2793,11 @@ mod tests {
         assert_eq!(progress.repairs, 0);
     }
 
-    /// The brick cap is a DOCUMENT total. Checked per body it would let a file
-    /// claiming sixty-four bodies ask for sixty-four times the cap.
+    /// A claim is held to what the DOCUMENT has left. Checked per body it
+    /// would let a file claiming sixty-four bodies ask for sixty-four times
+    /// the ceiling.
     #[test]
-    fn the_brick_cap_is_a_document_total_and_not_a_per_body_one() {
+    fn a_claimed_count_is_held_to_what_the_document_has_left() {
         let mut doc = Document::from_volume(one_brick(BrickCoord::new(0, 0, 0), INSIDE));
         doc.add_body("Body 2", one_brick(BrickCoord::new(1, 1, 1), OUTSIDE));
         let mut bytes = Vec::new();
@@ -2839,19 +2812,16 @@ mod tests {
             1,
             "the second body's brick count is not where this test thinks it is"
         );
-        // A count that is legal on its own -- it is exactly the cap -- and puts
-        // the document one brick past it.
-        bytes[second_count_at..second_count_at + 8].copy_from_slice(&MAX_BRICKS.to_le_bytes());
+        // A count that is legal on its own, the most the ceiling could hold,
+        // and past it with the first body's one brick.
+        let each = BrickOf::Field.bytes(false);
+        let most = MAX_DOCUMENT_BYTES / each;
+        bytes[second_count_at..second_count_at + 8].copy_from_slice(&most.to_le_bytes());
+        assert!(Charge::document().could_hold(BrickOf::Field, most).is_ok());
 
         let mut progress = Progress::default();
-        match read_reporting(&mut bytes.as_slice(), &mut progress) {
-            Err(ProjectError::TooLarge { bricks, limit }) => {
-                assert_eq!(bricks, MAX_BRICKS + 1);
-                assert_eq!(limit, MAX_BRICKS);
-            }
-            Ok(_) => panic!("a document past the cap was accepted"),
-            Err(other) => panic!("expected a size refusal, got {other:?}"),
-        }
+        let read = read_reporting(&mut bytes.as_slice(), &mut progress);
+        assert_claim_refused(read, each, most);
         assert_eq!(
             progress.bricks, 1,
             "the refusal came after the second body's bricks had been read, not before"
@@ -2860,64 +2830,41 @@ mod tests {
 
     /// A hostile file's claim is bounded before it decides an allocation.
     ///
-    /// Sixty-four bodies of sixty-five thousand bricks is half a terabyte of
-    /// claim in a hundred and seventy bytes of header. Note what the reader can
-    /// and cannot do about it: the counts are interleaved with the streams they
-    /// describe and it never seeks, so it cannot sum them up front. What it can
-    /// do -- and does -- is refuse the moment the running total passes the cap,
-    /// before the body that pushed it over is allocated at all.
+    /// Sixty-four ceilings' worth of bricks, claimed in eight bytes. Note what the reader can and cannot do about
+    /// it: the counts are interleaved with the streams they describe and it
+    /// never seeks, so it cannot sum them up front. What it can do -- and does
+    /// -- is refuse a claim the moment it is past what is left, before the
+    /// body that makes it is allocated at all.
     #[test]
     fn a_hostile_brick_claim_is_refused_before_any_allocation() {
         let records: Vec<Record> =
             (1..=MAX_BODIES as u32).map(|id| Record::body(id, "Body")).collect();
         let mut bytes = crafted(0, &records);
-        let claim = MAX_BODIES as u64 * MAX_BRICKS;
+        let claim = MAX_BODIES as u64 * (MAX_DOCUMENT_BYTES / BrickOf::Field.bytes(false));
         let at = record_at(records.len());
         bytes[at..at + 8].copy_from_slice(&claim.to_le_bytes());
 
         let mut progress = Progress::default();
-        match read_reporting(&mut bytes.as_slice(), &mut progress) {
-            Err(ProjectError::TooLarge { bricks, limit }) => {
-                assert_eq!(bricks, claim);
-                assert_eq!(limit, MAX_BRICKS);
-            }
-            Ok(_) => panic!("a claim of {claim} bricks was accepted"),
-            Err(other) => panic!("expected a size refusal, got {other:?}"),
-        }
+        assert_claim_refused(read_reporting(&mut bytes.as_slice(), &mut progress), 0, claim);
         assert_eq!(progress.bricks, 0, "a brick was read before the claim was refused");
         assert_eq!(progress.nodes, MAX_BODIES as u32, "the table itself parsed");
     }
 
-    /// **The cap is enforced on the WRITE side too, and it was not before.**
-    ///
-    /// Add bodies over an afternoon, cross the cap, press ctrl+S: the write
-    /// succeeded, the status said "saved", the asterisk cleared and
-    /// `clear_autosave` deleted the crash net -- and reopening the file refused
-    /// it. Never let this build write a file this build will not read.
+    /// Issue 666: how many bricks a document has is nothing to refuse it by.
+    /// More of them than the count that was refused before (65,536), over two
+    /// bodies, each a map entry and no more, are written and read back.
     #[test]
-    fn a_document_past_the_brick_cap_is_refused_by_the_writer_as_well() {
-        // Split across two bodies, so this also pins the write-side check as a
-        // document total: neither body is anywhere near the cap alone.
-        let each = MAX_BRICKS / 2 + 1;
-        let mut first = Volume::new(0.5);
-        let mut second = Volume::new(0.5);
-        for index in 0..each as i32 {
-            first.insert_brick(BrickCoord::new(index, 0, 0), Brick::Uniform(OUTSIDE));
-            second.insert_brick(BrickCoord::new(index, 1, 0), Brick::Uniform(OUTSIDE));
-        }
-        let mut doc = Document::from_volume(first);
-        doc.add_body("Body 2", second);
+    fn a_document_of_very_many_bricks_is_written_and_read_back() {
+        let mut doc = Document::from_volume(solid_bricks(0.5, 41));
+        doc.add_body("Body 2", solid_bricks(0.5, 12));
 
         let mut bytes = Vec::new();
-        match write(&mut bytes, &doc, &ProjectState::default()) {
-            Err(ProjectError::TooLarge { bricks, limit }) => {
-                assert_eq!(bricks, each * 2);
-                assert_eq!(limit, MAX_BRICKS);
-            }
-            Ok(()) => panic!("an oversized document was written, and could not be read back"),
-            Err(other) => panic!("expected a size refusal, got {other:?}"),
+        write(&mut bytes, &doc, &ProjectState::default()).expect("far under the ceiling");
+        let (back, _) = read(&mut bytes.as_slice()).expect("what was written is read");
+        assert_eq!(back.body_count(), 2);
+        for ((_, wrote), (_, read)) in doc.bodies().zip(back.bodies()) {
+            assert_same_bricks(wrote, read);
         }
-        assert!(bytes.is_empty(), "a refused write left a partial file behind");
     }
 
     // ------------------------------------------------------- the mask stream
@@ -3516,11 +3463,22 @@ mod tests {
     fn a_length_past_its_cap_is_refused_before_it_is_read() {
         let plain = sectioned().plain;
         for section in sections::every() {
-            for length in [section.cap() + 1, u64::MAX] {
+            let cap = section.cap();
+            // Nothing but the ceiling bounds the paint: past it, the least
+            // that is refused is `charge_tests.rs`'s.
+            let past = cap.unwrap_or(2 * MAX_DOCUMENT_BYTES) + 1;
+            for length in [past, u64::MAX] {
                 let bytes = with_section(plain.clone(), section.tag(), length, &[]);
                 match read(&mut bytes.as_slice()) {
-                    Err(ProjectError::SectionTooLong { section: got, length: claimed, cap }) => {
-                        assert_eq!((got, claimed, cap), (section, length, section.cap()));
+                    Err(ProjectError::SectionTooLong {
+                        section: got,
+                        length: claimed,
+                        cap: said,
+                    }) => {
+                        assert_eq!((got, claimed, Some(said)), (section, length, cap));
+                    }
+                    Err(ProjectError::TooMuchData { at, limit, .. }) if cap.is_none() => {
+                        assert_eq!((at, limit), (Charged::Section(section), MAX_DOCUMENT_BYTES));
                     }
                     Ok(_) => panic!("{section:?}: a length of {length} was read"),
                     Err(other) => panic!("{section:?}, {length}: got {other:?}"),
@@ -3550,7 +3508,7 @@ mod tests {
         }
         // And a length that claims more than the file holds, at its cap.
         let section = Section::References;
-        let bytes = with_section(plain, section.tag(), section.cap(), &[1, 2, 3]);
+        let bytes = with_section(plain, section.tag(), section.cap().expect("a cap"), &[1, 2, 3]);
         assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::Truncated)));
     }
 

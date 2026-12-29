@@ -13,21 +13,13 @@ use super::{
     read_within, refuse_bytes, write,
 };
 use crate::body::Document;
-use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::brick::BrickCoord;
 use crate::mask::MaskBrick;
-use crate::paint::field::{PaintBrick, PaintField};
-use crate::paint::layer_file;
-use crate::paint::layers::{Blend, LayerMeta, LayerState};
+use crate::paint::field::PaintBrick;
+use crate::paint::layers::{Blend, LayerMeta};
 use crate::testing::Noise;
+use crate::testing::sections::{RUNS, UNIFORM, layers_section, paint_section, with};
 use crate::volume::Volume;
-
-/// The bytes of a run-length paint brick: one run of one paint over the
-/// whole brick. 23 bytes with its coordinate, and 131,072 once read.
-const RUNS: u8 = 1;
-/// The bytes of a uniform paint brick: one paint. 17 bytes with its
-/// coordinate, a map entry once read, and a brick of 131,072 once a stack
-/// is put together over it.
-const UNIFORM: u8 = 0;
 
 /// A body of a few bricks, to hang sections on.
 fn small_doc() -> Document {
@@ -47,50 +39,6 @@ fn read_under(bytes: &[u8], limit: u64) -> (Result<(Document, ProjectState)>, u6
     let mut charge = Charge::under(limit);
     let read = read_within(&mut &bytes[..], &mut Progress::default(), &mut charge);
     (read, charge.total())
-}
-
-/// A paint section in the shape the review of pull request 521 read: for
-/// each field, that many bricks of `kind`, at coordinates of their own.
-fn paint_section(fields: &[usize], kind: u8) -> Vec<u8> {
-    let mut out = (fields.len() as u32).to_le_bytes().to_vec();
-    for &bricks in fields {
-        out.extend((bricks as u32).to_le_bytes());
-        for index in 0..bricks as i32 {
-            for component in [index % 16, index / 16 % 16, index / 256] {
-                out.extend(component.to_le_bytes());
-            }
-            out.push(kind);
-            if kind == RUNS {
-                out.extend(1_u32.to_le_bytes());
-                out.extend((BRICK_VOXELS as u16).to_le_bytes());
-            }
-            out.extend([200, 30, 20, 255]);
-        }
-    }
-    out
-}
-
-/// A layers' section for one body: a stack of plain layers, `paint` the
-/// paint section of one field a layer.
-fn layers_section(layers: usize, paint: &[u8]) -> Vec<u8> {
-    let metas = (0..layers).map(|id| LayerMeta::plain(id as u32, "Layer")).collect();
-    let fields = vec![PaintField::default(); layers];
-    let mut out = layer_file::encode(&[Some(LayerState { metas, fields, active: 0 })])
-        .expect("a stack is a section");
-    // Its paint is empty, written as a length of nothing: put this in its
-    // place.
-    out.truncate(out.len() - 8);
-    out.extend((paint.len() as u64).to_le_bytes());
-    out.extend(paint);
-    out
-}
-
-/// `bytes` with a section on the end.
-fn with(mut bytes: Vec<u8>, section: Section, body: &[u8]) -> Vec<u8> {
-    bytes.extend(section.tag());
-    bytes.extend((body.len() as u64).to_le_bytes());
-    bytes.extend(body);
-    bytes
 }
 
 /// What the document's bodies cost, which every limit below starts from.

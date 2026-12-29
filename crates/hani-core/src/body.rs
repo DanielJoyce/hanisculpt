@@ -2271,6 +2271,14 @@ impl Gigabytes {
         const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
         Self((bytes / GIGABYTE * 10.0).ceil() / 10.0 * GIGABYTE)
     }
+
+    /// `bytes` rounded DOWN to the tenth of a gigabyte, for a room that a
+    /// size [`Gigabytes::rounded_up`] is past: worded side by side the two
+    /// never read as one number.
+    pub fn rounded_down(bytes: f64) -> Self {
+        const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
+        Self((bytes / GIGABYTE * 10.0).floor() / 10.0 * GIGABYTE)
+    }
 }
 
 impl std::fmt::Display for Gigabytes {

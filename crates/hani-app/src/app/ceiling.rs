@@ -50,6 +50,15 @@
 //! copied or set down, a resample, a gizmo's bake and a whole mask; what any
 //! other adds is seen by the next one.
 //!
+//! # What is opened
+//!
+//! The ceiling is what a person allows and says nothing of what the machine
+//! has left. So a project read whole is held to what can be spared at that
+//! moment too, by one door every road of opening goes through
+//! (`app/read_room.rs`, issue 757). How many bricks a document has is asked
+//! by nobody: what a brick costs is charged, and what is under the ceiling
+//! in memory is saved and opened again (issue 666).
+//!
 //! # A ceiling set under the document in hand
 //!
 //! Nothing is lost: the document stays as it is. What would add to it and

@@ -336,7 +336,8 @@ impl Hani {
     /// A net this build refuses is settled before anything else can happen,
     /// as one refused at start-up is: set aside, or left and written beside.
     /// The next autosave would otherwise write the document on screen over
-    /// the only copy.
+    /// the only copy. One there is no memory for is not refused in that
+    /// sense: it is left as it stands and offered still (issue 757).
     ///
     /// The net recovered is this session's from now on: the autosave writes
     /// there, and the save that follows takes it away (issue 558), the
@@ -353,6 +354,16 @@ impl Hani {
                 // One that did not open is looked at again: gone is not
                 // refused, and there is nothing then to keep.
                 let found = match refused {
+                    // Nothing is wrong with it: it stays at its name, where
+                    // nothing writes, and is offered again.
+                    NotOpened::NoRoom => {
+                        self.status = said_with_what_stands(
+                            &std::mem::take(&mut self.status),
+                            false,
+                            &self.net,
+                        );
+                        return;
+                    }
                     NotOpened::Unreadable => Found::Refused(Why::WillNotRead),
                     NotOpened::Unopenable => super::net::look(&path),
                 };
@@ -450,16 +461,13 @@ impl Hani {
                 return Err(NotOpened::Unopenable);
             }
         };
-        hani_core::project::read_under(&mut reader, self.ceiling).map_err(|error| {
+        self.read_room().read(&mut reader).map_err(|refused| {
             // The message says what was expected as well as what was found,
             // because "a file from a different build" and "a partial
             // download" look identical without it.
-            self.status = format!(
-                "could not read {}: {}",
-                crate::files::shown_path(path),
-                super::refused_project::words(&error)
-            );
-            NotOpened::Unreadable
+            self.status =
+                format!("could not read {}: {}", crate::files::shown_path(path), refused.words());
+            if refused.for_want_of_memory() { NotOpened::NoRoom } else { NotOpened::Unreadable }
         })
     }
 
@@ -774,6 +782,10 @@ pub(super) enum NotOpened {
     Unopenable,
     /// It was opened and this build refused what it holds.
     Unreadable,
+    /// It was opened and there is no memory for it, by the ceiling or by
+    /// what the machine can spare: nothing is known to be wrong with it, and
+    /// it opens when there is room.
+    NoRoom,
 }
 
 /// `done`, that the autosave came on if it did, and that another net is

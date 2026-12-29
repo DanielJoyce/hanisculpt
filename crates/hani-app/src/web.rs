@@ -209,16 +209,40 @@ pub fn memory() -> Option<u64> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use sysinfo::{MemoryRefreshKind, RefreshKind, System};
         static HAS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-        let has = *HAS.get_or_init(|| {
-            System::new_with_specifics(
-                RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
-            )
-            .total_memory()
-        });
+        let has = *HAS.get_or_init(|| machine_memory().total_memory());
         (has > 0).then_some(has)
     }
+}
+
+/// How many bytes of memory could be had now without taking any from another
+/// program, asked afresh each time: natively what the machine says is
+/// available (`sysinfo`), so what this application holds is out of it
+/// already; in a browser the address space less what the page's memory has
+/// grown to. That memory never shrinks, and what was freed in it can be used
+/// again, so there the answer is the least there is. `None` where the
+/// platform does not say. What a project is held to as it is opened
+/// (`app/read_room.rs`).
+pub fn spare_memory() -> Option<u64> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        const PAGE: u64 = 64 << 10;
+        Some((4u64 << 30).saturating_sub(core::arch::wasm32::memory_size::<0>() as u64 * PAGE))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let spare = machine_memory().available_memory();
+        (spare > 0).then_some(spare)
+    }
+}
+
+/// The machine's memory as it stands now.
+#[cfg(not(target_arch = "wasm32"))]
+fn machine_memory() -> sysinfo::System {
+    use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+    System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+    )
 }
 
 /// A name for a sculpt saved before it was given one: the date and time.

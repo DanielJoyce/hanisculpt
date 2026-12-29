@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::adding::{AT_ITS_LARGEST, DRAG_FURTHER, ONLY_LOWERS, PLACED, TURNED_ONLY_RAISES};
 use crate::app::maps::{self, MapOf};
+use crate::app::test_support::{charged, with_ceiling};
 use crate::message::{
     AddMessage, MeasureMessage, PointerButton, PointerEvent, SmoothBodyMessage, StudioMessage,
 };
@@ -827,6 +828,25 @@ fn take(app: &mut Hani, step: &Step) {
     }
 }
 
+/// The drag the property below is kept from drawing at its worst: from beside
+/// the middle of the scale handle as far as it draws. Under the room that
+/// test gives, the body is no more than about twice its size after it.
+#[test]
+fn a_drag_of_the_scale_handle_in_a_small_document_is_a_small_job() {
+    let mut app = app();
+    let room = 4 * charged(&app);
+    with_ceiling(&mut app, room);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    let gizmo = app.gizmo.expect("Transform puts the handles up");
+    assert!(gizmo.max_scale > 1.0 && gizmo.max_scale < 2.0, "{}", gizmo.max_scale);
+    let from = MIDDLE + Vector::new(3.0, 0.0);
+    take(&mut app, &Step::Drag(from, Vector::new(120.0, 120.0)));
+    let scale = app.gizmo.expect("still up").placement.scale.max_element();
+    assert!(scale > 1.0, "the drag did not catch the handle that scales: {}", app.status);
+    assert!(scale <= gizmo.max_scale + 1.0e-3, "scaled to {scale}");
+    assert!(charged(&app) <= room, "the document came to {} of {room}", charged(&app));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
@@ -840,6 +860,14 @@ proptest! {
         steps in proptest::collection::vec(any_step(), 0..10),
     ) {
         let mut app = app();
+        // Room for four of the starting ball. A drag drawn in Transform may
+        // catch the handle that scales the body, which is let go as far as
+        // the document has room for, up to twenty times, and that is minutes
+        // of work and nothing this test asks about. So it is a small document
+        // the steps are drawn over, and not the drags that are cut short
+        // (issue 666).
+        let room = 4 * charged(&app);
+        with_ceiling(&mut app, room);
         for step in &steps {
             let prompted = app.prompt().is_some() && !app.status_shown().1;
             take(&mut app, step);
