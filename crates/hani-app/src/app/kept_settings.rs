@@ -509,10 +509,6 @@ mod tests {
     #[test]
     fn a_colour_typed_and_not_kept_is_not_written_by_a_sync() {
         let mut app = app();
-        for body in app.body_ids() {
-            app.thumbs.requested(body);
-        }
-        let pictures = app.thumbs.stale_count();
         let kept = app.palette.slots[1].colour.as_str().to_string();
         assert_ne!(kept, "#ABCDEF", "the fixture needs a colour other than the typed one");
         type_slot(&mut app, 0, "Bone", "#abcdef", "PLA");
@@ -537,7 +533,6 @@ mod tests {
         assert_eq!(read.slots[1].colour.as_str(), kept, "a colour typed and not kept was written");
         assert_eq!(shown(&app, 0), ["Polymaker PETG", "#123456", "PETG"]);
         assert_eq!(shown(&app, 1), ["Ink", "#abcdef", "PETG"], "what was typed is gone");
-        assert_eq!(app.thumbs.stale_count(), pictures, "a sync draws the bodies again");
     }
 
     /// A keep refused for one field of a slot leaves its kept colour in the

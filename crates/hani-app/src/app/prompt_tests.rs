@@ -48,14 +48,18 @@ fn new_forgets_the_file_the_last_sculpt_came_from() {
 
 /// File > New leaves nothing of the last sculpt on the screen: its last
 /// words, the view of it, how close the view may come, what its size means
-/// for a print and the ring on its surface are all the new ball's (issue
-/// 672).
+/// for a print, the ring on its surface and the plane of a mirror are all
+/// the new ball's (issue 672).
 #[test]
 fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     let mut app = with_ball(10.0);
     resampled_to(&mut app, 0.5);
+    update(&mut app, Message::SymmetryAxisToggled(hani_core::MirrorAxis::X));
+    // Sized to the model, so the ring is another once the ball is meshed.
+    app.dynamic_radius = true;
     let moved = PointerEvent::Moved { position: centre_of_viewport(), size: SIZE };
-    update(&mut app, Message::Pointer(moved));
+    // A move by message waits for the next frame.
+    app.on_pointer(moved);
     assert!(app.hover.is_some(), "the pointer is not over the model");
     app.camera.distance *= 1.5;
     app.camera.yaw += 1.0;
@@ -64,10 +68,13 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     app.unsaved = false;
     let ring = |app: &Hani| {
         let drawn = app.shared.overlay_snapshot();
-        drawn.lines.iter().map(|vertex| vertex.position).collect::<Vec<_>>()
+        let drawn = drawn.lines.iter().chain(&drawn.surfaces);
+        drawn.map(|vertex| vertex.position).collect::<Vec<_>>()
     };
     let was = ring(&app);
     assert!(!was.is_empty(), "no ring to be left behind");
+    let planes = |app: &Hani| app.shared.overlay_snapshot().surfaces.len();
+    assert!(planes(&app) > 0, "no mirror plane to be left behind");
 
     update(&mut app, Message::NewSculpt);
     assert_eq!(app.status, "");
@@ -78,6 +85,7 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
         told.set_lattice(app.doc.voxel_size(), 1.0);
         told.min_distance()
     });
+    assert_eq!(planes(&app), 0, "the last sculpt's mirror is drawn");
     let (advice, drawn) = (app.detail_advice.clone(), ring(&app));
     app.refresh_detail_advice();
     assert_eq!(advice, app.detail_advice, "what is said is of the last sculpt");

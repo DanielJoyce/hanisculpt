@@ -63,8 +63,11 @@ pub use replacing::{
     sweep_at_start, takes_a_part, write_replacing,
 };
 
+/// A picked file's bytes, or why there are none.
+type PickedBytes = Result<Vec<u8>, Refused>;
+
 /// Picked files not yet read, by name. A few at most, and usually one.
-static HELD: Mutex<Vec<(PathBuf, Result<Vec<u8>, Refused>)>> = Mutex::new(Vec::new());
+static HELD: Mutex<Vec<(PathBuf, PickedBytes)>> = Mutex::new(Vec::new());
 
 /// Keep a picked file's bytes under its name until it is read, and return
 /// the name to pass on as its path. A second file of the same name replaces
@@ -75,7 +78,7 @@ pub fn hold(name: &str, bytes: Vec<u8>) -> PathBuf {
 
 /// [`hold`], for a picked file that may have been refused: whoever reads
 /// it by the name is told why, as of a file on disk that will not open.
-fn hold_read(name: &str, read: Result<Vec<u8>, Refused>) -> PathBuf {
+fn hold_read(name: &str, read: PickedBytes) -> PathBuf {
     let path = PathBuf::from(name);
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     held.retain(|(existing, _)| existing != &path);

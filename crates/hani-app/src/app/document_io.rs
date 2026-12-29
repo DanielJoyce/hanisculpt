@@ -25,19 +25,17 @@ impl Hani {
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
+        // Told how large a voxel is, and published, by the rebuild below.
         self.camera = self.framed(Vec3::ZERO, radius_mm);
-        // `framing` leaves the default lattice behind, and the floor is a
-        // number of voxels, so it has to be told the real one.
-        self.refresh_camera_lattice();
         self.project_path = None;
         // A new sculpt starts with no pictures and no floor. See
         // `app/references.rs`.
         self.adopt_references(hani_core::reference::References::default());
         self.unsaved = false;
         self.status = String::new();
-        self.publish_camera();
         self.rebuild_everything();
         self.refresh_detail_advice();
+        // After the rebuild, which sizes a Dynamic brush to the new model.
         self.refresh_overlay();
     }
 

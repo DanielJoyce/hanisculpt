@@ -638,7 +638,7 @@ mod through_the_application {
             let all = app.painting.decal.built_ins().iter().chain(&app.painting.decal.own);
             all.clone().find(|held| held.name == name).expect(name).paints.clone()
         };
-        let mut app = start();
+        let app = start();
         let directory = app.painting.decal.directory.clone().expect("a folder for decals");
         std::fs::create_dir_all(&directory).expect("the folder");
         let two = image::RgbaImage::from_fn(8, 8, |x, _| {

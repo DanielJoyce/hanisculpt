@@ -230,8 +230,9 @@ mod tests {
         update(&mut app, Message::Deform(DeformMessage::Applied));
         assert!(app.status.starts_with("bent"), "{}", app.status);
         screen.draws(&mut app, "a bend");
-        let differs =
-            |volume| hani_core::testing::voxels_that_differ(volume, app.doc.active_volume()).0;
+        let differs = |volume: &hani_core::Volume| {
+            hani_core::testing::voxels_that_differ(volume, app.doc.active_volume()).0
+        };
         assert!(differs(&bent) > 0, "a bend leaves a distance as it is");
         bent.redistance().expect("a bend changes how steep the field is");
         assert_eq!(differs(&bent), 0, "the bent field is no distance");
