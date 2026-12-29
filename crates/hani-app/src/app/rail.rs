@@ -70,17 +70,19 @@ impl Hani {
                 app.update(Message::ToolChanged(Tool::Sculpt))
             }
         };
-        // Measuring is put down by any other button, as Escape puts it down.
-        let mut measuring = iced::Task::none();
-        if chosen != Rail::Measure && self.measure.armed {
-            measuring = self.update(Message::Measure(crate::message::MeasureMessage::Armed(false)));
+        // Measuring is put down by any other button. A button that is a
+        // change of tool leaves it to that, which has to see what is over the
+        // tool it is given (`Message::ToolChanged`).
+        if matches!(chosen, Rail::Brush | Rail::Place | Rail::Move | Rail::Paint | Rail::Look) {
+            self.put_measuring_down();
         }
-        let task = match chosen {
+        match chosen {
             Rail::Measure => {
                 // Print has nothing in hand under Measure, as it has
                 // nothing in hand without it: the brush put in hand there
                 // came back with Print, and the Space card said DRAW (the
                 // review of pull request 352, T3).
+                let arming = !self.measure.armed;
                 let task = if self.desk.now.holds(Tool::Look) {
                     if self.tool == Tool::Look {
                         iced::Task::none()
@@ -90,12 +92,10 @@ impl Hani {
                 } else {
                     to_sculpt(self)
                 };
-                return iced::Task::batch([
+                iced::Task::batch([
                     task,
-                    self.update(Message::Measure(crate::message::MeasureMessage::Armed(
-                        !self.measure.armed,
-                    ))),
-                ]);
+                    self.update(Message::Measure(crate::message::MeasureMessage::Armed(arming))),
+                ])
             }
             Rail::Place => {
                 let task = to_sculpt(self);
@@ -110,10 +110,17 @@ impl Hani {
                 // Back from Move or Paint to the brush that was in hand when
                 // the rail left it, whole, or the palette's first if there
                 // was none. See `app/brush_in_hand.rs`.
-                if matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint) {
+                if self.away_from_the_brush() {
                     let again = match self.rail_last_brush.clone() {
-                        Some((held, part)) => self.take_up_again(&held, part),
-                        None => self.update(Message::Studio(StudioMessage::PresetChosen(0))),
+                        (Some(held), part) => self.take_up_again(&held, part),
+                        (None, part) => {
+                            let first = Message::Studio(StudioMessage::PresetChosen(0));
+                            let first = self.update(first);
+                            if part.is_some() {
+                                self.add_changed(crate::message::AddMessage::Chosen(part));
+                            }
+                            first
+                        }
                     };
                     return iced::Task::batch([task, again]);
                 }
@@ -123,10 +130,20 @@ impl Hani {
                 // The shaping bench's brush in hand is kept, whole, for the
                 // Brush button to take up again. Paint's own brush is
                 // Paint's to keep (`app/brush_in_hand.rs`).
-                if !matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint)
+                if !self.away_from_the_brush()
                     && self.bench() == super::picture_in_hand::Bench::Shaping
                 {
-                    self.rail_last_brush = Some((self.brush_under(), self.inserts.what));
+                    // A part taken up again over Move or Paint has that
+                    // under it, which is no brush to come back to: the one
+                    // kept before it stays, now under this part.
+                    let under = self.brush_under();
+                    let held = if matches!(under.kind, BrushKind::Move | BrushKind::Paint) {
+                        let was = self.rail_last_brush.0.take();
+                        was.map(|was| super::brush_in_hand::Held { from: under.from, ..was })
+                    } else {
+                        Some(under)
+                    };
+                    self.rail_last_brush = (held, self.inserts.what);
                 }
                 let task = to_sculpt(self);
                 let kind = if chosen == Rail::Move { BrushKind::Move } else { BrushKind::Paint };
@@ -139,34 +156,20 @@ impl Hani {
             }
             Rail::Mask => self.update(Message::ToolChanged(Tool::Mask)),
             Rail::Transform => {
-                // The part in hand is put down for the gizmo, and kept for
-                // Place to take up again.
-                let mut put_down = iced::Task::none();
-                if self.inserting() {
-                    self.desk.memory[crate::message::Workspace::Transform as usize].insert =
-                        self.inserts.what;
-                    put_down = self.update(Message::Add(crate::message::AddMessage::Chosen(None)));
-                }
-                iced::Task::batch([put_down, self.update(Message::ToolChanged(Tool::Transform))])
+                self.put_the_part_down_for_a_tool();
+                self.update(Message::ToolChanged(Tool::Transform))
             }
             Rail::Cut => self.update(Message::ToolChanged(Tool::Cut)),
             Rail::Part => {
                 // Transform's alone; the rail of no other has it, and a
                 // message from elsewhere is refused (`Workspace::allows`).
                 if self.desk.now != crate::message::Workspace::Transform {
-                    return measuring;
+                    return iced::Task::none();
                 }
-                // The part in hand is put down for Part, as for the gizmo,
-                // and kept for Place to take up again: Part with a part in
-                // hand would otherwise be Place again at once
-                // (`keep_to_the_mode` lights Place over it).
-                let mut put_down = iced::Task::none();
-                if self.inserting() {
-                    self.desk.memory[crate::message::Workspace::Transform as usize].insert =
-                        self.inserts.what;
-                    put_down = self.update(Message::Add(crate::message::AddMessage::Chosen(None)));
-                }
-                iced::Task::batch([put_down, self.update(Message::ToolChanged(Tool::Part))])
+                // Part with a part in hand would otherwise be Place again at
+                // once (`keep_to_the_mode` lights Place over it).
+                self.put_the_part_down_for_a_tool();
+                self.update(Message::ToolChanged(Tool::Part))
             }
             // Print's nothing in hand: never on a rail, lit when nothing else
             // is (`Workspace::first_tool`).
@@ -177,8 +180,23 @@ impl Hani {
                     self.update(Message::ToolChanged(Tool::Look))
                 }
             }
-        };
-        iced::Task::batch([measuring, task])
+        }
+    }
+
+    /// Whether Move or Paint is in hand, and not a part over it, which is
+    /// the Brush button's own ([`Hani::rail_lit`]).
+    fn away_from_the_brush(&self) -> bool {
+        !self.inserting() && matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint)
+    }
+
+    /// The part in hand in Transform put down for another of its tools (the
+    /// gizmo, Part, the revolve's axis), and kept for Place to take up again.
+    pub(super) fn put_the_part_down_for_a_tool(&mut self) {
+        if self.inserting() {
+            self.desk.memory[crate::message::Workspace::Transform as usize].insert =
+                self.inserts.what;
+            self.add_changed(crate::message::AddMessage::Chosen(None));
+        }
     }
 
     /// The Cut button's tip: Sculpt's cut carves, and that is all it does

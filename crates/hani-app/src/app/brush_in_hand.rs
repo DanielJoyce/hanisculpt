@@ -349,7 +349,12 @@ impl Hani {
     /// Sculpt's to take up on the way back. Called after `PresetChosen`.
     pub(super) fn part_follows_the_brush(&mut self) {
         if self.desk.now != Workspace::Sculpt && self.bench() == Bench::Shaping {
-            self.desk.memory[Workspace::Sculpt as usize].insert = self.inserts.what;
+            let sculpts = &mut self.desk.memory[Workspace::Sculpt as usize];
+            sculpts.insert = self.inserts.what;
+            // With no part, Transform's setup is its own still.
+            if self.inserts.what.is_some() {
+                sculpts.setup = self.inserts.part_setup();
+            }
         }
     }
 }

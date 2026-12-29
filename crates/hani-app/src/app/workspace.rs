@@ -37,6 +37,9 @@ pub(super) struct Memory {
     pub rail: Option<Rail>,
     /// The thing to add that was in hand in Transform.
     pub insert: Option<super::Insert>,
+    /// How that part goes on, of Transform's and of Sculpt's: each its own
+    /// (issue 332).
+    pub setup: super::adding::PartSetup,
     pub tab: DockTab,
     pub expanded: [bool; PanelSection::ALL.len()],
 }
@@ -49,6 +52,7 @@ impl Memory {
         Self {
             rail: None,
             insert: None,
+            setup: super::adding::PartSetup::default(),
             tab: DockTab::Pick,
             expanded: PanelSection::ALL.map(|which| which.open_by_default(workspace)),
         }
@@ -242,6 +246,7 @@ impl Hani {
         // is its own workspace's to take up again.
         if matches!(from, Workspace::Transform | Workspace::Sculpt) {
             leaving.insert = insert;
+            leaving.setup = self.inserts.part_setup();
         }
         self.desk.last = from;
         self.desk.now = to;
@@ -260,6 +265,10 @@ impl Hani {
         }
         if self.revolve.armed {
             tasks.push(self.update(Message::Revolve(RevolveMessage::Armed(false))));
+        }
+        if matches!(to, Workspace::Transform | Workspace::Sculpt) {
+            self.inserts.set_part_setup(self.desk.memory[to as usize].setup);
+            self.refresh_turn_picture();
         }
         // The bench entered has its own brush back, before the rail takes
         // its tool up, so that the tool is taken up over it; and again
@@ -291,6 +300,11 @@ impl Hani {
             tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
         }
         tasks.push(self.take_up_again(&entering, part));
+        // A part taken up puts measuring down, and here it is Measure that
+        // the workspace was left with, over the part.
+        if tool == Rail::Measure && !self.measure.armed {
+            self.measure_changed(MeasureMessage::Armed(true));
+        }
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.
@@ -324,11 +338,21 @@ impl Hani {
     ///   taken up.
     /// - None of this while the revolve's axis is up: a drag draws its
     ///   profile, whatever is in hand (issue 389).
-    pub(super) fn keep_to_the_mode(&mut self) -> iced::Task<Message> {
+    ///
+    /// Asked once a message, of the tool it ends with, and not of one it
+    /// passes through: Measure put down for Part was armed again before Part
+    /// was in hand, on a body the gizmo is refused for, and had Part's drag
+    /// (issue 721).
+    ///
+    /// The tool taken up here is nobody's press, so its hint is not written
+    /// over what the message said, `before` being the status line as it was
+    /// before it (issue 327).
+    pub(super) fn keep_to_the_mode(&mut self, before: &str) -> iced::Task<Message> {
         if self.keeping {
             return iced::Task::none();
         }
         self.keeping = true;
+        let said = (!self.status.is_empty() && self.status != before).then(|| self.status.clone());
         let now = self.desk.now;
         let mut task = iced::Task::none();
         // A part taken up in Transform, from its palette or by a key, is
@@ -348,6 +372,9 @@ impl Hani {
             }
         }
         self.keeping = false;
+        if let Some(said) = said {
+            self.status = said;
+        }
         task
     }
 

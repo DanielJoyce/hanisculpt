@@ -278,10 +278,11 @@ impl Hani {
                 }
             }
         };
+        let name = status.clone().unwrap_or_else(|| "changed a layer's settings".to_string());
         if let Some(status) = status {
             self.status = status;
         }
-        self.push_layers_entry(body, before, gesture);
+        self.push_layers_entry(body, before, gesture, &name);
         self.remesh_dirty();
         // Another layer made active by hand, or the active one made or
         // unmade a Varnish layer: a varnish is in hand on a Varnish layer
@@ -330,6 +331,7 @@ impl Hani {
         body: NodeId,
         before: Before,
         gesture: Option<(LayerId, Gesture)>,
+        name: &str,
     ) {
         self.unsaved = true;
         let revision = self.history.revision();
@@ -357,9 +359,7 @@ impl Hani {
                 Change::LayersAdded { body, ids, active }
             }
         };
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(before);
+        self.commit(Entry::new(vec![change]), name);
         self.painting.layers.going =
             going.map(|(body, layer, kind)| (body, layer, kind, self.history.revision()));
     }
@@ -523,8 +523,8 @@ impl Hani {
                 format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
             return false;
         };
-        self.status = said;
-        self.push_layers_entry(body, before, None);
+        self.status = said.clone();
+        self.push_layers_entry(body, before, None, &said);
         self.remesh_dirty();
         false
     }

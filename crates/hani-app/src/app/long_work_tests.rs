@@ -388,7 +388,8 @@ fn other_paint_that_comes_to_the_same_counts_is_a_change() {
     let changed = in_a_file(&app);
     assert!(changed != was, "it is the same paint, so this tests nothing");
     let_it_land(&mut app, hold);
-    assert_eq!(app.status, THROWN_AWAY);
+    // After what the last undo said it did.
+    assert!(app.status.ends_with(THROWN_AWAY), "{}", app.status);
     assert_same_bytes(&in_a_file(&app), &changed, "the document");
 }
 
