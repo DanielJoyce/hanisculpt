@@ -763,7 +763,9 @@ are three rows of three since. Since issue 648 a stamp of any touch lays
 nothing on a surface turned away from it, `brush/facing.rs`: turned away
 both from the surface at the point it is pressed on and from the surface
 under the whole brush, as seen from that side. Where a pen points has no
-say in it.)
+say in it. Since issue 706 it lays on one that is turned away and in plain
+sight all the same, the far flank of a ridge, and not on one that leans toward
+it and is behind, the back of a fold, `brush/behind.rs`.)
 
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a
@@ -978,7 +980,7 @@ triangles under the ring, from the mesher itself a brick at a time
 part of each brick under the ring), each corner tinted by what a stroke
 would leave there. So there is no ghost, no hole and no gap by construction:
 the triangles shown are the mesh's, to the bit, and every triangle of the
-mesh under the ring that is not turned away from the brush is shown. What a
+mesh under the ring that is on the brush's side of the model is shown. What a
 corner shows is what one dab at the pointer leaves, set down as a press sets
 down the first stamp of a stroke, asked as the stroke asks it
 (`PaintStroke::stamp_symmetric`): voxel by voxel at each voxel's step down

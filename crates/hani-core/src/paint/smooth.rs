@@ -12,12 +12,13 @@
 //!    weighed by its coverage, and the coverage itself. A voxel counts by
 //!    how far the brush reaches it (`stroke::Pressed`), by what the mask
 //!    leaves free of it ([`free`]), and by whether the surface there faces
-//!    the stamp, so that the far side of a thin wall and masked paint are
-//!    not mixed in.
+//!    the stamp and is not behind its side (`Pressed::before`), so that the
+//!    far side of a thin wall, the back of a fold and masked paint are not
+//!    mixed in.
 //! 2. Each voxel under the brush goes some of the way to that mean: by the
 //!    brush's reach, its strength and pressure ([`crate::brush::gain`]), its
 //!    pattern, and what the mask leaves free, and not at all where the
-//!    surface is turned away from the stamp (`brush/facing.rs`).
+//!    surface is not on the side the stamp is on (`brush/behind.rs`).
 //!
 //! So a stamp never adds a colour the brush was not over, stamps converge
 //! on the mean and do not overshoot it, and a layer of one paint, or of
@@ -175,9 +176,9 @@ impl Volume {
         brush: &Brush,
         stamp: &Stamp,
         asks: &Asks,
+        pressed: &Pressed,
         varnish: bool,
     ) -> Option<Film> {
-        let pressed = Pressed::new(brush, &asks.stamp);
         let towards = stamp.normal.normalize_or_zero();
         let voxel_size = self.voxel_size();
         let sums: Vec<Sums> = dab_bricks(self, brush, stamp, asks)
@@ -212,7 +213,9 @@ impl Volume {
                                 continue;
                             }
                             // The dearest of the three, so asked last.
-                            let weight = weight * speaks(self.surface_at(voxel).normal, towards);
+                            let weight = weight
+                                * speaks(self.surface_at(voxel).normal, towards)
+                                * pressed.before(voxel);
                             if weight <= 0.0 {
                                 continue;
                             }
@@ -289,7 +292,8 @@ impl Brush {
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
         for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
             let asks = Asks::of(&stamp, &twin, flip, voxel_size);
-            let Some(mean) = volume.mean_paint_under(self, &twin, &asks, varnish) else {
+            let pressed = Pressed::new(volume, self, &twin, &asks);
+            let Some(mean) = volume.mean_paint_under(self, &twin, &asks, &pressed, varnish) else {
                 continue;
             };
             for (coord, lo, hi) in dab_bricks(volume, self, &twin, &asks) {
@@ -304,7 +308,7 @@ impl Brush {
             places.push(Place {
                 asks,
                 within: dab_box(volume, self, &asks),
-                pressed: Pressed::new(self, &asks.stamp),
+                pressed,
                 pattern: self.pattern.prepare(voxel_size, &asks.stamp),
                 mean,
             });
@@ -325,7 +329,7 @@ impl Brush {
                     }
                     let position = place.asks.position(voxel, position, voxel_size);
                     let slope = || place.asks.slope(slope.read());
-                    let share = place.pressed.lays(position, slope) * free;
+                    let share = place.pressed.lays(voxel, position, slope) * free;
                     (share > 0.0).then(|| (share * place.pattern.weight(position)).clamp(0.0, 1.0))
                 };
                 let mut film = None;

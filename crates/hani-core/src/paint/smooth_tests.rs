@@ -426,7 +426,8 @@ fn the_mean_under_a_twin_is_the_mean_under_the_stamp() {
             .stamps(&stamp)
             .map(|(flip, twin)| {
                 let asks = Asks::of(&stamp, &twin, flip, voxel);
-                volume.mean_paint_under(&brush, &twin, &asks, false).expect("paint")
+                let pressed = Pressed::new(&volume, &brush, &twin, &asks);
+                volume.mean_paint_under(&brush, &twin, &asks, &pressed, false).expect("paint")
             })
             .collect();
         assert_eq!(means.len(), 2);

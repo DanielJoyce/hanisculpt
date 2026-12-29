@@ -7334,3 +7334,53 @@ stroke against 1127.
 **The aim of issue 238, 5 ms a frame, is not met.** What is left is the films'
 own arithmetic, about half of it the crease of a voxel and half its blend. The
 browser has one thread and was not measured.
+
+### What is behind the side a stamp is on (issues 706 and 773, 2026-12-29)
+
+Paint is asked for more than the way a surface faces where some of it is turned
+away from the stamp (`brush/behind.rs`). A ball of 400 voxels across, a wall 8
+voxels through, and a saw of ridges 34 voxels high on a deep block, 0.1 mm a
+voxel, one stamp a stroke; medians of 12, by turns with the rule as it was in one
+build, in milliseconds. A container with 4 cores and no graphics card, under a
+load of 1.8 to 2.9. The mask is its brush with *Through* off.
+
+| | Loaded, before | After | Smooth, before | After | Mask, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Ball, radius 12 voxels | 0.29 | 0.40 | 0.51 | 0.65 | 0.98 | 1.01 |
+| Ball, 48 | 2.2 | 2.7 | 3.8 | 4.0 | 7.1 | 7.5 |
+| Ball, 100 | 10.6 | 12.5 | 16.7 | 18.6 | 43.1 | 45.2 |
+| Wall, 12 | 0.32 | 0.74 | 0.55 | 0.97 | 1.2 | 1.5 |
+| Wall, 48 | 2.5 | 6.8 | 4.8 | 8.8 | 5.5 | 9.7 |
+| Wall, 100 | 11.1 | 28.3 | 21.0 | 38.4 | 25.1 | 43.3 |
+| Saw, 12 | 0.29 | 0.44 | 0.52 | 0.62 | 1.4 | 1.7 |
+| Saw, 48 | 3.6 | 19.4 | 6.2 | 21.6 | 9.1 | 23.7 |
+| Saw, 100 | 19.6 | 101 | 29.8 | 114 | 43.9 | 117 |
+
+On open ground it is one look for a surface turned away, at the voxels beside the
+surface alone. On the saw nearly half of what is under the brush is turned away,
+and the cost is the line let through the form from each cell of it. **Not met:**
+15 to 20 ms a stamp at a radius of 100 voxels on such a shape.
+
+**Tried on the way:** the first form asked each voxel by itself and took 109 ms
+on the wall at 48 and 464 at 100, and 1282 on the saw at 100. A cell of the
+drawn surface answering for the six or so voxels over it, the eight corners of a
+cell read from one brick, and what is wholly turned away and out of reach not
+asked at all brought it here.
+
+**The search for paint to carry on one core.** A few bricks shared out across the
+cores cost more than looking through them. A coated ball at 0.1 mm a voxel, three
+stamps of Draw and one search, medians of 40 by turns, load 1.5 to 2.7:
+
+| Radius, voxels | Bricks in the box | Shared out | One core |
+|---:|---:|---:|---:|
+| 3 | 1 | 0.12 ms | 0.01 ms |
+| 6 | 2 | 0.32 | 0.05 |
+| 9 | 8 | 0.61 | 0.33 |
+| 12 | 18 | 0.78 | 0.63 |
+| 18 | 27 | 1.29 | 1.39 |
+| 24 | 27 | 1.54 | 2.23 |
+| 48 | 125 | 3.5 | 7.1 |
+
+So it is shared out from 27 bricks. Stopping at a surface turned away costs
+the search nothing that shows up to a radius of 12 voxels, and 1.1 to 1.3 ms, 1.2
+to 1.5 and 2.7 to 3.2 at 18, 24 and 48.

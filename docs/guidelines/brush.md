@@ -22,7 +22,7 @@ paths:
 - **Strength times pressure is one rule,** `brush::gain`, held to 0..=1 (`brush/door.rs`): asked by the classic path, a brush of actions, a layer, Move, the mask, and Smooth all over at a pressure of 1. The slider's ceiling (`MAX_STRENGTH`, 0.80) is the application's, no clamp; Move's default of 1.0 is above it on purpose.
 - **Move is one gesture, not stamps.** It locks the field at the press and warps that by the whole drag. One undo entry has all three grids (issue 424). A frame lays its last drag. Paint is copied, not blended, the rounding kept (`paint/drift.rs`). `carry_paint` ends a lock.
 - **What the mask leaves free is `mask::free`:** `Freedom` (`volume.rs`) and Move's lock ask it (issue 431).
-- **A stamp's side of the model** is `brush/facing.rs`: paint, and the mask with *Through* off (`mask/one_side.rs`).
+- **A stamp's side of the model** is `brush/facing.rs` and `brush/behind.rs`: paint, and the mask with *Through* off (`mask/one_side.rs`).
 - **An action warps where it reads or blends toward a legal distance;** nothing amplifies a difference from a local average. A weight stays in 0..=1, a stamp moves at most `MAX_STAMP_VOXELS`, and a read past the radius is declared in `read_reach`, since a read outside the snapshot clamps silently.
 - **`BrushKind::ALL` is appended to and never reordered:** the digit keys index it.
 - **What holds the paths equal is tests to the bit:** `one_action_is_the_classic_brush_of_that_name` (`brush/compound.rs`) and the tests that hold the SIMD runs of `brush/runs.rs` to the per-voxel closure. A change that moves a result by one bit says so and says why.

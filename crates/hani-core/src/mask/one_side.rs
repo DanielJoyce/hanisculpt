@@ -3,16 +3,17 @@
 //! Which voxels a stamp of the mask takes when it stays on the side of the
 //! model it is pressed on (issue 695).
 //!
-//! The rule is the paint's, [`Side::takes`] (`brush/facing.rs`): all of a
-//! surface down to side on from the stamp, and none of one turned away from
-//! it. What the mask adds is **the voxels that are on no surface**. Paint has
-//! none there. The mask has: the surface grows out into the air under Draw and
-//! sinks into the model under a carve, and a mask that was a skin of the
-//! field's band alone would let go of a softly masked face three voxels on.
-//! The field says nothing of a way out there, since its distances stop at the
-//! band. So such a voxel is on the side of the surface nearest to it along the
-//! stamp's own way, up or down: the near half of a thick wall and the air
-//! before it are the near side's, the far half and the air behind it are not.
+//! The rule is the paint's, [`behind::takes`] (`brush/behind.rs`): all of a
+//! surface down to side on from the stamp, and of one turned away from it what
+//! is not behind the side it is on. What the mask adds is **the voxels that
+//! are on no surface**. Paint has none there. The mask has: the surface grows
+//! out into the air under Draw and sinks into the model under a carve, and a
+//! mask that was a skin of the field's band alone would let go of a softly
+//! masked face three voxels on. The field says nothing of a way out there,
+//! since its distances stop at the band. So such a voxel is on the side of the
+//! surface nearest to it along the stamp's own way, up or down: the near half
+//! of a thick wall and the air before it are the near side's, the far half and
+//! the air behind it are not.
 //!
 //! The way is the axis of the lattice nearest to the stamp's. Along any line
 //! through a wall of even thickness the half way point is the middle of the
@@ -27,8 +28,11 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::brush::Stamp;
+use crate::brush::behind::{self, BEYOND, Behind, Under};
 use crate::brush::facing::{Side, on_its_side};
+use crate::brush::{Flip, Stamp};
+use crate::paint::field::bricks_between;
+use crate::paint::mirror::VoxelFlip;
 use crate::volume::Volume;
 
 /// How much of each voxel of one brick a stamp takes, in 255ths.
@@ -70,6 +74,9 @@ struct End {
 /// The side of the model one stamp is on, to ask of a brick at a time.
 pub(super) struct OneSide {
     side: Side,
+    /// What of what the brush reaches is behind that side, where the way each
+    /// surface faces does not say it all.
+    behind: Option<Behind>,
     /// The axis nearest to the way the stamp's side faces, and which way
     /// along it that is.
     axis: usize,
@@ -90,13 +97,22 @@ impl OneSide {
         on_its_side(volume, stamp, radius)
     }
 
-    /// The side of a stamp of [`OneSide::found`], or of a twin of one.
-    pub(super) fn of(stamp: &Stamp, radius: f32, voxel_size: f32) -> Self {
-        let way = stamp.surface.way();
+    /// The side of `twin`, the copy by `flip` of a `stamp` of
+    /// [`OneSide::found`].
+    pub(super) fn of(
+        volume: &Volume,
+        stamp: &Stamp,
+        twin: &Stamp,
+        flip: Flip,
+        radius: f32,
+    ) -> Self {
+        let voxel_size = volume.voxel_size();
+        let way = twin.surface.way();
         let size = way.abs();
         let axis = (0..3).fold(0, |most, axis| if size[axis] > size[most] { axis } else { most });
         Self {
-            side: stamp.surface,
+            side: twin.surface,
+            behind: behind(volume, stamp, twin, flip, radius),
             axis,
             up: if way[axis] < 0.0 { -1 } else { 1 },
             far: (2.0 * radius / voxel_size).ceil() as i32,
@@ -171,8 +187,8 @@ impl OneSide {
         step
     }
 
-    fn takes(&self, slope: Vec3) -> u8 {
-        (self.side.takes(slope) * 255.0).round() as u8
+    fn takes(&self, voxel: IVec3, slope: Vec3) -> u8 {
+        (behind::takes(self.behind.as_ref(), &self.side, voxel, slope) * 255.0).round() as u8
     }
 
     fn brick(&self, volume: &Volume, surfaces: &Surfaces<'_>, coord: BrickCoord) -> Share {
@@ -240,7 +256,7 @@ impl OneSide {
                     run.get_or_insert(t);
                     continue;
                 }
-                let share = self.takes(volume.slope_in(field, place(t), index));
+                let share = self.takes(place(t), volume.slope_in(field, place(t), index));
                 shares[index] = share;
                 let here = Some(End { at: t, share });
                 if let Some(from) = run.take() {
@@ -332,7 +348,8 @@ impl OneSide {
             };
             let end = |at: i32| {
                 let (local, index) = index(at);
-                End { at, share: self.takes(volume.slope_in(brick, origin + local, index)) }
+                let voxel = origin + local;
+                End { at, share: self.takes(voxel, volume.slope_in(brick, voxel, index)) }
             };
             if let Some(first) = (0..DIM).find(on_a_surface) {
                 let last = (first..DIM).rev().find(on_a_surface).unwrap_or(first);
@@ -341,6 +358,31 @@ impl OneSide {
         }
         edges
     }
+}
+
+/// What is behind the side of `twin`, asked as `stamp` asks it where `flip`
+/// takes voxels to voxels, of what is within the brush's ball.
+fn behind(volume: &Volume, stamp: &Stamp, twin: &Stamp, flip: Flip, radius: f32) -> Option<Behind> {
+    if radius <= 0.0 {
+        return None;
+    }
+    let flip = VoxelFlip::of(flip, volume.voxel_size());
+    let asked = if flip.is_some() { stamp } else { twin };
+    let over = |times: f32| {
+        let extent = Vec3::splat(radius * times);
+        volume.voxel_bounds(asked.centre - extent, asked.centre + extent)
+    };
+    let (lo, hi) = over(1.0);
+    let (one, other) = flip.map_or((lo, hi), |flip| (flip.image(lo), flip.image(hi)));
+    let (first, last) = (one.min(other), one.max(other));
+    let bricks: Vec<(BrickCoord, IVec3, IVec3)> =
+        bricks_between(BrickCoord::containing(first).0, BrickCoord::containing(last).0)
+            .map(|coord| (coord, first.max(coord.origin()), last.min(coord.max_voxel())))
+            .collect();
+    let (lo, hi) = over(BEYOND);
+    let within = |at: Vec3, times: f32| at.distance(asked.centre) <= radius * times;
+    Under { volume, flip, bricks: &bricks, from: [asked.centre; 2], lo, hi, within }
+        .behind(&[asked.surface])
 }
 
 /// The first and the last surface along each line of a brick.

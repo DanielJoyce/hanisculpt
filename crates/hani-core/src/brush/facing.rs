@@ -20,6 +20,11 @@
 //!   reads its mean by it, and a decal fades by it.
 //!
 //! No line is drawn by either: both are ramps in the cosine of the angle.
+//!
+//! The way a surface faces does not say all there is: a ridge's far flank is
+//! turned away and in plain sight, and the back of a fold may lean toward the
+//! stamp. What lays by a brush's reach asks `behind::takes` (`brush/behind.rs`),
+//! which asks this first.
 
 use contracts::*;
 use glam::{IVec3, Vec3};
@@ -43,7 +48,7 @@ const TURNED_AWAY: f32 = -0.1;
 /// The shortest slope of the field that says a way out by itself. On a true
 /// distance a slope is one long. In the middle of a wall a voxel or so thick
 /// it is nearly nothing, and which way it points is rounding.
-const A_SLOPE: f32 = 0.5;
+pub(super) const A_SLOPE: f32 = 0.5;
 
 /// How many lines are let down along each side of the footprint
 /// ([`on_its_side`]): 9, of which the 69 inside the brush's circle are asked.
@@ -258,4 +263,4 @@ impl<'a> Slope<'a> {
 
 #[cfg(test)]
 #[path = "facing_tests.rs"]
-mod tests;
+pub(super) mod tests;

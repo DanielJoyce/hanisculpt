@@ -152,9 +152,9 @@ impl MaskStroke {
             MaskReach::Through => *stamp,
             MaskReach::OneSide => OneSide::found(volume, stamp, brush.radius),
         };
-        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+        for (flip, twin) in symmetry.twins(centre).stamps(stamp) {
             let side = (self.reach == MaskReach::OneSide)
-                .then(|| OneSide::of(&twin, brush.radius, volume.voxel_size()));
+                .then(|| OneSide::of(volume, stamp, &twin, flip, brush.radius));
             match self.op {
                 MaskOp::Blur => brush.blur_mask(volume, &twin, side.as_ref(), scratch),
                 MaskOp::Raise | MaskOp::Lower => self.one(brush, volume, &twin, side.as_ref()),

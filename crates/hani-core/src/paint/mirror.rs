@@ -45,7 +45,7 @@ const OFF_THE_LATTICE: f32 = 1e-3;
 /// A copy that takes every voxel to a voxel: a mirror across a plane
 /// through voxels or half way between them, a quarter turn, or several.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct VoxelFlip {
+pub(crate) struct VoxelFlip {
     /// Nought and one and minus one.
     turn: Mat3,
     by: IVec3,
@@ -55,7 +55,7 @@ impl VoxelFlip {
     /// `flip` as voxels of `voxel` mm see it, or `None` where it takes them
     /// between voxels. `None` for the copy that is no copy as well, which
     /// has nothing to carry.
-    pub(super) fn of(flip: Flip, voxel: f32) -> Option<Self> {
+    pub(crate) fn of(flip: Flip, voxel: f32) -> Option<Self> {
         if flip == Flip::IDENTITY {
             return None;
         }
@@ -70,13 +70,13 @@ impl VoxelFlip {
 
     /// Where the stamp's `voxel` is on the twin's side.
     #[inline]
-    pub(super) fn image(&self, voxel: IVec3) -> IVec3 {
+    pub(crate) fn image(&self, voxel: IVec3) -> IVec3 {
         (self.turn * voxel.as_vec3()).as_ivec3() + self.by
     }
 
     /// Which of the stamp's voxels the twin's `voxel` is the image of.
     #[inline]
-    pub(super) fn source(&self, voxel: IVec3) -> IVec3 {
+    pub(crate) fn source(&self, voxel: IVec3) -> IVec3 {
         (self.turn.transpose() * (voxel - self.by).as_vec3()).as_ivec3()
     }
 
@@ -84,6 +84,12 @@ impl VoxelFlip {
     #[inline]
     pub(super) fn point(&self, at: Vec3) -> Vec3 {
         self.turn * at + self.by.as_vec3()
+    }
+
+    /// The way a direction on the twin's side is on the stamp's.
+    #[inline]
+    pub(crate) fn back(&self, along: Vec3) -> Vec3 {
+        self.turn.transpose() * along
     }
 
     /// The way a direction on the stamp's side is on the twin's.
@@ -136,7 +142,7 @@ impl Asks {
     /// (`brush/facing.rs`).
     #[inline]
     pub(super) fn slope(&self, slope: Vec3) -> Vec3 {
-        self.flip.map_or(slope, |flip| flip.turn.transpose() * slope)
+        self.flip.map_or(slope, |flip| flip.back(slope))
     }
 }
 
