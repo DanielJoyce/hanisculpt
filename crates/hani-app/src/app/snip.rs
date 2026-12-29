@@ -345,10 +345,8 @@ impl Hani {
                     return Task::none();
                 };
                 let link = issue_link(&card.title, &card.comment.text(), &about());
-                if self.picture_out()
-                    && let Err(why) = crate::links::open_in_browser(&link)
-                {
-                    self.status = why;
+                if self.picture_out() {
+                    return self.open_link(&link);
                 }
             }
             SnipMessage::Closed => self.snip.stage = Stage::Off,

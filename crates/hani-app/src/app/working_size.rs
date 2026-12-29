@@ -265,9 +265,9 @@ impl Hani {
         let _ = previous_radius;
         self.camera = self.framed(Vec3::ZERO, self.model_radius.max(1.0e-3));
         // `framing` leaves the default lattice behind, and the floor is a
-        // number of voxels, so it has to be told the real one.
+        // number of voxels, so it has to be told the real one,
+        // which publishes the camera too.
         self.refresh_camera_lattice();
-        self.publish_camera();
         self.refresh_overlay();
         self.refresh_detail_advice();
         self.status = format!("working size {longest_mm:.1} mm, {}", self.detail_advice);

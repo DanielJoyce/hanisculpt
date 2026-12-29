@@ -473,6 +473,16 @@ impl RackState {
         self.write_what_is_owed()
     }
 
+    /// Write what an earlier write could not, if anything is owed: at a
+    /// close, which nothing comes after. Where racks are kept nowhere,
+    /// nothing is owed.
+    pub(super) fn write_if_owed(&mut self) -> Option<Result<(), String>> {
+        let owed = self.owes_in_hand
+            || !self.to_go.is_empty()
+            || self.racks.iter().any(|rack| rack.owes.is_some());
+        (owed && self.folder.is_some()).then(|| self.write_what_is_owed())
+    }
+
     /// Write every rack that owes a write, take away every file that is to
     /// go, and keep which rack is in hand, as far as each is owed. One that
     /// fails does not keep the others from it, and is owed still; the first

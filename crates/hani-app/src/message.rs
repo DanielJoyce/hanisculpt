@@ -1856,6 +1856,8 @@ pub enum Message {
     /// button. The link is checked against the one page it may be before
     /// anything is spawned -- see [`crate::links::open_in_browser`].
     LinkOpened(String),
+    /// The opener ended without opening a link: what the status line says.
+    LinkUnopened(String),
     /// The "show this on startup" tick, which is written through immediately:
     /// a preference that only lands when the dialog is dismissed the right way
     /// is one that silently forgets.

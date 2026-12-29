@@ -26,7 +26,7 @@
 //! same thing of each.
 
 use iced::widget::{button, column, container, markdown, row, scrollable, space, text, text_input};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Task};
 
 use super::Hani;
 use crate::message::{HelpMessage, Message, PanelSection};
@@ -154,7 +154,7 @@ fn page_named(link: &str) -> Option<usize> {
 }
 
 impl Hani {
-    pub(super) fn help_changed(&mut self, message: HelpMessage) {
+    pub(super) fn help_changed(&mut self, message: HelpMessage) -> Task<Message> {
         match message {
             HelpMessage::Opened => {
                 self.top_menu = None;
@@ -174,13 +174,31 @@ impl Hani {
             HelpMessage::Searched(query) => self.help.query = query,
             HelpMessage::Link(link) => match page_named(&link) {
                 Some(page) => self.help.page = page,
-                None => {
-                    if let Err(why) = crate::links::open_in_browser(&link) {
-                        self.status = why;
-                    }
-                }
+                None => return self.open_link(&link),
             },
             HelpMessage::Closed => self.help.open = false,
+        }
+        Task::none()
+    }
+
+    /// Open `link` in the browser, and say so if nothing does. See
+    /// `links.rs`.
+    pub(super) fn open_link(&mut self, link: &str) -> Task<Message> {
+        self.open_link_saying(link, |why| why)
+    }
+
+    /// [`Self::open_link`], where more is to be said than that.
+    pub(super) fn open_link_saying(
+        &mut self,
+        link: &str,
+        unopened: fn(String) -> String,
+    ) -> Task<Message> {
+        match crate::links::open_in_browser(link) {
+            Ok(task) => task.map(move |why| Message::LinkUnopened(unopened(why))),
+            Err(why) => {
+                self.status = unopened(why);
+                Task::none()
+            }
         }
     }
 

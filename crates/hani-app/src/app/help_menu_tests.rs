@@ -16,8 +16,8 @@ fn the_issue_tracker_is_handed_to_the_opener() {
     update(&mut app, Message::TopMenuToggled(TopMenu::Help));
     update(&mut app, Message::IssueOpened);
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
-    // The opener cannot say whether a browser came up, so the address is
-    // given even when it is opened.
+    // A pop-up blocked says nothing, so the address is given even when it
+    // is opened.
     assert_eq!(app.status, format!("opened the issue tracker at {}", crate::links::ISSUES));
     assert_eq!(app.top_menu, None);
 }
@@ -27,16 +27,15 @@ fn the_issue_tracker_is_handed_to_the_opener() {
 #[test]
 fn where_nothing_opens_it_the_address_is_said() {
     let mut app = app();
-    crate::links::fail_opening(Some("nothing would open the link (no handler)"));
+    crate::links::fail_opening(Some("no handler"));
     update(&mut app, Message::IssueOpened);
     crate::links::fail_opening(None);
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
-    assert_eq!(
-        app.status,
-        format!(
-            "could not open the issue tracker: nothing would open the link (no handler); it is \
-             at {}",
-            crate::links::ISSUES
-        )
-    );
+    let said = format!("nothing would open {} (no handler)", crate::links::ISSUES);
+    assert_eq!(app.status, said);
+    // And an opener that says so only when it ends takes back "opened".
+    update(&mut app, Message::IssueOpened);
+    assert!(app.status.starts_with("opened"), "{}", app.status);
+    update(&mut app, Message::LinkUnopened(said.clone()));
+    assert_eq!(app.status, said);
 }

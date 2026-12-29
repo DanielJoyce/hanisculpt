@@ -3251,7 +3251,7 @@ impl Hani {
             Message::ShortcutsClosed => self.shortcuts = false,
             Message::LongWorkStopped => self.stop_long_work(),
             // See `app/help.rs`.
-            Message::Help(message) => self.help_changed(message),
+            Message::Help(message) => return self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
             // See `app/booleans.rs`.
             Message::Boolean(message) => {
@@ -3306,10 +3306,9 @@ impl Hani {
                 // The screen stays up: reading the release page is not
                 // choosing what to do with the application, and coming back to
                 // a dismissed welcome screen would be a surprise.
-                if let Err(why) = crate::links::open_in_browser(&link) {
-                    self.status = why;
-                }
+                return self.open_link(&link);
             }
+            Message::LinkUnopened(said) => self.status = said,
             // Nothing to do: `dismisses_the_welcome` already cleared the flag
             // before dispatch, which is what closes it for every other button
             // on the card too.
@@ -3427,17 +3426,12 @@ impl Hani {
                 return iced::clipboard::write(report);
             }
             // Opened in the browser, and its address on the status line
-            // either way: the opener cannot tell whether a browser came up
-            // (a desktop opener with no handler, a blocked pop-up).
+            // either way: a pop-up that is blocked says nothing.
             Message::IssueOpened => {
                 self.top_menu = None;
                 let issues = crate::links::ISSUES;
-                self.status = match crate::links::open_in_browser(issues) {
-                    Ok(()) => format!("opened the issue tracker at {issues}"),
-                    Err(why) => {
-                        format!("could not open the issue tracker: {why}; it is at {issues}")
-                    }
-                };
+                self.status = format!("opened the issue tracker at {issues}");
+                return self.open_link(issues);
             }
             Message::OpenInSlicer => {
                 self.top_menu = None;
@@ -3494,14 +3488,15 @@ impl Hani {
             Message::PaletteSynced(answer) => {
                 self.status = match answer {
                     Ok(Some(reported)) => {
-                        let skipped = self.palette.sync_from_printer(&reported);
+                        let crate::palette::Synced { given, skipped, beyond } =
+                            self.palette.sync_from_printer(&reported);
                         // The FILAMENTS fields show what the machine gave,
-                        // not what was typed in them and not kept; a slot it
+                        // not what was typed in them and not kept; what it
                         // gave nothing for keeps what was typed (issue 500).
-                        for index in (0..reported.len()).filter(|at| !skipped.contains(&(at + 1))) {
-                            self.kept.let_go_of_slot(index);
+                        for given in &given {
+                            self.kept.let_go_of(given);
                         }
-                        let loaded = reported.len() - skipped.len();
+                        let loaded = given.len();
                         let plural = |count: usize| if count == 1 { "" } else { "s" };
                         // Saved here rather than on quit: this is the only
                         // moment the palette is known to match the machine, and
@@ -3520,6 +3515,9 @@ impl Hani {
                                 plural(skipped.len()),
                                 list.join(", ")
                             ));
+                        }
+                        if beyond > 0 {
+                            said.push_str(&format!(". {beyond} more than there are slots"));
                         }
                         said
                     }
@@ -3561,21 +3559,16 @@ impl Hani {
                 };
                 self.bug_report = None;
                 let (link, cut) = report.link();
-                self.status = match crate::links::open_in_browser(&link) {
-                    Ok(()) if cut => {
-                        "opened a new issue on GitHub; it was cut to fit, and the whole report \
-                         is on the clipboard"
-                            .to_string()
-                    }
-                    Ok(()) => "opened a new issue on GitHub; the report is on the clipboard too"
-                        .to_string(),
-                    Err(why) => {
-                        format!(
-                            "could not open the issue page ({why}); the report is on the clipboard"
-                        )
-                    }
-                };
-                return iced::clipboard::write(report.body());
+                self.status = if cut {
+                    "opened a new issue on GitHub; it was cut to fit, and the whole report is on \
+                     the clipboard"
+                } else {
+                    "opened a new issue on GitHub; the report is on the clipboard too"
+                }
+                .to_string();
+                let unopened = |why| format!("{why}; the report is on the clipboard");
+                let opened = self.open_link_saying(&link, unopened);
+                return Task::batch([iced::clipboard::write(report.body()), opened]);
             }
             Message::KeyPressed { key, modifiers } => return self.on_key(key, modifiers),
             // **Deliberately empty, and it must stay empty.** The work this

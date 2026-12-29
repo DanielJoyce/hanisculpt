@@ -472,8 +472,10 @@ async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked,
 }
 
 /// Refused, when a file called `name` of `bytes` is over `most`, the most
-/// `what` may be.
+/// `what` may be, or over what one block of memory can be here: 2 GB in a
+/// browser.
 pub fn within(name: &str, bytes: u64, most: u64, what: &'static str) -> Result<(), Refused> {
+    let most = most.min(isize::MAX as u64);
     match bytes > most {
         true => Err(Refused::TooLarge { name: name.to_string(), bytes, most, what }),
         false => Ok(()),

@@ -307,8 +307,8 @@ impl Palette {
     /// **An empty tool head leaves its slot alone.** The machine reports a slot
     /// with nothing loaded as present-but-blank, and overwriting a filament the
     /// user named and coloured with a blank row would lose work in exchange for
-    /// no information. Returns which 1-based slots were left untouched, so the
-    /// caller can say so rather than reporting a silent partial sync.
+    /// no information. Returns what was given and what was left untouched, so
+    /// the caller can say so rather than reporting a silent partial sync.
     ///
     /// **A head that says nothing counts as empty even when it claims to be
     /// present.** `filament_exist` is optional and an absent entry is read as
@@ -316,8 +316,8 @@ impl Palette {
     /// array would otherwise replace a named slot with `Slot N` and an empty
     /// material -- and an empty material silently becomes PLA on the next
     /// launch, then goes out in every subsequent export.
-    pub fn sync_from_printer(&mut self, reported: &[crate::printer::Filament]) -> Vec<usize> {
-        let mut skipped = Vec::new();
+    pub fn sync_from_printer(&mut self, reported: &[crate::printer::Filament]) -> Synced {
+        let (mut given, mut skipped) = (Vec::new(), Vec::new());
         for (index, filament) in reported.iter().take(MAX_SLOTS).enumerate() {
             let says_nothing = filament.vendor.trim().is_empty()
                 && filament.material.trim().is_empty()
@@ -335,15 +335,36 @@ impl Palette {
             if let Some(name) = SlotText::clean(&filament.label(index + 1)) {
                 slot.name = name;
             }
-            if let Some(material) = SlotText::clean(&filament.material) {
-                slot.material = material;
-            }
-            if let Some(colour) = SlotColour::read(&filament.colour) {
-                slot.colour = colour;
-            }
+            let material = SlotText::clean(&filament.material);
+            let colour = SlotColour::read(&filament.colour);
+            given.push(Given {
+                slot: index,
+                material: material.is_some(),
+                colour: colour.is_some(),
+            });
+            slot.material = material.unwrap_or_else(|| slot.material.clone());
+            slot.colour = colour.unwrap_or_else(|| slot.colour.clone());
         }
-        skipped
+        Synced { given, skipped, beyond: reported.len().saturating_sub(MAX_SLOTS) }
     }
+}
+
+/// What a sync from the printer did ([`Palette::sync_from_printer`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Synced {
+    pub given: Vec<Given>,
+    /// The slots left alone, counted from 1.
+    pub skipped: Vec<usize>,
+    /// How many filaments it has past the last slot there can be.
+    pub beyond: usize,
+}
+
+/// A slot the printer named, counted from 0, and what else it gave of it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Given {
+    pub slot: usize,
+    pub material: bool,
+    pub colour: bool,
 }
 
 impl Slot {
@@ -481,7 +502,7 @@ slot3 = Green, #00B050, PLA
         use crate::printer::Filament;
         let mut palette = Palette::default();
         palette.slots[1].name = text("My Own Black");
-        let skipped = palette.sync_from_printer(&[
+        let Synced { skipped, .. } = palette.sync_from_printer(&[
             Filament {
                 vendor: "Snapmaker".into(),
                 material: "PLA".into(),
@@ -579,7 +600,7 @@ slot3 = Green, #00B050, PLA
 
         // `filament_exist` is optional, and an absent entry reads as loaded --
         // so this is a machine that pads its columns and omits that array.
-        let skipped = palette.sync_from_printer(&[
+        let Synced { skipped, .. } = palette.sync_from_printer(&[
             Filament {
                 vendor: "Snapmaker".into(),
                 material: "PLA".into(),

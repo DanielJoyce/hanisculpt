@@ -307,3 +307,24 @@ fn the_racks_not_saved_are_saved_with_the_next_and_the_words_go() {
     rack(&mut app, RackMessage::Chosen(0));
     assert_eq!(app.status, "saved");
 }
+
+/// A rack that could not be saved is tried once more at a close, which asks
+/// for no change to a rack first; and one that still cannot be is said.
+#[test]
+fn a_close_saves_the_racks_an_earlier_write_could_not() {
+    plant("Inks.rack", &empty("Inks"));
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    let blocked = in_the_way("Inks.rack");
+    rack(&mut app, RackMessage::Added(black()));
+    app.status = "diagnostics copied".to_string();
+    drop(app.flush_settings());
+    assert!(app.status.starts_with("the racks were not saved: Inks.rack"), "{}", app.status);
+    drop(blocked);
+    drop(app.flush_settings());
+    assert!(read("Inks.rack").is_some_and(|text| text.contains("Black")), "it is lost");
+    assert_eq!(app.status, "");
+    // With nothing owed, nothing is written.
+    plant("Inks.rack", "another's");
+    drop(app.flush_settings());
+    assert_eq!(read("Inks.rack").as_deref(), Some("another's"));
+}

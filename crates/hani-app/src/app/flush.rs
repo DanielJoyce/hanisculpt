@@ -48,8 +48,8 @@
 //! asked (so an undo entry a release makes is asked about too): every
 //! release owed, the lights if they changed and have not been kept, the
 //! dock's width if its handle is held at a width it was not taken up at,
-//! and whatever the settings store is still owed (a write that failed
-//! earlier is tried once more).
+//! and whatever the settings store and the racks (`app/rack.rs`) are still
+//! owed (a write that failed earlier is tried once more).
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
 //! the two actions that close the window (`PendingAction::closes`),
 //! by the restart once an update is installed, and by a replay that quits.
@@ -139,6 +139,9 @@ impl Hani {
         self.keep_held_dock_width();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
+        if let Some(kept) = self.painting.rack.write_if_owed() {
+            self.say_whether_the_racks_are_kept(kept);
+        }
         paid
     }
 

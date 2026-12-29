@@ -1,4 +1,5 @@
 ### Fixed: a link that nothing can open says so
 
-On a desktop with nothing to open links with, the status line said the link was
-open. It now says that it is not, with the address.
+On a desktop with nothing to open links with, a link pressed did nothing, or the
+status line said it was open. The status line now says that nothing would open
+it, with the address.

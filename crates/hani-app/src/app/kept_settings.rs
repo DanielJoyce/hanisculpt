@@ -131,11 +131,13 @@ impl KeptSettings {
         }
     }
 
-    /// Let go of what was typed in slot `index`, whose fields show what the
-    /// slot holds from here on.
-    pub(super) fn let_go_of_slot(&mut self, index: usize) {
-        if let Some(draft) = self.slots.get_mut(index) {
-            *draft = SlotDraft::default();
+    /// Let go of what was typed in the fields the printer gave, which show
+    /// what the slot holds from here on.
+    pub(super) fn let_go_of(&mut self, given: &crate::palette::Given) {
+        if let Some(draft) = self.slots.get_mut(given.slot) {
+            draft.name = None;
+            draft.colour = draft.colour.take().filter(|_| !given.colour);
+            draft.material = draft.material.take().filter(|_| !given.material);
         }
     }
 
@@ -423,8 +425,8 @@ mod tests {
 
     /// Each character the file's reader gives meaning to, typed in a name
     /// and a material, is kept as a space, or trimmed off at an end, or as
-    /// it is where the reader takes it as it is, and read back as kept, with the colour untouched and no other slot
-    /// changed. The reader: lines split at `\n` (a `\r` before one is
+    /// it is where the reader takes it as it is, and read back as kept, with
+    /// the colour untouched and no other slot changed. The reader: lines split at `\n` (a `\r` before one is
     /// dropped), each line trimmed, `#` at its start a comment, the key
     /// before its first `=`, the fields split at `,` and each trimmed, an
     /// empty field left at its default.
@@ -504,8 +506,8 @@ mod tests {
     /// sync, which saves, writes the colour the printer gave or the one
     /// kept, never the one typed. The fields of a slot the printer named
     /// then show what was written, and those of one it left alone what was
-    /// typed (issue 500). The colour once went into the palette as it was typed, so
-    /// a sync wrote it beside a name and material it had dropped.
+    /// typed (issue 500). The colour once went into the palette as it was
+    /// typed, so a sync wrote it beside a name and material it had dropped.
     #[test]
     fn a_colour_typed_and_not_kept_is_not_written_by_a_sync() {
         let mut app = app();
@@ -533,6 +535,12 @@ mod tests {
         assert_eq!(read.slots[1].colour.as_str(), kept, "a colour typed and not kept was written");
         assert_eq!(shown(&app, 0), ["Polymaker PETG", "#123456", "PETG"]);
         assert_eq!(shown(&app, 1), ["Ink", "#abcdef", "PETG"], "what was typed is gone");
+        // A slot it named and gave no colour for keeps the colour typed.
+        update(&mut app, Message::PaletteSynced(Ok(Some(vec![filament("", true); 20]))));
+        assert_eq!(shown(&app, 1), ["Polymaker PETG", "#abcdef", "PETG"]);
+        let slots = hani_core::export::threemf::MAX_SLOTS;
+        let said = format!("synced {slots} filaments. {} more than there are slots", 20 - slots);
+        assert_eq!(app.status, said);
     }
 
     /// A keep refused for one field of a slot leaves its kept colour in the

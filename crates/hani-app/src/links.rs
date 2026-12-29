@@ -11,6 +11,8 @@
 //! on 2026-11-26), its issue tracker and new-issue page, which Help and the
 //! bug report open, and the guard every link goes through.
 
+use iced::Task;
+
 /// The repository's address, which every address below begins with, and
 /// the updater's downloads too (`update.rs`): one home for it, so that no
 /// two of them can disagree.
@@ -99,15 +101,27 @@ pub(crate) fn may_be_opened(link: &str) -> bool {
 /// ask for ([`opened`]), and the answer is the one the test set
 /// ([`fail_opening`]). So whatever opens a link is a seam a test can ask,
 /// and no test opens a browser on whoever runs the suite.
-pub fn open_in_browser(link: &str) -> Result<(), String> {
+///
+/// Not opened, and the link is one it may open: why, with the address to go
+/// to by hand. Said at once where it is known at once; an opener that has
+/// started says it when it ends, which is what the task gives, and it gives
+/// nothing when the link was opened.
+pub fn open_in_browser(link: &str) -> Result<Task<String>, String> {
     if !may_be_opened(link) {
         return Err("that link is not one this application opens".to_string());
     }
+    // A new issue's own address holds the whole report.
+    let address = if link.starts_with(NEW_ISSUE) { ISSUES } else { link }.to_string();
+    let unopened = move |why: String| format!("nothing would open {address} ({why})");
+    hand_over(link).map(|task| task.map(unopened.clone())).map_err(unopened)
+}
+
+/// The opener: a test's, the browser's (`web.rs`) or the desktop's.
+fn hand_over(link: &str) -> Result<Task<String>, String> {
     #[cfg(test)]
-    return asked_under_test(link);
-    // In a browser, a new tab of it. See `web.rs`.
+    return asked_under_test(link).map(|()| Task::none());
     #[cfg(all(not(test), target_arch = "wasm32"))]
-    return crate::web::open_tab(link);
+    return crate::web::open_tab(link).map(|()| Task::none());
     #[cfg(all(not(test), not(target_arch = "wasm32")))]
     open_on_desktop(link)
 }
@@ -142,7 +156,7 @@ pub(crate) fn fail_opening(why: Option<&str>) {
 }
 
 #[cfg(all(not(test), not(target_arch = "wasm32")))]
-fn open_on_desktop(link: &str) -> Result<(), String> {
+fn open_on_desktop(link: &str) -> Result<Task<String>, String> {
     // **One of these three, and no shell.** `xdg-open` exists only on
     // Linux; macOS has `open`; Windows has no single-word equivalent, and
     // `cmd /C start` would put a SHELL between us and a URL.
@@ -163,51 +177,66 @@ fn open_on_desktop(link: &str) -> Result<(), String> {
     opened_by(command)
 }
 
-/// How long a press waits to hear that an opener could not open a link. An
-/// opener with nothing to hand a link to ends at once, saying so; one that
-/// is still at it has found something.
+/// Start `opener`, and the task that ends with why it did not open what it
+/// was given, if it says so: at once or after a while, and nothing waits
+/// for it. It is waited on to its end on a thread of its own, or it would
+/// stay a zombie until the application ends.
 #[cfg(not(target_arch = "wasm32"))]
-const OPENER_ANSWERS_IN: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// Start `opener`, and whether it opened what it was given, as far as it
-/// says so within [`OPENER_ANSWERS_IN`]. It is waited on to its end on a
-/// thread of its own, or it would stay a zombie until the application ends.
-#[cfg(not(target_arch = "wasm32"))]
-fn opened_by(mut opener: std::process::Command) -> Result<(), String> {
-    let mut child = opener.spawn().map_err(|why| format!("nothing would open the link ({why})"))?;
-    let (answer, answered) = std::sync::mpsc::channel();
+fn opened_by(mut opener: std::process::Command) -> Result<Task<String>, String> {
+    use iced::futures::channel::oneshot;
+    let mut child = opener.spawn().map_err(|why| why.to_string())?;
+    let (answer, answered) = oneshot::channel();
     std::thread::spawn(move || {
-        // Whoever asked may have stopped waiting.
-        let _ = answer.send(child.wait());
+        let failed = child.wait().ok().filter(|ended| !ended.success());
+        // Whoever asked may be gone.
+        let _ = answer.send(failed.map(|ended| ended.to_string()));
     });
-    match answered.recv_timeout(OPENER_ANSWERS_IN) {
-        Ok(Ok(ended)) if !ended.success() => Err(format!("nothing would open the link ({ended})")),
-        _ => Ok(()),
-    }
+    Ok(Task::future(async { answered.await.ok().flatten() }).and_then(Task::done))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// An opener that says it could not open a link is believed, one that
-    /// did or is at it still is not waited for, and one that is not there is
-    /// said.
+    /// An opener that ends saying it could not open a link is believed,
+    /// whenever it ends; one that did gives nothing; and one that is not
+    /// there is said at once.
     #[cfg(unix)]
     #[test]
     fn how_the_opener_ended_is_what_is_said() {
-        let running = |script: &str| {
+        use iced_runtime::futures::futures::StreamExt;
+        let said = |script: &str| -> Vec<String> {
             let mut command = std::process::Command::new("sh");
             command.args(["-c", script]);
-            opened_by(command)
+            let task = opened_by(command).expect("a shell starts");
+            let answers = iced_runtime::task::into_stream(task).expect("it is waited on");
+            pollster::block_on(answers.collect::<Vec<_>>())
+                .into_iter()
+                .filter_map(|action| match action {
+                    iced_runtime::Action::Output(why) => Some(why),
+                    _ => None,
+                })
+                .collect()
         };
-        assert_eq!(running("exit 0"), Ok(()));
-        let started = std::time::Instant::now();
-        assert_eq!(running("sleep 5; exit 3"), Ok(()));
-        assert!(started.elapsed() < std::time::Duration::from_secs(4), "it was waited for");
-        let refused = running("exit 3").unwrap_err();
-        assert!(refused.contains("nothing would open the link") && refused.contains('3'));
+        assert!(said("exit 0").is_empty());
+        for late in ["exit 3", "sleep 0.5; exit 3"] {
+            let refused = said(late);
+            assert!(refused.len() == 1 && refused[0].contains('3'), "{late}: {refused:?}");
+        }
         assert!(opened_by(std::process::Command::new("no-such-opener")).is_err());
+    }
+
+    /// Whatever link is not opened, the address to go to by hand is said:
+    /// the issue tracker's for a new issue, whose own holds the report.
+    #[test]
+    fn a_link_not_opened_is_said_with_its_address() {
+        fail_opening(Some("no handler"));
+        let said = |link: &str| open_in_browser(link).expect_err("the opener fails");
+        assert_eq!(said(REPOSITORY), format!("nothing would open {REPOSITORY} (no handler)"));
+        assert_eq!(said(&new_issue("a", "b")), format!("nothing would open {ISSUES} (no handler)"));
+        fail_opening(None);
+        assert!(open_in_browser(REPOSITORY).is_ok());
+        drop(opened());
     }
 
     /// The update button's page, the repository and its issues are
