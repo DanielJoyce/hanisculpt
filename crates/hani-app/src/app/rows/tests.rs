@@ -7,12 +7,13 @@
 use super::super::redraw::Why;
 use super::super::replay::Recording;
 use super::super::row_tests::{
-    CENTRE, SIZE, app, drag, fixtures, moved, pressed, released, ring, row_brush, set, update,
+    CENTRE, SIZE, app, drag, fixtures, line, moved, pressed, released, ring, row_brush, set, update,
 };
 use super::super::test_support::digest;
 use super::*;
 use crate::message::{PointerButton, PointerEvent, StudioMessage};
 use crate::spacemouse::ButtonAction;
+use hani_core::brush::alpha::BuiltIn;
 use hani_core::testing::same_bricks_and_field;
 
 /// No time at all: a frame lays the one stamp every frame lays, which is
@@ -644,4 +645,109 @@ fn a_page_that_is_hidden_finishes_the_stroke_and_is_warned_about() {
     assert!(app.shelf.warning, "no warning over unsaved work");
     assert_eq!(digest(&app), digest(&whole), "the stroke is not all there");
     assert_eq!(app.history.stats().undo_entries, 1);
+}
+
+/// Issue 293: where a stamp lands does not turn on how many the frame before
+/// took. A row that grows the body is the same, to the bit, laid in one frame
+/// or a stamp to a frame.
+#[test]
+fn a_row_that_grows_the_body_is_the_row_whatever_the_frames_were() {
+    let laid = |budget: Option<Duration>| {
+        // Its faces a stamp's height short of a brick's edge.
+        let mut app = over_a_cube(22.0);
+        update(&mut app, Message::DynamicRadiusToggled(false));
+        row_brush(&mut app, 2.5, 0.5);
+        set(&mut app, StudioMessage::StampHeightChanged(1.0));
+        app.studio.rows.budget = budget;
+        let box_before = app.doc.world_bounds();
+        update(&mut app, moved([216.0, 390.0]));
+        update(&mut app, pressed([216.0, 390.0]));
+        update(&mut app, moved([584.0, 210.0]));
+        let mut stamps = Vec::new();
+        update(&mut app, Message::Frame);
+        stamps.push(app.phases.last().stamps);
+        update(&mut app, released());
+        frames_until_laid(&mut app, &mut stamps);
+        assert_ne!(app.doc.world_bounds(), box_before, "the row did not grow the body's box");
+        (digest(&app), stamps)
+    };
+    let (whole, at_once) = laid(None);
+    let (parted, frames) = laid(NO_TIME);
+    assert!(at_once[0] >= 5 && frames.len() >= 5, "{at_once:?} {frames:?}");
+    assert_eq!(whole, parted, "the row turned on the frames it was laid in");
+}
+
+/// The ball put aside for a cube of `half` millimetres each way from the
+/// middle.
+fn over_a_cube(half: f32) -> Hani {
+    let mut app = app();
+    let voxel = app.doc.voxel_size();
+    let mut volume = hani_core::Volume::new(voxel);
+    let reach = Vec3::splat(half + 4.0 * voxel);
+    volume.edit_box(-reach, reach, |at, _| {
+        let out = at.abs() - Vec3::splat(half);
+        let distance = out.max(Vec3::ZERO).length() + out.max_element().min(0.0);
+        (distance / voxel).clamp(-3.0, 3.0)
+    });
+    app.doc = hani_core::Document::from_volume(volume).into();
+    app
+}
+
+/// Issue 294: a row over the edges of a cube presses each place once. It rises
+/// no more than a stamp's height above what the same row raises on a flat
+/// face (read off the body's box, a voxel out at each end), however many moves come to a frame. These are rows that
+/// raised 16 to 43 mm before, found among 360 single ones.
+#[test]
+fn a_row_across_an_edge_does_not_climb_its_own_stamps() {
+    // The view tilted by `tilt`, a row `length` pixels long running `way`
+    // twenty-fourths of a turn from the right, `off` pixels beside the middle.
+    let grew = |tilt: f32, (way, off): (u8, f32), length: f32, frame: usize| {
+        let mut app = over_a_cube(23.75);
+        app.camera.orbit_radians(Vec2::new(0.0, tilt));
+        row_brush(&mut app, 2.0, 0.5);
+        set(&mut app, StudioMessage::StampChosen(BuiltIn::Scale));
+        let before = app.doc.active_volume().surface_bounds().expect("a cube");
+        let along = Vec2::from_angle(f32::from(way) * std::f32::consts::TAU / 24.0);
+        let from = Vec2::from(CENTRE) + along.perp() * off;
+        drag(&mut app, &line(from.into(), (from + along * length).into(), 60), frame);
+        let now = app.doc.active_volume().surface_bounds().expect("a cube");
+        let height = app.brush.radius * app.studio.stamp_height + 2.0 * app.doc.voxel_size();
+        ((before.0 - now.0).max(now.1 - before.1).max_element(), height)
+    };
+    let (flat, height) = grew(0.0, (12, 0.0), 100.0, 1);
+    assert!(flat > 0.0, "the fixture's row raised nothing");
+    let rows = [
+        (0.0, (22, -75.0)),
+        (0.0, (15, 40.0)),
+        (0.5, (3, 0.0)),
+        (0.5, (0, 0.0)),
+        (0.5, (5, -40.0)),
+    ];
+    for (tilt, row) in rows {
+        for frame in [1, 4] {
+            let (over, _) = grew(tilt, row, 330.0, frame);
+            assert!(
+                over <= flat + height,
+                "the row {row:?}, the view tilted {tilt}, {frame} moves a frame: the body grew \
+                 {over} mm, and {flat} on a flat face"
+            );
+        }
+    }
+}
+
+/// Which way up a stamp at an edge is: along the row's next step where that
+/// lies across the surface, and along the row before the edge where it runs
+/// into it or there is none.
+#[test]
+fn a_stamp_at_an_edge_faces_the_way_the_row_was_going() {
+    let (on, into, before) = (Vec3::new(2.0, 0.0, -0.3), Vec3::new(0.2, 0.0, -2.0), Vec3::X);
+    let toward = Vec3::new(3.0, 4.0, -9.0);
+    let up = |ahead, heading| facing(Vec3::Z, ahead, heading, toward);
+    assert_eq!(up(Some(on), Some(before)), on);
+    assert_eq!(up(Some(into), Some(before)), before);
+    assert_eq!(up(None, Some(before)), before);
+    // Neither is any use where the row before ran into this face too.
+    assert_eq!(up(Some(into), Some(Vec3::NEG_Z)), into);
+    assert_eq!(up(None, Some(Vec3::NEG_Z)), toward);
+    assert_eq!((up(Some(into), None), up(None, None)), (into, toward));
 }

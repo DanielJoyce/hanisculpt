@@ -373,7 +373,17 @@ impl Node {
     /// document of bodies from costing one sphere trace each.
     #[inline]
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
-        self.body.as_ref().and_then(|data| data.cache.bounds)
+        let data = self.body.as_ref()?;
+        let mut box_ = data.cache;
+        // And what was written since, which the kept box takes in only when it
+        // is meshed: without it a second stamp of one frame is not found where
+        // the first reaches past the box, and where the next lands turns on
+        // when the frame came (issue 293).
+        if let Some((low, high)) = data.volume.dirty_over() {
+            box_.take_in(low, data.volume.voxel_size());
+            box_.take_in(high, data.volume.voxel_size());
+        }
+        box_.bounds
     }
 
     /// Everything about this row except its field.
@@ -4235,9 +4245,12 @@ mod tests {
         // A second ball well outside the first, written straight into the same
         // body, which is what a Draw stroke walking outwards amounts to.
         doc.active_volume_mut().seed_sphere(Vec3::new(60.0, 0.0, 0.0), 4.0);
+        // At once, and not at the remesh, which changes nothing of it.
+        let written = doc.node(body).expect("the body").bounds();
         doc.take_dirty(&mut dirty);
+        assert_eq!(written, doc.node(body).expect("the body").bounds());
 
-        let after = doc.node(body).expect("the body").bounds().expect("still has bricks");
+        let after = written.expect("still has bricks");
         assert!(after.1.x > before.1.x + 40.0, "the box did not follow the material: {after:?}");
 
         let truth = doc.active_volume().world_bounds().expect("bricks");

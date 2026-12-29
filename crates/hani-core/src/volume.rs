@@ -2021,6 +2021,11 @@ impl Volume {
         }
     }
 
+    /// The lowest and the highest brick marked since the last drain, each way.
+    pub(crate) fn dirty_over(&self) -> Option<(BrickCoord, BrickCoord)> {
+        self.dirty.over()
+    }
+
     // ------------------------------------------------------------------ editing
 
     /// Inclusive voxel bounds covering a world space box.

@@ -23,6 +23,9 @@ use crate::surface::FOOT_REACH;
 #[derive(Debug, Default)]
 pub(crate) struct Dirty {
     bricks: FxHashMap<BrickCoord, Altered>,
+    /// The lowest and the highest brick marked, each way: what a pick made
+    /// before the next remesh is let past the body's kept box by.
+    over: Option<(IVec3, IVec3)>,
 }
 
 impl Dirty {
@@ -51,12 +54,20 @@ impl Dirty {
         self.add(coord, Altered::whole(coord));
     }
 
+    /// The lowest and the highest brick marked, each way.
+    pub(crate) fn over(&self) -> Option<(BrickCoord, BrickCoord)> {
+        self.over.map(|(low, high)| (BrickCoord(low), BrickCoord(high)))
+    }
+
     fn add(&mut self, coord: BrickCoord, paint: Altered) {
+        let (low, high) = self.over.unwrap_or((coord.0, coord.0));
+        self.over = Some((low.min(coord.0), high.max(coord.0)));
         self.bricks.entry(coord).or_insert(Altered::NONE).take_in(paint);
     }
 
     /// Take over the marks of `other`, which is left with none.
     pub(crate) fn take_over(&mut self, other: &mut Dirty) {
+        other.over = None;
         for (coord, paint) in other.bricks.drain() {
             self.add(coord, paint);
         }
@@ -76,6 +87,7 @@ impl Dirty {
 
     /// Every brick marked, the allocation kept.
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = BrickCoord> + '_ {
+        self.over = None;
         self.bricks.drain().map(|(coord, _)| coord)
     }
 
@@ -128,9 +140,13 @@ mod tests {
         assert_eq!((masked.len(), masked.paint().count()), (2, 0));
         dirty.mesh_alone(at, at);
         assert_eq!((dirty.len(), dirty.paint().count()), (2, 2));
+        assert_eq!(dirty.over(), Some((here, next)));
 
         // Every mark is taken over, and none left behind.
         masked.take_over(&mut dirty);
         assert_eq!((masked.len(), masked.paint().count(), dirty.len()), (2, 2, 0));
+        assert_eq!((masked.over(), dirty.over()), (Some((here, next)), None));
+        assert_eq!(masked.drain().count(), 2);
+        assert_eq!(masked.over(), None);
     }
 }
