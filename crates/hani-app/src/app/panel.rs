@@ -589,7 +589,7 @@ impl Hani {
             for path in recent.iter().take(6) {
                 let name = crate::files::shown_within(
                     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy(),
-                    RECENT_COLUMN,
+                    RECENT_NAME,
                 );
                 let folder = path.parent().map_or_else(String::new, |folder| {
                     crate::files::shown_path_within(folder, RECENT_COLUMN)
@@ -3551,12 +3551,15 @@ pub(super) fn button_row_label<'a>(words: String, lit: bool) -> iced::widget::Te
     text(words).size(theme::LABEL_SIZE).color(if lit { theme::ACCENT } else { theme::TEXT_DIM })
 }
 
-/// The most characters of a recent file's name, and of its folder, the
-/// welcome screen's column shows: roughly what fits it at
-/// `TEXT_SIZE_SMALL`. iced has no ellipsis and a `Length::Fixed` column does
-/// not clip its children, so a longer one ran straight through the keys
-/// listed beside it.
+/// The most characters of a recent file's folder the welcome screen's
+/// column shows: roughly what fits it at `TEXT_SIZE_SMALL`. iced has no
+/// ellipsis and a `Length::Fixed` column does not clip its children, so a
+/// longer one ran straight through the keys listed beside it.
 const RECENT_COLUMN: usize = 34;
+
+/// And of its name, which is drawn larger, at `TEXT_SIZE`: more of it is
+/// broken into two lines.
+const RECENT_NAME: usize = 28;
 
 /// One answer to a [`question_card`]: its button, and what it sends.
 pub(super) struct Reply {
