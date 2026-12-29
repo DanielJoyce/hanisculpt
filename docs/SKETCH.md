@@ -574,8 +574,11 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   cutters as it does for the cut and hands them to the mask.
 - The region is `cutters_mask` with the *Feather* of the bar
   (`settings::MASK_FEATHER`, kept, 1 to 20 voxels either side; issue 407),
-  which starts at the 2 voxels Ctrl with the cut has always used, laid onto each drawn body's mask by
-  `Volume::lay_mask_region` as one undo entry of the bricks it changed:
+  which starts at the 2 voxels Ctrl with the cut has always used. It is the
+  line's: the depth of a closed shape fades over no more than the narrow
+  band, or a wide one would mask the wall behind. It is laid onto each drawn
+  body's mask by `Volume::lay_mask_region` as one undo entry of the bricks
+  it changed:
   **Add** takes the greater, **Erase** takes the region away
   (`min(p, 255 - r)`), **Soften** blends one pass of the mask card's Blur
   in by the region. The body's distances are not touched.

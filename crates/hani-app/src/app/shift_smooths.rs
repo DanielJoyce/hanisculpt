@@ -15,9 +15,10 @@
 //! you can still call it smooth but it should blend." There a stroke under
 //! Shift is the Smooth touch of the paint brush
 //! ([`hani_core::paint::smooth`]) at the touch's own strength, whatever
-//! touch is picked. [`Hani::stroke_touch`] is the touch a stroke lays with, and what a paint
-//! stroke does asks that and not the touch picked. The paint brush taken up
-//! in Sculpt is one of Sculpt's: Shift smooths the shape there.
+//! touch is picked. [`Hani::stroke_touch`] is the touch a stroke lays with,
+//! and what a paint stroke does asks that and not the touch picked. The paint
+//! brush taken up in Sculpt is one of Sculpt's: Shift smooths the shape
+//! there.
 //!
 //! A stroke is what it began as. Whether it smooths is taken at its press,
 //! carried in its drag (`Begun`, in `DragKind::Sculpt` and the sketch's
@@ -45,8 +46,9 @@
 //!
 //! Here is the rule, once: [`Hani::smoothing`], [`Hani::smooths_over`],
 //! [`Hani::mask_op`] and [`Hani::stroke_direction`], each the stroke's while
-//! one is under way and the keys' otherwise. They are asked by the press (`Hani::sculpt_to`), the brush a stroke runs
-//! with, what the tool in hand reads (`Hani::tool_in_hand`, and through it
+//! one is under way and the keys' otherwise. They are asked by the press
+//! (`Hani::sculpt_to`), the brush a stroke runs with, what the tool in hand
+//! reads (`Hani::tool_in_hand`, and through it
 //! the bar, the Space card, the ring, the S and U drags and the brackets),
 //! and the prompts. The Tool tab stays the tool in hand's, as it stays
 //! Draw's under Shift.
@@ -158,7 +160,10 @@ impl Hani {
     /// Which way a stroke of the brush goes: the stroke under way's, taken
     /// at its press; with none, a press now's.
     pub(super) fn stroke_direction(&self) -> BrushDirection {
-        self.direction_begun(self.begun_or_now())
+        match self.drag.map(|drag| drag.kind) {
+            Some(DragKind::Sculpt(direction, _)) => direction,
+            _ => self.direction_begun(self.begun_or_now()),
+        }
     }
 
     /// Which way a stroke of the brush in hand begun as `begun` goes. Some

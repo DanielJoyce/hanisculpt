@@ -851,6 +851,69 @@ fn feather_sets_how_far_a_shape_s_mask_fades() {
     }
 }
 
+/// **A wide Feather is the line's, and not the depth's** (issue 407): with
+/// Through off a ball circled before a wall is masked as it is with Through
+/// on, to its back, and the wall's skin is left free, at every feather and
+/// with hardly more room between them than the cut asks for.
+#[test]
+fn a_wide_feather_leaves_the_wall_behind_a_closed_shape_free() {
+    const GAP_VOXELS: f32 = 7.0;
+    let (ball, ball_radius, wall_radius) = (Vec3::Z * 6.0, 6.0, 30.0);
+    for voxels in [1.0_f32, 2.0, 5.0, 20.0] {
+        let masked = |through: bool| {
+            let mut app = mask_straight_on(Some(Shape::Freehand));
+            let voxel = app.doc.voxel_size();
+            let wall = -Vec3::Z * (wall_radius + GAP_VOXELS * voxel);
+            {
+                let volume = app.doc.active_volume_mut();
+                *volume = hani_core::Volume::new(voxel);
+                volume.seed_sphere(wall, wall_radius);
+                super::cut_tests::union_sphere(volume, ball, ball_radius);
+                volume.mark_everything_dirty();
+            }
+            app.rebuild_everything();
+            update(&mut app, Message::Sketch(SketchMessage::MaskThrough(through)));
+            update(&mut app, Message::Sketch(SketchMessage::MaskFeather(voxels)));
+            let size = Vec2::new(SIZE.x, SIZE.y);
+            let on_screen = |at| super::measure::to_pixels(&app.camera, at, size).unwrap();
+            let (middle, side) = (on_screen(Vec3::Z * 12.0), on_screen(Vec3::new(5.0, 0.0, 12.0)));
+            let ring: Vec<Vector> = (0..=40)
+                .map(|step| Vec2::from_angle(step as f32 / 40.0 * std::f32::consts::TAU))
+                .map(|turn| middle + turn * middle.distance(side))
+                .map(|at| Vector::new(at.x, at.y))
+                .collect();
+            drawn_and_released(&mut app, &ring);
+            (app, wall)
+        };
+        let (through, wall) = masked(true);
+        let (app, _) = masked(false);
+        assert!(app.status.contains("mm deep"), "{voxels}: {}", app.status);
+        let volume = app.doc.active_volume();
+        let voxel = volume.voxel_size();
+        let (mut whole, mut skin) = (0, 0);
+        for coord in volume.brick_coords() {
+            for z in coord.origin().z..=coord.max_voxel().z {
+                for y in coord.origin().y..=coord.max_voxel().y {
+                    for x in coord.origin().x..=coord.max_voxel().x {
+                        let cell = glam::IVec3::new(x, y, z);
+                        let at = cell.as_vec3() * voxel;
+                        let held = volume.mask().at(cell);
+                        if at.distance(ball) <= ball_radius - voxel {
+                            let on = through.doc.active_volume().mask().at(cell);
+                            assert_eq!(held, on, "feather {voxels}: the ball at {at}");
+                            whole += usize::from(held == 255);
+                        } else if at.distance(wall) <= wall_radius {
+                            assert_eq!(held, 0, "feather {voxels}: the wall at {at}");
+                            skin += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(whole > 0 && skin > 1000, "the fixture: {whole}, {skin}");
+    }
+}
+
 // --- kept -----------------------------------------------------------------
 
 /// **The mask's settings are kept and read back**, nonsense reads as the

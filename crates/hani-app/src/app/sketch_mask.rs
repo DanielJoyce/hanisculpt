@@ -13,8 +13,8 @@
 //! pen's eraser; or softened with Shift or the pen's Smooth, as the brush
 //! reads them. Its edge fades by *Feather* on the bar, kept as
 //! `settings::MASK_FEATHER`, which starts at the two voxels a cut's mask
-//! under Ctrl has (issue 407). One apply is one undo entry, of the bricks of mask it changed,
-//! and the mask stays in hand.
+//! under Ctrl has (issue 407). One apply is one undo entry, of the bricks of
+//! mask it changed, and the mask stays in hand.
 //!
 //! Brush has a Through of its own (issue 695): on, as it always was, a stamp
 //! masks both sides of a thin part, and off only the side it is pressed on

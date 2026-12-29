@@ -480,7 +480,9 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
     // shrink below a pixel, where they would only shimmer.
     let footprint = length(fwidth(in.surface));
     // And how much of the mask one spans, for the line drawn at its half.
-    let mask_footprint = fwidth(in.mask);
+    // No more than all of it: far off, a pixel spans more, and what is
+    // wholly masked keeps the whole tint.
+    let mask_footprint = min(fwidth(in.mask), 1.0);
     var amount = in.screened;
     if (uniforms.ghost.x > 0.0) {
         let kept = dot(uniforms.ghost_plane.xyz, in.world) >= uniforms.ghost_plane.w

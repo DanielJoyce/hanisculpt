@@ -104,10 +104,6 @@ pub(super) struct Poured {
     pub voxels: usize,
     /// Whether one of them stopped at the limit.
     pub at_the_limit: bool,
-    /// Whether one began on the mask, and laid nothing.
-    pub on_the_mask: bool,
-    /// The last that the memory ceiling refused.
-    pub past: Option<hani_core::PastCeiling>,
 }
 
 impl Default for PaintingState {
@@ -405,13 +401,10 @@ impl Hani {
     /// Called for every pointer event of a drag with the Fill touch
     /// chosen, so that dragging across several panels
     /// fills each as the pointer reaches it. The drag is one undo entry, and
-    /// fills no place twice: paint of part opacity poured again at each
-    /// event came to nearly whole.
+    /// fills no place twice (`Volume::fill_colour`): paint of part opacity
+    /// poured again at each event came to nearly whole.
     pub(super) fn pour_colour(&mut self, point: Vec3, direction: BrushDirection) {
         use hani_core::paint::fill::{Ended, Fill};
-        if self.doc.active_volume().painted_this_stroke(point) {
-            return;
-        }
         let lines = self.fill_lines();
         let pigment = self.pigment(direction);
         let like = self.painting.fill_like;
@@ -1254,10 +1247,10 @@ mod tests {
     const RING: f32 = 80.0;
 
     /// Issue 527. A ring drawn with the pointer that is over half all along
-    /// walls a Fill, and one under it lets the Fill out: the two sides of
-    /// the line the tint draws.
+    /// walls a Fill, and one under it lets the Fill out. That the tint steps
+    /// at that line is `offscreen.rs`'s to say, in the renderer.
     #[test]
-    fn a_ring_drawn_by_the_pointer_walls_a_fill_where_the_tint_says_it_does() {
+    fn a_ring_drawn_by_the_pointer_walls_a_fill_when_it_is_over_half() {
         for (strength, walls) in [(1.0, true), (0.6, true), (0.4, false)] {
             let mut app = ringed(strength);
             press(&mut app, CENTRE);
@@ -1270,9 +1263,11 @@ mod tests {
         }
     }
 
-    /// Issue 527. A Fill dragged from free ground onto the mask, and on off
-    /// it, ends with one status: what it filled, all together, and that the
-    /// mask stopped it. The next click says its own and nothing of the drag.
+    /// Issue 527. A Fill dragged from free ground onto the mask says in one
+    /// status what it filled, all together, and that the mask is here; off
+    /// the mask again, what it filled alone. A press on the mask that is
+    /// dragged off it ends the same way. The next click says its own and
+    /// nothing of the drag.
     #[test]
     fn a_fill_dragged_onto_the_mask_ends_with_one_status_that_says_both() {
         let mut app = ringed(1.0);
@@ -1288,7 +1283,14 @@ mod tests {
         assert_eq!(app.status, on_it);
         drag_to(&mut app, CENTRE);
         release(&mut app);
-        assert_eq!(app.status, on_it, "the way back said another thing");
+        assert_eq!(app.status, format!("filled {inside} voxels"), "still \"here\" off the mask");
+
+        let mut app = ringed(1.0);
+        press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
+        assert!(app.status.starts_with("a fill stops where the mask"), "{}", app.status);
+        drag_to(&mut app, CENTRE);
+        release(&mut app);
+        assert_eq!(app.status, format!("filled {inside} voxels"));
 
         press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
         release(&mut app);
@@ -1337,6 +1339,57 @@ mod tests {
         let (once, dragged) = (filled(0), filled(6));
         assert_eq!(once.1, dragged.1);
         assert!(once.0 == dragged.0, "the drag poured more than once");
+    }
+
+    /// Issue 527. A Fill dragged from one paint to another fills each once,
+    /// whichever it begins on, and leaves what a click on each alone does:
+    /// though what it laid on the first is now like the second, and the
+    /// second fill would run back into it. The count is of both, once.
+    #[test]
+    fn a_fill_dragged_over_two_paints_fills_each_once() {
+        let two_greys = || {
+            let mut app = app_on_a_small_ball();
+            let volume = app.doc.active_volume_mut();
+            let (low, high) = volume.world_bounds().unwrap();
+            let (lo, hi) = volume.voxel_bounds(low, high);
+            // At half opacity of 100 the 200 becomes the 150 beside it.
+            volume.edit_paint(lo, hi, |_, at, _, _| {
+                let grey = if at.x < 0.0 { 200 } else { 150 };
+                [grey, grey, grey, 255]
+            });
+            update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+            set(&mut app, PaintingMessage::Colour([100; 3]));
+            set(&mut app, PaintingMessage::Opacity(0.5));
+            app
+        };
+        let (left, right) =
+            (Vector::new(CENTRE.x - 40.0, CENTRE.y), Vector::new(CENTRE.x + 40.0, CENTRE.y));
+        let greys = |app: &Hani| -> std::collections::BTreeMap<u8, usize> {
+            let mut seen = std::collections::BTreeMap::new();
+            for (_, rgba) in crate::app::test_support::painted_cells(app) {
+                *seen.entry(rgba[0]).or_default() += 1;
+            }
+            seen
+        };
+        for (from, to) in [(left, right), (right, left)] {
+            let mut app = two_greys();
+            let before = greys(&app);
+            press(&mut app, from);
+            for at in [CENTRE, to, Vector::new(to.x, to.y + 10.0)] {
+                drag_to(&mut app, at);
+                update(&mut app, Message::Frame);
+            }
+            release(&mut app);
+            let after = greys(&app);
+            assert_eq!(after.len(), 2, "{after:?} of {before:?}: {}", app.status);
+            assert_eq!(
+                after.values().collect::<Vec<_>>(),
+                before.values().collect::<Vec<_>>(),
+                "{after:?} of {before:?}"
+            );
+            let all: usize = before.values().sum();
+            assert_eq!(app.status, format!("filled {all} voxels"));
+        }
     }
 
     /// *Coat the body* lays the share the mask leaves free, as every tool

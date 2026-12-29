@@ -440,38 +440,30 @@ impl Hani {
     }
 
     /// What the drag of a Fill has done, on the status line: all its fills
-    /// together, `filled` the last of them. What was refused of a drag that
-    /// also filled is said after what it filled.
+    /// together, and after it what stops the last, `filled`, where the
+    /// pointer is now. That one of them stopped at the limit stays said, for
+    /// it is why some of the area is bare.
     pub(super) fn say_what_was_filled(&mut self, filled: hani_core::paint::fill::Filled) {
         use hani_core::paint::fill::Ended;
         let poured = &mut self.painting.poured;
         poured.voxels += filled.voxels;
-        match filled.ended {
-            Ended::RanOut => {}
-            Ended::AtTheLimit => poured.at_the_limit = true,
-            Ended::OnTheMask => poured.on_the_mask = true,
-            Ended::PastTheCeiling(past) => poured.past = Some(past),
-        }
+        poured.at_the_limit |= filled.ended == Ended::AtTheLimit;
         let poured = *poured;
         let did = (poured.voxels > 0).then(|| format!("filled {} voxels", poured.voxels));
-        let refused = if let Some(past) = poured.past {
-            Some(super::ceiling::past_words("the fill", past))
-        } else if poured.at_the_limit {
-            Some(format!(
-                "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
-                 stopped it sooner. Coat the body paints all of it"
-            ))
-        } else if poured.on_the_mask {
-            Some(format!(
+        let refused = match filled.ended {
+            Ended::PastTheCeiling(past) => Some(super::ceiling::past_words("the fill", past)),
+            Ended::OnTheMask => Some(format!(
                 "a fill stops where the mask is half or more, as on {} here",
                 self.active_body_name()
-            ))
-        } else {
-            None
+            )),
+            Ended::RanOut | Ended::AtTheLimit => poured.at_the_limit.then(|| {
+                format!(
+                    "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
+                     stopped it sooner. Coat the body paints all of it"
+                )
+            }),
         };
         self.status = match (did, refused) {
-            // The limit's own line says how far it ran.
-            (Some(_), Some(refused)) if poured.at_the_limit && poured.past.is_none() => refused,
             (Some(did), Some(refused)) => format!("{did}; {refused}"),
             (Some(said), None) | (None, Some(said)) => said,
             (None, None) => return,

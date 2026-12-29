@@ -274,8 +274,9 @@ Rest the pointer on a button to see what it does.
   circles, all the way through, or as deep as the model it circles with
   **Through** turned off. **Flip** masks the other side, and
   **Edit** keeps the line up until **Apply**. **Feather** is how far the
-  mask fades either side of the line, in voxels. The shading shows what
-  will be masked, as it does for the cut.
+  mask fades either side of the line, in voxels: wider than the shape
+  itself, and no part of it is wholly masked. The shading shows what will be
+  masked, as it does for the cut.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Invert and Smooth buttons

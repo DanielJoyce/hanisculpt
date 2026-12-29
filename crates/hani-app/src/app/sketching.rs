@@ -552,9 +552,9 @@ impl Hani {
     }
 
     /// What came of an event of the sketch. `begun` is whether an Apply
-    /// smooths and which way it goes: what the drag recorded at its press when the Apply is that
-    /// drag's release, and the keys now when it is a press of its own
-    /// (`app/shift_smooths.rs`).
+    /// smooths and which way it goes: what the drag recorded at its press
+    /// when the Apply is that drag's release, and the keys now when it is a
+    /// press of its own (`app/shift_smooths.rs`).
     fn sketch_event(&mut self, event: Event, what: CutDrag, begun: Begun) {
         match event {
             Event::Nothing | Event::Changed | Event::PutDown => {}

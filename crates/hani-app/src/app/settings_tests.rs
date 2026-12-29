@@ -29,9 +29,8 @@ fn settings_file(app: &Hani) -> std::path::PathBuf {
 
 /// What a person does to each control, as the messages it sends: one
 /// worker thread, the interface a quarter larger, the dock 100 wider, the
-/// lens at 30.5 degrees and orthographic, the mask's brush on one side and its shapes' feather at
-/// five voxels.
-/// The last of each is the one that writes.
+/// lens at 30.5 degrees and orthographic, the mask's brush on one side and
+/// its shapes' feather at five voxels. The last of each is the one that writes.
 fn changes() -> [Vec<Message>; 6] {
     [
         vec![Message::Cores(CoresMessage::Chosen(ThreadsChoice(Some(1))))],

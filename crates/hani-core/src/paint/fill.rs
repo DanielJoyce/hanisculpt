@@ -215,7 +215,12 @@ impl Volume {
     ///
     /// Nothing happens when the seed is not on the model, is inside the
     /// masked region ([`Ended::OnTheMask`]), or would not be changed by the
-    /// pigment. One call is one edit: with an undo recorder armed it is one
+    /// pigment.
+    ///
+    /// With a stroke being recorded, what it has painted already is neither
+    /// begun on nor run into: a fill dragged from one area to another fills
+    /// each once, though the paint it laid in the first is now like the
+    /// second's (issue 527). One call is one edit: with an undo recorder armed it is one
     /// entry, like a stroke.
     ///
     /// [`Fill::limit`] counts the voxels of the shell, which is what the
@@ -232,11 +237,12 @@ impl Volume {
     ) -> Filled {
         let seed = (seed / self.voxel_size()).round().as_ivec3();
         let like = self.paint().at(seed);
-        if laid(like, pigment, 1.0) == like {
+        if laid(like, pigment, 1.0) == like || self.painted_this_stroke(seed) {
             return Filled::NOTHING;
         }
         let same = |volume: &Volume, voxel: IVec3| {
             alike(volume.paint().at(voxel), like, tolerance, pigment.lays)
+                && !volume.painted_this_stroke(voxel)
         };
         let flood = match self.flooded(seed, lines, &same) {
             Ok(flood) => flood,

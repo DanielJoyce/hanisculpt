@@ -1612,7 +1612,13 @@ fn the_tint_steps_at_half_protection_and_only_there() {
         (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8
     });
     upload_dirty(&mut renderer, &harness.device, &harness.queue, &mut volume);
-    dump("mask-soft-edge", &harness.frame(&renderer));
+    let soft = harness.frame(&renderer);
+    dump("mask-soft-edge", &soft);
+    // Up the middle of the ball, where the edge is, 15 mm of it: one step,
+    // at the middle, and a fade of many small ones to each side of it.
+    let soft = chroma(&soft);
+    let up: Vec<i32> = (0..HEIGHT).map(|row| soft[(row * WIDTH + WIDTH / 2) as usize]).collect();
+    println!("soft edge: {:?}", &up[(HEIGHT / 2 - 40) as usize..(HEIGHT / 2 + 40) as usize]);
 }
 
 /// **Switching the tint off draws a masked body exactly as an unmasked one**,

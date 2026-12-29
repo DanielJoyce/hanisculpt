@@ -2656,9 +2656,8 @@ impl Volume {
     }
 
     /// Whether the stroke being recorded has changed the paint of the
-    /// layer in hand at `point`, a world position. `false` with none open.
-    pub fn painted_this_stroke(&self, point: Vec3) -> bool {
-        let cell = (point / self.voxel_size).round().as_ivec3();
+    /// layer in hand at the voxel `cell`. `false` with none open.
+    pub(crate) fn painted_this_stroke(&self, cell: IVec3) -> bool {
         let recorded = self.paint_recorder.as_ref();
         recorded.and_then(|bricks| bricks.get(&BrickCoord::containing(cell))).is_some_and(
             |before| {

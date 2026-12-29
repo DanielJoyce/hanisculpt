@@ -468,6 +468,8 @@ enum DragKind {
     Pan,
     /// A stroke of the brush in hand, its direction and whether it smooths
     /// taken at the press and held to the release (`app/shift_smooths.rs`).
+    /// The direction is the way `Begun` goes for the brush then in hand,
+    /// which may have none.
     Sculpt(BrushDirection, shift_smooths::Begun),
     /// The pointer is resizing the brush, not using it.
     Sizing,
@@ -482,7 +484,8 @@ enum DragKind {
     ///
     /// **What it does is taken at the press**, from Shift, the invert
     /// modifiers and the pen ([`Hani::mask_op`]), and held to the release, as
-    /// a stroke of Sculpt's direction and smoothing are (issue 576).
+    /// a stroke of Sculpt's direction and smoothing are (issues 576 and
+    /// 601).
     Masking(shift_smooths::Begun),
     /// The press landed on a body that was not the active one, so it chose that
     /// body and nothing else.
