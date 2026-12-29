@@ -782,7 +782,7 @@ mod tests {
         }
         assert!(carved > 1000, "the points compared miss the surface: {carved} are near it");
         assert_eq!(differing, 0, "a replayed stroke left a different field");
-        assert!(replayed.history_stats.undo_entries > 0, "the replay carved nothing");
+        assert!(replayed.history.stats().undo_entries > 0, "the replay carved nothing");
 
         // One frame for each frame line, and the time is where it was spent.
         let lines = recording.steps.iter().filter(|step| **step == Step::Frame).count();
@@ -837,7 +837,8 @@ mod tests {
             "{fast_meshed} bricks meshed for twelve moves a frame, {slow_meshed} for one"
         );
         assert_eq!(
-            one_a_frame.history_stats.undo_entries, twelve_a_frame.history_stats.undo_entries,
+            one_a_frame.history.stats().undo_entries,
+            twelve_a_frame.history.stats().undo_entries,
             "a stroke is one undo entry however its moves arrive"
         );
     }
@@ -867,7 +868,7 @@ mod tests {
         assert!(fewer * 2 < each, "{fewer} drags laid for four moves a frame, {each} for one");
         let (untouched, _) = fields_differ(&one_a_frame, &app());
         assert!(untouched > 100, "the drag moved nothing");
-        assert_eq!(four_a_frame.history_stats.undo_entries, 1);
+        assert_eq!(four_a_frame.history.stats().undo_entries, 1);
     }
 
     /// A drag left to a later move of its frame is laid at the frame's end
@@ -916,7 +917,7 @@ mod tests {
         assert!(without.moves.is_empty(), "moves were left waiting after the release");
         let (differing, _) = fields_differ(&with_frames, &without);
         assert_eq!(differing, 0, "a stroke with no frame in it lost its moves");
-        assert_eq!(without.history_stats.undo_entries, with_frames.history_stats.undo_entries);
+        assert_eq!(without.history.stats().undo_entries, with_frames.history.stats().undo_entries);
     }
 
     /// The camera and the brush of a recording are taken up before its press.

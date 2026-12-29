@@ -354,7 +354,9 @@ impl Hani {
                 Change::LayersAdded { body, ids, active }
             }
         };
+        let before = self.history.stats();
         self.history.push(Entry::new(vec![change]));
+        self.record_history(before);
         self.painting.layers.going =
             going.map(|(body, layer, kind)| (body, layer, kind, self.history.revision()));
     }
@@ -837,6 +839,31 @@ mod tests {
 
     fn app() -> Hani {
         set_up(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// The readout's count of undo steps is the history's after a change to
+    /// the layers, and after its undo (issue 655): it was one short, the
+    /// number kept beside the history not having been told of the entry.
+    #[test]
+    fn the_readout_counts_a_change_to_the_layers() {
+        let mut app = app();
+        assert!(
+            app.history_line().starts_with("history 0 undo / 0 redo"),
+            "{}",
+            app.history_line()
+        );
+        layers(&mut app, LayersMessage::Added);
+        assert!(
+            app.history_line().starts_with("history 1 undo / 0 redo"),
+            "{}",
+            app.history_line()
+        );
+        update(&mut app, Message::Undo);
+        assert!(
+            app.history_line().starts_with("history 0 undo / 1 redo"),
+            "{}",
+            app.history_line()
+        );
     }
 
     /// The same over a 10 mm ball, for a test that coats the whole body or

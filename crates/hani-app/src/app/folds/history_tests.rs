@@ -110,8 +110,8 @@ fn step(app: &mut Hani, road: Road, again: bool) {
         Road::Pen => {
             let action = if again { ButtonAction::Redo } else { ButtonAction::Undo };
             update(app, Message::PenButtonSet(PenButton::Lower, PenAction::Run(action)));
-            update(app, Message::PenButton(PenButton::Lower, true));
-            update(app, Message::PenButton(PenButton::Lower, false));
+            update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
+            update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
         }
     }
 }

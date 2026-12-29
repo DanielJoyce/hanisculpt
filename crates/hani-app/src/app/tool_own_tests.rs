@@ -11,8 +11,10 @@
 use hani_core::BrushKind;
 use hani_core::FalloffCurve;
 use hani_core::brush::compound::{Actions, Shape};
+use hani_core::testing::Scratch;
 use iced::Vector;
 
+use super::super::adding::Insert;
 use super::super::takes::takes_tests::{Row, every_row, set_up_in};
 use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, key_up, update};
 use super::super::{Hani, Tool};
@@ -308,7 +310,7 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
 /// S held over Draw and dragged, Smooth taken up under the key, and the
 /// drag carried on: the drag goes on from Smooth's own radius, by the
 /// travel after the change, and leaves Draw where the drag had brought
-/// it (issue 539 asks the rest of that question).
+/// it. The rest of that question is `sizing_tests.rs`'s (issue 539).
 ///
 /// With the drag anchored on the number moved alone, it failed: Smooth
 /// was set from Draw's radius at the start, by the whole travel.
@@ -337,15 +339,12 @@ fn an_s_drag_goes_on_from_the_tool_taken_up_under_it() {
     assert!(draws < 4.0, "the drag did not move Draw's radius");
     kind(&mut app, BrushKind::Smooth);
     assert_eq!(app.brush.radius, 2.0, "Smooth came up at Draw's radius");
-    // The first move after the change anchors the drag where it is.
+    // The first move after the change is Smooth's, and all of it.
     update(&mut app, to(72.0));
     update(&mut app, Message::Frame);
-    assert_eq!(app.brush.radius, 2.0, "the travel before the change moved Smooth");
-    update(&mut app, to(84.0));
-    update(&mut app, Message::Frame);
+    let by_twelve = 2.0 * (-12.0_f32 * 0.006).exp();
+    assert!((app.brush.radius - by_twelve).abs() < 1.0e-4, "{} by 12 px", app.brush.radius);
     key_up(&mut app, "s");
-    let smooths = app.brush.radius;
-    assert!(smooths < 2.0, "the drag did not go on with Smooth");
     kind(&mut app, BrushKind::Draw);
     assert_eq!(app.brush.radius, draws, "Draw's radius moved after Smooth was taken up");
 }
@@ -526,6 +525,111 @@ fn a_change_of_workspace_is_one_change_of_tool() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A press on any button of the rail, a part or a cable taken up, an undo, a
+/// card and a file opened are each one change of tool or none, sent in any
+/// workspace with anything in hand: no
+/// tool's numbers are changed by it, and a tool first in hand after it is
+/// the one in hand, at the size and falloff that were in hand before (issue
+/// 597).
+///
+/// Before that, the rail's Paint under the mask passed through Draw and came
+/// up at Draw's numbers, and what Paint's mode puts down at once (a cable,
+/// the rail's Brush) was first brought out there at Paint's.
+#[test]
+fn a_message_is_one_change_of_tool() {
+    let rails = [
+        Rail::Brush,
+        Rail::Place,
+        Rail::Move,
+        Rail::Paint,
+        Rail::Mask,
+        Rail::Transform,
+        Rail::Cut,
+        Rail::Part,
+        Rail::Measure,
+    ];
+    // What changes no tool, or a tool by way of the document: none passes
+    // through one either.
+    let folder = Scratch::new("one-change-of-tool");
+    let path = folder.join("one.hani");
+    app().save_project(&path);
+    let others = [
+        Message::Undo,
+        Message::PreferencesOpened,
+        Message::ShortcutsOpened,
+        Message::OpenChosen(Some(path)),
+    ];
+    let parts = [Insert::Shape(hani_core::solid::Form::Ball), Insert::Laid, Insert::Hung];
+    let messages: Vec<Message> = rails
+        .into_iter()
+        .map(Message::RailChosen)
+        .chain(parts.map(|part| Message::Add(AddMessage::Chosen(Some(part)))))
+        .chain(others)
+        .collect();
+    let mut wrong = Vec::new();
+    for row in every_row() {
+        for message in &messages {
+            let mut app = set_up_in(app(), row);
+            if matches!(message, Message::Undo) {
+                update(&mut app, Message::Layers(crate::message::LayersMessage::Added));
+            }
+            app.unsaved = false;
+            let in_hand = (app.brush.radius, app.brush.falloff);
+            // The palette's first brush, taken up by the rail where none was
+            // in hand before, and a file's own view set the numbers of the
+            // tool in hand; and no other's.
+            let sets_its_own = match message {
+                Message::RailChosen(Rail::Brush) => app.rail_last_brush.is_none(),
+                Message::OpenChosen(_) => true,
+                _ => false,
+            };
+            let (changed, first) = owns_changed_by(&mut app, |app| update(app, message.clone()));
+            let said = format!("{row:?}, {message:?}");
+            if !sets_its_own {
+                wrong.extend(changed.into_iter().map(|changed| format!("{said}: {changed}")));
+            }
+            let live = app.owners();
+            for (owner, own) in first {
+                if ![live.radius, live.falloff, live.strength].contains(&owner) {
+                    wrong.push(format!("{said}: {owner:?} taken up on the way, at {own:?}"));
+                } else if !sets_its_own && (own.radius, own.falloff) != in_hand {
+                    wrong.push(format!("{said}: {owner:?} started at {own:?}, not {in_hand:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The ticket's two cases (issue 597), by their numbers. The value in hand
+/// is the one the ring shows: under the mask the mask's.
+#[test]
+fn a_tool_first_taken_up_starts_with_what_the_ring_showed() {
+    // The rail's Paint in Sculpt, with Draw at 2 mm and the mask up at 0.75.
+    let mut app = app();
+    radius(&mut app, 2.0);
+    falloff(&mut app, FalloffCurve::Wide);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    radius(&mut app, 0.75);
+    falloff(&mut app, FalloffCurve::Linear);
+    update(&mut app, Message::RailChosen(Rail::Paint));
+    assert_eq!(app.brush.kind, BrushKind::Paint);
+    assert_eq!((app.brush.radius, app.brush.falloff), (0.75, FalloffCurve::Linear), "the ring's");
+
+    // A cable asked for in Paint, which puts it down at once.
+    let mut app = super::super::test_support::app();
+    radius(&mut app, 2.0);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    radius(&mut app, 1.25);
+    falloff(&mut app, FalloffCurve::Sharp);
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
+    assert_eq!(app.brush.radius, 1.25, "Paint's own moved");
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
+    assert!(app.inserting(), "no cable in hand");
+    assert_eq!(app.brush.radius, 2.0, "the cable came up at Paint's size");
 }
 
 /// The reviewer's case on issue 585: the paint brush first taken up in

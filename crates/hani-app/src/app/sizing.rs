@@ -33,41 +33,86 @@ const RADIUS_PER_PIXEL: f32 = 0.006;
 /// small linear range.
 const WEIGHT_PER_PIXEL: f32 = 0.002;
 
-/// A hold-and-drag gesture adjusting one brush number.
+/// A hold-and-drag gesture adjusting one brush number, for as long as S, U
+/// or both are held.
 ///
 /// Holds where the pointer was anchored and what the number was there, so
 /// the gesture is absolute: a drag out and back returns to exactly where it
 /// began, where accumulating per-event deltas would drift.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sizing {
-    what: SizingTarget,
-    from_pixel: Vec2,
-    /// The number the drag moves, whose it was, and what it was at
-    /// `from_pixel`; `None` while the tool in hand refuses the drag.
-    anchor: Option<(Moved, Owners, f32)>,
+    /// The key held, and the other held since, if it is. The pointer is the
+    /// first's that the tool in hand takes; letting go of one leaves the
+    /// other (issue 539).
+    first: SizingTarget,
+    second: Option<SizingTarget>,
+    /// Where the pointer last was, which is where a drag is anchored afresh.
+    at: Vec2,
+    /// `None` while the tool in hand refuses the drag, and until the first
+    /// move.
+    anchor: Option<Anchor>,
+}
+
+/// What a drag goes on from.
+#[derive(Debug, Clone, Copy)]
+struct Anchor {
+    pixel: Vec2,
+    /// The number the drag moves, whose it was, and what it was at `pixel`.
+    moved: Moved,
+    whose: Owners,
+    original: f32,
+    /// What the drag last set it to. If it is anything else now, something
+    /// else set it: a brush of the palette, an undo, a slider.
+    left_at: f32,
 }
 
 impl Hani {
     /// S or U pressed: the gesture begins where the pointer is, if the
-    /// tool in hand takes it.
+    /// tool in hand takes it, or goes on with this key held besides.
     ///
     /// Nothing to anchor the gesture to until the pointer has been seen;
-    /// and a gesture already running must not restart, or holding the key
+    /// and a key already held must not start it again, or holding the key
     /// through a drag would reset it every event. A refused gesture does
     /// not take the pointer, so a press with the key held does what it
     /// does without it.
     pub(super) fn sizing_started(&mut self, what: SizingTarget) {
-        if self.sizing.is_some() {
+        let Some(at) = self.cursor else {
+            return;
+        };
+        if self.takes().drags(what).is_none() {
             return;
         }
-        let Some(from_pixel) = self.cursor else {
+        match &mut self.sizing {
+            Some(sizing) if sizing.first == what => {}
+            Some(sizing) => sizing.second = Some(what),
+            None => {
+                self.sizing = Some(Sizing { first: what, second: None, at, anchor: None });
+            }
+        }
+    }
+
+    /// S or U let go: the gesture is the other key's if that is held, and
+    /// over if not.
+    pub(super) fn sizing_ended(&mut self, what: SizingTarget) {
+        let Some(sizing) = &mut self.sizing else {
             return;
         };
-        let Some((moved, _)) = self.takes().drags(what) else {
-            return;
-        };
-        let anchor = Some((moved, self.owners(), self.sized(moved)));
-        self.sizing = Some(Sizing { what, from_pixel, anchor });
+        if sizing.second == Some(what) {
+            sizing.second = None;
+        } else if sizing.first == what {
+            match sizing.second.take() {
+                Some(other) => sizing.first = other,
+                None => self.sizing = None,
+            }
+        }
+    }
+
+    /// The number the gesture held moves now, and how far it may go: the
+    /// first key's that the tool in hand takes.
+    fn sizing_moves(&self) -> Option<(Moved, std::ops::RangeInclusive<f32>)> {
+        let sizing = self.sizing?;
+        let takes = self.takes();
+        [Some(sizing.first), sizing.second].into_iter().flatten().find_map(|what| takes.drags(what))
     }
 
     /// Whether a sizing gesture is held and the tool in hand takes it now:
@@ -76,7 +121,7 @@ impl Hani {
     /// the pointer, as one refused at the start does not; so a press with
     /// S held and the cut in hand cuts, whichever key went down first.
     pub(super) fn sizing_heeded(&self) -> bool {
-        self.sizing.is_some_and(|sizing| self.takes().drags(sizing.what).is_some())
+        self.sizing_moves().is_some()
     }
 
     /// Move the number a sizing gesture is holding, from how far the
@@ -84,45 +129,43 @@ impl Hani {
     /// Whether the move was the gesture's: not while it is refused, so
     /// that the move goes on to what the press began.
     ///
-    /// Asked again at each move: a part taken up, or a tool changed, while
-    /// the key is held can refuse the drag or change what it moves. While
-    /// refused the drag follows the pointer and moves nothing; heeded again,
-    /// it is anchored where the pointer last was, so that it goes on by the
-    /// next move's travel and not by all the way travelled before (issue
-    /// 333). A drag that comes to move another number, or another tool's
-    /// (each tool has its own, issue 446), is anchored afresh where the
-    /// pointer is: Draw's radius dragged and Smooth taken up under the key
-    /// goes on from Smooth's own, and does not set Smooth to Draw's.
+    /// Asked again at each move, since anything can happen between two with
+    /// the key held. The drag goes on from its anchor only while the number
+    /// it moves is the same one, the same tool's, and what the drag last
+    /// left it at. Otherwise it is anchored afresh where the pointer last
+    /// was, so that it goes on by this move's travel from what the number is
+    /// now: a tool that refused the drag for a while (issue 333), another
+    /// tool's number (each tool has its own, issue 446), and a brush of the
+    /// palette, a slider or an undo that set this one (issue 539).
     pub(super) fn apply_sizing(&mut self, to: Vec2) -> bool {
-        let Some(sizing) = self.sizing else {
+        let moves = self.sizing_moves();
+        let Some(mut sizing) = self.sizing else {
             return false;
         };
-        let Some((moved, range)) = self.takes().drags(sizing.what) else {
-            self.sizing = Some(Sizing { from_pixel: to, anchor: None, ..sizing });
+        let last = std::mem::replace(&mut sizing.at, to);
+        let Some((moved, range)) = moves else {
+            sizing.anchor = None;
+            self.sizing = Some(sizing);
             return false;
         };
-        let owners = self.owners();
-        let (from_pixel, original) = match sizing.anchor {
-            Some((anchored, whose, original)) if anchored == moved && whose == owners => {
-                (sizing.from_pixel, original)
-            }
-            anchor => {
-                let from_pixel = if anchor.is_none() { sizing.from_pixel } else { to };
-                let original = self.sized(moved);
-                self.sizing =
-                    Some(Sizing { from_pixel, anchor: Some((moved, owners, original)), ..sizing });
-                (from_pixel, original)
-            }
-        };
-        let travel = to.x - from_pixel.x;
+        let (whose, now) = (self.owners(), self.sized(moved));
+        let anchor = sizing
+            .anchor
+            .filter(|anchor| {
+                anchor.moved == moved && anchor.whose == whose && anchor.left_at == now
+            })
+            .unwrap_or(Anchor { pixel: last, moved, whose, original: now, left_at: now });
+        let travel = to.x - anchor.pixel.x;
         let value = match moved {
-            Moved::Radius => original * (travel * RADIUS_PER_PIXEL).exp(),
-            Moved::Weight(_) => original + travel * WEIGHT_PER_PIXEL,
+            Moved::Radius => anchor.original * (travel * RADIUS_PER_PIXEL).exp(),
+            Moved::Weight(_) => anchor.original + travel * WEIGHT_PER_PIXEL,
         };
         // The pointer's moves let what is owed wait, and this one changes
         // the brush it is laid with. See `app/rows.rs`.
         self.finish_owed_rows();
         self.set_sized(moved, value.clamp(*range.start(), *range.end()));
+        sizing.anchor = Some(Anchor { left_at: self.sized(moved), ..anchor });
+        self.sizing = Some(sizing);
         true
     }
 

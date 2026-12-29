@@ -295,6 +295,26 @@ impl PenButtons {
     }
 }
 
+/// What a button that is not a mouse's did, as [`super::layer`] says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PenPress {
+    /// Pressed, to do what it is set to.
+    Down,
+    /// Pressed with Preferences up as it went down: it says which button it
+    /// is and is not acted on, though the card has closed by the time the
+    /// press is handled (issue 235).
+    Tried,
+    Up,
+}
+
+#[cfg(test)]
+impl PenPress {
+    /// Pressed with nothing up, or let go.
+    pub fn of(down: bool) -> Self {
+        if down { Self::Down } else { Self::Up }
+    }
+}
+
 /// What the pen's steps are made of a button by: what each is set to, and
 /// whether Preferences is up, where a press says which button it is and is
 /// not acted on.

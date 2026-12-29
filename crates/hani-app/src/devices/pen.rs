@@ -60,7 +60,7 @@ pub mod layer;
 #[cfg(target_os = "linux")]
 mod seat;
 
-pub use buttons::{PenAction, PenButton, PenButtons, Routing};
+pub use buttons::{PenAction, PenButton, PenButtons, PenPress, Routing};
 pub use layer::layer;
 
 /// How far a pen leans at the most this takes it to lean: the tilt at which
@@ -122,7 +122,7 @@ pub enum Action {
     /// A button that is not a mouse's: set to something else, or pressed
     /// while Preferences is up, where it says which it is and does nothing.
     /// Handed to the application as itself and not as a pointer event.
-    Bound(PenButton, bool),
+    Bound(PenButton, PenPress),
 }
 
 /// One step of the pen: what it did, where, and how it was held as it did.
@@ -291,7 +291,11 @@ impl Translator {
                     Became::Mouse(button) if !self.mouse_held(button) => {
                         self.say(Action::Pressed(button), out);
                     }
-                    Became::Bound(button) => self.say(Action::Bound(button, true), out),
+                    Became::Bound(button) => {
+                        let press =
+                            if self.routing.trying { PenPress::Tried } else { PenPress::Down };
+                        self.say(Action::Bound(button, press), out);
+                    }
                     Became::Mouse(_) | Became::Nothing => {}
                 }
                 self.held.push((source, became));
@@ -302,7 +306,7 @@ impl Translator {
                     Became::Mouse(button) if !self.mouse_held(button) => {
                         self.say(Action::Released(button), out);
                     }
-                    Became::Bound(button) => self.say(Action::Bound(button, false), out),
+                    Became::Bound(button) => self.say(Action::Bound(button, PenPress::Up), out),
                     Became::Mouse(_) | Became::Nothing => {}
                 }
             }
@@ -958,8 +962,8 @@ mod tests {
             actions(&out),
             [
                 Action::Pressed(mouse::Button::Middle),
-                Action::Bound(PenButton::Pad(1), true),
-                Action::Bound(PenButton::Pad(1), false),
+                Action::Bound(PenButton::Pad(1), PenPress::Down),
+                Action::Bound(PenButton::Pad(1), PenPress::Up),
                 Action::Released(mouse::Button::Middle),
             ]
         );
@@ -1024,9 +1028,9 @@ mod tests {
         assert_eq!(
             actions(&out),
             [
-                Action::Bound(PenButton::Upper, true),
-                Action::Bound(PenButton::Pad(3), true),
-                Action::Bound(PenButton::Upper, false),
+                Action::Bound(PenButton::Upper, PenPress::Tried),
+                Action::Bound(PenButton::Pad(3), PenPress::Tried),
+                Action::Bound(PenButton::Upper, PenPress::Up),
                 Action::Left,
             ]
         );
@@ -1106,7 +1110,7 @@ mod tests {
             let (key, pressed) = match step.action {
                 Action::Pressed(button) => (format!("{button:?}"), true),
                 Action::Released(button) => (format!("{button:?}"), false),
-                Action::Bound(button, pressed) => (format!("{button:?}"), pressed),
+                Action::Bound(button, press) => (format!("{button:?}"), press != PenPress::Up),
                 Action::Moved | Action::Left => continue,
             };
             if pressed {

@@ -272,3 +272,174 @@ fn a_press_under_a_heeded_s_is_the_drag_s() {
     assert!(now > radius * 1.2, "the drag took the radius from {radius} to {now}");
     assert!(same_field(&app, &started()), "the press under S laid a stroke");
 }
+
+// --- a key held across something else (issue 539) -------------------------
+
+/// The pointer over the middle, with `key` held.
+fn held(app: &mut Hani, key: &str) {
+    moved(app, centre_of_viewport());
+    key_down(app, key);
+}
+
+/// The pointer `left` pixels to the left of the middle, taken in by a frame.
+fn drawn(app: &mut Hani, left: f32) {
+    let middle = centre_of_viewport();
+    moved(app, Vector::new(middle.x - left, middle.y));
+    update(app, Message::Frame);
+}
+
+/// What a U drag of 12 pixels to the left takes off, and what an S drag
+/// leaves.
+const U_BY_TWELVE: f32 = 12.0 * 0.002;
+const S_BY_TWELVE: f32 = 12.0 * 0.006;
+
+fn near(now: f32, wanted: f32, what: &str) {
+    assert!((now - wanted).abs() < 1.0e-4, "{what}: {now}, not {wanted}");
+}
+
+/// A brush taken up under a held U or S goes on from its own number by the
+/// travel after it: the ticket's case, where Clay came up at 0.15 and 12
+/// pixels took it to 0.02.
+#[test]
+fn a_brush_taken_up_under_a_held_key_goes_on_from_its_own_number() {
+    for held_key in ["u", "s"] {
+        let mut app = started();
+        key_down(&mut app, "2");
+        let clays = (app.brush.strength, app.brush.radius);
+        key_down(&mut app, "1");
+        held(&mut app, held_key);
+        drawn(&mut app, 60.0);
+        key_down(&mut app, "2");
+        assert_eq!((app.brush.strength, app.brush.radius), clays, "not Clay's own");
+        drawn(&mut app, 72.0);
+        let (strength, radius) = clays;
+        if held_key == "u" {
+            near(app.brush.strength, strength - U_BY_TWELVE, "U, 12 px on");
+        } else {
+            near(app.brush.radius, radius * (-S_BY_TWELVE).exp(), "S, 12 px on");
+        }
+        // And back to where it was taken up, at what it was taken up at.
+        drawn(&mut app, 60.0);
+        near(app.brush.strength, strength, "drawn back");
+        near(app.brush.radius, radius, "drawn back");
+    }
+}
+
+/// A brush of the palette of the same kind as the one in hand sets the size
+/// under a held S, and the drag goes on from that: the kind is no sign of it.
+#[test]
+fn a_palette_brush_of_the_same_kind_is_gone_on_from() {
+    let mut app = started();
+    let (at, kind, size) = app
+        .studio
+        .presets
+        .palette()
+        .iter()
+        .enumerate()
+        .find_map(|(at, (preset, _))| Some((at, preset.kind, preset.size_mm?)))
+        .expect("a brush with a size on the palette");
+    let chosen = || Message::Studio(crate::message::StudioMessage::PresetChosen(at));
+    update(&mut app, chosen());
+    let size = size.min(app.max_radius());
+    held(&mut app, "s");
+    drawn(&mut app, 60.0);
+    assert_ne!(app.brush.radius, size, "S moved nothing");
+    update(&mut app, chosen());
+    assert_eq!((app.brush.kind, app.brush.radius), (kind, size), "not the brush's size");
+    drawn(&mut app, 72.0);
+    near(app.brush.radius, size * (-S_BY_TWELVE).exp(), "12 px on");
+}
+
+/// A radius set by its slider or by `[` under a held S is gone on from, and
+/// not written over from the old anchor.
+#[test]
+fn a_number_set_under_a_held_key_is_gone_on_from() {
+    let mut app = started();
+    held(&mut app, "s");
+    drawn(&mut app, 60.0);
+    update(&mut app, Message::BrushRadiusChanged(3.0));
+    drawn(&mut app, 72.0);
+    near(app.brush.radius, 3.0 * (-S_BY_TWELVE).exp(), "after the slider");
+    key_down(&mut app, "[");
+    let stepped = app.brush.radius;
+    drawn(&mut app, 84.0);
+    near(app.brush.radius, stepped * (-S_BY_TWELVE).exp(), "after the bracket");
+}
+
+/// Dragged past the end of its range and back, the number leaves the end
+/// where the pointer crossed it, as it always did: held at the end is not
+/// set by something else.
+#[test]
+fn a_drag_past_the_end_and_back_returns_to_where_it_began() {
+    let mut app = started();
+    let strength = app.brush.strength;
+    held(&mut app, "u");
+    drawn(&mut app, 900.0);
+    drawn(&mut app, 950.0);
+    assert!(app.brush.strength < strength, "U moved nothing");
+    drawn(&mut app, 0.0);
+    near(app.brush.strength, strength, "drawn back");
+}
+
+/// A key held across File > New ends with the document it was held on.
+#[test]
+fn a_held_key_ends_with_its_document() {
+    for key in ["s", "u"] {
+        let mut app = started();
+        held(&mut app, key);
+        drawn(&mut app, 24.0);
+        let documents = app.documents;
+        update(&mut app, Message::NewSculpt);
+        assert_ne!(app.documents, documents, "no new document");
+        assert!(app.sizing.is_none(), "{key} goes on in the new document");
+        let before = (app.brush.radius, app.brush.strength);
+        drawn(&mut app, 96.0);
+        assert_eq!((app.brush.radius, app.brush.strength), before, "{key}");
+        // Its release is nothing, and pressed again it is a drag again.
+        key_up(&mut app, key);
+        held(&mut app, key);
+        drawn(&mut app, 24.0);
+        assert_ne!((app.brush.radius, app.brush.strength), before, "{key} is dead");
+    }
+}
+
+/// S and U held together: the first has the pointer, and letting go of
+/// either leaves the other, which goes on by the travel after.
+#[test]
+fn letting_go_of_one_key_does_not_end_the_others_drag() {
+    let numbers = |app: &Hani, first: &str| {
+        let both = [app.brush.radius, app.brush.strength];
+        if first == "s" { both } else { [both[1], both[0]] }
+    };
+    for (first, second) in [("s", "u"), ("u", "s")] {
+        for lets_go in [first, second] {
+            let mut app = started();
+            let before = numbers(&app, first);
+            held(&mut app, first);
+            drawn(&mut app, 24.0);
+            key_down(&mut app, second);
+            drawn(&mut app, 48.0);
+            let both = numbers(&app, first);
+            assert_ne!(both[0], before[0], "{first} moved nothing");
+            assert_eq!(both[1], before[1], "{second} took {first}'s pointer");
+
+            key_up(&mut app, lets_go);
+            assert!(app.sizing_heeded(), "letting go of {lets_go} ended both");
+            drawn(&mut app, 60.0);
+            let after = numbers(&app, first);
+            let (goes_on, stays) = if lets_go == first { (1, 0) } else { (0, 1) };
+            assert_eq!(after[stays], both[stays], "{first} {second}, {lets_go} let go");
+            assert_ne!(after[goes_on], both[goes_on], "{first} {second}, {lets_go} let go");
+            if lets_go == first {
+                let by_twelve = match second {
+                    "u" => both[1] - U_BY_TWELVE,
+                    _ => both[1] * (-S_BY_TWELVE).exp(),
+                };
+                near(after[1], by_twelve, "by the travel before it as well");
+            }
+
+            key_up(&mut app, if lets_go == first { second } else { first });
+            assert!(app.sizing.is_none(), "a gesture with no key held");
+        }
+    }
+}

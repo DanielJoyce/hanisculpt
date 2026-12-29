@@ -13,6 +13,17 @@ use hani_core::mask_stroke::MaskStroke;
 /// without one. See [`Hani::pointer_in`].
 const MOST_MOVES_KEPT: usize = 64;
 
+/// What a press of a button on the puck, the pen or the tablet does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeviceButtons {
+    /// What it is set to.
+    Act,
+    /// It lights its row in Preferences, which is up.
+    Light,
+    /// Nothing: another card is up.
+    Nothing,
+}
+
 impl Hani {
     /// A pointer event, counted into the frame being timed. A stroke is
     /// noted on both sides of it, so that the press and the release are in a
@@ -207,21 +218,46 @@ impl Hani {
                 .is_some_and(|at| super::lit_at(at, now))
     }
 
+    /// What a button of the puck, the pen or the tablet does as it is
+    /// pressed now: one answer for all of them, asked of the same list of
+    /// cards as the keys and the pointer ([`Hani::modal_open`]).
+    pub(super) fn device_buttons(&self) -> DeviceButtons {
+        if self.preferences {
+            DeviceButtons::Light
+        } else if self.modal_open() {
+            DeviceButtons::Nothing
+        } else {
+            DeviceButtons::Act
+        }
+    }
+
+    /// Take the puck's presses made while a card is up: each lights its row
+    /// if that is Preferences, and is nothing under another. Undoing a
+    /// stroke behind a card because a button was tried is the last thing
+    /// wanted of it.
+    ///
+    /// Before every message and not on the frame alone: the puck is read on
+    /// a thread of its own, and a press made just before the message that
+    /// closes the card would be found by the next frame with none up, and
+    /// acted on.
+    pub(super) fn take_the_pucks_presses_under_a_card(&mut self) {
+        let does = self.device_buttons();
+        if does == DeviceButtons::Act {
+            return;
+        }
+        let presses = self.spacemouse.take_presses_by_button();
+        if does == DeviceButtons::Light {
+            let now = Instant::now();
+            for (index, _) in presses.iter().enumerate().filter(|(_, presses)| **presses > 0) {
+                self.puck_pressed[index] = Some(now);
+            }
+        }
+    }
+
     /// Apply one frame of puck motion, and whatever its buttons asked for.
     pub(super) fn drive_from_spacemouse(&mut self, elapsed_ms: f32) {
-        if self.preferences {
-            // Being set up: a press says which button it is, by lighting its
-            // row, and does not do what the button is set to. Undoing a
-            // stroke behind the card because a button was tried is the last
-            // thing wanted of it.
-            let now = Instant::now();
-            for (index, presses) in self.spacemouse.take_presses_by_button().into_iter().enumerate()
-            {
-                if presses > 0 {
-                    self.puck_pressed[index] = Some(now);
-                }
-            }
-        } else {
+        self.take_the_pucks_presses_under_a_card();
+        if self.device_buttons() == DeviceButtons::Act {
             // Taken on the frame, and an action all the same. See
             // `app/said.rs`.
             for action in self.spacemouse.take_presses() {
