@@ -143,10 +143,8 @@ impl Hani {
         };
         let taken = self.doc.take_written(written);
         self.show_what_was_taken(taken);
-        let before = self.history.stats();
-        self.history.push(hani_core::Entry::new(vec![hani_core::Change::Bricks { body, edit }]));
-        self.record_history(before);
-        self.unsaved = true;
+        let change = hani_core::Change::Bricks { body, edit };
+        self.commit(hani_core::Entry::new(vec![change]), format!("smoothed {name}"));
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
         self.status =

@@ -808,6 +808,19 @@ impl Hani {
         }
     }
 
+    /// What undo calls the stroke just closed: by what it changed, and not
+    /// by the tool in hand, which a key may have changed under it.
+    fn stroke_name(&self, edit: Option<&hani_core::StrokeEdit>) -> &'static str {
+        let (field, mask) = edit.map_or((0, 0), |edit| (edit.len(), edit.mask_len()));
+        match self.inserts.what {
+            _ if field == 0 && mask > 0 => "a stroke of the mask",
+            _ if field == 0 => "a stroke of paint",
+            Some(what) if what.is_cable() => "laid a cable",
+            Some(_) => "pressed a shape into the body",
+            None => "a stroke",
+        }
+    }
+
     /// The end of a stroke itself. [`Hani::finish_stroke`] is this, timed.
     fn end_the_stroke(&mut self) {
         self.stroke.end();
@@ -830,10 +843,9 @@ impl Hani {
         // entry is closed.
         self.end_the_frame();
         let edit = self.doc.active_volume_mut().end_stroke();
+        let name = self.stroke_name(edit.as_ref());
         if let Some(entry) = self.stroke_entry(body, edit) {
-            let before = self.history.stats();
-            self.history.push(entry);
-            self.record_history(before);
+            self.commit(entry, name);
             // Inside the guard on purpose: a press and release that never
             // touched the model produces no edit, and must not raise a
             // "discard your work?" prompt on the way out.

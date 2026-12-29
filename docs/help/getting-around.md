@@ -519,7 +519,8 @@ brush's stroke are drawn the same way.
 - The new body is one undo. Escape puts away the line, and a second
   Escape the axis. Taking up another tool, or leaving Transform, puts the
   axis away, and so does taking up measuring; putting the axis up puts
-  away another tool's line, which the status line says. Starting or
+  away another tool's line, which the status line says, and a part in hand,
+  which Place takes up again. Starting or
   opening a document drops the line and leaves the axis up.
 
 ## Bodies
@@ -568,7 +569,8 @@ up to 64 MB, 8192 pixels a side and 256 MB once decoded).
 It arrives as tall as the model, centred on it and standing behind it as
 that view sees it. Opacity, width, across, up and depth move it; *Flip*
 mirrors it; *Shown* hides it without losing it. The model is always drawn
-over the pictures, wherever they stand. *Floor* draws a grid under the
+over the pictures, wherever they stand. Give the model another working size
+and the pictures grow or shrink with it. *Floor* draws a grid under the
 lowest point of the model, a line every round number of millimetres.
 
 ## Insert brushes
@@ -685,7 +687,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 ## Undo, saving and files
 
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
-  redoes it.
+  redoes it. The status line says what was undone or redone.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

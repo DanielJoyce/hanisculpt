@@ -482,6 +482,8 @@ its part in hand as Transform does, and the brush is back before the
 tool is taken up over it. A part in hand is over the brush and does not
 change it: put away, the brush under it comes back as it was. Revolve's
 axis is put away on the way out of Transform (issues 296, 298 and 266).
+How a part goes on (its blend, its lift, its ends, its sag and its turn)
+is each of the two workspaces' own as well, since issue 332.
 
 The keys 1 to 8 pick the open workspace's library: the Sculpt group's
 first eight in Sculpt, the Add group's in Transform (numbered on their
@@ -1762,11 +1764,10 @@ folder in hand, and with a shape to bake in
 (`a_body_added_in_sculpt_keeps_the_tool_in_hand`), and in Transform
 (`a_body_added_in_transform_comes_under_the_gizmo`).
 
-Not done: the revolve's axis over a part in hand. With a part in hand in
-Transform and the axis put up, the Tool tab shows PLACE, MODELS and
-SYMMETRY and the rail lights Place, while a press draws the revolve's
-line; once the body is made the part is still in hand. Which of the two
-is in hand is a decision, and nothing was built. Not seen on a screen.
+The revolve's axis over a part in hand was not done there. Since
+2026-12-29 (issue 363) the axis put up puts the part down, as Part does,
+and Place takes it up again and puts the axis away
+(`the_axis_and_a_part_are_not_in_hand_together`).
 
 ## A preset keeps its changes (2026-12-12, issue 372)
 

@@ -303,6 +303,16 @@ impl Hani {
         }
     }
 
+    /// Another tool taken up, by whatever road, puts measuring down: it would
+    /// have the press over it (issue 721). What was measured stays. A brush or
+    /// a paint chosen is no change of tool: it is kept, greyed, for when
+    /// measuring is put down, as it is under the mask.
+    pub(super) fn put_measuring_down(&mut self) {
+        if self.measure.armed {
+            self.measure_changed(MeasureMessage::Armed(false));
+        }
+    }
+
     /// Escape: put away a measurement that is being taken, and say whether
     /// there was one. One that is finished stays on the screen.
     pub(super) fn measure_escaped(&mut self) -> bool {
