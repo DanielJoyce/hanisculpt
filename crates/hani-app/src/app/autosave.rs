@@ -581,8 +581,8 @@ mod tests {
         for (preferences, next) in [
             (false, Message::Frame),
             (false, Message::SaveAnswered),
-            (false, Message::PenButton(button, false)),
-            (true, Message::PenButton(button, true)),
+            (false, Message::PenButton(button, crate::pen::PenPress::Up)),
+            (true, Message::PenButton(button, crate::pen::PenPress::Down)),
         ] {
             app.preferences = preferences;
             interval_and_pause_gone_by(&mut app);

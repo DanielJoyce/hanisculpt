@@ -7,6 +7,7 @@ use super::test_support::*;
 use super::top_card::TopCard;
 use super::*;
 use crate::message::{DesignerMessage, SnipMessage};
+use crate::pen::DeviceButtons;
 
 fn escape(app: &mut Hani) {
     let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
@@ -98,12 +99,19 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             let case = format!("{card:?}, restart {restart}");
             assert_eq!(app.top_card(), Some(TopCard::Confirm), "{case}: the question is under it");
             assert_eq!(drawn(&app), Some(TopCard::Confirm), "{case}: the question is not drawn");
+            assert_eq!(app.device_buttons(), DeviceButtons::Nothing, "{case}: a button acts");
             // Escape answers the question, and the card is there again. The
             // welcome screen went as the question came.
             escape(&mut app);
             assert!(app.confirm.is_none(), "{case}: Escape did not reach the question");
             let under = (card != TopCard::Welcome).then_some(card);
             assert_eq!(app.top_card(), under, "{case}: Escape took more than the question");
+            let does = match under {
+                Some(TopCard::Preferences) => DeviceButtons::Light,
+                Some(_) => DeviceButtons::Nothing,
+                None => DeviceButtons::Act,
+            };
+            assert_eq!(app.device_buttons(), does, "{case}: a button under the card");
         }
     }
     assert_eq!(opened, 26, "cards that were opened");

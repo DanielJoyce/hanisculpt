@@ -25,7 +25,6 @@ impl Hani {
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.camera = self.framed(Vec3::ZERO, radius_mm);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
@@ -548,7 +547,6 @@ impl Hani {
 
         // History belongs to the model that just went away.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.project_path = Some(path.to_path_buf());
         self.unsaved = false;
         self.recent.record(path);
@@ -596,7 +594,6 @@ impl Hani {
             self.sizes_kept(|_| longest / 20.0);
         }
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.project_path = None;
         // An import is unsaved work by definition: there is no `.hani` file
         // holding it, and quitting now would lose the whole thing.

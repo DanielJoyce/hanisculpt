@@ -572,7 +572,7 @@ impl Message {
             },
             Message::KeyPressed { .. }
             | Message::MenuClosed
-            | Message::SizingEnded
+            | Message::SizingEnded(_)
             | Message::MaskPeekEnded => ROUND_A_GESTURE,
             // Framing the active body is how a user gets back to what they
             // are placing, and changes no document state at all: a stroke
