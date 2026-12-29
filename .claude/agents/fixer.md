@@ -27,7 +27,7 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 - No em-dashes anywhere. `// SPDX-License-Identifier: AGPL-3.0-only` at the head of every new source file. New features in modules of their own.
 - Keep `docs/STUDIO-PLAN.md`, the README, `CHANGELOG.md` and the help pages true in the same pull request. Read what you wrote for a user once more before you push: a sentence that says more than the code does sends the pull request back.
 - **Read the part, not the file.** Search first (Grep, `git grep -n`), then read the hundred lines round what you found. Many of this repository's source files are thousands of lines, and everything you read is read again on every later turn: in the first week of this workflow two thirds of what filled an agent's context was whole files read once. Send long output to a file in your scratch folder and look at its end, or at the lines that matter.
-- Stay inside your brief. A fault you find outside it goes in your report with a way to reproduce it, not in your diff.
+- **Wrap it up.** Nits and edge cases you meet on the way are mended in this pull request, though they were on `main` before, and so are the other roads to the same complaint ("Wrap it up, do not ticket it" in `CLAUDE.md`). Only something major outside the work in hand, or work that extends what the application does, stays out of your diff: it goes in your report with a way to reproduce it.
 
 ## The machine is the maintainer's laptop
 
