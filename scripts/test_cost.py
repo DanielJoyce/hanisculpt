@@ -64,14 +64,19 @@ from typing import NamedTuple
 # room is for such as that, and the cap is 30 in a hundred over it. Every binary
 # named here must have run. One that is not named is held to OTHERS.
 #
-# Measured under `cargo test`, a binary a process. Under nextest, a test a
-# process, the same tests took 3 in a hundred more on a four-core container
-# for the engine (321 s for 312) and 6 in a hundred less for hostile_meshes
-# (15.0 for 16.0); docs/PERFORMANCE.md, "A process a test", has the rest.
+# Those were measured under `cargo test`, a binary a process. Under nextest, a
+# test a process (2026-12-29, docs/PERFORMANCE.md, "A process a test"), the
+# same tests took on a four-core container: the application 801 s for 572,
+# 1.40 times, for each of its tests that starts an application meshes the
+# starting ball in its own process, where the run had meshed it once; the
+# offscreen tests 118 s for 128, 0.92 times; the engine 321 s for 312 and
+# hostile_meshes 15.0 for 16.0, within what runs vary by. So the
+# application's cap is 800 times 1.40 (arithmetic, 1,120), and the offscreen
+# tests' 122 times 0.92 (arithmetic, 112).
 CAPS = {
-    "hanisculpt": 800,
+    "hanisculpt": 1120,
     "hani_core": 450,
-    "offscreen": 122,
+    "offscreen": 112,
     "hostile_meshes": 24,
 }
 OTHERS = 5
