@@ -494,7 +494,7 @@ impl Hani {
     /// does not wait for a save to be down (issue 702).
     pub(super) fn only_hovers(&self, event: &PointerEvent) -> bool {
         let nothing_down = match event {
-            PointerEvent::Moved { .. } => true,
+            PointerEvent::Moved { .. } | PointerEvent::Left | PointerEvent::Entered => true,
             PointerEvent::Touch { phase: crate::message::TouchPhase::Moved, .. } => {
                 !self.touches.any()
             }
@@ -536,6 +536,8 @@ impl Hani {
         match event {
             // Taken off at the top of this function.
             PointerEvent::Touch { .. } => {}
+            // Read by `Hani::a_release_unheard`.
+            PointerEvent::Left | PointerEvent::Entered => {}
             PointerEvent::Modifiers { shift, control, alt } => {
                 self.shift = shift;
                 self.control = control;

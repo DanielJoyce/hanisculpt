@@ -1029,6 +1029,12 @@ pub enum PointerEvent {
         control: bool,
         alt: bool,
     },
+    /// The pointer left the window, or the window lost the keyboard: either
+    /// may mean that nothing more is heard of it, a release among the rest.
+    /// See `app/dropped_drag.rs`.
+    Left,
+    /// The pointer came into the window.
+    Entered,
     /// A finger on a touch screen, or a Windows pen, which arrives as one:
     /// which finger, what it did, and where. See `app/touch.rs`.
     Touch {

@@ -238,7 +238,6 @@ impl Hani {
     /// The sketch up or half drawn goes, and its drag with it, so that no
     /// release still to come spins it.
     fn revolve_put_down_sketch(&mut self) {
-        self.abandon_a_line_in_hand();
         self.drop_the_sketch();
     }
 

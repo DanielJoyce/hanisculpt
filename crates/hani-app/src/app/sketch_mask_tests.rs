@@ -337,7 +337,7 @@ fn a_loop_that_encloses_nothing_masks_nothing() {
             assert!(shown.region.is_empty(), "{case} flip {flip}: the layer shaded the loop");
             release(&mut app);
             assert_eq!(
-                app.status, "mask cancelled: draw a line across the model",
+                app.status, "mask cancelled: the shape encloses nothing",
                 "{case} flip {flip}"
             );
             assert!(mask_bytes(&app) == mask, "{case} flip {flip}: the mask was changed");

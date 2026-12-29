@@ -281,7 +281,33 @@ impl Hani {
     /// (`app/shift_smooths.rs`). A press the ceiling refuses begins no
     /// stroke, so it carries no `begun`.
     pub(super) fn sculpt_press(&mut self, position: Vec2, begun: shift_smooths::Begun) -> DragKind {
-        let kind = self.press_on(position, begun);
+        if self.selected_at(position) {
+            return DragKind::Selecting;
+        }
+        self.press_in_hand(position, begun)
+    }
+
+    /// Choose the body drawn at `position`, if it is not the one in hand:
+    /// what a press or a click of the brush on it does. Whether it was.
+    pub(super) fn selected_at(&mut self, position: Vec2) -> bool {
+        match self.pick(position) {
+            Some((body, _)) if body != self.doc.active() => {
+                self.select_body(body);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A press of the brush that is the body in hand's, whatever is drawn
+    /// at `position`: a sketched line's, which may begin over another
+    /// (issue 415).
+    pub(super) fn press_in_hand(
+        &mut self,
+        position: Vec2,
+        begun: shift_smooths::Begun,
+    ) -> DragKind {
+        let kind = self.press_begins(position, begun);
         // Paint on a document already past its ceiling. See `app/ceiling.rs`.
         if matches!(kind, DragKind::Sculpt(..)) && self.no_room_for_a_stroke() {
             return DragKind::Refused;
@@ -289,44 +315,34 @@ impl Hani {
         kind
     }
 
-    /// What a press of the brush becomes, before the ceiling is asked.
-    fn press_on(&mut self, position: Vec2, begun: shift_smooths::Begun) -> DragKind {
-        match self.pick(position) {
-            Some((body, _)) if body != self.doc.active() => {
-                self.select_body(body);
-                DragKind::Selecting
-            }
-            Some(_) => {
-                self.warn_if_masked(position);
-                DragKind::Sculpt(self.stroke_direction(), begun)
-            }
-            // Nothing drawn under the pointer. That is normally a press beside
-            // the model, which is allowed to become a stroke the moment it is
-            // dragged onto one -- but not when the body it would carve is itself
-            // hidden. See `active_is_drawn`: the stroke's own raycast does not
-            // consult the eye, so without this the press carves a body nobody
-            // can see. Saying which body is the honest half; a press that
-            // silently does nothing is its own puzzle.
-            //
-            // **And it must say which of the two hid it.** Under solo, the
-            // active body can be undrawn with its own eye plainly open --
-            // clicking a row outside the scope selects it, and `select_body`
-            // does not veto that, because a view mode never vetoes a structural
-            // operation. "Show it before sculpting it" would then be advice for
-            // a state the user is not in, pointing at an eye that is already on.
-            None if !self.active_is_drawn() => {
-                let active = self.doc.active();
-                let name =
-                    self.doc.node(active).map_or("the active body", |node| node.name.as_str());
-                self.status = if self.in_solo_scope(active) {
-                    format!("{name} is hidden; show it before sculpting it")
-                } else {
-                    format!("{name} is outside the solo scope; escape leaves solo")
-                };
-                DragKind::Refused
-            }
-            None => DragKind::Sculpt(self.stroke_direction(), begun),
+    /// What a press on the body in hand becomes, before the ceiling is asked.
+    ///
+    /// A press beside the model is allowed to become a stroke the moment it
+    /// is dragged onto one, but not when the body it would carve is itself
+    /// hidden. See `active_is_drawn`: the stroke's own raycast does not
+    /// consult the eye, so without this the press carves a body nobody can
+    /// see. Saying which body is the honest half; a press that silently does
+    /// nothing is its own puzzle.
+    ///
+    /// **And it must say which of the two hid it.** Under solo, the active
+    /// body can be undrawn with its own eye plainly open: clicking a row
+    /// outside the scope selects it, and `select_body` does not veto that,
+    /// because a view mode never vetoes a structural operation. "Show it
+    /// before sculpting it" would then be advice for a state the user is not
+    /// in, pointing at an eye that is already on.
+    fn press_begins(&mut self, position: Vec2, begun: shift_smooths::Begun) -> DragKind {
+        if !self.active_is_drawn() {
+            let active = self.doc.active();
+            let name = self.doc.node(active).map_or("the active body", |node| node.name.as_str());
+            self.status = if self.in_solo_scope(active) {
+                format!("{name} is hidden; show it before sculpting it")
+            } else {
+                format!("{name} is outside the solo scope; escape leaves solo")
+            };
+            return DragKind::Refused;
         }
+        self.warn_if_masked(position);
+        DragKind::Sculpt(self.stroke_direction(), begun)
     }
 
     /// Say so when a sculpt press lands on protected material.

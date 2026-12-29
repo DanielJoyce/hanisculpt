@@ -346,6 +346,18 @@ pub fn stepped(from: Vec2, to: Vec2) -> Vec2 {
     from + Vec2::from_angle(angle) * offset.length()
 }
 
+/// Why a gesture that ended drew nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Undrawn {
+    /// A Line or a Freehand line let go where it was pressed, here: a
+    /// click, and no line.
+    Click(Vec2),
+    /// An open line too short to be one, or of one point.
+    Short,
+    /// A closed one that encloses nothing: drawn out and back along itself.
+    Empty,
+}
+
 /// What came of an event.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -355,8 +367,8 @@ pub enum Event {
     Changed,
     /// The sketch is finished and to be applied.
     Apply(Sketch),
-    /// A gesture ended that drew nothing: a click, or too few points.
-    Refused,
+    /// A gesture ended that drew nothing.
+    Refused(Undrawn),
     /// What was up was dropped.
     Dropped,
     /// Nothing was up: Escape puts the tool down.
@@ -557,6 +569,10 @@ impl Sketcher {
             State::Idle => Event::Nothing,
             State::Line { from, .. } => {
                 let to = if shift { stepped(from, at) } else { at };
+                if from.distance(to) < slop {
+                    self.last_click = None;
+                    return Event::Refused(Undrawn::Click(from));
+                }
                 let sketch = Sketch {
                     shape: Shape::Line,
                     knots: vec![Knot::corner(from), Knot::corner(to)],
@@ -567,6 +583,10 @@ impl Sketcher {
             State::Freehand { mut path, .. } => {
                 if path.last() != Some(&at) {
                     path.push(at);
+                }
+                if path.iter().all(|point| point.distance(path[0]) < slop) {
+                    self.last_click = None;
+                    return Event::Refused(Undrawn::Click(path[0]));
                 }
                 // Ends within the reach close it, whether or not the pointer
                 // ever left the reach: a small loop is a small loop, and its
@@ -696,7 +716,7 @@ impl Sketcher {
             return Event::Nothing;
         };
         if knots.len() < if closed { 3 } else { 2 } {
-            return Event::Refused;
+            return Event::Refused(Undrawn::Short);
         }
         let smooth = shape.smooth();
         let sketch = Sketch {
@@ -707,13 +727,16 @@ impl Sketcher {
         self.finished(sketch, edit, slop)
     }
 
-    /// A sketch finished: up in Edit, or to be applied; refused when it is
-    /// a click.
+    /// A sketch finished: up in Edit, or to be applied; refused when it
+    /// spans no more than a click, or has too few knots.
     fn finished(&mut self, sketch: Sketch, edit: bool, slop: f32) -> Event {
         self.last_click = None;
         if !sketch.spans(slop) || sketch.knots.len() < sketch.fewest() {
             self.state = State::Idle;
-            return Event::Refused;
+            return Event::Refused(match sketch.closed {
+                true => Undrawn::Empty,
+                false => Undrawn::Short,
+            });
         }
         if edit {
             let pointer = sketch.knots.last().map_or(Vec2::ZERO, |knot| knot.at);
