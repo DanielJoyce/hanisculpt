@@ -361,8 +361,10 @@ impl Net {
 /// place of the one discarded before it. Only of that one
 /// ([`crate::files::put_over_own`]): what else stands there, a link, a folder
 /// or a file not known for it, is left as it is, and the next name is taken.
-/// So there is one of a session's own at a time, and a Discard is not refused
-/// for a file in its way until [`ASIDE_NAMES`] of them are.
+/// So a Discard is not refused for a file in its way until [`ASIDE_NAMES`] of
+/// them are, and one net is kept, however often: but where such a file is
+/// taken away later the first name is used again, and the one kept under
+/// another stays.
 pub(super) fn keep_discarded(path: &Path) -> std::io::Result<()> {
     let mut number = 1;
     loop {

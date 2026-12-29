@@ -252,4 +252,26 @@ mod tests {
         assert_eq!(orphan.paths(), [absolute("somewhere.hani")], "it still tracks in memory");
         orphan.save();
     }
+
+    /// A refusal goes with its row: a file opened, forgotten, or cleared away
+    /// with the rest is not greyed if it comes back.
+    #[test]
+    fn a_refusal_goes_with_its_row() {
+        let (gone, other) = (&absolute("gone.hani"), &absolute("other.hani"));
+        for (how, go) in [
+            ("record", (|recent: &mut Recent, path| recent.record(path)) as fn(&mut Recent, &Path)),
+            ("forget", |recent, path| recent.forget(path)),
+        ] {
+            let mut recent = Recent::default();
+            for path in [gone, other] {
+                recent.record(path);
+                recent.refused(path, "damaged".to_string());
+            }
+            go(&mut recent, gone);
+            assert_eq!(recent.refusal(gone), None, "{how}");
+            assert_eq!(recent.refusal(other), Some("damaged"), "{how} took another's");
+            recent.clear();
+            assert_eq!(recent.refusal(other), None, "clear after {how}");
+        }
+    }
 }

@@ -728,7 +728,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   `~/Library/Application Support/hanisculpt/State` on macOS and
   `%LOCALAPPDATA%\hanisculpt` on Windows. Where another file has that name,
   one from an earlier version too, it is left alone, and the copy is kept as
-  `autosave-discarded-2.hani`.
+  `autosave-discarded-2.hani`, which stays if you move the other file away.
 - A copy saved aside that this build cannot read, or a link put where it
   goes, is renamed `autosave-unreadable-1.hani` (the next free number) in
   its folder, where nothing writes over it. One that cannot be renamed, or
