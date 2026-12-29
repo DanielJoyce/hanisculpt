@@ -189,9 +189,17 @@ impl Hani {
             self.set_own(owners.strength, |own| own.strength = first.strength);
         }
         self.numbers_taken_up();
-        if under.is_some() && self.inserting() {
-            self.studio.under_part = under;
+        if let Some(under) = under.filter(|_| self.inserting()) {
+            // Over the brush it was over, whose numbers a part shares.
+            let size = self.own(owners.radius).radius;
+            let strength = self.own(owners.strength).strength;
+            self.retool(|app| app.brush.kind = under.kind);
+            self.studio.under_part = Some(under);
+            let owners = self.brush_owners();
+            self.set_own(owners.radius, |own| own.radius = size);
+            self.set_own(owners.strength, |own| own.strength = strength);
             self.owned.first.extend(was.iter().filter(|first| !first.part));
+            self.numbers_kept();
         }
     }
 }

@@ -485,6 +485,8 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!((app.brush.kind, app.studio.lazy_px), (BrushKind::Clay, 9.0));
     assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+    save(&mut app);
+    assert_eq!(says(&app, "Clay").0, Some(7.0), "the size set before the part");
 }
 
 /// A part kept in Transform is in hand as that brush when Transform is come
@@ -558,6 +560,40 @@ fn save_keeps_the_numbers_a_change_of_effect_brings_out() {
     assert_ne!(had, now);
     save(&mut app);
     assert_eq!((says(&app, "Rivet row").0, save_over(&app)), (now, None));
+}
+
+/// Something else saved in a brush whose size and strength the application
+/// has moved since: they stay as they were kept, and it is not changed
+/// from what was just saved.
+#[test]
+fn a_brush_saved_after_the_application_moved_it_is_unchanged() {
+    let mut app = app_of_its_own();
+    choose(&mut app, "Fine crease");
+    let kept = says(&app, "Fine crease");
+    app.brush.radius = 2.5;
+    app.brush.strength = 0.75;
+    app.numbers_set_by_a_file();
+    assert_eq!(save_over(&app), None);
+    studio(&mut app, StudioMessage::LazyChanged(8.0));
+    save(&mut app);
+    assert_eq!((says(&app, "Fine crease"), save_over(&app)), (kept, None));
+}
+
+/// A row of stamps has its own size whichever tool is up over it: taken
+/// into Transform, or taken up there, it is unchanged.
+#[test]
+fn a_row_of_stamps_is_unchanged_under_transforms_tools() {
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    choose(&mut app, "Rivet row");
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    assert_ne!(app.tool, super::super::Tool::Sculpt);
+    let row = says(&app, "Rivet row").0;
+    let in_hand = |app: &Hani| app.preset_now(String::new()).size_mm;
+    assert_eq!((in_hand(&app), save_over(&app)), (row, None), "taken there");
+    choose(&mut app, "Clay");
+    choose(&mut app, "Rivet row");
+    assert_eq!((in_hand(&app), save_over(&app)), (row, None), "taken up there");
 }
 
 /// A brush bigger than the document allows comes up at what it allows,

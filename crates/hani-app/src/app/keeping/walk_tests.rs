@@ -193,11 +193,12 @@ proptest! {
         app.save_project(&file);
         // Whether the application has moved the sizes, and the strengths,
         // and the brushes a person has set one of since: by the kept
-        // brush's name, since Move's and the mask's are other numbers. A
+        // brush's name, since Move's and the mask's are other numbers, and
+        // with what it was, since one put back to that is not changed. A
         // change of what a brush does may bring out a number that no
         // person has set.
         let mut moved = (false, false);
-        let mut by_hand: [Vec<String>; 2] = Default::default();
+        let mut by_hand: [Vec<(String, f32)>; 2] = Default::default();
         // And those set at all since they were taken up or kept: scaled, one
         // may come by chance to what the kept brush says, and leave it.
         let mut touched: Vec<String> = Vec::new();
@@ -205,6 +206,7 @@ proptest! {
             let before = told(&app);
             take(&mut app, step, &file);
             let name = before.as_ref().map(|was| was.taken.preset.name.clone());
+            let was = |number: fn(&Told) -> f32| name.clone().zip(before.as_ref().map(number));
             if matches!(step, Step::Size(_) | Step::Strength(_)) {
                 touched.extend(name.clone());
             }
@@ -217,8 +219,8 @@ proptest! {
                     moved = (true, true);
                     by_hand = Default::default();
                 }
-                Step::Size(_) => by_hand[0].extend(name),
-                Step::Strength(_) => by_hand[1].extend(name),
+                Step::Size(_) => by_hand[0].extend(was(|was| was.size)),
+                Step::Strength(_) => by_hand[1].extend(was(|was| was.strength)),
                 Step::Effect(_) | Step::Stamp(_) | Step::Along(_) | Step::Part(_) => {
                     by_hand = Default::default();
                 }
@@ -229,9 +231,13 @@ proptest! {
                 continue;
             };
             let (kept, saved) = (&now.taken.preset, &now.taken.saved);
-            let set = |number: usize| by_hand[number].contains(&kept.name);
-            written_is_in_hand(kept.size_mm, saved.size_mm, now.size, moved.0 && !set(0))?;
-            written_is_in_hand(kept.strength, saved.strength, now.strength, moved.1 && !set(1))?;
+            // The first of them, which is what it was.
+            let set = |number: usize, now: f32| {
+                let was = by_hand[number].iter().find(|(name, _)| *name == kept.name);
+                was.is_some_and(|(_, was)| !near(*was, now))
+            };
+            written_is_in_hand(kept.size_mm, saved.size_mm, now.size, moved.0 && !set(0, now.size))?;
+            written_is_in_hand(kept.strength, saved.strength, now.strength, moved.1 && !set(1, now.strength))?;
 
             let changed = now.taken.changed;
             let heading = app.live_brush_name();
