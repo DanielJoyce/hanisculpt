@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn a_damaged_paint_section_is_refused_by_what_is_wrong_with_it() {
         use crate::body::Document;
-        use crate::project::{ProjectError, ProjectState, Section, read, write};
+        use crate::project::{Charged, ProjectError, ProjectState, Section, read, write};
 
         let doc = Document::from_volume(painted());
         let mut bytes = Vec::new();
@@ -576,7 +576,11 @@ mod tests {
         assert!(
             matches!(
                 why,
-                ProjectError::SectionTooLong { section: Section::Paint, length: u64::MAX, .. }
+                ProjectError::TooMuchData {
+                    at: Charged::Section(Section::Paint),
+                    bytes: u64::MAX,
+                    ..
+                }
             ),
             "{why:?}"
         );

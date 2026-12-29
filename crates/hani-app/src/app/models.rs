@@ -43,6 +43,7 @@ use hani_core::solid::Form;
 use super::adding::Kind;
 use super::library::{self, BuiltInItem, Library};
 use super::maps::MapName;
+use super::read_room::ReadRoom;
 use crate::sha256::Hash;
 
 /// The insert brush that comes with the application, holding the five
@@ -185,18 +186,16 @@ pub(super) fn most_bytes(extension: &str) -> u64 {
 }
 
 /// The exemplar of a body of the sculpt: a `.hani` of its shape alone, at
-/// its own voxel, standing where it stands.
+/// its own voxel, standing where it stands. Written under the memory
+/// ceiling, `ceiling` bytes, as a save is.
 #[debug_ensures(ret.as_ref().is_err() || ret.as_ref().is_ok_and(|bytes| !bytes.is_empty()))]
-pub(super) fn exemplar_of_body(volume: &Volume) -> Result<Vec<u8>, String> {
+pub(super) fn exemplar_of_body(volume: &Volume, ceiling: u64) -> Result<Vec<u8>, String> {
     let doc = hani_core::Document::from_volume(volume.shape_only());
     let mut bytes = Vec::new();
-    hani_core::project::write(&mut bytes, &doc, &hani_core::project::ProjectState::default())
-        .map_err(|why| {
-            format!(
-                "the body could not be written as a model: {}",
-                super::refused_project::words(&why)
-            )
-        })?;
+    let state = hani_core::project::ProjectState::default();
+    hani_core::project::write_under(&mut bytes, &doc, &state, ceiling).map_err(|why| {
+        format!("the body could not be written as a model: {}", super::refused_project::words(&why))
+    })?;
     Ok(bytes)
 }
 
@@ -254,7 +253,7 @@ pub(super) fn keep(name: &str, bytes: &[u8], extension: &str) -> Result<MapName,
 /// Read a file to be a model: refused if it is not a kind that can be one,
 /// too big, or not what it says it is, and kept if it is. What it is
 /// called is its file's name without the extension.
-pub(super) fn keep_file(file_name: &str, bytes: &[u8], ceiling: u64) -> Result<MapName, String> {
+pub(super) fn keep_file(file_name: &str, bytes: &[u8], room: ReadRoom) -> Result<MapName, String> {
     let path = Path::new(file_name);
     let extension =
         path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase());
@@ -270,13 +269,13 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8], ceiling: u64) -> Result<M
     // Read through once now, so that a file that is not what it says is
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
-    let preview = make(bytes, &extension, Fineness::Preview, ceiling)
+    let preview = make(bytes, &extension, Fineness::Preview, room)
         .map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.
     let field = extension == HANI;
     let fineness = (!field).then(|| fineness_bits(Fineness::Preview));
-    let ceiling = field.then_some(ceiling);
+    let ceiling = field.then_some(room.ceiling());
     made().put(Key { hash: Hash::of(bytes), fineness, ceiling }, Arc::new(preview));
     Ok(kept)
 }
@@ -420,9 +419,14 @@ fn fineness_bits(fineness: Fineness) -> u32 {
 
 /// The model kept as `name`, made ready at `fineness`: from what was made
 /// before at exactly that fineness, or from its exemplar. A field kept as
-/// a project is read under the application's memory ceiling, `ceiling`
-/// bytes (`Hani::ceiling`, issue 557), and refused as a file over it is.
-pub(super) fn ready(name: MapName, fineness: Fineness, ceiling: u64) -> Result<Arc<Ready>, String> {
+/// a project is held to `room` as a file opened is (`Hani::read_room`), and
+/// refused with its words. One made before is handed back whatever the
+/// machine can spare now: its memory is taken already.
+pub(super) fn ready(
+    name: MapName,
+    fineness: Fineness,
+    room: ReadRoom,
+) -> Result<Arc<Ready>, String> {
     let (located, extension) = {
         let library = library::library();
         let item = library
@@ -438,13 +442,13 @@ pub(super) fn ready(name: MapName, fineness: Fineness, ceiling: u64) -> Result<A
     let key = Key {
         hash: located.hash,
         fineness: (!field).then(|| fineness_bits(fineness)),
-        ceiling: field.then_some(ceiling),
+        ceiling: field.then_some(room.ceiling()),
     };
     if let Some(ready) = made().get(key) {
         return Ok(ready);
     }
     let bytes = located.at.bytes()?;
-    let ready = Arc::new(make(&bytes, &extension, fineness, ceiling)?);
+    let ready = Arc::new(make(&bytes, &extension, fineness, room)?);
     #[cfg(test)]
     {
         *makes().entry(located.hash).or_default() += 1;
@@ -454,10 +458,14 @@ pub(super) fn ready(name: MapName, fineness: Fineness, ceiling: u64) -> Result<A
 }
 
 /// Make an exemplar the field that is set down.
-fn make(bytes: &[u8], extension: &str, fineness: Fineness, ceiling: u64) -> Result<Ready, String> {
+fn make(
+    bytes: &[u8],
+    extension: &str,
+    fineness: Fineness,
+    room: ReadRoom,
+) -> Result<Ready, String> {
     if extension == HANI {
-        let (mut doc, _) = hani_core::project::read_under(&mut &bytes[..], ceiling)
-            .map_err(|why| super::refused_project::words(&why))?;
+        let (mut doc, _) = room.read(&mut &bytes[..]).map_err(|why| why.words())?;
         let bodies = doc.body_count();
         if bodies != 1 {
             return Err(format!("it holds {bodies} bodies, and a model is one"));

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use glam::{IVec3, Vec3};
 use proptest::strategy::Strategy;
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::brush::{Brush, BrushScratch, MaskOp, Stamp, Symmetry};
 use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
@@ -31,6 +31,7 @@ use crate::volume::Volume;
 mod changes;
 mod readings;
 mod scratch;
+pub(crate) mod sections;
 pub use changes::{Boxes, Changed, Kept};
 pub use readings::{
     Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
@@ -38,6 +39,7 @@ pub use readings::{
     voxels_that_differ,
 };
 pub use scratch::Scratch;
+pub use sections::project_that_comes_to;
 
 /// What an operation copies, visits and marks (`tally.rs`), counted for a test
 /// by [`tally::counted`] and for an instrument by [`tally::count_everywhere`].
@@ -127,6 +129,20 @@ impl Noise {
 pub fn mask_dab(volume: &mut Volume, brush: &Brush, stamp: &Stamp, op: MaskOp) {
     let mut stroke = MaskStroke::new(op);
     stroke.stamp(brush, volume, stamp, Symmetry::OFF, Vec3::ZERO, &mut BrushScratch::new());
+}
+
+/// A cube of solid material `side` bricks along each edge, every brick of it
+/// one value and so a map entry and no array: a body of a great many bricks
+/// that costs next to nothing, as the deep middle of a large sculpt does. No
+/// surface is put round it, so it is for the file and for counting, not for
+/// sculpting on.
+pub fn solid_bricks(voxel_size: f32, side: i32) -> Volume {
+    let mut volume = Volume::new(voxel_size);
+    for at in 0..side.pow(3) {
+        let coord = IVec3::new(at % side, at / side % side, at / (side * side));
+        volume.insert_brick(BrickCoord(coord), Brick::Uniform(INSIDE));
+    }
+    volume
 }
 
 /// Assert two volumes hold the same field, brick for brick.

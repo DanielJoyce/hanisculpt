@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use hani_core::project::MAX_DOCUMENT_BYTES;
+use crate::app::read_room::{ROOMY, ReadRoom};
 use hani_core::testing::{Scratch, same_field};
 use proptest::prelude::*;
 
@@ -51,15 +51,15 @@ fn painted_ball() -> Volume {
 #[test]
 fn a_body_is_kept_as_its_field_and_not_its_paint() {
     let ball = painted_ball();
-    let bytes = exemplar_of_body(&ball).expect("written");
-    let ready = make(&bytes, HANI, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("read");
+    let bytes = exemplar_of_body(&ball, ROOMY.ceiling()).expect("written");
+    let ready = make(&bytes, HANI, Fineness::Preview, ROOMY).expect("read");
     assert!(!ready.meshed);
     assert!(same_field(&ready.volume, &ball), "the field changed on the way");
     let cell = glam::IVec3::new(0, 0, 12);
     assert_eq!(ready.volume.mask().at(cell), 0, "the mask was kept");
     assert!(ready.volume.paint().is_empty(), "the paint was kept");
     // Made again from the same bytes, at any fineness, it is the same.
-    let again = make(&bytes, HANI, Fineness::Voxel(0.123), MAX_DOCUMENT_BYTES).expect("read");
+    let again = make(&bytes, HANI, Fineness::Voxel(0.123), ROOMY).expect("read");
     assert!(same_field(&again.volume, &ready.volume));
 }
 
@@ -97,7 +97,7 @@ fn a_model_over_the_limit_is_refused_with_its_size() {
     let why = keep_in(&mut library, "Huge", &over, "obj").expect_err("kept");
     assert_eq!(why, "Huge is 67,108,865 bytes, over the 67,108,864 bytes a model may be");
     assert!(library.labels(library::Kind::Shape).is_empty());
-    let why = keep_file("Huge.stl", &over, MAX_DOCUMENT_BYTES).expect_err("kept");
+    let why = keep_file("Huge.stl", &over, ROOMY).expect_err("kept");
     assert!(why.starts_with("Huge is 67,108,865 bytes, over"), "{why}");
     assert!(too_big("At", MOST_MESH_BYTES, "3mf").is_none());
     // A body's field may be bigger: a figure at a fine voxel.
@@ -118,9 +118,9 @@ fn a_model_over_the_limit_is_refused_with_its_size() {
 /// is refused, and one of a kind that cannot be a model too.
 #[test]
 fn a_file_that_is_not_a_model_is_refused() {
-    let why = keep_file("broken.obj", b"this is not an obj", MAX_DOCUMENT_BYTES).expect_err("kept");
+    let why = keep_file("broken.obj", b"this is not an obj", ROOMY).expect_err("kept");
     assert!(why.starts_with("broken.obj: "), "{why}");
-    let why = keep_file("notes.txt", b"v 0 0 0", MAX_DOCUMENT_BYTES).expect_err("kept");
+    let why = keep_file("notes.txt", b"v 0 0 0", ROOMY).expect_err("kept");
     assert!(why.contains("not an OBJ, STL, 3MF"), "{why}");
     // A HaniSculpt file of two bodies is two models, and refused.
     let mut doc = hani_core::Document::from_volume(painted_ball());
@@ -129,7 +129,7 @@ fn a_file_that_is_not_a_model_is_refused() {
     let mut bytes = Vec::new();
     hani_core::project::write(&mut bytes, &doc, &hani_core::project::ProjectState::default())
         .expect("written");
-    let why = keep_file("pair.hani", &bytes, MAX_DOCUMENT_BYTES).expect_err("kept");
+    let why = keep_file("pair.hani", &bytes, ROOMY).expect_err("kept");
     assert!(why.contains("2 bodies"), "{why}");
 }
 
@@ -139,13 +139,11 @@ fn a_file_that_is_not_a_model_is_refused() {
 #[test]
 fn a_mesh_is_made_ready_from_its_exemplar_alone() {
     let gear = gear_obj(10, 8.0, 10.0, 3.0);
-    let preview =
-        make(gear.as_bytes(), "obj", Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made");
+    let preview = make(gear.as_bytes(), "obj", Fineness::Preview, ROOMY).expect("made");
     assert!(preview.meshed);
     // Ninety-six voxels across its longest side, give or take the band.
     assert!((preview.volume.voxel_size() - 20.0 / PREVIEW_ACROSS).abs() < 1.0e-4);
-    let fine =
-        make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), MAX_DOCUMENT_BYTES).expect("made");
+    let fine = make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), ROOMY).expect("made");
     assert!((fine.volume.voxel_size() - 0.1).abs() < 1.0e-6);
     assert!(fine.volume.brick_count() > preview.volume.brick_count());
     // Lying on the bed in the file, it stands up the sculpt's Y as an
@@ -153,21 +151,18 @@ fn a_mesh_is_made_ready_from_its_exemplar_alone() {
     let (low, high) = fine.extent;
     let size = high - low;
     assert!(size.y < size.x * 0.5 && size.y < size.z * 0.5, "{size}");
-    let again =
-        make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), MAX_DOCUMENT_BYTES).expect("made");
+    let again = make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), ROOMY).expect("made");
     assert!(same_field(&fine.volume, &again.volume), "made twice, it is two things");
 
     // Through the application's library and the cache.
     let name = keep("Ready gear made twice", gear.as_bytes(), "obj").expect("kept");
     let hash = Hash::of(gear.as_bytes());
-    let first =
-        ready(name, Fineness::Voxel(0.1), hani_core::project::MAX_DOCUMENT_BYTES).expect("made");
+    let first = ready(name, Fineness::Voxel(0.1), ROOMY).expect("made");
     assert!(is_made(hash, Some(Fineness::Voxel(0.1))));
     assert!(same_field(&first.volume, &fine.volume));
     forget_made();
     assert!(!is_made(hash, Some(Fineness::Voxel(0.1))));
-    let after = ready(name, Fineness::Voxel(0.1), hani_core::project::MAX_DOCUMENT_BYTES)
-        .expect("made again");
+    let after = ready(name, Fineness::Voxel(0.1), ROOMY).expect("made again");
     assert!(same_field(&after.volume, &first.volume), "made again, it is not what it was");
     // The exemplar is what went in, whatever has been made of it.
     let located = library::library().locate(library::Kind::Shape, name).expect("there");
@@ -309,11 +304,11 @@ fn what_a_model_costs() {
         let body = hani_core::solid::body(voxel, &solids);
         let stats = body.stats();
         let mut bytes = Vec::new();
-        let write = time(&mut || bytes = exemplar_of_body(&body).expect("written"));
+        let write =
+            time(&mut || bytes = exemplar_of_body(&body, ROOMY.ceiling()).expect("written"));
         let mut made = None;
-        let read = time(&mut || {
-            made = Some(make(&bytes, HANI, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("read"))
-        });
+        let read =
+            time(&mut || made = Some(make(&bytes, HANI, Fineness::Preview, ROOMY).expect("read")));
         let hash = time(&mut || assert_ne!(Hash::of(&bytes), Hash::of(b"")));
         eprintln!(
             "figure at {voxel} mm: {} dense bricks, {:.1} MB in memory; exemplar {:.1} MB, \
@@ -368,18 +363,14 @@ fn what_a_model_costs() {
             assert!(read.is_ok());
         });
         let mut checked = Ok(MapName::new("x").expect("a name"));
-        let check =
-            time(&mut || checked = keep_file(&format!("Bumpy.{kind}"), bytes, MAX_DOCUMENT_BYTES));
+        let check = time(&mut || checked = keep_file(&format!("Bumpy.{kind}"), bytes, ROOMY));
         checked.expect("kept");
-        let preview = time(&mut || {
-            drop(make(bytes, kind, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made"))
-        });
+        let preview =
+            time(&mut || drop(make(bytes, kind, Fineness::Preview, ROOMY).expect("made")));
         for voxel in [0.25_f32, 0.1] {
             let mut made = None;
             let set_down = time(&mut || {
-                made = Some(
-                    make(bytes, kind, Fineness::Voxel(voxel), MAX_DOCUMENT_BYTES).expect("made"),
-                )
+                made = Some(make(bytes, kind, Fineness::Voxel(voxel), ROOMY).expect("made"))
             });
             let made = made.expect("made");
             eprintln!(
@@ -400,15 +391,18 @@ fn what_a_model_costs() {
 /// at the higher ceiling is not handed back for the lower.
 #[test]
 fn a_model_past_the_ceiling_is_refused_with_both_numbers() {
-    let bytes = exemplar_of_body(&painted_ball()).expect("written");
+    let bytes = exemplar_of_body(&painted_ball(), ROOMY.ceiling()).expect("written");
     let name = keep("Ball over the ceiling", &bytes, HANI).expect("kept");
-    ready(name, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made under the shipped ceiling");
-    let Err(why) = ready(name, Fineness::Preview, 1) else { panic!("made over its ceiling") };
+    ready(name, Fineness::Preview, ROOMY).expect("made under the shipped ceiling");
+    let Err(why) = ready(name, Fineness::Preview, ReadRoom::under(1)) else {
+        panic!("made over its ceiling")
+    };
     assert!(
         why.starts_with("its bodies and masks come to about ")
             && why.ends_with(" GB memory ceiling; raise the memory ceiling in Preferences"),
         "{why}"
     );
-    let why = keep_file("Ball over the ceiling.hani", &bytes, 1).expect_err("kept over it");
+    let why = keep_file("Ball over the ceiling.hani", &bytes, ReadRoom::under(1))
+        .expect_err("kept over it");
     assert!(why.contains(" GB memory ceiling"), "{why}");
 }

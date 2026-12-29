@@ -19,6 +19,7 @@
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
 use crate::mask::MaskBrick;
 use crate::paint::field::{PaintBrick, Rgba};
+use crate::paint::layers::MAX_LAYERS;
 
 /// The ceiling, as the integer the format counts against.
 ///
@@ -94,8 +95,9 @@ impl From<OverCeiling> for Refused {
 /// `limit` is a field rather than [`MAX_DOCUMENT_BYTES`] read straight out of
 /// the module because six gibibytes is unreachable from a test: a gate no
 /// test can enter is a gate that can be deleted with the suite still green.
-/// The reader's charges are made [`Charge::document`], and the writer's
-/// under the ceiling its caller names ([`super::write_under`]).
+/// A reader's and a writer's are made under the ceiling their caller names
+/// ([`super::read_under`], [`super::write_under`]), and [`Charge::document`]
+/// where it names none.
 ///
 /// **Not `Copy` and not `Clone`:** it is a running ledger, and one charged
 /// on an accidental copy (`let mut c = *charge;`) loses what it was
@@ -167,7 +169,26 @@ impl Charge {
         }
         Ok(())
     }
+
+    /// Whether a section of bricks `length` bytes long in the file could fit,
+    /// without charging it: a length refused before a byte of it is read,
+    /// since the section is held whole while it is decoded. A brick is never
+    /// longer in the file than it is charged once read (its coordinate, its
+    /// tag, and at most its array), so a section longer than what is left and
+    /// [`BESIDE_BRICKS`] holds bricks that do not fit.
+    pub(crate) fn could_hold_a_section(&self, length: u64) -> Result<(), OverCeiling> {
+        let bytes = self.total.saturating_add(length);
+        if bytes.saturating_sub(BESIDE_BRICKS) > self.limit {
+            return Err(OverCeiling { bytes, limit: self.limit });
+        }
+        Ok(())
+    }
 }
+
+/// The most a section of paint holds beside its bricks: for each layer of
+/// each body a name and a record, whose counts and lengths are far under the
+/// 64 bytes given them. About 67 MB, by arithmetic.
+const BESIDE_BRICKS: u64 = (crate::body::MAX_BODIES * MAX_LAYERS * (u16::MAX as usize + 64)) as u64;
 
 #[cfg(test)]
 mod tests {
@@ -189,6 +210,16 @@ mod tests {
         assert_eq!(BrickOf::Paint.bytes(true) - entry(BrickOf::Paint), 131_072);
     }
 
+    /// What bounds a section's length by its charge: no brick is longer in
+    /// the file, with its coordinate and its tag, than it is charged.
+    #[test]
+    fn a_paint_brick_is_no_longer_in_the_file_than_it_is_charged() {
+        let (coordinate, tag) = (12, 1);
+        for (dense, holds) in [(false, 4), (true, BRICK_VOXELS as u64 * 4)] {
+            assert!(coordinate + tag + holds <= BrickOf::Paint.bytes(dense), "dense: {dense}");
+        }
+    }
+
     /// At the ceiling is inside it; one byte past is refused with the total
     /// it would reach, and not charged; and a floor is not charged.
     #[test]
@@ -207,6 +238,18 @@ mod tests {
             Err(OverCeiling { bytes: 3 * each + BrickOf::Mask.bytes(false), limit: 3 * each })
         );
         assert_eq!(charge.total(), 3 * each, "a refused brick was charged");
+        for section in [0, BESIDE_BRICKS] {
+            assert_eq!(
+                charge.could_hold_a_section(section),
+                Ok(()),
+                "{section} bytes, at the ceiling"
+            );
+        }
+        for section in [BESIDE_BRICKS + 1, u64::MAX] {
+            let bytes = (3 * each).saturating_add(section);
+            let past = Err(OverCeiling { bytes, limit: 3 * each });
+            assert_eq!(charge.could_hold_a_section(section), past, "{section} bytes");
+        }
         let mut huge = Charge::document();
         assert!(huge.bricks(BrickOf::Field, true, u64::MAX).is_err(), "a count that overflows");
     }

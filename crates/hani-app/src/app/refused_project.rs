@@ -6,7 +6,8 @@
 //! it (`docs/guidelines/core.md`); these are the words, one arm a refusal,
 //! so a new refusal does not compile until it has some. Every door that
 //! opens or writes a project says them: Open, the recovery file, a model
-//! of the library and a shelf's thumbnail (issue 436).
+//! of the library and a shelf's thumbnail (issue 436). A read refused for
+//! what the machine can spare has words of its own (`read_room.rs`).
 
 use hani_core::{Charged, Gigabytes, ProjectError, Section};
 
@@ -29,9 +30,6 @@ pub(crate) fn words(error: &ProjectError) -> String {
             "it was written with {field} of {found}, and this build uses {expected}; \
              loading it would misread every value"
         ),
-        ProjectError::TooLarge { bricks, limit } => {
-            format!("{bricks} bricks is past this build's limit of {limit}")
-        }
         ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit } => format!(
             "its bodies and masks come to about {}, past the {:.0} memory ceiling{}",
             Gigabytes::rounded_up(*bytes as f64),
@@ -99,7 +97,7 @@ pub(crate) fn words(error: &ProjectError) -> String {
 }
 
 /// A section by what it holds.
-fn section_words(section: Section) -> &'static str {
+pub(super) fn section_words(section: Section) -> &'static str {
     match section {
         Section::Paint => "paint",
         Section::Layers => "paint layers",
@@ -158,7 +156,7 @@ mod tests {
     #[test]
     fn a_refusal_a_save_can_give_does_not_speak_of_reading() {
         let said =
-            words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 });
+            words(&ProjectError::SectionTooLong { section: Section::Symmetry, length: 9, cap: 8 });
         assert!(said.ends_with("a file holds at most 8"), "{said}");
         for at in [Charged::Bodies, Charged::Section(Section::Layers)] {
             let said = words(&ProjectError::TooMuchData { at, bytes: 9 << 30, limit: 6 << 30 });

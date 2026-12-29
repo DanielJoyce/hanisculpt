@@ -136,6 +136,8 @@ mod part_tool;
 mod long_work;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
+// What a project may come to as it is opened: `app/read_room.rs`.
+mod read_room;
 // Reference pictures and the floor. See `app/references.rs`.
 mod references;
 // Save, Save as new and Revert for the brush in hand: `app/keeping.rs`.
@@ -1039,6 +1041,10 @@ pub struct Hani {
     /// one smaller than a gibibyte (`test_support::with_ceiling`). See
     /// `app/ceiling.rs`.
     ceiling: u64,
+    /// Who says what memory the machine can spare, which a project is held to
+    /// as it is opened. Nobody, unless `new` says so, so that no test reads
+    /// the machine it runs on. See `app/read_room.rs`.
+    spare: read_room::Spare,
     /// When the crash net was last written, or could not be: what its
     /// interval is counted from. One given up leaves it as it was. See
     /// [`Hani::autosave_due`].
@@ -2239,6 +2245,8 @@ impl Hani {
         // a suite that resolved the test binary's own path would be one
         // mistake away from a test that swaps it.
         app.exe = crate::update::apply::Target::resolve().ok();
+        // Before the file that was open when an update was put in is opened.
+        app.spare = crate::web::spare_memory;
         // Sweep whatever a killed attempt left beside the binary before doing
         // anything else, so a failed update does not leak a 33 MB inode for ever.
         if let Some(target) = &app.exe {
@@ -2504,6 +2512,7 @@ impl Hani {
             recent: crate::recent::Recent::load(&places),
             net: Self::default_autosave_path(&places).map_or(net::Net::off(), net::Net::at),
             ceiling: ceiling::bytes(settings.get(&crate::settings::MEMORY_CEILING)),
+            spare: || None,
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
