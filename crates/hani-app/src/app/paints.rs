@@ -448,7 +448,12 @@ impl Hani {
         let poured = &mut self.painting.poured;
         poured.voxels += filled.voxels;
         poured.at_the_limit |= filled.ended == Ended::AtTheLimit;
-        let poured = *poured;
+        // Any refusal that comes this far is of the ceiling itself, a copy's
+        // share having been given back (`Hani::pour_colour`).
+        if let (Ended::PastTheCeiling(past), Some(area)) = (filled.ended, filled.refused) {
+            poured.refused = Some((past, area));
+        }
+        let (at_the_limit, said) = (poured.at_the_limit, poured.said);
         let did = (poured.voxels > 0).then(|| format!("filled {} voxels", poured.voxels));
         let refused = match filled.ended {
             Ended::PastTheCeiling(past) => Some(super::ceiling::past_words("the fill", past)),
@@ -456,7 +461,7 @@ impl Hani {
                 "a fill stops where the mask is half or more, as on {} here",
                 self.active_body_name()
             )),
-            Ended::RanOut | Ended::AtTheLimit => poured.at_the_limit.then(|| {
+            Ended::RanOut | Ended::AtTheLimit => at_the_limit.then(|| {
                 format!(
                     "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
                      stopped it sooner. Coat the body paints all of it"
@@ -466,8 +471,11 @@ impl Hani {
         self.status = match (did, refused) {
             (Some(did), Some(refused)) => format!("{did}; {refused}"),
             (Some(said), None) | (None, Some(said)) => said,
+            // Off what stopped it, with nothing filled.
+            (None, None) if said => String::new(),
             (None, None) => return,
         };
+        self.painting.poured.said = true;
     }
 
     /// TOUCH, on Paint's Tool tab under PAINT IN HAND while the paint brush

@@ -18,7 +18,7 @@ use glam::Vec3;
 use hani_core::paint::catch::Coat;
 use hani_core::paint::field::Rgba;
 use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
-use hani_core::{Brush, BrushDirection, Stamp};
+use hani_core::{Brush, BrushDirection, PastCeiling, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
 
@@ -73,6 +73,10 @@ pub(super) struct PaintingState {
     /// What the drag of a Fill under way has done so far.
     pub(super) poured: Poured,
     pub(super) stroke: PaintStroke,
+    /// How many times a fill has been poured, taken or refused, for the
+    /// tests.
+    #[cfg(test)]
+    pub(super) pours: usize,
     /// Stamps waiting for the shape to be read. See `app/shape_reading.rs`.
     pub(super) waiting: super::shape_reading::Waiting,
     /// The layers block's gesture under way. See `app/layers.rs`.
@@ -98,12 +102,18 @@ pub(super) struct PaintingState {
 
 /// What a drag of a Fill has done from its press: a fill at every event of
 /// the pointer, and one status line for them all (issue 527).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Poured {
     /// The voxels filled, by all of them.
     pub voxels: usize,
     /// Whether one of them stopped at the limit.
     pub at_the_limit: bool,
+    /// Whether the status line is one of theirs.
+    pub said: bool,
+    /// The last the memory ceiling itself refused, and where: refused for
+    /// the rest of the drag. Flooding a large area again at each event, to
+    /// refuse it again, held the pointer.
+    pub refused: Option<(PastCeiling, hani_core::paint::fill::Area)>,
 }
 
 impl Default for PaintingState {
@@ -119,6 +129,8 @@ impl Default for PaintingState {
             fill_like: USUAL_LIKENESS,
             poured: Poured::default(),
             stroke: PaintStroke::new(),
+            #[cfg(test)]
+            pours: 0,
             waiting: Default::default(),
             layers: Default::default(),
             rack: Default::default(),
@@ -404,22 +416,48 @@ impl Hani {
     /// fills no place twice (`Volume::fill_colour`): paint of part opacity
     /// poured again at each event came to nearly whole.
     pub(super) fn pour_colour(&mut self, point: Vec3, direction: BrushDirection) {
-        use hani_core::paint::fill::{Ended, Fill};
+        use hani_core::paint::fill::{Ended, Fill, Filled};
+        if let Some((past, area)) = &self.painting.poured.refused
+            && area.holds(self.doc.active_volume(), point)
+        {
+            let ended = Ended::PastTheCeiling(*past);
+            return self.say_what_was_filled(Filled { ended, ..Filled::NOTHING });
+        }
         let lines = self.fill_lines();
         let pigment = self.pigment(direction);
         let like = self.painting.fill_like;
         // What a fill adds is known once it has run, so it is poured under
         // the room beside a copy being written, and again if it was only the
         // copy that it had none for. See `app/ceiling.rs`.
+        // What the ceiling itself has no room for is refused as it stands: to
+        // run it over the body again would find the same (issue 747).
         let beside = Fill { room: self.room_beside_the_copies(), ..lines };
-        let mut filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, beside);
+        let mut filled = self.poured(point, pigment, like, beside);
         if let Ended::PastTheCeiling(past) = filled.ended {
             if past.bytes <= self.ceiling {
-                self.make_room_to_change(past.bytes - hani_core::project::charged(&self.doc));
+                self.make_room_to_change(past.bytes - self.charged());
+                filled = self.poured(point, pigment, like, lines);
+            } else {
+                let past = PastCeiling { ceiling: self.ceiling, ..past };
+                filled.ended = Ended::PastTheCeiling(past);
             }
-            filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, lines);
         }
         self.say_what_was_filled(filled);
+    }
+
+    /// One pour of the active body.
+    fn poured(
+        &mut self,
+        point: Vec3,
+        pigment: Pigment,
+        like: u8,
+        fill: hani_core::paint::fill::Fill,
+    ) -> hani_core::paint::fill::Filled {
+        #[cfg(test)]
+        {
+            self.painting.pours += 1;
+        }
+        self.doc.active_volume_mut().fill_colour(point, pigment, like, fill)
     }
 
     /// How alike to where it began the paint a fill runs through must be,
@@ -1291,6 +1329,14 @@ mod tests {
         drag_to(&mut app, CENTRE);
         release(&mut app);
         assert_eq!(app.status, format!("filled {inside} voxels"));
+
+        // The middle is in the colour in hand now, and has nothing to say:
+        // what was said of the mask goes all the same.
+        press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
+        assert!(app.status.starts_with("a fill stops where the mask"), "{}", app.status);
+        drag_to(&mut app, CENTRE);
+        release(&mut app);
+        assert_eq!(app.status, "", "still \"here\" off the mask");
 
         press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
         release(&mut app);
