@@ -57,6 +57,7 @@ use hani_core::BrushKind;
 use super::Hani;
 use super::adding::Kind;
 use super::presets::{Place, Preset, Presets};
+use super::tool_own::differ;
 use crate::message::{KeepMessage, Message, StudioMessage, Workspace};
 use crate::theme;
 
@@ -168,27 +169,19 @@ impl Hani {
     }
 
     /// The brush in hand as *Save* writes it over `kept`. Its size and its
-    /// strength are what `kept` says while they are that, and nothing
-    /// where it says none; changed since the brush was taken up, they are
-    /// its own from then on (issue 819).
+    /// strength are what `kept` says of them, or that it says nothing,
+    /// until the person changes them (issue 819): a size the model scaled,
+    /// a file opened set or the lattice holds down is not the brush's.
+    /// Changed back to what `kept` says, they are that again.
     fn saved_over(&self, kept: &Preset) -> Preset {
         let now = self.preset_now(kept.name.clone());
-        let number = |kept: Option<f32>, now: Option<f32>, moved: bool, same: bool| match kept {
-            Some(_) if same => kept,
-            None if !moved => None,
-            _ => now,
+        let number = |kept: Option<f32>, now: Option<f32>, moved: bool| {
+            let back = kept.zip(now).is_some_and(|(kept, now)| !differ(kept, now));
+            if moved && !back { now } else { kept }
         };
-        // A size the document has no room for is held to what it allows,
-        // which is no change of the brush.
-        let fits = kept.size_mm.map(|size| self.fitted(size)) == now.size_mm;
         Preset {
-            size_mm: number(kept.size_mm, now.size_mm, self.size_moved(), fits),
-            strength: number(
-                kept.strength,
-                now.strength,
-                self.strength_moved(),
-                kept.strength == now.strength,
-            ),
+            size_mm: number(kept.size_mm, now.size_mm, self.size_moved()),
+            strength: number(kept.strength, now.strength, self.strength_moved()),
             ..now
         }
     }
@@ -264,6 +257,8 @@ impl Hani {
                     return;
                 }
                 self.kept_as.from = Some(from.name.clone());
+                // As if it had been taken up now, at what it was saved at.
+                self.numbers_taken_up();
                 self.status = match Presets::write(&self.places, &preset) {
                     Ok(()) => format!("brush saved: {}", from.name),
                     Err(why) => format!("brush saved until the application closes: {why}"),
@@ -315,6 +310,10 @@ impl Hani {
     /// The field the name was typed in is the caller's, and is cleared only
     /// for a brush that was kept.
     pub(super) fn keep_as_new(&mut self, typed: &str) -> bool {
+        if !self.keeps_here() {
+            self.status = "a brush kept in Transform is one that adds".to_string();
+            return false;
+        }
         let name = match self.studio.presets.new_name(&self.places, typed) {
             Ok(name) => name,
             Err(refused) => {
@@ -322,10 +321,6 @@ impl Hani {
                 return false;
             }
         };
-        if !self.keeps_here() {
-            self.status = "a brush kept in Transform is one that adds".to_string();
-            return false;
-        }
         let preset = self.preset_now(name.clone());
         if preset.add.is_some_and(|setup| setup.what == Kind::Body) {
             self.status = "a copy of a body cannot be kept as a brush: the body is this document's"
@@ -382,7 +377,10 @@ impl Hani {
                         .size(theme::LABEL_SIZE)
                         .width(Length::Fill),
                     crate::ui::tip(
-                        crate::ui::button_secondary("Keep", Some(keep(KeepMessage::SaveAsKept))),
+                        crate::ui::button_secondary(
+                            "Keep",
+                            self.keeps_here().then(|| keep(KeepMessage::SaveAsKept))
+                        ),
                         "Keep it as a new one under this name"
                     ),
                     crate::ui::tip(

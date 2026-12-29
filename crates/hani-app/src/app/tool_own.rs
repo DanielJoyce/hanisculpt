@@ -76,6 +76,7 @@ use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
 use crate::message::PaintTouch;
 
 mod since_taken;
+pub(super) use since_taken::differ;
 
 /// Whose a radius, a falloff or a strength is: a tool, as a person would
 /// name one.
@@ -306,7 +307,8 @@ impl Hani {
         let strength = owned.change(now.strength, live, |_| {}).strength;
         owned.of = now;
         if now.radius != was.radius {
-            self.brush.radius = radius.clamp(MIN_RADIUS_MM, self.max_radius());
+            self.brush.radius = self.fitted(radius);
+            self.first_is_fitted(now.radius);
         }
         if now.falloff != was.falloff {
             self.brush.falloff = falloff.falloff;

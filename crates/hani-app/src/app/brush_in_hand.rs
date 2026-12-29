@@ -290,6 +290,24 @@ impl Hani {
         }
     }
 
+    /// A kept brush is gone from the palette: no brush in hand or put by was
+    /// taken up as it any more, so that another given its name later is not
+    /// taken for it, and written over by *Save*.
+    pub(super) fn forget_the_gone(&mut self) {
+        let palette = self.studio.presets.palette();
+        let gone = |from: &Option<String>| {
+            from.as_ref().is_some_and(|name| palette.iter().all(|(held, _)| held.name != *name))
+        };
+        let put_by = [&mut self.studio.other, &mut self.studio.under_part].into_iter().flatten();
+        let rail = self.rail_last_brush.iter_mut().map(|(held, _)| held);
+        let every = put_by.chain(rail).map(|held| &mut held.from);
+        for from in every.chain([&mut self.kept_as.from]) {
+            if gone(from) {
+                *from = None;
+            }
+        }
+    }
+
     /// A brush taken up from the palette in Transform is the shaping
     /// bench's, Sculpt's too, and the part it has (or that it has none) is
     /// Sculpt's to take up on the way back. Called after `PresetChosen`.

@@ -34,7 +34,7 @@ pub(super) struct First {
 /// the same number stepped up by a key and down again.
 const SAME: f32 = 1.0e-4;
 
-fn moved(was: f32, now: f32) -> bool {
+pub(in crate::app) fn differ(was: f32, now: f32) -> bool {
     (was - now).abs() > SAME * was.abs().max(now.abs())
 }
 
@@ -84,19 +84,29 @@ impl Hani {
         self.note_the_first();
     }
 
+    /// A size brought out held to what the lattice allows is `owner`'s from
+    /// then on, and so what it is compared with is held down with it: a
+    /// coarser lattice later gives neither back.
+    pub(super) fn first_is_fitted(&mut self, owner: Owner) {
+        let (least, most) = (MIN_RADIUS_MM, self.max_radius());
+        for first in self.owned.first.iter_mut().filter(|first| first.owner == owner) {
+            first.radius = first.radius.clamp(least, most);
+        }
+    }
+
     /// Whether the size of the brush in hand has been changed since it was
     /// taken up. A size the lattice holds down is compared as held.
     pub(in crate::app) fn size_moved(&self) -> bool {
         let owner = self.brush_owners().radius;
         self.first(owner).is_some_and(|first| {
-            moved(self.fitted(first.radius), self.fitted(self.own(owner).radius))
+            differ(self.fitted(first.radius), self.fitted(self.own(owner).radius))
         })
     }
 
     /// Whether its strength has.
     pub(in crate::app) fn strength_moved(&self) -> bool {
         let owner = self.brush_owners().strength;
-        self.first(owner).is_some_and(|first| moved(first.strength, self.own(owner).strength))
+        self.first(owner).is_some_and(|first| differ(first.strength, self.own(owner).strength))
     }
 
     /// `radius` as the document allows it.

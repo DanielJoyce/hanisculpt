@@ -101,11 +101,24 @@ fn a_brush_only_on_the_disk_is_not_written_over_by_an_import() {
     import(&mut there, &["Gouge = push:-1\nStep = lazy:3\n"]);
     let disk = files(&here);
     let said = import(&mut here, &["gouge = push:-0.5\nstep = lazy:3\n"]);
-    assert_eq!(said, "imported 2: gouge 2, Step; 2 renamed");
+    assert_eq!(said, "imported 2: gouge 2, Step; 1 renamed");
     assert_eq!(names(&here), ["gouge 2", "Step"]);
     let after = files(&here);
     assert!(disk.iter().all(|(path, text)| after.get(path) == Some(text)));
     assert_eq!(after.len(), 3);
+}
+
+/// A brush that could not be written is on the palette, and the status line
+/// says that it is not on the disk.
+#[test]
+fn an_import_that_cannot_be_written_says_so() {
+    let mut app = app_of_its_own();
+    let directory = app.places.data_file("brushes").expect("a data directory");
+    std::fs::create_dir_all(&directory).unwrap();
+    let _blocked = crate::files::InTheWay::of(&directory.join("gouge.brush"));
+    let said = import(&mut app, &["Gouge = push:-1\n"]);
+    let kept = "imported 1: Gouge; but Gouge is kept until the application closes: ";
+    assert!(said.starts_with(kept), "{said}");
 }
 
 fn line() -> impl Strategy<Value = String> {

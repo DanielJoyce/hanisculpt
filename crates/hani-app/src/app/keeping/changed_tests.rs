@@ -5,7 +5,7 @@
 
 use super::super::Insert;
 use super::super::presets::Presets;
-use super::super::test_support::app_of_its_own;
+use super::super::test_support::{app_of_its_own, resampled_to};
 use super::*;
 use crate::message::{AddMessage, Rail};
 use hani_core::BrushKind;
@@ -128,12 +128,17 @@ fn a_size_changed_and_changed_back_is_not_saved() {
     // the bit.
     studio(&mut app, StudioMessage::LazyChanged(0.0));
     let mut drifted = 0;
-    for quarters in 4..32 {
+    // A brush that leaves its size to the hand, and one saved with it.
+    for (quarters, name) in (4..32).flat_map(|at| [(at, "Layer"), (at, "Draw")]) {
         let from = quarters as f32 / 4.0;
+        choose(&mut app, name);
         size(&mut app, from);
-        choose(&mut app, "Layer");
+        if name == "Draw" {
+            save(&mut app);
+        }
+        choose(&mut app, name);
         update(&mut app, Message::BrushRadiusScaled(1.1));
-        assert_eq!(save_over(&app).as_deref(), Some("Layer"), "{from} mm, up");
+        assert_eq!(save_over(&app).as_deref(), Some(name), "{from} mm, up");
         update(&mut app, Message::BrushRadiusScaled(1.0 / 1.1));
         drifted += usize::from(app.brush.radius != from);
         assert_eq!(save_over(&app), None, "{from} mm, up and down");
@@ -213,29 +218,119 @@ fn a_changed_size_is_still_changed_after_another_workspace_and_tool() {
 }
 
 /// What the application does to the size is not the person's change: the
-/// model scaled scales it, and a file opened sets it.
+/// model scaled scales it, and a file opened sets it. For a brush that
+/// says no size, one saved with its own, and one that came with its own,
+/// whose size another change saved then leaves as it was kept.
 #[test]
 fn a_size_the_application_set_is_not_a_change() {
-    let mut app = app_of_its_own();
-    choose(&mut app, "Clay");
-    let before = app.brush.radius;
-    app.set_working_size(120.0);
-    assert_ne!(app.brush.radius, before, "the size did not scale with the model");
-    assert_eq!(save_over(&app), None, "scaled");
-    size(&mut app, 3.0);
-    app.set_working_size(60.0);
-    assert_eq!(save_over(&app).as_deref(), Some("Clay"), "changed, and then scaled");
+    for (name, saved) in [("Clay", None), ("Clay", Some(4.5)), ("Fine crease", None)] {
+        let mut app = app_of_its_own();
+        choose(&mut app, name);
+        if let Some(saved) = saved {
+            size(&mut app, saved);
+            save(&mut app);
+        }
+        let kept = says(&app, name);
+        let before = app.brush.radius;
+        app.set_working_size(120.0);
+        assert_ne!(app.brush.radius, before, "the size did not scale with the model");
+        assert_eq!(save_over(&app), None, "{name} {saved:?}, scaled");
+        assert_eq!(app.lit(), Some(at(&app, name)));
+        studio(&mut app, StudioMessage::LazyChanged(8.0));
+        save(&mut app);
+        assert_eq!(says(&app, name), kept, "{name} {saved:?}, scaled and saved");
+        size(&mut app, 3.0);
+        app.set_working_size(60.0);
+        assert_eq!(save_over(&app).as_deref(), Some(name), "changed, and then scaled");
 
-    let path = app.places.data_file("opened.hani").expect("a data directory");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    size(&mut app, 5.0);
-    app.save_project(&path);
+        let path = app.places.data_file("opened.hani").expect("a data directory");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        size(&mut app, 5.0);
+        app.save_project(&path);
+        choose(&mut app, name);
+        size(&mut app, 2.0);
+        choose(&mut app, name);
+        update(&mut app, Message::OpenRecent(path));
+        assert!(app.status.starts_with("opened"), "{}", app.status);
+        assert_eq!((app.brush.radius, save_over(&app)), (5.0, None), "a file opened");
+    }
+}
+
+/// A size put back to the one from before a Save is changed from what was
+/// saved; and one saved is not changed by the Restore of the first,
+/// wherever the brush is when it is restored.
+#[test]
+fn a_brush_saved_is_as_if_taken_up_then() {
+    let mut app = app_of_its_own();
+    app.welcome = false;
     choose(&mut app, "Clay");
-    size(&mut app, 2.0);
+    let first = app.brush.radius;
+    size(&mut app, 4.5);
+    save(&mut app);
+    size(&mut app, first);
+    assert_eq!(save_over(&app).as_deref(), Some("Clay"));
+    size(&mut app, 4.5);
+    let clay = at(&app, "Clay");
+    for away in [Rail::Brush, Rail::Move, Rail::Paint] {
+        update(&mut app, Message::RailChosen(away));
+        studio(&mut app, StudioMessage::PresetRemoved(clay));
+        update(&mut app, Message::RailChosen(Rail::Brush));
+        assert_eq!((says(&app, "Clay"), save_over(&app)), ((None, None), None), "{away:?}");
+        size(&mut app, 6.0);
+        save(&mut app);
+        assert_eq!(says(&app, "Clay").0, Some(6.0));
+    }
+}
+
+/// A size over what a fine lattice allows is held down when its tool comes
+/// back to hand, and a coarser lattice after it makes no change of that.
+#[test]
+fn a_size_held_down_by_a_fine_lattice_is_no_change_on_a_coarser() {
+    let mut app = app_of_its_own();
+    app.welcome = false;
     choose(&mut app, "Clay");
-    update(&mut app, Message::OpenRecent(path));
-    assert!(app.status.starts_with("opened"), "{}", app.status);
-    assert_eq!((app.brush.radius, save_over(&app)), (5.0, None), "a file opened");
+    size(&mut app, 20.0);
+    assert_eq!(app.brush.radius, 20.0);
+    choose(&mut app, "Clay");
+    resampled_to(&mut app, 0.15);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert!(app.brush.radius < 20.0, "nothing held it down");
+    resampled_to(&mut app, 0.25);
+    assert_eq!(save_over(&app), None);
+}
+
+/// A brush of one's own forgotten, in hand or put by, and another taken in
+/// under its name: that one is not what is in hand, and Save does not go
+/// over it.
+#[test]
+fn a_brush_given_a_forgotten_ones_name_is_not_taken_for_it() {
+    for away in [Rail::Brush, Rail::Move, Rail::Paint] {
+        for by_hand in [false, true] {
+            let mut app = app_of_its_own();
+            app.welcome = false;
+            choose(&mut app, "Clay");
+            studio(&mut app, StudioMessage::LazyChanged(8.0));
+            save_as(&mut app, "Gouge");
+            let gouge = at(&app, "Gouge");
+            update(&mut app, Message::RailChosen(away));
+            if by_hand {
+                Presets::erase(&app.places, "Gouge").expect("the file is taken away");
+                studio(&mut app, StudioMessage::BrushesReloaded);
+            } else {
+                studio(&mut app, StudioMessage::PresetRemoved(gouge));
+            }
+            let file = ("g.brush".to_string(), "Gouge = brush:Draw, size:2\n".to_string());
+            studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
+            assert_eq!(app.status, "imported 1: Gouge");
+            let came = app.studio.presets.clone();
+            update(&mut app, Message::RailChosen(Rail::Brush));
+            assert_eq!(app.studio.lazy_px, 8.0, "the brush in hand went with its name");
+            assert_eq!(save_over(&app).as_deref(), Some("Clay"), "{away:?}");
+            save(&mut app);
+            assert!(app.studio.presets.list.contains(&came.list[0]), "{away:?}");
+        }
+    }
 }
 
 /// A brush bigger than the document allows comes up at what it allows,

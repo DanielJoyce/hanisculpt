@@ -520,6 +520,7 @@ impl Hani {
             }
             StudioMessage::BrushesReloaded => {
                 self.studio.presets = Presets::load(&self.places);
+                self.forget_the_gone();
                 // And the library, whose index may have been mended by
                 // hand, and the folders pictures and maps were kept in
                 // before, which may have had a file put in them:
@@ -580,7 +581,7 @@ impl Hani {
             for mut brush in brushes {
                 let shown = self.studio.presets.palette();
                 let on_the_palette = |name: &str| shown.iter().any(|(held, _)| held.name == name);
-                let read_as = brush.name.clone();
+                let mut numbered = false;
                 let new = match taken.arriving(&brush) {
                     Arriving::There(name) if on_the_palette(&name) => {
                         there += 1;
@@ -593,6 +594,7 @@ impl Hani {
                         false
                     }
                     Arriving::New(name) => {
+                        numbered = name != brush.name;
                         brush.name = name;
                         true
                     }
@@ -603,10 +605,11 @@ impl Hani {
                     continue;
                 }
                 if new && let Err(why) = Presets::write(&self.places, &brush) {
-                    refused.push(why);
+                    let name = crate::files::shown(&brush.name);
+                    refused.push(format!("{name} is kept until the application closes: {why}"));
                 }
                 taken.add(&brush);
-                renamed += usize::from(brush.name != read_as);
+                renamed += usize::from(numbered);
                 came.push(crate::files::shown(&brush.name));
             }
         }
@@ -812,11 +815,7 @@ impl Hani {
                     return;
                 }
                 self.studio.presets.remove(&name);
-                // The one put back has the size in hand, as when it is
-                // taken up.
-                if self.kept_as.from.as_deref() == Some(name.as_str()) {
-                    self.numbers_taken_up();
-                }
+                self.forget_the_gone();
                 let done = Presets::erase(&self.places, &name);
                 self.status = match (place, done) {
                     (Place::Changed, Ok(())) => format!("{name} is back as it came"),
