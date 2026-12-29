@@ -218,7 +218,9 @@ impl Hani {
     }
 
     /// The palette brush the brush in hand was taken up as, if *Save* and
-    /// *Revert* have something to do: its place on the palette, and it.
+    /// *Revert* have something to do: its place on the palette, and it. For
+    /// the tests, which ask what the row and the heading both show.
+    #[cfg(test)]
     pub(super) fn changed_from(&self) -> Option<(usize, Preset, Place)> {
         self.changed(self.taken_up()).map(|taken| (taken.at, taken.preset, taken.place))
     }
