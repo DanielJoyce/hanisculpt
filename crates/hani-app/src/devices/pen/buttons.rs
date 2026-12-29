@@ -295,16 +295,38 @@ impl PenButtons {
     }
 }
 
+/// What a press of a button on the puck, the pen or the tablet does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeviceButtons {
+    /// What it is set to.
+    #[default]
+    Act,
+    /// It lights its row in Preferences, which is up.
+    Light,
+    /// Nothing: another card is up.
+    Nothing,
+}
+
 /// What a button that is not a mouse's did, as [`super::layer`] says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PenPress {
-    /// Pressed, to do what it is set to.
+    /// Pressed with no card up, to do what it is set to.
     Down,
-    /// Pressed with Preferences up as it went down: it says which button it
-    /// is and is not acted on, though the card has closed by the time the
-    /// press is handled (issue 235).
-    Tried,
+    /// Pressed under a card, and what a press does there: never what it is
+    /// set to, though the card has closed by the time the press is handled
+    /// (issue 235).
+    Under(DeviceButtons),
     Up,
+}
+
+impl PenPress {
+    /// A press, made where a press does what `does` says.
+    pub fn made(does: DeviceButtons) -> Self {
+        match does {
+            DeviceButtons::Act => Self::Down,
+            DeviceButtons::Light | DeviceButtons::Nothing => Self::Under(does),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -316,12 +338,12 @@ impl PenPress {
 }
 
 /// What the pen's steps are made of a button by: what each is set to, and
-/// whether Preferences is up, where a press says which button it is and is
-/// not acted on.
+/// what a press does now. With Preferences up a press says which button it
+/// is, a button set to a mouse's too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Routing {
     pub buttons: PenButtons,
-    pub trying: bool,
+    pub does: DeviceButtons,
 }
 
 #[cfg(test)]

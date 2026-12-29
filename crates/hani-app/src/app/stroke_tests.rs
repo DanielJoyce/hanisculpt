@@ -111,17 +111,7 @@ fn a_finished_stroke_becomes_exactly_one_undo_entry() {
 #[test]
 fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
     let mut app = app();
-    let mut second = Volume::new(app.doc.voxel_size());
-    second.seed_sphere(Vec3::new(60.0, 0.0, 0.0), 10.0);
-    let doomed = app.doc.add_body("Body 2", second);
-    app.remesh_dirty();
-
-    // An allowance of one byte, so the next push evicts the delete while
-    // the stroke budget is nowhere near its ceiling.
-    app.history = History::with_budgets(hani_core::DEFAULT_HISTORY_BUDGET, 1);
-    let at = app.doc.index_of(doomed).expect("the second body");
-    let node = app.doc.remove(at);
-    app.history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+    with_a_deleted_body_next_to_go(&mut app);
     assert!(app.status.is_empty(), "nothing has been evicted yet");
 
     press(&mut app, centre_of_viewport());
@@ -133,6 +123,26 @@ fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
         "the eviction left the user nothing to read: {:?}",
         app.status
     );
+}
+
+/// And is not written over by what the action that made room says of itself
+/// after it, which adding a body, duplicating one and deforming one did.
+#[test]
+fn an_eviction_is_said_last_whatever_the_action_says_of_itself() {
+    use crate::message::DeformMessage;
+    let actions = [
+        ("a body duplicated", Message::BodyDuplicated),
+        ("a body masked", Message::MaskAllApplied),
+        ("a body deformed", Message::Deform(DeformMessage::Applied)),
+    ];
+    for (what, message) in actions {
+        let mut app = app();
+        update(&mut app, Message::Deform(DeformMessage::Amount(30.0)));
+        with_a_deleted_body_next_to_go(&mut app);
+        update(&mut app, message);
+        assert_eq!(app.history.stats().dropped_bodies, 1, "{what} let no body go");
+        assert!(app.status.contains("deleted body"), "{what}: {}", app.status);
+    }
 }
 
 /// A body that comes back from the undo stack has to reach the GPU, and

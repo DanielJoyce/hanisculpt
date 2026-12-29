@@ -7,22 +7,12 @@
 use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
 use super::*;
+use crate::pen::DeviceButtons;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
 /// without one. See [`Hani::pointer_in`].
 const MOST_MOVES_KEPT: usize = 64;
-
-/// What a press of a button on the puck, the pen or the tablet does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DeviceButtons {
-    /// What it is set to.
-    Act,
-    /// It lights its row in Preferences, which is up.
-    Light,
-    /// Nothing: another card is up.
-    Nothing,
-}
 
 impl Hani {
     /// A pointer event, counted into the frame being timed. A stroke is

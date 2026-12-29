@@ -465,20 +465,23 @@ fn with_the_mask_up_the_ring_under_shift_is_the_brush_it_blurs_with() {
     assert_eq!((stroke.radius, stroke.falloff), (4.0, FalloffCurve::Sharp), "not the mask's own");
 }
 
+/// A tool whose numbers were changed, and how, for a failure to say.
+type Changed = (Owner, String);
+
 /// What `act` did to the tools: those of the ones in hand before it whose
 /// numbers it changed, each with its numbers before and after; and the
 /// tools in hand for the first time after it, each with its numbers.
 fn owns_changed_by(
     app: &mut Hani,
     act: impl FnOnce(&mut Hani),
-) -> (Vec<String>, Vec<(Owner, Own)>) {
+) -> (Vec<Changed>, Vec<(Owner, Own)>) {
     let before = app.every_own();
     act(app);
     let changed = before
         .iter()
         .filter_map(|(owner, own)| {
             let now = app.own(*owner);
-            (now != *own).then(|| format!("{owner:?} was {own:?} and is {now:?}"))
+            (now != *own).then(|| (*owner, format!("{owner:?} was {own:?} and is {now:?}")))
         })
         .collect();
     let first = app
@@ -513,7 +516,7 @@ fn a_change_of_workspace_is_one_change_of_tool() {
             let (changed, first) =
                 owns_changed_by(&mut app, |app| update(app, Message::WorkspaceChosen(to)));
             let said = format!("{row:?} into {to:?}");
-            wrong.extend(changed.into_iter().map(|changed| format!("{said}: {changed}")));
+            wrong.extend(changed.into_iter().map(|(_, changed)| format!("{said}: {changed}")));
             let live = app.owners();
             for (owner, own) in first {
                 if ![live.radius, live.falloff, live.strength].contains(&owner) {
@@ -527,12 +530,13 @@ fn a_change_of_workspace_is_one_change_of_tool() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A press on any button of the rail, a part or a cable taken up, an undo, a
-/// card and a file opened are each one change of tool or none, sent in any
-/// workspace with anything in hand: no
-/// tool's numbers are changed by it, and a tool first in hand after it is
-/// the one in hand, at the size and falloff that were in hand before (issue
-/// 597).
+/// A press on any button of the rail, a brush of the palette or a paint of
+/// the rack taken up, a part or a cable, an undo, a card and a file opened
+/// are each one change of tool or none, sent in any workspace with anything
+/// in hand: no tool's numbers are changed by it but those of the one in hand
+/// after it, by what brings numbers of its own; and a tool first in hand
+/// after it is that one, at the size and falloff that were in hand before
+/// (issue 597).
 ///
 /// Before that, the rail's Paint under the mask passed through Draw and came
 /// up at Draw's numbers, and what Paint's mode puts down at once (a cable,
@@ -567,11 +571,22 @@ fn a_message_is_one_change_of_tool() {
         .map(Message::RailChosen)
         .chain(parts.map(|part| Message::Add(AddMessage::Chosen(Some(part)))))
         .chain(others)
+        .chain(["Clay", "Rivets", "Simple shapes"].map(|name| {
+            let app = app();
+            let palette = app.studio.presets.palette();
+            let at = palette.iter().position(|(preset, _)| preset.name == name);
+            Message::Studio(StudioMessage::PresetChosen(at.expect(name)))
+        }))
+        .chain([Message::Rack(crate::message::RackMessage::Picked(0))])
         .collect();
     let mut wrong = Vec::new();
     for row in every_row() {
         for message in &messages {
             let mut app = set_up_in(app(), row);
+            // Paint and Print have no palette to press a brush of.
+            if matches!(message, Message::Studio(_)) && app.desk.now.palette_places().is_none() {
+                continue;
+            }
             if matches!(message, Message::Undo) {
                 update(&mut app, Message::Layers(crate::message::LayersMessage::Added));
             }
@@ -582,17 +597,23 @@ fn a_message_is_one_change_of_tool() {
             // tool in hand; and no other's.
             let sets_its_own = match message {
                 Message::RailChosen(Rail::Brush) => app.rail_last_brush.is_none(),
-                Message::OpenChosen(_) => true,
+                Message::OpenChosen(_) | Message::Studio(_) => true,
                 _ => false,
             };
             let (changed, first) = owns_changed_by(&mut app, |app| update(app, message.clone()));
             let said = format!("{row:?}, {message:?}");
-            if !sets_its_own {
-                wrong.extend(changed.into_iter().map(|changed| format!("{said}: {changed}")));
-            }
             let live = app.owners();
+            // The brush in hand, too, which with the mask up is under it.
+            let brushs = app.owner_of(app.brush.kind);
+            let live = [live.radius, live.falloff, live.strength, brushs];
+            wrong.extend(
+                changed
+                    .into_iter()
+                    .filter(|(owner, _)| !(sets_its_own && live.contains(owner)))
+                    .map(|(_, changed)| format!("{said}: {changed}")),
+            );
             for (owner, own) in first {
-                if ![live.radius, live.falloff, live.strength].contains(&owner) {
+                if !live.contains(&owner) {
                     wrong.push(format!("{said}: {owner:?} taken up on the way, at {own:?}"));
                 } else if !sets_its_own && (own.radius, own.falloff) != in_hand {
                     wrong.push(format!("{said}: {owner:?} started at {own:?}, not {in_hand:?}"));
@@ -716,7 +737,7 @@ fn a_change_of_actions_changes_no_tools_numbers() {
                 studio(app, StudioMessage::ActionsChosen(actions));
             });
             let said = format!("{row:?} given {family:?}'s actions");
-            wrong.extend(changed.into_iter().map(|changed| format!("{said}: {changed}")));
+            wrong.extend(changed.into_iter().map(|(_, changed)| format!("{said}: {changed}")));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

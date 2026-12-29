@@ -2685,8 +2685,9 @@ impl Hani {
     /// what they did ("undid: split Body 1 in two"): what was done, in the
     /// past tense, without how long it took. The document is changed by it.
     ///
-    /// After the action's own line on the status bar, where it has one, so
-    /// that an eviction wins the bar.
+    /// An eviction that takes a deleted body with it wins the status bar
+    /// over what the action says of itself, written before this or after:
+    /// it is said again as the message ends (`Hani::update_once`).
     fn commit(&mut self, entry: Entry, name: impl Into<String>) {
         let before = self.history.stats();
         self.history.push(entry.named(name));
@@ -2698,7 +2699,8 @@ impl Hani {
     /// the history's counters `before` the push tell.
     ///
     /// Entries are only ever dropped by a push, so this belongs at the push
-    /// sites and nowhere else. The reason a body gets a status line when a
+    /// ([`Hani::commit`]) and at the end of the message that made it, and
+    /// nowhere else. The reason a body gets a status line when a
     /// dropped stroke gets only a counter in the stats readout: a dropped
     /// stroke costs the user a redo they did not ask for, and a dropped body
     /// costs them the body. Two folder deletes that each pass the reclaim
@@ -2919,12 +2921,13 @@ impl Hani {
             self.pen_sample(state);
             return Task::none();
         }
-        // A button of the pen let go, or pressed with Preferences up, where
-        // it only says which it is: neither is anything done to the
+        // A button of the pen let go, or pressed under a card, where it does
+        // not do what it is set to: neither is anything done to the
         // document, and neither closes a rename or puts a gizmo down. See
         // `app/pen_buttons.rs`.
         if let Message::PenButton(button, press) = message
-            && (self.preferences || press != crate::pen::PenPress::Down)
+            && (press != crate::pen::PenPress::Down
+                || self.device_buttons() != crate::pen::DeviceButtons::Act)
         {
             self.pen_button(button, press);
             return Task::none();
@@ -3030,6 +3033,8 @@ impl Hani {
         } else {
             Task::none()
         };
+        // Before the gizmo's own entry, which may let a deleted body go too.
+        let history = self.history.stats();
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
@@ -3058,7 +3063,13 @@ impl Hani {
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`. Of the outermost message, and of a frame.
         let task = match said_before {
-            Some(before) => Task::batch([task, self.keep_to_the_mode(&before)]),
+            Some(before) => {
+                let kept = self.keep_to_the_mode(&before);
+                // A deleted body let go is said last, whatever the message
+                // said of itself after it filed its entry.
+                self.record_history(history);
+                Task::batch([task, kept])
+            }
             None => task,
         };
         if held {

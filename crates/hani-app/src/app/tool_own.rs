@@ -161,7 +161,8 @@ pub(crate) struct Owned {
     of: Owners,
     /// A handful at most, one for each tool: looked through, not hashed.
     kept: Vec<(Owner, Own)>,
-    /// Within [`Hani::retool`]: nothing is settled until it is done.
+    /// Within [`Hani::retool`], or a message ([`Hani::hold_own`]): nothing
+    /// is settled until it is done.
     held: bool,
 }
 

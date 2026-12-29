@@ -350,6 +350,32 @@ fn a_palette_brush_of_the_same_kind_is_gone_on_from() {
     near(app.brush.radius, size * (-S_BY_TWELVE).exp(), "12 px on");
 }
 
+/// Two brushes at the same strength are two brushes: Draw dragged past the
+/// end, Clay taken up at that same end, and the drag back is Clay's from
+/// there, and does not wait for the pointer to come back to where Draw
+/// reached the end.
+#[test]
+fn a_brush_taken_up_at_the_number_the_drag_left_is_its_own() {
+    let mut app = started();
+    let right = |app: &mut Hani, across: f32| drawn(app, -across);
+    key_down(&mut app, "1");
+    held(&mut app, "u");
+    right(&mut app, 360.0);
+    let most = app.brush.strength;
+    right(&mut app, 380.0);
+    assert_eq!(app.brush.strength, most, "the fixture did not reach the end");
+    key_up(&mut app, "u");
+    key_down(&mut app, "2");
+    update(&mut app, Message::BrushStrengthChanged(most));
+    key_down(&mut app, "1");
+    held(&mut app, "u");
+    right(&mut app, 380.0);
+    key_down(&mut app, "2");
+    assert_eq!(app.brush.strength, most, "Clay is not where Draw was left");
+    right(&mut app, 368.0);
+    near(app.brush.strength, most - U_BY_TWELVE, "Clay, 12 px back");
+}
+
 /// A radius set by its slider or by `[` under a held S is gone on from, and
 /// not written over from the old anchor.
 #[test]
