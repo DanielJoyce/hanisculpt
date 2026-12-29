@@ -69,8 +69,12 @@
 //! `None` (`paths.rs`), so the flush pays the releases and writes no file;
 //! the settings store there is over memory, and a write of it is kept for
 //! as long as the page is.
-//! A page hidden or unloaded closes nothing this code is told of, and has
-//! nothing to write.
+//! **A page that is hidden** may never be shown again, and is given no frames
+//! while it is not: what a stroke still owes would be laid in none, and the
+//! document marked unsaved only at the stroke's end. So it pays what a close
+//! pays ([`Hani::page_hidden`], issue 669), and the browser is asked to warn
+//! before a page with a stroke in hand is left (`app/shelf.rs`). One that is
+//! unloaded tells this code nothing.
 
 use iced::Task;
 
@@ -135,6 +139,13 @@ impl Hani {
         self.keep_held_dock_width();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
+        paid
+    }
+
+    /// The page is out of sight in its browser. See the module documentation.
+    pub(super) fn page_hidden(&mut self) -> Task<Message> {
+        let paid = self.flush_settings();
+        self.warn_if_unsaved();
         paid
     }
 
@@ -306,6 +317,9 @@ impl Hani {
             // `app/mask_ops.rs`
             self.mask_amount_released();
         }
+        // S or U held: the number it moved is the brush's, and is nothing
+        // of the document, but its anchor is. `app/sizing.rs`
+        self.sizing = None;
         // `app/booleans.rs`
         self.boolean_changed(super::BooleanMessage::SoftDone);
         // `app/symmetry_frame.rs`

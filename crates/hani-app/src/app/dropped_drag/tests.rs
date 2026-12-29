@@ -228,7 +228,7 @@ fn left(app: &Hani) -> Left {
     Left {
         body: body_bytes(app),
         nodes: app.doc.node_count(),
-        entries: app.history_stats.undo_entries,
+        entries: app.history.stats().undo_entries,
         unsaved: app.unsaved,
     }
 }
@@ -381,7 +381,7 @@ fn nothing_held_reaches_a_new_sculpt() {
         update(&mut app, Message::NewSculpt);
         assert_eq!(app.confirm.is_some(), stroke, "{case}: the card asks about what was kept");
         nothing_is_held(&app, &case);
-        assert_eq!(app.history_stats.undo_entries, usize::from(stroke), "{case}");
+        assert_eq!(app.history.stats().undo_entries, usize::from(stroke), "{case}");
         if stroke {
             update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
         }
@@ -436,8 +436,8 @@ impl By {
             By::Pen => {
                 // Bound without a message, which would end the drag itself.
                 app.pen_buttons.bindings.set(PenButton::Upper, PenAction::Run(action));
-                update(app, Message::PenButton(PenButton::Upper, true));
-                update(app, Message::PenButton(PenButton::Upper, false));
+                update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
+                update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Up));
             }
         }
     }
@@ -769,4 +769,137 @@ fn the_autosave_does_not_wait_for_a_stroke_a_card_ended() {
     assert!(app.autosave_due().is_none(), "the net was due in the middle of a stroke");
     update(&mut app, Message::PreferencesOpened);
     assert!(app.autosave_due().is_some(), "the net still waits for the stroke's release");
+}
+
+// --- out of the window (issue 398) --------------------------------------------------
+
+fn went(app: &mut Hani) {
+    update(app, Message::Pointer(PointerEvent::Left));
+}
+
+fn came_back(app: &mut Hani) {
+    update(app, Message::Pointer(PointerEvent::Entered));
+}
+
+/// **A stroke whose pointer comes back with nothing heard of it since it
+/// left ended where it was last seen**: to the bit what letting go there
+/// leaves, one entry, and the moves after it, the pointer's own with no
+/// button down, sculpt nothing. A part is set down there, as a release
+/// there sets it down.
+#[test]
+fn a_drag_whose_release_was_not_heard_ended_where_it_was_seen() {
+    for with in With::STROKES.into_iter().chain(With::PARTS) {
+        let mut whole = holding(with);
+        held(&mut whole, &across(), 1);
+        update(&mut whole, released());
+        settle(&mut whole);
+
+        let mut app = holding(with);
+        held(&mut app, &across(), 1);
+        went(&mut app);
+        settle(&mut app);
+        assert!(app.drag.is_some(), "{with:?}: leaving ended it");
+        came_back(&mut app);
+        assert!(app.drag.is_none(), "{with:?}: a drag with no button down");
+        update(&mut app, moved([CENTRE[0] - 40.0, CENTRE[1] + 40.0]));
+        settle(&mut app);
+        assert!(left(&app) == left(&whole), "{with:?}: not what letting go there leaves");
+    }
+}
+
+/// **A drag goes on while the window hears the pointer**, out of it and
+/// back in: the system tells a window of a pointer with a button down
+/// wherever it is. The same bytes as the same moves with no edge crossed.
+#[test]
+fn a_drag_seen_outside_the_window_goes_on() {
+    let path = across();
+    let outside = [CENTRE[0] + 30.0, -40.0];
+    let back = [CENTRE[0] + 40.0, CENTRE[1] + 30.0];
+    for with in With::STROKES {
+        let run = |edges: bool| {
+            let mut app = holding(with);
+            held(&mut app, &path, 1);
+            if edges {
+                went(&mut app);
+            }
+            update(&mut app, moved(outside));
+            // The move is made in both, and not with the next.
+            update(&mut app, Message::Frame);
+            if edges {
+                came_back(&mut app);
+            }
+            assert!(app.drag.is_some(), "{with:?}, edges {edges}: the drag ended");
+            update(&mut app, moved(back));
+            update(&mut app, released());
+            settle(&mut app);
+            left(&app)
+        };
+        assert!(run(true) == run(false), "{with:?}: the window's edge changed the stroke");
+    }
+}
+
+/// The view's own drags alike, and the button that ends is the drag's.
+#[test]
+fn a_turn_of_the_view_ends_with_a_release_not_heard() {
+    for button in [PointerButton::Right, PointerButton::Middle] {
+        let mut app = holding(With::STROKES[0]);
+        update(&mut app, down(button, CENTRE));
+        update(&mut app, moved(end()));
+        went(&mut app);
+        came_back(&mut app);
+        assert!(app.drag.is_none(), "{button:?}: still held");
+        let view = (app.camera.yaw, app.camera.pitch, app.camera.target);
+        update(&mut app, moved(CENTRE));
+        settle(&mut app);
+        assert_eq!((app.camera.yaw, app.camera.pitch, app.camera.target), view, "{button:?}");
+    }
+}
+
+/// With nothing held the edge of the window is nothing: what an action said
+/// stays said, and nothing is changed. Nor is a key pressed with the
+/// pointer away the pointer heard.
+#[test]
+fn the_window_s_edge_with_nothing_held_is_nothing() {
+    let mut app = holding(With::Insert(Insert::Shape(Form::Ball)));
+    drag(&mut app, &across(), 1);
+    let (said, before) = (app.status_shown().0.to_string(), left(&app));
+    went(&mut app);
+    came_back(&mut app);
+    settle(&mut app);
+    assert_eq!(app.status_shown().0, said);
+    assert!(left(&app) == before);
+
+    let mut app = holding(With::STROKES[0]);
+    held(&mut app, &across(), 1);
+    went(&mut app);
+    shift(&mut app, true);
+    shift(&mut app, false);
+    came_back(&mut app);
+    assert!(app.drag.is_none(), "a key was taken for the pointer");
+}
+
+/// A finger's drag is not the pointer's: the pointer coming back into the
+/// window leaves it, and the finger's own lift ends it.
+#[test]
+fn a_finger_s_drag_does_not_end_as_the_pointer_comes_back() {
+    use crate::message::TouchPhase;
+    let mut app = holding(With::STROKES[0]);
+    let touch = |app: &mut Hani, phase, at: [f32; 2]| {
+        let position = iced::Vector::new(at[0], at[1]);
+        let size = row_tests::SIZE;
+        update(app, Message::Pointer(PointerEvent::Touch { finger: 1, phase, position, size }));
+    };
+    touch(&mut app, TouchPhase::Down, CENTRE);
+    for at in across() {
+        touch(&mut app, TouchPhase::Moved, at);
+    }
+    settle(&mut app);
+    assert!(app.drag.is_some(), "the finger draws nothing");
+    went(&mut app);
+    came_back(&mut app);
+    assert!(app.drag.is_some(), "the pointer ended the finger's drag");
+    touch(&mut app, TouchPhase::Up, end());
+    settle(&mut app);
+    assert!(app.drag.is_none());
+    assert_eq!(app.history.stats().undo_entries, 1);
 }

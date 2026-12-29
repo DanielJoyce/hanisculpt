@@ -53,6 +53,7 @@ mod let_go;
 // `app/lost_card.rs`.
 mod lost_card;
 pub(crate) use lost_card::rescue;
+pub(crate) use restart::{AT_A_PANIC, AT_THE_END, wait_for_an_install};
 // Racks of paints, and the index they are filled from. See `app/rack.rs`.
 mod rack;
 // The airbrush, and the Paint mode's brush sizes. See `app/airbrush.rs`.
@@ -138,6 +139,10 @@ mod long_work;
 mod smooth_body;
 // What a project may come to as it is opened: `app/read_room.rs`.
 mod read_room;
+// The sculpt open when an update was put in, opened again: `app/resume.rs`.
+mod resume;
+// Which card is on top, where several are open: `app/top_card.rs`.
+mod top_card;
 // Reference pictures and the floor. See `app/references.rs`.
 mod references;
 // Save, Save as new and Revert for the brush in hand: `app/keeping.rs`.
@@ -641,6 +646,9 @@ pub struct Hani {
     /// update in one session that re-resolved would overwrite the rollback copy
     /// and never touch the real binary.
     exe: Option<crate::update::apply::Target>,
+    /// A sculpt to open again once there is memory for it. See
+    /// `app/resume.rs`.
+    resume: Option<resume::Resume>,
     /// A marker left by an update that has not yet proved it starts. Cleared on
     /// the first drawn frame; still present on the next launch means the build
     /// installed here died before drawing anything.
@@ -781,7 +789,6 @@ pub struct Hani {
     /// Set while all but the last of those moves are handled: the remesh,
     /// the pick for the ring and the ring itself wait for the last.
     batching: bool,
-    history_stats: HistoryStats,
     /// What the last export or resample did, for the interface to show.
     status: String,
     /// Which blocks of the dock are open in the open workspace, in
@@ -946,6 +953,9 @@ pub struct Hani {
     graphics: Option<String>,
     /// The fingers on a touch screen. See `app/touch.rs`.
     touches: touch::Touches,
+    /// The pointer left the window, and nothing was heard of it since. See
+    /// `app/dropped_drag.rs`.
+    out_of_sight: bool,
     /// What is typed in the printer's and the slicer's fields. See
     /// `app/kept_settings.rs`.
     kept: kept_settings::KeptSettings,
@@ -1046,7 +1056,7 @@ pub struct Hani {
     /// Who says what memory the machine can spare, which a project is held to
     /// as it is opened. Nobody, unless `new` says so, so that no test reads
     /// the machine it runs on. See `app/read_room.rs`.
-    spare: read_room::Spare,
+    machine: read_room::Machine,
     /// When the crash net was last written, or could not be: what its
     /// interval is counted from. One given up leaves it as it was. See
     /// [`Hani::autosave_due`].
@@ -1992,7 +2002,8 @@ fn key_event(
             key: iced::keyboard::Key::Character(character),
             ..
         }) => match character.to_ascii_lowercase().as_str() {
-            "s" | "u" => Some(Message::SizingEnded),
+            "s" => Some(Message::SizingEnded(SizingTarget::Radius)),
+            "u" => Some(Message::SizingEnded(SizingTarget::Weight)),
             "h" => Some(Message::MaskPeekEnded),
             _ => None,
         },
@@ -2251,7 +2262,7 @@ impl Hani {
         app.exe = crate::update::apply::Target::resolve().ok();
         app.restart.start = Box::new(restart::starts_a_process);
         // Before the file that was open when an update was put in is opened.
-        app.spare = crate::web::spare_memory;
+        app.machine = read_room::Machine::THIS;
         // Sweep whatever a killed attempt left beside the binary before doing
         // anything else, so a failed update does not leak a 33 MB inode for ever.
         if let Some(target) = &app.exe {
@@ -2275,8 +2286,8 @@ impl Hani {
                 );
                 app.update_pending_marker = Some(marker);
                 // The document the user had open, back where they left it.
-                if let Some(resume) = &pending.resume {
-                    app.open_project(resume);
+                if let Some(resume) = pending.resume {
+                    app.resume(resume, Instant::now());
                 }
             } else {
                 // The previous launch died before it drew anything.
@@ -2399,6 +2410,7 @@ impl Hani {
             update_failure: None,
             downloaded_update: None,
             exe: None,
+            resume: None,
             update_pending_marker: None,
             crash_revert: None,
             crashed_last_session: false,
@@ -2453,7 +2465,6 @@ impl Hani {
             pen: pen::PenTrail::default(),
             pen_buttons: pen_buttons::PenButtonsState::default(),
             batching: false,
-            history_stats: HistoryStats::default(),
             status: String::new(),
             expanded: PanelSection::ALL
                 .map(|which| which.open_by_default(crate::message::Workspace::default())),
@@ -2495,6 +2506,7 @@ impl Hani {
             about_open: false,
             graphics: None,
             touches: touch::Touches::default(),
+            out_of_sight: false,
             kept: kept_settings::KeptSettings::read(),
             lighting: lighting::LightingState::default(),
             shelf: shelf::ShelfState::default(),
@@ -2514,7 +2526,7 @@ impl Hani {
             recent: crate::recent::Recent::load(&places),
             net: Self::default_autosave_path(&places).map_or(net::Net::off(), net::Net::at),
             ceiling: ceiling::bytes(settings.get(&crate::settings::MEMORY_CEILING)),
-            spare: || None,
+            machine: read_room::Machine::SILENT,
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
@@ -2590,9 +2602,6 @@ impl Hani {
             row_drag: None,
         };
         app.draw_the_starting_ball();
-        // Otherwise the overlay reports a zero byte budget until the first
-        // stroke happens to refresh it.
-        app.history_stats = app.history.stats();
         app.perf.load_ms = app.perf.remesh_ms;
         app.perf.remesh_ms = 0.0;
         app.perf.dirty_bricks = 0;
@@ -2676,8 +2685,8 @@ impl Hani {
         app
     }
 
-    /// Take the history's counters, and say out loud when an eviction has taken
-    /// a deleted body with it.
+    /// Say out loud when an eviction has taken a deleted body with it, which
+    /// the history's counters `before` the push tell.
     ///
     /// Entries are only ever dropped by a push, so this belongs at the push
     /// sites and nowhere else. The reason a body gets a status line when a
@@ -2688,8 +2697,7 @@ impl Hani {
     /// per-operation prompt can catch, which is why the eviction has to be the
     /// one that speaks.
     fn record_history(&mut self, before: HistoryStats) {
-        self.history_stats = self.history.stats();
-        if self.history_stats.dropped_bodies > before.dropped_bodies {
+        if self.history.stats().dropped_bodies > before.dropped_bodies {
             self.status =
                 "undo history is full: a deleted body can no longer be brought back".to_string();
         }
@@ -2730,6 +2738,16 @@ impl Hani {
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => {}
         }
+    }
+
+    /// Whether Undo has anything to take back: what the history holds, or
+    /// what is put in it before Undo is done, a stroke let go that is still
+    /// being laid (issue 669) or a body moved by a gizmo that is still up.
+    pub(super) fn can_undo(&self) -> bool {
+        self.history.can_undo()
+            || self.rows_owed()
+            || !self.painting.waiting.is_empty()
+            || self.gizmo_base.is_some()
     }
 
     fn redo(&mut self) {
@@ -2807,7 +2825,6 @@ impl Hani {
             self.let_go_of(gone);
         }
 
-        self.history_stats = self.history.stats();
         // An undo or a redo opens no panel, whatever rows it put back or
         // took away. See `app/folds.rs`.
         self.history_steps = self.history_steps.wrapping_add(1);
@@ -2837,6 +2854,7 @@ impl Hani {
     /// Handle one message, and keep what it said if it is an action. See
     /// `app/said.rs`, and [`Hani::update_once`] for the rest.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
         // Each live radius, falloff and strength is the tool's in hand, put
@@ -2885,6 +2903,8 @@ impl Hani {
         // nobody's action and passes every guard below. See
         // `app/redraw.rs`.
         self.note_message(&message);
+        // Before the message can close a card: see `app/input.rs`.
+        self.take_the_pucks_presses_under_a_card();
         // A button up anywhere lets go of the dock's handle, which the
         // layer over the window does not hear of off the window. It is
         // still the viewport's release, and goes on. See
@@ -2903,20 +2923,25 @@ impl Hani {
         if let Message::CardBack = message {
             return self.card_back();
         }
+        // Nor is leaving a page of the browser. See `app/flush.rs`.
+        if let Message::PageHidden = message {
+            return self.page_hidden();
+        }
         // How a pen was held, which is no action and passes every guard
         // below. See `app/pen.rs`.
         if let Message::PenSample(state) = message {
             self.pen_sample(state);
             return Task::none();
         }
-        // A button of the pen let go, or pressed with Preferences up, where
-        // it only says which it is: neither is anything done to the
+        // A button of the pen let go, or pressed under a card, where it does
+        // not do what it is set to: neither is anything done to the
         // document, and neither closes a rename or puts a gizmo down. See
         // `app/pen_buttons.rs`.
-        if let Message::PenButton(button, pressed) = message
-            && (self.preferences || !pressed)
+        if let Message::PenButton(button, press) = message
+            && (press != crate::pen::PenPress::Down
+                || self.device_buttons() != crate::pen::DeviceButtons::Act)
         {
-            self.pen_button(button, pressed);
+            self.pen_button(button, press);
             return Task::none();
         }
         // Before anything below, which may change the document: room is made
@@ -3027,6 +3052,12 @@ impl Hani {
         // A row added opens the panel that holds it. See `app/folds.rs`.
         let rows = folds::may_add_rows(&message).then(|| self.rows());
         let parting = self.tool == Tool::Part;
+        // One message is one change of tool, with the messages it sends and
+        // with what the mode makes of the tool: the numbers of a tool passed
+        // through on the way are neither put away nor first brought out. Not
+        // the frame, which plays a recording's messages, each one of its
+        // own. See `app/tool_own.rs`.
+        let held = !framed && self.hold_own();
         let task = self.dispatch(message);
         let task = match then {
             Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
@@ -3041,6 +3072,9 @@ impl Hani {
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`.
         let task = Task::batch([task, self.keep_to_the_mode()]);
+        if held {
+            self.let_go_of_own();
+        }
         // Part put down, by whatever road, puts its ring down with it, as a
         // change of workspace does. See `app/ring_cut.rs`.
         if parting && self.tool != Tool::Part {
@@ -3092,7 +3126,7 @@ impl Hani {
                 self.pointer_in(event);
             }
             // Taken in `update` before it gets here. See `app/redraw.rs`.
-            Message::Wake | Message::CardLost | Message::CardBack => {}
+            Message::Wake | Message::CardLost | Message::CardBack | Message::PageHidden => {}
             Message::Frame => {
                 let elapsed_ms = self.perf.record_frame();
                 // What a row of stamps had no time for in the frames
@@ -3106,11 +3140,9 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
-                // What undo holds, packed behind the window. The counters the
-                // readout shows go down with it.
+                // What undo holds, packed behind the window.
                 if self.history.is_packing() {
                     self.history.go_on_packing();
-                    self.history_stats = self.history.stats();
                 }
                 // Work on the document done on its own thread, put in
                 // place. See `app/long_work.rs`.
@@ -3397,7 +3429,7 @@ impl Hani {
             Message::PatternDepthChanged(depth) => self.brush.pattern.depth = depth,
             // See `app/sizing.rs`.
             Message::SizingStarted(what) => self.sizing_started(what),
-            Message::SizingEnded => self.sizing = None,
+            Message::SizingEnded(what) => self.sizing_ended(what),
             Message::TopMenuToggled(which) => {
                 // Clicking the open one closes it, which is what a menu bar
                 // does everywhere.
@@ -4067,7 +4099,7 @@ impl Hani {
             Message::BodyRenameSubmitted => {}
 
             Message::BrushRadiusScaled(factor) => self.radius_stepped(factor),
-            Message::PenButton(button, pressed) => self.pen_button(button, pressed),
+            Message::PenButton(button, press) => self.pen_button(button, press),
             Message::PenButtonSet(button, action) => self.pen_button_set(button, action),
             Message::PressureToggled(on) => self.pressure_enabled = on,
             Message::PressureCurveChanged(curve) => self.pressure_curve = curve,
@@ -4351,6 +4383,10 @@ mod settings_tests;
 mod pressing;
 #[cfg(test)]
 mod prompt_tests;
+#[cfg(test)]
+mod recent_tests;
+#[cfg(test)]
+mod top_card_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
 #[cfg(test)]
 mod ceiling_tests;

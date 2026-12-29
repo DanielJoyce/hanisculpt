@@ -73,10 +73,11 @@ there because of something in that audit.
     or is arithmetic, and says so. A feature that is right may land at
     up to 15 to 20 ms a stamp or a frame, and the rest of its cost is a
     ticket.
-12. **Leave it better, and say what you left.** The code is ours to
-    restructure where that makes it better. A fault found on other
-    ground is a ticket, not a line in this diff. Every pull request ends
-    with what is not done.
+12. **Leave it better, and wrap it up.** The code is ours to
+    restructure where that makes it better. The nits and edge cases met
+    on the way are mended in the same pull request, and a ticket is the
+    exception ("Wrap it up, do not ticket it", below). Every pull
+    request ends with what is not done.
 
 ## A guide for each component
 
@@ -143,6 +144,26 @@ completion instead of pausing or stopping. In practice:
 - Stop early only for what the standing permission above does not cover,
   or for a refusal from a tool or the environment that cannot be worked
   round in a permitted way. Say which, and finish everything else first.
+
+## Wrap it up, do not ticket it
+
+Said by the maintainer on 2026-12-29: *"when fixing tickets, fix nits or
+edge cases as well, try to wrap everything up as opposed to filing
+additional tickets. Only file a extra ticket if you encounter something
+major outside the scope of the current work ( Wow, this should really be
+fixed ), or if the work needed is more than just a nit or edge case but is
+an actual extension of functionality."* In practice:
+
+- A nit, an edge case, a missing test, a wrong comment or a stale sentence
+  found while a ticket is worked, by its author or by its reviewer, is
+  mended in that pull request, though it was on `main` before.
+- Before a ticket is called done, the other roads to the same complaint are
+  walked and mended with it, so that it closes whole.
+- A new ticket is for two things only: something major outside the work in
+  hand, or work that extends what the application does. The pull request
+  says which of the two it is.
+- What is neither mended nor worth a ticket is one line under "not done" in
+  the pull request, and is left there.
 
 What it does not cover, and still wants asking:
 

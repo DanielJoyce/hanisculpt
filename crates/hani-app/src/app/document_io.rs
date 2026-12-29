@@ -25,7 +25,6 @@ impl Hani {
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.camera = self.framed(Vec3::ZERO, radius_mm);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
@@ -364,13 +363,14 @@ impl Hani {
                 // refused, and there is nothing then to keep.
                 let found = match refused {
                     // Nothing is wrong with it: it stays at its name, where
-                    // nothing writes, and is offered again.
-                    NotOpened::NoRoom => {
-                        self.status = said_with_what_stands(
-                            &std::mem::take(&mut self.status),
-                            false,
-                            &self.net,
-                        );
+                    // nothing writes, and is offered again, after the others
+                    // that stand (issue 824).
+                    NotOpened::NoRoom { .. } => {
+                        let said = std::mem::take(&mut self.status);
+                        self.status = match self.net.passed_over(&path) {
+                            Some(next) => format!("{said}; {next} is next in File > Recover"),
+                            None => said_with_what_stands(&said, false, &self.net),
+                        };
                         return;
                     }
                     NotOpened::Unreadable => Found::Refused(Why::WillNotRead),
@@ -484,23 +484,38 @@ impl Hani {
         path: &std::path::Path,
     ) -> Result<(Document, hani_core::ProjectState), NotOpened> {
         // A file picked in a browser is held by name. See `files.rs`.
-        let mut reader = match crate::files::open(path) {
+        let (mut reader, length) = match crate::files::open(path) {
             Ok(file) => file,
             Err(error) => {
                 self.status = format!("could not open {}: {error}", crate::files::shown_path(path));
-                // A file that has been moved or deleted since it was last used
-                // should stop being offered.
-                self.recent.forget(path);
+                // A file that has been moved or deleted since it was last used,
+                // or whose name is a folder's now, should stop being offered.
+                // One that is there and will not open may open yet.
+                use std::io::ErrorKind;
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::IsADirectory
+                ) {
+                    self.recent.forget(path);
+                }
                 return Err(NotOpened::Unopenable);
             }
         };
-        self.read_room().read(&mut reader).map_err(|refused| {
+        self.read_room().read(&mut reader, length).map_err(|refused| {
             // The message says what was expected as well as what was found,
             // because "a file from a different build" and "a partial
             // download" look identical without it.
-            self.status =
-                format!("could not read {}: {}", crate::files::shown_path(path), refused.words());
-            if refused.for_want_of_memory() { NotOpened::NoRoom } else { NotOpened::Unreadable }
+            let no_room = refused.limit();
+            let in_hand = no_room.map_or(0, |_| hani_core::project::charged(&self.doc));
+            let why = refused.words_beside(in_hand);
+            self.status = format!("could not read {}: {why}", crate::files::shown_path(path));
+            if let Some(limit) = no_room {
+                return NotOpened::NoRoom { limit };
+            }
+            // It will be refused as long as it is what it is, so its row says
+            // so and is not pressed (issue 526).
+            self.recent.refused(path, why);
+            NotOpened::Unreadable
         })
     }
 
@@ -532,7 +547,6 @@ impl Hani {
 
         // History belongs to the model that just went away.
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.project_path = Some(path.to_path_buf());
         self.unsaved = false;
         self.recent.record(path);
@@ -580,7 +594,6 @@ impl Hani {
             self.sizes_kept(|_| longest / 20.0);
         }
         self.history.clear();
-        self.history_stats = self.history.stats();
         self.project_path = None;
         // An import is unsaved work by definition: there is no `.hani` file
         // holding it, and quitting now would lose the whole thing.
@@ -818,7 +831,10 @@ pub(super) enum NotOpened {
     /// It was opened and there is no memory for it, by the ceiling or by
     /// what the machine can spare: nothing is known to be wrong with it, and
     /// it opens when there is room.
-    NoRoom,
+    NoRoom {
+        /// The bytes it was held to.
+        limit: u64,
+    },
 }
 
 /// `done`, that the autosave came on if it did, and that another net is

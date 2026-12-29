@@ -44,8 +44,8 @@ fn pressed(app: &mut Hani) {
 /// says of the work.
 fn rescued() -> Option<(bool, Result<(), String>)> {
     let mut said = None;
-    let again = rescue(|kept| said = Some(kept))?;
-    Some((again, said.expect("nothing was reported")))
+    let start = rescue(|kept| said = Some(kept))?;
+    Some((start.is_some(), said.expect("nothing was reported")))
 }
 
 /// The hook writes what is in no file, a stroke still held among it, to where
@@ -78,6 +78,7 @@ fn the_hook_says_how_it_went() {
     let scratch = Scratch::new("card-says");
     let mut app = lending_over(&scratch);
     app.lost_card.lends_since = Instant::now().checked_sub(SOON + Duration::from_secs(1));
+    with_an_update(&mut app, &scratch);
     pressed(&mut app);
     // A folder where the net goes.
     std::fs::create_dir_all(app.net.written().expect("a net's name")).expect("a folder");
@@ -267,4 +268,35 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     closes(&mut app, Message::UpdateInstalled(gone, Ok(2)));
     drop(app);
     closes(&mut lending_over(&scratch), Message::CloseRequested(gone));
+}
+
+/// What the hook starts is the executable as it was found at the start, and
+/// with the window on its way out it keeps, reports and starts nothing; nor is
+/// a window opened again for a card lost then (issue 823).
+#[test]
+fn a_card_lost_as_the_window_goes_starts_nothing() {
+    let scratch = Scratch::new("card-leaving");
+    let mut app = lending_over(&scratch);
+    app.lost_card.lends_since = Instant::now().checked_sub(SOON + Duration::from_secs(1));
+    with_an_update(&mut app, &scratch);
+    pressed(&mut app);
+    pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });
+    let net = app.net.written().expect("a net's name").to_path_buf();
+    let start = rescue(|_| {}).expect("nothing was lent");
+    assert_eq!(start, Some(scratch.join("hanisculpt")), "not the file it was started from");
+    std::fs::remove_file(&net).expect("the net the hook wrote");
+
+    update(&mut app, Message::UpdateInstalled(window::Id::unique(), Ok(2)));
+    update(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard));
+    assert!(app.is_leaving(), "the window stays: {}", app.status);
+    let _ = std::fs::remove_file(&net);
+    app.lend_the_document();
+    let mut reported = false;
+    assert_eq!(rescue(|_| reported = true), Some(None), "something is started");
+    assert!(!reported && !net.exists(), "work that was let go is kept or reported");
+
+    let closed = answers_of(app.update(Message::CardLost)).into_iter().any(|action| {
+        matches!(action, iced_runtime::Action::Window(iced_runtime::window::Action::Close(_)))
+    });
+    assert!(closed && !net.exists(), "the window is opened again");
 }

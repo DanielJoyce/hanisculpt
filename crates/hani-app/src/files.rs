@@ -84,14 +84,23 @@ fn take(path: &Path) -> Option<Vec<u8>> {
     Some(held.swap_remove(at).1)
 }
 
-/// Open a file to read: a held one if `path` names it, else the file on disk.
-pub fn open(path: &Path) -> std::io::Result<Box<dyn Read>> {
+/// Open a file to read, with how many bytes it has where that is known (not
+/// of a pipe): a held one if `path` names it, else the file on disk. A folder
+/// is refused as one here, and not at the first read as some systems have it.
+pub fn open(path: &Path) -> std::io::Result<(Box<dyn Read>, Option<u64>)> {
     if let Some(bytes) = take(path) {
-        return Ok(Box::new(std::io::Cursor::new(bytes)));
+        let length = bytes.len() as u64;
+        return Ok((Box::new(std::io::Cursor::new(bytes)), Some(length)));
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        Ok(Box::new(std::io::BufReader::new(std::fs::File::open(path)?)))
+        let file = std::fs::File::open(path)?;
+        let data = file.metadata()?;
+        if data.is_dir() {
+            return Err(std::io::ErrorKind::IsADirectory.into());
+        }
+        let length = data.is_file().then_some(data.len());
+        Ok((Box::new(std::io::BufReader::new(file)), length))
     }
     #[cfg(target_arch = "wasm32")]
     Err(std::io::Error::new(std::io::ErrorKind::NotFound, "pick the file again"))
@@ -522,7 +531,7 @@ pub(crate) mod tests {
         let path = hold("held-once.hani", b"the bytes".to_vec());
         assert_eq!(path, PathBuf::from("held-once.hani"));
         let mut read = String::new();
-        open(&path).unwrap().read_to_string(&mut read).unwrap();
+        open(&path).unwrap().0.read_to_string(&mut read).unwrap();
         assert_eq!(read, "the bytes");
         // Taken out by the read: a second open goes to the disk, where there
         // is no such file.
@@ -534,7 +543,7 @@ pub(crate) mod tests {
         hold("held-twice.hani", b"first".to_vec());
         let path = hold("held-twice.hani", b"second".to_vec());
         let mut read = String::new();
-        open(&path).unwrap().read_to_string(&mut read).unwrap();
+        open(&path).unwrap().0.read_to_string(&mut read).unwrap();
         assert_eq!(read, "second");
         assert!(open(&path).is_err());
     }

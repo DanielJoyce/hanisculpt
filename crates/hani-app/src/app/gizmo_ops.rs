@@ -1264,17 +1264,17 @@ pub(super) mod gizmo_tests {
         });
         app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
         assert!(app.history.can_undo(), "the fixture laid down no stroke");
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         arm(&mut app);
         drag_the_x_arrow(&mut app, 90.0);
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
 
         assert!(
-            app.history_stats.undo_entries > entries,
+            app.history.stats().undo_entries > entries,
             "the transform pushed nothing: {} then {}",
             entries,
-            app.history_stats.undo_entries
+            app.history.stats().undo_entries
         );
         // Undo the transform, then the stroke behind it.
         update(&mut app, Message::Undo);
@@ -1293,14 +1293,18 @@ pub(super) mod gizmo_tests {
 
         turn_a_ring(&mut app, 0.6);
         assert_ne!(digest(&app), before, "the fixture's transform changed nothing");
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::MenuClosed);
 
         assert!(app.gizmo.is_none(), "escape left the gizmo armed");
         assert_eq!(app.tool, Tool::Sculpt);
         assert_eq!(digest(&app), before, "escape did not put the field back bit for bit");
-        assert_eq!(app.history_stats.undo_entries, entries, "an abandoned session pushed an entry");
+        assert_eq!(
+            app.history.stats().undo_entries,
+            entries,
+            "an abandoned session pushed an entry"
+        );
     }
 
     /// Escape during a LIVE drag cancels that drag and nothing more. "Not that
@@ -1518,7 +1522,7 @@ pub(super) mod gizmo_tests {
     fn arming_and_disarming_without_dragging_costs_nothing() {
         let mut app = app();
         let before = digest(&app);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         arm(&mut app);
         assert!(app.gizmo_base.is_none(), "arming took the field out before it had to");
@@ -1527,7 +1531,11 @@ pub(super) mod gizmo_tests {
         assert!(app.gizmo.is_none(), "the toggle did not put it away");
         assert_eq!(app.tool, Tool::Sculpt);
         assert_eq!(digest(&app), before);
-        assert_eq!(app.history_stats.undo_entries, entries, "an untouched session pushed an entry");
+        assert_eq!(
+            app.history.stats().undo_entries,
+            entries,
+            "an untouched session pushed an entry"
+        );
         assert!(!app.unsaved, "an untouched session marked the document dirty");
     }
 
@@ -1563,6 +1571,7 @@ pub(super) mod gizmo_tests {
         arm(&mut app);
         drag_the_x_arrow(&mut app, 120.0);
         assert_ne!(digest(&app), before, "the fixture did not move the body");
+        assert!(!app.history.can_undo() && app.can_undo(), "Undo is greyed over the move");
 
         update(&mut app, Message::Undo);
 

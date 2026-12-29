@@ -258,7 +258,7 @@ pub(super) fn with_ceiling(app: &mut Hani, bytes: u64) {
 /// (`app/read_room.rs`): `|| Some(1 << 30)`. A test's application is told
 /// nothing until then.
 pub(super) fn with_spare(app: &mut Hani, memory: super::read_room::Spare) {
-    app.spare = memory;
+    app.machine.spare = memory;
 }
 
 /// What the document of `app` is charged against the ceiling, to the byte:
@@ -352,6 +352,23 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
     land_what_was_begun(app);
+}
+
+/// A body deleted, and a history with room for no other: an allowance of one
+/// byte, so that the next entry pushed evicts the delete while the stroke
+/// budget is nowhere near its ceiling.
+pub(super) fn with_a_deleted_body_next_to_go(app: &mut Hani) {
+    use hani_core::{Change, Entry, History, Volume};
+    let in_hand = app.doc.active();
+    let mut second = Volume::new(app.doc.voxel_size());
+    second.seed_sphere(glam::Vec3::new(60.0, 0.0, 0.0), 10.0);
+    let doomed = app.doc.add_body("Body 2", second);
+    app.remesh_dirty();
+    app.history = History::with_budgets(hani_core::DEFAULT_HISTORY_BUDGET, 1);
+    let at = app.doc.index_of(doomed).expect("the second body");
+    let node = app.doc.remove(at);
+    app.history.push(Entry::new(vec![Change::NodeRemoved { at, node: Box::new(node) }]));
+    app.doc.set_active(in_hand);
 }
 
 /// Merge Down pressed, and what came of it in place: the merge, or nothing

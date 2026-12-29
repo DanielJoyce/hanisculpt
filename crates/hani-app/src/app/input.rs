@@ -6,7 +6,9 @@
 
 use super::dropped_drag::Ending;
 use super::part_tool::CutDrag;
+use super::top_card::TopCard;
 use super::*;
+use crate::pen::DeviceButtons;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
@@ -207,21 +209,45 @@ impl Hani {
                 .is_some_and(|at| super::lit_at(at, now))
     }
 
+    /// What a button of the puck, the pen or the tablet does as it is
+    /// pressed now: one answer for all of them, asked of the same order of
+    /// cards as the keys and the pointer ([`Hani::top_card`]). A row is lit
+    /// where it is seen: not under a card that is over Preferences.
+    pub(super) fn device_buttons(&self) -> DeviceButtons {
+        match self.top_card() {
+            Some(TopCard::Preferences) => DeviceButtons::Light,
+            Some(_) => DeviceButtons::Nothing,
+            None => DeviceButtons::Act,
+        }
+    }
+
+    /// Take the puck's presses made while a card is up: each lights its row
+    /// if that is Preferences, and is nothing under another. Undoing a
+    /// stroke behind a card because a button was tried is the last thing
+    /// wanted of it.
+    ///
+    /// Before every message and not on the frame alone: the puck is read on
+    /// a thread of its own, and a press made just before the message that
+    /// closes the card would be found by the next frame with none up, and
+    /// acted on.
+    pub(super) fn take_the_pucks_presses_under_a_card(&mut self) {
+        let does = self.device_buttons();
+        if does == DeviceButtons::Act {
+            return;
+        }
+        let presses = self.spacemouse.take_presses_by_button();
+        if does == DeviceButtons::Light {
+            let now = Instant::now();
+            for (index, _) in presses.iter().enumerate().filter(|(_, presses)| **presses > 0) {
+                self.puck_pressed[index] = Some(now);
+            }
+        }
+    }
+
     /// Apply one frame of puck motion, and whatever its buttons asked for.
     pub(super) fn drive_from_spacemouse(&mut self, elapsed_ms: f32) {
-        if self.preferences {
-            // Being set up: a press says which button it is, by lighting its
-            // row, and does not do what the button is set to. Undoing a
-            // stroke behind the card because a button was tried is the last
-            // thing wanted of it.
-            let now = Instant::now();
-            for (index, presses) in self.spacemouse.take_presses_by_button().into_iter().enumerate()
-            {
-                if presses > 0 {
-                    self.puck_pressed[index] = Some(now);
-                }
-            }
-        } else {
+        self.take_the_pucks_presses_under_a_card();
+        if self.device_buttons() == DeviceButtons::Act {
             // Taken on the frame, and an action all the same. See
             // `app/said.rs`.
             for action in self.spacemouse.take_presses() {
@@ -318,28 +344,7 @@ impl Hani {
     /// take the pointer: **split this function in two at that point rather than
     /// widening it and quietly killing the drag.**
     pub(super) fn modal_open(&self) -> bool {
-        self.welcome
-            || self.preferences
-            || self.shortcuts
-            // See `app/help.rs`.
-            || self.help.open
-            // See `app/about.rs`.
-            || self.about_open
-            // See `app/shelf.rs`.
-            || self.shelf.open
-            || self.shelf.asks()
-            // See `app/snip.rs`.
-            || self.snipping()
-            || self.confirm.is_some()
-            // See `app/close_waits.rs`.
-            || self.offers_to_close()
-            || self.orient_prompt.is_some()
-            || self.bug_report.is_some()
-            || self.pending_delete.is_some()
-            || self.pending_merge.is_some()
-            || self.pending_split.is_some()
-            // See `app/designer.rs`.
-            || self.painting.designer.is_some()
+        self.top_card().is_some()
     }
 
     /// What a key press means, now that nothing in the widget tree wanted it.
@@ -360,51 +365,7 @@ impl Hani {
             // report, and that is on purpose -- the card holds a description
             // the user typed, and throwing it away on a stray Escape is the
             // same class of loss the confirm prompt exists to prevent.
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => {
-                // A snip being chosen, over everything. See `app/snip.rs`.
-                if self.snip_escaped() {
-                    return Task::none();
-                }
-                // A close that waits for a save, over the rest.
-                if self.close_offer_escaped() {
-                    return Task::none();
-                }
-                // The welcome screen first, and unlike the bug report it DOES
-                // go on Escape: it holds nothing the user typed, so there is
-                // nothing to lose by dismissing it, and a modal with no
-                // keyboard exit is the one thing worse than no modal.
-                if self.welcome {
-                    self.welcome = false;
-                    return Task::none();
-                }
-                // Of two cards that are open, the one that is drawn: this is
-                // the order of `view` in `app/panel.rs`. The keys first,
-                // which hold nothing typed either.
-                if std::mem::take(&mut self.shortcuts) {
-                    return Task::none();
-                }
-                // Help, as those. See `app/help.rs`.
-                if self.help_escaped() {
-                    return Task::none();
-                }
-                // About, as those. See `app/about.rs`.
-                if self.about_escaped() {
-                    return Task::none();
-                }
-                // A taken name: back to it, which writes nothing. It is over
-                // the browser's card, which is next. See `app/shelf.rs`.
-                if self.shelf.asks() {
-                    return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
-                }
-                if self.shelf_escaped() {
-                    return Task::none();
-                }
-                // Preferences, under those two.
-                if std::mem::take(&mut self.preferences) {
-                    return Task::none();
-                }
-                self.update(Message::MenuClosed)
-            }
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => self.escaped(),
             iced::keyboard::Key::Character(character) => {
                 // THE keyboard modal guard. Everything a shortcut can reach --
                 // undo, the mirror planes, the brush numbers -- edits the
@@ -468,7 +429,7 @@ impl Hani {
     /// does not wait for a save to be down (issue 702).
     pub(super) fn only_hovers(&self, event: &PointerEvent) -> bool {
         let nothing_down = match event {
-            PointerEvent::Moved { .. } => true,
+            PointerEvent::Moved { .. } | PointerEvent::Left | PointerEvent::Entered => true,
             PointerEvent::Touch { phase: crate::message::TouchPhase::Moved, .. } => {
                 !self.touches.any()
             }
@@ -510,6 +471,8 @@ impl Hani {
         match event {
             // Taken off at the top of this function.
             PointerEvent::Touch { .. } => {}
+            // Read by `Hani::a_release_unheard`.
+            PointerEvent::Left | PointerEvent::Entered => {}
             PointerEvent::Modifiers { shift, control, alt } => {
                 self.shift = shift;
                 self.control = control;

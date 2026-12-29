@@ -307,24 +307,70 @@ pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
     )
 }
 
-/// Move the file at `from` to `to`, in place of the file there, which the
-/// caller's code wrote: the one move that replaces, for a file kept under
-/// one name until the next replaces it (the crash net discarded last,
-/// `app/net.rs`). A link or a folder at `to` was not written there by this
-/// code: refused with `AlreadyExists`, and nothing moves. [`set_aside`]
-/// replaces nothing, and [`Replacement`] follows a link and writes bytes.
-/// A link put at `to` between the look and the rename would be replaced,
-/// the link and not the file it names.
+/// Move the file at `from` to `to`, in place of the file this put there
+/// before: the one move that replaces, for a file kept under one name until
+/// the next replaces it (the crash net discarded last, `app/net.rs`).
+///
+/// Anything else at `to` is somebody else's (issue 580): a link, a folder, or
+/// a file that is not the one put there last. It is refused with
+/// `AlreadyExists`, and nothing moves. Which file that was is noted beside it,
+/// in `to` with the ending `own`, by its size and the time it was written,
+/// before it is moved, so that a crash between the two leaves both the file
+/// there and the one to come known. Where that cannot be noted nothing moves
+/// either: the next could not be put there.
+///
+/// [`set_aside`] replaces nothing, and [`Replacement`] follows a link and
+/// writes bytes. What is put at `to` between the look and the rename would be
+/// replaced, a link and not the file it names.
 pub fn put_over_own(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let Ok(data) = std::fs::symlink_metadata(to)
-        && !data.is_file()
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("{} is not a file", super::shown_path(to)),
-        ));
-    }
+    let coming = Put::of(&std::fs::symlink_metadata(from)?)?;
+    let note = to.with_extension("own");
+    let there = match std::fs::symlink_metadata(to) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+        Ok(data) => {
+            let noted = std::fs::read_to_string(&note).unwrap_or_default();
+            let there = Put::of(&data)
+                .ok()
+                .filter(|there| data.is_file() && noted.lines().any(|line| there.is(line)));
+            Some(there.ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{} was not put there by HaniSculpt", super::shown_path(to)),
+                )
+            })?)
+        }
+    };
+    let lines: String = there.iter().chain([&coming]).map(Put::line).collect();
+    write_replacing(&note, lines.as_bytes()).map_err(std::io::Error::other)?;
     std::fs::rename(from, to)
+}
+
+/// A file [`put_over_own`] put somewhere, as it is known again: its size, and
+/// when it was written, in seconds. A move changes neither.
+struct Put {
+    bytes: u64,
+    written: u64,
+}
+
+impl Put {
+    fn of(data: &std::fs::Metadata) -> std::io::Result<Self> {
+        let written = data.modified()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        Ok(Self { bytes: data.len(), written: written.as_secs() })
+    }
+
+    fn line(&self) -> String {
+        format!("{} {}\n", self.bytes, self.written)
+    }
+
+    /// Whether `line` is of this file. A volume may keep times to two seconds
+    /// (FAT), and say one until it is unmounted and another after.
+    fn is(&self, line: &str) -> bool {
+        line.split_once(' ').is_some_and(|(bytes, written)| {
+            bytes.parse() == Ok(self.bytes)
+                && written.parse().is_ok_and(|written: u64| written.abs_diff(self.written) <= 2)
+        })
+    }
 }
 
 /// Whether a file in `folder` can be replaced, as far as the folder is

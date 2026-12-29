@@ -191,7 +191,8 @@ Rest the pointer on a button to see what it does.
   *Smooth* touch, and not with those of Sculpt's Smooth. The
   paint brush taken up in Sculpt keeps numbers apart from the one in
   Paint. A tool you have not used yet starts at the size and falloff in
-  hand when you first pick it. The mask's falloff is its own, and choosing
+  hand when you first pick it: what the ring shows, which is the mask's
+  while the mask is up. The mask's falloff is its own, and choosing
   one with the mask in hand leaves the brush's Round alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
@@ -205,7 +206,9 @@ Rest the pointer on a button to see what it does.
   **S**, **[**, **]** and **U** do nothing; with a stamp pressed once
   **S**, **[** and **]** do nothing; and **U** does nothing where the
   strength is greyed. A press with the key held then does what the tool
-  does. With a cable in hand on Transform's Place, **S**, **[** and **]**
+  does. Held through a change of brush, the drag goes on from the new
+  brush's own number; with both held, the first has the pointer, and
+  letting go of one leaves the other. With a cable in hand on Transform's Place, **S**, **[** and **]**
   set its thickness, which the bar and the Space card show.
 - **What the tool in hand does not use is greyed**, on the bar over the
   view, on the Space card and in the Tool tab alike, says why when the
@@ -300,13 +303,16 @@ Rest the pointer on a button to see what it does.
   - **Edit** keeps the line up until **Apply** (or **Enter**); **Drop**
     (or **Escape**) puts it away with nothing laid. Edit is off to begin
     with.
+  - The line is laid on the body in hand, wherever it begins. A click
+    on another body with Line chosen, or Freehand with a cable, takes
+    that body up, as it does with Drawn; with Polyline or Curve a click is a point.
   - Stroke is greyed for a brush that a line means nothing to: Move, a
     picture pressed once as a stamp (a row of them, with *Along*, is
     laid along the line), a part being added, and the paint brush's
     Fill, Decal and Airbrush, or while it picks a colour.
-  - Each use is one step to undo. Choosing Drawn, a brush the strip is
-    greyed for, another tool or another workspace puts a line that is up
-    away. Stroke is Drawn each time the application starts.
+  - Each use is one step to undo. Choosing Drawn, another shape, a brush
+    the strip is greyed for, another tool or another workspace puts away a
+    line that is up. Stroke is Drawn each time the application starts.
 - **A cable along a line.** With a cable in hand (*Cable* or *Hung
   cable*, in Sculpt), Stroke offers **Freehand** as well, and
   with a shape chosen the line is the cable's path. While the line is
@@ -319,11 +325,14 @@ Rest the pointer on a button to see what it does.
   nothing.
   - *Cable* lies on the model under the line, held off it by *Held
     off*; where the line leaves the model the cable goes straight
-    across to where it comes back.
+    across to where it comes back. A line that begins or ends off the
+    model has its cable carried on through the air to that end.
   - *Hung cable*, with a Line or a Polyline, hangs from knot to knot
     with its *Sag*, and every knot must be on the model. With a Curve
     or Freehand it goes through the air along the line, at the depth of
-    the model under it, without sag.
+    the model under it, without sag. With **Shift** held the smoothing
+    is laid on the model under the line, and not where the cable would
+    hang.
   - A closed line makes a loop, with no ends.
   - What is drawn is the cable's centre and radius; the *Soft join*
     where it meets the model is not drawn.
@@ -365,12 +374,17 @@ Rest the pointer on a button to see what it does.
   still under way when you switch ends there. None of this is kept when
   the application closes.
 - **A stroke interrupted is kept.** Another button pressed, another brush
-  or tool taken up, or a card such as Preferences opened while you are
-  still drawing ends the stroke where it is: what you drew stays, and one
+  or tool taken up, a falloff or a spacing changed, or a card such as
+  Preferences opened while you are still drawing ends the stroke where it is: what you drew stays, and one
   undo takes it back. Undo pressed in the middle of a stroke takes back
   that stroke. A shape or a cable still being dragged out is dropped
   instead, and undo pressed then drops it and takes back nothing else. A
-  drag of the gizmo's handle is given up if another button is pressed.
+  drag of the gizmo's handle is given up if another button is pressed. A
+  line still being drawn goes with its tool or its shape, and nothing is
+  cut, masked or laid.
+- **A drag goes on outside the window** and ends where you let go. If the
+  window stops hearing the pointer out there, the drag waits where it was
+  last seen, and has ended there when the pointer comes back.
 - **A part in hand does not change the brush under it.** Put the part
   away and the brush you had comes back as it was. A shape shares the
   brush's size; a cable has a thickness of its own. A part goes on whole,
@@ -437,8 +451,7 @@ Rest the pointer on a button to see what it does.
 - Part is put down once it has parted, and the gizmo comes back. Leaving
   the workspace with a ring proposed or a line drawn drops it. Taking up
   another tool, or starting or opening a document, drops a ring or a
-  line. A line still being dragged cuts or parts when you let go, even if
-  a key has changed the tool meanwhile.
+  line.
 
 ### Drawing a line
 
@@ -700,7 +713,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   stays in the build you are in with nothing lost: the next start uses the
   new one, and *Restart into* it on the welcome screen or in the Help menu
   asks again. If a question is up already when the update is in place, that
-  one stays, and you restart from there when you like.
+  one stays, and you restart from there when you like. Quitting while it
+  installs only quits: the next start uses the new build.
 - Two HaniSculpts can be open at once. Each saves aside under a name of its
   own, and neither offers, moves or takes away the copy the other is
   writing. If one of them crashes, the next start offers its work. A folder
@@ -716,7 +730,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   autosave's size on disk, until the next is discarded, in
   `~/.local/state/hanisculpt` on Linux,
   `~/Library/Application Support/hanisculpt/State` on macOS and
-  `%LOCALAPPDATA%\hanisculpt` on Windows.
+  `%LOCALAPPDATA%\hanisculpt` on Windows. Where another file has that name,
+  one from an earlier version too, it is left alone, and the copy is kept as
+  `autosave-discarded-2.hani`, which stays if you move the other file away.
 - A copy saved aside that this build cannot read, or a link put where it
   goes, is renamed `autosave-unreadable-1.hani` (the next free number) in
   its folder, where nothing writes over it. One that cannot be renamed, or
@@ -724,7 +740,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the next free name instead, which the status line names. In a folder that
   cannot be written nothing is saved aside, and the status line says the
   autosave is off. A copy there is no memory to open is not one of these: it
-  keeps its name, and **File > Recover** goes on offering it.
+  keeps its name, and **File > Recover** goes on offering it, after the
+  others where there are several.
+- A recent file that is gone leaves the list when you press it. One this
+  build cannot read is greyed until the next start or until it opens, with
+  the reason in its tooltip.
 - A save is written in the background, and you can go on working. The file
   holds the sculpt as it was when you pressed Save. The status line says
   *saving* until it is down, and the `*` in the title, which marks work in
