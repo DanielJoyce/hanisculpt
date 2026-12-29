@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# How cargo-nextest runs the workspace's tests: CI, `scripts/gate.sh` and a
+# run by hand (`scripts/cargo-serial.sh nextest run -p hani-core`). Asked for
+# by the maintainer on 2026-12-29: "lets move to nextest".
+#
+# nextest runs each test in a process of its own. A test that crashes its
+# process (a SIGSEGV in a driver) fails alone and by name, where the test
+# harness lost every test of its binary with it; and the tests that draw no
+# longer share one Vulkan loader, whose list of instances two tests in one
+# process could tear (`hani_gpu::testing` says how), so they need not wait
+# for one another. What a process each costs is in docs/PERFORMANCE.md, "A
+# process a test".
+
+[profile.default]
+# Every test to its end. The gate counts what failed, and CI shows it all:
+# a run that stopped at the first failure said nothing of the rest.
+fail-fast = false

@@ -5,12 +5,15 @@
 
     scripts/gate_names.py NAME...      for each crate with a test whose name
                                        holds a NAME, the crate, a tab and the
-                                       options of `cargo test` that build only
-                                       the binaries it is in
+                                       options of `cargo nextest run` that
+                                       build only the binaries it is in
     scripts/gate_names.py --unread CRATE LOG
-                                       the tests that a log of `cargo test`
-                                       says there are in the crate and that
+                                       the tests that a log of `cargo nextest
+                                       run` says ran in the crate and that
                                        this did not read
+    scripts/gate_names.py --ran LOG... each test that the logs say ran, once:
+                                       how it ended, its binary and its name,
+                                       with tabs between
 
 `scripts/gate.sh --tests` builds what this names. Building the rest is time
 for nothing: clippy with `--all-targets` has type-checked it.
@@ -27,6 +30,13 @@ A module that no file is found for is passed over.
 of a NAME ran, whatever this said. And each step that tests a crate asks
 `--unread` of its log, so a test this does not see fails the first gate that
 runs it.
+
+**How a log says a test ran is read here and nowhere else** (`RAN`): nextest
+writes a line for each test as it ends, its status (PASS, FAIL, a signal such
+as SIGSEGV, TIMEOUT), its time, its place in the run, its binary (`hani-core`
+for a library, `hani-gpu::offscreen` for `tests/offscreen.rs`,
+`hani-app::bin/hanisculpt` for the application) and its name. A failure is
+written again at the end of the run; it is counted once.
 """
 
 import json
@@ -43,6 +53,13 @@ A_FUNCTION = re.compile(r"^\s*(?!//)(?:.*\s)?fn\s+(\$?\w+)")
 A_MODULE = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])(.*)")
 A_MACRO = re.compile(r"^\s*macro_rules!\s*(\w+)")
 A_PATH = re.compile(r"^\s*#\[path\s*=\s*\"([^\"]*)\"\]")
+# A line of nextest's for a test that ended: its status, then its time in
+# brackets (a SLOW line has `>` there and is not one), its place in the run,
+# its binary and its name.
+RAN = re.compile(
+    r"^\s+(?:TRY \d+ )?([A-Z][A-Z-]*) \[\s*[0-9.]+s\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S+)\s*$",
+    re.M,
+)
 
 
 def lines_of(path: str) -> list:
@@ -147,14 +164,32 @@ def where(names: list, crates: dict) -> dict:
     return chosen
 
 
+def ran(log: str) -> dict:
+    """Each test that a log says ended, by its binary and name: how it ended,
+    the first time it is written."""
+    ended = {}
+    for status, binary, name in RAN.findall(log):
+        ended.setdefault((binary, name), status)
+    return ended
+
+
 def unread(log: str, targets: dict) -> list:
     """The tests that a log names and that are in no target."""
-    named = re.findall(r"^test (\S+)(?: - should panic)? \.\.\. ", log, re.M)
-    return sorted(set(named) - set().union(*targets.values()))
+    named = {name for _, name in ran(log)}
+    return sorted(named - set().union(*targets.values()))
 
 
 def main() -> int:
     arguments = sys.argv[1:]
+    if arguments[:1] == ["--ran"] and len(arguments) >= 2:
+        ended = {}
+        for path in arguments[1:]:
+            with open(path, encoding="utf-8", errors="replace") as file:
+                for test, status in ran(file.read()).items():
+                    ended.setdefault(test, status)
+        for (binary, name), status in ended.items():
+            print(f"{status}\t{binary}\t{name}")
+        return 0
     if arguments[:1] == ["--unread"] and len(arguments) == 3:
         with open(arguments[2], encoding="utf-8", errors="replace") as file:
             print(*unread(file.read(), binaries(arguments[1])[arguments[1]]), sep="\n", end="")

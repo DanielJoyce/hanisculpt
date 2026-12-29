@@ -70,10 +70,10 @@ ROWS = [
         "every crate is built by it",
     ),
     (
-        (".github/", "scripts/cargo-serial.sh", "scripts/gate.sh")
+        (".github/", "scripts/cargo-serial.sh", "scripts/gate.sh", ".config/nextest.toml")
         + ("scripts/gate_names.py", "scripts/gate_reach.py", "scripts/gate_reach_test.py"),
         EVERYTHING,
-        "the gate itself",
+        "the gate itself, and how it runs the tests",
     ),
     (("*.md", "changelog.d/", "LICENSE", "docs/", ".claude/"), (), "documents and the agents' tools"),
     (("scripts/changelog.py", "scripts/changelog_test.py"), (), "the changelog's script, with a step of its own"),
