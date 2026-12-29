@@ -198,6 +198,49 @@ fn a_laid_line_off_the_model_bridges_to_where_it_comes_back() {
     }
 }
 
+/// **A laid line keeps its ends that are off the model** (issue 592): one
+/// begun beside the ball and ended beyond it is laid from end to end, the
+/// parts in the air at the depth where the cable meets the ball, and it
+/// never turns back on itself. One undo entry.
+#[test]
+fn a_laid_line_keeps_its_ends_off_the_model() {
+    let mut app = sketching(Insert::Laid, Shape::Line);
+    let ends = [on_ball(&app, -1.6, -0.1), on_ball(&app, 1.5, 0.1)];
+    draw_up(&mut app, Shape::Line, &ends, false);
+    let sketch = app.sketch.sketcher.picture().expect("no line").sketch;
+    let line = app.cable_line(&sketch).expect("a cable");
+    let size = Vec2::new(super::test_support::SIZE.x, super::test_support::SIZE.y);
+    let seen: Vec<Vec2> = line
+        .points
+        .iter()
+        .map(|at| super::measure::to_pixels(&app.camera, *at, size).expect("off the view"))
+        .collect();
+    let (first, last) = (seen[0], seen[seen.len() - 1]);
+    assert!(first.distance(ends[0]) < 3.0, "it begins at {first}, not {}", ends[0]);
+    assert!(last.distance(ends[1]) < 3.0, "it ends at {last}, not {}", ends[1]);
+    for pair in seen.windows(2) {
+        assert!(pair[1].x > pair[0].x - 0.5, "it turns back at {}", pair[0]);
+    }
+    let entries = app.history.stats().undo_entries;
+    key(&mut app, Named::Enter);
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "not one undo entry");
+    let volume = app.doc.active_volume();
+    for at in [line.points[1], line.points[line.points.len() - 2]] {
+        assert!(inside(volume, at), "nothing was laid in the air at {at}");
+    }
+}
+
+/// A line wholly beside the model still lays nothing, and says so.
+#[test]
+fn a_laid_line_that_never_meets_the_model_lays_nothing() {
+    let mut app = sketching(Insert::Laid, Shape::Line);
+    let ends = [on_ball(&app, -1.5, 1.3), on_ball(&app, 1.5, 1.4)];
+    draw_up(&mut app, Shape::Line, &ends, false);
+    let before = app.history.stats().undo_entries;
+    key(&mut app, Named::Enter);
+    assert_eq!(app.history.stats().undo_entries, before, "{}", app.status);
+}
+
 /// **A hung Line or Polyline hangs between its knots with its sag**: each
 /// knot is a point on the ball lifted by Lift, worked out from the sphere,
 /// and each span is `hani_core::solid::hang` between two of them. Every
@@ -564,7 +607,7 @@ fn shift_held_draws_no_tube_and_let_go_draws_it_again() {
 fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
     fn smoothing(app: &mut Hani, pen: bool, down: bool) {
         if pen {
-            update(app, Message::PenButton(PenButton::Upper, down));
+            update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::of(down)));
         } else {
             let event = PointerEvent::Modifiers { shift: down, control: false, alt: false };
             update(app, Message::Pointer(event));

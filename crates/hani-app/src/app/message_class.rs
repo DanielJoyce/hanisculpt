@@ -250,7 +250,7 @@ impl Message {
             // the messages there are, and what every held thing waits
             // through. Every event of the pointer keeps a gizmo armed: the
             // gesture itself, and the camera moves made round it.
-            Message::Frame | Message::Pointer(PointerEvent::Moved { .. }) => Class {
+            Message::Frame | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Left | PointerEvent::Entered) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -571,7 +571,7 @@ impl Message {
             },
             Message::KeyPressed { .. }
             | Message::MenuClosed
-            | Message::SizingEnded
+            | Message::SizingEnded(_)
             | Message::MaskPeekEnded => ROUND_A_GESTURE,
             // Framing the active body is how a user gets back to what they
             // are placing, and changes no document state at all: a stroke

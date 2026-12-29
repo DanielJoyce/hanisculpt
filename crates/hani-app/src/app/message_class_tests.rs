@@ -88,6 +88,8 @@ walk! {
         Message::Pointer(PointerEvent::Scrolled { amount: 1.0, position: AT, size: SIZE }),
     Message::Pointer(PointerEvent::Modifiers { .. }) =>
         Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+    Message::Pointer(PointerEvent::Left) => Message::Pointer(PointerEvent::Left),
+    Message::Pointer(PointerEvent::Entered) => Message::Pointer(PointerEvent::Entered),
     Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Down, .. }) =>
         Message::Pointer(PointerEvent::Touch {
             finger: 1,
@@ -136,7 +138,7 @@ walk! {
     Message::Radial(_) => Message::Radial(RadialMessage::Copies(4.0)),
     Message::BrushRadiusScaled(_) => Message::BrushRadiusScaled(1.1),
     Message::SizingStarted(_) => Message::SizingStarted(SizingTarget::Radius),
-    Message::SizingEnded => Message::SizingEnded,
+    Message::SizingEnded(_) => Message::SizingEnded(crate::app::SizingTarget::Radius),
     Message::DynamicRadiusToggled(_) => Message::DynamicRadiusToggled(true),
     Message::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift), .. } => Message::KeyPressed {
         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
@@ -227,7 +229,7 @@ walk! {
         eraser: false,
         tilt: glam::Vec2::ZERO,
     }),
-    Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, true),
+    Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, crate::pen::PenPress::Down),
     Message::PenButtonSet(..) =>
         Message::PenButtonSet(crate::pen::PenButton::Lower, crate::pen::PenAction::Right),
     Message::PressureToggled(_) => Message::PressureToggled(true),
@@ -430,7 +432,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::KeyPressed { .. }
                 | Message::MenuClosed
                 | Message::ToolChanged(_)
-                | Message::SizingEnded
+                | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
                 | Message::SaveAnswered
@@ -483,13 +485,15 @@ fn what_keeps_the_rename_open() {
             Message::BodyRenameEdited(_)
                 | Message::KeyPressed { .. }
                 | Message::MenuClosed
-                | Message::SizingEnded
+                | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Frame
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
+                        | PointerEvent::Left
+                        | PointerEvent::Entered
                         | PointerEvent::Released { .. }
                         | PointerEvent::Scrolled { .. }
                         | PointerEvent::Modifiers { .. }
@@ -522,6 +526,8 @@ fn by_itself(message: &Message) -> bool {
             }
             | Message::Pointer(
                 PointerEvent::Moved { .. }
+                    | PointerEvent::Left
+                    | PointerEvent::Entered
                     | PointerEvent::Scrolled { .. }
                     | PointerEvent::Modifiers { .. }
                     | PointerEvent::Touch { phase: TouchPhase::Moved, .. }
@@ -652,6 +658,8 @@ fn what_lets_rows_wait() {
                 | Message::KeyPressed { .. }
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
+                        | PointerEvent::Left
+                        | PointerEvent::Entered
                         | PointerEvent::Released { .. }
                         | PointerEvent::Modifiers { .. }
                         | PointerEvent::Touch { phase: TouchPhase::Moved | TouchPhase::Up, .. }
@@ -686,7 +694,12 @@ fn what_lets_stamps_wait() {
                 | Message::PenSample(_)
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
-                | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Released { .. })
+                | Message::Pointer(
+                    PointerEvent::Moved { .. }
+                        | PointerEvent::Left
+                        | PointerEvent::Entered
+                        | PointerEvent::Released { .. }
+                )
         )
     });
 }
@@ -743,7 +756,13 @@ fn what_leaves_the_bench() {
 #[test]
 fn what_may_add_rows() {
     pin("may_add_rows", folds::may_add_rows, |message| {
-        !matches!(message, Message::Frame | Message::Pointer(PointerEvent::Moved { .. }))
+        !matches!(
+            message,
+            Message::Frame
+                | Message::Pointer(
+                    PointerEvent::Moved { .. } | PointerEvent::Left | PointerEvent::Entered
+                )
+        )
     });
 }
 
@@ -793,7 +812,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::Redo
                 | Message::MenuClosed
                 | Message::SizingStarted(_)
-                | Message::SizingEnded
+                | Message::SizingEnded(_)
                 | Message::BrushRadiusScaled(_)
                 | Message::BrushRadiusChanged(_)
                 | Message::BrushStrengthChanged(_)

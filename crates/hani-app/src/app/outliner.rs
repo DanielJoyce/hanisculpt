@@ -2416,6 +2416,30 @@ mod body_panel_tests {
         drag_row(app, row, 0, 0.1);
     }
 
+    /// **A row's drag whose release was not heard ended where the pointer was
+    /// last over the list** when it comes back into the window (issue 398):
+    /// the row is where a release there puts it, and follows nothing after.
+    #[test]
+    fn a_row_dragged_off_the_window_lands_where_it_was_last_seen() {
+        let mut app = app();
+        let mut volume = Volume::new(app.doc.voxel_size());
+        volume.seed_sphere(Vec3::new(30.0, 0.0, 0.0), 6.0);
+        let second = app.doc.add_body("Body 2", volume);
+        let before = names(&app);
+        press_row(&mut app, second);
+        update(&mut app, Message::BodyRowDragged { over: 0, fraction: 0.1 });
+        update(&mut app, Message::Pointer(PointerEvent::Left));
+        assert!(app.row_drag.is_some(), "leaving the window let go of the row");
+        assert_eq!(names(&app), before);
+        update(&mut app, Message::Pointer(PointerEvent::Entered));
+        assert!(app.row_drag.is_none(), "the row is held with no button down");
+        let landed = names(&app);
+        assert_ne!(landed, before, "the row was not moved");
+        assert_eq!(app.history.stats().undo_entries, 1);
+        update(&mut app, Message::BodyRowDragged { over: 1, fraction: 0.9 });
+        assert_eq!(names(&app), landed);
+    }
+
     /// Open the tool's own controls the way the user does: Space with the
     /// pointer over the viewport (a right click did until issue 240).
     ///
@@ -2494,10 +2518,10 @@ mod body_panel_tests {
     #[test]
     fn adding_a_primitive_is_one_undo_entry() {
         let mut app = app();
-        let before = app.history_stats.undo_entries;
+        let before = app.history.stats().undo_entries;
         update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             before + 1,
             "adding a body was not exactly one entry"
         );
@@ -2641,13 +2665,13 @@ mod body_panel_tests {
     fn hiding_the_last_visible_body_is_refused_and_changes_nothing() {
         let mut app = app();
         let only = app.doc.active();
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::BodyVisibilityToggled(only));
 
         assert!(app.doc.node(only).unwrap().visible, "the last visible body was hidden");
         assert!(!app.unsaved, "a refused hide marked the document unsaved");
-        assert_eq!(app.history_stats.undo_entries, entries, "a refused hide recorded an entry");
+        assert_eq!(app.history.stats().undo_entries, entries, "a refused hide recorded an entry");
         assert!(app.status.contains("cannot hide"), "the refusal said nothing: {}", app.status);
     }
 
@@ -2695,9 +2719,9 @@ mod body_panel_tests {
     #[test]
     fn revealing_when_nothing_is_hidden_records_nothing() {
         let mut app = app();
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, Message::EveryBodyShown);
-        assert_eq!(app.history_stats.undo_entries, entries);
+        assert_eq!(app.history.stats().undo_entries, entries);
         assert!(app.status.contains("already showing"), "{}", app.status);
     }
 
@@ -3021,10 +3045,10 @@ mod body_panel_tests {
     fn one_undo_takes_a_merge_apart_again() {
         let (mut app, upper, lower) = two_to_merge();
         let before = app.doc.volume(lower).expect("a field").brick_count();
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         merge_down(&mut app);
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "a merge is not one entry");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "a merge is not one entry");
 
         update(&mut app, Message::Undo);
         assert_eq!(app.doc.body_count(), 2, "undo did not bring the consumed body back");
@@ -3043,13 +3067,13 @@ mod body_panel_tests {
     fn merging_the_bottom_body_is_refused_by_name_and_changes_nothing() {
         let mut app = app();
         update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         app.unsaved = false;
 
         merge_down(&mut app);
 
         assert_eq!(app.doc.body_count(), 2, "the bottom body merged into something");
-        assert_eq!(app.history_stats.undo_entries, entries, "a refused merge recorded an entry");
+        assert_eq!(app.history.stats().undo_entries, entries, "a refused merge recorded an entry");
         assert!(!app.unsaved, "a refused merge dirtied the document");
         assert!(
             app.status.contains("could not merge Cube") && app.status.contains("no body below"),
@@ -3436,13 +3460,13 @@ mod body_panel_tests {
             cheap_body(&mut app, &name);
         }
         let active = app.doc.active();
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::BodyDuplicated);
 
         assert_eq!(app.doc.body_count(), MAX_BODIES, "a body was added past the cap");
         assert_eq!(app.doc.active(), active, "the refusal moved the selection");
-        assert_eq!(app.history_stats.undo_entries, entries, "the refusal pushed an undo entry");
+        assert_eq!(app.history.stats().undo_entries, entries, "the refusal pushed an undo entry");
         assert!(!app.unsaved, "a refusal marked the document unsaved");
         assert!(
             app.status.contains("could not duplicate") && app.status.contains("64"),
@@ -3638,7 +3662,7 @@ mod body_panel_tests {
         let probe = Vec3::new(10.0, 12.0, 0.0);
         let before = app.doc.volume(other).unwrap().sample_world(probe);
         let bricks = app.doc.volume(other).unwrap().brick_count();
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::ToolChanged(Tool::Cut));
         app.on_pointer(PointerEvent::Pressed {
@@ -3660,7 +3684,7 @@ mod body_panel_tests {
         );
         assert_eq!(app.doc.volume(other).unwrap().brick_count(), bricks);
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             entries + 1,
             "one gesture became more than one undo entry"
         );
@@ -4047,11 +4071,11 @@ mod body_panel_tests {
         let was = shape(&app);
         assert_eq!(app.doc.subtree_body_count(folder), 2);
 
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, Message::FolderDeleted(folder));
         assert_eq!(app.doc.body_count(), 1, "the folder's bodies were left behind");
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             entries + 1,
             "three removals became three gestures"
         );
@@ -4145,11 +4169,11 @@ mod body_panel_tests {
         let cube = app.doc.active();
         let was = shape(&app);
 
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         drag_to_top_level(&mut app, cube);
         assert!(app.doc.node(folder).is_none(), "an empty folder was left behind");
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             entries + 1,
             "the move and the dissolve are two gestures"
         );
@@ -4203,17 +4227,17 @@ mod body_panel_tests {
         update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
         let sphere = app.doc.active();
         let was = shape(&app);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         drag_into_folder(&mut app, sphere, folder);
         assert_eq!(app.doc.parent_of(sphere), Some(folder), "it did not go in: {}", app.status);
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "a drag in is not one entry");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "a drag in is not one entry");
         assert!(app.unsaved, "the tree is in the file, so a reorder is a change");
         assert!(app.status.contains("Group 1"), "the line does not say where: {}", app.status);
 
         drag_to_top_level(&mut app, sphere);
         assert_eq!(app.doc.parent_of(sphere), None, "it did not come out: {}", app.status);
-        assert_eq!(app.history_stats.undo_entries, entries + 2);
+        assert_eq!(app.history.stats().undo_entries, entries + 2);
         assert!(app.status.contains("top level"), "the line does not say where: {}", app.status);
 
         update(&mut app, Message::Undo);
@@ -4236,14 +4260,14 @@ mod body_panel_tests {
         // 0 Group 2, 1 Body 1, 2 Group 1, 3 Cube, 4 Sphere
         let target = app.doc.parent_of(outer).expect("the outer folder");
         let was = shape(&app);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         drag_into_folder(&mut app, folder, target);
         assert_eq!(app.doc.parent_of(folder), Some(target), "the folder did not move");
         assert_eq!(app.doc.parent_of(cube), Some(folder), "the cube did not come with it");
         assert_eq!(app.doc.parent_of(sphere), Some(folder), "the sphere did not come with it");
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             entries + 1,
             "three rows moved as three gestures"
         );
@@ -4260,7 +4284,7 @@ mod body_panel_tests {
         let (_, cube, sphere) = a_folder_of_two(&mut app);
         let was = shape(&app);
         app.unsaved = false;
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         let cube_at = app.doc.index_of(cube).expect("the cube");
         let sphere_at = app.doc.index_of(sphere).expect("the sphere");
@@ -4273,7 +4297,8 @@ mod body_panel_tests {
             drag_row(&mut app, row, over, band);
             assert_eq!(shape(&app), was, "dropping {what} moved something");
             assert_eq!(
-                app.history_stats.undo_entries, entries,
+                app.history.stats().undo_entries,
+                entries,
                 "dropping {what} cost an undo press"
             );
             assert!(!app.unsaved, "dropping {what} marked the document unsaved");
@@ -4289,14 +4314,14 @@ mod body_panel_tests {
         let (_, cube, _) = a_folder_of_two(&mut app);
         let was = shape(&app);
         app.unsaved = false;
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::BodySelected(cube));
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 
         assert_eq!(app.doc.active(), cube, "the press did not select the row");
         assert_eq!(shape(&app), was);
-        assert_eq!(app.history_stats.undo_entries, entries);
+        assert_eq!(app.history.stats().undo_entries, entries);
         assert!(!app.unsaved);
     }
 
@@ -4309,7 +4334,7 @@ mod body_panel_tests {
         let (folder, cube, _) = a_folder_of_two(&mut app);
         let was = shape(&app);
         app.unsaved = false;
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         // The folder's own row, middle band. It is folded away for the duration
         // of its own drag, so that band means "inside me".
@@ -4326,7 +4351,7 @@ mod body_panel_tests {
 
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
         assert_eq!(shape(&app), was, "a refused drop moved rows anyway");
-        assert_eq!(app.history_stats.undo_entries, entries);
+        assert_eq!(app.history.stats().undo_entries, entries);
         assert!(!app.unsaved);
         // And the row under it -- which is only reachable through a message
         // queued before the fold hid it -- is refused the same way.
@@ -4703,7 +4728,7 @@ mod body_panel_tests {
     fn splitting_asks_first_and_then_makes_one_body_per_part() {
         let mut app = one_body_of_two_parts();
         let source = app.doc.active();
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         look_for_parts(&mut app);
         let pending = app.pending_split.as_ref().expect("split raised no card");
@@ -4719,7 +4744,7 @@ mod body_panel_tests {
         assert!(app.doc.node(source).is_none(), "the source row survived its own split");
         assert!(app.unsaved, "splitting did not mark the document unsaved");
         assert!(app.pending_split.is_none(), "the card stayed up");
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "a split is not one entry");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "a split is not one entry");
         assert!(app.status.contains("into 2 parts"), "the split said nothing: {}", app.status);
 
         // And one press puts it back, whole.
@@ -4734,7 +4759,7 @@ mod body_panel_tests {
     fn cancelling_a_split_leaves_the_document_exactly_as_it_was() {
         for cancel in [Message::BodySplitCancelled, Message::MenuClosed] {
             let mut app = one_body_of_two_parts();
-            let entries = app.history_stats.undo_entries;
+            let entries = app.history.stats().undo_entries;
             look_for_parts(&mut app);
             assert!(app.pending_split.is_some(), "split raised no card");
 
@@ -4742,7 +4767,7 @@ mod body_panel_tests {
             assert!(app.pending_split.is_none(), "the card stayed up");
             assert_eq!(app.doc.body_count(), 1, "cancelling split it anyway");
             assert!(!app.unsaved, "cancelling dirtied the document");
-            assert_eq!(app.history_stats.undo_entries, entries, "cancelling recorded an entry");
+            assert_eq!(app.history.stats().undo_entries, entries, "cancelling recorded an entry");
         }
     }
 
@@ -4963,7 +4988,7 @@ mod rename_tests {
         let mut app = app();
         let first = app.doc.nodes()[0].id;
         let was = name_of(&app, first);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         type_into_the_field(&mut app, first, "Left ear");
         assert_eq!(name_of(&app, first), was, "the document changed before the commit");
@@ -4974,7 +4999,7 @@ mod rename_tests {
         assert!(app.renaming.is_none(), "the field stayed open after Enter");
         assert!(app.unsaved, "a rename did not mark the document unsaved");
         assert_eq!(
-            app.history_stats.undo_entries,
+            app.history.stats().undo_entries,
             entries + 1,
             "one rename was not one undo entry"
         );
@@ -4997,7 +5022,7 @@ mod rename_tests {
         let mut app = app();
         let first = app.doc.nodes()[0].id;
         let was = name_of(&app, first);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         type_into_the_field(&mut app, first, "Discarded");
         update(&mut app, Message::MenuClosed);
@@ -5005,7 +5030,11 @@ mod rename_tests {
         assert!(app.renaming.is_none(), "escape left the field open");
         assert_eq!(name_of(&app, first), was, "escape committed the name it was meant to discard");
         assert!(!app.unsaved, "a reverted rename marked the document unsaved");
-        assert_eq!(app.history_stats.undo_entries, entries, "a reverted rename cost an undo entry");
+        assert_eq!(
+            app.history.stats().undo_entries,
+            entries,
+            "a reverted rename cost an undo entry"
+        );
     }
 
     /// Escape against a rename must not also disarm the cut, which is the other
@@ -5249,13 +5278,13 @@ mod rename_tests {
         let mut app = app();
         let first = app.doc.nodes()[0].id;
         let was = name_of(&app, first);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         type_into_the_field(&mut app, first, "   ");
         update(&mut app, Message::BodyRenameSubmitted);
 
         assert_eq!(name_of(&app, first), was, "an empty name was committed");
-        assert_eq!(app.history_stats.undo_entries, entries, "an empty name cost an undo entry");
+        assert_eq!(app.history.stats().undo_entries, entries, "an empty name cost an undo entry");
         assert!(!app.unsaved, "an empty name marked the document unsaved");
         assert!(app.status.contains(&was), "the refusal did not say which name was kept");
     }
@@ -5269,7 +5298,7 @@ mod rename_tests {
         let mut app = app();
         let first = app.doc.nodes()[0].id;
         let was = name_of(&app, first);
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::BodyRenameBegan(first));
         // Whitespace either side, so this also pins that the trim happens
@@ -5278,7 +5307,7 @@ mod rename_tests {
         update(&mut app, Message::BodyRenameSubmitted);
 
         assert_eq!(name_of(&app, first), was);
-        assert_eq!(app.history_stats.undo_entries, entries, "a no-op rename cost an undo entry");
+        assert_eq!(app.history.stats().undo_entries, entries, "a no-op rename cost an undo entry");
         assert!(!app.unsaved, "a no-op rename marked the document unsaved");
     }
 

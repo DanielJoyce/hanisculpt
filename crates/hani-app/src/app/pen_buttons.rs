@@ -9,7 +9,8 @@
 //! ([`Message::PenButton`]), as it does every button at all while
 //! Preferences is up. So what arrives here is one of three things:
 //!
-//! - **With Preferences up, a press says which button it is**: its row is
+//! - **With Preferences up, as it is pressed or by the time it is handled, a
+//!   press says which button it is**: its row is
 //!   lit for as long as it is held, and for [`super::BUTTON_LIT`] from the
 //!   press at the least, so that a tap is seen; it is not acted on, and it is
 //!   not kept to be acted on once the card has closed. Asked for by the
@@ -36,7 +37,7 @@ use web_time::Instant;
 
 use super::Hani;
 use crate::message::Message;
-use crate::pen::{PenAction, PenButton};
+use crate::pen::{DeviceButtons, PenAction, PenButton, PenPress};
 use crate::theme;
 
 /// What a press here began.
@@ -86,7 +87,7 @@ impl PenButtonsState {
 impl Hani {
     /// What the pen's steps make of its buttons, for [`crate::pen::layer`].
     pub(super) fn pen_routing(&self) -> crate::pen::Routing {
-        crate::pen::Routing { buttons: self.pen_buttons.bindings, trying: self.preferences }
+        crate::pen::Routing { buttons: self.pen_buttons.bindings, does: self.device_buttons() }
     }
 
     /// Shift is held, or a button of the pen set to smooth: what a press
@@ -117,24 +118,28 @@ impl Hani {
 
     /// A button of the pen or the tablet pressed or let go. See the top of
     /// this file.
-    pub(super) fn pen_button(&mut self, button: PenButton, pressed: bool) {
+    pub(super) fn pen_button(&mut self, button: PenButton, press: PenPress) {
         // What the pointer did before this, it did with the button as it
         // was, unless a stroke under way reads no button until its release
         // (`Hani::moves_wait_for`).
-        if !self.moves_wait_for(&Message::PenButton(button, pressed)) {
+        if !self.moves_wait_for(&Message::PenButton(button, press)) {
             self.handle_moves();
         }
         self.pen_buttons.heard(button);
         let held = self.pen_buttons.held.iter().position(|(down, _)| *down == button);
-        let doing = match (pressed, held) {
+        let doing = match (press != PenPress::Up, held) {
             (true, None) => {
                 let mut menu = false;
-                let (doing, run) = if self.preferences {
+                let does = match press {
+                    PenPress::Under(does) => does,
+                    PenPress::Down | PenPress::Up => self.device_buttons(),
+                };
+                let (doing, run) = if does == DeviceButtons::Light {
                     let tried = &mut self.pen_buttons.tried;
                     tried.retain(|(other, _)| *other != button);
                     tried.push((button, Instant::now()));
                     (Doing::Lit, None)
-                } else if self.modal_open() {
+                } else if does == DeviceButtons::Nothing {
                     (Doing::Nothing, None)
                 } else {
                     match self.pen_buttons.bindings.get(button) {
@@ -283,12 +288,20 @@ mod tests {
     use hani_core::{BrushDirection, BrushKind, MirrorAxis};
     use proptest::prelude::*;
 
+    /// Escape, as the window sends it.
+    fn escape() -> Message {
+        Message::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            modifiers: iced::keyboard::Modifiers::default(),
+        }
+    }
+
     fn set(app: &mut Hani, button: PenButton, action: PenAction) {
         update(app, Message::PenButtonSet(button, action));
     }
 
     fn pen(app: &mut Hani, button: PenButton, pressed: bool) {
-        update(app, Message::PenButton(button, pressed));
+        update(app, Message::PenButton(button, PenPress::of(pressed)));
     }
 
     fn mirrored(app: &Hani) -> bool {
@@ -430,6 +443,85 @@ mod tests {
         assert!(mirrored(&app), "a button stopped working after Preferences");
     }
 
+    /// A press made with Preferences up is not acted on, though the Escape
+    /// that closed the card is handled first: both come in one frame, and the
+    /// pen's steps were read with the card still up (issue 235).
+    #[test]
+    fn a_press_in_the_frame_that_closes_preferences_is_not_acted_on() {
+        for action in [
+            PenAction::Run(ButtonAction::ToggleSymmetry),
+            PenAction::Smooth,
+            PenAction::Invert,
+            PenAction::Menu,
+        ] {
+            let mut app = app();
+            // Where the pen's menu would open.
+            app.on_pointer(crate::message::PointerEvent::Moved {
+                position: centre_of_viewport(),
+                size: SIZE,
+            });
+            set(&mut app, PenButton::Lower, action);
+            update(&mut app, Message::PreferencesOpened);
+            let press = PenPress::made(app.pen_routing().does);
+            assert_eq!(press, PenPress::Under(DeviceButtons::Light));
+            update(&mut app, escape());
+            assert!(!app.preferences, "Escape did not close the card");
+            update(&mut app, Message::PenButton(PenButton::Lower, press));
+            assert!(!mirrored(&app), "{action:?}: it was acted on");
+            assert!(!app.smooth_held() && !app.inverting(), "{action:?}: it is held");
+            assert!(app.menu.is_none(), "{action:?}: the card came up");
+            pen(&mut app, PenButton::Lower, false);
+            // The next press is a press.
+            pen(&mut app, PenButton::Lower, true);
+            let acted =
+                mirrored(&app) || app.smooth_held() || app.inverting() || app.menu.is_some();
+            assert!(acted, "{action:?}: the button is dead");
+        }
+    }
+
+    /// The puck's buttons and the pen's do one thing under a card, whichever
+    /// it is: nothing. Nor is a press kept for when the card has gone, though
+    /// no frame came between it and the message that closed the card (issue
+    /// 655).
+    #[test]
+    fn no_button_acts_behind_a_card() {
+        type Card = (&'static str, fn() -> Message, fn() -> Message);
+        let cards: [Card; 4] = [
+            ("Preferences", || Message::PreferencesOpened, || Message::PreferencesClosed),
+            ("Shortcuts", || Message::ShortcutsOpened, escape),
+            ("Help", || Message::Help(crate::message::HelpMessage::Opened), escape),
+            ("About", || Message::About(true), || Message::About(false)),
+        ];
+        for (card, open, close) in cards {
+            let mut app = app();
+            set(&mut app, PenButton::Lower, PenAction::Run(ButtonAction::ToggleSymmetry));
+            update(&mut app, open());
+            assert!(app.modal_open(), "{card} is not up");
+            press_the_puck(&mut app, ButtonAction::ToggleSymmetry);
+            assert!(!mirrored(&app), "the puck acted behind {card}");
+            pen(&mut app, PenButton::Lower, true);
+            pen(&mut app, PenButton::Lower, false);
+            assert!(!mirrored(&app), "the pen acted behind {card}");
+            assert_eq!(app.puck_pressed[0].is_some(), card == "Preferences", "{card}: its row");
+
+            // The pen's steps are read with the card still up, and handled
+            // after what closes it.
+            app.spacemouse.simulate_press(0);
+            let press = PenPress::made(app.pen_routing().does);
+            update(&mut app, close());
+            assert!(!app.modal_open(), "{card} is still up");
+            update(&mut app, Message::PenButton(PenButton::Lower, press));
+            assert!(!mirrored(&app), "the pen's press behind {card} was done as it closed");
+            pen(&mut app, PenButton::Lower, false);
+            update(&mut app, Message::Frame);
+            assert!(!mirrored(&app), "a press behind {card} was done as it closed");
+            press_the_puck(&mut app, ButtonAction::ToggleSymmetry);
+            assert!(mirrored(&app), "the puck is dead after {card}");
+            pen(&mut app, PenButton::Lower, true);
+            assert!(!mirrored(&app), "the pen is dead after {card}");
+        }
+    }
+
     /// A tap is seen: lit for a moment from the press, however short.
     #[test]
     fn a_tap_in_preferences_is_lit_for_a_moment() {
@@ -438,17 +530,6 @@ mod tests {
         pen(&mut app, PenButton::Upper, true);
         pen(&mut app, PenButton::Upper, false);
         assert!(app.pen_button_lit(PenButton::Upper));
-    }
-
-    /// Under another card, as under it a key is, a press does nothing.
-    #[test]
-    fn under_another_card_a_press_does_nothing() {
-        let mut app = app();
-        set(&mut app, PenButton::Lower, PenAction::Run(ButtonAction::ToggleSymmetry));
-        update(&mut app, Message::ShortcutsOpened);
-        pen(&mut app, PenButton::Lower, true);
-        pen(&mut app, PenButton::Lower, false);
-        assert!(!mirrored(&app));
     }
 
     #[test]
@@ -488,7 +569,7 @@ mod tests {
         assert!(app.pen_button_rows().contains(&PenButton::Pad(5)), "a set button has no row");
         assert!(app.status.contains("Tablet button 6"), "{}", app.status);
         update(&mut app, Message::PreferencesOpened);
-        assert!(app.pen_routing().trying);
+        assert_eq!(app.pen_routing().does, DeviceButtons::Light);
         drop(app.view());
     }
 

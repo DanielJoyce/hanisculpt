@@ -15,9 +15,11 @@
 //!   of `STEP_PX`, is dropped onto the model along the view as a drag's
 //!   pointer is ([`Hani::cable_point`]), and a point is kept each
 //!   [`LAID_STEP`] of the radius, as the drag keeps them, and the line's
-//!   last. Off the model nothing is found and the cable goes straight on to
-//!   where the line comes back over it, as the drag's does; it begins where
-//!   the line first meets the model.
+//!   last. Off the model in the middle of the line nothing is found and the
+//!   cable goes straight on to where the line comes back over it, as the
+//!   drag's does. An open line's ends that are off the model are kept, in the
+//!   air at the depth of the cable where it meets the model
+//!   ([`Hani::laid_along`], issue 592).
 //! * **Hung**, a Line or a Polyline: each knot is an end, dropped onto the
 //!   model, and between each two the cable hangs and sags as a hung drag's
 //!   does, by Sag of the distance between them. A knot off the model hangs
@@ -158,17 +160,55 @@ impl Hani {
                     closed,
                 )
             }
-            _ => spaced(
-                stroke_pixels(&line, closed).iter().filter_map(|pixel| self.cable_point(*pixel)),
-                radius,
-                closed,
-            ),
+            _ => spaced(self.laid_along(&line, closed).into_iter(), radius, closed),
         };
         if points.len() < 2 {
             return Err(NoCable::Short);
         }
         let closed = closed && points.len() > 2;
         Ok(CableLine { points, closed })
+    }
+
+    /// The points a laid cable goes through along `line`: each pixel of it
+    /// on the model, and an open line's ends that are off it. Nothing for a
+    /// line that never meets the model.
+    fn laid_along(&self, line: &[Vec2], closed: bool) -> Vec<Vec3> {
+        let pixels = stroke_pixels(line, closed);
+        let on: Vec<Option<Vec3>> = pixels.iter().map(|pixel| self.cable_point(*pixel)).collect();
+        let (Some(first), Some(last)) =
+            (on.iter().position(Option::is_some), on.iter().rposition(Option::is_some))
+        else {
+            return Vec::new();
+        };
+        let mut points: Vec<Vec3> = Vec::new();
+        if !closed && let Some(meets) = on[first] {
+            points = self.off_the_model(meets, pixels[..first].iter().rev());
+            points.reverse();
+        }
+        points.extend(on[first..=last].iter().flatten());
+        if !closed && let Some(leaves) = on[last] {
+            points.extend(self.off_the_model(leaves, pixels[last + 1..].iter()));
+        }
+        points
+    }
+
+    /// `pixels`, going away from the model, at the depth of `from`, where
+    /// the cable is on it. `from` is lifted off the surface, at an edge
+    /// sideways and past the first few of the pixels: they are left out up
+    /// to the one nearest it, or the cable would double back.
+    fn off_the_model<'a>(&self, from: Vec3, pixels: impl Iterator<Item = &'a Vec2>) -> Vec<Vec3> {
+        let Some(axes) = self.view_axes() else {
+            return Vec::new();
+        };
+        let depth = (from - axes.eye).dot(axes.forward);
+        let mut points: Vec<Vec3> =
+            pixels.filter_map(|pixel| self.onto_facing_plane(&axes, *pixel, depth)).collect();
+        let passed = points
+            .windows(2)
+            .take_while(|pair| pair[1].distance(from) <= pair[0].distance(from))
+            .count();
+        points.drain(..passed);
+        points
     }
 
     /// What the tube along the sketch up now would be made from: nothing
@@ -241,12 +281,12 @@ impl Hani {
 
     /// The cable in hand set down along a finished sketch. See the
     /// module's heading.
+    #[contracts::debug_requires(
+        self.cable_in_hand() && self.stroke_sketches(),
+        "a line outlived its cable"
+    )]
     pub(super) fn lay_tube_along(&mut self, sketch: &Sketch) {
         self.forget_the_tube();
-        if !self.cable_in_hand() || !self.stroke_strip_shown() {
-            self.status = "no cable: the cable was put down".to_string();
-            return;
-        }
         if !self.active_is_drawn() {
             let active = self.doc.active();
             let name = self.doc.node(active).map_or("the active body", |node| node.name.as_str());

@@ -51,7 +51,7 @@ fn a_long_fast_move_is_laid_over_the_frames_after_it_and_none_of_it_is_dropped()
     assert!(all >= 8, "the fixture's move laid {all} stamps: not a long one");
     assert!(!whole.rows_owed(), "with no limit on a frame's time a move was left owed");
     update(&mut whole, released());
-    assert_eq!(whole.history_stats.undo_entries, 1);
+    assert_eq!(whole.history.stats().undo_entries, 1);
 
     let mut app = app();
     row_brush(&mut app, 0.5, 1.0);
@@ -78,7 +78,7 @@ fn a_long_fast_move_is_laid_over_the_frames_after_it_and_none_of_it_is_dropped()
     update(&mut app, released());
     assert!(app.drag.is_none() && app.rows_owed());
     assert!(app.doc.active_volume().is_recording(), "the stroke ended with stamps owed");
-    assert_eq!(app.history_stats.undo_entries, 0);
+    assert_eq!(app.history.stats().undo_entries, 0);
     assert!(app.frames_for(Why::Rows), "no frames are asked for to lay the rest in");
     frames_until_laid(&mut app, &mut laid);
     assert!(
@@ -88,7 +88,7 @@ fn a_long_fast_move_is_laid_over_the_frames_after_it_and_none_of_it_is_dropped()
     assert_eq!(laid.iter().sum::<u32>(), all, "{laid:?}: not every stamp owed was laid");
     // The frame that laid the last ended the stroke: one entry.
     assert!(!app.doc.active_volume().is_recording(), "the stroke was never ended");
-    assert_eq!(app.history_stats.undo_entries, 1);
+    assert_eq!(app.history.stats().undo_entries, 1);
     assert!(app.unsaved, "a row laid over several frames did not dirty the document");
     assert_eq!(digest(&app), digest(&whole), "laid over several frames, another row");
     update(&mut app, Message::Frame);
@@ -138,7 +138,7 @@ fn anything_but_the_frame_and_the_pointer_finishes_a_row_first() {
     let mut pressed_again = begun(true);
     update(&mut pressed_again, pressed([CENTRE[0], CENTRE[1] + 60.0]));
     assert!(!pressed_again.rows_owed());
-    assert_eq!(pressed_again.history_stats.undo_entries, 1, "the row before was not ended");
+    assert_eq!(pressed_again.history.stats().undo_entries, 1, "the row before was not ended");
     assert_eq!(digest(&pressed_again), whole, "the row before was cut short by a press");
 
     // A number set, with the button still down: laid, and the stroke
@@ -368,7 +368,7 @@ fn a_dynamic_brush_is_not_resized_under_the_stamps_a_row_still_owes() {
         once.brush.radius,
         over.brush.radius
     );
-    assert_eq!(over.history_stats.undo_entries, 1);
+    assert_eq!(over.history.stats().undo_entries, 1);
 }
 
 /// A move is laid from under the view it was made in. The view turned and
@@ -381,7 +381,7 @@ fn a_move_is_laid_from_under_the_view_it_was_made_in() {
     app.camera.orbit(Vec2::new(140.0, 60.0));
     app.viewport_size = Vec2::new(1024.0, 300.0);
     frames_until_laid(&mut app, &mut Vec::new());
-    assert_eq!(app.history_stats.undo_entries, 1);
+    assert_eq!(app.history.stats().undo_entries, 1);
     assert_eq!(digest(&app), whole, "the view turned with stamps owed, and the row with it");
 }
 
@@ -413,7 +413,7 @@ fn a_document_put_aside_takes_the_stamps_owed_with_it() {
         update(&mut app, Message::Frame);
     }
     assert_eq!(digest(&app), fresh, "a stamp of the old row was laid on the new document");
-    assert_eq!(app.history_stats.undo_entries, 0);
+    assert_eq!(app.history.stats().undo_entries, 0);
 }
 
 /// No crash net is begun of a row half laid: with work unsaved and a row
@@ -448,7 +448,7 @@ fn a_replay_ends_with_the_whole_row_laid() {
     app.studio.rows.budget = NO_TIME;
     let frames = app.replay_now(Recording::drag(&[CENTRE, FAR], [SIZE.x, SIZE.y], 1));
     assert!(!app.rows_owed(), "the replay ended with stamps owed");
-    assert_eq!(app.history_stats.undo_entries, 1, "the replay's stroke was not ended");
+    assert_eq!(app.history.stats().undo_entries, 1, "the replay's stroke was not ended");
     assert_eq!(digest(&app), whole, "the replay's row is not the whole row");
     let stamps: u32 = frames.iter().map(|frame| frame.stamps).sum();
     assert!(stamps >= 5, "the replay's table has {stamps} stamps: not the row's");
@@ -471,7 +471,7 @@ fn a_press_made_on_a_frame_finishes_the_row_before() {
         size: SIZE,
     });
     assert!(!app.rows_owed(), "a press left the row before owed");
-    assert_eq!(app.history_stats.undo_entries, 1, "the row before was not ended");
+    assert_eq!(app.history.stats().undo_entries, 1, "the row before was not ended");
     assert_eq!(digest(&app), whole, "the row before was cut short, or carried on from the press");
     update(&mut app, released());
 }
@@ -566,9 +566,9 @@ fn a_finger_leaves_a_row_waiting_as_the_mouse_does() {
     assert!(app.rows_owed(), "a finger's move had the row laid whole");
     touch(&mut app, TouchPhase::Up, [FAR[0], FAR[1] + 1.0]);
     assert!(app.rows_owed(), "a finger's lift had the row laid whole");
-    assert_eq!(app.history_stats.undo_entries, 0, "a row still owed was ended");
+    assert_eq!(app.history.stats().undo_entries, 0, "a row still owed was ended");
     frames_until_laid(&mut app, &mut Vec::new());
-    assert_eq!(app.history_stats.undo_entries, 1, "a finger's row is not one undo entry");
+    assert_eq!(app.history.stats().undo_entries, 1, "a finger's row is not one undo entry");
 }
 
 /// What a row's fast flick costs with a key held in its tail, which the

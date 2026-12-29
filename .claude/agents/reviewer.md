@@ -53,7 +53,7 @@ Post it on the pull request yourself, with `gh pr comment <n> --body-file <file>
 
 1. **Verdict:** merge, or hold and for what, in two lines.
 2. **What holds the merge**, most severe first: a panic, a wrong result, something changed that should not be, a stall of seconds, undo that is not whole, a test that does not test, a claim a user reads that is false.
-3. **Tickets**, not holds: each with enough to file it (what happens, how you showed it, whether it is new with this change or on `origin/main` already, where in the code).
+3. **To mend in the same pull request, not holds:** nits and edge cases, though they were on `origin/main` before. They go to the author with what holds the merge, or as one last commit if nothing does. **Tickets** are the exception ("Wrap it up, do not ticket it" in `CLAUDE.md`): something major outside this work, or work that extends what the application does, with enough to file it (what happens, how you showed it, where in the code).
 4. **What you tried and could not break.**
 5. **What you did not get to.**
 

@@ -246,7 +246,9 @@ or something takes it from the hand: a stroke is kept as its release keeps
 it, and a part not yet set down is given up. `app/dropped_drag.rs` says
 which for every kind of drag, and which doors ask it. A stroke keeps the
 layer it was pressed on: a change of the layers ends it first
-(issue 684).
+(issue 684). A line being drawn goes with its tool or its shape (issue
+406). A pointer that comes back into the window with nothing heard of it
+since it left ends its drag where it was last seen (issue 398).
 
 ### The maintainer's words that still rule a tool
 

@@ -217,7 +217,7 @@ mod tests {
         let planes = app.symmetry_settings();
         assert!(!planes.is_off());
         app.unsaved = false;
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
         // What the copies' slider sends for a step (`ui.rs`).
         update(
@@ -230,7 +230,7 @@ mod tests {
         );
         update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
         assert!(!app.on_the_bench());
-        assert_eq!(app.history_stats.undo_entries, entries, "an entry crossed");
+        assert_eq!(app.history.stats().undo_entries, entries, "an entry crossed");
         assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
         assert_eq!(app.confirm, None, "the close asked about a saved sculpt");
         assert_eq!(app.symmetry_settings(), planes);
@@ -255,13 +255,13 @@ mod tests {
     fn a_hover_over_the_turn_picture_does_not_split_a_drag_of_the_copies() {
         use crate::message::TurnMessage;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        let entries = app.history_stats.undo_entries;
+        let entries = app.history.stats().undo_entries;
         update(&mut app, copies_step(3.0));
         update(&mut app, Message::Turn(TurnMessage::Moved(iced::Point::new(20.0, 20.0))));
         update(&mut app, Message::Turn(TurnMessage::Left));
         update(&mut app, copies_step(6.0));
         update(&mut app, Message::FieldReleased("symmetry.radial"));
-        assert_eq!(app.history_stats.undo_entries, entries + 1, "the hover split the drag");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "the hover split the drag");
         assert_eq!(app.symmetry_settings().radial(), 6);
         update(&mut app, Message::Undo);
         assert!(app.symmetry_settings().is_off(), "Undo did not take the whole drag back");

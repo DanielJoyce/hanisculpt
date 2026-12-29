@@ -98,6 +98,9 @@ pub(super) enum Pointed {
         control: bool,
         alt: bool,
     },
+    /// The pointer out of the window, and in: `app/dropped_drag.rs`.
+    Left,
+    Entered,
     /// A finger: `app/touch.rs`.
     Touch {
         finger: u64,
@@ -124,6 +127,8 @@ impl From<PointerEvent> for Pointed {
             PointerEvent::Modifiers { shift, control, alt } => {
                 Pointed::Modifiers { shift, control, alt }
             }
+            PointerEvent::Left => Pointed::Left,
+            PointerEvent::Entered => Pointed::Entered,
             PointerEvent::Touch { finger, phase, position, size } => {
                 Pointed::Touch { finger, phase, at: pair(position), size: pair(size) }
             }
@@ -148,6 +153,8 @@ impl From<Pointed> for PointerEvent {
             Pointed::Modifiers { shift, control, alt } => {
                 PointerEvent::Modifiers { shift, control, alt }
             }
+            Pointed::Left => PointerEvent::Left,
+            Pointed::Entered => PointerEvent::Entered,
             Pointed::Touch { finger, phase, at, size } => {
                 PointerEvent::Touch { finger, phase, position: vector(at), size: vector(size) }
             }
@@ -198,6 +205,8 @@ impl Step {
             Step::Pointer(Pointed::Modifiers { shift, control, alt }) => {
                 format!("keys {} {} {}", flag(*shift), flag(*control), flag(*alt))
             }
+            Step::Pointer(Pointed::Left) => "left".to_string(),
+            Step::Pointer(Pointed::Entered) => "entered".to_string(),
             Step::Pointer(Pointed::Touch { finger, phase, at, size }) => format!(
                 "touch {finger} {} {} {} {} {}",
                 match phase {
@@ -260,6 +269,8 @@ impl Step {
                     alt: alt != 0.0,
                 })
             }
+            "left" => Step::Pointer(Pointed::Left),
+            "entered" => Step::Pointer(Pointed::Entered),
             "touch" => {
                 let finger = words.next()?.parse().ok()?;
                 let phase = match words.next()? {
@@ -696,6 +707,8 @@ mod tests {
                 Step::Pointer(Pointed::Moved { at: [410.0, 300.0], size: SIZE }),
                 Step::Pointer(Pointed::Scrolled { amount: -1.5, at: [1.0, 2.0], size: SIZE }),
                 Step::Frame,
+                Step::Pointer(Pointed::Left),
+                Step::Pointer(Pointed::Entered),
                 Step::Pointer(Pointed::Released { button: PointerButton::Left }),
             ],
         };
@@ -782,7 +795,7 @@ mod tests {
         }
         assert!(carved > 1000, "the points compared miss the surface: {carved} are near it");
         assert_eq!(differing, 0, "a replayed stroke left a different field");
-        assert!(replayed.history_stats.undo_entries > 0, "the replay carved nothing");
+        assert!(replayed.history.stats().undo_entries > 0, "the replay carved nothing");
 
         // One frame for each frame line, and the time is where it was spent.
         let lines = recording.steps.iter().filter(|step| **step == Step::Frame).count();
@@ -837,7 +850,8 @@ mod tests {
             "{fast_meshed} bricks meshed for twelve moves a frame, {slow_meshed} for one"
         );
         assert_eq!(
-            one_a_frame.history_stats.undo_entries, twelve_a_frame.history_stats.undo_entries,
+            one_a_frame.history.stats().undo_entries,
+            twelve_a_frame.history.stats().undo_entries,
             "a stroke is one undo entry however its moves arrive"
         );
     }
@@ -867,7 +881,7 @@ mod tests {
         assert!(fewer * 2 < each, "{fewer} drags laid for four moves a frame, {each} for one");
         let (untouched, _) = fields_differ(&one_a_frame, &app());
         assert!(untouched > 100, "the drag moved nothing");
-        assert_eq!(four_a_frame.history_stats.undo_entries, 1);
+        assert_eq!(four_a_frame.history.stats().undo_entries, 1);
     }
 
     /// A drag left to a later move of its frame is laid at the frame's end
@@ -916,7 +930,7 @@ mod tests {
         assert!(without.moves.is_empty(), "moves were left waiting after the release");
         let (differing, _) = fields_differ(&with_frames, &without);
         assert_eq!(differing, 0, "a stroke with no frame in it lost its moves");
-        assert_eq!(without.history_stats.undo_entries, with_frames.history_stats.undo_entries);
+        assert_eq!(without.history.stats().undo_entries, with_frames.history.stats().undo_entries);
     }
 
     /// The camera and the brush of a recording are taken up before its press.

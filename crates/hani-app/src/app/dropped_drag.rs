@@ -34,6 +34,25 @@
 //! button's, and the line goes with its points
 //! ([`Hani::abandon_a_line_in_hand`]).
 //!
+//! # Out of the window
+//!
+//! One rule for every drag (issue 398). While a button is down the system
+//! goes on telling the window where the pointer is when it is outside it, and
+//! tells it of the release: the drag goes on out there, and ends where it is
+//! let go. The system may stop telling it: another window took the pointer,
+//! the desktop was changed. Then the drag holds at the last place the pointer
+//! was seen. What comes next says which it was:
+//!
+//! * a move: the window hears the pointer still, and the drag goes on;
+//! * the pointer coming in at the window's edge, with nothing heard of it
+//!   since it left ([`Hani::a_release_unheard`]): a release out there was
+//!   not heard either, and the drag ended where it was last seen, as letting
+//!   go there ends it.
+//!
+//! No toolkit says whether a button is down as the pointer comes in, so one
+//! held through all of that ends its drag too: the other mistake is a brush
+//! that sculpts with no button down.
+//!
 //! # Who asks
 //!
 //! The doors everything goes through, and no road by its own name:
@@ -58,7 +77,7 @@
 
 use super::part_tool::CutDrag;
 use super::{DragKind, Hani};
-use crate::message::Message;
+use crate::message::{Message, PointerButton, PointerEvent};
 
 /// How a drag ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,6 +265,34 @@ impl Hani {
         if matches!(drag.kind, DragKind::Cutting(..)) {
             self.drop_the_sketch();
         }
+    }
+
+    /// `message`, or the release it stands for: the pointer coming into the
+    /// window with a drag held and nothing heard of it since it left. See
+    /// "Out of the window". Asked before anything reads the message, so that
+    /// the drag ends through every guard a release goes through.
+    ///
+    /// The viewport's drag, a row's of the body list and the dock's handle
+    /// alike. A finger's drag is not this pointer's.
+    pub(super) fn a_release_unheard(&mut self, message: Message) -> Message {
+        match message {
+            Message::Pointer(PointerEvent::Left) => self.out_of_sight = true,
+            Message::Pointer(PointerEvent::Entered) => {
+                let unseen = std::mem::take(&mut self.out_of_sight) && !self.touches.any();
+                let held = self.drag.map(|drag| drag.button).or_else(|| {
+                    let other = self.row_drag.is_some() || self.dock_width.held();
+                    other.then_some(PointerButton::Left)
+                });
+                if unseen && let Some(button) = held {
+                    return Message::Pointer(PointerEvent::Released { button });
+                }
+            }
+            // A key says nothing of where the pointer is.
+            Message::Pointer(PointerEvent::Modifiers { .. }) => {}
+            Message::Pointer(_) => self.out_of_sight = false,
+            _ => {}
+        }
+        message
     }
 
     /// End any drag once a card has the pointer: `Hani::on_pointer` refuses
