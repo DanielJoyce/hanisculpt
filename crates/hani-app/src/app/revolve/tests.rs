@@ -11,7 +11,7 @@ use super::*;
 use crate::app::ring_cut::CutWay;
 use crate::app::sketching::SketchSettings;
 use crate::app::test_support::{SIZE, app, land_what_was_begun, press, release, update};
-use crate::message::{PointerEvent, Workspace};
+use crate::message::{MeasureMessage, PointerEvent, Workspace};
 use hani_core::brush::MirrorAxis;
 
 fn at(x: f32, y: f32) -> Vector {
