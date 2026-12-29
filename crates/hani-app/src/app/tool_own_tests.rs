@@ -596,7 +596,7 @@ fn a_message_is_one_change_of_tool() {
             // in hand before, and a file's own view set the numbers of the
             // tool in hand; and no other's.
             let sets_its_own = match message {
-                Message::RailChosen(Rail::Brush) => app.rail_last_brush.is_none(),
+                Message::RailChosen(Rail::Brush) => app.rail_last_brush.0.is_none(),
                 Message::OpenChosen(_) | Message::Studio(_) => true,
                 _ => false,
             };

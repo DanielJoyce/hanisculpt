@@ -105,7 +105,12 @@ impl Hani {
         // Stretched and squeezed, the gradient is off one; every brush after
         // reads it.
         deformed.redistance();
-        if self.swap_in(body, deformed) {
+        let done = match how.kind {
+            DeformKind::Twist => "twisted",
+            DeformKind::Bend => "bent",
+            DeformKind::Taper => "tapered",
+        };
+        if self.swap_in(body, deformed, format!("{done} {name}")) {
             let what = match how.kind {
                 DeformKind::Twist => format!("twisted {name} {:.0}°", how.amount),
                 DeformKind::Bend => format!("bent {name} {:.0}°", how.amount),

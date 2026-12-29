@@ -618,7 +618,8 @@ fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
 }
 
 /// Undo and redo let go of what was said: after an undo there is no body
-/// to say was added (the reviewer's probe `p3`).
+/// to say was added (the reviewer's probe `p3`). What they did themselves is
+/// said in its place, over the prompt (issue 353).
 #[test]
 fn undo_and_redo_let_go_of_what_was_said() {
     let mut app = app();
@@ -631,12 +632,12 @@ fn undo_and_redo_let_go_of_what_was_said() {
     update(&mut app, Message::Undo);
     assert_eq!(app.doc.body_count(), bodies, "the fixture's undo");
     assert_eq!(app.prompt(), Some(prompt));
-    assert_eq!(shown(&app), prompt);
+    assert_eq!(shown(&app), "undid: added Ball");
     drag(&mut app, Vector::new(60.0, 0.0));
     update(&mut app, Message::Undo);
     update(&mut app, Message::Redo);
     assert_eq!(app.doc.body_count(), bodies + 1, "the fixture's redo");
-    assert_eq!(shown(&app), prompt);
+    assert_eq!(shown(&app), "redid: added Ball");
 }
 
 /// Another brush taken up from the palette, of the same kind, brings its

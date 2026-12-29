@@ -66,7 +66,7 @@ use super::part_tool::CutDrag;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{Drag, DragKind, Hani, Tool};
 use crate::camera::OrbitCamera;
-use crate::message::{MeasureMessage, Message, PointerButton, RevolveMessage, SketchMessage};
+use crate::message::{Message, PointerButton, RevolveMessage, SketchMessage};
 use crate::sketch::{OpenBeside, Shape, Sketch};
 use crate::theme;
 
@@ -215,9 +215,14 @@ impl Hani {
                 if self.sketch.purpose.is_some() {
                     self.revolve_put_down_sketch();
                 }
+                // One thing in hand: a part is put down for the axis, as it is
+                // for Part, and Place takes it up again (issue 363).
+                if armed {
+                    self.put_the_part_down_for_a_tool();
+                }
                 // A measurement being taken would have the press first.
-                if armed && self.measure.armed {
-                    self.measure_changed(MeasureMessage::Armed(false));
+                if armed {
+                    self.put_measuring_down();
                 }
                 self.revolve = RevolveState { armed, with: armed.then_some(self.tool) };
                 if armed {
@@ -236,10 +241,12 @@ impl Hani {
         self.drop_the_sketch();
     }
 
-    /// After every message: another tool taken up puts the axis away. See
-    /// [`RevolveState::with`].
+    /// After every message: another tool taken up puts the axis away, a
+    /// part among them, which is over a tool and not one
+    /// ([`RevolveState::with`]).
     pub(super) fn revolve_follows_the_tool(&mut self) {
-        if self.revolve.armed && self.revolve.with != Some(self.tool) {
+        let another = self.revolve.with != Some(self.tool);
+        if self.revolve.armed && (another || self.inserting()) {
             self.revolve_changed(RevolveMessage::Armed(false));
             self.status = "revolve put away".to_string();
         }
