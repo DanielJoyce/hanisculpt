@@ -159,16 +159,56 @@ fn open_on_desktop(link: &str) -> Result<(), String> {
     if let Some(first) = leading {
         command.arg(first);
     }
-    command
-        .arg(link)
-        .spawn()
-        .map(|_| ())
-        .map_err(|why| format!("nothing would open the link ({why})"))
+    command.arg(link);
+    opened_by(command)
+}
+
+/// How long a press waits to hear that an opener could not open a link. An
+/// opener with nothing to hand a link to ends at once, saying so; one that
+/// is still at it has found something.
+#[cfg(not(target_arch = "wasm32"))]
+const OPENER_ANSWERS_IN: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Start `opener`, and whether it opened what it was given, as far as it
+/// says so within [`OPENER_ANSWERS_IN`]. It is waited on to its end on a
+/// thread of its own, or it would stay a zombie until the application ends.
+#[cfg(not(target_arch = "wasm32"))]
+fn opened_by(mut opener: std::process::Command) -> Result<(), String> {
+    let mut child = opener.spawn().map_err(|why| format!("nothing would open the link ({why})"))?;
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Whoever asked may have stopped waiting.
+        let _ = answer.send(child.wait());
+    });
+    match answered.recv_timeout(OPENER_ANSWERS_IN) {
+        Ok(Ok(ended)) if !ended.success() => Err(format!("nothing would open the link ({ended})")),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An opener that says it could not open a link is believed, one that
+    /// did or is at it still is not waited for, and one that is not there is
+    /// said.
+    #[cfg(unix)]
+    #[test]
+    fn how_the_opener_ended_is_what_is_said() {
+        let running = |script: &str| {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", script]);
+            opened_by(command)
+        };
+        assert_eq!(running("exit 0"), Ok(()));
+        let started = std::time::Instant::now();
+        assert_eq!(running("sleep 5; exit 3"), Ok(()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4), "it was waited for");
+        let refused = running("exit 3").unwrap_err();
+        assert!(refused.contains("nothing would open the link") && refused.contains('3'));
+        assert!(opened_by(std::process::Command::new("no-such-opener")).is_err());
+    }
 
     /// The update button's page, the repository and its issues are
     /// admitted, and nothing else is: not the rest of GitHub, and not the

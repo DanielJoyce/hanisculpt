@@ -64,31 +64,38 @@ pub use replacing::{
 };
 
 /// Picked files not yet read, by name. A few at most, and usually one.
-static HELD: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
+static HELD: Mutex<Vec<(PathBuf, Result<Vec<u8>, Refused>)>> = Mutex::new(Vec::new());
 
 /// Keep a picked file's bytes under its name until it is read, and return
 /// the name to pass on as its path. A second file of the same name replaces
 /// the first.
 pub fn hold(name: &str, bytes: Vec<u8>) -> PathBuf {
+    hold_read(name, Ok(bytes))
+}
+
+/// [`hold`], for a picked file that may have been refused: whoever reads
+/// it by the name is told why, as of a file on disk that will not open.
+fn hold_read(name: &str, read: Result<Vec<u8>, Refused>) -> PathBuf {
     let path = PathBuf::from(name);
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     held.retain(|(existing, _)| existing != &path);
-    held.push((path.clone(), bytes));
+    held.push((path.clone(), read));
     path
 }
 
-/// Take a held file's bytes out, if `path` names one.
-fn take(path: &Path) -> Option<Vec<u8>> {
+/// Take a held file's bytes out, or why it has none, if `path` names one.
+fn take(path: &Path) -> Option<std::io::Result<Vec<u8>>> {
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let at = held.iter().position(|(existing, _)| existing == path)?;
-    Some(held.swap_remove(at).1)
+    Some(held.swap_remove(at).1.map_err(|why| std::io::Error::other(why.to_string())))
 }
 
 /// Open a file to read, with how many bytes it has where that is known (not
 /// of a pipe): a held one if `path` names it, else the file on disk. A folder
 /// is refused as one here, and not at the first read as some systems have it.
 pub fn open(path: &Path) -> std::io::Result<(Box<dyn Read>, Option<u64>)> {
-    if let Some(bytes) = take(path) {
+    if let Some(read) = take(path) {
+        let bytes = read?;
         let length = bytes.len() as u64;
         return Ok((Box::new(std::io::Cursor::new(bytes)), Some(length)));
     }
@@ -108,7 +115,8 @@ pub fn open(path: &Path) -> std::io::Result<(Box<dyn Read>, Option<u64>)> {
 
 /// Read a mesh to import: a held one if `path` names it, else from disk.
 pub fn read_mesh(path: &Path) -> Result<hani_core::ExportMesh, hani_core::import::ImportError> {
-    if let Some(bytes) = take(path) {
+    if let Some(read) = take(path) {
+        let bytes = read.map_err(hani_core::import::ImportError::Io)?;
         return hani_core::import::read_named(path, &bytes);
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -174,6 +182,23 @@ pub const PICTURE: Readable = Readable {
     most: |_| MOST_PICTURE_BYTES,
 };
 
+/// A sculpt, to open. No sculpt that opens is larger: what a sculpt takes
+/// in memory is held to the same number, and its file is packed.
+pub const SCULPT: Readable = Readable {
+    what: "a sculpt",
+    filter: "HaniSculpt",
+    extensions: &[crate::app::PROJECT_EXTENSION],
+    most: |_| hani_core::project::MAX_DOCUMENT_BYTES,
+};
+
+/// A mesh, to import as the whole sculpt.
+pub const MESH: Readable = Readable {
+    what: "a mesh",
+    filter: "Mesh",
+    extensions: &hani_core::MESH_EXTENSIONS,
+    most: |_| hani_core::import::MAX_INPUT_BYTES,
+};
+
 /// A file picked: its name, as the file had it, and its bytes. No path,
 /// which in a browser it has not got.
 #[derive(Debug, Clone, PartialEq)]
@@ -197,9 +222,7 @@ pub enum Refused {
     /// A picture that would take more than [`MOST_DECODED_BYTES`] decoded,
     /// refused before it is decoded.
     TooLargeDecoded { name: String, bytes: u64 },
-    /// The file could not be read. On the desktop: in a browser the bytes
-    /// of a picked file are handed over whole, or the page is gone.
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    /// The file could not be read.
     Unread { name: String, why: String },
     /// The file was read, and its bytes are not what its taker can use.
     Undecoded { name: String, why: String },
@@ -271,7 +294,13 @@ const NOT_SHOWN: [std::ops::RangeInclusive<char>; 21] = [
 /// split at the cut: for a status line, no matter. A path is
 /// [`shown_path`].
 pub fn shown(name: impl std::fmt::Display) -> String {
-    shortened(clean(name))
+    shown_within(name, MOST_SHOWN)
+}
+
+/// [`shown`], in `most` characters, for a place narrower than a status
+/// line.
+pub fn shown_within(name: impl std::fmt::Display, most: usize) -> String {
+    shortened(clean(name), most)
 }
 
 /// A path as a status line shows it, cleaned as [`shown`] cleans a name:
@@ -280,20 +309,28 @@ pub fn shown(name: impl std::fmt::Display) -> String {
 /// ellipsis; and a name too long to leave room for a folder alone, as
 /// [`shown`] gives it. The start of a path, the home folder, is what is
 /// let go first, and the file's name last.
-pub fn shown_path(path: &std::path::Path) -> String {
-    let whole = clean(path.display());
+pub fn shown_path(path: &Path) -> String {
+    shown_path_within(path, MOST_SHOWN)
+}
+
+/// [`shown_path`], in `most` characters, for a place narrower than a
+/// status line.
+pub fn shown_path_within(path: &Path, most: usize) -> String {
+    // Its parts put together again, so that a separator at its end is not
+    // taken for a path with no name.
+    let whole = clean(path.components().collect::<PathBuf>().display());
     let Some(name) = path.file_name().map(|name| clean(name.to_string_lossy())) else {
-        return shortened(whole);
+        return shortened(whole, most);
     };
-    if whole.len() <= MOST_SHOWN || !whole.ends_with(&name) {
-        return shortened(whole);
+    if whole.len() <= most || !whole.ends_with(&name) {
+        return shortened(whole, most);
     }
     // An ellipsis, a separator at the least, and the name.
-    if name.len() + 2 > MOST_SHOWN {
-        return shortened(name);
+    if name.len() + 2 > most {
+        return shortened(name, most);
     }
     let folders = &whole[..whole.len() - name.len()];
-    let room = MOST_SHOWN - 1 - name.len();
+    let room = most - 1 - name.len();
     ['…'].iter().chain(&folders[folders.len() - room..]).chain(&name).collect()
 }
 
@@ -303,13 +340,13 @@ fn clean(name: impl std::fmt::Display) -> Vec<char> {
     name.to_string().chars().filter(|&c| !unseen(c)).collect()
 }
 
-/// `kept`, or no more than [`MOST_SHOWN`] of it, shortened in the middle.
-fn shortened(kept: Vec<char>) -> String {
-    if kept.len() <= MOST_SHOWN {
+/// `kept`, or no more than `most` of it, shortened in the middle.
+fn shortened(kept: Vec<char>, most: usize) -> String {
+    if kept.len() <= most {
         return kept.into_iter().collect();
     }
-    let tail = (MOST_SHOWN - 1) / 2;
-    let head = MOST_SHOWN - 1 - tail;
+    let tail = (most - 1) / 2;
+    let head = most - 1 - tail;
     let (start, end) = (&kept[..head], &kept[kept.len() - tail..]);
     start.iter().chain(&['…']).chain(end).collect()
 }
@@ -414,13 +451,19 @@ async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked,
 }
 
 /// A picked file's name and bytes. In a browser, which gives no path, from
-/// the file the page was handed, its size asked first.
+/// the file the page was handed, its size asked first. Read by the file's
+/// own promise and not by `FileHandle::read`, which never ends when the
+/// read fails: a file moved or let go of since it was picked.
 #[cfg(target_arch = "wasm32")]
 async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked, Refused> {
     let name = handle.file_name();
     let most = (kind.most)(&name);
-    within(&name, handle.inner().size() as u64, most, kind.what)?;
-    let bytes = handle.read().await;
+    let file = handle.inner();
+    within(&name, file.size() as u64, most, kind.what)?;
+    let read = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await;
+    let bytes = read
+        .map(|buffer| js_sys::Uint8Array::new(&buffer).to_vec())
+        .map_err(|why| Refused::Unread { name: name.clone(), why: crate::web::said(why) })?;
     within(&name, bytes.len() as u64, most, kind.what)?;
     Ok(Picked { name, bytes })
 }
@@ -487,22 +530,18 @@ pub async fn pick_save(
         })
 }
 
-/// Ask for a file to open by its path, under `title`: a sculpt to open or
-/// a mesh to import, which on the desktop is read from where it is, as it
-/// is needed. In a browser, which gives no path, its bytes are [`hold`]
+/// Ask for a file of `kind` to open by its path, under `title`: a sculpt
+/// to open or a mesh to import, which on the desktop is read from where it
+/// is, as it is needed. In a browser, which gives no path, it is read as
+/// [`pick`] reads one, and its bytes, or why it was refused, are held
 /// under its name, and the name is the path.
-pub async fn pick_to_open(
-    title: &'static str,
-    filter: &'static str,
-    extensions: &'static [&'static str],
-) -> Option<PathBuf> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .add_filter(filter, extensions)
-        .pick_file()
-        .await?;
+pub async fn pick_to_open(title: &'static str, kind: Readable) -> Option<PathBuf> {
+    let handle = asking(title, kind).pick_file().await?;
     #[cfg(target_arch = "wasm32")]
-    return Some(hold(&handle.file_name(), handle.read().await));
+    {
+        let read = read_picked(&handle, kind).await.map(|picked| picked.bytes);
+        Some(hold_read(&handle.file_name(), read))
+    }
     #[cfg(not(target_arch = "wasm32"))]
     Some(handle.path().to_path_buf())
 }
@@ -936,6 +975,46 @@ pub(crate) mod tests {
             proptest::prop_assert!(said.ends_with(&clean), "{said:?} {clean:?}");
             proptest::prop_assert!(said.chars().count() <= MOST_SHOWN, "{said:?}");
             proptest::prop_assert!(!said.chars().any(unshowable), "{said:?}");
+            // Whole when it fits, and otherwise full: an ellipsis and as
+            // much of the end of the path as there is room for.
+            let whole: String =
+                path.display().to_string().chars().filter(|&c| !unshowable(c)).collect();
+            match whole.chars().count() <= MOST_SHOWN {
+                true => proptest::prop_assert_eq!(said, whole),
+                false => {
+                    let end = said.strip_prefix('…');
+                    proptest::prop_assert!(end.is_some_and(|end| whole.ends_with(end)), "{said:?}");
+                    proptest::prop_assert_eq!(said.chars().count(), MOST_SHOWN);
+                }
+            }
         }
+    }
+
+    /// A path with a separator at its end is shown by its last folder, as
+    /// one without; and a narrower place keeps the end of a path too.
+    #[test]
+    fn a_folder_is_shown_by_its_end() {
+        let folder = format!("/home/someone/{}/models", "deep/".repeat(20));
+        let shown = shown_path(Path::new(&folder));
+        assert!(shown.starts_with('…') && shown.ends_with("/deep/models"), "{shown}");
+        assert_eq!(shown_path(Path::new(&format!("{folder}/"))), shown);
+        let narrow = shown_path_within(Path::new(&folder), 20);
+        assert_eq!((narrow.chars().count(), narrow.ends_with("/deep/models")), (20, true));
+        assert_eq!(shown_within("a-long-name-of-a-model.hani", 11), "a-lon….hani");
+    }
+
+    /// A file picked and refused says why to whoever reads it by its name,
+    /// and once: a browser's file over its most, or one that would not
+    /// read (issue 498).
+    #[test]
+    fn a_held_refusal_is_said_by_the_read() {
+        let refused = || within("held-large.hani", 9 << 20, 8 << 20, SCULPT.what);
+        let path = hold_read("held-large.hani", refused().map(|()| Vec::new()));
+        let said = refused().unwrap_err().to_string();
+        assert!(said.contains("over the 8.0 MB a sculpt may be"), "{said}");
+        assert_eq!(open(&path).err().map(|why| why.to_string()), Some(said.clone()));
+        assert!(open(&path).is_err_and(|why| why.to_string() != said), "said a second time");
+        let path = hold_read("held-large.stl", refused().map(|()| Vec::new()));
+        assert!(read_mesh(&path).is_err_and(|why| why.to_string().contains(&said)));
     }
 }

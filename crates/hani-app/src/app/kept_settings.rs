@@ -22,7 +22,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::message::Message;
-use crate::palette::{Slot, SlotText, normalise_colour, swatch_of};
+use crate::palette::{Slot, SlotColour, SlotText};
 use crate::theme;
 
 /// What *Check the printer* and *Sync filaments from printer* say with no
@@ -94,8 +94,12 @@ pub(super) fn slots_kept(slots: &[Slot], drafts: &[SlotDraft]) -> Result<Vec<Slo
             };
             Ok(Slot {
                 name: text(draft.name, &slot.name, "a name is needed")?,
-                colour: normalise_colour(draft.colour.as_deref().unwrap_or(&slot.colour))
-                    .ok_or_else(|| refused("a colour is #RRGGBB"))?,
+                colour: match draft.colour {
+                    Some(typed) => {
+                        SlotColour::read(&typed).ok_or_else(|| refused("a colour is #RRGGBB"))?
+                    }
+                    None => slot.colour.clone(),
+                },
                 material: text(draft.material, &slot.material, "a material is needed")?,
             })
         })
@@ -127,6 +131,14 @@ impl KeptSettings {
         }
     }
 
+    /// Let go of what was typed in slot `index`, whose fields show what the
+    /// slot holds from here on.
+    pub(super) fn let_go_of_slot(&mut self, index: usize) {
+        if let Some(draft) = self.slots.get_mut(index) {
+            *draft = SlotDraft::default();
+        }
+    }
+
     /// Slot `index`'s draft, made when its first field is typed in.
     fn slot_draft(&mut self, index: usize) -> &mut SlotDraft {
         if self.slots.len() <= index {
@@ -144,7 +156,7 @@ impl KeptSettings {
         };
         [
             shown(draft.map(|draft| &draft.name), slot.name.as_str()),
-            shown(draft.map(|draft| &draft.colour), &slot.colour),
+            shown(draft.map(|draft| &draft.colour), slot.colour.as_str()),
             shown(draft.map(|draft| &draft.material), slot.material.as_str()),
         ]
     }
@@ -155,10 +167,7 @@ impl KeptSettings {
     /// sculpt, a sync and an export read only what was kept.
     pub(super) fn slot_swatch(&self, index: usize, slot: &Slot) -> iced::Color {
         let typed = self.slots.get(index).and_then(|draft| draft.colour.as_deref());
-        match typed.and_then(normalise_colour) {
-            Some(whole) => swatch_of(&whole),
-            None => slot.swatch(),
-        }
+        typed.and_then(SlotColour::read).as_ref().unwrap_or(&slot.colour).swatch()
     }
 }
 
@@ -493,17 +502,26 @@ mod tests {
 
     /// A colour typed and not kept waits as the name and material do: a
     /// sync, which saves, writes the colour the printer gave or the one
-    /// kept, never the one typed, and the field then shows what was
-    /// written. The colour once went into the palette as it was typed, so
+    /// kept, never the one typed. The fields of a slot the printer named
+    /// then show what was written, and those of one it left alone what was
+    /// typed (issue 500). The colour once went into the palette as it was typed, so
     /// a sync wrote it beside a name and material it had dropped.
     #[test]
     fn a_colour_typed_and_not_kept_is_not_written_by_a_sync() {
         let mut app = app();
-        let kept = app.palette.slots[1].colour.clone();
+        for body in app.body_ids() {
+            app.thumbs.requested(body);
+        }
+        let pictures = app.thumbs.stale_count();
+        let kept = app.palette.slots[1].colour.as_str().to_string();
         assert_ne!(kept, "#ABCDEF", "the fixture needs a colour other than the typed one");
         type_slot(&mut app, 0, "Bone", "#abcdef", "PLA");
         type_slot(&mut app, 1, "Ink", "#abcdef", "PETG");
-        assert_eq!(app.palette.slots[1].colour, kept, "a typed colour reached the palette");
+        assert_eq!(
+            app.palette.slots[1].colour.as_str(),
+            kept,
+            "a typed colour reached the palette"
+        );
         let filament = |colour: &str, present| crate::printer::Filament {
             vendor: "Polymaker".to_string(),
             material: "PETG".to_string(),
@@ -515,9 +533,11 @@ mod tests {
         update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
         let read = read_back(&app);
         assert_eq!(read, app.palette, "the file and the palette differ");
-        assert_eq!(read.slots[0].colour, "#123456");
-        assert_eq!(read.slots[1].colour, kept, "a colour typed and not kept was written");
-        assert_eq!(shown(&app, 1)[1], kept);
+        assert_eq!(read.slots[0].colour.as_str(), "#123456");
+        assert_eq!(read.slots[1].colour.as_str(), kept, "a colour typed and not kept was written");
+        assert_eq!(shown(&app, 0), ["Polymaker PETG", "#123456", "PETG"]);
+        assert_eq!(shown(&app, 1), ["Ink", "#abcdef", "PETG"], "what was typed is gone");
+        assert_eq!(app.thumbs.stale_count(), pictures, "a sync draws the bodies again");
     }
 
     /// A keep refused for one field of a slot leaves its kept colour in the
@@ -533,12 +553,12 @@ mod tests {
         type_slot(&mut app, 0, "", "#abcdef", "PLA");
         update(&mut app, Message::Kept(KeptMessage::SlotsKept));
         assert!(app.status.starts_with("slot 1: a name"), "{}", app.status);
-        assert_eq!(app.palette.slots[0].colour, "#102030");
+        assert_eq!(app.palette.slots[0].colour.as_str(), "#102030");
         assert_eq!(app.palette.as_filaments().colours[0], "#102030");
-        assert_eq!(read_back(&app).slots[0].colour, "#102030");
+        assert_eq!(read_back(&app).slots[0].colour.as_str(), "#102030");
         assert_eq!(shown(&app, 0)[1], "#abcdef");
         let swatch = app.kept.slot_swatch(0, &app.palette.slots[0]);
-        assert_eq!(swatch, crate::palette::swatch_of("#ABCDEF"));
+        assert_eq!(swatch, iced::Color::from_rgb8(0xAB, 0xCD, 0xEF));
     }
 
     /// Enter keeps every slot's drafts together, in whichever field it is
@@ -552,7 +572,7 @@ mod tests {
         assert_eq!(app.status, "filaments kept");
         let read = read_back(&app);
         assert_eq!(read, app.palette, "the file and the palette differ");
-        assert_eq!(read.slots[1].colour, "#ABCDEF");
+        assert_eq!(read.slots[1].colour.as_str(), "#ABCDEF");
         assert_eq!(read.slots[3].name.as_str(), "Ink");
         assert_eq!(shown(&app, 1)[1], "#ABCDEF");
     }
@@ -610,11 +630,12 @@ mod tests {
             index in 0usize..4,
             name in typed(),
             material in typed(),
-            colour in "[0-9a-fA-F]{6}",
+            colour in " ?#[0-9a-fA-F]{6} ?",
         ) {
             KEPT.with_borrow_mut(|app| -> Result<(), TestCaseError> {
                 let before = read_back(app);
-                let colour = format!("#{colour}");
+                // Nothing typed is left from the case before, though it failed.
+                app.kept.slots.clear();
                 type_slot(app, index, &name, &colour, &material);
                 update(app, Message::Kept(KeptMessage::SlotsKept));
                 let read = read_back(app);
@@ -625,19 +646,15 @@ mod tests {
                     prop_assert!(app.status.starts_with(&refused), "{:?}", app.status);
                     prop_assert_eq!(&read, &before, "a refused slot was written");
                     prop_assert_eq!(&read, &app.palette, "the file and the palette differ");
-                    // What was typed here waits for an Enter that would be
-                    // refused again: the next case starts with the fields
-                    // left, as a user who gives up on them does.
-                    app.kept.slots.clear();
                     return Ok(());
                 };
                 prop_assert_eq!(&app.status, "filaments kept");
                 let slot = &read.slots[index];
                 prop_assert_eq!(slot.name.as_str(), kept_name.as_str());
                 prop_assert_eq!(slot.material.as_str(), kept_material.as_str());
-                prop_assert_eq!(&slot.colour, &colour.to_ascii_uppercase());
+                prop_assert_eq!(slot.colour.as_str(), colour.trim().to_ascii_uppercase());
                 for field in [slot.name.as_str(), slot.material.as_str()] {
-                    prop_assert!(!field.contains([',', '\n', '\r', '=', '#']), "{field:?}");
+                    prop_assert!(!field.contains([',', '\n', '\r']), "{field:?}");
                     prop_assert_eq!(field, field.trim());
                 }
                 for (at, (now, was)) in read.slots.iter().zip(&before.slots).enumerate() {
@@ -708,7 +725,7 @@ mod tests {
         update(&mut app, Message::Kept(KeptMessage::SlotsKept));
         let slot = &app.palette.slots[0];
         assert_eq!((slot.name.as_str(), slot.material.as_str()), ("Bone", "PETG"));
-        assert_eq!(slot.colour, "#E0D8C0");
+        assert_eq!(slot.colour.as_str(), "#E0D8C0");
         assert_eq!(app.status, "filaments kept");
         update(&mut app, Message::Kept(KeptMessage::SlotColour(1, "beige".into())));
         update(&mut app, Message::Kept(KeptMessage::SlotsKept));

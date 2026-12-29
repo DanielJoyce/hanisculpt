@@ -25,6 +25,66 @@ fn new_with_unsaved_work_raises_the_prompt_and_does_not_reset() {
     );
 }
 
+/// File > New lets go of the file the last sculpt came from, so that Save
+/// after it asks where, and does not write a ball over that sculpt (issue
+/// 672).
+#[test]
+fn new_forgets_the_file_the_last_sculpt_came_from() {
+    let folder = Scratch::new("new-forgets-its-file");
+    let path = folder.join("dragon.hani");
+    let mut app = with_ball(10.0);
+    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    drop(app.settle_saves());
+    let saved = std::fs::read(&path).expect("it was saved");
+    assert_eq!(app.save_target(), Some(path.clone()), "{}", app.status);
+
+    update(&mut app, Message::NewSculpt);
+    assert_eq!(app.save_target(), None, "Save would write over the last sculpt");
+    assert_eq!(app.title(), "untitled - HaniSculpt");
+    update(&mut app, Message::SaveRequested);
+    drop(app.settle_saves());
+    assert!(std::fs::read(&path).is_ok_and(|now| now == saved), "it was written over");
+}
+
+/// File > New leaves nothing of the last sculpt on the screen: its last
+/// words, the view of it, how close the view may come, what its size means
+/// for a print and the ring on its surface are all the new ball's (issue
+/// 672).
+#[test]
+fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
+    let mut app = with_ball(10.0);
+    resampled_to(&mut app, 0.5);
+    let at = centre_of_viewport();
+    let size = Vector::new(at.x * 2.0, at.y * 2.0);
+    update(&mut app, Message::Pointer(PointerEvent::Moved { position: at, size }));
+    app.camera.distance *= 1.5;
+    app.camera.yaw += 1.0;
+    app.publish_camera();
+    app.status = "the last sculpt's words".to_string();
+    app.unsaved = false;
+    let ring = |app: &Hani| {
+        let drawn = app.shared.overlay_snapshot();
+        drawn.lines.iter().map(|vertex| vertex.position).collect::<Vec<_>>()
+    };
+    let was = ring(&app);
+    assert!(!was.is_empty(), "no ring to be left behind");
+
+    update(&mut app, Message::NewSculpt);
+    assert_eq!(app.status, "");
+    let shown = app.shared.camera_snapshot();
+    assert_eq!(shown, app.camera, "the view drawn is not the one held");
+    assert_eq!(app.camera.min_distance(), {
+        let mut told = app.camera;
+        told.set_lattice(app.doc.voxel_size(), 1.0);
+        told.min_distance()
+    });
+    let (advice, drawn) = (app.detail_advice.clone(), ring(&app));
+    app.refresh_detail_advice();
+    assert_eq!(advice, app.detail_advice, "what is said is of the last sculpt");
+    app.refresh_overlay();
+    assert_eq!(drawn, ring(&app), "the ring drawn is on the last sculpt");
+}
+
 /// The panel's Reset sphere button shares an arm with File > New, so it
 /// discards the document identically and must ask identically.
 #[test]

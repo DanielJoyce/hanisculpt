@@ -587,19 +587,13 @@ impl Hani {
             left = left.push(space::vertical().height(theme::S3));
             left = left.push(text("Recent").size(theme::TEXT_SIZE_SMALL).color(theme::TEXT_DIM));
             for path in recent.iter().take(6) {
-                let name = shorten(
-                    &path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+                let name = crate::files::shown_within(
+                    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy(),
+                    RECENT_COLUMN,
                 );
-                let folder = shorten(
-                    &path
-                        .parent()
-                        .map(|dir| dir.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                );
-                // The folder under the name is shortened to fit.
+                let folder = path.parent().map_or_else(String::new, |folder| {
+                    crate::files::shown_path_within(folder, RECENT_COLUMN)
+                });
                 let (tip, open) = self.recent_row(path);
                 left = left.push(crate::ui::tip(
                     button(
@@ -1004,10 +998,9 @@ impl Hani {
                 // the status line when one is chosen.
                 let recent =
                     self.recent.paths().iter().fold(column![].spacing(1), |assembled, path| {
-                        let label = path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.display().to_string());
+                        let label = crate::files::shown(
+                            path.file_name().unwrap_or(path.as_os_str()).to_string_lossy(),
+                        );
                         let (tip, open) = self.recent_row(path);
                         assembled.push(crate::ui::side_tip(
                             button(text(label).size(theme::TEXT_SIZE_SMALL))
@@ -3558,26 +3551,12 @@ pub(super) fn button_row_label<'a>(words: String, lit: bool) -> iced::widget::Te
     text(words).size(theme::LABEL_SIZE).color(if lit { theme::ACCENT } else { theme::TEXT_DIM })
 }
 
-/// Cut a path down so it cannot push a column wider than it was given.
-///
-/// **iced has no ellipsis and a `Length::Fixed` column does not clip its
-/// children**, so a long path is not merely ugly -- it grows the row and shoves
-/// the column beside it off its own layout. Observed on the welcome screen with
-/// a recent file under `/mnt/.../Meshy_AI_Dragonstone_Carver_08232143232…`,
-/// which ran straight through the keys listed next to it.
-///
-/// The TAIL is kept, because that is the informative end of a path: the leaf
-/// directory says which project, and the root says only that it is on a disk.
-fn shorten(text: &str) -> String {
-    /// Roughly what fits in the recent column at `TEXT_SIZE_SMALL`.
-    const MAX_CHARS: usize = 34;
-    let count = text.chars().count();
-    if count <= MAX_CHARS {
-        return text.to_string();
-    }
-    let tail: String = text.chars().skip(count - (MAX_CHARS - 1)).collect();
-    format!("…{tail}")
-}
+/// The most characters of a recent file's name, and of its folder, the
+/// welcome screen's column shows: roughly what fits it at
+/// `TEXT_SIZE_SMALL`. iced has no ellipsis and a `Length::Fixed` column does
+/// not clip its children, so a longer one ran straight through the keys
+/// listed beside it.
+const RECENT_COLUMN: usize = 34;
 
 /// One answer to a [`question_card`]: its button, and what it sends.
 pub(super) struct Reply {

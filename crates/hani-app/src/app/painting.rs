@@ -1233,7 +1233,7 @@ mod tests {
         use crate::message::ExportFormat;
         let directory = Scratch::new("colour-exports");
         let mut app = app();
-        let swatch = app.palette.slots[1].swatch().into_rgba8();
+        let swatch = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [swatch[0], swatch[1], swatch[2]];
         let clay = crate::app::paints::UNPAINTED;
         assert_ne!(colour, clay, "the fixture's filament is the clay's colour");

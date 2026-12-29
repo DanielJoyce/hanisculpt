@@ -203,6 +203,35 @@ mod tests {
         assert!(app.doc.active_volume().sample_world(near_top) < 0.0, "undo puts it back");
     }
 
+    /// A body bent has the shape of a distance again, as every brush after
+    /// reads it, and nothing is left drawn where it was: a bend moves a bar
+    /// out of bricks it had (issue 672).
+    #[test]
+    fn a_bent_body_is_a_distance_again_and_is_drawn_where_it_is_alone() {
+        let mut app = crate::app::test_support::with_ball(4.0);
+        let voxel = app.doc.voxel_size();
+        let mut bar = hani_core::Volume::new(voxel);
+        let half = Vec3::new(3.0, 30.0, 3.0);
+        let (lo, hi) = bar.voxel_bounds(-half - 2.0, half + 2.0);
+        bar.edit_voxels(lo, hi, |_, at, _| {
+            let past = at.abs() - half;
+            let outside = past.max(Vec3::ZERO).length();
+            (outside + past.max_element().min(0.0)) / voxel
+        });
+        let body = app.doc.active();
+        app.doc.replace_volume(body, bar).expect("the ball");
+        app.rebuild_everything();
+        let mut screen = crate::app::let_go_tests::Screen::of(&mut app);
+
+        update(&mut app, Message::Deform(DeformMessage::Kind(DeformKind::Bend)));
+        update(&mut app, Message::Deform(DeformMessage::Amount(90.0)));
+        update(&mut app, Message::Deform(DeformMessage::Applied));
+        assert!(app.status.starts_with("bent"), "{}", app.status);
+        screen.draws(&mut app, "a bend");
+        let mut again = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+        assert!(again.redistance().is_none(), "the bent field is no distance");
+    }
+
     /// Issue 682: a body with no length along the axis is refused, in words,
     /// and is as it was with nothing to undo; along another axis it deforms.
     #[test]

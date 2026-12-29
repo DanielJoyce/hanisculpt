@@ -1656,7 +1656,7 @@ pub const PROJECT_EXTENSION: &str = "hani";
 /// Ask for a sculpt to open. In a browser its bytes are held under its
 /// name, which is the path (`files::pick_to_open`).
 async fn pick_project_to_open() -> Option<std::path::PathBuf> {
-    crate::files::pick_to_open("Open sculpt", "HaniSculpt", &[PROJECT_EXTENSION]).await
+    crate::files::pick_to_open("Open sculpt", crate::files::SCULPT).await
 }
 
 // Not in a browser, which keeps a save itself. See `app/shelf.rs`.
@@ -1676,7 +1676,7 @@ async fn pick_export_target(format: ExportFormat) -> Option<std::path::PathBuf> 
 
 /// Ask for a mesh to import, as [`pick_project_to_open`] asks for a sculpt.
 async fn pick_mesh_to_import() -> Option<std::path::PathBuf> {
-    crate::files::pick_to_open("Import mesh", "Mesh", &hani_core::MESH_EXTENSIONS).await
+    crate::files::pick_to_open("Import mesh", crate::files::MESH).await
 }
 
 /// What the standing mask overlay says, cached.
@@ -2618,8 +2618,7 @@ impl Hani {
         // hidden set it was never given.
         app.publish_visibility();
         // The racks and the decals' own pictures, from this session's
-        // places. A rack file that did not read is said; an autosave or a
-        // crash below outranks it, and the log keeps it.
+        // places. A rack file that did not read is said below.
         let (racks, unread) = rack::RackState::kept(&app.places);
         app.painting.rack = racks;
         app.painting.decal = decal::DecalState::kept(&app.places);
@@ -2630,9 +2629,8 @@ impl Hani {
         app.publish_lighting();
         app.read_pooling();
         app.spacemouse.config = crate::devices::spacemouse::Config::load(&app.places);
-        if let Some(said) = unread {
+        if let Some(said) = &unread {
             log::warn!("{said}");
-            app.status = said;
         }
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
@@ -2642,19 +2640,13 @@ impl Hani {
         // this build cannot open -- and, far more importantly, before the
         // 120-second autosave timer gets a chance to overwrite it.
         let net = app.settle_net_at_start();
-        if let Some(said) = &net {
-            app.status = said.clone();
-        }
-        // **And a crash comes first**, because it is the rarer message and
-        // the one with something to do about it, and the net's line after
-        // it (issue 535). Taken rather than read, so it is said once; see
+        // **And a crash comes before it**, because it is the rarer message
+        // and the one with something to do about it (issue 535). Taken rather than read, so it is said once; see
         // `crash::take_pending`.
+        let mut crash = None;
         if let Some(report) = crate::crash::take_pending(&app.places) {
             let crashed = crate::crash::notice(&report);
-            app.status = match net {
-                Some(said) => format!("{crashed}; {said}"),
-                None => crashed.to_string(),
-            };
+            crash = Some(crashed.to_string());
             // The path goes to the log rather than the status line: it is long
             // enough to wrap the title bar onto two lines, and it is the one
             // part of the message a user does not need in order to act.
@@ -2682,6 +2674,9 @@ impl Hani {
             app.crashed_last_session = crate::crash::blames_the_build(&report);
             app.lost_card.ended_the_last_session = !app.crashed_last_session;
         }
+        // All of it, since none of it is said again: the racks first (issue
+        // 478), whose file goes on being left out until it is mended.
+        app.status = [unread, crash, net].into_iter().flatten().collect::<Vec<_>>().join("; ");
         app
     }
 
@@ -3501,14 +3496,12 @@ impl Hani {
                     Ok(Some(reported)) => {
                         let skipped = self.palette.sync_from_printer(&reported);
                         // The FILAMENTS fields show what the machine gave,
-                        // not what was typed in them and not kept.
-                        self.kept.slots.clear();
+                        // not what was typed in them and not kept; a slot it
+                        // gave nothing for keeps what was typed (issue 500).
+                        for index in (0..reported.len()).filter(|at| !skipped.contains(&(at + 1))) {
+                            self.kept.let_go_of_slot(index);
+                        }
                         let loaded = reported.len() - skipped.len();
-                        // The pictures in the body list are drawn through the
-                        // palette and refresh on brick changes only, so a
-                        // painted body's thumbnail would keep the old colours
-                        // while the viewport showed the new ones.
-                        self.thumbs.stale_everything();
                         let plural = |count: usize| if count == 1 { "" } else { "s" };
                         // Saved here rather than on quit: this is the only
                         // moment the palette is known to match the machine, and

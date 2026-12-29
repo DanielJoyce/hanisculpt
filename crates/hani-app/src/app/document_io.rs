@@ -600,10 +600,7 @@ impl Hani {
         self.unsaved = true;
         self.status = format!(
             "imported {}: {}, {:.0} ms",
-            imported.source.file_name().map_or_else(
-                || crate::files::shown_path(&imported.source),
-                |name| crate::files::shown(name.to_string_lossy()),
-            ),
+            crate::files::shown_path(&imported.source),
             imported.report.summary(),
             imported.elapsed_ms,
         );
@@ -814,7 +811,7 @@ impl Hani {
 
         match crate::slicer::open(&slicer, &staged) {
             Ok(()) => {
-                self.status = format!("opened in {}", slicer.display());
+                self.status = format!("opened in {}", crate::files::shown_path(&slicer));
             }
             Err(why) => self.status = format!("could not open the slicer: {why}"),
         }
@@ -1290,7 +1287,8 @@ mod export_tests {
         let directory = Scratch::new("export-palette");
         let path = directory.join("painted.3mf");
         let mut app = app();
-        app.palette.slots[0].colour = "#123456".to_string();
+        app.palette.slots[0].colour =
+            crate::palette::SlotColour::read("#123456").expect("a colour");
         app.palette.slots[1].material = crate::palette::SlotText::clean("PETG").unwrap();
 
         app.export(ExportFormat::ThreeMf, &path);

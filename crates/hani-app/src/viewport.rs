@@ -338,6 +338,12 @@ impl SharedFrame {
         *self.camera.lock().expect("shared frame poisoned") = camera;
     }
 
+    /// The camera the renderer has been told to draw through.
+    #[cfg(test)]
+    pub fn camera_snapshot(&self) -> OrbitCamera {
+        *self.camera.lock().expect("shared frame poisoned")
+    }
+
     /// Hand over this frame's overlay geometry, taking the caller's buffer and
     /// giving back the previous one so neither side allocates.
     pub fn swap_overlay(&self, batch: &mut OverlayBatch) {

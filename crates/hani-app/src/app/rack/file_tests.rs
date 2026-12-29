@@ -44,7 +44,7 @@ fn files() -> Vec<String> {
 
 /// An empty rack's text.
 fn empty(name: &str) -> String {
-    Rack { name: name.to_string(), paints: Vec::new(), file: None }.to_text()
+    Rack { name: name.to_string(), paints: Vec::new(), file: None, owes: None }.to_text()
 }
 
 /// The names of the racks, as listed.
@@ -267,4 +267,43 @@ fn a_copy_deleted_leaves_the_rack_it_was_copied_from() {
     rack(&mut app, RackMessage::Deleted);
     assert_eq!(files(), ["Rack.rack"]);
     assert_eq!(names(&Hani::with_tablet(crate::tablet::Tablet::inert())), ["Rack"]);
+}
+
+/// What a failed write leaves unsaved is written with the next that does
+/// not fail, whatever that one is of, and only then are the words that the
+/// racks were not saved taken off the status line (issue 478).
+#[test]
+fn the_racks_not_saved_are_saved_with_the_next_and_the_words_go() {
+    plant("Inks.rack", &empty("Inks"));
+    plant("Skin.rack", &empty("Skin"));
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    let blocked = in_the_way("Inks.rack");
+    rack(&mut app, RackMessage::Added(black()));
+    let said = "the racks were not saved: Inks.rack: ";
+    assert!(app.status.starts_with(said), "{}", app.status);
+    // Which is in hand is written, and the rack is not saved for that.
+    rack(&mut app, RackMessage::Chosen(1));
+    assert!(app.status.starts_with(said), "{}", app.status);
+    rack(&mut app, RackMessage::Searching);
+    assert!(app.status.starts_with(said), "nothing was written: {}", app.status);
+    drop(blocked);
+    rack(&mut app, RackMessage::Chosen(0));
+    assert_eq!(app.status, "");
+    assert!(read("Inks.rack").is_some_and(|text| text.contains("Black")), "it is lost");
+
+    // And a rename, whose old file goes with it.
+    let blocked = in_the_way("Bones.rack");
+    rack(&mut app, RackMessage::Renamed("Bones".to_string()));
+    assert_eq!(files().iter().filter(|file| is_rack_file(file)).count(), 2);
+    drop(blocked);
+    rack(&mut app, RackMessage::Chosen(1));
+    assert_eq!((app.status.as_str(), files()), ("", vec!["Bones.rack".into(), "Skin.rack".into()]));
+
+    // Another's words are not taken away.
+    let blocked = in_the_way("Skin.rack");
+    rack(&mut app, RackMessage::Added(black()));
+    drop(blocked);
+    app.status = "saved".to_string();
+    rack(&mut app, RackMessage::Chosen(0));
+    assert_eq!(app.status, "saved");
 }
