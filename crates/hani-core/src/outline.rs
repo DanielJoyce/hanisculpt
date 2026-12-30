@@ -554,9 +554,9 @@ mod tests {
                     let off = piece.windows(2)
                         .map(|pair| distance_to_segment(p, pair[0], pair[1]))
                         .fold(f32::INFINITY, f32::min);
-                    // A hundredth of a pixel over, for the rounding of a
+                    // A thousandth of a pixel over, for the rounding of a
                     // point some hundreds of pixels from the origin.
-                    prop_assert!(off <= 0.25 + 0.01 + 2e-6 * p.length() * 100.0,
+                    prop_assert!(off <= 0.25 + 1.0e-3,
                         "segment {}: the curve is {} px off its flattening", index, off);
                 }
             }

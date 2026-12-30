@@ -1051,6 +1051,7 @@ impl Hani {
     /// is upstream's stamp, called and not copied. See the module
     /// documentation.
     pub(super) fn stamp_field(&mut self, brush: Brush, stamp: &Stamp) {
+        let widest = brush.radius;
         let brush = self.studio.sized(brush, stamp.pressure);
         // Shift is Smooth, and not the brush in hand with its amounts and
         // the picture across its tip.
@@ -1076,6 +1077,7 @@ impl Hani {
                     pattern: brush.pattern,
                 };
                 if one_layer {
+                    self.studio.layer.up_to(widest);
                     compound.lay_symmetric(
                         volume,
                         stamp,

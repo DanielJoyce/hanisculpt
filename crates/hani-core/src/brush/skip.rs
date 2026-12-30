@@ -16,20 +16,20 @@
 //!    kills the write, so nothing can reach in.
 //! 2. A brick out of the stamp's reach from the nearer end of its step is
 //!    left out: a voxel out of reach gets its own value back.
-//! 3. A brick a layer has covered is done in full, so that every stamp that
-//!    reaches a voxel of it gives the voxel its weight: a layer writes a
-//!    voxel only where a stamp gives it more than any stamp before it. With
-//!    the plane rule it narrowed how often a layer's field left its oracle's
-//!    (528 of 1,152 probe strokes differed without it, 366 with it). The
-//!    plane rule is not a layer's now, and no stroke tested since depends on
-//!    this one: it is kept, as the safe side, until it is shown dead or
-//!    needed (the review of issue 438 left that open).
-//! 4. A brick holding an end of the band that the brush leaves alone is done
+//! 3. A brick holding an end of the band that the brush leaves alone is done
 //!    only near its different neighbours.
-//! 5. A brick holding one value, of a brush that does nothing but blend
+//! 4. A brick holding one value, of a brush that does nothing but blend
 //!    toward a plane, is left out where the plane is beyond that value
 //!    across the whole brick ([`blend_toward_plane_clamps_back`]). Not for
 //!    a layer (`compound/layer.rs` says why).
+//!
+//! A layer writes a voxel only where a stamp gives it more than any stamp
+//! before it, so a voxel left out is one whose weight is not kept: its rule 3
+//! is asked with how far ANY stamp of the stroke reads, and not this one
+//! (`near` in `compound/layer.rs`). It had a rule of its own besides, that a
+//! brick it had covered was done in full. That could not do what it was for,
+//! since the voxels left out were left out before the brick was covered, and
+//! no stroke of `skip_both_ways_tests.rs` differed without it (issue 565).
 //!
 //! Each rule holds for any weight in `0..=1`, so a mask that scales the
 //! weight leaves every one of them true. What a brush leaves alone is asked
@@ -39,7 +39,7 @@
 use contracts::debug_requires;
 use glam::Vec3;
 
-use crate::brick::{BrickCoord, INSIDE, OUTSIDE};
+use crate::brick::{INSIDE, OUTSIDE};
 use crate::mask::PROTECTED;
 use crate::volume::{BrickPreview, BrickVerdict, Settled};
 
@@ -83,7 +83,7 @@ pub(super) struct Plane {
 
 /// What one stamp's verdict on a brick is made from.
 #[derive(Clone, Copy)]
-pub(super) struct Stamped<'a> {
+pub(super) struct Stamped {
     /// [`Skipping::Off`] takes every brick whole: what the skipping is held
     /// to by its tests.
     pub skipping: Skipping,
@@ -96,11 +96,11 @@ pub(super) struct Stamped<'a> {
     pub alone: Alone,
     /// See [`Plane`].
     pub plane: Option<Plane>,
-    /// Whether the stroke has covered a brick already, for a layer.
-    pub covered: Option<&'a (dyn Fn(BrickCoord) -> bool + Sync)>,
+    /// Whether it is a stamp of a layer.
+    pub layer: bool,
 }
 
-impl Stamped<'_> {
+impl Stamped {
     /// The verdict on one brick: see the module documentation.
     #[debug_requires(self.voxel_size > 0.0, "a voxel has a size")]
     pub fn of(&self, preview: &BrickPreview) -> BrickVerdict {
@@ -121,9 +121,6 @@ impl Stamped<'_> {
         let [one, other] = self.ends;
         if off(one).min(off(other)) >= self.reach {
             return BrickVerdict::Skip;
-        }
-        if self.covered.is_some_and(|covered| covered(preview.coord)) {
-            return BrickVerdict::Whole;
         }
         match preview.uniform {
             Some(value) if self.alone.leaves(value) => BrickVerdict::OnlyNearDifferentNeighbours,
@@ -155,11 +152,11 @@ impl Stamped<'_> {
     /// Nothing with the skipping off, and nothing for a layer, whose bricks
     /// are not all the field it reads from.
     #[debug_requires(
-        self.covered.is_some() || self.ends[0] == self.ends[1],
+        self.layer || self.ends[0] == self.ends[1],
         "a stamp set down once has one centre"
     )]
     pub fn settled(&self) -> Settled {
-        if self.skipping == Skipping::Off || self.covered.is_some() {
+        if self.skipping == Skipping::Off || self.layer {
             return Settled::NONE;
         }
         Settled::ends(self.alone.inside, self.alone.outside).inside_ball(self.ends[0], self.reach)
@@ -219,6 +216,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::brick::BrickCoord;
     use crate::mask::UNMASKED;
 
     /// The brick at the lattice's origin: voxels 0 to 31 on each axis, a
@@ -235,7 +233,7 @@ mod tests {
 
     /// A stamp in the middle of [`brick`], reaching past every side of it,
     /// that leaves the inside alone.
-    fn stamp() -> Stamped<'static> {
+    fn stamp() -> Stamped {
         let middle = Vec3::splat(15.5);
         Stamped {
             skipping: Skipping::On,
@@ -244,7 +242,7 @@ mod tests {
             reach: 40.0,
             alone: Alone { inside: true, outside: false },
             plane: None,
-            covered: None,
+            layer: false,
         }
     }
 
@@ -279,19 +277,17 @@ mod tests {
         assert_eq!(line.of(&brick(None, UNMASKED)), BrickVerdict::Whole);
     }
 
+    /// A layer is told of a brick what any brush is, and claims no voxel: its
+    /// bricks are not all the field it reads from.
     #[test]
-    fn a_brick_a_layer_has_covered_is_whole_even_where_it_would_be_left_alone() {
-        let covered = |_: BrickCoord| true;
-        let layer = Stamped { covered: Some(&covered), ..stamp() };
-        assert_eq!(layer.of(&brick(Some(INSIDE), UNMASKED)), BrickVerdict::Whole);
-        assert_eq!(layer.of(&brick(None, PROTECTED)), BrickVerdict::Skip);
-        let not_yet = |_: BrickCoord| false;
-        let layer = Stamped { covered: Some(&not_yet), ..stamp() };
-        assert_eq!(
-            layer.of(&brick(Some(INSIDE), UNMASKED)),
-            BrickVerdict::OnlyNearDifferentNeighbours
-        );
+    fn a_layer_leaves_out_bricks_and_claims_no_voxel() {
+        let layer = Stamped { layer: true, ..stamp() };
+        for uniform in [Some(INSIDE), Some(OUTSIDE), None] {
+            let brick = brick(uniform, UNMASKED);
+            assert_eq!(layer.of(&brick), stamp().of(&brick));
+        }
         assert_eq!(layer.settled(), Settled::NONE);
+        assert_ne!(stamp().settled(), Settled::NONE);
     }
 
     #[test]

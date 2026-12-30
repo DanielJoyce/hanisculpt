@@ -2364,6 +2364,7 @@ mod tests {
             presses in 1_usize..=3,
             mirrors in 0_u8..8,
             elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            white in any::<bool>(),
         ) {
             const BALL: f32 = 14.0;
             let out = Vec3::from(out);
@@ -2432,8 +2433,14 @@ mod tests {
                     height: sizes[0] * shares[0],
                 }));
             }
-            let rivet = Alpha::built_in(BuiltIn::Rivet);
-            both_ways(make, &rivet, &steps, symmetry, "a press on a body");
+            // White to its very edges by turns: a rivet is black from 0.85 of
+            // its half side, and hides a bound that is short by less.
+            let image = if white {
+                Alpha::from_heights(2, 2, &[1.0; 4]).expect("a square of heights")
+            } else {
+                Alpha::built_in(BuiltIn::Rivet)
+            };
+            both_ways(make, &image, &steps, symmetry, "a press on a body");
         }
     }
 
@@ -2504,6 +2511,51 @@ mod tests {
             prop_assert!(prism.over(lo, hi, VOXEL), "{voxel} of {lo} to {hi}");
             let line = prism.along_line(voxel - IVec3::X * place, VOXEL);
             prop_assert!(line & (1 << place) != 0, "{voxel}, {place} along {line:032b}");
+            let (least, most) = swept(&prism, lo, hi, VOXEL);
+            prop_assert!(
+                voxel.cmpge(least).all() && voxel.cmple(most).all(),
+                "{voxel} is not in what is swept, {least} to {most}"
+            );
+        }
+
+        /// Everything a press writes is in the box it asks for, and what each
+        /// reads in the copy as it is padded: asked of the arithmetic, up to the
+        /// corners of the square, since a box that is short is short for the
+        /// press that visits all of it as well, and the presses above compare
+        /// the two. At `at` across the square and up it, and at `up` of the way
+        /// from where the shift comes to nothing to a band over the top.
+        #[test]
+        fn what_a_press_writes_and_reads_is_in_what_it_asks_for(
+            at in (-1.0_f32..=1.0, -1.0_f32..=1.0),
+            up in 0.0_f32..=1.0,
+            normal in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            radius in 0.5_f32..20.0,
+            height in -10.0_f32..10.0,
+            voxel in (-40_i32..40, -40_i32..40, -40_i32..40),
+            level in 0.0_f32..=1.0,
+        ) {
+            let normal = Vec3::from(normal);
+            prop_assume!(normal.length() > 0.2);
+            let normal = normal.normalize();
+            let band = (NARROW_BAND + 1.0) * VOXEL;
+            let depth = depth_of(height, VOXEL);
+            prop_assert!(near(-depth, height, band, VOXEL) < 1.0e-5, "shifted at {depth} deep");
+
+            // Down to where nothing is shifted, up to a band over the top.
+            let along = -depth + up * (depth + height.max(0.0) + band);
+            let off = Vec3::new(at.0 * radius, at.1 * radius, along).length();
+            let reach = reach_of(radius, height.abs(), VOXEL);
+            prop_assert!(off <= reach, "{off} from the middle, and the box is {reach}");
+
+            // The eight voxels a read is made of, as the copy is asked for them.
+            let voxel = IVec3::from(voxel);
+            let from = voxel.as_vec3() - normal * (height * level / VOXEL);
+            let low = from.floor().as_ivec3();
+            let reads = IVec3::splat(reads_of(height.abs(), VOXEL));
+            prop_assert!(
+                low.cmpge(voxel - reads).all() && (low + 1).cmple(voxel + reads).all(),
+                "{voxel} reads at {from}, past {reads}"
+            );
         }
     }
 

@@ -4,7 +4,7 @@
 //! of the three roads that ask it: a stroke with the skipping on leaves the
 //! field, to the bit, that the same stroke leaves with [`Skipping::Off`],
 //! which takes every brick whole. Under four symmetries, four masks, the
-//! nine mixes of actions of a compound brush, and strokes whose stamps sit
+//! ten mixes of actions of a compound brush, and strokes whose stamps sit
 //! on brick borders, where the verdict's reach is decided. Lifted from the
 //! review of pull request 552, whose probe found the compound and the layer
 //! held to nothing but their own count of bricks skipped.
@@ -41,8 +41,8 @@ enum Road {
 }
 
 /// The mixes of actions a compound brush and a layer are drawn from: the
-/// five that are a classic brush, and four that mix.
-fn actions() -> [Actions; 9] {
+/// five that are a classic brush, a gather, and four that mix.
+fn actions() -> [Actions; 10] {
     [
         Actions::DRAW,
         Actions::CLAY,
@@ -50,6 +50,7 @@ fn actions() -> [Actions; 9] {
         Actions::INFLATE,
         Actions::FLATTEN,
         Actions::PINCH,
+        Actions::GATHER,
         Actions { smooth: 0.5, ..Actions::DRAW },
         Actions { inflate: -0.5, ..Actions::default() },
         Actions { level: 0.5, inflate: 0.3, ..Actions::default() },
@@ -125,7 +126,9 @@ fn symmetries(road: Road) -> [(&'static str, Symmetry, Vec3, usize); 4] {
 
 /// `stamps` stamps over the ball, each with one coordinate put on a brick border
 /// or within half a voxel of one. The step between them is drawn too, so
-/// that a layer's line starts some way from where each stamp is.
+/// that a layer's line starts some way from where each stamp is; and so are
+/// how hard each presses and how far it leans off the surface, as a pen's
+/// do, so that a weak stamp comes after a strong one and the other way about.
 fn path(noise: &mut Noise, direction: BrushDirection, stamps: usize) -> Vec<Stamp> {
     let theta = noise.below(628) as f32 / 100.0;
     let phi = noise.below(300) as f32 / 100.0 - 1.5;
@@ -139,18 +142,24 @@ fn path(noise: &mut Noise, direction: BrushDirection, stamps: usize) -> Vec<Stam
             let axis = noise.below(3);
             let border = (centre[axis] / BRICK_DIM as f32).round() * BRICK_DIM as f32;
             centre[axis] = border + [-0.5, -0.01, 0.0, 0.01, 0.5][noise.below(5)];
-            Stamp::new(centre, towards, direction)
-                .with_tangent(towards.cross(Vec3::Y).normalize_or(Vec3::X))
+            let mut lean = || noise.below(81) as f32 / 100.0 - 0.4;
+            let normal = (towards + Vec3::new(lean(), lean(), lean())).normalize();
+            let mut stamp = Stamp::new(centre, normal, direction)
+                .with_tangent(normal.cross(Vec3::Y).normalize_or(Vec3::X));
+            stamp.pressure = [0.1, 0.3, 0.6, 1.0][noise.below(4)];
+            stamp
         })
         .collect()
 }
 
 /// One stroke down `road`, drawn from `seed`, on a copy of `ball`: the field
-/// it leaves, and how many bricks its stamps skipped.
+/// it leaves, and how many bricks its stamps skipped. `actions` is what a
+/// compound brush or a layer does.
 fn stroke(
     road: Road,
     ball: &Volume,
     seed: u64,
+    actions: Actions,
     (symmetry, centre, stamps): (Symmetry, Vec3, usize),
     skipping: Skipping,
 ) -> (Volume, usize) {
@@ -192,7 +201,7 @@ fn stroke(
         }
         Road::Compound | Road::Layer => {
             let compound = Compound {
-                actions: actions()[noise.below(9)],
+                actions,
                 radius,
                 strength: 0.6,
                 profile: Profile::default(),
@@ -239,6 +248,8 @@ fn stroke(
 fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
     let mut differ = Vec::new();
     let mut skipped = 0;
+    // Each mix in turn, so that a road's strokes meet all of them.
+    let mut mixes = actions().into_iter().cycle();
     // Made once: masking a ball is half a million writes.
     let balls: [Volume; 4] = std::array::from_fn(ball);
     for (way, (name, symmetry, centre, stamps)) in symmetries(road).into_iter().enumerate() {
@@ -246,11 +257,14 @@ fn the_verdict_leaves_the_field_its_oracle_leaves(road: Road) {
             for case in 0..strokes(road) {
                 let seed = (case + way as u64 * strokes(road)) * 7919 + masking as u64 * 31 + 1;
                 let under = (symmetry, centre, stamps);
-                let on = stroke(road, ball, seed, under, Skipping::On);
-                let off = stroke(road, ball, seed, under, Skipping::Off);
+                let actions = mixes.next().expect("a cycle has no end");
+                let on = stroke(road, ball, seed, actions, under, Skipping::On);
+                let off = stroke(road, ball, seed, actions, under, Skipping::Off);
                 skipped += on.1;
                 if !same_field(&on.0, &off.0) {
-                    differ.push(format!("{road:?}, {name}, mask {masking}, seed {seed}"));
+                    differ.push(format!(
+                        "{road:?}, {name}, mask {masking}, seed {seed}, {actions:?}"
+                    ));
                 }
             }
         }
@@ -277,6 +291,95 @@ fn the_verdict_leaves_the_field_its_oracle_leaves_under_a_compound() {
 #[test]
 fn the_verdict_leaves_the_field_its_oracle_leaves_under_a_layer() {
     the_verdict_leaves_the_field_its_oracle_leaves(Road::Layer);
+}
+
+/// Stamps of a compound brush and of its layer by a flat surface with bricks
+/// of one value on either side of it, leaning any way, light and hard, under
+/// a brush of up to forty voxels: the ball above has hardly a brick that is
+/// all of one value and near enough to a stamp to be done in part.
+#[test]
+fn the_verdict_leaves_the_field_its_oracle_leaves_by_a_flat_surface() {
+    use super::classic::skipping_tests::slab;
+
+    let press = |road: Road, actions: Actions, seed: u64, skipping: Skipping| {
+        let mut noise = Noise::seeded(seed);
+        // The surface within the band of a brick's face, on either side.
+        let surface = 3.0 * BRICK_DIM as f32 + noise.below(60) as f32 / 10.0 - 3.0;
+        let mut volume = slab(surface);
+        let direction =
+            if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
+        let compound = Compound {
+            actions,
+            radius: 10.0 + noise.below(31) as f32,
+            strength: 1.0,
+            profile: Profile { plateau: noise.below(2) as f32 * 0.6, ..Profile::default() },
+            pattern: Pattern::default(),
+        };
+        let mut layer = Layer::new();
+        layer.begin(noise.below(2) == 0);
+        layer.up_to(compound.radius);
+        let mut scratch = BrushScratch::new();
+        let mut skipped = 0;
+        volume.begin_stroke();
+        for _ in 0..3 {
+            let mut lean = || noise.below(201) as f32 / 100.0 - 1.0;
+            let normal = Vec3::new(lean(), lean(), lean()).normalize_or(Vec3::X);
+            let centre = Vec3::new(surface, 112.0 + lean() * 6.0, 112.0 + lean() * 6.0);
+            let mut stamp =
+                Stamp::new(centre, normal, direction).with_tangent(normal.any_orthonormal_vector());
+            stamp.pressure = [0.1, 0.25, 0.5, 1.0][noise.below(4)];
+            // A pen can say how wide each stamp is as well.
+            let share = [0.4, 1.0, 1.0, 1.0][noise.below(4)];
+            let compound = Compound { radius: compound.radius * share, ..compound };
+            let (off, middle) = (Symmetry::OFF, Vec3::ZERO);
+            if road == Road::Layer {
+                compound.lay_symmetric_where(
+                    &mut volume,
+                    &stamp,
+                    None,
+                    off,
+                    middle,
+                    &mut layer,
+                    &mut scratch,
+                    skipping,
+                );
+            } else {
+                compound.apply_symmetric_where(
+                    &mut volume,
+                    &stamp,
+                    None,
+                    off,
+                    middle,
+                    &mut scratch,
+                    skipping,
+                );
+            }
+            skipped += volume.last_plan().bricks_skipped;
+        }
+        scratch.finish_frame(&mut volume);
+        volume.end_stroke();
+        (volume, skipped)
+    };
+    let mut differ = Vec::new();
+    let mut skipped = 0;
+    for road in [Road::Compound, Road::Layer] {
+        for (mix, actions) in actions().into_iter().enumerate() {
+            let seed = 1 + mix as u64 * 7919;
+            let on = press(road, actions, seed, Skipping::On);
+            let off = press(road, actions, seed, Skipping::Off);
+            skipped += on.1;
+            if !same_field(&on.0, &off.0) {
+                differ.push(format!("{road:?}, {actions:?}, seed {seed}"));
+            }
+        }
+    }
+    assert!(skipped > 0, "no brick was skipped, so nothing was held");
+    assert!(
+        differ.is_empty(),
+        "{} strokes left a different field with the skipping on:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
 }
 
 /// Two dabs of a layer that levels, by a flat surface with empty bricks
@@ -355,4 +458,64 @@ fn a_layer_that_levels_leaves_the_field_its_oracle_leaves_by_a_flat_surface() {
         differ.len(),
         differ.join("\n")
     );
+}
+
+/// A stamp of a layer pressed harder than the one before it, and a wider one
+/// after a narrow one, as a pen that sizes its stamps by the pressure sets
+/// them down: the brick past the surface is empty, and the first stamp left
+/// out what was too far into it for it to reach. The second reads from
+/// further, and wrote there under the weight the first had given.
+#[test]
+fn a_layer_whose_stamps_grow_wider_or_harder_leaves_the_field_its_oracle_leaves() {
+    use super::classic::skipping_tests::slab;
+
+    const SURFACE: f32 = 3.0 * BRICK_DIM as f32 - 3.5;
+    let lay = |actions: Actions, first: (f32, f32), apart: f32, skipping: Skipping| {
+        let mut volume = slab(SURFACE);
+        let mut layer = Layer::new();
+        layer.begin(false);
+        layer.up_to(40.0);
+        let mut scratch = BrushScratch::new();
+        let mut skipped = 0;
+        volume.begin_stroke();
+        for ((radius, pressure), off) in [(first, 0.0), ((40.0, 1.0), apart)] {
+            let compound = Compound {
+                actions,
+                radius,
+                strength: 1.0,
+                profile: Profile::default(),
+                pattern: Pattern::default(),
+            };
+            let centre = Vec3::new(SURFACE, 112.0 + off, 112.0);
+            let mut stamp = Stamp::new(centre, Vec3::X, BrushDirection::Add).with_tangent(Vec3::Y);
+            stamp.pressure = pressure;
+            compound.lay_symmetric_where(
+                &mut volume,
+                &stamp,
+                None,
+                Symmetry::OFF,
+                Vec3::ZERO,
+                &mut layer,
+                &mut scratch,
+                skipping,
+            );
+            skipped += volume.last_plan().bricks_skipped;
+        }
+        volume.end_stroke();
+        (volume, skipped)
+    };
+    for (name, actions) in
+        [("draw", Actions::DRAW), ("smooth draw", Actions { smooth: 0.5, ..Actions::DRAW })]
+    {
+        for (first, aparts) in
+            [((10.0, 0.5), [18.0, 22.0, 26.0]), ((40.0, 0.3), [26.0, 30.0, 34.0])]
+        {
+            for apart in aparts {
+                let on = lay(actions, first, apart, Skipping::On);
+                let off = lay(actions, first, apart, Skipping::Off);
+                assert!(on.1 > 0, "no brick was skipped, so nothing was held");
+                assert!(same_field(&on.0, &off.0), "{name} from {first:?}, {apart} voxels apart");
+            }
+        }
+    }
 }
