@@ -1466,4 +1466,22 @@ mod tests {
         layers(&mut app, LayersMessage::Opacity(0, 0.5));
         assert!(app.unsaved && app.history.revision() != revision, "a change was not kept");
     }
+
+    /// Metal and Chrome, greyed, say which of the two reasons it is: Chrome
+    /// for want of Metal, and both on a Varnish layer.
+    #[test]
+    fn greyed_metal_and_chrome_say_why() {
+        let mut app = app();
+        let said = |app: &Hani| {
+            let greyed = crate::ui::greyed_tips_drawn_by(|| app.layers_panel());
+            let of = |start: &str| greyed.iter().find(|one| one.name.starts_with(start));
+            ["The layer's paint is metal", "The layer's metal is a mirror"]
+                .map(|start| of(start).map(|one| one.why))
+        };
+        assert_eq!(said(&app), [None, Some(NO_METAL_TO_MIRROR)]);
+        layers(&mut app, LayersMessage::Metal(0, true));
+        assert_eq!(said(&app), [None, None]);
+        layers(&mut app, LayersMessage::Blended(0, Blend::Varnish));
+        assert_eq!(said(&app), [Some(VARNISH_IS_ITS_FINISH); 2]);
+    }
 }
