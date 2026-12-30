@@ -21,7 +21,7 @@
 //! | the finish held | `a + u(1 - a)` | `g(1 - a)` |
 //! | the finish gathering, or a first one | as it was | `a + g(1 - a)` |
 //! | a third finish | as it was | the larger of `a`, of it, and `g(1 - a)` of the second |
-//! | an eraser | `u(1 - a)` | `g(1 - a)` |
+//! | an eraser | `u(1 - a)` | nothing |
 //!
 //! and the voxel turns when what is gathered of what was laid is at least
 //! `u(1 - g)`, to a coverage of `g + u(1 - g)`. One pass over a voxel with
@@ -147,21 +147,21 @@ impl Varnished {
     }
 
     /// What `before` holds once `a` of a coat is taken off it, or `None`
-    /// where it holds no finish. Bare at less than half a 255th, which is
-    /// not to be seen.
+    /// where it holds no finish. What had gathered goes at once: it is not to
+    /// be seen, and while it is there the coverage is a byte, off which a
+    /// light eraser takes nothing. Bare at less than half a 255th, which is
+    /// not to be seen either.
     #[debug_requires((0.0..=1.0).contains(&a), "a share of a coat")]
     pub(crate) fn erased(before: Rgba, a: f32) -> Option<Rgba> {
         if a <= 0.0 {
             return Some(super::field::stored(before));
         }
         let was = Self::read(before)?;
-        let left = |share: f32| share * (1.0 - a);
-        let gathering = was.gathering.map(|(second, share)| (second, left(share)));
-        let coverage = left(was.coverage);
+        let coverage = was.coverage * (1.0 - a);
         if coverage * 255.0 < 0.5 {
             return Some(BARE);
         }
-        Some(Self { coverage, gathering, ..was }.bytes())
+        Some(Self { coverage, gathering: None, ..was }.bytes())
     }
 }
 
@@ -278,8 +278,9 @@ mod tests {
     }
 
     /// The finish held, laid again, wears down what gathered over it; a
-    /// third takes the place when there is more of it; an eraser takes both
-    /// off and leaves the finish what it is.
+    /// third takes the place when there is more of it; an eraser takes it off
+    /// and leaves the finish what it is, and goes on taking that off however
+    /// lightly it goes (found in review: it stuck where gloss had gathered).
     #[test]
     fn what_has_gathered_gives_way() {
         let light = after(Finish::Matte.coat(200), Finish::Gloss, 3, 0.1);
@@ -298,8 +299,14 @@ mod tests {
 
         let erased = Varnished::erased(light, 0.5).expect("a finish");
         assert_eq!((Finish::held(erased), erased[3]), (Some(Finish::Matte), 100));
-        assert!((share(erased).unwrap().1 - gathered * 0.5).abs() < 1e-3);
+        assert_eq!(share(erased), None, "the eraser left what had gathered");
         assert_eq!(Varnished::erased(light, 1.0), Some(BARE));
+        let mut rubbed = light;
+        for _ in 0..1000 {
+            rubbed = Varnished::erased(rubbed, 0.001).unwrap_or(BARE);
+        }
+        // 200 e^-1, by arithmetic.
+        assert!(rubbed[3].abs_diff(74) <= 1, "a light eraser left {rubbed:?}");
     }
 
     proptest! {
