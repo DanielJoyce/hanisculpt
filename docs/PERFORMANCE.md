@@ -2636,7 +2636,7 @@ mirror's stamp was held to a copy of its own, since that is what can be
 set down, so a move held at its largest was a third of a second for every
 stamp. The reviewer measured it in release, and it is seconds. Now the
 stamps of all the mirrors **together** are held to what one copy holds
-(`Hani::drapes`, `app/adding.rs`: each stamp's copy counted in samples,
+(`Fit::on`, `app/adding/fit.rs`: each stamp's copy counted in samples,
 `Draped::samples`, and summed against `region::MAX_SAMPLES`). With no
 symmetry that is one stamp against one copy, and nothing changes.
 
@@ -4223,16 +4223,64 @@ the map while the pointer moves, set down once on release. One map at its
 largest is at about 30 ms without it, and what is drawn is what will be
 set down.
 
-**Not done.** With three mirrors or more a move is 50 to 210 ms: the
-surface of many maps, and finding the size, 11 to 41 ms of it. The bound
-on the size is the same 67 million voxels, though nothing is copied now
-that would need it: it bounds what a move costs. The size is found since
-issue 282 by walking up sizes a fiftieth apart instead of halving: at the
-largest on the test model 7.4 to 9.2 ms a move, where it was 7.1 to 7.6
-(`what_a_move_of_a_map_costs`, release, 4 processors, one run each). A map that leans far past its square has a
-finest level of up to 256 MB (arithmetic), which is kept until the library
-is read again; one that leans no further than its own half-width, about
-27 MB, and the Stud's is about 4.
+**Not done.** With three mirrors or more a move is most of a tenth of a second
+or more, in the surface of many maps. The bound on the size is the same 67
+million voxels, though nothing is copied now that would need it: it bounds what
+a move costs. A map that leans far past its square has a finest level of up to
+256 MB (arithmetic), which is kept until the library is read again; one that
+leans no further than its own half-width, about 27 MB, and the Stud's is about
+4.
+
+### The size a map is held at (2026-12-30, issue 282)
+
+The size is found by walking up sizes a fiftieth apart to the first that does
+not fit, and no longer by halving, which jumped over a hole. Every size below
+has to be known to fit, since a smaller one may not where a larger does: walked
+as it is told, that is 60 to 200 measurements of the ground a move. Three things
+make it cost what the halving did (`app/adding/fit.rs`), and a test holds the
+answer to that of every size measured in turn, to the bit:
+
+- What fits on the worst ground there can be is known without measuring any,
+  and is halved toward (`Heights::worst`).
+- What fits with the ground as high as it is and as deep as it could be needs
+  only the points of the square that are inside the body, and one read for each
+  of the rest (`Heights::under_at_worst`). It settles nearly every size left.
+- The mirrors are measured across the cores.
+
+**Measured** with `what_finding_the_size_costs` (`app/adding/fit.rs`), release,
+4 processors, load 2.2, the least of five, on a ball of radius 60 voxels. Before
+is the halving, with the mirrors across the cores as they are now: it was one
+after another, so what is gained there does not show. Milliseconds, Stud / Horn
+/ Shingle:
+
+| | Half, voxels | | Halving | Walking up |
+|---|---:|---|---:|---:|
+| No symmetry | 64 | fits | 0.5 / 0.5 / 0.5 | 0.5 / 0.5 / 0.5 |
+| | 128 | fits | 1.0 / 1.0 / 1.0 | 1.3 / 1.3 / 1.2 |
+| | 200 | held | 15.9 / 14.9 / 15.3 | 10.3 / 10.2 / 9.8 |
+| Three mirrors | 32 | fits | 1.4 / 1.3 / 1.3 | 1.6 / 1.6 / 1.6 |
+| | 64 | fits | 4.4 / 4.3 / 4.4 | 6.5 / 6.6 / 6.0 |
+| | 200 | held | 52.8 / 52.3 / 57.7 | 35.4 / 45.0 / 44.1 |
+| Sixteen copies | 32 | fits | 2.3 / 2.3 / 2.3 | 2.5 / 2.5 / 2.5 |
+| | 200 | held | 64.1 / 65.2 / 73.6 | 50.7 / 51.5 / 64.4 |
+| Sixteen copies and three mirrors | 32 | fits | 11.4 / 11.3 / 11.3 | 73.6 / 62.4 / 26.4 |
+| | 200 | held | 116.3 / 116.8 / 131.4 | 159.7 / 165.3 / 167.1 |
+
+**Dropped:** the sizes across the cores as well as the mirrors, all of them at
+once. With three mirrors at 64 it was 43 ms, since every size was still
+measured. **Not done:** sixteen copies and three mirrors, 64 stamps.
+
+### What hangs past an end is taken off (2026-12-30, issue 719)
+
+A bump of a map that lies wholly past the end of the model is joined to
+nothing, and the release takes it off (`solid/loose.rs`): it spreads from the
+model through the solid the map wrote, a line of 32 voxels at a time as the bits
+of a word. It first looked at the spread of every line's 27 neighbours, copied.
+Now it spreads along X, then Z, then Y, each line once and borrowed, and puts
+back only the voxels that are marked: over fewer voxels, for the same answer. A
+map of grains, release, before and after under the same load: 6.4 to **1.2** ms
+at 32 voxels from its middle to its edge, 14.7 to **3.6** at 64, 54.6 to **13**
+at 128.
 
 ### A map over the end of a model (2026-12-24, issue 707)
 

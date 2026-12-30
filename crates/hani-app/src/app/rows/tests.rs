@@ -695,8 +695,9 @@ fn over_a_cube(half: f32) -> Hani {
 
 /// Issue 294: a row over the edges of a cube presses each place once. It rises
 /// no more than a stamp's height above what the same row raises on a flat
-/// face (read off the body's box, a voxel out at each end), however many moves come to a frame. These are rows that
-/// raised 16 to 43 mm before, found among 360 single ones.
+/// face (read off the body's box, a voxel out at each end), however many moves
+/// come to a frame. These are rows that raised 16 to 43 mm before, found among
+/// 360 single ones.
 #[test]
 fn a_row_across_an_edge_does_not_climb_its_own_stamps() {
     // The view tilted by `tilt`, a row `length` pixels long running `way`
