@@ -1585,10 +1585,9 @@ impl Document {
     /// body `id` within `far`.
     ///
     /// The march ends at the nearest hit so far: a body behind it cannot win,
-    /// and the march is the expensive part. It ends `A_TIE` of a voxel short
-    /// of it, so that where two bodies have one surface, as a copy has with
-    /// what it was made from, the first asked keeps it and rounding does not
-    /// choose.
+    /// and the march is the expensive part. It ends a little short of it, so
+    /// that where two bodies have one surface, as a copy has with what it was
+    /// made from, the first asked keeps it and rounding does not choose.
     pub fn nearer(
         &self,
         best: Option<(NodeId, Hit)>,
@@ -1597,11 +1596,18 @@ impl Document {
         direction: Vec3,
         far: f32,
     ) -> Option<(NodeId, Hit)> {
-        /// Of a voxel: more than two marches to one surface differ by.
+        /// Of a voxel, straight into the surface: more than two marches to it
+        /// differ by, with the rounding of the distance beside it.
         const A_TIE: f32 = 0.02;
+        /// The least slope a ray is taken to meet a surface at: along one it
+        /// skims, what is little into the surface is much along the ray.
+        const LEAST_SLOPE: f32 = 0.02;
         let Some(node) = self.node(id) else { return best };
         let voxel = node.volume().map_or(0.0, Volume::voxel_size);
-        let reach = best.map_or(far, |(_, hit)| hit.distance - A_TIE * voxel);
+        let reach = best.map_or(far, |(_, hit)| {
+            let into = A_TIE * voxel + 2.0 * f32::EPSILON * hit.distance;
+            hit.distance - into / hit.normal.dot(direction).abs().max(LEAST_SLOPE)
+        });
         self.march(node, origin, direction, reach).map(|hit| (id, hit)).or(best)
     }
 
@@ -4191,6 +4197,41 @@ mod tests {
             let picked = doc.pick(from, Vec3::NEG_Z, 1000.0, &all_shown(&doc));
             assert_eq!(picked.map(|(body, _)| body), Some(first), "from {from}");
         }
+    }
+
+    /// And where the ray skims it, from far off and at a fine voxel, where
+    /// rounding along the ray is the most.
+    #[test]
+    fn a_shared_surface_skimmed_from_far_off_is_the_first_one_s() {
+        const RADIUS: f32 = 1.2;
+        let mut ball = Volume::new(0.03);
+        ball.seed_sphere(Vec3::ZERO, RADIUS);
+        // With a speck added to one side, so that its box is another and its
+        // march begins elsewhere.
+        let mut copy = ball.shape_only();
+        copy.seed_sphere(Vec3::splat(3.0), 0.06);
+        let mut doc = Document::from_volume(ball);
+        let first = doc.active();
+        doc.add_body("Copy", copy);
+        let shown = all_shown(&doc);
+        let mut met = 0;
+        for step in 0..4000 {
+            let turn = step as f32;
+            // Down through a point of the ball, up to 3 degrees off its skin.
+            let up = Vec3::new(turn.cos(), (turn * 0.37).sin(), (turn * 0.61).cos()).normalize();
+            let side = up.any_orthonormal_vector();
+            let slope = 0.002 + 0.05 * step as f32 / 4000.0;
+            let along = (side - up * slope).normalize();
+            let from = up * RADIUS - along * 500.0;
+            // A ray that by rounding misses the first alone is no tie.
+            if doc.pick_body(first, from, along, 1000.0).is_none() {
+                continue;
+            }
+            let picked = doc.pick(from, along, 1000.0, &shown);
+            met += 1;
+            assert_eq!(picked.map(|(body, _)| body), Some(first), "from {from} along {along}");
+        }
+        assert!(met > 2000, "{met} rays met the ball");
     }
 
     /// Hiding is a draw-time skip, so a hidden body is not on screen -- and a
