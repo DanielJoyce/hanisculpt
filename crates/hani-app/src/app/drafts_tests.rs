@@ -181,6 +181,25 @@ fn enter_sends_what_was_typed_since_the_field_was_drawn() {
     assert!(app.drafts.is_empty());
 }
 
+/// *Enter* on its own, frames after the digits, sends what is typed: the
+/// ordinary road, where the field was drawn with the draft in it.
+#[test]
+fn enter_sends_what_the_field_was_drawn_with() {
+    if super::pressing::stands_down("a number typed") {
+        return;
+    }
+    let mut app = app();
+    let radius = app.brush.radius;
+    update(&mut app, typed_in(RADIUS_KEY, "4", radius));
+    let enter = [Key::Named(Named::Enter)];
+    let said = in_the_field(&app).type_keys(&enter, Modifiers::empty());
+    for message in said {
+        update(&mut app, message);
+    }
+    assert_eq!(app.brush.radius, 4.0);
+    assert!(app.drafts.is_empty());
+}
+
 /// *Escape* in the field: what was typed in it goes, and what was typed in
 /// another stays, though it was typed later. A second *Escape* is not the
 /// field's, which gave the keyboard up at the first.

@@ -860,8 +860,6 @@ pub struct Hani {
     /// measured again ([`Hani::refresh_model_radius`]), so a stroke with the
     /// panel shut does not pay for it.
     longest_mm: std::cell::OnceCell<f32>,
-    /// Stored views on the strip above the viewport, and the state of
-    /// scrubbing through them.
     /// What this session has done, for a bug report.
     breadcrumbs: crate::breadcrumbs::Breadcrumbs,
     /// The status line as it was when it was last recorded as a breadcrumb.
