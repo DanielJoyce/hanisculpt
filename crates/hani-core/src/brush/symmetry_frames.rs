@@ -159,7 +159,10 @@ impl Default for SymmetryFrame {
 /// adds a few of those. The nearest any count of copies up to
 /// [`Symmetry::MAX_RADIAL`] comes to it is a sine of 0.1, so nothing that is a
 /// turn of its own is taken for an axis; and an axis as far off as this ends
-/// half a micron out at half a metre (arithmetic).
+/// half a micron out at half a metre (arithmetic). A quarter made of many
+/// free turns can be further off, 1.9e-6 as found in review, and stays as it
+/// is: a pattern is right there all the same, being read voxel for voxel
+/// (`Back::point`, `brush/pattern.rs`).
 const OFF_AN_AXIS: f32 = 8.0 * f32::EPSILON;
 
 /// `linear` with what is an axis but for rounding made one, exactly: a

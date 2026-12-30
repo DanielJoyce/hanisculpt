@@ -611,3 +611,14 @@ fn what_one_side_costs() {
         }
     }
 }
+
+/// A twin is asked for of the stroke's own stamp, never of another twin.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a stamp a symmetry carried is no stroke's own")]
+fn a_twin_given_as_the_stroke_s_own_stamp_is_refused() {
+    let stamp = Stamp::new(Vec3::splat(2.0), Vec3::Y, BrushDirection::Add);
+    let twin = Symmetry::X.twins(Vec3::ZERO).copies()[0].carry(&stamp);
+    let volume = Volume::new(VOXEL);
+    let _ = behind(&volume, &twin, &twin, 1.0, &mut Twins::default());
+}

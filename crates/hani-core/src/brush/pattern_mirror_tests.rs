@@ -16,8 +16,10 @@ use glam::{IVec3, Vec3};
 use super::alpha::Alpha;
 use super::compound::{Actions, Compound, Layer, Profile};
 use crate::mask::stroke::MaskStroke;
+use crate::paint::mirror::VoxelFlip;
 use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
 use crate::pattern::{Pattern, PatternKind};
+use crate::symmetry_frames::SymmetryFrame;
 use crate::testing::float_in;
 use crate::{Brush, BrushDirection, BrushKind, BrushScratch, MaskOp, MirrorAxis, Stamp, Symmetry};
 use crate::{Flip, Volume};
@@ -392,10 +394,10 @@ fn every_writer_under_every_symmetry_carries_the_image_of_its_pattern() {
         for (turn, writer) in WRITERS.into_iter().enumerate() {
             let kind = KINDS[(index + turn) % KINDS.len()];
             // A scale that divides the lattice: a weave cell's edge falls
-            // exactly on a voxel (50 / 5 = 10.0), and is on its image to the
-            // bit only if a quarter turn is exact (issue 605). By a cosine of
-            // -4.4e-8 it was read at 49.99999, in the cell before: up to 936
-            // voxel pairs were off by a voxel at that edge.
+            // exactly on a voxel (50 / 5 = 10.0), and is on its image only if
+            // the voxel is read at its very place (issue 605). By a quarter
+            // turn's cosine of -4.4e-8 it was read at 49.99999, in the cell
+            // before: up to 936 voxel pairs were off by a voxel at that edge.
             let pattern = Pattern { kind, scale_mm: 5.0, depth: 0.8 };
             let volume = laid(writer, pattern, symmetry, &stamps);
             let (count, most) =
@@ -406,6 +408,54 @@ fn every_writer_under_every_symmetry_carries_the_image_of_its_pattern() {
         }
     }
     assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
+}
+
+/// And in a body's own frame, wherever the gizmo has carried it and whatever
+/// the voxel's size: a copy reads each voxel's pattern as the voxel it is the
+/// image of does, to the bit. The frame's origin is a rounding off the
+/// lattice after a turn about a pivot that is not it, so an edge of the weave
+/// was read a cell over in one turn in seven (found in review of issue 605).
+#[test]
+fn a_frame_the_gizmo_carried_reads_the_pattern_voxel_for_voxel() {
+    use crate::similarity::Similarity;
+    let pattern = Pattern { kind: PatternKind::Weave, scale_mm: 1.25, depth: 0.8 };
+    let (mut read, mut beside, mut wrong) = (0, 0, Vec::new());
+    for size in [0.25, 0.3, 0.1] {
+        for step in 0..60_i32 {
+            let place = |by: [i32; 3]| (IVec3::from_array(by) * step % 200 - 100).as_vec3() * size;
+            let (middle, pivot) = (place([37, 53, 71]), place([29, 11, 47]));
+            let turn = glam::Quat::from_axis_angle(
+                [Vec3::X, Vec3::Y, Vec3::Z][step as usize % 3],
+                std::f32::consts::FRAC_PI_2,
+            );
+            let frame = SymmetryFrame::IDENTITY
+                .moved(Similarity::moving(middle))
+                .moved(Similarity::about(pivot, turn, Vec3::ONE, Vec3::ZERO));
+            for symmetry in [Symmetry::X, Symmetry::OFF.with_radial(4, MirrorAxis::Y)] {
+                let normal = Vec3::new(0.62, 0.5, 0.6).normalize();
+                let stamp = Stamp::new(frame.origin + normal * 7.0, normal, BrushDirection::Add);
+                let own = pattern.prepare(size, &stamp);
+                let near = (stamp.centre / size).round().as_ivec3();
+                for twin in symmetry.in_frame(frame).twins(Vec3::ZERO).stamps(&stamp).skip(1) {
+                    let flip = VoxelFlip::of(twin.twin, size).expect("voxels to voxels");
+                    let copied = pattern.prepare(size, &twin);
+                    for along in 0..60 {
+                        let voxel = near + IVec3::new(along % 5, along / 5, along % 7);
+                        let there = flip.image(voxel).as_vec3() * size;
+                        let voxel = voxel.as_vec3() * size;
+                        read += 1;
+                        beside += usize::from(twin.twin.inverse().point(there) != voxel);
+                        if own.weight(voxel).to_bits() != copied.weight(there).to_bits() {
+                            wrong.push((size, step, voxel));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Control: by the map alone, many are read beside their voxel.
+    assert!(beside > read / 10, "{beside} of {read} read beside their voxel");
+    assert!(wrong.is_empty(), "{} of {read}, the first {:?}", wrong.len(), wrong[0]);
 }
 
 /// The picture on a tip lies on each copy as its image there, under every
