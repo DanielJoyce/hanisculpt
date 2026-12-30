@@ -508,6 +508,20 @@ fn close_flat_colours_in_one_box_are_slotted() {
     }
     // One brown stands for all three, and it is one of them exactly.
     assert!(slots.colours.iter().all(|slot| colours.contains(slot)), "{:?}", slots.colours);
+    // And each is laid as that slot alone: `[83, 65, 6]` was `[84, 70, 2]`,
+    // with a little of the teal in it (issue 305).
+    let mut seen = 0;
+    for (pixel, laid) in picture.rgba.iter().zip(&slots.pixels) {
+        if pixel[3] > 0 && colours.contains(&[pixel[0], pixel[1], pixel[2]]) {
+            assert_eq!((laid.other, laid.mix), (laid.slot, 0), "{pixel:?} is a mix");
+            assert!(
+                apart(slots.colours[usize::from(laid.slot)], [pixel[0], pixel[1], pixel[2]])
+                    <= FLAT_OFF
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 1000, "{seen} pixels of the flat colours");
 }
 
 /// How often `flat_colours_come_back_as_their_slots` fails, counted over

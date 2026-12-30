@@ -685,15 +685,15 @@ impl Compound {
 
         let pull = PINCH_PULL_VOXELS * LAYER_STAMPS;
         // How far from itself a voxel is read under a brush of `radius` at
-        // a gain of `gain`, in voxels.
-        let reads_to = |radius: f32, gain: f32| {
+        // this stamp's gain, in voxels.
+        let reads_to = |radius: f32| {
             let radius = radius / voxel_size;
             let share = super::GATHER * LAYER_STAMPS * gain * actions.gather.abs();
             let gathered = super::gather_reach(radius, share, pull);
             let pushed = actions.push.abs() * radius * LAYER_DEPTH;
             gain * (pushed + actions.pinch.abs() * pull) + gathered
         };
-        let reach_voxels = reads_to(radius, gain);
+        let reach_voxels = reads_to(radius);
         let reach = reach_voxels * voxel_size;
         let within = radius * REACH;
         let extent = Vec3::splat(within);
@@ -754,13 +754,14 @@ impl Compound {
         // which is short of this for a brush over 40 voxels at full
         // strength.)
         //
-        // Asked of the widest stamp of the stroke at full pressure and not of
-        // this one: a voxel left out has not been given its weight, and a
-        // stamp after it that reads from further would write there under it
-        // ([`Layer::up_to`]).
+        // Asked of the widest stamp of the stroke and not of this one: a
+        // voxel left out has not been given its weight, and a wider stamp
+        // after it, reading from further, would write there under it
+        // ([`Layer::up_to`]). But at this stamp's gain: a stamp pressed
+        // harder reads from further only where it weighs more than this one
+        // can anywhere, and there it has the voxel either way.
         let widest = radius.max(layer.widest);
-        let hardest = crate::brush::gain(self.strength, 1.0);
-        let read_voxels = reads_to(widest, hardest).ceil() as i32 + 1;
+        let read_voxels = reads_to(widest).ceil() as i32 + 1;
         let near = read_voxels
             + if smooths { laid_margin(widest / voxel_size) + OUTSIDE as i32 } else { 0 };
         let within_squared = within * within;

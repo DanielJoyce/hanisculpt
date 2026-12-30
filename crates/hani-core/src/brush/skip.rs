@@ -25,8 +25,8 @@
 //!
 //! A layer writes a voxel only where a stamp gives it more than any stamp
 //! before it, so a voxel left out is one whose weight is not kept: its rule 3
-//! is asked with how far ANY stamp of the stroke reads, and not this one
-//! (`near` in `compound/layer.rs`). It had a rule of its own besides, that a
+//! is asked with how far the widest stamp of the stroke reads, and not this
+//! one (`near` in `compound/layer.rs`). It had a rule of its own besides, that a
 //! brick it had covered was done in full. That could not do what it was for,
 //! since the voxels left out were left out before the brick was covered, and
 //! no stroke of `skip_both_ways_tests.rs` differed without it (issue 565).

@@ -39,7 +39,9 @@
 //! soft edges were drawn in. A *flat* colour, with patches of the picture
 //! in it (see [`FLAT`]), must be within [`FLAT_OFF`] of one slot alone: a
 //! purple band between a red and a blue is a slot of its own and not half
-//! of each, where the soft edge between the red and the blue is a mix.
+//! of each, where the soft edge between the red and the blue is a mix. And it
+//! is laid as that slot alone, though a mix may be nearer it in sRGB: a
+//! brown whose slot is another brown got a little of a teal (issue 305).
 //!
 //! Which colours are flat is asked of each pixel's four neighbours, and the
 //! rest is a function of how much of each colour the picture has, taken in
@@ -489,9 +491,15 @@ impl Slots {
         // Every colour of the picture as a mix of the slots, and the slots
         // put in order of how much of the picture each is.
         let found: Vec<[f32; 3]> = chosen.iter().map(|at| candidates[*at].rgb).collect();
+        let labs: Vec<[f32; 3]> = chosen.iter().map(|at| candidates[*at].lab).collect();
         let mixes: FxHashMap<[u8; 3], (u8, u8, u8)> = colours
             .par_iter()
-            .map(|(rgb, _)| (*rgb, nearest_mix(&found, rgb.map(|c| f32::from(c) / 255.0))))
+            .map(|(rgb, _)| {
+                let levels = rgb.map(|c| f32::from(c) / 255.0);
+                let own =
+                    if is_flat(rgb) { slot_alone(&labs, oklab_of_levels(*rgb)) } else { None };
+                (*rgb, own.map_or_else(|| nearest_mix(&found, levels), |slot| (slot, slot, 0)))
+            })
             .collect();
         let mut shares = vec![0_u64; found.len()];
         for (rgb, weight) in &colours {
@@ -614,6 +622,18 @@ impl Slots {
             .collect();
         Picture { width: self.width, height: self.height, rgba }
     }
+}
+
+/// The slot that stands for a flat colour alone, both in Oklab: the nearest
+/// of `slots`, where it is within [`FLAT_OFF`].
+#[debug_ensures(ret.is_none_or(|slot| usize::from(slot) < slots.len()))]
+fn slot_alone(slots: &[[f32; 3]], lab: [f32; 3]) -> Option<u8> {
+    (0_u8..)
+        .zip(slots)
+        .map(|(at, slot)| (at, distance(lab, *slot)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(_, off)| *off <= FLAT_OFF)
+        .map(|(at, _)| at)
 }
 
 /// The nearest mix of two of `slots`, or of one alone, to `rgb`, all sRGB

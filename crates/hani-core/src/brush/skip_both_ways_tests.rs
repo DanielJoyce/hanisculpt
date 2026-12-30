@@ -460,17 +460,17 @@ fn a_layer_that_levels_leaves_the_field_its_oracle_leaves_by_a_flat_surface() {
     );
 }
 
-/// A stamp of a layer pressed harder than the one before it, and a wider one
-/// after a narrow one, as a pen that sizes its stamps by the pressure sets
-/// them down: the brick past the surface is empty, and the first stamp left
-/// out what was too far into it for it to reach. The second reads from
-/// further, and wrote there under the weight the first had given.
+/// A stamp of a layer wider than the one before it, as a pen that sizes its
+/// stamps by the pressure sets them down: the brick past the surface is
+/// empty, and the narrow stamp left out what was too far into it for it to
+/// reach. The wide one reads from further, and wrote there under the weight
+/// the narrow one had given.
 #[test]
-fn a_layer_whose_stamps_grow_wider_or_harder_leaves_the_field_its_oracle_leaves() {
+fn a_layer_whose_stamps_grow_leaves_the_field_its_oracle_leaves() {
     use super::classic::skipping_tests::slab;
 
     const SURFACE: f32 = 3.0 * BRICK_DIM as f32 - 3.5;
-    let lay = |actions: Actions, first: (f32, f32), apart: f32, skipping: Skipping| {
+    let lay = |actions: Actions, apart: f32, skipping: Skipping| {
         let mut volume = slab(SURFACE);
         let mut layer = Layer::new();
         layer.begin(false);
@@ -478,7 +478,7 @@ fn a_layer_whose_stamps_grow_wider_or_harder_leaves_the_field_its_oracle_leaves(
         let mut scratch = BrushScratch::new();
         let mut skipped = 0;
         volume.begin_stroke();
-        for ((radius, pressure), off) in [(first, 0.0), ((40.0, 1.0), apart)] {
+        for (radius, pressure, off) in [(10.0, 0.5, 0.0), (40.0, 1.0, apart)] {
             let compound = Compound {
                 actions,
                 radius,
@@ -507,15 +507,11 @@ fn a_layer_whose_stamps_grow_wider_or_harder_leaves_the_field_its_oracle_leaves(
     for (name, actions) in
         [("draw", Actions::DRAW), ("smooth draw", Actions { smooth: 0.5, ..Actions::DRAW })]
     {
-        for (first, aparts) in
-            [((10.0, 0.5), [18.0, 22.0, 26.0]), ((40.0, 0.3), [26.0, 30.0, 34.0])]
-        {
-            for apart in aparts {
-                let on = lay(actions, first, apart, Skipping::On);
-                let off = lay(actions, first, apart, Skipping::Off);
-                assert!(on.1 > 0, "no brick was skipped, so nothing was held");
-                assert!(same_field(&on.0, &off.0), "{name} from {first:?}, {apart} voxels apart");
-            }
+        for apart in [18.0, 22.0, 26.0] {
+            let on = lay(actions, apart, Skipping::On);
+            let off = lay(actions, apart, Skipping::Off);
+            assert!(on.1 > 0, "no brick was skipped, so nothing was held");
+            assert!(same_field(&on.0, &off.0), "{name}, {apart} voxels apart");
         }
     }
 }

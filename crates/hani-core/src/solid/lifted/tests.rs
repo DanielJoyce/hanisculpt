@@ -834,17 +834,21 @@ fn a_piece_is_whole_across_the_faces_of_its_bricks() {
         let made = lifted(&stroke((IVec3::splat(-20), IVec3::splat(52)), |_| none, ball), lift);
         assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "{lift:?}: a ball is hollow");
         // And where the brick within is held as one value before and after,
-        // as a field is once it has been made a distance again: the ball is
-        // drawn half as steep as one, so that it has to be.
+        // as a field is once it has been made a distance again: what is
+        // drawn is half as steep as one, so that it has to be.
         let mut drawn = Volume::new(1.0);
         let (lo, hi) = (IVec3::splat(-20), IVec3::splat(52));
-        drawn.edit_voxels(lo, hi, |_, _, _| none);
-        drawn.redistance();
+        if lift == Lift::Taken {
+            let body = |at: Vec3| 0.5 * (at.distance(Vec3::splat(15.5)) - 34.0);
+            drawn.edit_voxels(lo, hi, |_, at, _| body(at).clamp(INSIDE, OUTSIDE));
+            drawn.redistance();
+        }
+        let within = crate::BrickCoord::new(0, 0, 0);
+        assert_eq!(one_value(drawn.brick(within)), Some(none), "{lift:?}: not a tile before");
         drawn.begin_stroke();
         drawn.edit_voxels(lo, hi, |_, at, _| (0.5 * ball(at)).clamp(INSIDE, OUTSIDE));
         drawn.redistance();
-        let within = crate::BrickCoord::new(0, 0, 0);
-        assert!(!matches!(drawn.brick(within), Some(Brick::Dense(_))), "{lift:?}: not a tile");
+        assert_eq!(one_value(drawn.brick(within)), Some(-none), "{lift:?}: not a tile after");
         let made = lifted(&drawn, lift);
         assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "{lift:?}: hollow of tiles");
     }

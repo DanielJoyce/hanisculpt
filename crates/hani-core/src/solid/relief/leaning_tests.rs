@@ -116,8 +116,10 @@ fn held_past_the_edge(
     let (mut before, mut after) = (FieldRegion::new(), FieldRegion::new());
     volume.snapshot(lo, hi, &mut before);
     let mut join = Join::new();
+    // The displacement alone: a crumb of the shape that does not reach the
+    // body is taken off after it (`solid/loose.rs`).
     for stamp in &stamps {
-        join.stamp(volume, stamp).expect("a stamp this size fits");
+        join.displace(volume, stamp).expect("a stamp this size fits");
     }
     volume.snapshot(lo, hi, &mut after);
 

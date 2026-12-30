@@ -53,6 +53,7 @@ use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Held, Volume};
 
 mod lifted;
+mod loose;
 mod relief;
 mod wide;
 
