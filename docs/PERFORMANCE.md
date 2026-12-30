@@ -5217,19 +5217,31 @@ Xeon at 2.1 GHz) the engine took 22.8 to 24.2 s for each millisecond of it,
 against 19.7 to 20.8 on GitHub's four: just over the cap. So each model has a
 least reading (`AT_LEAST`), and a model with none has caps half as high again,
 with a warning. GitHub gives out three models that the eight jobs did not fall
-on; theirs are worked out from the caps they had, until a job there reads the
-yardstick.
+on; theirs are worked out from the caps they had, until a job there at its
+usual speed reads the yardstick.
 
-**Not shown: a slow runner of a model that is usually faster.** None of the
-eight was one. Running the engine's tests on the container two and four at a
-time, and four beside two programs that go through memory, did not slow it (422
-to 462 s; the yardstick 18.3 to 19.1 ms), so that says nothing either way. What
-can be said is how little is asked of it. Of 60 jobs of the day, from their
-logs, 53 are under everything at their model's least reading, and three more but
-for one test that was since made cheaper (`the_newest_work_is_what_is_in_a_file`,
-above). The other four are under the caps if the yardstick reads 5 to 10 in a
-hundred more than that, where their tests took 14 to 31 in a hundred more than
-usual (arithmetic).
+**A slow runner of a model that is usually faster** was not among the eight, and
+crowding the container (the engine's tests at two and at four a time, and at
+four beside two programs that go through memory) did not slow it. The jobs of
+the pull request fell on one. By then `main` had the brushes' pictures (below),
+which made the application's tests cheaper:
+
+| Processor of the runner | Yardstick | Engine | Application | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| AMD EPYC 9V74, as usual | 28.6 | 561 | 967 | 176 | 21 |
+| **AMD EPYC 9V45, slow** | 29.3 | 576 | 1,000 | 189 | 20 |
+| Intel Xeon Platinum 8573C, slow | 34.3 | 678 | 1,177 | 188 | 26 |
+
+On the slow 9V45 the engine took 31 to 42 in a hundred more than in the four
+jobs above and the yardstick read 31 to 44 more. Every test passed, and by the
+caps before these it would have been red for two binaries: 576 s of 492 for the
+engine and 189 of 178 for the offscreen tests. The caps here were 675 and 210.
+(The 8573C is called slow by its engine, 678 s where another job of the day
+took 538.)
+
+The application's seconds are 33.8 to 34.3 for each millisecond in these three,
+where they were 39.3 to 40.0, so its cap is 975 for the 1,125 that the eight jobs
+gave: 14 in a hundred over (arithmetic).
 
 **What it costs:** a reading every six seconds over the 412 to 699 s that the
 eight test steps took is 1.4 to 4.1 s of processor time (arithmetic; the eight

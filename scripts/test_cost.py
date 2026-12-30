@@ -96,13 +96,13 @@ class Cap(NamedTuple):
 
 
 # The one place for the numbers. The first two are 11 to 17 in a hundred over
-# what the tests took, against the yardstick, in eight jobs of one commit on four
-# models of processor, and the other two 14 or more (docs/PERFORMANCE.md, "A
+# what the tests took, against the yardstick, in the jobs they were measured by,
+# and the other two 11 or more (docs/PERFORMANCE.md, "A
 # yardstick for the caps"). The offscreen tests are lavapipe's work, which differs
 # less from runner to runner than the yardstick does. Every binary named here must
 # have run. One that is not named is held to OTHERS.
 CAPS = {
-    "hanisculpt": Cap(1125),
+    "hanisculpt": Cap(975),
     "hani_core": Cap(575),
     "offscreen": Cap(183, fixed=28),
     "hostile_meshes": Cap(25),
