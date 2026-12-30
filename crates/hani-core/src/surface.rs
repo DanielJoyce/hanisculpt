@@ -130,7 +130,7 @@ pub fn foot(sample: impl Fn(IVec3) -> f32, voxel: IVec3) -> Option<Foot> {
 
 /// [`foot`] from the value and the gradient.
 #[inline]
-fn foot_of(voxel: IVec3, value: f32, slope: Vec3) -> Option<Foot> {
+pub(crate) fn foot_of(voxel: IVec3, value: f32, slope: Vec3) -> Option<Foot> {
     let length = slope.length();
     if length <= 1e-6 || !length.is_finite() {
         return None;
@@ -145,9 +145,26 @@ pub fn trilinear(sample: impl Fn(IVec3) -> f32, point: Vec3) -> f32 {
     let f = point - base;
     let b = base.as_ivec3();
     let c = |x: i32, y: i32, z: i32| sample(b + IVec3::new(x, y, z));
+    let corners = [
+        c(0, 0, 0),
+        c(1, 0, 0),
+        c(0, 1, 0),
+        c(1, 1, 0),
+        c(0, 0, 1),
+        c(1, 0, 1),
+        c(0, 1, 1),
+        c(1, 1, 1),
+    ];
+    trilinear_of(corners, f)
+}
+
+/// [`trilinear`] from the values at the corners of the cell, x first and z
+/// last, and how far into the cell the point is, each way 0..=1.
+#[inline]
+pub(crate) fn trilinear_of(c: [f32; 8], f: Vec3) -> f32 {
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let y0 = lerp(lerp(c(0, 0, 0), c(1, 0, 0), f.x), lerp(c(0, 1, 0), c(1, 1, 0), f.x), f.y);
-    let y1 = lerp(lerp(c(0, 0, 1), c(1, 0, 1), f.x), lerp(c(0, 1, 1), c(1, 1, 1), f.x), f.y);
+    let y0 = lerp(lerp(c[0], c[1], f.x), lerp(c[2], c[3], f.x), f.y);
+    let y1 = lerp(lerp(c[4], c[5], f.x), lerp(c[6], c[7], f.x), f.y);
     lerp(y0, y1, f.z)
 }
 

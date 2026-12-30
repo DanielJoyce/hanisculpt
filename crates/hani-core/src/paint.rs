@@ -38,7 +38,7 @@ mod layer_tests;
 pub mod layers;
 #[cfg(test)]
 mod mask_share_tests;
-mod mirror;
+pub(crate) mod mirror;
 #[cfg(test)]
 mod mirror_tests;
 pub mod occlusion;

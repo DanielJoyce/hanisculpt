@@ -106,7 +106,7 @@ fn stroke_by(
     for stamp in stamps {
         match lay {
             Some(lay) => stroke.stamp_symmetric(volume, &brush, stamp, lay, symmetry, centre),
-            None => brush.smooth_paint_symmetric(volume, stamp, symmetry, centre),
+            None => stroke.smooth_symmetric(volume, &brush, stamp, symmetry, centre),
         }
     }
     let _ = volume.end_stroke();
