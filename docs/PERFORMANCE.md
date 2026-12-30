@@ -7614,6 +7614,11 @@ it; a stroke of clay, by how far a normal is off its neighbours'; and a wall of
 | **3 to 6, taken** | 1.53 | 1.11 | 6.9 |
 | 5 to 10 | 1.67 | 1.05 | 8.7 |
 
+What it gives up, on the mesh: a rod of 2 voxels is 6.0 degrees off, for 6.3 with
+the mesher's normal and 3.4 with the wider one everywhere. Of what the wider one
+mends of the hatch, clay strips keep 87 per cent, *Draw* 76, *Clay* 55 and
+*Flatten* 97.
+
 So a remesh costs about 30 per cent more with *Creases* off, and less than it did
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.

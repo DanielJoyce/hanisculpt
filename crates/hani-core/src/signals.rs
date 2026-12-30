@@ -38,10 +38,12 @@
 //! mesher's own normal is the gradient over the one cell, and where a brush
 //! has left the field a little uneven it changes from cell to cell by more
 //! than the surface does, which was seen as a hatch of triangles over a
-//! stroke (issue 178). Where the two part by more than a few degrees it is a hard edge
-//! or a thin wall, and the mesher's is the truer ([`Reading::facing`]). Only what is drawn has this normal ([`Volume::mesh_drawn`]).
-//! [`Volume::mesh_brick`], which an export is made from, keeps the mesher's,
-//! and neither the places nor the triangles are touched.
+//! stroke (issue 178). Where the two part by more than a few degrees it is a
+//! hard edge or a thin wall, and the mesher's is the truer
+//! ([`Reading::facing`]). Only what is drawn has this normal
+//! ([`Volume::mesh_drawn`]). [`Volume::mesh_brick`], which an export is made
+//! from, keeps the mesher's, and neither the places nor the triangles are
+//! touched.
 //!
 //! # Why it is bit for bit the same on both sides of a brick seam
 //!
@@ -786,16 +788,18 @@ mod tests {
                 (out.length() - radius, out.normalize_or(Vec3::Y))
             })
         };
-        for (name, shape) in [
-            ("a wall of 0.6", wall(0.3)),
-            ("a wall of 1", wall(0.5)),
-            ("a wall of 1.4", wall(0.7)),
-            ("a wall of 2", wall(1.0)),
-            ("a wall of 3", wall(1.5)),
-            ("a rod of 1.4", rod(0.7)),
-            ("a rod of 2", rod(1.0)),
-            ("a rod of 3", rod(1.5)),
-            ("a rod of 5", rod(2.5)),
+        // How much further off than the mesher's the drawn ones may be, on
+        // average.
+        for (name, shape, more) in [
+            ("a wall of 0.6", wall(0.3), 0.2),
+            ("a wall of 1", wall(0.5), 0.2),
+            ("a wall of 1.4", wall(0.7), 0.2),
+            ("a wall of 2", wall(1.0), 2.0),
+            ("a wall of 3", wall(1.5), 0.5),
+            ("a rod of 1.4", rod(0.7), 0.0),
+            ("a rod of 2", rod(1.0), 0.0),
+            ("a rod of 3", rod(1.5), 0.0),
+            ("a rod of 5", rod(2.5), 0.0),
         ] {
             let mut volume = Volume::new(1.0);
             volume.edit_box(Vec3::splat(8.0), Vec3::splat(88.0), |position, _| {
@@ -823,7 +827,7 @@ mod tests {
             let most = |errors: &[f32]| errors.iter().copied().fold(0.0, f32::max);
             let [own, drawn] = &errors;
             assert!(own.len() > 200, "{name}: {} vertices", own.len());
-            assert!(mean(drawn) < mean(own) + 2.0, "{name}: off by {} on average", mean(drawn));
+            assert!(mean(drawn) < mean(own) + more, "{name}: off by {} on average", mean(drawn));
             // Never far out where the mesher is not.
             assert!(most(drawn) < most(own).max(5.0) + 0.1, "{name}: off by {}", most(drawn));
         }
