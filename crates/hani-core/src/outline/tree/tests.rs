@@ -4,9 +4,11 @@
 
 use glam::Vec2;
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 
 use super::*;
 use crate::outline::{Table, contains, edges, signed_distance};
+use crate::testing::float_in;
 
 /// The least square of a distance to any edge, by a walk over them all.
 fn walked(points: &[Vec2], axis_is_open: bool, p: Vec2) -> f32 {
@@ -121,6 +123,24 @@ proptest! {
     }
 }
 
+/// The rule of [`the_table_is_the_walk_at_every_grid_point`], of one outline
+/// and one grid.
+fn is_the_walk(
+    points: &[Vec2],
+    corner: (f32, f32),
+    size: (f32, f32),
+    reach: f32,
+) -> TestCaseResult {
+    let low = Vec2::new(corner.0, corner.1 + points[0].y);
+    let high = low + Vec2::new(size.0, size.1);
+    let step = 0.25;
+    let table = Table::new(&EdgeTree::new(points.to_vec()), low, high, step, reach);
+    let walk =
+        Table::from_fn(low, high, step, |at| signed_distance(points, at).clamp(-reach, reach));
+    prop_assert!(table == walk, "the table is not the walk");
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
@@ -131,17 +151,26 @@ proptest! {
         points in outlines(),
         corner in (-11.0f32..-6.0, -11.0f32..-6.0),
         size in (3.0f32..14.0, 3.0f32..14.0),
-        reach in 0.3f32..4.0,
+        reach in float_in(0.3..4.0),
     ) {
-        let low = Vec2::new(corner.0, corner.1 + points[0].y);
-        let high = low + Vec2::new(size.0, size.1);
-        let step = 0.25;
-        let table = Table::new(&EdgeTree::new(points.clone()), low, high, step, reach);
-        let walk = Table::from_fn(low, high, step, |at| {
-            signed_distance(&points, at).clamp(-reach, reach)
-        });
-        prop_assert!(table == walk, "the table is not the walk");
+        is_the_walk(&points, corner, size, reach)?;
     }
+}
+
+/// The case that pull request 659 recorded: an outline with an edge of no
+/// length, and one that goes back through its first point.
+#[test]
+fn the_table_of_an_outline_with_an_edge_of_no_length_is_the_walk() {
+    let points = [
+        (0.0, 0.0),
+        (7.443964, 4.754276),
+        (0.0, -6.2865076),
+        (-0.0, -6.2865076),
+        (-7.443964, 4.754276),
+        (-0.0, 0.0),
+    ]
+    .map(Vec2::from);
+    is_the_walk(&points, (-9.802821, -6.0), (3.0, 13.248828), 0.3).unwrap();
 }
 
 /// **The tree is asked because it asks few.** Of a circle of 4096 edges, a

@@ -1716,7 +1716,9 @@ mod tests {
 
     mod properties {
         use super::*;
+        use crate::testing::float_in;
         use proptest::prelude::*;
+        use proptest::test_runner::TestCaseResult;
 
         fn actions() -> impl Strategy<Value = Actions> {
             let amount = || -1.5_f32..1.5;
@@ -1726,6 +1728,57 @@ mod tests {
                     Actions { push, inflate, pinch, gather, smooth, level, plane, side }.legal()
                 },
             )
+        }
+
+        /// The rule of [`any_layer_is_laid_once_and_stays_in_reach`], of one
+        /// brush and one stroke of `stamps`.
+        fn is_laid_once_in_reach(
+            actions: Actions,
+            profile: Profile,
+            radius: f32,
+            strength: f32,
+            subtract: bool,
+            stamps: usize,
+        ) -> TestCaseResult {
+            let compound = Compound { profile, ..brush(actions, radius, strength) };
+            let direction = if subtract { BrushDirection::Subtract } else { BrushDirection::Add };
+            let stamps: Vec<Stamp> = path(radius, stamps)
+                .into_iter()
+                .map(|towards| Stamp { direction, ..stamp(towards) })
+                .collect();
+            let once = laid_as(false, &compound, &stamps, 1);
+            let twice = laid_as(false, &compound, &stamps, 2);
+            // And as a line: what it leaves is still a field.
+            let line = laid(&compound, &stamps, 2);
+            let fresh = ball();
+            for z in 10..90 {
+                for y in 10..100 {
+                    for x in 10..90 {
+                        let voxel = IVec3::new(x, y, z);
+                        let value = once.sample_voxel(voxel);
+                        prop_assert_eq!(
+                            value.to_bits(),
+                            twice.sample_voxel(voxel).to_bits(),
+                            "a second pass changed {}",
+                            voxel
+                        );
+                        prop_assert!((INSIDE..=OUTSIDE).contains(&value), "{} at {}", value, voxel);
+                        prop_assert!((INSIDE..=OUTSIDE).contains(&line.sample_voxel(voxel)));
+                        let near = stamps.iter().any(|stamp| {
+                            (voxel.as_vec3() - stamp.centre).length() < radius * REACH + 1.0
+                        });
+                        if !near {
+                            prop_assert_eq!(
+                                value.to_bits(),
+                                fresh.sample_voxel(voxel).to_bits(),
+                                "changed out of reach at {}",
+                                voxel
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(())
         }
 
         proptest! {
@@ -1743,53 +1796,22 @@ mod tests {
                 shape in prop::sample::select(Shape::ALL.to_vec()),
                 plateau in 0.0_f32..0.9,
                 radius in 4.0_f32..12.0,
-                strength in 0.05_f32..=1.0,
+                strength in float_in(0.05..=1.0),
                 subtract in any::<bool>(),
                 stamps in 1_usize..5,
             ) {
-                let compound = Compound {
-                    profile: Profile { shape, plateau },
-                    ..brush(actions, radius, strength)
-                };
-                let direction =
-                    if subtract { BrushDirection::Subtract } else { BrushDirection::Add };
-                let stamps: Vec<Stamp> = path(radius, stamps)
-                    .into_iter()
-                    .map(|towards| Stamp { direction, ..stamp(towards) })
-                    .collect();
-                let once = laid_as(false, &compound, &stamps, 1);
-                let twice = laid_as(false, &compound, &stamps, 2);
-                // And as a line: what it leaves is still a field.
-                let line = laid(&compound, &stamps, 2);
-                let fresh = ball();
-                for z in 10..90 {
-                    for y in 10..100 {
-                        for x in 10..90 {
-                            let voxel = IVec3::new(x, y, z);
-                            let value = once.sample_voxel(voxel);
-                            prop_assert_eq!(
-                                value.to_bits(),
-                                twice.sample_voxel(voxel).to_bits(),
-                                "a second pass changed {}",
-                                voxel
-                            );
-                            prop_assert!((INSIDE..=OUTSIDE).contains(&value), "{} at {}", value, voxel);
-                            prop_assert!((INSIDE..=OUTSIDE).contains(&line.sample_voxel(voxel)));
-                            let near = stamps.iter().any(|stamp| {
-                                (voxel.as_vec3() - stamp.centre).length() < radius * REACH + 1.0
-                            });
-                            if !near {
-                                prop_assert_eq!(
-                                    value.to_bits(),
-                                    fresh.sample_voxel(voxel).to_bits(),
-                                    "changed out of reach at {}",
-                                    voxel
-                                );
-                            }
-                        }
-                    }
-                }
+                let profile = Profile { shape, plateau };
+                is_laid_once_in_reach(actions, profile, radius, strength, subtract, stamps)?;
             }
+        }
+
+        /// The case that pull request 31 recorded: two dabs of the smallest
+        /// and weakest brush, spreading alone.
+        #[test]
+        fn a_weak_spread_is_laid_once_and_stays_in_reach() {
+            let actions = Actions { pinch: -1.0, ..Actions::default() };
+            let profile = Profile { shape: Shape::Smooth, plateau: 0.0 };
+            is_laid_once_in_reach(actions, profile, 4.0, 0.05, false, 2).unwrap();
         }
     }
 
