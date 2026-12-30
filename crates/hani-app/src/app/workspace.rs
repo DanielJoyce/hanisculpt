@@ -231,6 +231,11 @@ impl Hani {
         // goes with no undo entry and nothing left on screen (issue 270,
         // piece 3c). See `app/part_tool.rs`.
         self.drop_the_ring();
+        // A shape placed in Sculpt is joined in Sculpt, before the workspace
+        // is another: in Transform it is not. See `app/placed.rs`.
+        if self.placing_in().is_some() {
+            self.done_placing();
+        }
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
@@ -248,18 +253,20 @@ impl Hani {
             leaving.insert = insert;
             leaving.setup = self.inserts.part_setup();
         }
-        self.desk.last = from;
-        self.desk.now = to;
-        self.expanded = self.desk.memory[to as usize].expanded;
         let mut tasks = Vec::new();
-        // What a left drag does belongs to the workspace: what was being
-        // added is put away on the way out of Transform, and measuring and
-        // the revolve's axis on the way out of any workspace, so none is
-        // left armed under another workspace's tools. The revolve is only
-        // to be had in Transform (issue 266).
+        // What was being added is put away in the workspace it was in hand
+        // in: put away under the next one's name, Place's part would be
+        // Sculpt's, and join a shape that waits (`app/placed.rs`).
         if self.inserts.what.is_some() {
             tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
         }
+        self.desk.last = from;
+        self.desk.now = to;
+        self.expanded = self.desk.memory[to as usize].expanded;
+        // What a left drag does belongs to the workspace: measuring and the
+        // revolve's axis are put down on the way out of any, so neither is
+        // left armed under another workspace's tools. The revolve is only
+        // to be had in Transform (issue 266).
         if self.measure.armed {
             tasks.push(self.update(Message::Measure(MeasureMessage::Armed(false))));
         }
