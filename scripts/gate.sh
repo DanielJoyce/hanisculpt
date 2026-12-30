@@ -74,11 +74,15 @@
 # skips (`hani_gpu::testing::no_adapter`, issue 483). Until then the gpu step
 # ran with `--nocapture` and failed when a test printed "skipping the ...
 # test", which covered the renderer's tests and not the application's. A
-# test step (core, gpu, app) also fails when no test ran: cargo can exit 0
-# having run nothing, a filter that matches nothing for one. And the gpu
-# step fails when no test of `tests/offscreen.rs` ran: the library's tests
+# test step (core, gpu, app) also fails when no test passed. And the gpu
+# step fails when no test of `tests/offscreen.rs` passed: the library's tests
 # passing say nothing of the render tests, which could be gone or all
 # ignored.
+#
+# The test steps run `cargo nextest run` (.config/nextest.toml), a process
+# for each test, as CI does. Which tests a log says ran, and how each ended,
+# is read by `scripts/gate_names.py --ran`, the one reader of nextest's lines;
+# the counts are its summary line's.
 #
 # A step that uses cargo fails when cargo does not say that it finished, and
 # the gate fails when a step it was to run has no result: that a step gave no
@@ -302,30 +306,39 @@ failed=0
 finished=""
 signalled=""
 
-# The passed, failed and ignored counts of every "test result:" line of a log.
+# The passed, failed and skipped counts of nextest's summary lines in a log.
 counts() {
-    awk '/^test result:/ { passed += $4; failed += $6; ignored += $8; suites += 1 }
-         END { if (suites) printf "%d passed, %d failed, %d ignored in %d suites", passed, failed, ignored, suites }' "$1"
+    awk '{ gsub(/\033\[[0-9;]*m/, "") }
+         /^ *Summary \[.* tests? run:/ {
+            runs += 1
+            if (match($0, /[0-9]+ passed/)) passed += substr($0, RSTART, RLENGTH) + 0
+            if (match($0, /[0-9]+ failed/)) failed += substr($0, RSTART, RLENGTH) + 0
+            if (match($0, /[0-9]+ timed out/)) failed += substr($0, RSTART, RLENGTH) + 0
+            if (match($0, /[0-9]+ skipped/)) skipped += substr($0, RSTART, RLENGTH) + 0
+         }
+         END { if (runs) printf "%d passed, %d failed, %d skipped in %d runs", passed, failed, skipped, runs }' "$1"
 }
 
-# Whether the suite that follows cargo's "Running tests/offscreen.rs" line in a
-# log passed at least one test.
-ran_offscreen() {
-    awk '/Running.* tests\/offscreen\.rs / { following = 1 }
-         /^test result:/ { if (following && $4 > 0) ran = 1; following = 0 }
-         END { exit !ran }' "$1"
+# Each test the logs say ran: how it ended, its binary and its name, with
+# tabs between. `scripts/gate_names.py` reads the lines; see the head.
+ran_in() {
+    python3 scripts/gate_names.py --ran "$@"
+}
+
+# Whether a log says a test passed, and of one binary if it is named.
+passed_in() {
+    ran_in "$1" | binary=${2:-} awk -F'\t' '$1 == "PASS" && (ENVIRON["binary"] == "" || $2 == ENVIRON["binary"]) { ran = 1 }
+        END { exit !ran }'
 }
 
 # How many tests whose name holds NAME ran, in the logs of the test steps.
 ran_by_name() {
-    cat "$logs"/{core,gpu,app}.log 2>/dev/null |
-        name=$1 awk '/^test .* \.\.\. (ok|FAILED)$/ {
-                sub(/^test /, "")
-                sub(/ \.\.\. (ok|FAILED)$/, "")
-                sub(/ - should panic$/, "")
-                if (index($0, ENVIRON["name"])) ran += 1
-            }
-            END { print ran + 0 }'
+    local found=()
+    for log in "$logs"/{core,gpu,app}.log; do
+        [ -e "$log" ] && found+=("$log")
+    done
+    [ ${#found[@]} -gt 0 ] || { echo 0; return; }
+    ran_in "${found[@]}" | name=$1 awk -F'\t' 'index($3, ENVIRON["name"]) { ran += 1 } END { print ran + 0 }'
 }
 
 run() {
@@ -338,9 +351,9 @@ run() {
     "$@" >"$log" 2>&1 || status=$?
     [ "$status" -lt 128 ] || signalled=yes
     local note=""
-    if [ "$step" = gpu ] && [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! ran_offscreen "$log"; then
+    if [ "$step" = gpu ] && [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! passed_in "$log" hani-gpu::offscreen; then
         status=1
-        note="$note (no test of tests/offscreen.rs ran)"
+        note="$note (no test of tests/offscreen.rs passed)"
     fi
     case " $build_steps " in
         *" $step "*)
@@ -352,9 +365,9 @@ run() {
     esac
     case "$step" in
         core | gpu | app)
-            if [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! awk '/^test result:/ && $4 > 0 { ran = 1 } END { exit !ran }' "$log"; then
+            if [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! passed_in "$log"; then
                 status=1
-                note="$note (no test ran)"
+                note="$note (no test passed)"
             fi
             local unread
             unread=$(python3 scripts/gate_names.py --unread "hani-$step" "$log" | paste -sd' ') || unread="its log"
@@ -392,7 +405,7 @@ for step in $steps; do
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
-        core | gpu | app) run "$step" "$serial" test -p "hani-$step" ${binaries[$step]:-} ${wanted[@]+-- "${wanted[@]}"} ;;
+        core | gpu | app) run "$step" "$serial" nextest run -p "hani-$step" ${binaries[$step]:-} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
 done
@@ -467,7 +480,7 @@ if [ "$failed" -eq 0 ]; then
     echo "gate: passed"
 else
     echo "gate: $failed step(s) FAILED"
-    grep -h -E "^test .* FAILED$|panicked at|^error" "$logs"/*.log | sort -u | head -20
+    sed 's/\x1b\[[0-9;]*m//g' "$logs"/*.log | grep -E "^ +(FAIL|SIG[A-Z]+|TIMEOUT|ABORT) \[|panicked at|^error" | sort -u | head -20
 fi
 [ -n "$signalled" ] || lane_let_go over
 exit "$failed"

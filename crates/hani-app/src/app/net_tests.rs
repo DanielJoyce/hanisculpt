@@ -222,20 +222,24 @@ fn a_net_that_will_not_open_is_kept_and_not_offered() {
 }
 
 /// After a crash, the line that says where an unreadable net was kept is
-/// said with the crash's, and not in place of it.
+/// said with the crash's and a rack's, and not in place of them.
 #[test]
-fn a_crash_and_an_unreadable_net_are_both_said_at_start() {
+fn a_rack_a_crash_and_a_net_unread_are_all_said_at_start() {
     let scratch = Scratch::new("net-and-crash");
     let places = scratch.places();
     let (net, _) = refused_net(&places);
     let report = crate::crash::report_path(&places).expect("a crash report's place");
     std::fs::write(&report, "message:\n  boom\n").expect("write failed");
 
+    // And a rack that would not read, whose words come first (issue 478).
+    let racks = places.data_file("racks").expect("a folder of racks");
+    std::fs::create_dir_all(racks.join("Broken.rack")).expect("a folder in a rack's place");
+
     let app = app_over(places);
     assert_eq!(
         app.status,
         format!(
-            "the last session crashed: Help > Report a bug opens an issue for it; \
+            "the rack file Broken.rack could not be read; the last session crashed: Help > Report a bug opens an issue for it; \
              an autosave from a previous session could not be read; kept as {}",
             crate::files::shown_path(&net.with_file_name("autosave-unreadable-1.hani"))
         )

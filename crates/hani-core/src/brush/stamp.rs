@@ -2570,6 +2570,37 @@ mod tests {
         }
     }
 
+    /// However many stamps come near a brick, no voxel under any of them is
+    /// left unvisited: past the most that are asked one by one, all of the
+    /// brick is visited (issue 672).
+    #[test]
+    fn no_voxel_under_the_last_of_many_stamps_is_left() {
+        // A small stamp on each of the lines of a brick's floor in turn.
+        let stamps: Vec<Prism> = (0..20)
+            .map(|at| Prism {
+                centre: Vec3::new(4.0, 1.0 + at as f32, 4.0) * VOXEL,
+                right: Vec3::X,
+                up: Vec3::Y,
+                normal: Vec3::Z,
+                radius: 0.4 * VOXEL,
+                depth: 0.4 * VOXEL,
+            })
+            .collect();
+        for many in 1..=stamps.len() {
+            let mut lines = [0_u32; BRICK_DIM * BRICK_DIM];
+            let brick = BrickCoord::new(0, 0, 0);
+            leave_what_no_stamp_is_over(&stamps[..many], brick, &mut lines, VOXEL);
+            for (at, stamp) in stamps[..many].iter().enumerate() {
+                let voxel = (stamp.centre / VOXEL).round().as_ivec3().as_usizevec3();
+                let left = lines[voxel.y + voxel.z * BRICK_DIM] & (1 << voxel.x) != 0;
+                assert!(!left, "of {many} stamps, the middle of number {at} is not visited");
+            }
+        }
+        let mut lines = [0_u32; BRICK_DIM * BRICK_DIM];
+        leave_what_no_stamp_is_over(&stamps[..1], BrickCoord::new(0, 0, 0), &mut lines, VOXEL);
+        assert!(lines.iter().any(|line| *line != 0), "one stamp leaves nothing unvisited");
+    }
+
     proptest! {
         /// A voxel under a stamp is in no range, and at no place of a line,
         /// that is said to have none: asked of the stamp's own bounds, up to

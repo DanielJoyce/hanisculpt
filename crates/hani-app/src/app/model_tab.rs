@@ -409,12 +409,8 @@ mod tests {
     /// around."
     ///
     /// And so with a folder in hand, made and taken up by presses on the
-    /// dock (Group on STRUCTURE, then the folder's row in BODIES): there
-    /// `arm_gizmo` arms the folder's gizmo, which has no hidden check, so
-    /// `PrimitiveAdded`'s arm is let through and only its Sculpt condition
-    /// keeps the brush in hand (the review of pull request 362, H1). With
-    /// no folder in hand that arm is refused as things stand (its note in
-    /// `app.rs` says why), and those cases pass with the condition out.
+    /// dock (Group on STRUCTURE, then the folder's row in BODIES; the
+    /// review of pull request 362, H1).
     #[test]
     fn a_body_added_in_sculpt_keeps_the_tool_in_hand() {
         if super::super::pressing::stands_down("a body added in Sculpt") {

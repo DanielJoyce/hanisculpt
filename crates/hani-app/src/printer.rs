@@ -178,15 +178,13 @@ pub struct Filament {
 }
 
 impl Filament {
-    /// What to call this in the panel.
-    ///
-    /// Vendor and material, falling back through material alone to the slot
-    /// number -- the U1 answers with a blank vendor more often than not, and
-    /// "Slot 2" is a better row label than a leading space.
-    pub fn label(&self, slot: usize) -> String {
+    /// What to call this in the panel: vendor and material, or the one of
+    /// the two there is. The U1 answers with a blank vendor more often than
+    /// not. `None` for neither: the slot keeps the name it has.
+    pub fn name(&self) -> Option<String> {
         let joined = format!("{} {}", self.vendor.trim(), self.material.trim());
         let joined = joined.trim();
-        if joined.is_empty() { format!("Slot {slot}") } else { joined.to_string() }
+        (!joined.is_empty()).then(|| joined.to_string())
     }
 }
 
@@ -376,10 +374,10 @@ mod tests {
         let slots = parse_filaments(body).expect("a real reply parses").expect("it names slots");
         assert_eq!(slots.len(), 4);
         assert_eq!(slots[0].colour, "#E8E8E8", "the alpha was not dropped, or case was kept");
-        assert_eq!(slots[0].label(1), "Snapmaker PLA");
+        assert_eq!(slots[0].name().as_deref(), Some("Snapmaker PLA"));
         assert_eq!(slots[1].sub_type, "Tough");
         assert!(!slots[2].present);
-        assert_eq!(slots[2].label(3), "Slot 3", "a blank head produced a blank label");
+        assert_eq!(slots[2].name(), None, "a blank head was given a name");
     }
 
     #[test]
@@ -495,7 +493,7 @@ mod tests {
             println!(
                 "  slot {}: {} [{}] {} present={}",
                 index + 1,
-                slot.label(index + 1),
+                slot.name().unwrap_or_default(),
                 slot.material,
                 slot.colour,
                 slot.present

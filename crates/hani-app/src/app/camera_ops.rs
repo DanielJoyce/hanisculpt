@@ -147,17 +147,16 @@ impl Hani {
         // then jumps it out to 2.000 and drags the target four times away from
         // whatever it was anchored on -- a zoom in that flies backwards.
         //
-        // The clamp alone would be incomplete in the way this project has been
-        // bitten before: neither `resample` nor `remove_body` publishes a
-        // camera, and `Message::Frame` only publishes when a flight is running,
-        // so the corrected distance would sit in `self.camera` while
-        // `SharedFrame` still held the old one. `publish_camera` is what closes
-        // that, and it is safe to call from here because it does not itself
-        // call back into this function.
-        let clamped =
+        // That and the two figures are published here, whichever of them
+        // changed: neither `resample` nor `remove_body` publishes a camera,
+        // and `Message::Frame` only publishes when a flight is running, so
+        // they would sit in `self.camera` while `SharedFrame` still held the
+        // old ones, the near and far planes among them (issue 672).
+        // `publish_camera` is safe to call from here because it does not
+        // itself call back into this function.
+        self.camera.distance =
             self.camera.distance.clamp(self.camera.min_distance(), self.camera.max_distance());
-        if clamped != self.camera.distance {
-            self.camera.distance = clamped;
+        if self.shared.camera_snapshot() != self.camera {
             self.publish_camera();
         }
     }
@@ -342,6 +341,15 @@ impl Hani {
         }
 
         let started = Instant::now();
+        // What is up over the model by where its points were. A resize
+        // carries these along (`app/working_size.rs`); after a turn they are
+        // asked for again.
+        self.drop_the_ring();
+        self.measure.forget_the_points();
+        self.together_at_once();
+        // SIZE AND FACING's choice was spent on the model as it stood (issue
+        // 346). Its own turn says so again, after this.
+        self.facing.spent = false;
         self.doc.rotate(rotation);
         self.unsaved = true;
         // Every entry names a brick of a volume that no longer exists, exactly

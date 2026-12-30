@@ -141,10 +141,12 @@ is critical too."* Both are there.
 - **From the computer.** *Open…* and *Import and replace…* open the
   browser's own file chooser (rfd clicks a hidden file input while the press
   that asked still counts as the user's, and shows its own small card when
-  it no longer does). The picked file's bytes are held under its name in
-  `files.rs`, and the name goes on as the path, so `open_project` and the
-  import read them as they read a file on disk. A mesh is read by
-  `hani_core::import::read_named`, which is `read_path` without the disk.
+  it no longer does). The picked file's size is asked first, and one over
+  the most a sculpt or a mesh may be is refused unread. Its bytes, or why
+  there are none, are held under its name in `files.rs`, and the name goes on
+  as the path, so `open_project` and the import read them as they read a file
+  on disk. A mesh is read by `hani_core::import::read_named`, which is
+  `read_path` without the disk.
 - **To the computer.** *Save to computer* in the File menu, and *Download*
   on a kept sculpt, hand the `.hani` bytes to the browser as a download. So
   does every export: the one writer, `files::Replacement`, is in a browser a

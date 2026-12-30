@@ -386,9 +386,11 @@ pub(super) struct AddState {
     /// `app/insert_turn.rs`.
     pub turn: glam::Quat,
     pub(super) view: super::insert_turn::TurnView,
-    /// The folder the last shape set down in Sculpt was placed in, until it
-    /// is joined. See `app/placed.rs`.
-    pub(super) placed: Option<NodeId>,
+    /// The shapes set down in Sculpt by the insert in hand, the last one
+    /// last, kept once they are joined or undone, for an undo or a redo to
+    /// have them wait again: `Hani::waiting_shape` says which waits. See
+    /// `app/placed.rs`.
+    pub(super) placed: Vec<super::placed::Placed>,
 }
 
 impl Default for AddState {
@@ -417,7 +419,7 @@ impl Default for AddState {
             held: false,
             preview: Vec::new(),
             sketched: None,
-            placed: None,
+            placed: Vec::new(),
             turn: glam::Quat::IDENTITY,
             view: super::insert_turn::TurnView::default(),
         }
@@ -467,6 +469,7 @@ impl AddState {
     pub(super) fn put_away(&mut self) {
         self.what = None;
         self.lent = None;
+        self.view.let_the_picture_go();
     }
 
     /// The body lent as a shape, and the box of its surface.
@@ -596,13 +599,7 @@ impl Hani {
         let state = &mut self.inserts;
         match message {
             AddMessage::Chosen(None) => {
-                let had = state.what.is_some();
-                state.put_away();
-                // The brush under it comes back. See
-                // `app/brush_in_hand.rs`.
-                if had {
-                    self.give_back_the_brush_under();
-                }
+                self.put_the_part_away();
             }
             AddMessage::Chosen(Some(what)) => {
                 let had = state.what.is_some();
@@ -1342,6 +1339,9 @@ impl Hani {
         self.frame_at_middle(id);
         let done = format!("added {name}");
         self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), done);
+        // A folder in hand is put down, as by any body added (issue 364). The
+        // body it was set down on stays in hand, for the next drag on it.
+        self.body_picked();
         self.status = format!("{name} added as a body of its own");
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1474,7 +1474,7 @@ impl Hani {
             return Some(AT_ITS_LARGEST);
         }
         // A shape placed and not yet joined. See `app/placed.rs`.
-        if self.inserts.placed.is_some() && self.inserts.press.is_none() {
+        if self.waiting_shape().is_some() && self.inserts.press.is_none() {
             return Some(PLACED);
         }
         Some(self.how_it_goes_on(what))
@@ -2853,7 +2853,7 @@ mod tests {
         set(&mut app, AddMessage::BlendChanged(2.0));
         drag_placing(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
         assert!(same_field(&app, &self::app()), "the body in hand changed before the join");
-        let folder = app.inserts.placed.expect("placed");
+        let folder = app.waiting_shape().expect("placed");
         assert!(app.doc.combines(folder));
         let rows = app.doc.children_of(folder);
         assert_eq!(rows.len(), 2);
@@ -2866,7 +2866,7 @@ mod tests {
         let name = app.doc.node(body).expect("the body").name.clone();
         drag_placing(&mut app, MIDDLE + Vec2::new(0.0, 60.0), MIDDLE + Vec2::new(30.0, 60.0));
         assert!(!same_field(&app, &self::app()), "the first shape was never joined");
-        let second = app.inserts.placed.expect("placed again");
+        let second = app.waiting_shape().expect("placed again");
         assert_ne!(second, folder);
 
         // A cut, with Ctrl held, joins what is placed and is then made at
@@ -2880,7 +2880,7 @@ mod tests {
         app.control = true;
         drag_placing(&mut app, MIDDLE + Vec2::new(-50.0, -40.0), MIDDLE + Vec2::new(-20.0, -40.0));
         app.control = false;
-        assert!(app.inserts.placed.is_none(), "a cut was left placed");
+        assert!(app.waiting_shape().is_none(), "a cut was left placed");
         assert_eq!(app.doc.node_count(), 1, "the cut was not made at once");
         assert_eq!(app.doc.active(), body);
         assert_eq!(app.doc.node(body).expect("the body").name, name, "the body was renamed");
@@ -2895,9 +2895,9 @@ mod tests {
         // A shape placed, and the insert put away: that joins it. One body
         // again, named as it was.
         drag_placing(&mut app, MIDDLE + Vec2::new(0.0, -60.0), MIDDLE + Vec2::new(30.0, -60.0));
-        assert!(app.inserts.placed.is_some());
+        assert!(app.waiting_shape().is_some());
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
-        assert!(app.inserts.placed.is_none());
+        assert!(app.waiting_shape().is_none());
         assert_eq!(app.doc.node_count(), 1, "the shapes were not joined into the body");
         assert_eq!(app.doc.active(), body);
         assert_eq!(app.doc.node(body).expect("the body").name, name, "the body was renamed");

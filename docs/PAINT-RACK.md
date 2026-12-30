@@ -183,8 +183,8 @@ the paint section, `HANIPAIN`, and opens as one layer, "Paint".
 texture bake, the 3MF filament choice) and Pick from model read what is
 seen. A Fill runs by the likeness of the active layer's paint.
 
-**The panel.** LAYERS, at the top of Paint's Settings tab (its Layers tab since issue 270, piece 2), with a
-heading that does not fold. The stack top first: an eye, the name (the
+**The panel.** LAYERS, at the top of Paint's Settings tab (its Layers tab since issue 270, piece 2), under a
+heading that folds like any other. The stack top first: an eye, the name (the
 active layer's is a field to type in; another's is a button that makes
 it active), its blend, and a lock. Under it: new, duplicate, up, down,
 merge down, flatten, delete, then the active layer's blend and opacity.
@@ -2425,9 +2425,9 @@ found these, each put right on the same branch:
   is for: over every pair of finish and blend that merges, on layers of
   uneven coverage with the upper straying past the lower, what is seen at
   each cell of the surface after is what was seen before. Measured: the
-  colour to a level, and a glaze's, a wash's or a contrast's pooling,
+  colour to a level (but a glaze's, a wash's or a contrast's pooling,
   which a merge puts together as on a flat as it always has, by at most
-  3; the flakes and the chrome to two and a half levels; the metal too,
+  3); the flakes and the chrome to two and a half levels; the metal too,
   but for a tint merged into its metal, which only gains, by at most 0.102
   of the finish, what the tint hid. The help page says so.
 - *A seam could hide in the shader.* It lit a part painted pixel apart

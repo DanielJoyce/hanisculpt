@@ -119,6 +119,9 @@ pub(crate) struct Rack {
     /// to; `None` for one not written yet. The one file written for it,
     /// and the one taken away with it (issue 423).
     pub file: Option<String>,
+    /// What is still to be written of it: a write that failed, until one
+    /// does not.
+    owes: Option<Owes>,
 }
 
 impl Rack {
@@ -220,7 +223,7 @@ impl Rack {
                 RackPaint::of(at)
             })
             .collect();
-        Rack { name: "Starter".to_string(), paints, file: None }
+        Rack { name: "Starter".to_string(), paints, file: None, owes: None }
     }
 }
 
@@ -246,6 +249,21 @@ pub(crate) struct RackState {
     folder: Option<PathBuf>,
     /// The setting of which rack is in hand, [`IN_HAND`].
     in_hand_file: Option<PathBuf>,
+    /// The files of racks no longer there, that are to be taken away.
+    to_go: Vec<String>,
+    /// Whether which rack is in hand is still to be written.
+    owes_in_hand: bool,
+    /// What the status line was given when the racks were last not saved,
+    /// until they are.
+    unkept: Option<String>,
+}
+
+/// What a rack's file is still to be given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Owes {
+    Contents,
+    /// Its contents, at the file its new name gives.
+    Name,
 }
 
 impl Default for RackState {
@@ -301,6 +319,9 @@ impl RackState {
             brand: None,
             folder: None,
             in_hand_file: None,
+            to_go: Vec::new(),
+            owes_in_hand: false,
+            unkept: None,
         }
     }
 
@@ -430,27 +451,76 @@ impl RackState {
             .expect("a free file name")
     }
 
-    /// Write what a change changed.
+    /// Write what a change changed, and what an earlier one could not
+    /// write: a rack whose write failed is written with the next that is
+    /// not, so that nothing said not to be saved is forgotten.
     fn keep(&mut self, keep: Keep) -> Result<(), String> {
         let at = self.in_hand.min(self.racks.len() - 1);
-        match keep {
-            Keep::Nothing => Ok(()),
-            Keep::InHand => self.write_in_hand(),
-            Keep::Rack => self.write(at),
-            Keep::Made => self.write(at).and_then(|()| self.write_in_hand()),
-            Keep::Renamed => self.write_renamed(at).and_then(|()| self.write_in_hand()),
+        let of_the_hand = !matches!(keep, Keep::Rack);
+        let owes = match keep {
+            Keep::Nothing => return Ok(()),
+            Keep::InHand => None,
+            Keep::Rack | Keep::Made => Some(Owes::Contents),
+            Keep::Renamed => Some(Owes::Name),
             Keep::Deleted(file) => {
-                let folder = self.folder.clone().ok_or("no data directory")?;
-                if let Some(file) = file {
-                    take_away(&folder, &file)?;
-                }
+                self.to_go.extend(file);
                 // The empty rack that takes the last one's place.
-                if self.racks[at].file.is_none() {
-                    self.write(at)?;
-                }
-                self.write_in_hand()
+                self.racks[at].file.is_none().then_some(Owes::Contents)
             }
+        };
+        self.racks[at].owes = self.racks[at].owes.max(owes);
+        self.owes_in_hand |= of_the_hand;
+        self.write_what_is_owed()
+    }
+
+    /// Write what an earlier write could not, if anything is owed: at a
+    /// close, which nothing comes after. Where racks are kept nowhere,
+    /// nothing is owed.
+    pub(super) fn write_if_owed(&mut self) -> Option<Result<(), String>> {
+        let owed = self.owes_in_hand
+            || !self.to_go.is_empty()
+            || self.racks.iter().any(|rack| rack.owes.is_some());
+        (owed && self.folder.is_some()).then(|| self.write_what_is_owed())
+    }
+
+    /// Write every rack that owes a write, take away every file that is to
+    /// go, and keep which rack is in hand, as far as each is owed. One that
+    /// fails does not keep the others from it, and is owed still; the first
+    /// to fail is why.
+    fn write_what_is_owed(&mut self) -> Result<(), String> {
+        let folder = self.folder.clone().ok_or("no data directory")?;
+        let mut kept = self.take_away_what_is_to_go(&folder);
+        for at in 0..self.racks.len() {
+            let written = match self.racks[at].owes {
+                None => continue,
+                Some(Owes::Contents) => self.write(at),
+                Some(Owes::Name) => self.write_renamed(at),
+            };
+            if written.is_ok() {
+                self.racks[at].owes = None;
+            }
+            kept = kept.and(written);
         }
+        kept = kept.and(self.take_away_what_is_to_go(&folder));
+        if self.owes_in_hand {
+            let written = self.write_in_hand();
+            self.owes_in_hand = written.is_err();
+            kept = kept.and(written);
+        }
+        kept
+    }
+
+    /// Take away the files of the racks deleted, and those racks renamed
+    /// had before.
+    fn take_away_what_is_to_go(&mut self, folder: &Path) -> Result<(), String> {
+        let mut gone = Ok(());
+        self.to_go.retain(|file| {
+            let taken = take_away(folder, file);
+            let stays = taken.is_err();
+            gone = std::mem::replace(&mut gone, Ok(())).and(taken);
+            stays
+        });
+        gone
     }
 
     /// Write the rack at `at` to its file, or to a file of its own if it
@@ -470,8 +540,8 @@ impl RackState {
         Ok(())
     }
 
-    /// Write the rack at `at`, renamed, to the file its new name gives, and
-    /// only then take its old file away: an interruption between the two
+    /// Write the rack at `at`, renamed, to the file its new name gives; its
+    /// old file is to go only after that: an interruption between the two
     /// leaves both, whole.
     fn write_renamed(&mut self, at: usize) -> Result<(), String> {
         let folder = self.folder.clone().ok_or("no data directory")?;
@@ -479,10 +549,8 @@ impl RackState {
         let file = self.free_file(&self.racks[at].name, old.as_deref());
         crate::files::write_replacing(&folder.join(&file), self.racks[at].to_text().as_bytes())?;
         self.racks[at].file = Some(file.clone());
-        match old {
-            Some(old) if old != file => take_away(&folder, &old),
-            _ => Ok(()),
-        }
+        self.to_go.extend(old.filter(|old| *old != file));
+        Ok(())
     }
 
     /// Keep which rack is in hand.
@@ -607,7 +675,12 @@ impl Hani {
             }
             RackMessage::New => {
                 let name = state.free_name("Rack");
-                state.racks.push(Rack { name: name.clone(), paints: Vec::new(), file: None });
+                state.racks.push(Rack {
+                    name: name.clone(),
+                    paints: Vec::new(),
+                    file: None,
+                    owes: None,
+                });
                 state.in_hand = state.racks.len() - 1;
                 state.chosen = None;
                 state.searching = true;
@@ -619,6 +692,7 @@ impl Hani {
                 let mut copy = state.rack().clone();
                 copy.name = state.free_name(&format!("{} copy", copy.name));
                 copy.file = None;
+                copy.owes = None;
                 state.racks.push(copy);
                 state.in_hand = state.racks.len() - 1;
                 state.typed = None;
@@ -631,6 +705,7 @@ impl Hani {
                         name: "Rack".to_string(),
                         paints: Vec::new(),
                         file: None,
+                        owes: None,
                     });
                 }
                 state.in_hand = state.in_hand.min(state.racks.len() - 1);
@@ -734,8 +809,23 @@ impl Hani {
                 Keep::Rack
             }
         };
-        if let Err(why) = self.painting.rack.keep(keep) {
-            self.status = format!("the racks were not saved: {why}");
+        if keep != Keep::Nothing {
+            let kept = self.painting.rack.keep(keep);
+            self.say_whether_the_racks_are_kept(kept);
+        }
+    }
+
+    /// Say that the racks were not saved, or take those words away once
+    /// they are, if the status line still has them.
+    pub(super) fn say_whether_the_racks_are_kept(&mut self, kept: Result<(), String>) {
+        let said = self.painting.rack.unkept.take();
+        match kept {
+            Err(why) => {
+                self.status = format!("the racks were not saved: {why}");
+                self.painting.rack.unkept = Some(self.status.clone());
+            }
+            Ok(()) if said.is_some_and(|said| said == self.status) => self.status.clear(),
+            Ok(()) => {}
         }
     }
 
@@ -1178,6 +1268,7 @@ mod tests {
                     })
                     .collect(),
                 file: None,
+                owes: None,
             };
             prop_assume!(!rack.name.is_empty());
             prop_assert_eq!(Rack::from_text(&rack.to_text()), Some(rack));

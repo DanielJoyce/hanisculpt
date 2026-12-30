@@ -134,8 +134,8 @@ impl Hani {
             let t = eased(self.explode.apart);
             self.camera.target = before.0.lerp(apart.0, t);
             self.camera.distance = before.1 + (apart.1 - before.1) * t;
+            // Which publishes the camera.
             self.refresh_camera_lattice();
-            self.publish_camera();
         }
         if self.explode.apart == 0.0 {
             self.together();
@@ -143,16 +143,34 @@ impl Hani {
         self.publish_spread();
     }
 
-    /// Back together: the view as it was, and the gizmo back on the active
-    /// body if the tool wants one.
-    fn together(&mut self) {
+    /// The view as it was before the parts came apart.
+    fn view_put_back(&mut self) {
         if let Some((target, distance)) = self.explode.view_before.take() {
             self.camera.target = target;
             self.camera.distance = distance;
+            // Which publishes the camera.
             self.refresh_camera_lattice();
-            self.publish_camera();
         }
         self.explode.view_apart = None;
+    }
+
+    /// Together with no travel, the view as it was: where the parts were is
+    /// true no longer, because another document takes this one's place
+    /// (`Hani::replace_document`) or the model is turned (`Hani::orient`).
+    /// Escape afterwards put the old document's view over the new one. The
+    /// gizmo comes back after the message, as after any other.
+    pub(super) fn together_at_once(&mut self) {
+        self.explode.on = false;
+        self.explode.apart = 0.0;
+        self.explode.boxes.clear();
+        self.explode.spread.clear();
+        self.view_put_back();
+    }
+
+    /// Back together: the view as it was, and the gizmo back on the active
+    /// body if the tool wants one.
+    fn together(&mut self) {
+        self.view_put_back();
         if self.tool == super::Tool::Transform
             && self.gizmo.is_none()
             && let Err(why) = self.arm_gizmo()
@@ -395,6 +413,7 @@ impl Hani {
             let name = self.doc.node(body).map_or("a body", |node| node.name.as_str());
             let note = format!("selected {name}");
             if body == self.doc.active() {
+                self.body_picked();
                 self.status = note;
             } else {
                 self.select_body(body);
@@ -559,6 +578,26 @@ mod tests {
         assert_eq!(app.history.stats().undo_entries, undo, "the press carved");
         assert_eq!(sample(&app), before, "the press carved");
         assert_ne!(ball, bead);
+    }
+
+    /// A press on the part that is active already picks it too: the folder
+    /// in hand for the gizmo is put down, as on any other part.
+    #[test]
+    fn a_press_on_the_active_part_apart_puts_the_folder_down() {
+        let (mut app, _, bead) = ball_and_bead();
+        update(&mut app, Message::BodySelected(bead));
+        update(&mut app, Message::BodyGrouped);
+        let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect("a folder").id;
+        update(&mut app, Message::BodySelected(folder));
+        assert_eq!((app.gizmo_folder(), app.doc.active()), (Some(folder), bead));
+        update(&mut app, Message::ExplodeToggled);
+        app.settle_explode();
+        let offset = app.shared.spread_snapshot().iter().find(|(id, _)| *id == bead).unwrap().1;
+        let (min, max) = app.doc.node(bead).and_then(|node| node.bounds()).expect("bead");
+        let drawn = pixel_of(&app, (min + max) * 0.5 + offset);
+        press(&mut app, drawn);
+        assert_eq!(app.doc.active(), bead);
+        assert_eq!(app.gizmo_folder(), None, "the press left the folder in hand");
     }
 
     /// A part centred inside the anchor, with no line of its own out of it,

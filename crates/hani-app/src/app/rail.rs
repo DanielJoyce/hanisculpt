@@ -185,12 +185,13 @@ impl Hani {
     }
 
     /// The part in hand in Transform put down for another of its tools (the
-    /// gizmo, Part, the revolve's axis), and kept for Place to take up again.
+    /// gizmo, Part, the revolve's axis), and kept for Place to take up again:
+    /// put away as every part is ([`Hani::put_the_part_away`]), and remembered.
     pub(super) fn put_the_part_down_for_a_tool(&mut self) {
         if self.inserting() {
             self.desk.memory[crate::message::Workspace::Transform as usize].insert =
                 self.inserts.what;
-            self.add_changed(crate::message::AddMessage::Chosen(None));
+            self.put_the_part_away();
         }
     }
 

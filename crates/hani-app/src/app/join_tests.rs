@@ -159,7 +159,7 @@ fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Crossings, Crossings
     let second = seat(&app, from_b, to_b);
     drag_placing(&mut app, from_a, to_a);
     drag_placing(&mut app, from_b, to_b);
-    let folder = app.inserts.placed.expect("the second is placed");
+    let folder = app.waiting_shape().expect("the second is placed");
     let rows = app.doc.children_of(folder);
     assert_eq!(rows[0], body);
     let base = app.doc.volume(body).expect("the body").shape_only();

@@ -194,7 +194,7 @@ fn shift_over_every_insert_and_the_stamp_smooths_at_smooths_own_strength() {
             assert_ne!(digest(&app), fresh, "{what:?}: Shift and a drag smoothed nothing");
             assert!(same_field(&app, by_the_brush), "{what:?}: not the Smooth brush at its own");
             assert_eq!(app.doc.node_count(), nodes, "{what:?}: something was added");
-            assert!(app.inserts.placed.is_none(), "{what:?}: a shape was placed");
+            assert!(app.waiting_shape().is_none(), "{what:?}: a shape was placed");
             assert_eq!(app.history.stats().undo_entries, entries + 1, "{what:?}: not one entry");
             update(&mut app, Message::Undo);
             assert_eq!(digest(&app), fresh, "{what:?}: the undo did not take the smoothing away");
@@ -264,7 +264,7 @@ fn the_pens_smooth_button_smooths_over_an_insert() {
     update(&mut app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Up));
     assert!(same_field(&app, &by_the_brush), "the pen's button did not smooth over the insert");
     assert_eq!(app.doc.node_count(), nodes);
-    assert!(app.inserts.placed.is_none());
+    assert!(app.waiting_shape().is_none());
 }
 
 /// A drag is what it began as. Shift going down in the middle of an
@@ -304,7 +304,7 @@ fn a_drag_is_what_it_began_as() {
             "{what:?}: Shift let go mid-drag, and the field is not the Smooth brush's"
         );
         assert_eq!(early.doc.node_count(), nodes, "{what:?}: Shift let go mid-drag added a body");
-        assert!(early.inserts.placed.is_none(), "{what:?}: a shape was placed");
+        assert!(early.waiting_shape().is_none(), "{what:?}: a shape was placed");
         assert_eq!(early.history.stats().undo_entries, entries + 1, "{what:?}: not one entry");
     }
 }
@@ -429,7 +429,7 @@ fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
         keys(&mut app, false);
         assert!(same_field(&app, &by_the_brush), "{what:?}, {how:?}: not the Smooth brush's");
         assert_eq!(app.doc.node_count(), nodes, "{what:?}, {how:?}: the Shift drag added a body");
-        assert!(app.inserts.placed.is_none(), "{what:?}, {how:?}: a shape was placed");
+        assert!(app.waiting_shape().is_none(), "{what:?}, {how:?}: a shape was placed");
         assert_eq!(
             app.history.stats().undo_entries,
             entries + 1,
@@ -508,7 +508,7 @@ fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
     keys(&mut app, false);
     assert_ne!(digest(&app), before, "{road}: the Shift drag smoothed nothing");
     assert_eq!(app.doc.node_count(), nodes, "{road}: the Shift drag set a body down");
-    assert!(app.inserts.placed.is_none(), "{road}: a shape was placed");
+    assert!(app.waiting_shape().is_none(), "{road}: a shape was placed");
     assert!(app.inserts.press.is_none(), "{road}: the press left behind was kept");
     assert_eq!(app.history.stats().undo_entries, entries + 1, "{road}: not one entry");
     update(&mut app, Message::Undo);
