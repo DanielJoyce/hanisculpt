@@ -75,6 +75,11 @@ fn whose(row: Row) -> Row {
         // Clay's numbers (issue 578).
         Row::Compound => Row::Clay,
         Row::MaskBlur | Row::MaskSharpen | Row::MaskGrow | Row::MaskShrink => Row::Mask,
+        // A touch or a stamp in another setting: a line laid, the paint in
+        // hand taken for the decal's colours, the eyedropper armed.
+        Row::SketchedPaint | Row::Picking => Row::Loaded,
+        Row::DecalAsStamp => Row::Decal,
+        Row::SketchedStamps => Row::Stamps,
         row => row,
     }
 }
@@ -84,7 +89,7 @@ fn whose(row: Row) -> Row {
 /// falloff of the tool whose size it uses.
 fn whose_falloff(row: Row) -> Row {
     match row {
-        Row::Stamps => Row::Draw,
+        Row::Stamps | Row::SketchedStamps => Row::Draw,
         row => whose(row),
     }
 }

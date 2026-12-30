@@ -428,4 +428,43 @@ mod tests {
         let after = made();
         assert_ne!(after.id(), before.id(), "the pictures were not let go");
     }
+
+    /// A brush's tile, a model on an insert brush's button and the paint
+    /// designer's preview are each made at the pixels they have on the
+    /// screen, and again when those change; asked for again at the same, they
+    /// are not (issue 258). They were made at one size and stretched.
+    #[test]
+    fn tiles_models_and_the_designer_are_pictured_at_the_screens_pixels() {
+        use super::super::insert_brushes::{PICTURE_HEIGHT, PICTURE_WIDTH};
+        use super::super::models::simple_shapes;
+        use super::super::{designer, studio::SWATCH_HEIGHT, swatch};
+        use iced::widget::image::Handle;
+        let of = |handle: Handle| match handle {
+            Handle::Rgba { width, height, .. } => (width as usize, height as usize),
+            other => panic!("not pixels: {other:?}"),
+        };
+        let mut app = app();
+        update(&mut app, Message::Designer(crate::message::DesignerMessage::New));
+        let preset = super::super::presets::core()[0].clone();
+        let model = simple_shapes()[0];
+        let mut before = None;
+        for (chosen, system, per) in [(1.0, 1.0, 1.0), (1.5, 1.0, 1.5), (1.0, 2.0, 2.0)] {
+            update(&mut app, Message::Scale(ScaleMessage::AutoToggled(false)));
+            update(&mut app, Message::Scale(ScaleMessage::Previewed(chosen)));
+            update(&mut app, Message::Scale(ScaleMessage::Applied));
+            update(&mut app, Message::Scale(ScaleMessage::SystemMeasured(system)));
+            let at = |logical: usize| (logical as f32 * per).ceil() as usize;
+            let designed = app.painting.designer.as_ref().expect("open");
+            let tile = app.tile_picture(&preset, 1);
+            assert_eq!(of(tile.clone()), swatch::size(at(SWATCH_HEIGHT)), "a tile at {per}");
+            assert_eq!(of(tile.clone()).1, at(SWATCH_HEIGHT));
+            let button = of(app.model_picture(model).expect("a picture"));
+            assert_eq!(button, (at(PICTURE_WIDTH), at(PICTURE_HEIGHT)), "a model at {per}");
+            let across = at(designer::PICTURE);
+            assert_eq!(of(app.designed_picture(designed)), (across, across), "designer at {per}");
+            assert_eq!(app.tile_picture(&preset, 1).id(), tile.id(), "a tile made again at {per}");
+            assert_ne!(before, Some(tile.id()));
+            before = Some(tile.id());
+        }
+    }
 }

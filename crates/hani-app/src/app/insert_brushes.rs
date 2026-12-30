@@ -63,9 +63,9 @@ use crate::message::{AddMessage, Message, ModelsMessage, StudioMessage};
 use crate::sha256::Hash;
 use crate::theme;
 
-/// A model's picture, in pixels.
-pub(super) const PICTURE_WIDTH: u32 = 52;
-pub(super) const PICTURE_HEIGHT: u32 = 40;
+/// A model's picture on its button, in logical pixels.
+pub(super) const PICTURE_WIDTH: usize = 52;
+pub(super) const PICTURE_HEIGHT: usize = 40;
 
 /// How far a model's picture sees across, in the model's own halves: the
 /// model fills most of it.
@@ -187,18 +187,27 @@ enum PictureOf {
     Kept(Hash),
 }
 
-fn pictures() -> std::sync::MutexGuard<'static, HashMap<PictureOf, Handle>> {
-    static PICTURES: LazyLock<Mutex<HashMap<PictureOf, Handle>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
+/// A picture kept, one a model, with what it was made at: its pixels, and
+/// the memory ceiling, as a model kept as a project may be past another
+/// (`app/ceiling.rs`).
+struct Kept {
+    size: (u32, u32),
+    ceiling: u64,
+    handle: Handle,
+}
+
+type Pictures = HashMap<PictureOf, Kept>;
+
+fn pictures() -> std::sync::MutexGuard<'static, Pictures> {
+    static PICTURES: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
     PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The pixels of a model's picture, standing as it goes on: `PICTURE_WIDTH`
-/// by `PICTURE_HEIGHT` RGBA. Nothing for a model that cannot be found or
+/// The pixels of a model's picture, standing as it goes on: RGBA, `width` by
+/// `height`. Nothing for a model that cannot be found or
 /// made ready, or a project there is no `room` for (`app/models.rs`).
-pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
-    let sheet =
-        Sheet { width: PICTURE_WIDTH, height: PICTURE_HEIGHT, span: PICTURE_SPAN, surface: false };
+fn drawn(model: Model, room: ReadRoom, (width, height): (u32, u32)) -> Option<Vec<u8>> {
+    let sheet = Sheet { width, height, span: PICTURE_SPAN, surface: false };
     match model {
         Model::BuiltIn(form) => {
             Some(super::insert_turn::small_picture(&Pictured::Shape(form), &sheet))
@@ -213,20 +222,29 @@ pub(super) fn picture_pixels(model: Model, room: ReadRoom) -> Option<Vec<u8>> {
     }
 }
 
-/// A model's picture, drawn the first time it is wanted and kept for the
-/// session by what the model is made of.
-fn picture(model: Model, room: ReadRoom) -> Option<Handle> {
+/// A model's picture at `size` in pixels, drawn the first time it is wanted
+/// and kept for the session by what the model is made of. One wanted at
+/// another size takes the place of the one kept. A kept model's is drawn again
+/// when the memory ceiling has changed too, so that one the ceiling refuses to
+/// set down shows no picture, and shows it once the ceiling is raised (issue
+/// 607). One there was no room for is asked for again
+/// (`models::ready_to_picture`).
+fn picture(model: Model, room: ReadRoom, size: (u32, u32)) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
         Model::Kept(name) => {
             PictureOf::Kept(library::library().find(library::Kind::Shape, name)?.hash)
         }
     };
-    if let Some(handle) = pictures().get(&key) {
-        return Some(handle.clone());
+    let ceiling = room.ceiling();
+    if let Some(kept) = pictures().get(&key)
+        && kept.size == size
+        && (matches!(key, PictureOf::BuiltIn(_)) || kept.ceiling == ceiling)
+    {
+        return Some(kept.handle.clone());
     }
-    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model, room)?);
-    pictures().insert(key, handle.clone());
+    let handle = Handle::from_rgba(size.0, size.1, drawn(model, room, size)?);
+    pictures().insert(key, Kept { size, ceiling, handle: handle.clone() });
     Some(handle)
 }
 
@@ -460,6 +478,12 @@ impl Hani {
             .map_err(|why| format!("kept until the application closes: {why}"))
     }
 
+    /// A model's picture, at the pixels it has on its button.
+    pub(super) fn model_picture(&self, model: Model) -> Option<Handle> {
+        let pixels = |logical| self.picture_pixels(logical) as u32;
+        picture(model, self.read_room(), (pixels(PICTURE_WIDTH), pixels(PICTURE_HEIGHT)))
+    }
+
     /// A row of the insert brush in hand's models, each its picture, the
     /// one in hand lit, wrapping at the width there is.
     fn model_row(&self) -> Option<Element<'_, Message>> {
@@ -467,7 +491,7 @@ impl Hani {
         let in_hand = self.inserts.what.and_then(model_of);
         let tiles = group.models.iter().map(|model| {
             let lit = in_hand == Some(*model);
-            let face: Element<'_, Message> = match picture(*model, self.read_room()) {
+            let face: Element<'_, Message> = match self.model_picture(*model) {
                 Some(handle) => image(handle)
                     .width(Length::Fixed(PICTURE_WIDTH as f32))
                     .height(Length::Fixed(PICTURE_HEIGHT as f32))
@@ -548,17 +572,6 @@ impl Hani {
     /// pointer: the row alone.
     pub(super) fn popup_models(&self) -> Element<'_, Message> {
         self.model_row().unwrap_or_else(|| column![].into())
-    }
-
-    /// Roughly how tall [`Hani::popup_models`] comes out across `width`.
-    pub(super) fn popup_models_height(&self, width: f32) -> f32 {
-        let Some(group) = self.inserts.group_in_hand() else {
-            return 0.0;
-        };
-        let tile = PICTURE_WIDTH as f32 + PAD * 2.0 + theme::S1;
-        let across = ((width - theme::S3 * 2.0) / tile).floor().max(1.0) as usize;
-        let rows = group.models.len().div_ceil(across);
-        rows as f32 * (PICTURE_HEIGHT as f32 + PAD * 2.0 + theme::S1) + theme::S2
     }
 }
 

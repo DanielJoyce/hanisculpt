@@ -142,7 +142,7 @@ use crate::apart::TakingApart;
 use crate::body::{Document, NodeId, Taken};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::brush::{Flip, Symmetry};
-use crate::mask::{MaskField, UNMASKED};
+use crate::mask::MaskField;
 use crate::progress::{Progress, Shared, Steps, Stretch, Told};
 use crate::shell::settled;
 use crate::sweep::Cutter;
@@ -732,14 +732,17 @@ impl Volume {
 
             // Removing is dropping the brick, which cannot be done by halves, so
             // anything the mask has to say about this brick sends it down the
-            // per voxel path instead. `protection_fill` is the RESOLVED
-            // protection and not the stored byte, so an empty map under
-            // inversion -- which is exactly what Mask All is -- downgrades here
-            // as it must.
+            // per voxel path instead. `Freedom` has the polarity applied, so an
+            // empty map under inversion -- which is exactly what Mask All is --
+            // downgrades here as it must.
             if verdict == Cut::Removes
-                && mask.is_some_and(|mask| mask.protection_fill(coord) != Some(UNMASKED))
+                && Freedom::resolve(mask, coord).uniform_read_through() != Some(1.0)
             {
                 verdict = Cut::Crosses;
+                // `Removes` is every plane saturated, so none of them is
+                // active, and no planes cut nothing: the voxels the mask leaves
+                // free would stay. All of them say what `Removes` said.
+                active.extend_from_slice(planes);
             }
 
             match verdict {
@@ -770,7 +773,7 @@ impl Volume {
                     // whose mask collapsed this brick to a tile both pay nothing
                     // per voxel.
                     let freedom = Freedom::resolve(mask, coord);
-                    let uniform = freedom.uniform();
+                    let uniform = freedom.uniform_read_through();
                     if uniform.is_some_and(|free| free <= 0.0) {
                         // Fully protected. The loop below would write every
                         // voxel back exactly as it found it, after promoting the
@@ -778,23 +781,14 @@ impl Volume {
                         // the brick is left alone entirely -- which is also what
                         // keeps a downgraded `Removes` brick present instead of
                         // deleted.
-                        // **The full plane set, not the pruned one.** A brick
-                        // the mask downgraded from `Removes` arrives here with
-                        // an EMPTY active set -- empty is precisely how
-                        // `classify_active` says "every plane saturates across
-                        // this brick" -- and the minimum over no planes is
-                        // negative infinity, which reports that the cut would
-                        // have changed nothing. That is the opposite of the
-                        // truth for a brick the cutter would have taken whole,
-                        // and it drops the brick out of `bricks_spared_by_mask`
-                        // -- so the status line says "the cut missed the model"
-                        // over a cut a mask had just blocked completely, which
-                        // is the one message that sends a user off to redraw a
-                        // gesture that was never the problem.
                         //
-                        // Only fully protected bricks reach this, so paying the
-                        // full plane count here costs nothing anywhere else.
-                        if cut_would_change_a_voxel(present, origin, voxel_size, planes) {
+                        // **Counted as spared only where the cut would have
+                        // moved a voxel**, the bricks it would have dropped
+                        // whole among them: missed out, the status line says
+                        // "the cut missed the model" over a cut a mask had
+                        // blocked completely, which sends a user off to redraw
+                        // a gesture that was never the problem.
+                        if cut_would_change_a_voxel(present, origin, voxel_size, &active) {
                             counts.spared_by_mask += 1;
                         }
                         continue;
@@ -1904,7 +1898,7 @@ mod as_a_convex_region {
     /// Getting this backwards produces the complement -- an unbounded region
     /// with a box-shaped hole in it -- which removes the entire model except a
     /// box, and is a failure worth being able to recognise on sight.
-    fn box_cutter(low: Vec3, high: Vec3) -> Vec<ClipPlane> {
+    pub(super) fn box_cutter(low: Vec3, high: Vec3) -> Vec<ClipPlane> {
         let mut planes = Vec::with_capacity(6);
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
             planes.push(ClipPlane::new(low, axis).expect("a unit axis"));
@@ -2290,6 +2284,7 @@ mod as_a_convex_region {
 /// ignored entirely all produce identical output.
 #[cfg(test)]
 mod through_a_mask {
+    use super::as_a_convex_region::box_cutter;
     use super::*;
     use crate::mask::PROTECTED;
     use crate::testing::assert_same_field;
@@ -2475,6 +2470,81 @@ mod through_a_mask {
         for (format, bytes) in [("STL", stl), ("OBJ", obj), ("3MF", threemf)] {
             assert!(!bytes.is_empty(), "the {format} writer produced nothing");
         }
+    }
+
+    /// Protect every voxel of `lo..=hi`, and leave the mask as a stroke does,
+    /// every brick it wrote holding all its voxels.
+    fn protect_as_drawn(volume: &mut Volume, lo: IVec3, hi: IVec3) {
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    volume.mask_mut_unrecorded().write(IVec3::new(x, y, z), PROTECTED);
+                }
+            }
+        }
+    }
+
+    /// A brick the cut would drop whole, and that the mask covers in part,
+    /// loses what the mask leaves free, by a plane as by a block of them: each
+    /// voxel is the cut of its value by as much as the mask lets through.
+    #[test]
+    fn a_brick_past_the_planes_loses_what_its_mask_leaves_free() {
+        let one = vec![ClipPlane::new(Vec3::Y * -4.0, Vec3::Y).unwrap()];
+        for (what, planes) in
+            [("a plane", one), ("a block", box_cutter(Vec3::splat(-30.0), Vec3::splat(30.0)))]
+        {
+            let mut before = ball();
+            // Half the brick from the ball's middle up.
+            protect_as_drawn(&mut before, IVec3::new(0, 0, 0), IVec3::new(15, 31, 31));
+            before.mask_mut_unrecorded().write(IVec3::new(20, 20, 20), 100);
+            let mut after = before.duplicated(IVec3::ZERO);
+            after.clip_convex(&planes);
+            for x in 0..32 {
+                for (y, z) in [(0, 0), (20, 20), (31, 7)] {
+                    let cell = IVec3::new(x, y, z);
+                    let cut = cut_distance(&planes, cell.as_vec3() * VOXEL) / VOXEL;
+                    let free = crate::mask::free(before.mask().at(cell));
+                    let want = cut_voxel(before.sample_voxel(cell), cut, free);
+                    assert_eq!(after.sample_voxel(cell), want, "{what}, at {cell}");
+                }
+            }
+        }
+    }
+
+    /// A brick whose mask is one value to the last voxel is that to a cut,
+    /// whether it is held as a tile or, as a stroke leaves it, voxel by voxel
+    /// (issue 394): the same bricks are spared, crossed and dropped, and the
+    /// same is kept for undo.
+    #[test]
+    fn a_mask_held_voxel_by_voxel_spares_what_a_tile_spares() {
+        let planes = box_cutter(Vec3::new(-30.0, -30.0, -30.0), Vec3::new(30.0, 30.0, 3.0));
+        let brick = |at: IVec3| (at * 32, at * 32 + 31);
+        let cut = |collapsed: bool| {
+            let mut volume = ball();
+            // Two the cut drops whole and one it crosses; and one written over
+            // and freed again, which protects nothing.
+            for at in [IVec3::new(0, 0, -1), IVec3::new(-1, 0, -1), IVec3::new(0, 0, 0)] {
+                let (lo, hi) = brick(at);
+                protect_as_drawn(&mut volume, lo, hi);
+            }
+            let (lo, hi) = brick(IVec3::new(0, -1, -1));
+            protect_as_drawn(&mut volume, lo, hi);
+            volume.edit_mask(lo, hi, |_, _, _| 0);
+            if collapsed {
+                volume.mask_mut_unrecorded().collapse();
+            }
+            volume.begin_stroke();
+            let counts = volume.clip_convex(&planes);
+            let kept = volume.end_stroke().expect("the cut changed nothing").bytes();
+            (counts, kept, volume)
+        };
+        let (tile, tile_keeps, by_tile) = cut(true);
+        let (dense, dense_keeps, by_voxel) = cut(false);
+        assert_eq!(tile.spared_by_mask, 3, "{tile:?}");
+        assert!(tile.removed > 0, "{tile:?}");
+        assert_eq!(dense, tile);
+        assert_eq!(dense_keeps, tile_keeps);
+        assert_same_field(&by_voxel, &by_tile, "a cut through the two");
     }
 
     /// The mask multiplies the cut rather than replacing it, so a partly

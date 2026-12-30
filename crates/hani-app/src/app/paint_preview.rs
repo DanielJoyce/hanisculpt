@@ -150,10 +150,12 @@ fn ball(size: usize) -> Vec<Option<Seen>> {
 /// The ball as looked at, a pixel a place.
 type Looked = std::sync::Arc<Vec<Option<Seen>>>;
 
+/// The balls looked at, by the pixels across.
+static LOOKED: LazyLock<Mutex<HashMap<usize, Looked>>> = LazyLock::new(Mutex::default);
+
 /// The ball looked at `size` across, made once a size.
 fn looked_at(size: usize) -> Looked {
-    static KEPT: LazyLock<Mutex<HashMap<usize, Looked>>> = LazyLock::new(Mutex::default);
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut kept = LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     kept.entry(size).or_insert_with(|| std::sync::Arc::new(ball(size))).clone()
 }
 
@@ -301,8 +303,51 @@ static VARNISHES: LazyLock<Mutex<HashMap<(u8, usize), Handle>>> = LazyLock::new(
 /// over would otherwise keep a set of every paint for each. They are made
 /// again, at the new size, as they are asked for.
 pub(super) fn forget() {
+    LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     VARNISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+}
+
+/// The pooling a picture is made with, to a tenth: a drag of its slider
+/// would otherwise make a picture of every paint at every step of it, and
+/// keep them all.
+fn to_a_tenth(pooling: f32) -> f32 {
+    (pooling * 10.0).round() / 10.0
+}
+
+/// [`of_paint`] for the paint designer, of which the last alone is kept: a
+/// drag of its colour is a picture a step, each 0.4 MB at 200% (arithmetic),
+/// and none is asked for again.
+pub(super) fn designed(
+    colour: [u8; 3],
+    kind: Kind,
+    chrome: bool,
+    finish: hani_core::paint::Finish,
+    size: usize,
+    pooling: f32,
+) -> Handle {
+    static LAST: Mutex<Option<(Made, Handle)>> = Mutex::new(None);
+    if kind == Kind::Varnish {
+        return of_paint(colour, kind, chrome, finish, size, pooling);
+    }
+    let pooling = to_a_tenth(pooling);
+    let made = (colour, kind, chrome, size, pooling.to_bits());
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match &*last {
+        Some((of, handle)) if *of == made => handle.clone(),
+        _ => {
+            let drawn = pixels(colour, kind, chrome, size, pooling);
+            let handle = Handle::from_rgba(size as u32, size as u32, drawn);
+            *last = Some((made, handle.clone()));
+            handle
+        }
+    }
+}
+
+/// How many pictures of paints are kept.
+#[cfg(test)]
+pub(super) fn kept() -> usize {
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
 }
 
 /// The picture of a paint, `size` pixels across, as something to draw:
@@ -314,9 +359,7 @@ pub(super) fn handle(
     size: usize,
     pooling: f32,
 ) -> Handle {
-    // To a tenth: a drag of the slider would otherwise make a picture of
-    // every paint at every step of it, and keep them all.
-    let pooling = (pooling * 10.0).round() / 10.0;
+    let pooling = to_a_tenth(pooling);
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     kept.entry((colour, kind, chrome, size, pooling.to_bits()))
         .or_insert_with(|| {
@@ -327,6 +370,45 @@ pub(super) fn handle(
 
 #[cfg(test)]
 mod tests {
+    /// The designer's picture is the rack's of the same paint, is not made
+    /// again while the paint is the same, and none but the last is kept.
+    #[test]
+    fn the_designer_keeps_its_last_picture_alone() {
+        use super::*;
+        use hani_core::paint::Finish;
+        let of = |red| designed([red, 8, 7], Kind::Paint, false, Finish::Gloss, 40, 0.5);
+        let first = of(9);
+        assert_eq!(of(9).id(), first.id(), "the same paint was drawn again");
+        let bytes = |handle: &Handle| match handle {
+            Handle::Rgba { pixels, .. } => pixels.to_vec(),
+            other => panic!("not pixels: {other:?}"),
+        };
+        let racked = of_paint([9, 8, 7], Kind::Paint, false, Finish::Gloss, 40, 0.5);
+        assert!(bytes(&racked) == bytes(&first), "the rack's picture is another");
+        of(10);
+        assert_ne!(of(9).id(), first.id(), "more than the last is kept");
+    }
+
+    /// `cargo test -p hani-app what_a_paint_s_picture_costs -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, not a claim: run by hand"]
+    fn what_a_paint_s_picture_costs() {
+        use super::*;
+        use hani_core::paint::Finish;
+        for size in [160, 240, 320] {
+            let began = web_time::Instant::now();
+            std::hint::black_box(looked_at(size));
+            let ball = began.elapsed().as_secs_f64() * 1000.0;
+            let mut took = Vec::new();
+            for kind in [Kind::Paint, Kind::Metallic, Kind::Varnish] {
+                let began = web_time::Instant::now();
+                std::hint::black_box(of_paint([9, 8, 7], kind, false, Finish::Gloss, size, 0.5));
+                took.push((kind, began.elapsed().as_secs_f64() * 1000.0));
+            }
+            println!("{size} across: the ball {ball:.1} ms, then {took:.1?}");
+        }
+    }
+
     /// Pictures of the stack's arithmetic, to be looked at: each kind of
     /// paint on the slapchopped ball, and each translucent blend over each
     /// of a row of undercoats, across a cell from an edge to a crease.

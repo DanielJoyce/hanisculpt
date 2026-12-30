@@ -228,7 +228,6 @@ fn the_model_in_hand_is_chosen_from_the_row_and_taken_out() {
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     assert!(app.studio.popup.is_some());
     drop(app.palette_popup().expect("the palette at the pointer"));
-    assert!(app.popup_models_height(450.0) > 0.0);
     send(&mut app, ModelsMessage::Chosen(Model::Kept(bevel)));
     assert_eq!(app.inserts.what, Some(Insert::Model(bevel)));
     assert!(app.studio.popup.is_none());
@@ -401,26 +400,50 @@ fn the_panel_and_the_palette_build_with_an_insert_brush_in_hand() {
     assert!(app.inserts.separate);
 }
 
+/// The pixels a picture is drawn at here.
+const AT: (u32, u32) = (52, 40);
+
 /// A model's picture is drawn from its field: something is there, and two
 /// models are two pictures.
 #[test]
 fn a_model_s_picture_is_drawn_from_it() {
     let lit = |pixels: &[u8]| pixels.chunks(4).filter(|pixel| pixel[0] > 60).count();
-    let ball = picture_pixels(Model::BuiltIn(Form::Ball), ROOMY).expect("a picture");
-    let ring = picture_pixels(Model::BuiltIn(Form::Torus), ROOMY).expect("a picture");
-    let gear =
-        picture_pixels(Model::Kept(kept_gear("Gear to picture", 12)), ROOMY).expect("a picture");
-    assert_eq!(ball.len(), (PICTURE_WIDTH * PICTURE_HEIGHT * 4) as usize);
-    let area = (PICTURE_WIDTH * PICTURE_HEIGHT) as usize;
+    let ball = drawn(Model::BuiltIn(Form::Ball), ROOMY, AT).expect("a picture");
+    let ring = drawn(Model::BuiltIn(Form::Torus), ROOMY, AT).expect("a picture");
+    let gear = drawn(Model::Kept(kept_gear("Gear to picture", 12)), ROOMY, AT).expect("a picture");
+    assert_eq!(ball.len(), (AT.0 * AT.1 * 4) as usize);
+    let area = (AT.0 * AT.1) as usize;
     for (what, pixels) in [("ball", &ball), ("ring", &ring), ("gear", &gear)] {
         assert!(lit(pixels) > area / 8, "the {what} is hardly there: {}", lit(pixels));
     }
     assert_ne!(ball, ring);
     assert_ne!(ring, gear);
     assert!(
-        picture_pixels(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), ROOMY)
+        drawn(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), ROOMY, AT)
             .is_none()
     );
+}
+
+/// A picture of a model kept as a project goes by the ceiling as it is now:
+/// not shown once the ceiling is under what the model is charged, shown again
+/// when it is raised, and drawn once for as long as it does not change (issue
+/// 607).
+#[test]
+fn a_kept_model_s_pictures_follow_the_ceiling() {
+    let mut app = app();
+    // A body no other test keeps: the library is one for them all, and gives
+    // the same bytes the name they were kept under first.
+    let before = solid_voxels(&app);
+    drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
+    assert_ne!(solid_voxels(&app), before, "the body is the one every test begins with");
+    new_brush(&mut app, "Pictured under a ceiling");
+    send(&mut app, ModelsMessage::BodyAdded);
+    let Some(Insert::Model(name)) = app.inserts.what else { panic!("the body was not added") };
+    let shown = |room| picture(Model::Kept(name), room, (52, 40)).map(|handle| handle.id());
+    let high = shown(ROOMY).expect("a picture under the shipped ceiling");
+    assert_eq!(shown(ROOMY), Some(high), "the picture was drawn twice");
+    assert_eq!(shown(ReadRoom::under(1)), None, "a model past the ceiling shows its picture");
+    assert!(shown(ROOMY).is_some(), "raised again, the ceiling shows no picture");
 }
 
 /// The pictures to look at: a row of models, written where
@@ -451,11 +474,11 @@ fn pictures_of_models_to_look_at() {
             _ => panic!("the body was not added"),
         }
     };
-    let mut row = ::image::RgbaImage::new(PICTURE_WIDTH * (shown.len() as u32 + 1), PICTURE_HEIGHT);
+    let mut row = ::image::RgbaImage::new(AT.0 * (shown.len() as u32 + 1), AT.1);
     for (at, (_, model)) in shown.iter().chain([&("Body".to_string(), body_model)]).enumerate() {
-        let pixels = picture_pixels(*model, ROOMY).expect("a picture");
-        let picture = ::image::RgbaImage::from_raw(PICTURE_WIDTH, PICTURE_HEIGHT, pixels).unwrap();
-        ::image::imageops::overlay(&mut row, &picture, (at as u32 * PICTURE_WIDTH) as i64, 0);
+        let pixels = drawn(*model, ROOMY, AT).expect("a picture");
+        let picture = ::image::RgbaImage::from_raw(AT.0, AT.1, pixels).unwrap();
+        ::image::imageops::overlay(&mut row, &picture, (at as u32 * AT.0) as i64, 0);
     }
     row.save(directory.join("models-row.png")).expect("written");
 
@@ -471,7 +494,7 @@ fn pictures_of_models_to_look_at() {
     // And its palette button, drawn by the brush.
     let palette = gears.studio.presets.palette();
     let (preset, _) = palette.iter().find(|(preset, _)| preset.name == "Gears looked at").unwrap();
-    let swatch = super::super::swatch::pixels(preset, ROOMY);
+    let swatch = super::super::swatch::pixels(preset, ROOMY, super::super::swatch::HEIGHT);
     let picture = ::image::RgbaImage::from_raw(
         super::super::swatch::WIDTH as u32,
         super::super::swatch::HEIGHT as u32,

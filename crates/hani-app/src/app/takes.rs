@@ -162,14 +162,22 @@ pub(super) struct Choice {
     pub(super) kept: Kept,
 }
 
+/// Where a painter's sizes are drawn: neither the bar nor the Space card
+/// has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Sizes {
+    /// The PAINTS menu at the pointer, in Paint (`palette_popup`).
+    pub(super) menu: State,
+    /// SIZE, with the paint brush in Paint.
+    pub(super) dock: State,
+}
+
 /// The size of the brush.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Radius {
     pub(super) number: Number,
-    /// A painter's sizes, named radii in a row, greyed with the number: on
-    /// SIZE with the paint brush in Paint, and on the PAINTS menu at the
-    /// pointer, which the card's state stands for (`palette_popup`).
-    pub(super) sizes: Surfaces,
+    /// A painter's sizes, named radii in a row, greyed with the number.
+    pub(super) sizes: Sizes,
     /// The S drag.
     pub(super) drag: Heeds,
     /// `[` and `]`.
@@ -261,7 +269,13 @@ pub(super) enum ToolInHand {
     /// ([`Hani::levels_to_a_plane`]): asked here, it put the brush a stroke
     /// lays, and so `Hani::effective_brush`, under the tool in hand, which
     /// that brush asks for its radius (issue 590).
-    Field,
+    ///
+    /// `laid`, here and below: a press draws a line, and the stroke laid
+    /// along it is a mouse's with the lead off, whose pen goes by
+    /// (`Hani::lay_stroke_along`).
+    Field {
+        laid: bool,
+    },
     Move,
     /// The mask brush, with any of its filters.
     Mask,
@@ -271,7 +285,9 @@ pub(super) enum ToolInHand {
     MaskShape,
     /// A paint touch laid along the stroke: Loaded, Wash, Contrast,
     /// Drybrush, Sponge, and Smooth, which blends along it and lays none.
-    PaintStroke,
+    PaintStroke {
+        laid: bool,
+    },
     Fill,
     Airbrush,
     /// A decal; `as_stamp` when it lays the paint in hand through the
@@ -282,13 +298,18 @@ pub(super) enum ToolInHand {
     /// The stamp, set down once (Along 0).
     Stamp,
     /// The stamp set down along the stroke.
-    StampRow,
+    StampRow {
+        laid: bool,
+    },
     /// A part set down whole: a shape, a body, a map or a model.
     Shape,
     /// A cable, as thick as the radius.
     Cable,
     Cut,
     Measure,
+    /// The eyedropper, armed: the next press takes the colour under it, and
+    /// lays nothing (`Hani::eyedropper_takes`).
+    Picking,
     /// The transform gizmo.
     Gizmo,
     Part,
@@ -340,16 +361,16 @@ impl ToolInHand {
         match self {
             // A brush that levels to a plane is not steered by the lean
             // (`Hani::stroke_lean`): asked of the brush in `Hani::takes`.
-            ToolInHand::Field => Reads {
+            ToolInHand::Field { laid } => Reads {
                 radius: true,
                 weight: true,
                 falloff: true,
                 pattern: true,
                 symmetry: true,
-                size_from_pressure: true,
-                lazy: true,
-                pressure: true,
-                tilt: true,
+                size_from_pressure: !laid,
+                lazy: !laid,
+                pressure: !laid,
+                tilt: !laid,
                 stamp: true,
                 effect: true,
             },
@@ -377,16 +398,16 @@ impl ToolInHand {
             // `Hani::mask_sketch_applied`: the shape and its twins, and
             // nothing of the brush or the pen.
             ToolInHand::MaskShape => Reads { symmetry: true, ..nothing },
-            ToolInHand::PaintStroke => Reads {
+            ToolInHand::PaintStroke { laid } => Reads {
                 radius: true,
                 weight: true,
                 falloff: true,
                 pattern: true,
                 symmetry: true,
-                size_from_pressure: true,
-                lazy: true,
-                pressure: true,
-                tilt: true,
+                size_from_pressure: !laid,
+                lazy: !laid,
+                pressure: !laid,
+                tilt: !laid,
                 ..nothing
             },
             // A Fill floods the region under the press with the opacity.
@@ -404,8 +425,8 @@ impl ToolInHand {
             }
             // The picture's own size, set down once where pressed.
             ToolInHand::Stamp => Reads { symmetry: true, stamp: true, ..nothing },
-            ToolInHand::StampRow => {
-                Reads { radius: true, symmetry: true, lazy: true, stamp: true, ..nothing }
+            ToolInHand::StampRow { laid } => {
+                Reads { radius: true, symmetry: true, lazy: !laid, stamp: true, ..nothing }
             }
             // A part is as big as its drag; its size stays live by the
             // maintainer's word on issue 333 ("the part shares it").
@@ -413,10 +434,27 @@ impl ToolInHand {
                 Reads { radius: true, symmetry: true, ..nothing }
             }
             ToolInHand::Cut => Reads { symmetry: true, ..nothing },
-            ToolInHand::Measure | ToolInHand::Gizmo | ToolInHand::Part | ToolInHand::Look => {
-                nothing
-            }
+            ToolInHand::Measure
+            | ToolInHand::Picking
+            | ToolInHand::Gizmo
+            | ToolInHand::Part
+            | ToolInHand::Look => nothing,
         }
+    }
+
+    /// Whether a press drags out a run of stamps, or a cable, so that a line
+    /// can be laid in its place: what makes the Stroke strip live
+    /// ([`Hani::stroke_live`]). Not a tool that drags one press (Move, a
+    /// single stamp, a part), nor Fill, which pours at a press, a decal,
+    /// which dabs, or the airbrush, which sprays by the clock.
+    pub(super) fn lays_along(self) -> bool {
+        matches!(
+            self,
+            ToolInHand::Field { .. }
+                | ToolInHand::PaintStroke { .. }
+                | ToolInHand::StampRow { .. }
+                | ToolInHand::Cable
+        )
     }
 }
 
@@ -452,34 +490,42 @@ pub(super) struct Takes {
 
 impl Hani {
     /// What is in hand, as the brush's controls see it. In the order
-    /// `rail_lit` asks: measuring over every tool, then the tool, a part
+    /// `rail_lit` asks: measuring over every tool, then the eyedropper,
+    /// which has the press whatever Shift says, then the tool, a part
     /// in hand, the stamp, and the brush's kind; Shift over a part or the
     /// stamp in Sculpt is the Smooth brush, before either, and Shift in
     /// Paint is the Smooth touch, whichever touch is picked.
     pub(super) fn tool_in_hand(&self) -> ToolInHand {
+        if !self.measure.armed && self.painting.picking {
+            return ToolInHand::Picking;
+        }
         // The Smooth touch strokes as Loaded does, over a Fill or a Decal
         // too. See `app/shift_smooths.rs`.
         if !self.measure.armed && self.blends_by_shift() {
-            return ToolInHand::PaintStroke;
+            return ToolInHand::PaintStroke { laid: self.stroke_sketches() };
         }
         // Shift over an insert or the stamp is the Smooth brush. See
         // `app/shift_smooths.rs`: only with the Sculpt tool, where the tool
         // in hand, Shift aside, is that part or the stamp. Measuring is
         // before it, as before every tool.
         if !self.measure.armed && self.smooths_over() {
-            return ToolInHand::Field;
+            return ToolInHand::Field { laid: self.stroke_sketches() };
         }
         self.tool_in_hand_shift_aside()
     }
 
-    /// [`Self::tool_in_hand`], Shift aside: the insert, cable or stamp in
-    /// hand even while Shift smooths over it. For
+    /// [`Self::tool_in_hand`], Shift and the eyedropper aside: the insert,
+    /// cable or stamp in hand even while Shift smooths over it, and the
+    /// brush the eyedropper gives the press back to. For
     /// [`Self::effective_brush`], which wants the radius of the tool in hand
     /// under Shift: asked of the tool in hand, which under Shift is Smooth's
     /// and reads a radius, a single stamp would smooth at the brush's size
     /// and not at Smooth's own.
     pub(super) fn tool_in_hand_shift_aside(&self) -> ToolInHand {
         use crate::message::PaintTouch;
+        // Laid along the line on the strip, for each that can be
+        // ([`ToolInHand::lays_along`]).
+        let laid = self.stroke_shape_shown();
         if self.measure.armed {
             return ToolInHand::Measure;
         }
@@ -498,7 +544,7 @@ impl Hani {
         }
         if self.stamping() {
             return if self.studio.stamp_along > 0.0 {
-                ToolInHand::StampRow
+                ToolInHand::StampRow { laid }
             } else {
                 ToolInHand::Stamp
             };
@@ -514,9 +560,9 @@ impl Hani {
                 | PaintTouch::Sponge
                 | PaintTouch::Wash
                 | PaintTouch::Contrast
-                | PaintTouch::Smooth => ToolInHand::PaintStroke,
+                | PaintTouch::Smooth => ToolInHand::PaintStroke { laid },
             },
-            _ => ToolInHand::Field,
+            _ => ToolInHand::Field { laid },
         }
     }
 
@@ -545,9 +591,8 @@ impl Hani {
         let radius_on = everywhere(radius_state);
         let in_paint = now == Workspace::Paint;
         let radius = Radius {
-            sizes: Surfaces {
-                bar: absent,
-                card: only(in_paint, radius_on.card),
+            sizes: Sizes {
+                menu: only(in_paint, brush(reads.radius)),
                 dock: only(in_paint && self.brush.kind == BrushKind::Paint, radius_on.dock),
             },
             number: Number {
@@ -641,9 +686,7 @@ impl Hani {
             kept: Kept::Preset,
         };
         let builds_up = Choice { on: effect_on, kept: Kept::Preset };
-        // A stroke laid along a sketch takes no pen (`lay_stroke_along`).
-        let laid = !self.stroke_sketches();
-        let pressure_on = dock_only(only(docked, brush(reads.size_from_pressure && laid)));
+        let pressure_on = dock_only(only(docked, brush(reads.size_from_pressure)));
         let size_from_pressure = Number {
             on: pressure_on,
             keys: keyed(pressure_on, "studio.size_from_pressure"),
@@ -652,11 +695,8 @@ impl Hani {
         };
         // Drawn under the dock's radius (`size_section`), and greyed with it.
         let scale_with_model = Choice { on: dock_only(radius_on.dock), kept: Kept::Not };
-        // A stroke laid along a sketch puts the pen and the lead off
-        // (`lay_stroke_along`), and a tool that does not read them never
-        // takes them.
-        let heeded = |read: bool| if laid && read { Heeds::Heeded } else { Heeds::Refused };
-        let lazy_on = dock_only(only(docked, brush(reads.lazy && laid)));
+        let heeded = |read: bool| if read { Heeds::Heeded } else { Heeds::Refused };
+        let lazy_on = dock_only(only(docked, brush(reads.lazy)));
         let lazy = Lazy {
             number: Number {
                 on: lazy_on,
@@ -723,7 +763,14 @@ impl Hani {
             pressure: Pen { heeds: heeded(reads.pressure), kept: Kept::Not },
             tilt: Pen {
                 heeds: heeded(
-                    reads.tilt && !(in_hand == ToolInHand::Field && self.levels_to_a_plane()),
+                    reads.tilt
+                        && match in_hand {
+                            // Not steered by the lean (`Hani::stroke_lean`).
+                            ToolInHand::Field { .. } => !self.levels_to_a_plane(),
+                            // The lean turns the pattern and nothing else.
+                            ToolInHand::Mask => !none,
+                            _ => true,
+                        },
                 ),
                 kept: Kept::Not,
             },
@@ -757,8 +804,10 @@ pub(super) enum Greyable {
     Stamp,
     /// The mirror planes, the radial copies and their axis.
     Symmetry,
-    /// The bar's Stroke strip.
+    /// The bar's Stroke strip, and its Edit.
     StrokeShape,
+    /// The cut's Through, and the mask's with a shape chosen.
+    Through,
     /// The colour in hand, the ways of painting it and *Coat the body*.
     Colour,
 }
@@ -766,7 +815,7 @@ pub(super) enum Greyable {
 impl Greyable {
     /// Every control that can be greyed, for the tests that ask each.
     #[cfg(test)]
-    pub(super) const ALL: [Greyable; 12] = [
+    pub(super) const ALL: [Greyable; 13] = [
         Greyable::Radius,
         Greyable::Weight,
         Greyable::Falloff,
@@ -778,6 +827,7 @@ impl Greyable {
         Greyable::Stamp,
         Greyable::Symmetry,
         Greyable::StrokeShape,
+        Greyable::Through,
         Greyable::Colour,
     ];
 }
@@ -818,8 +868,12 @@ pub(super) mod why {
         "The tool in hand takes no size from pressure";
     pub(in crate::app) const DOES_NOT_STAMP: &str = "The tool in hand does not stamp";
     pub(in crate::app) const NOT_MIRRORED: &str = "The tool in hand is not mirrored";
-    pub(in crate::app) const NO_RUN_OF_STAMPS: &str =
-        "The tool in hand lays no run of stamps to stroke";
+    pub(in crate::app) const NOT_LAID_ALONG: &str = "The tool in hand is not laid along a line";
+    pub(in crate::app) const PICKS_A_COLOUR: &str =
+        "The next press takes a colour from the model and paints nothing";
+    pub(in crate::app) const A_LINE_GOES_THROUGH: &str = "A line always goes all the way through";
+    pub(in crate::app) const THE_OUTSIDE_GOES_THROUGH: &str =
+        "With Flip on, the outside of a shape always goes all the way through";
 }
 
 impl Hani {
@@ -832,6 +886,10 @@ impl Hani {
         let in_hand = self.tool_in_hand();
         let reads = in_hand.reads();
         match (control, in_hand) {
+            // All but the colour, which it sets, and Through, no brush's.
+            (control, T::Picking) if !matches!(control, G::Colour | G::Through) => {
+                why::PICKS_A_COLOUR
+            }
             (G::Radius | G::Weight | G::Falloff, T::MaskShape) => why::SHAPE_HAS_NO_BRUSH,
             (G::Pattern | G::PatternNumber, T::MaskShape) => why::SHAPE_LAYS_NO_PATTERN,
             (G::Weight | G::Falloff, T::Shape | T::Cable) => why::PART_HAS_NO_BRUSH,
@@ -840,11 +898,18 @@ impl Hani {
             (G::Radius, T::Fill) => why::FILL_HAS_NO_RADIUS,
             (G::Radius, T::Stamp) => why::STAMP_HAS_NO_RADIUS,
             (G::Weight, T::Decal { as_stamp: false }) => why::OWN_COLOURS_UNWEIGHED,
+            (
+                G::Lazy,
+                T::Field { laid: true }
+                | T::PaintStroke { laid: true }
+                | T::StampRow { laid: true },
+            ) => why::LAID_TAKES_NO_LEAD,
+            (G::SizeFromPressure, T::Field { laid: true } | T::PaintStroke { laid: true }) => {
+                why::LAID_TAKES_NO_PEN
+            }
             // Read, and greyed for another reason.
             (G::Weight, _) if reads.weight => why::VARNISH_UNWEIGHED,
             (G::PatternNumber, _) if reads.pattern => why::NO_PATTERN_CHOSEN,
-            (G::Lazy, _) if reads.lazy => why::LAID_TAKES_NO_LEAD,
-            (G::SizeFromPressure, _) if reads.size_from_pressure => why::LAID_TAKES_NO_PEN,
             (G::Radius, _) => why::NO_RADIUS,
             (G::Weight, _) => why::NO_WEIGHT,
             (G::Falloff, _) => why::NO_FALLOFF,
@@ -854,7 +919,9 @@ impl Hani {
             (G::SizeFromPressure, _) => why::NO_SIZE_FROM_PRESSURE,
             (G::Stamp, _) => why::DOES_NOT_STAMP,
             (G::Symmetry, _) => why::NOT_MIRRORED,
-            (G::StrokeShape, _) => why::NO_RUN_OF_STAMPS,
+            (G::StrokeShape, _) => why::NOT_LAID_ALONG,
+            (G::Through, _) if self.sketches_a_line() => why::A_LINE_GOES_THROUGH,
+            (G::Through, _) => why::THE_OUTSIDE_GOES_THROUGH,
             (G::Colour, _) => why::LAYS_NO_COLOUR,
         }
     }

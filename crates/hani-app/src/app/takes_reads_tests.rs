@@ -15,12 +15,13 @@ use hani_core::{MirrorAxis, PatternKind};
 use iced::Vector;
 
 use super::super::test_support::{
-    SIZE, app, centre_of_viewport, key_down, painted_cells, same_field, update,
+    SIZE, app, centre_of_viewport, key_down, mask_bytes, painted_cells, same_field, update,
 };
 use super::super::{Hani, Tool};
 use super::{Heeds, State};
 use crate::message::{
-    MeasureMessage, Message, PaintTouch, PointerButton, PointerEvent, StudioMessage, Workspace,
+    MeasureMessage, Message, PaintTouch, PaintingMessage, PointerButton, PointerEvent,
+    StudioMessage, Workspace,
 };
 use crate::tablet::PenState;
 
@@ -112,6 +113,61 @@ fn a_brush_that_levels_reads_no_tilt() {
     let upright = stroked(BrushKind::Draw, glam::Vec2::ZERO);
     let leant = stroked(BrushKind::Draw, leaning);
     assert!(!same_field(&upright, &leant), "the fixture cannot see a tilt");
+}
+
+/// The mask's stroke with the pen upright and leaning: the same mask to the
+/// bit with no pattern chosen, when the description refuses the tilt, and
+/// not the same with one, which the lean turns, when it heeds it.
+#[test]
+fn the_mask_reads_the_tilt_for_its_pattern_alone() {
+    let masked = |pattern: PatternKind, tilt: glam::Vec2| {
+        let mut app = sculpting(BrushKind::Draw);
+        update(&mut app, Message::ToolChanged(Tool::Mask));
+        update(&mut app, Message::BrushRadiusChanged(6.0));
+        update(&mut app, Message::PatternChanged(pattern));
+        let heeds = if pattern == PatternKind::None { Heeds::Refused } else { Heeds::Heeded };
+        assert_eq!(app.takes().tilt.heeds, heeds, "the mask's tilt with {pattern:?}");
+        let pen = PenState { in_proximity: true, pressure: 1.0, eraser: false, tilt };
+        stroke_held(&mut app, 0.0, Some(pen));
+        mask_bytes(&app)
+    };
+    let leaning = glam::Vec2::new(0.8, 0.0);
+    let [plain, scales] = [PatternKind::None, PatternKind::Scales]
+        .map(|pattern| [glam::Vec2::ZERO, leaning].map(|tilt| masked(pattern, tilt)));
+    assert!(plain[0] == plain[1], "the mask read the tilt with no pattern");
+    assert!(scales[0] != scales[1], "the fixture cannot see a tilt");
+}
+
+/// The eyedropper armed: the brush's controls are greyed on every surface
+/// and say that the next press takes a colour, S and `]` are refused, and
+/// after that press all is live as it was. Shift, which would make the
+/// press a Smooth stroke, leaves it the eyedropper's.
+#[test]
+fn an_armed_eyedropper_has_the_press_until_it_takes_a_colour() {
+    use super::super::test_support::drag_holding;
+    use super::{Greyable, ToolInHand, why};
+    let mut app = painting(PaintTouch::Loaded);
+    let (before, radius) = (app.takes(), app.brush.radius);
+    update(&mut app, Message::Painting(PaintingMessage::PickArmed));
+    for shift in [true, false] {
+        let held = PointerEvent::Modifiers { shift, control: false, alt: false };
+        update(&mut app, Message::Pointer(held));
+        assert_eq!(app.tool_in_hand(), ToolInHand::Picking, "Shift {shift}");
+    }
+    for control in Greyable::ALL {
+        // The colour is the eyedropper's to set, and Through no brush's.
+        if !matches!(control, Greyable::Colour | Greyable::Through) {
+            assert_eq!(app.why_greyed(control), why::PICKS_A_COLOUR, "{control:?}");
+        }
+    }
+    let on = app.takes().radius.number.on;
+    assert_eq!([on.bar, on.card, on.dock], [State::Greyed; 3], "the radius");
+    key_down(&mut app, "]");
+    drag_holding(&mut app, "s");
+    assert_eq!(app.brush.radius, radius, "a key sized the brush under the eyedropper");
+    press_once(&mut app, 0.0);
+    assert!(painted_cells(&app).is_empty(), "the press painted");
+    assert!(app.takes() == before, "the brush did not come back as it was");
 }
 
 /// Move, with a pattern chosen and with none: the pattern is greyed on the

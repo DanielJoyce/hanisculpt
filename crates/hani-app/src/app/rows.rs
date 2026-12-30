@@ -694,12 +694,8 @@ impl Hani {
                 super::MIRROR_CENTRE,
             );
             studio.gesture.end();
-            if pressed == Err(StampError::TooBig) {
-                // Laid on the frame, and said for the drag that laid it. See
-                // `app/said.rs`.
-                self.say("that stamp is too big to press: make the brush smaller".to_string());
-                return Step::Over;
-            }
+            // `lay` holds the radius to the largest that is pressed.
+            debug_assert_ne!(pressed, Err(StampError::TooBig), "a held stamp was refused");
             if pressed.is_ok() {
                 self.studio.rows.unmeshed = true;
                 // Into the frame being timed. See `app/phases.rs`.

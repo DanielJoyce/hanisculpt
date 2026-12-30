@@ -376,17 +376,64 @@ impl Window {
         &mut self,
         app: &mut A,
         view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
-        mut update: impl FnMut(&mut A, Message),
+        update: impl FnMut(&mut A, Message),
         at: Point,
     ) -> Vec<Message> {
-        let mut renderer = renderer();
         let left = mouse::Button::Left;
-        let mut all = Vec::new();
-        for event in [
+        let events = [
             Event::Mouse(mouse::Event::CursorMoved { position: at }),
             Event::Mouse(mouse::Event::ButtonPressed(left)),
             Event::Mouse(mouse::Event::ButtonReleased(left)),
-        ] {
+        ];
+        self.passes(app, view, update, events, at)
+    }
+
+    /// A finger put down at `at` and lifted, as [`Self::press_at`].
+    pub(super) fn touch_at<A>(
+        &mut self,
+        app: &mut A,
+        view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
+        update: impl FnMut(&mut A, Message),
+        at: Point,
+    ) -> Vec<Message> {
+        let (id, position) = (iced::touch::Finger(1), at);
+        let events = [
+            Event::Touch(iced::touch::Event::FingerPressed { id, position }),
+            Event::Touch(iced::touch::Event::FingerLifted { id, position }),
+        ];
+        self.passes(app, view, update, events, at)
+    }
+
+    /// A finger put down at `from`, moved to `to` and lifted there.
+    pub(super) fn drag_a_finger<A>(
+        &mut self,
+        app: &mut A,
+        view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
+        update: impl FnMut(&mut A, Message),
+        from: Point,
+        to: Point,
+    ) -> Vec<Message> {
+        let id = iced::touch::Finger(1);
+        let events = [
+            Event::Touch(iced::touch::Event::FingerPressed { id, position: from }),
+            Event::Touch(iced::touch::Event::FingerMoved { id, position: to }),
+            Event::Touch(iced::touch::Event::FingerLifted { id, position: to }),
+        ];
+        self.passes(app, view, update, events, from)
+    }
+
+    /// Each of `events`, with the pointer at `at`, in a pass of its own.
+    fn passes<A>(
+        &mut self,
+        app: &mut A,
+        view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
+        mut update: impl FnMut(&mut A, Message),
+        events: impl IntoIterator<Item = Event>,
+        at: Point,
+    ) -> Vec<Message> {
+        let mut renderer = renderer();
+        let mut all = Vec::new();
+        for event in events {
             let mut said = Vec::new();
             let mut interface =
                 UserInterface::build(view(app), self.size, self.take(), &mut renderer);

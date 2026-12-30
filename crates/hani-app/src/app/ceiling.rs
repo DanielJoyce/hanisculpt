@@ -11,13 +11,16 @@
 //! a layer, changes one or pours, each through the one asker
 //! (`GrowthGuard::past_the_ceiling`).
 //!
-//! Seven doors hold to the same number by another measure, a peak of
-//! working memory or what the process holds (`resident_bytes`), and answer
-//! with a lever (a coarser voxel, a smaller scale, the finest size that
-//! fits) that the asker cannot give: the gizmo's bake and its largest
-//! scale (`gizmo_ops.rs`), a folder's gizmo (`group_gizmo.rs`), a body set
-//! down (`placed.rs`), a resample (`working_size.rs`), and a mask's filter
-//! and generator (`mask_ops.rs`). Issue 557 holds making them one.
+//! The other doors hold to it by the same charge ([`Hani::charged`], issue
+//! 607), each by a sum of its own over the bodies it is about, and answer with
+//! a lever (a coarser voxel, a smaller scale, the finest size that fits) that
+//! the asker cannot give: the gizmo's bake and its largest scale
+//! (`gizmo_ops.rs`), a folder's gizmo (`group_gizmo.rs`), a body set down
+//! (`placed.rs`), a resample (`working_size.rs`), a cut into pieces
+//! (`apart.rs`), a hollowing (`hollow.rs`), a mask's filter and generator
+//! (`mask_ops.rs`), and an import, which is made as fine as it has room for
+//! (`document_io.rs`). What a resample or an import comes to is measured again
+//! once it is made, and before anything is replaced or the history cleared.
 //!
 //! # What is asked, and when
 //!
@@ -44,9 +47,11 @@
 //! document has come to, what the change adds where that is known, and the
 //! copies are held to the ceiling together ([`Hani::make_room_to_change`],
 //! issue 702): past it the autosave is given up, and if that is not enough
-//! the change waits for the saves. It waits and is not refused: most of what
-//! changes the document asks for no room, and has no words to be refused
-//! with. What a change adds is known, and said, for paint, a body added,
+//! the change waits until enough of the saves' copies are let go, and not for
+//! what the disk still has to do then (issue 747), unless there is no room for
+//! the bytes of the saves that wait behind another. It waits and is not
+//! refused: most of what changes the document asks for no room, and has no
+//! words to be refused with. What a change adds is known, and said, for paint, a body added,
 //! copied or set down, a resample, a gizmo's bake and a whole mask; what any
 //! other adds is seen by the next one.
 //!
@@ -105,6 +110,11 @@ pub(crate) fn machine() -> usize {
     }
 }
 
+/// The most the ceiling can be set to here, in bytes.
+pub(crate) fn most() -> u64 {
+    bytes(machine().max(FLOOR))
+}
+
 /// What a person can do about a document past the ceiling besides making
 /// it smaller, said after "until it is smaller": raise the ceiling, where
 /// it can be set. In a browser it cannot (`in_browser.rs`).
@@ -140,8 +150,9 @@ impl Hani {
 
     /// The document is about to change, and to grow by about `growth` bytes
     /// where that is known. Where the memory ceiling has no room for that
-    /// beside the copies being written, the autosave is given up, and then
-    /// every save is waited for, which is never given up.
+    /// beside the copies being written, the autosave is given up, and then the
+    /// saves, which are never given up, are waited for until enough of their
+    /// copies are let go ([`Hani::let_a_copy_go`]).
     ///
     /// The autosave's thread may be some moments yet at the copy it was told
     /// to leave, and is not waited for: what is changed in that time is there
@@ -153,9 +164,7 @@ impl Hani {
         if self.autosave.copy_held() > 0 {
             self.give_up_autosave();
         }
-        if !self.has_room_to_change(growth) {
-            self.take_every_answer();
-        }
+        while !self.has_room_to_change(growth) && self.let_a_copy_go(growth) {}
     }
 
     /// What the copies being written may come to hold of their own.
@@ -176,7 +185,7 @@ impl Hani {
     /// its own door.
     fn has_room_to_change(&self, growth: u64) -> bool {
         let copies = self.copies_held();
-        let grown = || hani_core::project::charged(&self.doc).saturating_add(growth);
+        let grown = || self.charged().saturating_add(growth);
         copies == 0 || grown().saturating_add(copies) <= self.ceiling
     }
 
@@ -271,7 +280,8 @@ impl Hani {
         )
         .on_release(Message::Ceiling(CeilingMessage::Kept))
         .step(1.0)
-        .shown(format!("{gibibytes} GB"))
+        .shown(format!("{gibibytes}"))
+        .unit(" GB")
         .tip(
             "The most a document may cost in memory, bodies and paint together: \
              what would take it past is refused, and so is a file that comes to more",

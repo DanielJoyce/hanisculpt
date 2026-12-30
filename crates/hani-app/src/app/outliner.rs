@@ -237,11 +237,10 @@ impl Hani {
 
         // Measured and not estimated, which no other add path in this
         // application can say: the copy is this body's brick map again, brick
-        // for brick, so the voxel data it will hold is the voxel data this one
-        // holds, to the byte. Only the brick map's own capacity can differ, and
-        // that is the small term.
-        let bytes = source.stats().resident_bytes as f64;
-        if let Some(why) = self.no_room_to_duplicate(bytes) {
+        // for brick, so what it will be charged is what this one is charged, to
+        // the byte.
+        let charge = hani_core::project::charged_body(source).total();
+        if let Some(why) = self.no_room_to_duplicate(charge, source.stats().resident_bytes) {
             self.status = format!("could not duplicate {name}: {why}");
             return;
         }
@@ -250,7 +249,7 @@ impl Hani {
         // offset is measured in bricks at all: anything finer would be a
         // resample of the field rather than a copy of it.
         let copy = source.duplicated(glam::IVec3::ZERO);
-        self.make_room_to_change(bytes as u64);
+        self.make_room_to_change(charge);
         let copy_name = hani_core::name_that_fits(&format!("{name} copy")).to_string();
         // Directly below the row it came from and at the same depth, which is
         // where the user is looking and inside whatever folder the source sits
@@ -269,8 +268,8 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// Why a second copy of a body costing `bytes` will not fit, or `None` to
-    /// go ahead.
+    /// Why a second copy of a body charged `charge` will not fit, or `None` to
+    /// go ahead. `resident` is what the body holds, for its share of the pool.
     ///
     /// # The vertex figure is apportioned from the pool, not estimated
     ///
@@ -280,7 +279,7 @@ impl Hani {
     /// the GPU right now, and the copy's meshes are bit-identical to them. So
     /// the honest basis is what the pool has actually RESERVED, taken as this
     /// body's share of the document -- which is the same call
-    /// [`Hani::too_fine_for_the_pool`] makes one screen up, and for the same
+    /// [`Hani::too_fine_to_hold`] makes one screen up, and for the same
     /// reason its header gives: starting from a measured reservation bakes in
     /// the allocator's own padding rather than guessing at it.
     ///
@@ -298,7 +297,7 @@ impl Hani {
     /// been, so the vertex ceiling is simply not applied there and the memory
     /// one still is -- the same short-circuit `add_primitive` and the resample
     /// guard each make, one line into themselves.
-    fn no_room_to_duplicate(&self, bytes: f64) -> Option<String> {
+    fn no_room_to_duplicate(&self, charge: u64, resident: usize) -> Option<String> {
         let pool = self.shared.stats();
         let (headroom, vertices) = if pool.vertex_capacity == 0 {
             (u64::MAX, 0.0)
@@ -308,10 +307,10 @@ impl Hani {
             // the live count. `GrowthGuard`'s own header is the argument in
             // full, and this project has shipped the other reading twice.
             let headroom = pool.vertex_capacity.saturating_sub(pool.vertices_watermark);
-            let share = bytes / self.doc_stats.resident_bytes.max(1) as f64;
+            let share = resident as f64 / self.doc_stats.resident_bytes.max(1) as f64;
             (headroom, pool.vertices_reserved as f64 * share)
         };
-        self.doc.growth_guard(headroom, self.ceiling).no_room_for_a_copy(bytes, vertices)
+        self.doc.growth_guard(headroom, self.ceiling).no_room_for_a_copy(charge as f64, vertices)
     }
 
     /// Merge the active body down into the body directly below it, asking first

@@ -268,3 +268,54 @@ fn escape_declines_the_orientation_prompt() {
     assert!(app.orient_prompt.is_none(), "escape did not dismiss it");
     assert_eq!(app.doc.active_volume().sample_world(above), before, "escape turned the model");
 }
+
+// --- the memory ceiling (issue 607) ----------------------------------------
+
+/// A model is made at the finest size the ceiling a person set holds, and not
+/// only at the one an import may come to.
+#[test]
+fn an_import_is_made_to_fit_the_ceiling_that_is_set() {
+    let directory = Scratch::new("import-ceiling");
+    let path = directory.join("ball.stl");
+    let mut source = hani_core::Volume::new(0.5);
+    source.seed_sphere(Vec3::ZERO, 14.0);
+    source.mark_everything_dirty();
+    let mut bytes = Vec::new();
+    hani_core::export::stl::write(&source.export_mesh().0, &mut bytes).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+
+    let charge = |ceiling| {
+        let made = document_io::mesh_to_import(path.clone(), 0.5, ceiling).expect("it is made");
+        hani_core::project::charged_body(&made.volume).total()
+    };
+    let free = charge(u64::MAX);
+    let held = charge(free / 2);
+    assert!(held <= free / 2, "{held} bytes under a ceiling of {}", free / 2);
+}
+
+/// A model past the ceiling all the same is refused before anything of the
+/// document in hand is let go; one byte more of ceiling and it is taken in.
+#[test]
+fn an_import_past_the_ceiling_leaves_the_document_and_its_history() {
+    let read =
+        || Message::ImportLoaded(crate::message::ImportPayload::new(Ok(imported_with(None))));
+    let bytes = hani_core::project::charged_body(&imported_with(None).volume).total();
+    let mut app = app();
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    app.unsaved = false;
+    let (before, entries) = (app.charged(), app.history.stats().undo_entries);
+
+    app.ceiling = bytes - 1;
+    let _ = app.update(read());
+    assert!(app.status.starts_with("could not import"), "{}", app.status);
+    assert!(app.status.contains("memory ceiling"), "{}", app.status);
+    assert_eq!((app.charged(), app.history.stats().undo_entries), (before, entries));
+    assert!(app.history.can_undo(), "the refusal cleared undo");
+    assert!(!app.unsaved);
+
+    app.ceiling = bytes;
+    let _ = app.update(read());
+    assert!(app.status.starts_with("imported"), "{}", app.status);
+    assert_eq!(app.charged(), bytes);
+}

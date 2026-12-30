@@ -518,6 +518,7 @@ impl Message {
             | Message::KeyMenuOpened(..)
             | Message::KeyPut(..)
             | Message::KeyMenuClosed
+            | Message::PressedElsewhere
             | Message::PreferencesOpened
             | Message::PreferencesClosed
             | Message::ShortcutsOpened
@@ -550,7 +551,7 @@ impl Message {
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
             | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
-            | Message::CloseAnswered(_)
+            | Message::WaitAnswered(_)
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)

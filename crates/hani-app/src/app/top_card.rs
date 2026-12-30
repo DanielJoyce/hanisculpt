@@ -21,7 +21,7 @@ use super::*;
 /// The cards, the topmost first: the order of the variants is the order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TopCard {
-    /// A close that waits long for a save. See `app/close_waits.rs`.
+    /// What waits long for a save. See `app/save_waits.rs`.
     StillSaving,
     /// The name a sculpt is to be kept under is another's: a question of the
     /// save that the one below may be waiting for. See `app/shelf.rs`.
@@ -75,7 +75,7 @@ impl TopCard {
 impl Hani {
     fn has_open(&self, card: TopCard) -> bool {
         match card {
-            TopCard::StillSaving => self.offers_to_close(),
+            TopCard::StillSaving => self.offers_to_go_on(),
             TopCard::NameTaken => self.shelf.asks(),
             TopCard::Confirm => self.confirm.is_some(),
             TopCard::Snip => self.snipping(),
@@ -110,7 +110,7 @@ impl Hani {
 
     fn drawn(&self, card: TopCard) -> Option<Element<'_, Message>> {
         match card {
-            TopCard::StillSaving => self.close_offer_card(),
+            TopCard::StillSaving => self.wait_card(),
             TopCard::NameTaken => self.taken_card(),
             TopCard::Confirm => self.confirm.as_ref().map(|pending| self.confirm_card(pending)),
             TopCard::Snip => self.snip_overlay().or_else(|| self.snip_card()),
@@ -133,7 +133,7 @@ impl Hani {
     pub(super) fn escaped(&mut self) -> Task<Message> {
         match self.top_card() {
             Some(TopCard::StillSaving) => {
-                self.close_offer_escaped();
+                self.offer_escaped();
             }
             // Back to the name, which writes nothing.
             Some(TopCard::NameTaken) => {

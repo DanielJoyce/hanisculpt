@@ -158,11 +158,15 @@ fn drop_line<'a>(depth: u8) -> Element<'a, Message> {
     .into()
 }
 
+/// The Help menu's *Snip and report...*, on hover.
+pub(super) const SNIP_TIP: &str = "A picture of part of the window, marked up, for an issue";
+
 impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
         self.drafts.begin_view();
-        let built = self.build_view();
+        let elsewhere = self.a_card_is_up().then_some(Message::PressedElsewhere);
+        let built = crate::ui::presses::whole(self.build_view(), &self.press_kept, elsewhere);
         // While the dock's handle is held, what follows the pointer over
         // the whole window. See `app/dock_width.rs`. A stack whether it is
         // held or not: the interface is the stack's first child either
@@ -198,6 +202,10 @@ impl Hani {
             .height(Length::Fill)
             .style(theme::viewport_well);
 
+        // The view answers for the presses that reach it, and a finger's is
+        // one only when it lifts, moves or has been held (`app/touch.rs`):
+        // with the card shut as it went down, the tap that shut it sculpted.
+        let well = crate::ui::presses::keeps(well, &self.press_kept);
         // The scale bar and the measure, under the overlay's own buttons
         // and whatever menu is up. See `app/measure.rs`.
         let scene = stack![well, self.rulers(), self.measure_controls(), self.overlay()];
@@ -272,7 +280,7 @@ impl Hani {
             // Over everything, and offset down past the bar it drops from.
             Some(which) => stack![
                 body,
-                container(self.top_menu_panel(which))
+                container(crate::ui::presses::keeps(self.top_menu_panel(which), &self.press_kept))
                     .padding(Padding { top: 40.0, ..Padding::ZERO }),
                 self.resize_frame(),
             ]
@@ -370,7 +378,7 @@ impl Hani {
         let menus = TopMenu::ALL.into_iter().fold(
             row![].spacing(theme::S2).align_y(Alignment::Center),
             |assembled, menu| {
-                assembled.push(crate::ui::side_tip(
+                let button = crate::ui::side_tip(
                     button(text(menu.label()).size(theme::TEXT_SIZE_SMALL))
                         .padding(theme::PAD_BUTTON)
                         .style(if self.top_menu == Some(menu) {
@@ -381,7 +389,9 @@ impl Hani {
                         .on_press(Message::TopMenuToggled(menu)),
                     // See `app/tips.rs`.
                     super::tips::top_menu(menu),
-                ))
+                );
+                // Pressed with a menu open, it shuts it or opens its own.
+                assembled.push(crate::ui::presses::keeps(button, &self.press_kept))
             },
         );
 
@@ -720,7 +730,7 @@ impl Hani {
                     .label("Check for updates")
                     .on_toggle(Message::UpdateCheckSet)
                     .text_size(theme::TEXT_SIZE_SMALL),
-                super::preferences::UPDATES_TIP,
+                super::preferences::updates_tip(self.update_settings.when),
             ));
         }
         // With neither tick, an empty row of no width: the spaces either
@@ -923,7 +933,8 @@ impl Hani {
 
     /// [`Self::top_menu_panel`], in the browser build if `browser`: the File
     /// menu's *Open in OrcaSlicer* and *Check the printer*, and the Help
-    /// menu's *Check for updates*, are not drawn there (`app/in_browser.rs`).
+    /// menu's *Snip and report...*, *Check for updates* and the offer under
+    /// it, are not drawn there (`app/in_browser.rs`).
     /// The browser's own File items (the sculpts kept in the browser) are
     /// still by `cfg`, as they need what only the browser build has.
     pub(super) fn top_menu_panel_in(&self, which: TopMenu, browser: bool) -> Element<'_, Message> {
@@ -1186,15 +1197,18 @@ impl Hani {
                     "Every key and what it does",
                     Some(Message::ShortcutsOpened)
                 ),
-                // See `app/snip.rs`. Not in a browser, which has no
-                // screenshot to give it.
-                keyed(
-                    "Snip and report\u{2026}",
-                    "Ctrl ?",
-                    "A picture of part of the window, marked up, for an issue",
-                    (!cfg!(target_arch = "wasm32"))
-                        .then_some(Message::Snip(crate::message::SnipMessage::Started))
-                ),
+                // See `app/snip.rs`. An empty line of no height where it is
+                // not drawn, as below.
+                if drawn(Control::Snip, browser) {
+                    Element::from(keyed(
+                        "Snip and report\u{2026}",
+                        "Ctrl ?",
+                        SNIP_TIP,
+                        Some(Message::Snip(crate::message::SnipMessage::Started)),
+                    ))
+                } else {
+                    space::vertical().height(0).into()
+                },
                 // The version, the build (its ordinal and its commit), the
                 // licence and how fresh the update channel is were lines
                 // here; they are on the About card now, with the platform
@@ -1225,7 +1239,7 @@ impl Hani {
                             .label("Check for updates")
                             .on_toggle(Message::UpdateCheckSet)
                             .text_size(theme::TEXT_SIZE_SMALL),
-                        super::preferences::UPDATES_TIP,
+                        super::preferences::updates_tip(self.update_settings.when),
                     )
                 } else {
                     Element::from(space::vertical().height(0))
@@ -1241,7 +1255,9 @@ impl Hani {
                 // `entry` borrows its label and a formatted one cannot outlive
                 // the call; the numbers are in the status line and on the card.
                 {
-                    let offer: Element<'_, Message> = if self.update_in_place().is_some() {
+                    let offer: Element<'_, Message> = if !drawn(Control::CheckForUpdates, browser) {
+                        space::vertical().height(0).into()
+                    } else if self.update_in_place().is_some() {
                         entry(
                             "Restart into the update",
                             "Start the build that is in place, and leave this one",
@@ -1721,6 +1737,8 @@ impl Hani {
         super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(menu.at.x, menu.at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
         )
     }
 
@@ -1833,6 +1851,8 @@ impl Hani {
         super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(at.x, at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
         )
     }
 
@@ -2011,7 +2031,8 @@ impl Hani {
                 Message::MaskFeatureChanged,
             )
             .step(0.05)
-            .shown(format!("{:.2} mm", self.mask_feature_mm))
+            .shown(format!("{:.2}", self.mask_feature_mm))
+            .unit(" mm")
             .into(),
             // In VOXELS with the millimetres beside it, and the other way round
             // would be wrong: the ceiling is twice the narrow band, which is a
@@ -2029,7 +2050,8 @@ impl Hani {
                 Message::MaskThicknessChanged,
             )
             .step(1.0)
-            .shown(format!("{} vx", self.mask_thickness_voxels))
+            .shown(format!("{}", self.mask_thickness_voxels))
+            .unit(" vx")
             .into(),
             // Here rather than in the bodies panel's verb row, which is icons:
             // this is a mask operation, it reads with the verbs it belongs to,
@@ -2236,7 +2258,8 @@ impl Hani {
                     Message::SpaceMouse(make(m * default))
                 })
                 .step(0.05)
-                .shown(format!("x {multiple:.2}"))
+                .shown(format!("{multiple:.2}"))
+                .times()
                 .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
             };
         let defaults = SpaceMouseConfig::default();
@@ -2263,7 +2286,8 @@ impl Hani {
                 |value| Message::SpaceMouse(SpaceMouseSetting::StaleMs(value)),
             )
             .step(10.0)
-            .shown(format!("{} ms", config.stale_ms))
+            .shown(format!("{}", config.stale_ms))
+            .unit(" ms")
             .tip("How long the puck reports nothing before it is taken to be let go")
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
             sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
@@ -3258,10 +3282,11 @@ impl Hani {
             0.0..=f32::MAX,
             Message::WorkingSize,
         )
-        .shown(format!("{longest:.1} mm"))
+        .shown(format!("{longest:.1}"))
+        .unit(" mm")
         .tip("How long the model's longest side is")
         .typed_only()
-        .greyed_because(self.nothing_to_size())
+        .greyed(self.nothing_to_size())
     }
 
     /// Why the print size is greyed, when it is.

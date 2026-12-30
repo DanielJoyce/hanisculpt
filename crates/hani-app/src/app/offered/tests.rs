@@ -9,7 +9,6 @@ use proptest::prelude::*;
 use super::*;
 use crate::app::Hani;
 use crate::app::presets::{GROUPS, Presets, core};
-use crate::app::studio::{POPUP_GROUP, POPUP_ROW};
 use crate::message::{KeepMessage, Message, ModelsMessage, Rail, StudioMessage};
 
 fn update(app: &mut Hani, message: Message) {
@@ -132,39 +131,6 @@ fn a_press_on_a_tile_takes_the_brush_it_shows() {
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(places[0])));
     assert_eq!(lit(&app).as_deref(), Some("Bolts"));
     assert!(app.inserting(), "a sculpting brush in hand from a press on an insert brush");
-}
-
-/// The palette at the pointer's height counts the rows and headings that
-/// are drawn: worked from the groups' sizes, eighteen, six and seven
-/// brushes five to a row, so 4, 2 and 2 rows in Sculpt and the Add group's
-/// 2 alone in Transform; each five of the user's a row more.
-#[test]
-fn the_popup_is_as_tall_as_what_is_drawn() {
-    let sizes: Vec<usize> = super::super::presets::groups().map(|(_, at)| at.len()).collect();
-    assert_eq!(sizes, [18, 6, 7], "the groups changed: work the rows below out again");
-    let mut app = app();
-    assert_eq!(app.popup_rows(), (8, 3), "Sculpt, nothing of the user's");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    assert_eq!(app.popup_rows(), (2, 1), "Transform, nothing of the user's");
-
-    // A sculpting brush of the user's: nothing more in Transform.
-    with_own(&mut app, &["Gouge"], &[]);
-    assert_eq!(app.popup_rows(), (2, 1), "Transform, a sculpting brush of the user's");
-    let before = app.popup_height();
-    // One that adds: a heading and a row.
-    with_own(&mut app, &[], &["Bolts 1"]);
-    assert_eq!(app.popup_rows(), (3, 2), "Transform, one insert brush of the user's");
-    let grew = app.popup_height() - before;
-    assert!((grew - (POPUP_ROW + POPUP_GROUP)).abs() < 1e-3, "grew by {grew}");
-    // Five fill the row, the sixth starts another.
-    with_own(&mut app, &[], &["Bolts 2", "Bolts 3", "Bolts 4", "Bolts 5"]);
-    assert_eq!(app.popup_rows(), (3, 2), "Transform, five insert brushes");
-    with_own(&mut app, &[], &["Bolts 6"]);
-    assert_eq!(app.popup_rows(), (4, 2), "Transform, six insert brushes");
-
-    // Sculpt counts all seven of the user's.
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    assert_eq!(app.popup_rows(), (10, 4), "Sculpt, seven of the user's");
 }
 
 /// The ticket names parts of every kind, and the Add group holds cables,

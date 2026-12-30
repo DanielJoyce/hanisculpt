@@ -111,37 +111,21 @@ impl Hani {
             }
         };
         let plate_name = hani_core::name_that_fits(&format!("{name} plate")).to_string();
-        // Peeled off: the body loses what the plate took, in the same undo
-        // entry as the plate.
-        let mut before = Vec::new();
-        if self.hollow.peel {
-            if self.doc.body_count() >= hani_core::MAX_BODIES {
-                self.status = format!("could not add {plate_name}: the document is full");
-                return;
-            }
-            let rest = self.doc.active_volume().without(&plate);
-            let Some(previous) = self.doc.replace_volume(source, rest) else {
-                return;
-            };
-            let stale: Vec<hani_core::BrickCoord> = previous.brick_coords().collect();
-            if let Some(landed) = self.doc.volume_mut(source) {
-                landed.mark_where_it_was(stale);
-            }
-            self.thumbs.geometry_changed(source);
-            before.push(Change::WholeVolume { body: source, volume: Box::new(previous) });
-        }
+        // Peeled off: the body loses what the plate took.
+        let rest = self.hollow.peel.then(|| self.doc.active_volume().without(&plate));
         let took = started.elapsed().as_secs_f64() * 1000.0;
         let note = format!(
             "{} a {:.2} mm plate from {name} as {plate_name} ({took:.0} ms)",
             if self.hollow.peel { "peeled" } else { "extracted" },
             self.hollow.extract.thickness_mm
         );
-        self.add_made_body_after(Some(source), plate_name, plate, note, before, true);
+        self.add_made_body_after(Some((source, rest)), plate_name, plate, note, true);
     }
 
     /// Add a body made by a tool, the revolve's (`revolve.rs`), at the end, as
     /// one undo entry, and make it active if it is `chosen`. Refused, with the
-    /// reason on the status line, when the document is full.
+    /// reason on the status line, when the document is full or the memory
+    /// ceiling has no room for it.
     pub(super) fn add_made_body(
         &mut self,
         name: String,
@@ -149,7 +133,7 @@ impl Hani {
         note: String,
         chosen: bool,
     ) -> Option<NodeId> {
-        self.add_made_body_after(None, name, volume, note, Vec::new(), chosen)
+        self.add_made_body_after(None, name, volume, note, chosen)
     }
 
     /// Whether the document is full, so that `name` cannot be added to it, and
@@ -167,27 +151,46 @@ impl Hani {
         true
     }
 
-    /// [`Self::add_made_body`], directly below `beside` and at its depth when
-    /// there is one, with changes already made that go in the same undo entry,
-    /// before the new row.
+    /// [`Self::add_made_body`], directly below the body it was made from and at
+    /// its depth when there is one, with what is left of that body where it
+    /// changes, in the same undo entry. All that can refuse it is asked before
+    /// anything is changed.
     fn add_made_body_after(
         &mut self,
-        beside: Option<NodeId>,
+        from: Option<(NodeId, Option<Volume>)>,
         name: String,
         volume: Volume,
         note: String,
-        mut changes: Vec<Change>,
         chosen: bool,
     ) -> Option<NodeId> {
         if self.has_no_room_for(&name) {
             return None;
+        }
+        let (beside, rest) = from.map_or((None, None), |(id, rest)| (Some(id), rest));
+        let charged = |volume| hani_core::project::charged_body(volume).total();
+        let becomes = charged(&volume) + rest.as_ref().map_or(0, charged);
+        let was = beside.filter(|_| rest.is_some()).and_then(|id| self.doc.volume(id));
+        let growth = becomes.saturating_sub(was.map_or(0, charged));
+        if let Some(past) = self.room().past_the_ceiling(growth) {
+            self.status = super::ceiling::past_words(&name, past);
+            return None;
+        }
+        self.make_room_to_change(growth);
+        let mut changes = Vec::new();
+        if let (Some(source), Some(rest)) = (beside, rest) {
+            let previous = self.doc.replace_volume(source, rest)?;
+            let stale: Vec<hani_core::BrickCoord> = previous.brick_coords().collect();
+            if let Some(landed) = self.doc.volume_mut(source) {
+                landed.mark_where_it_was(stale);
+            }
+            self.thumbs.geometry_changed(source);
+            changes.push(Change::WholeVolume { body: source, volume: Box::new(previous) });
         }
         let placed = beside.and_then(|id| {
             let at = self.doc.index_of(id)?;
             let depth = self.doc.node(id)?.depth();
             Some((at + 1, depth))
         });
-        self.make_room_to_change(volume.stats().resident_bytes as u64);
         let (at, id) = match placed {
             Some((at, depth)) => (at, self.doc.insert_body(at, depth, name, volume)),
             None => {
@@ -227,7 +230,8 @@ impl Hani {
             move |mm| changed(HollowMessage::WallChanged(mm)),
         )
         .step(0.1)
-        .shown(format!("{:.2} mm", self.hollow.wall_mm))
+        .shown(format!("{:.2}", self.hollow.wall_mm))
+        .unit(" mm")
         .trailing(crate::ui::tip(
             crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))),
             "Hollow the body to this wall",
@@ -249,7 +253,8 @@ impl Hani {
                 move |mm| changed(HollowMessage::ThicknessChanged(mm)),
             )
             .step(0.1)
-            .shown(format!("{:.2} mm", how.thickness_mm)),
+            .shown(format!("{:.2}", how.thickness_mm))
+            .unit(" mm"),
             crate::ui::number(
                 &self.drafts,
                 "extract.inward",
@@ -259,7 +264,7 @@ impl Hani {
                 move |share| changed(HollowMessage::InwardChanged(share)),
             )
             .step(0.05)
-            .shown(format!("{:.0}%", how.inward * 100.0)),
+            .percent(),
             crate::ui::number(
                 &self.drafts,
                 "extract.offset",
@@ -269,7 +274,8 @@ impl Hani {
                 move |mm| changed(HollowMessage::OffsetChanged(mm)),
             )
             .step(0.1)
-            .shown(format!("{:+.2} mm", how.offset_mm)),
+            .shown(format!("{:+.2}", how.offset_mm))
+            .unit(" mm"),
             crate::ui::tip(
                 iced::widget::checkbox(how.feathered)
                     .label("Feather by mask")

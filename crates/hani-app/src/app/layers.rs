@@ -72,6 +72,11 @@ impl Metal {
     }
 }
 
+/// Why Metal and Chrome are greyed on a Varnish layer, on hover.
+const VARNISH_IS_ITS_FINISH: &str = "A varnish layer's metal is its finish's";
+/// Why Chrome is greyed on a layer that is no metal.
+const NO_METAL_TO_MIRROR: &str = "Only a metal is a mirror: turn Metal on";
+
 impl Hani {
     /// What `before` should be for a change of this kind, now.
     fn before(&self, whole: bool) -> Before {
@@ -347,7 +352,7 @@ impl Hani {
     /// a new layer, the blend's own name if none is given. `metal`, when
     /// given, is asked of the layer as well: a paint of the rack is
     /// metallic, chrome or neither; a touch or a way of painting leaves a
-    /// metal layer be. True where the memory ceiling refused it, as
+    /// metal layer be. True where it was refused, as
     /// [`Hani::suit_the_layer`] says.
     pub(super) fn suit_the_layer_to_the_brush(
         &mut self,
@@ -372,8 +377,8 @@ impl Hani {
     /// The active layer suited to a varnish of the rack: a Varnish layer,
     /// as an empty one becomes and one with paint gets over it, named
     /// plainly "Varnish" since a later varnish taken up lays its own finish
-    /// on it. Nothing when it is a Varnish layer already. True where the
-    /// memory ceiling refused it.
+    /// on it. Nothing when it is a Varnish layer already. True where it was
+    /// refused.
     pub(super) fn suit_the_layer_for_a_varnish(&mut self) -> bool {
         self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No))
     }
@@ -409,14 +414,21 @@ impl Hani {
     /// eyedropper) is a colour to paint with: a brush on a Varnish layer
     /// leaves it for a layer the brush in hand suits, as taking up a paint
     /// of the rack does. Found in review of issue 240: after a varnish,
-    /// the colour in hand showed a colour and strokes laid the varnish.
-    pub(super) fn colour_taken(&mut self) {
+    /// the colour in hand showed a colour and strokes laid the varnish. So
+    /// where that layer is refused the varnish stays in hand, and the colour
+    /// is not taken.
+    pub(super) fn take_up_colour(&mut self, colour: [u8; 3]) {
+        let was = self.on_the_brush();
+        self.painting.colour = colour;
+        self.painting.metal = Metal::No;
         self.painting.varnish = false;
         if self.painting.mode == crate::message::PaintMode::Erase || !self.on_a_varnish_layer() {
             return;
         }
-        if let Some(blend) = self.blend_in_hand() {
-            self.suit_the_layer(blend.label(), blend, Some(self.painting.metal));
+        if let Some(blend) = self.blend_in_hand()
+            && self.suit_the_layer(blend.label(), blend, Some(Metal::No))
+        {
+            self.put_back_on_the_brush(was);
         }
     }
 
@@ -430,9 +442,10 @@ impl Hani {
     /// paint's; on a layer with paint the paint goes on a new layer over it,
     /// and the one set by hand is left as it was.
     ///
-    /// True where the memory ceiling refused it (`app/ceiling.rs`), so that
-    /// what asked for it can put back what it set; the status line has said
-    /// what was refused.
+    /// True where it was refused, by the memory ceiling (`app/ceiling.rs`) or
+    /// by a body that holds no more layers, so that what asked for it can put
+    /// back what it set ([`Hani::put_back_on_the_brush`]); the status line has
+    /// said why.
     fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) -> bool {
         let body = self.doc.active();
         let volume = self.doc.active_volume();
@@ -492,7 +505,7 @@ impl Hani {
         } else {
             self.status =
                 format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
-            return false;
+            return true;
         };
         self.status = said.clone();
         self.push_layers_entry(body, before, None, &said);
@@ -500,22 +513,27 @@ impl Hani {
         false
     }
 
-    /// Whether the active layer refuses paint, being hidden or locked; and
-    /// if so the status line says why. Asked before a stroke, a fill or a
-    /// coat in colour.
+    /// Why the active layer refuses paint, being hidden or locked: nothing
+    /// where it takes it.
+    pub(super) fn why_no_paint(&self) -> Option<String> {
+        let layers = self.doc.active_volume().layers();
+        let metas = layers.metas();
+        let meta = metas.get(layers.active())?;
+        match (meta.locked, meta.visible) {
+            (true, _) => Some(format!("{} is locked", meta.name)),
+            (_, false) => Some(format!("{} is hidden", meta.name)),
+            _ => None,
+        }
+    }
+
+    /// Whether the active layer refuses paint; and if so the status line says
+    /// why. Asked before a stroke, a fill or a coat in colour.
     pub(super) fn layer_refuses_paint(&mut self) -> bool {
-        let volume = self.doc.active_volume();
-        let layers = volume.layers();
-        let Some(meta) = layers.metas().get(layers.active()).cloned() else {
-            return false;
-        };
-        let why = match (meta.locked, meta.visible) {
-            (true, _) => "is locked",
-            (_, false) => "is hidden",
-            _ => return false,
-        };
-        self.status = format!("{} {why}", meta.name);
-        true
+        let why = self.why_no_paint();
+        if let Some(why) = &why {
+            self.status.clone_from(why);
+        }
+        why.is_some()
     }
 
     /// LAYERS: which layer a stroke goes to is chosen here, as which body
@@ -706,10 +724,12 @@ impl Hani {
         // The chosen layer's metal (issue 270, piece 4). A paint of the
         // rack taken up may set them again: see `suit_the_layer`.
         let boxes = MetalBoxes::of(meta);
+        let metal_greyed = (!boxes.metal_live).then_some(VARNISH_IS_ITS_FINISH);
         let metal = row![
-            crate::ui::tip(
+            crate::ui::tip_unless(
                 checkbox(boxes.metal)
                     .label("Metal")
+                    .style(theme::tick)
                     .on_toggle_maybe(
                         boxes
                             .metal_live
@@ -717,10 +737,12 @@ impl Hani {
                     )
                     .text_size(theme::LABEL_SIZE),
                 "The layer's paint is metal, with flakes; a varnish layer's is its finish's",
+                metal_greyed,
             ),
-            crate::ui::tip(
+            crate::ui::tip_unless(
                 checkbox(boxes.chrome)
                     .label("Chrome")
+                    .style(theme::tick)
                     .on_toggle_maybe(
                         boxes
                             .chrome_live
@@ -728,6 +750,7 @@ impl Hani {
                     )
                     .text_size(theme::LABEL_SIZE),
                 "The layer's metal is a mirror, with no flakes: with Metal on",
+                metal_greyed.or((!boxes.chrome_live).then_some(NO_METAL_TO_MIRROR)),
             ),
         ]
         .spacing(theme::S4)
@@ -1450,5 +1473,23 @@ mod tests {
         assert_eq!(meta(&app, 0), is);
         layers(&mut app, LayersMessage::Opacity(0, 0.5));
         assert!(app.unsaved && app.history.revision() != revision, "a change was not kept");
+    }
+
+    /// Metal and Chrome, greyed, say which of the two reasons it is: Chrome
+    /// for want of Metal, and both on a Varnish layer.
+    #[test]
+    fn greyed_metal_and_chrome_say_why() {
+        let mut app = app();
+        let said = |app: &Hani| {
+            let greyed = crate::ui::greyed_tips_drawn_by(|| app.layers_panel());
+            let of = |start: &str| greyed.iter().find(|one| one.name.starts_with(start));
+            ["The layer's paint is metal", "The layer's metal is a mirror"]
+                .map(|start| of(start).map(|one| one.why))
+        };
+        assert_eq!(said(&app), [None, Some(NO_METAL_TO_MIRROR)]);
+        layers(&mut app, LayersMessage::Metal(0, true));
+        assert_eq!(said(&app), [None, None]);
+        layers(&mut app, LayersMessage::Blended(0, Blend::Varnish));
+        assert_eq!(said(&app), [Some(VARNISH_IS_ITS_FINISH); 2]);
     }
 }

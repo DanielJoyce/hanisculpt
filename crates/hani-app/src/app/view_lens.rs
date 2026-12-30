@@ -57,6 +57,9 @@ pub(super) fn kept(settings: &Settings) -> Lens {
 const PERSPECTIVE_TIP: &str =
     "Farther things drawn smaller. Off: orthographic, every depth drawn the same size";
 
+/// Why the field of view is greyed in an orthographic view.
+const NO_ANGLE: &str = "An orthographic view has no angle: turn Perspective on";
+
 impl Hani {
     /// One message of the View menu's lens.
     pub(super) fn lens_changed(&mut self, message: LensMessage) {
@@ -176,9 +179,10 @@ impl Hani {
         )
         .on_release(Message::Lens(LensMessage::Kept))
         .step(1.0)
-        .shown(format!("{degrees:.0}\u{b0}"))
+        .shown(format!("{degrees:.0}"))
+        .unit("°")
         .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
-        .greyed(lens.orthographic)
+        .greyed(lens.orthographic.then_some(NO_ANGLE))
     }
 }
 
@@ -266,6 +270,8 @@ mod tests {
         assert!(!app.lens_angle().is_greyed());
         update(&mut app, Message::Lens(LensMessage::Perspective(false)));
         assert!(app.camera.orthographic && app.lens_angle().is_greyed());
+        let drawn = crate::ui::numbers_drawn_by(|| app.lens_controls());
+        assert_eq!(drawn[0].said, Some(NO_ANGLE), "greyed, it does not say why");
         assert_eq!(app.camera.half_height(), height);
         key_down(&mut app, "o");
         assert!(!app.camera.orthographic);
@@ -299,7 +305,9 @@ mod tests {
         drop(app.lens_controls());
         let tips = crate::ui::DRAWN_TIPS.with(|tips| tips.take());
         assert!(tips.iter().any(|tip| tip.ends_with("(K)")), "{tips:?}");
-        assert!(app.shortcuts().iter().any(|(key, what)| key == "K" && what.contains("orthog")));
+        assert!(
+            app.shortcuts_in(false).iter().any(|(key, what)| key == "K" && what.contains("orthog"))
+        );
         assert_eq!(PERSPECTIVE_KEY.read("f"), "o");
         assert_eq!(PERSPECTIVE_KEY.read("kk"), "o");
     }

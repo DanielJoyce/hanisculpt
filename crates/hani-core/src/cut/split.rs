@@ -121,6 +121,8 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::{DIRECTIONS, face_tables, neighbours_in_brick};
 use crate::mask::{MaskField, masked};
 use crate::progress::{Progress, Shared, Steps, Stretch, Told, goes_on};
+use crate::project::charged_body;
+use crate::resample::COARSEST_VOXEL_MM;
 use crate::volume::Volume;
 
 /// The volume below which a loose part is debris rather than a part.
@@ -441,7 +443,7 @@ impl Document {
     /// pool's demand afterwards is what it already holds. The memory ceiling is
     /// the one that binds, and it is the one that was measured.
     pub fn split_guard(&self, source: NodeId, ceiling: u64) -> Option<String> {
-        let bytes = self.volume(source)?.stats().resident_bytes as f64;
+        let bytes = charged_body(self.volume(source)?).total() as f64;
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
@@ -514,12 +516,12 @@ impl Document {
     ///
     /// **The budget is a parameter for the same reason `resolve_visibility`
     /// takes solo as one: it is the only way anything can check the
-    /// arithmetic.** [`Document::growth_guard`] reads real resident bytes and
+    /// arithmetic.** [`Document::growth_guard`] reads what is really held and
     /// the ceiling is six gigabytes, so a test that goes through the public
     /// entry point can only ever observe the fits-easily answer -- and a
     /// refusal proved by calling [`split_refusal`] with hand-written numbers
     /// proves nothing about THIS function, which is where the `2.0 *` and the
-    /// `resident - mask` subtraction live. Both of those are one edit away from
+    /// leaving out of the mask live. Both of those are one edit away from
     /// reaching a user as an out-of-memory kill on a document with unsaved
     /// work, so both are pinned at the boundary by the tests below.
     fn split_masked_guard_against(&self, source: NodeId, guard: &GrowthGuard) -> Option<String> {
@@ -536,8 +538,7 @@ impl Document {
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
-        let stats = volume.stats();
-        let field = stats.resident_bytes.saturating_sub(stats.mask_bytes) as f64;
+        let field = charged_body(volume).without_its_mask() as f64;
         split_refusal(guard, 2.0 * field, self.voxel_size())
     }
 
@@ -1092,12 +1093,15 @@ fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<Str
     // `workable` is a LINEAR fraction and a body's cost is a shell over a
     // surface, so a body at that fraction of the size costs what this one costs
     // at `voxel_size / workable`. The same square law the resample guard runs,
-    // read the other way round.
+    // read the other way round. With next to no room left that is a size nobody
+    // is offered, and it is left out.
     let coarser = voxel_size / workable.max(f32::MIN_POSITIVE);
-    Some(format!(
-        "{why}. A split holds the original and the parts at the same time, so resampling to \
-         about {coarser:.3} mm first is what would fit"
-    ))
+    let first = if coarser <= COARSEST_VOXEL_MM {
+        format!(", so resampling to about {coarser:.3} mm first is what would fit")
+    } else {
+        String::new()
+    };
+    Some(format!("{why}. A split holds the original and the parts at the same time{first}"))
 }
 
 #[cfg(test)]
@@ -1110,7 +1114,7 @@ mod tests {
     use crate::paint::field::{Rgba, tone};
     use crate::project::{MAX_DOCUMENT_BYTES, MAX_VOLUME_BYTES};
     use crate::undo::History;
-    use crate::voxelise::{VoxeliseOptions, voxelise};
+    use crate::voxelise::{MAX_IMPORT_BYTES, VoxeliseOptions, voxelise};
 
     const VOXEL: f32 = 0.5;
 
@@ -1390,6 +1394,7 @@ mod tests {
             coarsen_to_fit: false,
             refine_to_resolve: false,
             already_reserved: 0.0,
+            most_bytes: MAX_IMPORT_BYTES,
         };
         let (volume, _) = voxelise(&mesh, &options).expect("the fixture should voxelise");
         volume
@@ -1777,6 +1782,18 @@ mod tests {
         assert!(why.contains("0.11"), "0.0565 mm should double to about 0.113 mm: {why}");
     }
 
+    /// With no room left at all no size would fit, and none is named.
+    #[test]
+    fn a_split_with_no_room_left_names_no_voxel_size() {
+        let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
+        for room in [0.0, 1024.0] {
+            let guard = GrowthGuard::of(MAX_VOLUME_BYTES - room, 0.0);
+            let why = split_refusal(&guard, wanted, 0.25).expect("there is no room");
+            assert!(why.contains("GB of memory"), "{why}");
+            assert!(why.ends_with("at the same time"), "{why}");
+        }
+    }
+
     #[test]
     fn an_ordinary_body_is_not_refused_and_the_walk_runs() {
         let (doc, id) = document_of(four_loose_parts());
@@ -2079,18 +2096,18 @@ mod tests {
     /// which is the only arrangement that can see either half of that sentence.
     /// The budget is straddled a quarter of a field either side of an exact fit,
     /// so the two directions catch the two edits that would hurt: dropping the
-    /// `2.0 *` lets the tight case through, and dropping the `- mask_bytes`
+    /// `2.0 *` lets the tight case through, and counting the mask in
     /// refuses the roomy one. A refusal proved by handing `split_refusal` its
     /// own answer proves neither.
     #[test]
     fn a_masked_split_is_refused_exactly_when_twice_the_field_stops_fitting() {
         let (doc, id) = document_of(half_masked_sphere());
-        let stats = doc.volume(id).expect("the body is there").stats();
+        let charge = charged_body(doc.volume(id).expect("the body is there"));
         assert!(
-            stats.mask_bytes > 0,
+            charge.mask > 0,
             "the fixture carries no mask, so subtracting one is not being tested"
         );
-        let field = stats.resident_bytes.saturating_sub(stats.mask_bytes) as f64;
+        let field = charge.without_its_mask() as f64;
         let margin = field * 0.25;
 
         let tight = GrowthGuard::of(MAX_VOLUME_BYTES - 2.0 * field + margin, 0.0);
