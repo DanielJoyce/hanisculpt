@@ -21,7 +21,10 @@
 //! several, and is on the disk before the first of them is put in its place.
 //! Between the two is the one moment that decides ([`Progress::commit`]): one
 //! stopped before it leaves every older file as it was, and one past it is not
-//! to be stopped any more. So of two exports to one file the later is what is
+//! to be stopped any more. What can be seen to be in the way of any file is
+//! looked for just before it. A disk that refuses one all the same, once others
+//! are in their places, leaves some new and some not, and the status line names
+//! the one and says which are which. So of two exports to one file the later is what is
 //! there: the second does not begin until the first is over or has lost its
 //! right to the place.
 //!
@@ -398,7 +401,7 @@ impl Export {
         let steps =
             Steps::new(progress.stretch(painted..1000), about_bytes(format, &bodies, &paint));
         let written = parts(format, &bodies, &paint, &project, &path, &steps);
-        if let Err(why) = put_in_place(written, &path, progress)? {
+        if let Err(why) = put_in_place(written, progress)? {
             return Some(Err(why));
         }
 
@@ -574,7 +577,7 @@ fn parts(
     project: &threemf::Project<'_>,
     path: &Path,
     steps: &Steps<'_>,
-) -> std::io::Result<Vec<Ready>> {
+) -> Result<Vec<Written>, NotWritten> {
     let named: Vec<(&str, &ExportMesh)> =
         bodies.iter().map(|(meta, mesh, _)| (meta.name.as_str(), mesh)).collect();
     let one = |file| Ok(vec![file]);
@@ -627,7 +630,7 @@ fn write_textured(
     pictures: &[Pictures],
     path: &Path,
     steps: &Steps<'_>,
-) -> std::io::Result<Vec<Ready>> {
+) -> Result<Vec<Written>, NotWritten> {
     let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
     let names: Vec<String> =
         (1..=named.len()).map(|number| format!("{stem}_{number}.png")).collect();
@@ -649,41 +652,113 @@ fn write_textured(
     Ok(files)
 }
 
+/// A file of an export, whole and on the disk, and not yet in its place.
+pub(super) struct Written {
+    path: PathBuf,
+    ready: Ready,
+}
+
+/// The file of an export that could not be written, and why.
+pub(super) struct NotWritten {
+    path: PathBuf,
+    why: std::io::Error,
+}
+
+impl NotWritten {
+    /// What the status line says of it.
+    fn words(&self) -> String {
+        format!("could not write {}: {}", shown_path(&self.path), self.why)
+    }
+}
+
 /// The file at `path` written whole by `write` to a part, which is on the disk
 /// and not yet in its place. An error if it was stopped, as any other.
 pub(super) fn part(
     path: &Path,
     steps: &Steps<'_>,
     write: impl FnOnce(&mut BufWriter<Part<'_>>) -> std::io::Result<()>,
-) -> std::io::Result<Ready> {
-    let mut out = BufWriter::new(Part { path, begun: None, steps });
-    write(&mut out)?;
-    let mut part = out.into_inner().map_err(IntoInnerError::into_error)?;
-    part.begin()?;
-    match part.begun {
-        Some(begun) => begun.into_part().ready(),
-        None => unreachable!("it was just begun"),
+) -> Result<Written, NotWritten> {
+    let ready = || {
+        let mut out = BufWriter::new(Part { path, begun: None, steps });
+        write(&mut out)?;
+        let mut part = out.into_inner().map_err(IntoInnerError::into_error)?;
+        part.begin()?;
+        match part.begun {
+            Some(begun) => begun.into_part().ready(),
+            None => unreachable!("it was just begun"),
+        }
+    };
+    let path = path.to_path_buf();
+    match ready() {
+        Ok(ready) => Ok(Written { path, ready }),
+        Err(why) => Err(NotWritten { path, why }),
     }
 }
 
 /// Put `written` in place of the files that are there, if nobody has stopped it
 /// first: from here on nobody can. `None` if it was stopped.
+///
+/// Whatever can be seen to be in the way is looked for before the first is put,
+/// and leaves every older file. A file that is refused all the same, after
+/// others are in their places, ends it there, and what is said names it and
+/// says which files are the new ones.
 pub(super) fn put_in_place(
-    written: std::io::Result<Vec<Ready>>,
-    path: &Path,
+    written: Result<Vec<Written>, NotWritten>,
     progress: &Progress,
 ) -> Option<Result<(), String>> {
-    let put = written.and_then(|files| {
-        files.iter().try_for_each(Ready::has_room)?;
-        if !progress.commit() {
-            return Ok(());
-        }
-        files.into_iter().try_for_each(Ready::put)
-    });
+    let put = written
+        .and_then(have_room)
+        .map_err(|refused| refused.words())
+        .and_then(|files| if progress.commit() { put_each(files) } else { Ok(()) });
     if progress.is_stopped() {
         return None;
     }
-    Some(put.map_err(|error| format!("could not write {}: {error}", shown_path(path))))
+    Some(put)
+}
+
+/// The files, if nothing is seen to be in the way of any.
+fn have_room(files: Vec<Written>) -> Result<Vec<Written>, NotWritten> {
+    for (at, file) in files.iter().enumerate() {
+        let twice = files[..at].iter().any(|before| before.ready.goes_where(&file.ready));
+        let room = if twice {
+            Err(std::io::Error::other("another file of the export goes there"))
+        } else {
+            file.ready.has_room()
+        };
+        room.map_err(|why| NotWritten { path: file.path.clone(), why })?;
+    }
+    Ok(files)
+}
+
+/// Put them in place in turn, up to the first that is refused.
+fn put_each(files: Vec<Written>) -> Result<(), String> {
+    let names: Vec<String> = files
+        .iter()
+        .map(|file| shown(file.path.file_name().unwrap_or_default().to_string_lossy()))
+        .collect();
+    for (at, Written { path, ready }) in files.into_iter().enumerate() {
+        if let Err(why) = ready.put() {
+            let mut words = NotWritten { path, why }.words();
+            for (names, are) in [(&names[..at], "new"), (&names[at + 1..], "not written")] {
+                if let Some(names) = listed(names) {
+                    words.push_str(&format!("; {are}: {names}"));
+                }
+            }
+            return Err(words);
+        }
+    }
+    Ok(())
+}
+
+/// The names one after another, the first few of many.
+fn listed(names: &[String]) -> Option<String> {
+    const MOST: usize = 3;
+    let few = names[..names.len().min(MOST)].join(", ");
+    match names.len() {
+        0 => None,
+        1..=MOST => Some(few),
+        all => Some(format!("{few} and {} more", all - MOST)),
+    }
 }
 
 /// The most that is written between one look at whether to go on and the next.

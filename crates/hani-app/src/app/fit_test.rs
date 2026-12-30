@@ -69,7 +69,7 @@ fn write(
         meshes.iter().map(|(name, mesh, _)| (*name, mesh)).collect();
     let steps = Steps::new(progress.stretch(900..1000), 1);
     let written = part(path, &steps, |out| hani_core::export::stl::write_all(&parts, out));
-    if let Err(why) = put_in_place(written.map(|file| vec![file]), path, progress)? {
+    if let Err(why) = put_in_place(written.map(|file| vec![file]), progress)? {
         return Some(Err(why));
     }
     Some(Ok(format!(
