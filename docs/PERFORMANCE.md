@@ -7918,33 +7918,44 @@ mask changes the shape, so what the shape alone says is kept: which cell of the
 surface a voxel is of, and where the line in from it comes out
 (`brush/behind/kept.rs`). What a stamp reaches is found by rows of 32 cells
 (`brush/behind/reached.rs`). `what_ridges_cost`, a stroke of 8 stamps 0.15 of a
-radius apart, 0.1 mm a voxel, release, medians of 5 strokes, two runs of each by
-turns, 4 cores and no graphics card, load 3.1 to 4.0. The stamps after the first, in
+radius apart, 0.1 mm a voxel, release, medians of 5 strokes, five runs of each by
+turns, 4 cores and no graphics card, load 1.2 to 3.8. The stamps after the first, in
 ms:
 
 | Radius 100 voxels | Flat, before | After | Ridges of 66 degrees, before | After | Saw, before | After |
 |---|---:|---:|---:|---:|---:|---:|
-| Loaded | 21.5 to 22.5 | 20.7 to 22.0 | 137 to 148 | 68 to 78 | 115 to 118 | 53 to 63 |
-| Loaded, X and Y | 76 to 89 | 70 to 76 | 399 to 427 | 199 to 233 | 309 to 339 | 167 to 188 |
-| Smooth | 29.6 to 31.0 | 25.9 to 27.5 | 154 to 157 | 83 to 88 | 118 to 128 | 66 to 78 |
-| Drybrush | 35.4 to 35.7 | 34.4 to 35.2 | 177 to 198 | 103 to 116 | 141 to 165 | 83 to 93 |
+| Loaded | 20.2 to 25.2 | 20.5 to 23.9 | 147 to 162 | 71 to 85 | 110 to 136 | 60 to 72 |
+| Loaded, X and Y | 79 to 86 | 72 to 81 | 402 to 429 | 218 to 257 | 318 to 335 | 184 to 213 |
+| Smooth | 30.1 to 33.7 | 28.1 to 34.6 | 150 to 169 | 82 to 99 | 124 to 144 | 68 to 82 |
+| Drybrush | 35.5 to 39.3 | 32.5 to 40.4 | 192 to 203 | 106 to 126 | 140 to 166 | 89 to 98 |
+
+| Radius 48 voxels | Flat, before | After | Ridges, before | After | Saw, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Loaded | 3.9 to 5.2 | 4.2 to 4.8 | 42.0 to 45.5 | 17.8 to 22.6 | 29.2 to 32.3 | 17.0 to 19.8 |
+
+A brush of 12 voxels, four runs of each by turns, load 1.4 to 3.8:
 
 | Loaded | Flat, before | After | Ridges, before | After | Saw, before | After |
 |---|---:|---:|---:|---:|---:|---:|
-| Radius 12 | 0.5 to 0.6 | 0.5 | 3.1 to 3.4 | 2.1 to 2.3 | 1.6 to 1.7 | 1.6 to 1.9 |
-| Radius 48 | 4.4 to 4.7 | 3.6 to 4.4 | 38.6 to 40.5 | 17.0 to 20.9 | 26.4 to 26.9 | 12.8 to 15.2 |
+| The first stamp | 0.8 to 1.1 | 0.5 to 1.4 | 2.4 to 3.2 | 2.9 to 3.6 | 1.4 to 2.0 | 1.9 to 2.0 |
+| The others | 0.5 to 0.6 | 0.4 to 0.6 | 2.4 to 3.2 | 1.7 to 2.5 | 1.7 to 1.9 | 1.3 to 1.6 |
 
-The first stamp of a stroke has nothing kept, and is as it was at 100 voxels: 96 to
-103 ms on the saw and 93 to 109 now. At 12 it is dearer, 1.5 to 1.7 ms and 2.9 to
-3.6 now, as what is kept is found of whole bricks. Held of
-the bricks under the last stamp, until the next: 62 MB on the saw at 100 voxels and
-75 on the ridges, and 124 and 151 with X and Y (counted), besides 16 KB a brick with
-surface in it for the rows of cells (arithmetic).
+The first stamp of a stroke has nothing kept: at 100 voxels it is 96 to 118 ms on the
+saw before and 102 to 120 after, and 136 to 144 and 107 to 133 on the ridges. At 12 it
+was twice as dear at first (2.9 to 3.6 ms on the saw). Bricks that the stamp's box cuts,
+which are most of a small one's, were read whole and then again cut; the ways every
+block of a brick leans were found, asked for or not; and a dozen bricks were shared out
+across the cores, which cost more than reading them, as it did the search below.
+
+Held of the bricks under the last stamp, until the next or the end of the stroke: 62 MB
+on the saw at 100 voxels and 75 on the ridges, and 124 and 151 with X and Y (counted),
+besides 16 KB a brick with surface in it for the rows of cells (arithmetic). The catch
+preview holds the same while it is shown.
 
 **Where the time went:** of some 95 ms in the question on the saw at 100 voxels 19
 were what is reached, on one core. The rest was some 300 ms of processor time, of
 which the lines were only about 125 and finding each voxel's cell most of what was
-left. **Not met:** within 20 ms of open ground. It is 32 to 41 over. In a run of the
+left. **Not met:** within 20 ms of open ground. It is some 37 to 51 over. In a run of the
 release build with a print round each part some 7 ms of a later stamp were what is
 reached and 15 to 24 the marks. The rest, some 30, is the painter's own, which has
 more surface under the brush there than on the flat.

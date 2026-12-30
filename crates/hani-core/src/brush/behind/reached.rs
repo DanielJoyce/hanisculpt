@@ -31,6 +31,19 @@ pub(super) struct Cells {
     drawn: Vec<Option<Arc<Drawn>>>,
 }
 
+/// From how many bricks they are read across the cores: a stamp of 12 voxels is
+/// over a dozen, and to share those out cost it more than to read them.
+const ACROSS_FROM: usize = 27;
+
+/// `of` each brick, in their order.
+fn of_each<T: Sync, R: Send>(bricks: &[T], of: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+    if bricks.len() < ACROSS_FROM {
+        bricks.iter().map(of).collect()
+    } else {
+        bricks.par_iter().map(of).collect()
+    }
+}
+
 /// The bricks of a box, and how a cell is asked for of them.
 struct Over {
     /// What a mirror's twin is asked through.
@@ -155,7 +168,7 @@ impl Shape {
                 }
             }
         };
-        let read: Vec<_> = coords.par_iter().map(read).collect();
+        let read = of_each(coords, read);
         let whole = coords.iter().zip(&read).filter(|(_, (_, whole))| *whole);
         self.bricks.extend(whole.map(|(coord, (drawn, _))| (*coord, (true, drawn.clone()))));
         read.into_iter().map(|(drawn, _)| drawn).collect()
@@ -207,11 +220,10 @@ impl Cells {
         let drawn = shape.of(volume, &over.coords, cut);
         // Asked of every cell first, across the cores: what is left is to follow
         // them.
-        let open: Vec<Option<Box<Bits>>> = drawn
-            .par_iter()
-            .enumerate()
-            .map(|(brick, drawn)| Some(over.those(brick, drawn.as_ref()?, within, voxel)))
-            .collect();
+        let bricks_of: Vec<_> = drawn.iter().enumerate().collect();
+        let open = of_each(&bricks_of, |(brick, drawn)| {
+            Some(over.those(*brick, drawn.as_ref()?, within, voxel))
+        });
         let faces = |brick: usize, axis: usize, row: usize| {
             drawn[brick].as_ref().map_or(0, |drawn| drawn.across[axis][row])
         };
