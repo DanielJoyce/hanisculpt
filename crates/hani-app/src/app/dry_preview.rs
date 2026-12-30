@@ -19,9 +19,15 @@
 //! of it the sponge would cover ([`hani_core::Volume::sponge_would_catch`]),
 //! so edges, recesses and faces from the light read before a dab. Where
 //! each speck falls is drawn afresh each stroke, so the share is shown and
-//! not the specks.
+//! not the specks; and a drybrush's bristles are shown on average likewise.
+//!
+//! What is tinted is what the dab would change (issue 261): over paint, what
+//! it would add to it, and under an eraser or an inverted stroke, in
+//! [`TAKEN`], what it would take off. A layer that refuses paint is not
+//! tinted, and each of a symmetry's twins is.
 
 use hani_core::paint::catch::CatchScratch;
+use hani_core::paint::stroke::Mode;
 
 use super::Hani;
 use super::takes::ToolInHand;
@@ -29,6 +35,10 @@ use crate::message::PaintTouch;
 
 /// The tint: the brush ring's own orange, so that it reads over any paint.
 const TINT: [f32; 3] = [1.0, 0.45, 0.1];
+
+/// The tint of what an eraser would take off: a blue, across from [`TINT`],
+/// so that the two are not taken for each other.
+const TAKEN: [f32; 3] = [0.2, 0.6, 1.0];
 
 /// How opaque the tint is where a dab leaves its whole touch, so that the
 /// surface reads through. Less paint is tinted by its square root: what a
@@ -51,22 +61,27 @@ impl Hani {
     /// what a press would make, with the Drybrush or the Sponge touch, over
     /// the model, with no stroke under way. Not with another tool over the
     /// paint brush, the mask's among them (issue 585), and not under Shift,
-    /// which blends paint in Paint and smooths the shape in Sculpt.
+    /// which blends paint in Paint and smooths the shape in Sculpt. Nor on a
+    /// layer that refuses paint, nor with the eyedropper armed, when a press
+    /// takes a colour.
     pub(super) fn shows_the_catch(&self) -> bool {
         self.tool_in_hand() == ToolInHand::PaintStroke
             && self.effective_brush().kind == hani_core::BrushKind::Paint
             && matches!(self.stroke_touch(), PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
             && self.hover.is_some()
+            && !self.painting.picking
+            && self.why_no_paint().is_none()
     }
 
     /// The part of the drawn surface under the ring the drybrush or the
     /// sponge would catch, and how much: what the preview draws, and
     /// nothing where it is not shown. What one dab at the pointer would
     /// lay, set down as a press there sets down the first stamp of a
-    /// stroke (`Hani::paint_to`): the brush in hand at a mouse's full
-    /// pressure, square to the surface but for the pen's lean, and the
-    /// paint's opacity.
+    /// stroke (`Hani::paint_to`): the brush in hand as hard as the pen is
+    /// pressed, or fully for a mouse and for a pen that hovers, square to the
+    /// surface but for the pen's lean, with the paint a press now would lay
+    /// and the symmetry.
     pub(super) fn catch_points(&mut self) -> hani_core::paint::catch::CatchMesh {
         if !self.shows_the_catch() {
             return Default::default();
@@ -74,12 +89,21 @@ impl Hani {
         let Some(centre) = self.hover else {
             return Default::default();
         };
-        let brush = self.studio.sized(self.effective_brush(), 1.0);
+        let pressed = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
+        let pressure = if pressed > 0.0 { pressed } else { 1.0 };
+        let brush = self.studio.sized(self.effective_brush(), pressure);
         let normal = self.doc.active_volume().gradient_world(centre);
-        let stamp = hani_core::Stamp::new(centre, normal, hani_core::BrushDirection::Add)
-            .leaned(self.pen_lean());
-        let opacity = self.pigment(hani_core::BrushDirection::Add).opacity;
-        let dab = hani_core::paint::catch::Dab { brush, stamp, opacity };
+        let direction = self.stroke_direction();
+        let stamp = hani_core::Stamp::new(centre, normal, direction)
+            .leaned(self.pen_lean())
+            .with_pressure(pressure);
+        let dab = hani_core::paint::catch::Dab {
+            brush,
+            stamp,
+            pigment: self.pigment(direction),
+            symmetry: self.framed_symmetry(),
+            centre: super::MIRROR_CENTRE,
+        };
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
         let Hani { doc, dry_preview, .. } = self;
         let volume = doc.active_volume();
@@ -110,10 +134,9 @@ impl Hani {
         if caught.is_empty() {
             return;
         }
-        let colour = |amount: f32| {
-            let alpha = MOST * amount.clamp(0.0, 1.0).sqrt();
-            [TINT[0], TINT[1], TINT[2], alpha]
-        };
+        let taken = self.pigment(self.stroke_direction()).mode == Mode::Erase;
+        let [r, g, b] = if taken { TAKEN } else { TINT };
+        let colour = |amount: f32| [r, g, b, MOST * amount.clamp(0.0, 1.0).sqrt()];
         batch.on_surface.reserve(caught.triangles.len() * 3);
         for triangle in &caught.triangles {
             for index in triangle {
@@ -262,6 +285,89 @@ mod tests {
         }
     }
 
+    /// A press of the pen is shown as hard as it is, and on the other side of
+    /// a mirror as well; what is painted already is shown as nothing to paint
+    /// and, to an eraser or under Ctrl, as what it takes off, in its own tint;
+    /// and a layer that is locked or hidden shows nothing, nor does an armed
+    /// eyedropper.
+    #[test]
+    fn the_catch_shows_what_a_press_would_change() {
+        use super::super::test_support::with_ball;
+        use crate::message::{LayersMessage, PaintMode, PaintingMessage, Workspace};
+        let mut app = with_ball(10.0);
+        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        app.touch.sponge = hani_core::paint::catch::Sponge {
+            foam: hani_core::paint::catch::Foam::Smooth,
+            density: 1.0,
+            ..hani_core::paint::catch::Sponge::PLAIN
+        };
+        app.brush.radius = 2.0;
+        app.hover = Some(Vec3::new(6.0, 8.0, 0.0));
+        let most = |app: &mut Hani| {
+            app.catch_points().amounts.iter().fold(0.0_f32, |most, amount| most.max(*amount))
+        };
+        let tint = |app: &mut Hani| {
+            let mut batch = hani_gpu::OverlayBatch::default();
+            app.add_catch_preview(&mut batch);
+            batch.on_surface.first().map(|vertex| {
+                let [r, g, b, _] = vertex.colour;
+                [r, g, b]
+            })
+        };
+        let full = most(&mut app);
+        assert!(full > 0.95, "{full} shown of a whole coat");
+        let pen = |pressure| crate::tablet::PenState {
+            in_proximity: true,
+            pressure,
+            eraser: false,
+            tilt: glam::Vec2::ZERO,
+        };
+        app.pressure_curve = 1.0;
+        app.tablet.simulate(pen(0.0));
+        assert_eq!(most(&mut app), full, "a pen that hovers");
+        app.tablet.simulate(pen(0.4));
+        let light = most(&mut app);
+        assert!((light - full * 0.4).abs() < 0.02, "{light} shown of a light touch");
+        app.tablet.simulate(pen(0.0));
+
+        let sides = |app: &mut Hani| {
+            let shown = app.catch_points().points;
+            let near = shown.iter().filter(|at| at.x > 0.0).count();
+            (near, shown.len() - near)
+        };
+        let (near, far) = sides(&mut app);
+        assert!(near > 100 && far == 0, "{near} and {far} with no mirror");
+        let mirrored = app.symmetry_settings().with_axis(hani_core::MirrorAxis::X, true);
+        app.set_symmetry(mirrored);
+        let (near, far) = sides(&mut app);
+        assert!(near > 100 && far > 100, "{near} and {far} with a mirror");
+
+        assert_eq!(tint(&mut app), Some(TINT));
+        let [r, g, b] = app.painting.colour;
+        let all = glam::IVec3::splat(80);
+        app.doc.active_volume_mut().edit_paint(-all, all, |_, _, _, _| [r, g, b, 255]);
+        assert_eq!(tint(&mut app), None, "its own colour was shown to be laid again");
+        for (control, shown) in [(true, Some(TAKEN)), (false, None)] {
+            let held =
+                crate::message::PointerEvent::Modifiers { shift: false, control, alt: false };
+            update(&mut app, Message::Pointer(held));
+            assert_eq!(tint(&mut app), shown, "Ctrl {control}, over its own colour");
+        }
+        update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
+        assert_eq!(tint(&mut app), Some(TAKEN));
+        for armed in [true, false] {
+            update(&mut app, Message::Painting(PaintingMessage::PickArmed));
+            assert_eq!(tint(&mut app).is_none(), armed, "with the eyedropper armed: {armed}");
+        }
+        for message in [LayersMessage::Locked(0), LayersMessage::Shown(0)] {
+            update(&mut app, Message::Layers(message.clone()));
+            assert_eq!(tint(&mut app), None, "shown on a layer after {message:?}");
+            update(&mut app, Message::Layers(message));
+            assert_eq!(tint(&mut app), Some(TAKEN));
+        }
+    }
+
     /// The catch is drawn only where a press would lay a stroke of the
     /// drybrush or the sponge: with the paint brush lit on the rail, in
     /// Paint or taken up in Sculpt, and Shift not held, which in Paint
@@ -330,7 +436,15 @@ mod tests {
         });
         app.doc.replace_active_volume(body);
         app.hover = Some(Vec3::new(half, half, 0.0));
-        for radius in [2.0, 5.0, 10.0] {
+        let off = app.symmetry_settings().with_axis(hani_core::MirrorAxis::X, false);
+        let x = off.with_axis(hani_core::MirrorAxis::X, true);
+        let three =
+            x.with_axis(hani_core::MirrorAxis::Y, true).with_axis(hani_core::MirrorAxis::Z, true);
+        let cases = [("no mirror", off), ("one plane", x), ("three planes", three)];
+        for (radius, (name, symmetry)) in
+            [2.0, 5.0, 10.0].into_iter().flat_map(|radius| cases.map(|case| (radius, case)))
+        {
+            app.set_symmetry(symmetry);
             app.brush.radius = radius;
             let mut batch = hani_gpu::OverlayBatch::default();
             app.add_catch_preview(&mut batch);
@@ -341,7 +455,8 @@ mod tests {
                 app.add_catch_preview(&mut batch);
             }
             let each = started.elapsed().as_secs_f32() * 1000.0 / runs as f32;
-            eprintln!("radius {radius} mm: {each:.2} ms, {} triangles", batch.on_surface.len() / 3);
+            let triangles = batch.on_surface.len() / 3;
+            eprintln!("{name}, radius {radius} mm: {each:.2} ms, {triangles} triangles");
         }
     }
 }

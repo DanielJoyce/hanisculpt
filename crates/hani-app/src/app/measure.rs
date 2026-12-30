@@ -282,7 +282,7 @@ impl Hani {
                     self.revolve_changed(crate::message::RevolveMessage::Armed(false));
                 }
                 self.measure = MeasureState { armed: true, ..MeasureState::default() };
-                self.status = "measure: click two points on the model".to_string();
+                self.leave_it_to_the_prompt();
             }
             MeasureMessage::Armed(false) => {
                 self.measure.armed = false;
@@ -469,7 +469,7 @@ mod tests {
 
         update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
         assert!(app.measure.armed && app.measure.line().is_none());
-        assert_eq!(app.status, "measure: click two points on the model");
+        assert_eq!(app.status_shown().0, "Click two points on the model");
         drop(app.measure_controls());
 
         click(&mut app, PointerButton::Left, first);

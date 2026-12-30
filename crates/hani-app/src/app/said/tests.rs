@@ -4,7 +4,10 @@
 //! 283, by the application's messages and pointer events.
 
 use super::*;
-use crate::app::adding::{AT_ITS_LARGEST, DRAG_FURTHER, ONLY_LOWERS, PLACED, TURNED_ONLY_RAISES};
+use crate::app::adding::{
+    AT_ITS_LARGEST, DRAG_FURTHER, OFF_THE_MODEL, ONLY_LOWERS, PLACED, TOO_SLIGHT,
+    TURNED_ONLY_RAISES,
+};
 use crate::app::maps::{self, MapOf};
 use crate::app::test_support::{charged, with_ceiling};
 use crate::message::{
@@ -106,14 +109,15 @@ fn a_body_set_down_says_so_until_the_next_press() {
     update(&mut app, Message::Frame);
     assert_eq!(shown(&app), "Ball added as a body of its own", "moving brought the prompt back");
 
-    // A press that turns the view, off the model: the prompt. (One on the
-    // ball just set down selects it, and says so.)
+    // A press beside the model: the prompt, until it is let go of with
+    // nothing set down. (One on the ball just set down selects it, and says
+    // so.)
     let off = Vector::new(30.0, 30.0);
     move_to(&mut app, off);
     press(&mut app, off);
     assert_eq!(shown(&app), prompt, "a press left the status line over the prompt");
     release(&mut app);
-    assert_eq!(shown(&app), prompt);
+    assert_eq!(shown(&app), OFF_THE_MODEL);
 }
 
 /// A shape placed in Sculpt says so over the prompt of a placed shape,
@@ -489,11 +493,9 @@ fn a_drag_held_at_its_largest_is_shown_over_what_its_press_said() {
 }
 
 /// A stamp in hand: what an action said wins over its prompt (here the
-/// button that smooths the body), and what a drag says of a stamp too big to press is shown over
-/// it while it is so and let go when it is pressed.
+/// button that smooths the body).
 #[test]
 fn a_stamp_prompt_gives_way_as_the_others_do() {
-    use crate::app::studio::TOO_BIG_TO_PRESS;
     let mut app = app();
     update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
     let prompt = app.prompt().expect("a stamp in hand has a prompt");
@@ -507,15 +509,6 @@ fn a_stamp_prompt_gives_way_as_the_others_do() {
     press(&mut app, MIDDLE);
     assert_eq!(shown(&app), prompt);
     release(&mut app);
-
-    // What `stamp_to` says as the frame takes a move. The hold of issue
-    // 277 keeps a drag from asking for a stamp too big, so it is said here
-    // as `stamp_to` says it.
-    app.say(TOO_BIG_TO_PRESS.to_string());
-    update(&mut app, Message::Frame);
-    assert_eq!(shown(&app), TOO_BIG_TO_PRESS);
-    app.unsay(TOO_BIG_TO_PRESS);
-    assert_eq!(shown(&app), prompt, "pressed, and still too big");
 }
 
 /// A button of the puck is taken on the frame and not as a message of its
@@ -585,11 +578,8 @@ fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
     };
     // A turn of the view, under the prompt of a part.
     let mut app = app();
-    refused(&mut app);
     choose(&mut app, Insert::Shape(Form::Ball));
-    // What taking the part up wrote over the refusal, as on `main`.
-    let before = app.status.clone();
-    assert!(!before.is_empty(), "the fixture: the status line is empty");
+    let before = refused(&mut app);
     let at = Vector::new(30.0, 30.0);
     move_to(&mut app, at);
     let right = PointerEvent::Pressed { button: PointerButton::Right, position: at, size: SIZE };
@@ -764,6 +754,149 @@ fn a_map_that_lowers_and_raises_is_sent_further() {
     let bodies = app.doc.body_count();
     drag(&mut app, Vector::new(80.0, 0.0));
     assert_eq!(app.doc.body_count(), bodies + 1, "dragged further: {}", app.status);
+}
+
+/// A map barely raised, let go of while it is held at its largest: no drag is
+/// further, and it was told to drag further (issue 336). Dragged a little it
+/// is told so, since it is not at its largest yet.
+#[test]
+fn a_map_too_slight_at_its_largest_is_not_sent_further() {
+    let slight = exr_of(65, |u, v| {
+        if (u * u + v * v).sqrt() < 0.5 { 0.002 } else { -0.2 * (1.0 - u.abs().max(v.abs())) }
+    });
+    let name = maps::take_in("issue 336 slight.exr", &slight).expect("a map taken in");
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::Named(name)));
+    let bodies = app.doc.body_count();
+    drag(&mut app, Vector::new(20.0, 0.0));
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    move_to(&mut app, MIDDLE);
+    press(&mut app, MIDDLE);
+    move_to(&mut app, Vector::new(3000.0, 300.0));
+    assert_eq!(app.prompt(), Some(AT_ITS_LARGEST), "the fixture's drag is not held");
+    release(&mut app);
+    assert_eq!(app.doc.body_count(), bodies, "the fixture set a body down");
+    assert_eq!(shown(&app), TOO_SLIGHT);
+
+    // Held by the memory there is, and not by how big a stamp may be.
+    let mut app = self::app();
+    let bytes = charged(&app);
+    with_ceiling(&mut app, bytes);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::Named(name)));
+    move_to(&mut app, MIDDLE);
+    press(&mut app, MIDDLE);
+    move_to(&mut app, Vector::new(3000.0, 300.0));
+    assert_eq!(shown(&app), AT_ITS_LARGEST, "held by the memory");
+    release(&mut app);
+    assert_eq!(shown(&app), TOO_SLIGHT, "held by the memory");
+}
+
+/// A stamp made a row, by Along, brings the row's prompt over what was said
+/// (issue 336).
+#[test]
+fn a_stamp_made_a_row_brings_its_prompt_back() {
+    let mut app = app();
+    update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+    let one = app.prompt().expect("a prompt");
+    update(&mut app, Message::WorkingSize(0.0));
+    assert_eq!(shown(&app), app.status, "the fixture's refusal");
+    update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(1.0)));
+    let row = app.prompt().expect("a prompt");
+    assert_ne!(row, one);
+    assert_eq!(shown(&app), row);
+}
+
+/// A part put away leaves nothing of its instruction in the status bar, in
+/// either workspace (issue 336), and one taken up again shows it again.
+#[test]
+fn a_part_put_away_takes_its_instruction_with_it() {
+    for space in [Workspace::Sculpt, Workspace::Transform] {
+        for what in [Insert::Shape(Form::Ball), Insert::Hung, Insert::Laid] {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(space));
+            choose(&mut app, what);
+            let prompt = app.prompt().expect("a prompt");
+            update(&mut app, Message::WorkingSize(0.0));
+            let refusal = shown(&app);
+            assert_ne!(refusal, prompt, "the fixture's refusal");
+            choose(&mut app, what);
+            assert_eq!(shown(&app), prompt, "{what:?} in {space:?}, taken up again");
+            update(&mut app, Message::Add(AddMessage::Chosen(None)));
+            assert_eq!(app.prompt(), None);
+            assert_ne!(shown(&app), prompt, "{what:?} in {space:?}");
+            assert_ne!(shown(&app), refusal, "{what:?} in {space:?}: said before it");
+        }
+    }
+}
+
+/// Measuring put away takes its instruction with it, by its button and by a
+/// part taken up over it, which showed it with the mask in hand (the second
+/// review of pull request 854).
+#[test]
+fn measuring_put_away_takes_its_instruction_with_it() {
+    let arm = |app: &mut Hani, on| update(app, Message::Measure(MeasureMessage::Armed(on)));
+    let mut app = app();
+    arm(&mut app, true);
+    let prompt = app.prompt().expect("measuring has a prompt");
+    assert_eq!(shown(&app), prompt);
+    arm(&mut app, false);
+    assert_eq!(shown(&app), "");
+    arm(&mut app, true);
+    choose(&mut app, Insert::Shape(Form::Ball));
+    app.tool = Tool::Mask;
+    assert_eq!((app.prompt(), shown(&app).as_str()), (None, ""));
+}
+
+/// The key of the brush in hand takes it up again, and the prompt is back:
+/// the kind is the same, and measuring is armed still.
+#[test]
+fn the_same_kind_taken_up_again_brings_the_prompt_back() {
+    let mut app = app();
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    update(&mut app, Message::WorkingSize(0.0));
+    assert_eq!(shown(&app), app.status, "the fixture's refusal");
+    let kind = app.brush.kind;
+    update(&mut app, Message::BrushKindChanged(kind));
+    assert_eq!(Some(shown(&app).as_str()), app.prompt());
+}
+
+/// Undo and redo while a part is dragged out give the drag up, say nothing,
+/// and let go of what its press said.
+#[test]
+fn a_history_step_that_gives_a_drag_up_brings_the_prompt_back() {
+    for step in [Message::Undo, Message::Redo] {
+        let mut app = app();
+        choose(&mut app, Insert::Shape(Form::Ball));
+        drag(&mut app, Vector::new(40.0, 0.0));
+        let from = Vector::new(550.0, 300.0);
+        move_to(&mut app, from);
+        press(&mut app, from);
+        assert!(shown(&app).starts_with("baked "), "the fixture's press: {}", shown(&app));
+        drop(app.update(step.clone()));
+        assert_eq!(Some(shown(&app).as_str()), app.prompt(), "{step:?}");
+    }
+}
+
+/// A press of the left button on the navigation cube turns the view and
+/// begins nothing: what was said stays, as Help says.
+#[test]
+fn a_press_on_the_cube_leaves_what_was_said() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
+    drag(&mut app, Vector::new(3.0, 0.0));
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    let (corner, size) = crate::navcube::corner_rect(glam::Vec2::new(SIZE.x, SIZE.y));
+    let middle = corner + size * 0.5;
+    let at = Vector::new(middle.x, middle.y);
+    move_to(&mut app, at);
+    press(&mut app, at);
+    assert!(app.flight.is_some(), "the fixture's press is not on the cube");
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    release(&mut app);
+    assert_eq!(shown(&app), DRAG_FURTHER);
 }
 
 /// One step of a random session: what the property below does.
@@ -967,4 +1100,56 @@ fn a_row_of_stamps_prompt_follows_the_stroke_strip() {
     assert_eq!(shown(&app), "Draw the line for the row to follow");
     update(&mut app, Message::Sketch(SketchMessage::StrokeShape(None)));
     assert_eq!(shown(&app), dragged);
+}
+
+/// Issue 336: a press beside the model with something to add in hand, and a
+/// cable let go of there, set nothing down and said nothing. A cable not
+/// drawn along at all is the same. In Sculpt as in Transform.
+#[test]
+fn what_sets_nothing_down_says_so_wherever_it_was_let_go() {
+    let beside = Vector::new(30.0, 300.0);
+    let map = Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud));
+    for space in [Workspace::Sculpt, Workspace::Transform] {
+        for what in [map, Insert::Shape(Form::Ball), Insert::Laid, Insert::Hung] {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(space));
+            choose(&mut app, what);
+            let nodes = app.doc.node_count();
+            move_to(&mut app, beside);
+            press(&mut app, beside);
+            assert_eq!(Some(shown(&app).as_str()), app.prompt(), "{what:?} in {space:?}, held");
+            move_to(&mut app, MIDDLE);
+            release(&mut app);
+            assert_eq!(shown(&app), OFF_THE_MODEL, "{what:?} in {space:?}");
+            assert_eq!(app.doc.node_count(), nodes);
+        }
+        for what in [Insert::Laid, Insert::Hung] {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(space));
+            choose(&mut app, what);
+            move_to(&mut app, MIDDLE);
+            press(&mut app, MIDDLE);
+            move_to(&mut app, beside);
+            release(&mut app);
+            assert_eq!(shown(&app), OFF_THE_MODEL, "{what:?} in {space:?}, let go of beside it");
+        }
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(space));
+        choose(&mut app, Insert::Laid);
+        click(&mut app, MIDDLE);
+        assert_eq!(shown(&app), DRAG_FURTHER, "a cable clicked in {space:?}");
+    }
+}
+
+/// A press beside the model joins the shape that waits, and says that.
+#[test]
+fn a_press_beside_the_model_that_joins_says_it_joined() {
+    let mut app = app();
+    choose(&mut app, Insert::Shape(Form::Ball));
+    drag(&mut app, Vector::new(40.0, 0.0));
+    let beside = Vector::new(30.0, 300.0);
+    move_to(&mut app, beside);
+    press(&mut app, beside);
+    release(&mut app);
+    assert!(shown(&app).starts_with("baked "), "{}", shown(&app));
 }
