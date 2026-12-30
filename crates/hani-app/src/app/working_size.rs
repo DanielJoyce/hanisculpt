@@ -133,7 +133,7 @@ impl Hani {
         // Said over a tool's prompt, as when the press itself said it.
         self.say(match capped {
             Some(wanted) => format!(
-                "resampled to {voxel_size:.3} mm -- the finest that fits \
+                "resampled to {voxel_size:.3} mm, the finest that fits \
                  ({wanted:.3} mm did not fit), {} dense bricks, {:.0} MB, {:.0} ms",
                 self.doc_stats.dense_bricks,
                 self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0),
@@ -174,7 +174,7 @@ impl Hani {
             hani_core::Gigabytes(self.ceiling as f64),
         );
         if wanted < self.doc.voxel_size() {
-            why.push_str(&format!(" -- {finest:.3} mm is the finest that fits"));
+            why.push_str(&format!(". {finest:.3} mm is the finest that fits"));
         }
         (why, finest)
     }
@@ -241,7 +241,7 @@ impl Hani {
         let finest = self.doc.voxel_size() / headroom.sqrt() as f32 * 1.03;
         let why = format!(
             "could not resample to {wanted:.3} mm: it needs about {:.1}M vertices against a pool \
-             of {:.1}M -- {finest:.3} mm is the finest that fits at this size",
+             of {:.1}M. {finest:.3} mm is the finest that fits at this size",
             vertices / 1.0e6,
             pool.vertex_capacity as f64 / 1.0e6,
         );
@@ -357,9 +357,7 @@ impl Hani {
         } else {
             "coarse: a filament nozzle would not see the difference"
         };
-        format!(
-            "{longest:.1} mm across, voxel {voxel_size:.3} mm, {across} voxels wide -- {verdict}"
-        )
+        format!("{longest:.1} mm across, voxel {voxel_size:.3} mm, {across} voxels wide: {verdict}")
     }
 }
 

@@ -875,7 +875,7 @@ fn preflight(
     if let Some(workable) = workable_voxel_for(area, voxel_size, options) {
         let extent = maximum - minimum;
         return Err(ImportError::Malformed(format!(
-            "it is {:.0} x {:.0} x {:.0} mm, which at {:.3} mm would need about {:.1} GB -- \
+            "it is {:.0} x {:.0} x {:.0} mm, which at {:.3} mm would need about {:.1} GB: \
              resample to {:.3} mm or coarser first",
             extent.x,
             extent.y,

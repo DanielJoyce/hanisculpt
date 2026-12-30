@@ -326,7 +326,7 @@ impl Hani {
                 )
             });
         // A corner nearer the eye than the near plane is taken at it.
-        let nearest = self.camera.near().max(1.0e-3) - (frame.origin - axes.eye).dot(axes.forward);
+        let nearest = self.camera.near() - (frame.origin - axes.eye).dot(axes.forward);
         let mut window: Option<(Vec2, Vec2)> = None;
         for volume in volumes {
             let Some((low, high)) = volume.world_bounds() else {
@@ -363,9 +363,7 @@ impl Hani {
                     + frame.axes[0] * local.x
                     + frame.axes[1] * local.y
                     + frame.axes[2] * local.z;
-                let Some(pixel) =
-                    super::measure::to_pixels(&self.camera, corner, self.viewport_size)
-                else {
+                let Some(pixel) = self.camera.pixel_of(corner, self.viewport_size) else {
                     continue;
                 };
                 window = Some(match window {

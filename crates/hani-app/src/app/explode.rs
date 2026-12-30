@@ -508,8 +508,7 @@ mod tests {
     }
 
     fn pixel_of(app: &Hani, point: Vec3) -> Vector {
-        let at = super::super::measure::to_pixels(&app.camera, point, app.viewport_size)
-            .expect("on screen");
+        let at = app.camera.pixel_of(point, app.viewport_size).expect("on screen");
         Vector { x: at.x, y: at.y }
     }
 
@@ -651,8 +650,15 @@ mod tests {
     /// view is what it was.
     #[test]
     fn apart_every_part_is_in_view_and_the_view_comes_back() {
+        for orthographic in [false, true] {
+            apart_is_in_view_and_comes_back(orthographic);
+        }
+    }
+
+    fn apart_is_in_view_and_comes_back(orthographic: bool) {
         let (mut app, _, _) = ball_and_bead();
         app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
+        app.camera.set_lens(app.camera.lens().orthographic(orthographic));
         // Close in on the ball, so that apart the bead would be off screen.
         app.camera.distance *= 0.4;
         let before = (app.camera.target, app.camera.distance);
@@ -661,12 +667,10 @@ mod tests {
         for (body, offset) in app.shared.spread_snapshot() {
             let (min, max) = app.explode.boxes.iter().find(|(id, _)| *id == body).unwrap().1;
             for corner in [min, max] {
-                let at = super::super::measure::to_pixels(
-                    &app.camera,
-                    corner + offset,
-                    app.viewport_size,
-                )
-                .expect("in front of the eye");
+                let at = app
+                    .camera
+                    .pixel_of(corner + offset, app.viewport_size)
+                    .expect("in front of the eye");
                 assert!(
                     (0.0..=SIZE.x).contains(&at.x) && (0.0..=SIZE.y).contains(&at.y),
                     "a part is off the screen at {at}"

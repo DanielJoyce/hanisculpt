@@ -174,8 +174,8 @@ fn a_new_build_that_will_not_start_leaves_the_window_and_its_claim() {
     ends(&mut app);
 
     assert!(!closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard)));
-    let said = "build 2 is installed, but starting it failed after 3 tries (permission denied) \
-                -- this window is still the old build; close it and start HaniSculpt again";
+    let said = "build 2 is installed, but starting it failed after 3 tries (permission denied). \
+                This window is still the old build; close it and start HaniSculpt again";
     assert_eq!(app.status, said);
     assert_eq!(app.update_failure.as_deref(), Some(said), "the card does not say so");
     assert!(app.document_unsaved(), "the refusal marked the work saved");

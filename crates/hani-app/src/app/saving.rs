@@ -66,7 +66,7 @@ use crate::web::{NotStored, Stamp};
 /// Whether a message lets the document go or puts another in its place, and
 /// so waits until the saves under way are answered.
 pub(super) fn waits_for_a_save(message: &Message) -> bool {
-    message.class().waits_for_a_save
+    message.class().waits_for_a_save()
 }
 
 /// Where a save goes.

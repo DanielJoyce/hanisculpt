@@ -517,8 +517,7 @@ impl Hani {
             let plan = taking.walked(progress.whole())?;
             Some(Box::new(move |app: &mut Hani, _| {
                 if plan.is_one_piece() {
-                    app.status =
-                        format!("{name} is one connected part -- there is nothing to split");
+                    app.status = format!("{name} is one connected part: there is nothing to split");
                     return;
                 }
                 app.status = format!("{name} is in {} parts", plan.found());

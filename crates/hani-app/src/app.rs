@@ -2143,7 +2143,7 @@ fn bake_placed(
 /// session is ABANDONED, and committing on the way past would be the opposite
 /// of what was pressed.
 fn keeps_the_gizmo_armed(message: &Message) -> bool {
-    message.class().keeps_the_gizmo_armed
+    message.class().keeps_the_gizmo_armed()
 }
 
 /// Whether a message is one of the welcome screen's own actions, and so
@@ -2170,16 +2170,16 @@ fn keeps_the_gizmo_armed(message: &Message) -> bool {
 /// while it is up nothing else on screen can produce a message at all, and
 /// these are exactly the controls it offers.
 fn dismisses_the_welcome(message: &Message) -> bool {
-    message.class().dismisses_the_welcome
+    message.class().dismisses_the_welcome()
 }
 
 /// What the File menu's entries send. Choosing one is done with the menu.
 fn closes_the_file_menu(message: &Message) -> bool {
-    message.class().closes_the_file_menu
+    message.class().closes_the_file_menu()
 }
 
 fn keeps_the_rename_open(message: &Message) -> bool {
-    message.class().keeps_the_rename_open
+    message.class().keeps_the_rename_open()
 }
 
 /// Said when making room in the history has let a deleted body go.
@@ -3047,14 +3047,10 @@ impl Hani {
         }
         // Stamps waiting for the shape are laid, and their stroke ended,
         // before anything but the frame and the pointer moving: an undo, a
-        // save, a change of body or layer each see a finished stroke. And
-        // an export, which bakes the films' colours, sees them pooled. See
+        // save, a change of body or layer each see a finished stroke. See
         // `app/shape_reading.rs`.
         if !self.painting.waiting.is_empty() && !shape_reading::lets_stamps_wait(&message) {
             self.finish_waiting_stamps();
-        }
-        if shape_reading::reads_the_films(&message) {
-            self.finish_the_films();
         }
         // A browser warns before the page is left with work unsaved; on
         // the desktop this does nothing. See `app/shelf.rs`.
@@ -3119,6 +3115,11 @@ impl Hani {
         } else {
             Task::none()
         };
+        // An export, which bakes the films' colours, sees them pooled: the
+        // document's, so once the bench is left. See `app/shape_reading.rs`.
+        if shape_reading::reads_the_films(&message) {
+            self.finish_the_films();
+        }
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
@@ -3403,7 +3404,7 @@ impl Hani {
                     && !self.welcome
                     && self.status.is_empty()
                 {
-                    self.status = format!("{} -- {}", offer.headline(), crate::links::RELEASE_PAGE);
+                    self.status = format!("{}: {}", offer.headline(), crate::links::RELEASE_PAGE);
                 }
                 self.offer = answer;
             }
@@ -3431,7 +3432,7 @@ impl Hani {
                 // page rather than handing them something that will not work.
                 if offer.requires_reinstall || offer.payload.is_none() {
                     self.status = format!(
-                        "{} needs a full download -- {}",
+                        "{} needs a full download: {}",
                         offer.name(),
                         crate::links::RELEASE_PAGE
                     );
@@ -3485,6 +3486,10 @@ impl Hani {
             Message::UpdateRevertRequested => self.go_back(crate::update::previous_sha256()),
             Message::UpdateInstalled(id, outcome) => return self.update_installed(id, outcome),
             Message::UpdateInstallPressed => {
+                // Before the workbench is left for it.
+                if self.has_nothing_to_install() {
+                    return Task::none();
+                }
                 return iced::window::latest()
                     .and_then(|id| Task::done(Message::UpdateInstallRequested(id)));
             }
@@ -4488,12 +4493,16 @@ mod undo_hand_tests;
 mod layers_in_a_stroke_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
+mod scratch_tests;
+#[cfg(test)]
 mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
-mod scratch_tests;
-#[cfg(test)]
 mod sketch_mask_tests;
+// Two hyphens for a dash, and the engine's reading of the environment
+// (issues 547 and 542). See `app/source_tests.rs`.
+#[cfg(test)]
+mod source_tests;
 // What a closed sketch shades is what its cut takes (issue 399). See
 // `app/sketch_shade_tests.rs`.
 #[cfg(test)]

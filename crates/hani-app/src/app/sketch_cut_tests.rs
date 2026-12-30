@@ -91,7 +91,7 @@ pub(super) fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
                 if at.length() > MODEL_RADIUS_MM - 3.0 {
                     continue;
                 }
-                if let Some(pixel) = super::measure::to_pixels(&app.camera, at, size) {
+                if let Some(pixel) = app.camera.pixel_of(at, size) {
                     points.push((at, pixel));
                 }
             }
@@ -813,6 +813,7 @@ pub(super) fn closed_loop_cut_as_shaded_in(
 pub(super) fn closed_cut_armed(how: Drawn) -> Hani {
     let mut app = cut_armed(Shape::Freehand);
     armed_as(&mut app, how);
+    ball_seen(&mut app, how.orthographic);
     app
 }
 
@@ -869,6 +870,27 @@ fn cut_as_shaded(case: &str, agreement: &Agreement, app: &Hani) -> TestCaseResul
 pub(super) fn the_review_s_u() -> Vec<Vector> {
     let path = u_turned(v(250.0, 200.0), 0.0, 25.92, 0.4);
     path.into_iter().map(|p| Vector::new(p.x, p.y)).collect()
+}
+
+/// The properties above ask a line to have shaded something only where it
+/// surely shades [`ENOUGH_TO_SHADE`] points, so they would pass, asking
+/// nothing, if no line did. Of the lines they draw, most do (issue 420).
+#[test]
+fn most_lines_drawn_are_asked_to_shade() {
+    use proptest::strategy::ValueTree;
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut asked = [0; 2];
+    const DRAWN: usize = 12;
+    for at in 0..DRAWN {
+        let how = Drawn { flip: false, through: true, orthographic: at % 2 == 0 };
+        let open = any_open_line().new_tree(&mut runner).expect("a line").current().1;
+        let closed = any_closed_loop().new_tree(&mut runner).expect("a loop").current().1;
+        for (kind, path) in [open, closed].into_iter().enumerate() {
+            let (_, agreement, _) = shaded_and_cut(closed_cut_armed(how), &path);
+            asked[kind] += usize::from(agreement.surely >= ENOUGH_TO_SHADE);
+        }
+    }
+    assert!(asked.iter().all(|asked| 3 * asked >= 2 * DRAWN), "{asked:?} of {DRAWN} asked");
 }
 
 /// [`the_review_s_u`], closed, is cut as it is shaded, in perspective and
@@ -1192,7 +1214,7 @@ fn a_press_on_the_navigation_cube_draws_no_sketch() {
 fn ends_within_the_closing_reach_close_the_line() {
     let app = cut_armed(Shape::Freehand);
     let size = Vec2::new(SIZE.x, SIZE.y);
-    let middle = super::measure::to_pixels(&app.camera, Vec3::ZERO, size).expect("off the view");
+    let middle = app.camera.pixel_of(Vec3::ZERO, size).expect("off the view");
     let gap = 2.0 * (1.0f32 / 12.0).asin();
     let small = c_drawn(middle, 12.0, 0.3, gap);
     let ends = pixels(&small[..1])[0].distance(pixels(&small[small.len() - 1..])[0]);
@@ -1241,8 +1263,7 @@ pub(super) fn facing_point_at(app: &Hani, x: f32) -> Vec3 {
 /// so that what is shaded is the side of the view x grows towards.
 pub(super) fn down_the_ball_at(app: &Hani, x: f32) -> Vec<Vector> {
     let size = Vec2::new(SIZE.x, SIZE.y);
-    let seen = super::measure::to_pixels(&app.camera, facing_point_at(app, x), size)
-        .expect("off the view");
+    let seen = app.camera.pixel_of(facing_point_at(app, x), size).expect("off the view");
     dense(&[v(seen.x, 20.0), v(seen.x, SIZE.y - 20.0)])
 }
 
@@ -1272,8 +1293,7 @@ fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
             update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
             let path = if closed {
                 let on = facing_point_at(&app, 15.0);
-                let middle =
-                    super::measure::to_pixels(&app.camera, on, size).expect("off the view");
+                let middle = app.camera.pixel_of(on, size).expect("off the view");
                 let mut ring = c_drawn(middle, 30.0, 0.0, 0.05);
                 ring.push(ring[0]);
                 ring
@@ -1295,7 +1315,7 @@ fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
                     twin.pieces.iter().flat_map(|piece| piece.points.clone()).collect();
                 assert_eq!(drawn.len(), twin.at.len(), "{case}: points and pieces differ");
                 for (at, pixel) in twin.at.iter().zip(&drawn) {
-                    let seen = super::measure::to_pixels(&app.camera, *at, size).expect("behind");
+                    let seen = app.camera.pixel_of(*at, size).expect("behind");
                     assert!(seen.distance(*pixel) < 1.0e-3, "{case}: {at} drawn at {pixel}");
                 }
             }
@@ -1322,7 +1342,7 @@ fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
                 } else {
                     image
                 };
-                let seen = super::measure::to_pixels(&app.camera, on_cutter, size).expect("behind");
+                let seen = app.camera.pixel_of(on_cutter, size).expect("behind");
                 let off = distance_to_edges(&drawn, seen);
                 assert!(
                     off < TWIN_OFF_CUTTER_PX,

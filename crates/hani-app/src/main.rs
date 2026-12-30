@@ -23,6 +23,9 @@
 // something broken -- which is the safe direction for a change that cannot be
 // tested from this machine.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// What the application has to say goes to the log, or on the screen. What is
+// printed all the same has an `expect` with its reason (issue 542).
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
 
 mod app;
 mod breadcrumbs;
@@ -123,7 +126,14 @@ fn window_settings() -> iced::window::Settings {
     settings
 }
 
-fn main() -> iced::Result {
+/// A report asked for on the command line, and whether one was: printed, and
+/// the process is then over.
+#[expect(
+    clippy::print_stdout,
+    clippy::disallowed_methods,
+    reason = "what a person, or CI, runs the command for"
+)]
+fn command_line_report() -> bool {
     // **The channel CI reads the build ordinal back out of.**
     //
     // `release.yml` stamps `HANI_BUILD` and then greps this output for it,
@@ -146,7 +156,7 @@ fn main() -> iced::Result {
         // reachable from a test, and CI greps this exact output for the build
         // ordinal. A reworded line would break the release pipeline silently.
         print!("{}", update::version_report());
-        return Ok(());
+        return true;
     }
     // A tablet that does not work is hard to diagnose from inside a running
     // application, so the same detection logic is available without one.
@@ -167,12 +177,19 @@ fn main() -> iced::Result {
         if let Some(note) = pen::session_note() {
             println!("{note}");
         }
-        return Ok(());
+        return true;
     }
     // Likewise for the puck: "it is plugged in and nothing happens" is
     // otherwise indistinguishable from "it was never found".
     if std::env::args().any(|argument| argument == "--spacemouse") {
         print!("{}", spacemouse::report());
+        return true;
+    }
+    false
+}
+
+fn main() -> iced::Result {
+    if command_line_report() {
         return Ok(());
     }
 

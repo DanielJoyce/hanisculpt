@@ -446,7 +446,7 @@ impl Hani {
         let previous = self.doc.active_volume_mut().replace_mask(mask);
         self.commit_whole_mask(body, previous, format!("{} on {name}", recipe.done()));
         if elapsed > SLOW {
-            eprintln!("{} on {name} took {} ms", recipe.verb(), elapsed.as_millis());
+            log::info!("{} on {name} took {} ms", recipe.verb(), elapsed.as_millis());
         }
     }
 

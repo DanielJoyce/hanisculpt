@@ -640,11 +640,7 @@ pub(super) mod gizmo_tests {
 
     /// Where the gizmo's own origin lands on screen.
     fn gizmo_centre(app: &Hani) -> Vec2 {
-        let gizmo = app.gizmo.expect("armed");
-        let aspect = SIZE.x / SIZE.y;
-        let clip = app.camera.view_projection(aspect) * gizmo.origin().extend(1.0);
-        let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
-        Vec2::new((ndc.x + 1.0) * 0.5 * SIZE.x, (1.0 - ndc.y) * 0.5 * SIZE.y)
+        project(app, app.gizmo.expect("armed").origin())
     }
 
     fn moved(app: &mut Hani, at: Vec2) {
@@ -678,10 +674,7 @@ pub(super) mod gizmo_tests {
 
     /// Where a world point lands, in widget pixels.
     fn project(app: &Hani, point: Vec3) -> Vec2 {
-        let aspect = SIZE.x / SIZE.y;
-        let clip = app.camera.view_projection(aspect) * point.extend(1.0);
-        let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
-        Vec2::new((ndc.x + 1.0) * 0.5 * SIZE.x, (1.0 - ndc.y) * 0.5 * SIZE.y)
+        app.camera.pixel_of(point, Vec2::new(SIZE.x, SIZE.y)).expect("in front of the eye")
     }
 
     /// A pixel on the X shaft, and the unit screen direction that runs along it.
@@ -704,6 +697,42 @@ pub(super) mod gizmo_tests {
     pub(in crate::app) fn drag_the_x_arrow(app: &mut Hani, pixels: f32) {
         let (grip, along) = x_shaft_grip(app);
         gesture(app, grip, &[grip + along * pixels]);
+    }
+
+    /// The view's projection switched in the middle of a drag of the gizmo:
+    /// the drag goes on, the body does not jump, and further moves carry it
+    /// (issue 420). A change of the lens once put the gizmo away.
+    #[test]
+    fn a_drag_goes_on_through_a_change_of_projection() {
+        let mut app = app();
+        app.welcome = false;
+        arm(&mut app);
+        // Off the target, where the two projections draw it apart.
+        app.camera.target += app.camera.right() * 12.0;
+        app.publish_camera();
+        let (grip, along) = x_shaft_grip(&app);
+        let at = |app: &Hani| app.gizmo.expect("armed").origin().x;
+        moved(&mut app, grip);
+        app.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(grip.x, grip.y),
+            size: SIZE,
+        });
+        moved(&mut app, grip + along * 40.0);
+        let dragged = at(&app);
+        let turning =
+            |app: &Hani| matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_)));
+        assert!(turning(&app), "the press did not take the gizmo");
+        let flipped = Message::Lens(crate::message::LensMessage::Flipped);
+        update(&mut app, flipped);
+        assert!(turning(&app), "the switch ended the drag");
+        moved(&mut app, grip + along * 40.0);
+        assert!((at(&app) - dragged).abs() < 1.0e-3, "it jumped from {dragged} to {}", at(&app));
+        moved(&mut app, grip + along * 80.0);
+        assert!(at(&app) > dragged + 1.0, "it stayed at {}", at(&app));
+        app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+        app.disarm_gizmo(true);
+        assert_eq!(app.history.stats().undo_entries, 1, "one session is one entry");
     }
 
     /// A free-angle drag round a ring, from `+u` toward `+v`.
