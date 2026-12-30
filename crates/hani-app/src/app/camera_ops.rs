@@ -156,8 +156,17 @@ impl Hani {
         // itself call back into this function.
         self.camera.distance =
             self.camera.distance.clamp(self.camera.min_distance(), self.camera.max_distance());
-        if self.shared.camera_snapshot() != self.camera {
+        let mut published = self.shared.camera_snapshot();
+        published.set_lattice(self.doc.voxel_size(), radius);
+        if published != self.camera {
+            // The view itself was moved, here or by the caller.
             self.publish_camera();
+        } else {
+            // The two figures alone: nobody moved the view, so nothing here
+            // may. `publish_camera` contains the target, and the model may
+            // have grown smaller round it: a body deleted, or a copy of the
+            // body in hand on the workbench, jerked the view.
+            self.shared.set_camera(self.camera);
         }
     }
 
@@ -650,6 +659,32 @@ mod free_camera_tests {
             "the target is still {} mm from a document of radius {radius}",
             app.camera.target.distance(centre)
         );
+    }
+
+    /// The model grown smaller round the view does not move the view: the
+    /// renderer is told the new size, and the target stays where the user put
+    /// it until they move it themselves.
+    #[test]
+    fn a_body_deleted_does_not_move_the_view() {
+        let mut app = app();
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        let (centre, radius) = app.document_ball();
+        app.camera.target = centre + Vec3::X * radius * 0.9;
+        app.publish_camera();
+        let before = app.camera;
+        assert_eq!(app.shared.camera_snapshot(), before);
+
+        update(&mut app, Message::BodyDeleted);
+        if app.pending_delete.is_some() {
+            update(&mut app, Message::BodyDeleteConfirmed);
+        }
+        assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+        let (centre, radius) = app.document_ball();
+        assert!(before.target.distance(centre) > radius, "the target is still in the model's ball");
+
+        assert_eq!(app.camera.target, before.target, "the view moved");
+        assert_ne!(app.camera, before, "the camera was not told the new size");
+        assert_eq!(app.shared.camera_snapshot(), app.camera, "the renderer was not told");
     }
 
     /// The arithmetic of [`OrbitCamera::zoom_by_about`] is exactly invertible,
