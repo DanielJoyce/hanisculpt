@@ -19,7 +19,7 @@ use web_time::Instant;
 
 use hani_core::paint::catch::{Drybrush, Sponge};
 use hani_core::paint::layers::Blend;
-use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Volume};
 
 /// A capsule from `a` to `b` of radius `r`, signed distance in mm.
@@ -202,7 +202,7 @@ fn main() {
 
         // Gated paint stamps on the body, the live path.
         let pigment =
-            Pigment { lays: Lays::Colour([240, 235, 220]), opacity: 1.0, mode: Mode::Paint };
+            Pigment { colour: [240, 235, 220], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
         for (name, catch) in [
             ("drybrush", Catch::Raised(Drybrush::default())),
             ("sponge", Catch::Specks(Sponge::default())),
@@ -246,7 +246,8 @@ fn main() {
 /// Run with `HANI_SHAPE_ROUND_TWO=1`.
 fn round_two() {
     let voxel = 0.1;
-    let pigment = Pigment { lays: Lays::Colour([240, 235, 220]), opacity: 1.0, mode: Mode::Paint };
+    let pigment =
+        Pigment { colour: [240, 235, 220], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
     for (name, catch) in [
         ("drybrush", Catch::Raised(Drybrush::default())),
         ("sponge", Catch::Specks(Sponge::default())),
@@ -509,7 +510,8 @@ fn round_three() {
 
     // A drybrush's first stamp of a size never used: what asking costs the
     // window's thread, and how soon it can be laid.
-    let pigment = Pigment { lays: Lays::Colour([240, 235, 220]), opacity: 1.0, mode: Mode::Paint };
+    let pigment =
+        Pigment { colour: [240, 235, 220], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
     for radius in [1.0_f32, 5.0].into_iter().filter(|_| part("stamp")) {
         let mut ask_worst: f64 = 0.0;
         let mut ready_best = f64::INFINITY;

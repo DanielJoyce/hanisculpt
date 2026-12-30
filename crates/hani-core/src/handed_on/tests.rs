@@ -111,10 +111,11 @@ fn a_brick_beside_one_that_differs_is_not_the_same() {
     }
 }
 
-/// A result shows no mask and no finish: a row with one there keeps its mesh
-/// to itself, and the other's is handed on as before.
+/// A result shows no mask: a row with one keeps its mesh to itself, and the
+/// other's is handed on as before. It shows a finish, so a varnished row's
+/// goes on, and the other's, which has none.
 #[test]
-fn a_row_masked_or_varnished_keeps_its_mesh() {
+fn a_masked_row_keeps_its_mesh_and_a_varnished_one_does_not() {
     let (mut doc, _, [first, second]) = apart();
     let volume = doc.volume_mut(first).expect("the first");
     volume.edit_mask(IVec3::splat(-200), IVec3::splat(200), |_, _, _| 90);
@@ -126,9 +127,9 @@ fn a_row_masked_or_varnished_keeps_its_mesh() {
     let volume = doc.volume_mut(first).expect("the first");
     volume.add_layer("Coat", Blend::Varnish);
     volume.edit_paint(IVec3::splat(-200), IVec3::splat(200), |_, _, _, _| Finish::Gloss.coat(255));
-    let (rows, _) = handed_on(&mut doc);
+    let (rows, made) = handed_on(&mut doc);
     assert!(doc.volume(first).is_some_and(Volume::shows_a_finish), "no varnish was laid");
-    assert_eq!(rows, [second]);
+    assert_eq!((rows, made), (vec![first, second], 0));
 }
 
 /// A body copied where it stands holds the very same bricks. One that is

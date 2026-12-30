@@ -1236,8 +1236,20 @@ impl Volume {
         self.layers.swap_active(index, &mut self.paint);
     }
 
-    /// Change what a layer is: its name, blend, opacity, shown, locked.
+    /// Whether anything is painted on the layer at `index`.
+    pub fn layer_is_painted(&self, index: usize) -> bool {
+        self.layers.stack(&self.paint).get(index).is_some_and(|(_, field)| !field.is_empty())
+    }
+
+    /// Change what a layer is: its name, blend, opacity, shown, locked. One
+    /// with paint on it goes on holding what it does: see
+    /// [`LayerMeta::blends`](crate::paint::layers::LayerMeta::blends).
     #[debug_requires(self.layers_may_change())]
+    #[debug_requires(
+        !self.layer_is_painted(index)
+            || self.layers.metas().get(index).is_none_or(|was| was.holds() == meta.holds()),
+        "a painted layer holds what it did"
+    )]
     pub fn set_layer_meta(&mut self, index: usize, meta: crate::paint::layers::LayerMeta) {
         self.layers.set_meta(index, meta);
         self.layers_changed();
@@ -1280,25 +1292,20 @@ impl Volume {
         flattened
     }
 
-    /// The whole stack put together into one field, as a flatten would,
-    /// without changing the stack: what a merge brings into another body.
-    pub fn flattened_paint(&self) -> std::borrow::Cow<'_, PaintField> {
-        self.flattened_paint_telling(None)
-    }
-
-    /// [`Volume::flattened_paint`], of the bricks it had come to when it is
-    /// stopped. It tells nothing of a body with one plain layer.
-    pub(crate) fn flattened_paint_telling(
-        &self,
-        told: Told<'_>,
-    ) -> std::borrow::Cow<'_, PaintField> {
-        if self.layers.is_plain() {
-            return std::borrow::Cow::Borrowed(&self.paint);
-        }
-        let stack = self.layer_stack();
-        let metas: Vec<_> = stack.iter().map(|(meta, _)| meta.clone()).collect();
-        let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
-        std::borrow::Cow::Owned(crate::paint::layers::merge_fields(&metas, &fields, told))
+    /// A new layer at the place `at` of the stack, with nothing on it, within
+    /// a stroke or without: what a merge adds for paint this body has no
+    /// layer for (`paint/joined.rs`). Which layer is active does not change,
+    /// so the stroke's record of it stays that layer's, and the new one has
+    /// a record of its own.
+    pub(crate) fn insert_layer(
+        &mut self,
+        at: usize,
+        of: impl FnOnce(crate::paint::layers::LayerId) -> crate::paint::layers::LayerMeta,
+    ) -> crate::paint::layers::LayerId {
+        let recording = self.is_recording();
+        let id = self.layers.insert(at, of, recording);
+        self.layers_changed();
+        id
     }
 
     /// Take every layer of `source` through `f` onto this body: for an
@@ -1745,6 +1752,7 @@ impl Volume {
                     &scratch.within,
                     &mut out.finish,
                 );
+                crate::paint::finish::none_if_bare(&mut out.finish);
             }
         }
         debug_assert_eq!(
@@ -1971,9 +1979,12 @@ impl Volume {
 
     /// Take from `was`, whose place this copy of it takes, what is of the
     /// body and not of what it is made of: the layer in hand, and the marks not
-    /// meshed yet.
+    /// meshed yet. The layer by its id: what was written may have put others
+    /// in below it (`paint/joined.rs`).
     pub(crate) fn stands_for(&mut self, was: &mut Volume) {
-        self.set_active_layer(was.layers.active());
+        if let Some(at) = self.layers.index_of(was.layers.active_id()) {
+            self.set_active_layer(at);
+        }
         self.dirty.take_over(&mut was.dirty);
     }
 

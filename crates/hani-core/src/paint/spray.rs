@@ -29,8 +29,6 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::field::{PaintField, bricks_between};
-#[cfg(test)]
-use super::stroke::Lays;
 use super::stroke::{Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::mask::free;
@@ -68,9 +66,11 @@ impl Spray {
 
 impl Volume {
     /// Spray `amount` of `spray` at `at`, a point on the surface, along
-    /// `direction`, from the nozzle toward the surface. `amount` is the
-    /// share of a full coat the middle of the spot takes, before the
-    /// pigment's own opacity. Returns how many voxels took paint.
+    /// `direction`, from the nozzle toward the surface. `amount` is how many
+    /// coats' worth of paint leaves for the middle of the spot, before the
+    /// pigment's own opacity: what is laid of it is `1 - exp(-amount)` of a
+    /// coat, so that it is the same however it is cut up into frames.
+    /// Returns how many voxels took paint.
     pub fn spray(&mut self, at: Vec3, direction: Vec3, spray: &Spray, amount: f32) -> usize {
         let direction = direction.normalize_or_zero();
         if direction == Vec3::ZERO || amount <= 0.0 || spray.radius <= 0.0 {
@@ -154,7 +154,10 @@ impl Volume {
         if takes.is_empty() {
             return 0;
         }
-        let pigment = spray.pigment;
+        // The opacity is in the share below, with the rest of what thins it.
+        let opacity = spray.pigment.opacity.clamp(0.0, 1.0);
+        let pigment = Pigment { opacity: 1.0, ..spray.pigment };
+        let holds = self.layers().active_holds();
         // Laid a brick at a time across every core, as the stroke lays it
         // (`Volume::edit_paint_bricks`): each brick's amounts, and a
         // count of what it laid on.
@@ -171,11 +174,14 @@ impl Volume {
                 return held;
             }
             let free = free(protection);
-            let amount = amount * free;
+            // Paint sprayed in two parts is as much as in one: what a coat
+            // lets through is multiplied, so a slow frame lays what the quick
+            // ones it stands for do (issue 509).
+            let amount = 1.0 - (-amount * free * opacity).exp();
             if amount <= 0.0 {
                 return held;
             }
-            let after = laid(held, pigment, amount);
+            let after = laid(held, pigment, holds, amount);
             if after != held {
                 state.1 += 1;
             }
@@ -194,7 +200,7 @@ mod tests {
     use proptest::prelude::*;
 
     const RED: Pigment =
-        Pigment { lays: Lays::Colour([220, 20, 20]), opacity: 1.0, mode: Mode::Paint };
+        Pigment { colour: [220, 20, 20], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
 
     fn ball() -> Volume {
         let mut volume = Volume::new(0.5);
@@ -212,6 +218,61 @@ mod tests {
         Spray { pigment: RED, radius, overspray: false }
     }
 
+    /// A light spray of gloss held over a whole matte coat turns it gloss,
+    /// satin at no time, once as much is laid as covers it, and that at one
+    /// amount of paint whatever the frame rate. It stayed matte for ever
+    /// (issue 509).
+    #[test]
+    fn a_light_spray_of_a_finish_takes_over_another_at_any_frame_rate() {
+        use crate::paint::Finish;
+        use crate::paint::layers::Blend;
+        let varnish = |finish| Pigment { finish, ..Pigment::PLAIN };
+        let turned = |a_frame: f32| {
+            let mut volume = ball();
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            volume.coat(varnish(Finish::Matte));
+            let gloss = Spray { pigment: varnish(Finish::Gloss), ..spray(3.0) };
+            for frame in 1..=(8.0 / a_frame) as i32 {
+                volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &gloss, a_frame);
+                match Finish::held(volume.paint().at(middle())) {
+                    Some(Finish::Matte) => {}
+                    Some(Finish::Gloss) => return frame as f32 * a_frame,
+                    other => panic!("{other:?} between a matte and a gloss"),
+                }
+            }
+            panic!("still matte at {a_frame} of a coat a frame");
+        };
+        let slow = turned(0.1);
+        for a_frame in [0.05, 0.02, 0.005] {
+            let quick = turned(a_frame);
+            assert!((slow - quick).abs() <= 0.1, "{quick} of a coat at {a_frame}, {slow} at 0.1");
+        }
+    }
+
+    /// A light spray of varnish on a bare surface lays as much at any frame
+    /// rate: a frame of less than half a 255th laid nothing (issue 509).
+    #[test]
+    fn a_light_spray_of_a_first_finish_builds_up_at_any_frame_rate() {
+        use crate::paint::Finish;
+        use crate::paint::layers::Blend;
+        let laid = |frames: i32| {
+            let mut volume = ball();
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            let gloss = Pigment { finish: Finish::Gloss, ..Pigment::PLAIN };
+            let gloss = Spray { pigment: gloss, ..spray(3.0) };
+            for _ in 0..frames {
+                volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &gloss, 0.4 / frames as f32);
+            }
+            volume.paint().at(middle())[3]
+        };
+        let slow = laid(10);
+        assert!(slow > 40, "{slow}");
+        for frames in [60, 480] {
+            let quick = laid(frames);
+            assert!(quick.abs_diff(slow) <= 2, "{quick} in {frames} frames and {slow} in 10");
+        }
+    }
+
     /// Held still, a spot gets darker the longer it is held, and a quick
     /// pass barely tints.
     #[test]
@@ -219,12 +280,12 @@ mod tests {
         let mut quick = ball();
         quick.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(3.0), 0.05);
         let mut held = ball();
-        for _ in 0..30 {
+        for _ in 0..40 {
             held.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(3.0), 0.05);
         }
         let (a, b) = (quick.paint().at(middle()), held.paint().at(middle()));
         assert!(a[3] > 0 && a[3] < 40, "a quick pass laid {a:?}");
-        assert!(b[3] > 200, "thirty frames held laid only {b:?}");
+        assert!(b[3] > 200, "forty frames held laid only {b:?}");
     }
 
     /// Nothing lands on the far side of the ball, which faces away and is

@@ -31,6 +31,8 @@ use rayon::prelude::*;
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba, bricks_between, local_of};
 use crate::brick::{BrickCoord, NARROW_BAND};
+use crate::brush::facing::Side;
+use crate::surface::gradient;
 use crate::tally::{self, Part};
 use crate::volume::plan::Visit;
 use crate::volume::{Bits, Held, Near, Volume, voxels};
@@ -40,6 +42,16 @@ use crate::volume::{Bits, Held, Near, Volume, voxels};
 /// finds the one the stroke started from. Less than a brick, so what a
 /// voxel can find is in its own brick or one beside it.
 const REACH: i32 = NARROW_BAND as i32 * 2 + 1;
+
+/// How many bricks are searched at the least before the search is shared out
+/// across the cores: handing a few round costs more than looking through them.
+///
+/// Measured on a coated ball at a tenth of a millimetre a voxel, three stamps
+/// of Draw, medians of 40 by turns, on 4 cores under a load of 1.5 to 2.7: a
+/// box of 1 brick took 0.12 ms shared out and 0.01 on one core, 8 bricks 0.61
+/// and 0.33, 18 bricks 0.78 and 0.63, 27 bricks 1.29 and 1.39 for a brush of
+/// 18 voxels and 1.54 and 2.23 for one of 24, and 125 bricks 3.5 and 7.1.
+const ACROSS_FROM: usize = 27;
 
 /// The paint found for the new voxels of one brick in one layer.
 struct Carried {
@@ -114,11 +126,12 @@ impl Volume {
         // carried twice in one pass.
         let coords: Vec<_> =
             bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
-        let found: Vec<Carried> = coords
-            .par_iter()
-            .filter(|_| goes_on())
-            .flat_map_iter(|coord| self.carried_into(*coord, &of, &wanted, &fields))
-            .collect();
+        let into = |coord: &BrickCoord| self.carried_into(*coord, &of, &wanted, &fields);
+        let found: Vec<Carried> = if coords.len() < ACROSS_FROM {
+            coords.iter().filter(|_| goes_on()).flat_map(into).collect()
+        } else {
+            coords.par_iter().filter(|_| goes_on()).flat_map_iter(into).collect()
+        };
         if found.is_empty() || !goes_on() {
             return 0;
         }
@@ -181,7 +194,8 @@ impl Volume {
                 if out == Vec3::ZERO {
                     break;
                 }
-                carried.paint.extend(paint_along(near, voxel, out).map(|rgba| (index, rgba)));
+                let found = paint_along(near, &field, voxel, out);
+                carried.paint.extend(found.map(|rgba| (index, rgba)));
             }
         }
         layers
@@ -192,11 +206,10 @@ impl Volume {
     }
 }
 
-/// Which way is out at `voxel`, by central differences of the field, unit
-/// length; nought where the field is flat.
+/// Which way is out at `voxel`, of unit length; nought where the field is
+/// flat.
 fn way_out(field: &Near<Held<'_>>, voxel: IVec3) -> Vec3 {
-    let along = |axis: IVec3| field.distance(voxel + axis) - field.distance(voxel - axis);
-    Vec3::new(along(IVec3::X), along(IVec3::Y), along(IVec3::Z)).normalize_or_zero()
+    gradient(|voxel| field.distance(voxel), voxel).normalize_or_zero()
 }
 
 #[inline]
@@ -208,10 +221,31 @@ fn paint_at(near: &Near<Option<&PaintBrick>>, voxel: IVec3) -> Rgba {
 /// The paint of the nearest painted voxel along the normal through `voxel`,
 /// the nearer side first at each step, inward before outward at the same
 /// distance.
-fn paint_along(near: &Near<Option<&PaintBrick>>, voxel: IVec3, out: Vec3) -> Option<Rgba> {
+///
+/// Each way it stops at the first voxel of a surface turned away from this
+/// one, by the rule a stamp's side goes by ([`Side::takes`]): that is the far
+/// side of a thin wall, or the other side of a narrow gap, and its paint is
+/// not this one's. Past the band the field is flat and faces no way, so a
+/// surface raised by more than that still finds what it was raised from.
+///
+/// Until issue 773 it went on: a hundred stamps of Smooth on the bare face of
+/// a painted wall of 9 voxels left 166 of its 1,211 voxels painted, and Draw
+/// 50 of 4,025, where now there are none (measured).
+fn paint_along(
+    near: &Near<Option<&PaintBrick>>,
+    field: &Near<Held<'_>>,
+    voxel: IVec3,
+    out: Vec3,
+) -> Option<Rgba> {
+    let own = Side::at(out);
+    let mut ways = [Some(-1.0_f32), Some(1.0)];
     (1..=REACH).find_map(|step| {
-        [-1.0_f32, 1.0].into_iter().find_map(|side| {
-            let at = (voxel.as_vec3() + out * (side * step as f32)).round().as_ivec3();
+        ways.iter_mut().find_map(|way| {
+            let at = (voxel.as_vec3() + out * ((*way)? * step as f32)).round().as_ivec3();
+            if own.takes(gradient(|voxel| field.distance(voxel), at)) <= 0.0 {
+                *way = None;
+                return None;
+            }
             let held = paint_at(near, at);
             (held[3] != 0).then_some(held)
         })
@@ -349,5 +383,102 @@ mod tests {
         raise(&mut volume, 4.0, 4.0);
         assert_eq!(volume.carry_paint_onto_new_surface(IVec3::splat(-24), IVec3::splat(24)), 0);
         let _ = volume.end_stroke();
+    }
+
+    /// A wall `thick` voxels through across z, its upper face painted.
+    fn wall(thick: f32) -> Volume {
+        let mut volume = Volume::new(VOXEL);
+        volume.edit_box(Vec3::splat(-12.0), Vec3::splat(12.0), |at, _| {
+            (at.z.abs() / VOXEL - thick * 0.5).clamp(INSIDE, OUTSIDE)
+        });
+        let side = IVec3::splat(24);
+        volume.edit_paint(-side, side, |_, at, _, _| if at.z > 0.0 { RED } else { BARE });
+        volume
+    }
+
+    /// Stamps on the bare face of a painted wall leave it bare: of a hundred of
+    /// Smooth on a wall of 9 voxels, 166 of its 1,211 voxels were painted from
+    /// the other face until issue 773.
+    #[test]
+    fn paint_does_not_come_through_a_wall() {
+        use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
+        for thick in [7.0_f32, 9.0] {
+            for kind in [BrushKind::Smooth, BrushKind::Draw] {
+                let mut volume = wall(thick);
+                let brush = Brush { kind, radius: 10.0, strength: 0.5, ..Brush::default() };
+                let mut scratch = BrushScratch::new();
+                for turn in 0..100 {
+                    let round =
+                        Vec3::new((turn as f32 * 2.4).cos(), (turn as f32 * 2.4).sin(), 0.0);
+                    let at = round * 3.0 - Vec3::Z * thick * 0.5 * VOXEL;
+                    let way = [BrushDirection::Add, BrushDirection::Subtract][turn % 2];
+                    volume.begin_stroke();
+                    brush.apply(&mut volume, &Stamp::new(at, -Vec3::Z, way), &mut scratch);
+                    let (lo, hi) = volume.voxel_bounds(at - 11.0, at + 11.0);
+                    volume.carry_paint_onto_new_surface(lo, hi);
+                    let _ = volume.end_stroke();
+                }
+                let side = || -16..=16;
+                let through: Vec<IVec3> = (-24..0)
+                    .flat_map(|z| {
+                        side().flat_map(move |y| side().map(move |x| IVec3::new(x, y, z)))
+                    })
+                    .filter(|at| volume.sample_voxel(*at).abs() <= 0.75)
+                    .filter(|at| volume.paint().at(*at) != BARE)
+                    .collect();
+                assert_eq!(through, [], "{thick} voxels under {kind}");
+            }
+        }
+    }
+
+    /// Nor across a narrow gap: a face raised toward a painted one across from
+    /// it stays bare.
+    #[test]
+    fn paint_does_not_cross_a_gap() {
+        let two = |lower: f32| {
+            move |at: Vec3, _: f32| {
+                let at = at.z / VOXEL;
+                (at - lower).min(4.0 - at).clamp(INSIDE, OUTSIDE)
+            }
+        };
+        let mut volume = Volume::new(VOXEL);
+        volume.edit_box(Vec3::splat(-12.0), Vec3::splat(12.0), two(-4.0));
+        let side = IVec3::splat(24);
+        volume.edit_paint(-side, side, |_, at, _, _| if at.z > 0.0 { RED } else { BARE });
+        volume.begin_stroke();
+        volume.edit_box(Vec3::splat(-12.0), Vec3::splat(12.0), two(-0.5));
+        volume.carry_paint_onto_new_surface(-side, side);
+        assert_eq!(volume.paint().at(IVec3::new(2, 3, 4)), RED, "the fixture's painted face");
+        for z in [-2, -1, 0] {
+            assert_eq!(volume.paint().at(IVec3::new(2, 3, z)), BARE, "at {z}");
+        }
+        let _ = volume.end_stroke();
+    }
+
+    /// The search gives the same shared out and on one core: a box of few
+    /// bricks against the same in a box of many.
+    #[test]
+    fn a_small_box_is_searched_as_a_large_one_is() {
+        let raised = |reach: i32| {
+            let mut volume = slab(0.0);
+            let all = IVec3::splat(24);
+            volume.edit_paint(-all, all, |_, _, _, _| RED);
+            volume.begin_stroke();
+            raise(&mut volume, 4.0, 4.0);
+            let side = IVec3::splat(reach);
+            let (one, other) = (BrickCoord::containing(-side).0, BrickCoord::containing(side).0);
+            let bricks = bricks_between(one, other).count();
+            let given = volume.carry_paint_onto_new_surface(-side, side);
+            let _ = volume.end_stroke();
+            (bricks, given, volume)
+        };
+        let ((few, given, small), (many, too, large)) = (raised(24), raised(40));
+        assert!(few < ACROSS_FROM && many >= ACROSS_FROM, "{few} and {many} bricks");
+        assert!(given > 100 && given == too, "{given} and {too}");
+        assert_eq!(small.paint().at(on_top(1.0, 1.0, 4.0)), RED);
+        assert_eq!(
+            crate::testing::painted_cells(&small, small.paint()),
+            crate::testing::painted_cells(&large, large.paint())
+        );
     }
 }

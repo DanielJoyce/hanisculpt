@@ -72,14 +72,13 @@
 //! rule of its own on sRGB values. What was wrong with that, and what was
 //! tried: `Film`, below, and `docs/PAINT-RACK.md` section 1.
 
-use contracts::debug_ensures;
+use contracts::{debug_ensures, debug_requires};
 use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
-use crate::progress::{Shared, Told};
 use crate::tally::{self, Grid};
 use crate::volume::Altered;
 use crate::volume::side_write::GridBrick;
@@ -312,6 +311,16 @@ fn from_light(c: f32) -> f32 {
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
+/// What a layer's voxels hold, and so what a tool lays on it. A pigment has
+/// one of each, and the layer decides ([`super::stroke::Pigment`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// A colour, metal or not.
+    Colour,
+    /// A finish: a Varnish layer's (`paint/varnish.rs`).
+    Finish,
+}
+
 /// What a layer is, apart from its paint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayerMeta {
@@ -332,9 +341,28 @@ pub struct LayerMeta {
     /// flakes. Means nothing without `metal`. What a rack paint with its
     /// Chrome box ticked is laid on.
     pub chrome: bool,
+    /// A decal's dab made it: the next dab finds the decal's layers by this
+    /// and by what they are, and never by their names, which are the user's
+    /// to change (issue 355).
+    pub decal: bool,
 }
 
 impl LayerMeta {
+    /// What its voxels hold.
+    pub fn holds(&self) -> Holds {
+        if self.blend == Blend::Varnish { Holds::Finish } else { Holds::Colour }
+    }
+
+    /// The blends it can be given: any, while there is nothing on it, and
+    /// once it is `painted` those under which its voxels go on being what
+    /// they are. A colour read as a finish is no finish, or a wrong one, and
+    /// a finish read as a colour is a near black.
+    pub fn blends(&self, painted: bool) -> Vec<Blend> {
+        let same =
+            |blend: &Blend| LayerMeta { blend: *blend, ..self.clone() }.holds() == self.holds();
+        Blend::ALL.into_iter().filter(|blend| !painted || same(blend)).collect()
+    }
+
     /// Whether this layer's paint lies by the shape of the surface as it is
     /// shown now: a film, seen.
     pub(crate) fn pools(&self) -> bool {
@@ -352,6 +380,7 @@ impl LayerMeta {
             locked: false,
             metal: false,
             chrome: false,
+            decal: false,
         }
     }
 
@@ -664,6 +693,11 @@ impl Layers {
         &self.finish
     }
 
+    /// What the active layer's voxels hold: what a tool lays on it.
+    pub fn active_holds(&self) -> Holds {
+        self.metas.get(self.active).map_or(Holds::Colour, LayerMeta::holds)
+    }
+
     /// Whether a varnish or a metal is shown anywhere in the stack: whether
     /// the surface has a finish anywhere.
     pub(crate) fn has_varnish(&self) -> bool {
@@ -735,6 +769,30 @@ impl Layers {
         self.recorders.insert(at, None);
         self.swap_active(at, active_paint);
         Some(id)
+    }
+
+    /// A new layer at the place `at` of the stack, `of` its id, with nothing on
+    /// it: the active one stays so. `recording` opens a stroke's record on
+    /// it, as the others have one.
+    #[debug_requires(at <= self.len() && self.len() < MAX_LAYERS, "there is room for it there")]
+    pub(crate) fn insert(
+        &mut self,
+        at: usize,
+        of: impl FnOnce(LayerId) -> LayerMeta,
+        recording: bool,
+    ) -> LayerId {
+        self.realise();
+        let id = self.next_id;
+        self.next_id += 1;
+        self.metas.insert(at, LayerMeta { id, ..of(id) });
+        self.fields.insert(at, PaintField::default());
+        self.recorders.insert(at, recording.then(FxHashMap::default));
+        if at <= self.active {
+            self.active += 1;
+        }
+        self.composite = PaintField::default();
+        self.finish = PaintField::default();
+        id
     }
 
     /// A copy of the layer at `index` over it, made active. `None` when
@@ -1289,12 +1347,12 @@ impl Layers {
         let (merged, kept) = match split {
             Some((over, past)) => {
                 let lower = self.field(below, active_paint);
-                (merge_fields(&pair, &[lower, &over], None), (!past.is_empty()).then_some(past))
+                (merge_fields(&pair, &[lower, &over]), (!past.is_empty()).then_some(past))
             }
             None => {
                 let lower = self.field(below, active_paint);
                 let upper = self.field(index, active_paint);
-                (merge_fields(&pair, &[lower, upper], None), None)
+                (merge_fields(&pair, &[lower, upper]), None)
             }
         };
         let merged_meta = LayerMeta {
@@ -1376,21 +1434,13 @@ impl Layers {
 /// A set of layers put together into one field, with no crease anywhere:
 /// what a merge and a flatten keep. A wash or a contrast loses its pooling
 /// in a merge, which is why the panel says what merging does.
-pub(crate) fn merge_fields(
-    metas: &[LayerMeta],
-    fields: &[&PaintField],
-    told: Told<'_>,
-) -> PaintField {
+pub(crate) fn merge_fields(metas: &[LayerMeta], fields: &[&PaintField]) -> PaintField {
     let mut coords: Vec<BrickCoord> =
         fields.iter().flat_map(|field| field.bricks().keys().copied()).collect();
     coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
     coords.dedup();
-    let shared = Shared::of(told, coords.len());
     let mut out = PaintField::default();
     for coord in coords {
-        if !Shared::takes_the_next(&shared) {
-            break;
-        }
         let bricks: Vec<(&LayerMeta, &PaintBrick)> = metas
             .iter()
             .zip(fields)

@@ -71,7 +71,8 @@ use contracts::debug_ensures;
 
 use glam::{IVec3, Vec3};
 
-use crate::brush::{Brush, Stamp};
+use super::mirror::Asks;
+use crate::brush::{Brush, Flip, Stamp};
 use crate::mask::free;
 use crate::paint::ball::Rolled;
 use crate::region::FieldRegion;
@@ -625,7 +626,14 @@ impl Volume {
             return caught;
         }
         let stamp = crate::brush::facing::on_its_side(self, &stamp, radius);
-        let dab = crate::paint::stroke::Pressed::new(&brush, &stamp);
+        let asks = Asks::of(&stamp, &stamp, Flip::IDENTITY, voxel_size);
+        let dab = crate::paint::stroke::Pressed::new(
+            self,
+            &brush,
+            &stamp,
+            &asks,
+            &mut Default::default(),
+        );
         let pattern = brush.pattern.prepare(voxel_size, &stamp);
         let mask = self.mask();
         let (lo, hi) =
@@ -719,7 +727,7 @@ impl Volume {
                                     && voxel.cmple(hi).all()
                                     && crate::paint::field::PaintField::paintable(sample(voxel))
                                 {
-                                    dab.lays(position, || surface::gradient(sample, voxel))
+                                    dab.lays(voxel, position, || surface::gradient(sample, voxel))
                                         * free(mask.at(voxel))
                                 } else {
                                     0.0
@@ -1003,7 +1011,7 @@ mod tests {
     /// box's edge showed 0.41 at the rim where a dab laid 0.03.
     #[test]
     fn the_preview_is_what_one_dab_lays() {
-        use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+        use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
         use crate::surface::fixtures as shapes;
         // What the mesh shows of paint at each of the vertices that a
         // triangle of the mesh is drawn through (a brick also keeps the
@@ -1034,9 +1042,10 @@ mod tests {
             };
             let lay = Lay {
                 pigment: Pigment {
-                    lays: Lays::Colour([255, 255, 255]),
+                    colour: [255, 255, 255],
                     opacity: dab.opacity,
                     mode: Mode::Paint,
+                    ..Pigment::PLAIN
                 },
                 catch,
                 seed: 7,
@@ -1085,6 +1094,17 @@ mod tests {
         let at_edge = Vec3::new(HALF, HALF, 0.0);
         let ball = || shapes::ball(Vec3::new(0.13, 0.31, 0.07), 6.0);
         let horns = shapes::horns;
+        // Its far flank is turned away from a stamp on the near one, and
+        // takes paint all the same (`brush/behind.rs`).
+        let ridge = || {
+            let mut volume = Volume::new(VOXEL);
+            volume.edit_box(Vec3::splat(-12.0), Vec3::splat(12.0), |at, _| {
+                let flanks = at.x.abs() * 0.9 + at.y * 0.436;
+                (flanks.max(at.z.abs() - 9.0).max(-9.0 - at.y) / VOXEL)
+                    .clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+            });
+            volume
+        };
         let over = |volume: &Volume, x: f32, z: f32| {
             crate::raycast(volume, Vec3::new(x, 20.0, z), -Vec3::Y, 40.0)
                 .expect("the pointer is over the model")
@@ -1093,15 +1113,17 @@ mod tests {
         let on_ball = over(&ball(), 1.0, 0.5);
         let on_small = over(&small(), 0.4, 0.2);
         let on_horns = over(&horns(), 2.6, 1.0);
+        let on_ridge = over(&ridge(), 0.4, 0.2);
         let dry = Catch::Raised(Drybrush { catch: 0.7, streak: 0.0, ..Drybrush::default() });
         let smooth = Catch::Specks(Sponge { foam: Foam::Smooth, edges: 0.6, ..Sponge::default() });
         let mut worst = 0.0_f32;
         for opacity in [1.0, 0.5] {
-            let cases: [Shape; 4] = [
+            let cases: [Shape; 5] = [
                 ("a box's edge", edge, at_edge),
                 ("a ball", ball, on_ball),
                 ("a ball smaller than the brush", small, on_small),
                 ("the horns", horns, on_horns),
+                ("a ridge", ridge, on_ridge),
             ];
             for (name, volume, centre) in cases {
                 for (touch, catch) in [("drybrush", dry), ("smooth sponge", smooth)] {

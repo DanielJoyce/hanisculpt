@@ -16,8 +16,7 @@
 
 use glam::Vec3;
 use hani_core::paint::catch::Coat;
-use hani_core::paint::field::Rgba;
-use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
+use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use hani_core::{Brush, BrushDirection, PastCeiling, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
@@ -158,7 +157,7 @@ impl PaintingState {
             // which tints whatever is under it: `Hani::suit_the_layer_to_the_brush`.
             (_, PaintMode::Paint | PaintMode::Glaze) => Mode::Paint,
         };
-        Pigment { lays: Lays::Colour(self.colour), opacity: self.opacity, mode }
+        Pigment { colour: self.colour, finish: self.coats.varnish, opacity: self.opacity, mode }
     }
 }
 
@@ -220,13 +219,8 @@ impl Hani {
                 self.varnish_left_or_kept();
             }
             PaintingMessage::FillLike(levels) => self.painting.fill_like = levels,
-            // A mask stroke never asks the eyedropper (`eyedropper_takes`
-            // is the paint brush's), so with the mask in hand *Pick from
-            // model* is greyed and its message refused, PAINT IN HAND being
-            // drawn with the mask too (the review of pull request 354).
-            // Nor with the Smooth touch, which lays no colour.
-            PaintingMessage::PickArmed
-                if self.tool == super::Tool::Mask || self.lays_no_colour().is_some() => {}
+            // Where the tool in hand picks no colour it is put down again
+            // (`Hani::eyedropper_follows_the_tool`), and its button greyed.
             PaintingMessage::PickArmed => self.painting.picking = !self.painting.picking,
             PaintingMessage::Coated => self.coat_the_body_in_colour(),
             // See `app/pooling.rs`.
@@ -234,6 +228,28 @@ impl Hani {
             PaintingMessage::PoolingKept => self.pooling_kept(),
             PaintingMessage::PoolingReach(reach) => self.pool_reach(reach),
             PaintingMessage::Sparkle(size) => self.sparkle(size),
+        }
+    }
+
+    /// Whether a press of the tool in hand asks the eyedropper: the paint
+    /// brush's with any touch but Smooth, which lays no colour. Shift, which
+    /// smooths while it is held, puts nothing down.
+    fn picks_a_colour(&self) -> bool {
+        use super::takes::ToolInHand as T;
+        self.touch.kind != PaintTouch::Smooth
+            && matches!(
+                self.tool_in_hand_shift_aside(),
+                T::PaintStroke | T::Fill | T::Airbrush | T::Decal { .. }
+            )
+    }
+
+    /// An armed eyedropper goes down with the brush that would use it, after
+    /// every message. Left armed under the mask, it was lit there and could
+    /// not be put down, and the first stroke of the brush taken up again
+    /// took a colour and painted nothing (issue 355).
+    pub(super) fn eyedropper_follows_the_tool(&mut self) {
+        if self.painting.picking && !self.picks_a_colour() {
+            self.painting.picking = false;
         }
     }
 
@@ -320,12 +336,11 @@ impl Hani {
     /// known only from the touch, so it is set, asked, and put back.
     ///
     /// Smooth blends the paint of whatever layer is active and lays none,
-    /// so choosing it moves no layer, keeps the way of painting and what is
-    /// in hand for the touch chosen after it, and puts the eyedropper away.
+    /// so choosing it moves no layer, and keeps the way of painting and what
+    /// is in hand for the touch chosen after it.
     pub(super) fn touch_chosen(&mut self, touch: PaintTouch) {
         if touch == PaintTouch::Smooth {
             self.touch.kind = touch;
-            self.painting.picking = false;
             return;
         }
         let before = (self.touch.kind, self.painting.mode);
@@ -486,10 +501,7 @@ impl Hani {
     /// and by as much as it does; on a Varnish layer, the varnish's finish
     /// at full strength (`Hani::pigment`). One undo entry.
     fn coat_the_body_in_colour(&mut self) {
-        let Some((low, high)) = self.doc.active_volume().world_bounds() else {
-            return;
-        };
-        if self.layer_refuses_paint() {
+        if self.doc.active_volume().world_bounds().is_none() || self.layer_refuses_paint() {
             return;
         }
         // Erase takes paint off and lays no brick. See `app/ceiling.rs`.
@@ -501,12 +513,7 @@ impl Hani {
         }
         let pigment = self.pigment(BrushDirection::Add);
         self.arm_recorder();
-        let volume = self.doc.active_volume_mut();
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        volume.edit_paint(lo, hi, |_, _, held: Rgba, protection| {
-            let free = hani_core::mask::free(protection);
-            laid(held, pigment, free)
-        });
+        self.doc.active_volume_mut().coat(pigment);
         self.finish_stroke();
         self.remesh_dirty();
         self.status = "coated the body".to_string();
@@ -561,8 +568,9 @@ impl Hani {
     /// paint brush or the mask in hand (issue 270, piece 4): what the brush does,
     /// the colour in hand, *flat colour, no light* and *Coat the body*. Its
     /// touch is TOUCH, under it, and its opacity is SIZE's, so that no draft
-    /// key is drawn twice on the tab (issue 348). It was on the Library tab
-    /// under RACK.
+    /// key is drawn twice on the tab (issue 348); with the mask in hand SIZE
+    /// has the mask's strength, and the opacity *Coat the body* lays by is
+    /// here (issue 355). It was on the Library tab under RACK.
     pub(super) fn paint_in_hand(&self) -> Element<'_, Message> {
         // The colour's sliders and the mixer are in the paint designer
         // (`app/designer.rs`), opened from the rack.
@@ -573,6 +581,12 @@ impl Hani {
                 .label("flat colour, no light")
                 .on_toggle(|_| Message::FlatPaintToggled)
                 .text_size(theme::LABEL_SIZE),
+            (self.tool == super::Tool::Mask).then(|| {
+                let greyed = self
+                    .lays_no_colour()
+                    .or(self.on_a_varnish_layer().then_some(super::takes::why::VARNISH_UNWEIGHED));
+                self.opacity_number(greyed)
+            }),
             crate::ui::tip_unless(
                 button(text("Coat the body").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
@@ -677,7 +691,7 @@ impl Hani {
                         theme::tool_button
                     })
                     .on_press_maybe(
-                        (self.tool != super::Tool::Mask && self.lays_no_colour().is_none())
+                        self.picks_a_colour()
                             .then_some(Message::Painting(PaintingMessage::PickArmed)),
                     ),
                 "Click the model to take the colour there, with the brush in hand",
@@ -699,7 +713,10 @@ mod tests {
     use crate::message::{PointerButton, PointerEvent};
     use glam::IVec3;
     use hani_core::BrushKind;
+    use hani_core::paint::field::Rgba;
     use hani_core::paint::field::{BARE, PaintField};
+    use hani_core::paint::layers::Holds;
+    use hani_core::paint::stroke::laid;
     use hani_core::testing::Scratch;
     use iced::Vector;
 
@@ -884,6 +901,40 @@ mod tests {
         drop(app.update(Message::RailChosen(Rail::Paint)));
         set(&mut app, PaintingMessage::PickArmed);
         assert!(app.painting.picking, "the eyedropper is refused with the brush in hand");
+    }
+
+    /// An armed eyedropper goes down with the paint brush, by whatever takes
+    /// its place, so that the brush taken up again paints: the mask, the
+    /// ruler, another workspace, Smooth. Shift held and let go, and another
+    /// touch, leave it armed (issue 355: under the mask it stayed lit and
+    /// could not be put down).
+    #[test]
+    fn an_armed_eyedropper_goes_down_with_the_paint_brush() {
+        use crate::message::{Rail, Workspace};
+        let ways: [(&str, Message, bool); 6] = [
+            ("the mask", Message::RailChosen(Rail::Mask), false),
+            ("the ruler", Message::RailChosen(Rail::Measure), false),
+            ("Sculpt", Message::WorkspaceChosen(Workspace::Sculpt), false),
+            ("Smooth", Message::PaintTouchChosen(PaintTouch::Smooth), false),
+            ("Sponge", Message::PaintTouchChosen(PaintTouch::Sponge), true),
+            ("a mode", Message::Painting(PaintingMessage::Mode(PaintMode::Erase)), true),
+        ];
+        for (what, message, stays) in ways {
+            // Not `app`, which leaves the paint brush in hand in Sculpt.
+            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            set(&mut app, PaintingMessage::PickArmed);
+            assert!(app.painting.picking, "{what}: not armed");
+            for shift in [true, false] {
+                let modifiers = PointerEvent::Modifiers { shift, control: false, alt: false };
+                update(&mut app, Message::Pointer(modifiers));
+            }
+            assert!(app.painting.picking, "{what}: Shift put it down");
+            update(&mut app, message);
+            assert_eq!(app.painting.picking, stays, "after {what}");
+            set(&mut app, PaintingMessage::PickArmed);
+            assert!(!app.painting.picking, "armed with {what} in hand");
+        }
     }
 
     /// Coat the body lays the colour by the brush's opacity, as much as the
@@ -1468,8 +1519,12 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for (cell, rgba) in crate::app::test_support::painted_cells(&app) {
             let protection = volume.mask().at(cell);
-            let wanted =
-                laid(BARE, app.pigment(BrushDirection::Add), hani_core::mask::free(protection));
+            let wanted = laid(
+                BARE,
+                app.pigment(BrushDirection::Add),
+                Holds::Colour,
+                hani_core::mask::free(protection),
+            );
             assert_eq!(rgba, wanted, "under {protection}");
             seen.insert(protection);
         }

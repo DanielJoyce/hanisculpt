@@ -763,7 +763,9 @@ are three rows of three since. Since issue 648 a stamp of any touch lays
 nothing on a surface turned away from it, `brush/facing.rs`: turned away
 both from the surface at the point it is pressed on and from the surface
 under the whole brush, as seen from that side. Where a pen points has no
-say in it.)
+say in it. Since issue 706 it lays on one that is turned away and in plain
+sight all the same, the far flank of a low ridge, and not on one that leans
+toward it and is behind, the back of a fold, `brush/behind.rs`.)
 
 A seventh touch, **Decal**, in colour only (`paint/decal.rs` in the core,
 `app/decal.rs`). The touches are laid out three, two and two: four to a
@@ -978,7 +980,7 @@ triangles under the ring, from the mesher itself a brick at a time
 part of each brick under the ring), each corner tinted by what a stroke
 would leave there. So there is no ghost, no hole and no gap by construction:
 the triangles shown are the mesh's, to the bit, and every triangle of the
-mesh under the ring that is not turned away from the brush is shown. What a
+mesh under the ring that is on the brush's side of the model is shown. What a
 corner shows is what one dab at the pointer leaves, set down as a press sets
 down the first stamp of a stroke, asked as the stroke asks it
 (`PaintStroke::stamp_symmetric`): voxel by voxel at each voxel's step down
@@ -2247,10 +2249,11 @@ elsewhere; a varnish on the rack is a slate ball, glossy or flat; the card
 of a varnish says Varnish and has Matte, Satin and Gloss; a gold horn
 flattened keeps its sparkle.
 
-**Not done.** A merge of bodies (`Volume::flattened_paint`) brings the
-colour and not the metal. The finish of a paint of the other kinds (a
+**Not done.** The finish of a paint of the other kinds (a
 wash's sheen, a contrast's satin) is not drawn: only a varnish lays a
-finish. (Merge down was in this list; see the review below.)
+finish. (Merge down was in this list; see the review below. So was a merge
+of bodies, which since issue 243 keeps the metal, the chrome and the
+varnish: `paint/joined.rs`.)
 
 **After review (2026-11-29).** An adversarial review of the pull request
 found these, each put right on the same branch:
@@ -2462,7 +2465,9 @@ found these, each put right on the same branch:
   body*; TOUCH, with the brush: the touches (Loaded, Wash, Contrast,
   Drybrush, Sponge, Fill, Airbrush, Decal) and the chosen touch's
   settings, none for Loaded, Wash and Contrast; SIZE, with the size
-  presets and the opacity; FALLOFF; STROKE;
+  presets and the opacity, greyed where nothing in hand is laid by it
+  (with the mask in hand it is *Coat the body*'s, beside the mask's
+  strength); FALLOFF; STROKE;
   SYMMETRY; PATTERN, which stencils what the brush lays, but for the
   Airbrush, a Fill and a decal; and MASK while the mask is in hand.
 - **Paint's Layers tab**, where the other modes have Model: the layers
