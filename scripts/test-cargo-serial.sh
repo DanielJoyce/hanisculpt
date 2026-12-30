@@ -861,6 +861,35 @@ rmdir "$unfinished"
 rule "one that was not finished is named as that" \
     grep -qx "seed-target: left out, and so built here: half-built (not finished there), some-dep (built there from a path)" "$err"
 
+# The folders of runs that were killed (`run_folder_remove`), each with a
+# folder in it that nobody may write in, and a stand-in for an `rm` that takes
+# no folder. Each has a temporary directory of its own.
+dead_run() { # NAME: what a killed run left in $toy/dead/NAME
+    mkdir -p "$toy/dead/$1/hani-test-home.abcdef/tmp/shut/in"
+    printf '1\t/gone\n' >"$toy/dead/$1/hani-test-home.abcdef/owner"
+    chmod 500 "$toy/dead/$1/hani-test-home.abcdef/tmp/shut"
+}
+mkdir "$toy/no-rm"
+cat >"$toy/no-rm/rm" <<EOF
+#!/bin/bash
+case "\$1" in -rf)
+    echo "rm: cannot remove: Permission denied" >&2
+    exit 1 ;;
+esac
+exec $(command -v rm) "\$@"
+EOF
+chmod +x "$toy/no-rm/rm"
+dead_run shut
+TMPDIR="$toy/dead/shut" serial "$toy/a" run
+rule "a killed run's folder goes, though a test had shut one in it" not test -e "$toy/dead/shut/hani-test-home.abcdef"
+dead_run stays
+TMPDIR="$toy/dead/stays" PATH="$toy/no-rm:$PATH" serial "$toy/a" run
+rule "one that cannot be removed does not stop the run" test "${out#exit }" = "$out"
+rule "and is said" grep -q 'cannot be removed' "$err"
+TMPDIR="$toy/dead/stays" PATH="$toy/no-rm:$PATH" serial "$toy/a" run
+rule "once" not grep -q 'removed' "$err"
+rule "and is left" test -d "$toy/dead/stays/hani-test-home.abcdef/tmp"
+
 # trees.sh: the build folder is no untracked file, and goes with the worktree.
 git -C "$toy/plain" checkout -q .
 (cd "$main" && scripts/trees.sh --remove "$toy/plain" >/dev/null) || true

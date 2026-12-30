@@ -62,6 +62,19 @@ impl std::ops::Deref for Output {
     }
 }
 
+impl Output {
+    /// Say what was written and is left to be opened: nothing, where it goes
+    /// with the test.
+    fn say(&self, files: &[&Path], what_for: &str) {
+        if let Self::Named(_) = self {
+            for file in files {
+                let bytes = fs::metadata(file).expect("the file was written").len();
+                println!("wrote {} ({bytes} bytes){what_for}", file.display());
+            }
+        }
+    }
+}
+
 fn output_directory() -> Output {
     match std::env::var_os("HANI_EXPORT_TO") {
         Some(folder) => {
@@ -117,10 +130,7 @@ fn all_three_formats_write_to_disk() {
         "the 3MF has no end of central directory record"
     );
 
-    println!("wrote:");
-    for path in [&stl_path, &obj_path, &threemf_path] {
-        println!("  {} ({} bytes)", path.display(), fs::metadata(path).unwrap().len());
-    }
+    directory.say(&[&stl_path, &obj_path, &threemf_path], "");
 }
 
 #[test]
@@ -196,9 +206,5 @@ fn a_banded_sphere_is_written_for_a_slicer_to_judge() {
 
     let bytes = fs::read(&path).expect("the banded 3MF exists");
     assert!(bytes.starts_with(b"PK\x03\x04"));
-    println!(
-        "wrote {} ({} bytes) -- open this in OrcaSlicer to settle whether paint_color is read",
-        path.display(),
-        bytes.len()
-    );
+    directory.say(&[&path], ": open this in OrcaSlicer to settle whether paint_color is read");
 }

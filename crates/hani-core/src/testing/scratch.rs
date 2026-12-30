@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// not `create_dir_all`, so a test never shares a folder with another
 /// running beside it, never takes over one an earlier process left, and
 /// what is removed is only ever a folder this value made.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Scratch(PathBuf);
 
 impl Scratch {
@@ -51,10 +51,9 @@ impl Scratch {
         }
     }
 
-    /// Takes the folder away now, as a drop does: what in it a test made
-    /// unreadable or unwritable is opened up first, so that a folder marked
-    /// read-only is not left behind. For a folder that is never dropped
-    /// (one kept in a `static` for a whole process).
+    /// Takes the folder away now, as a drop does: a folder in it that a test
+    /// shut is opened up first, so that it is not left behind. For a folder
+    /// that is never dropped (one kept in a `static` for a whole process).
     pub fn remove(&self) {
         open_up(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
@@ -81,23 +80,22 @@ impl Drop for Scratch {
     }
 }
 
-/// `path` and all under it made readable and writable by this user, so that
-/// it can be removed. A link is not followed: what it points at is not the
-/// test's.
+/// `path`, if it is a folder, and every folder under it opened to this user,
+/// so that what is in them can be removed. A file keeps its mode, which does
+/// not say whether it can be removed: one linked from outside the folder is
+/// somebody else's too (issue 599). A link is not followed, for the same
+/// reason.
 fn open_up(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let Ok(data) = std::fs::symlink_metadata(path) else { return };
-        if data.is_symlink() {
+        if !data.is_dir() {
             return;
         }
-        let mode = if data.is_dir() { 0o700 } else { 0o600 };
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-        if data.is_dir() {
-            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
-                open_up(&entry.path());
-            }
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            open_up(&entry.path());
         }
     }
     #[cfg(not(unix))]

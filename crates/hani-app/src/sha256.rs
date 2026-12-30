@@ -166,8 +166,7 @@ mod tests {
 
     #[test]
     fn a_file_is_hashed_as_its_bytes_are() {
-        let directory = crate::paths::test_root().join("a-file-is-hashed");
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("a-file-is-hashed");
         let file = directory.join("big");
         // More than one buffer's worth, and not a whole number of them.
         let bytes: Vec<u8> = (0..700_001u32).map(|at| (at * 7 % 251) as u8).collect();
@@ -176,7 +175,6 @@ mod tests {
         // And the million `a` from a file, against its published hash.
         std::fs::write(&file, [b'a'; 1_000_000]).unwrap();
         assert_eq!(of_file(&file).unwrap().hex(), MILLION_A);
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

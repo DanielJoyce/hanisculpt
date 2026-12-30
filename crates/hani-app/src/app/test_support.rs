@@ -206,7 +206,7 @@ pub(super) fn app() -> Hani {
 }
 
 /// An application whose files are kept in folders no other application of
-/// the run is given, and empty: for a test that writes a settings file, so
+/// the run is given, empty, and gone with it (`Places::of_its_own`): for a test that writes a settings file, so
 /// that what it writes is not read by the next test to build an
 /// application on its thread, as [`app`]'s folders are
 /// (`Places::of_this_test`).
@@ -217,11 +217,7 @@ pub(super) fn app_of_its_own() -> Hani {
 /// [`app_of_its_own`], over a starting ball `radius_mm` from its middle to
 /// its surface ([`with_ball`]).
 pub(super) fn app_of_its_own_over(radius_mm: f32) -> Hani {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = crate::paths::test_root().join(format!("own-{next}"));
-    let _ = std::fs::remove_dir_all(&root);
-    window(crate::paths::Places::under(&root), radius_mm)
+    window(crate::paths::Places::of_its_own("own"), radius_mm)
 }
 
 /// An application built over `places`, as the application started again

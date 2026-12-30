@@ -76,9 +76,7 @@ fn disk(name: &str, bytes: &[u8]) -> (crate::paths::Places, std::path::PathBuf) 
 
 /// Places of this test's own, on the disk, empty.
 fn places(name: &str) -> crate::paths::Places {
-    let root = crate::paths::test_root().join(format!("settings-{name}"));
-    let _ = std::fs::remove_dir_all(&root);
-    crate::paths::Places::under(&root)
+    crate::paths::Places::of_its_own(&format!("settings-{name}"))
 }
 
 /// Texts that are no value of any type a setting can be.

@@ -4,14 +4,7 @@
 //! a failure leaves the old file, links, the mode, and the sweep.
 
 use super::*;
-
-/// A folder of this test's own, empty.
-fn folder(name: &str) -> PathBuf {
-    let folder = crate::paths::test_root().join(format!("replacing-{name}"));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    folder
-}
+use hani_core::testing::Scratch;
 
 /// The names in `folder`, sorted.
 fn names_in(folder: &Path) -> Vec<String> {
@@ -35,7 +28,7 @@ fn replace(path: &Path, links: Links, bytes: &[u8]) -> std::io::Result<()> {
 /// is there.
 #[test]
 fn a_file_written_replacing_is_the_new_one_whole() {
-    let folder = folder("whole");
+    let folder = Scratch::new("replacing-whole");
     let path = folder.join("Inks.rack");
     std::fs::write(&path, "the old one").unwrap();
     write_replacing(&path, b"the new one").unwrap();
@@ -52,7 +45,7 @@ fn a_file_written_replacing_is_the_new_one_whole() {
 /// for anyone, as a folder made read-only would not.
 #[test]
 fn a_write_that_fails_leaves_the_old_file_whole() {
-    let folder = folder("failing");
+    let folder = Scratch::new("replacing-failing");
     let path = folder.join("Inks.rack");
     std::fs::write(&path, "the old one").unwrap();
     let _blocked = InTheWay::of(&path);
@@ -72,7 +65,7 @@ fn a_write_that_fails_leaves_the_old_file_whole() {
 /// stands in it.
 #[test]
 fn a_part_in_the_way_is_told_from_a_folder_that_cannot_be_written() {
-    let folder = folder("denied");
+    let folder = Scratch::new("replacing-denied");
     let path = folder.join("Inks.rack");
     let as_windows = |part: &Path| {
         if part.exists() {
@@ -105,7 +98,9 @@ fn a_part_in_the_way_is_told_from_a_folder_that_cannot_be_written() {
     let refused = open_part_by(&path, shut).unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
     let refused = refused.to_string();
-    assert!(refused.starts_with("the folder replacing-denied cannot be written: "), "{refused}");
+    let named = folder.file_name().unwrap().to_string_lossy();
+    let blames = format!("the folder {named} cannot be written: ");
+    assert!(refused.starts_with(&blames), "{refused}");
 }
 
 /// Two files of the same bytes are two files, and a hard link to one is
@@ -113,7 +108,7 @@ fn a_part_in_the_way_is_told_from_a_folder_that_cannot_be_written() {
 /// that is to be kept too. A symbolic link is not what it names.
 #[test]
 fn two_files_of_the_same_bytes_are_not_one() {
-    let folder = folder("same-file");
+    let folder = Scratch::new("replacing-same-file");
     let (one, other, link) = (folder.join("one"), folder.join("other"), folder.join("link"));
     std::fs::write(&one, "the same bytes").unwrap();
     std::fs::write(&other, "the same bytes").unwrap();
@@ -134,7 +129,7 @@ fn two_files_of_the_same_bytes_are_not_one() {
 /// part away.
 #[test]
 fn a_rename_that_fails_leaves_no_part() {
-    let folder = folder("rename");
+    let folder = Scratch::new("replacing-rename");
     let path = folder.join("Inks.rack");
     std::fs::create_dir_all(path.join("in the way")).unwrap();
     assert!(replace(&path, Links::Follow, b"the new one").is_err());
@@ -145,7 +140,7 @@ fn a_rename_that_fails_leaves_no_part() {
 /// error part way, leaves the old file whole and no part.
 #[test]
 fn a_replacement_given_up_leaves_the_old_file_and_no_part() {
-    let folder = folder("given-up");
+    let folder = Scratch::new("replacing-given-up");
     let path = folder.join("sculpt.hani");
     std::fs::write(&path, "the old one").unwrap();
     let mut replacement = Replacement::begin(&path, Links::Follow).unwrap();
@@ -159,7 +154,7 @@ fn a_replacement_given_up_leaves_the_old_file_and_no_part() {
 /// checks it.
 #[test]
 fn what_is_written_reads_back_before_it_is_finished() {
-    let folder = folder("read-back");
+    let folder = Scratch::new("replacing-read-back");
     let mut replacement = Replacement::begin(&folder.join("sculpt.hani"), Links::Follow).unwrap();
     replacement.write_all(b"the new one").unwrap();
     replacement.rewind().unwrap();
@@ -172,7 +167,7 @@ fn what_is_written_reads_back_before_it_is_finished() {
 /// picture while its mesh is open, have two parts, and each is written.
 #[test]
 fn two_replacements_open_on_one_thread_have_two_parts() {
-    let folder = folder("nested");
+    let folder = Scratch::new("replacing-nested");
     let mut mesh = Replacement::begin(&folder.join("Wolf.obj"), Links::Follow).unwrap();
     let mut picture = Replacement::begin(&folder.join("Wolf.png"), Links::Follow).unwrap();
     mesh.write_all(b"mesh").unwrap();
@@ -189,7 +184,7 @@ fn two_replacements_open_on_one_thread_have_two_parts() {
 /// it is one of them.
 #[test]
 fn two_writers_of_one_file_at_once_each_write_it_whole() {
-    let folder = folder("two-writers");
+    let folder = Scratch::new("replacing-two-writers");
     let path = folder.join("Inks.rack");
     let together = std::sync::Barrier::new(2);
     let written: Vec<Result<(), String>> = std::thread::scope(|scope| {
@@ -220,7 +215,8 @@ fn two_writers_of_one_file_at_once_each_write_it_whole() {
 fn a_file_of_the_longest_name_is_written() {
     let name = format!("{}.rack", "y".repeat(250));
     assert_eq!(name.len(), 255);
-    let path = folder("long").join(name);
+    let folder = Scratch::new("replacing-long");
+    let path = folder.join(name);
     assert_eq!(write_replacing(&path, b"long"), Ok(()));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "long");
 }
@@ -241,7 +237,7 @@ fn a_process_is_named_by_a_number_it_drew_and_not_its_id() {
 #[cfg(unix)]
 #[test]
 fn a_link_to_a_file_is_followed_and_stays_a_link() {
-    let folder = folder("link");
+    let folder = Scratch::new("replacing-link");
     std::fs::create_dir_all(folder.join("real")).unwrap();
     std::fs::write(folder.join("real").join("sculpt.hani"), "the old one").unwrap();
     let link = folder.join("sculpt.hani");
@@ -260,7 +256,7 @@ fn a_link_to_a_file_is_followed_and_stays_a_link() {
 #[cfg(unix)]
 #[test]
 fn a_link_to_nothing_has_its_file_made_where_it_points() {
-    let folder = folder("dangling");
+    let folder = Scratch::new("replacing-dangling");
     std::fs::create_dir_all(folder.join("real")).unwrap();
     let link = folder.join("sculpt.hani");
     std::os::unix::fs::symlink(folder.join("real").join("made.hani"), &link).unwrap();
@@ -273,7 +269,7 @@ fn a_link_to_nothing_has_its_file_made_where_it_points() {
 #[cfg(unix)]
 #[test]
 fn a_link_in_a_circle_is_refused() {
-    let folder = folder("circle");
+    let folder = Scratch::new("replacing-circle");
     std::os::unix::fs::symlink("two", folder.join("one")).unwrap();
     std::os::unix::fs::symlink("one", folder.join("two")).unwrap();
     assert!(replace(&folder.join("one"), Links::Follow, b"x").is_err());
@@ -286,7 +282,7 @@ fn a_link_in_a_circle_is_refused() {
 #[cfg(unix)]
 #[test]
 fn a_link_is_refused_where_links_are() {
-    let folder = folder("refused");
+    let folder = Scratch::new("replacing-refused");
     std::fs::write(folder.join("real"), "the old one").unwrap();
     std::os::unix::fs::symlink(folder.join("real"), folder.join("live")).unwrap();
     std::os::unix::fs::symlink(folder.join("nothing"), folder.join("dangling")).unwrap();
@@ -303,7 +299,7 @@ fn a_link_is_refused_where_links_are() {
 fn the_old_files_mode_is_kept() {
     use std::os::unix::fs::PermissionsExt;
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
-    let folder = folder("mode");
+    let folder = Scratch::new("replacing-mode");
     let path = folder.join("script.conf");
     std::fs::write(&path, "the old one").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751)).unwrap();
@@ -330,7 +326,7 @@ fn the_old_files_mode_is_kept() {
 fn a_private_file_is_not_readable_by_others_while_it_is_replaced() {
     use std::os::unix::fs::PermissionsExt;
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    let folder = folder("private");
+    let folder = Scratch::new("replacing-private");
     let path = folder.join("sculpt.hani");
     std::fs::write(&path, "the old one").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -347,7 +343,7 @@ fn a_private_file_is_not_readable_by_others_while_it_is_replaced() {
 /// write it: root may, and then there is nothing to refuse.
 #[test]
 fn a_file_marked_not_to_be_written_is_refused() {
-    let folder = folder("marked");
+    let folder = Scratch::new("replacing-marked");
     let path = folder.join("keepme.stl");
     std::fs::write(&path, "the old one").unwrap();
     if !mark_read_only(&path) {
@@ -364,7 +360,7 @@ fn a_file_marked_not_to_be_written_is_refused() {
 /// is put in place.
 #[test]
 fn a_file_marked_meanwhile_has_no_room() {
-    let folder = folder("marked-meanwhile");
+    let folder = Scratch::new("marked-meanwhile");
     let path = folder.join("model.png");
     std::fs::write(&path, "the old one").unwrap();
     let ready = Replacement::begin(&path, Links::Follow).unwrap().ready().unwrap();
@@ -411,7 +407,8 @@ fn a_folder_that_cannot_be_written_is_named_in_the_refusal() {
 #[cfg(unix)]
 fn refused_in(test: &str, name: &str) -> Option<std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
-    let folder = folder(test).join(name);
+    let own = Scratch::new(&format!("replacing-{test}"));
+    let folder = own.join(name);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("keepme.stl");
     std::fs::write(&path, "the old one").unwrap();
@@ -431,7 +428,7 @@ fn refused_in(test: &str, name: &str) -> Option<std::io::Error> {
 /// not touched.
 #[test]
 fn a_part_left_by_this_process_is_passed_over() {
-    let folder = folder("left");
+    let folder = Scratch::new("replacing-left");
     let path = folder.join("Inks.rack");
     let left = part_of(&path);
     std::fs::write(&left, "a part whose removal failed").unwrap();
@@ -447,7 +444,7 @@ fn a_part_left_by_this_process_is_passed_over() {
 /// find): both are left as they were, and so is the file that was to move.
 #[test]
 fn a_file_set_aside_is_never_put_over_another() {
-    let folder = folder("aside");
+    let folder = Scratch::new("replacing-aside");
     let net = folder.join("autosave.hani");
     let kept = folder.join("kept-1.hani");
     std::fs::write(&net, "the net").unwrap();
@@ -478,7 +475,7 @@ fn a_file_set_aside_is_never_put_over_another() {
 /// leaving both where they were (issue 580).
 #[test]
 fn a_file_put_over_its_own_replaces_a_file_and_nothing_else() {
-    let folder = folder("put-over");
+    let folder = Scratch::new("replacing-put-over");
     let net = folder.join("autosave.hani");
     let kept = folder.join("kept.hani");
     std::fs::write(&net, "the net").unwrap();
@@ -516,7 +513,7 @@ fn a_file_put_over_its_own_replaces_a_file_and_nothing_else() {
 /// and before the move leaves the file that is there known as this code's.
 #[test]
 fn a_file_somebody_else_wrote_is_not_put_over() {
-    let folder = folder("put-over-theirs");
+    let folder = Scratch::new("replacing-put-over-theirs");
     let (net, kept) = (folder.join("autosave.hani"), folder.join("kept.hani"));
     let refused = |theirs: &[u8]| {
         std::fs::write(&net, "the net").unwrap();
@@ -565,7 +562,7 @@ fn a_file_somebody_else_wrote_is_not_put_over() {
 /// failed, when the copy is there.
 #[test]
 fn a_file_set_aside_whose_old_name_stays_is_kept_and_says_so() {
-    let folder = folder("aside-old-name-stays");
+    let folder = Scratch::new("replacing-aside-old-name-stays");
     let net = folder.join("autosave.hani");
     let kept = folder.join("kept-1.hani");
     std::fs::write(&net, "the net").unwrap();
@@ -585,7 +582,7 @@ fn a_file_set_aside_whose_old_name_stays_is_kept_and_says_so() {
 /// that keeps a kept file from being put over.
 #[test]
 fn a_file_set_aside_without_hard_links_is_renamed_and_never_over_another() {
-    let folder = folder("aside-no-links");
+    let folder = Scratch::new("replacing-aside-no-links");
     let net = folder.join("autosave.hani");
     let kept = folder.join("kept-1.hani");
     std::fs::write(&net, "the net").unwrap();
@@ -626,14 +623,14 @@ fn others(slot: u64) -> String {
 /// folder it reaches by a link.
 #[test]
 fn the_sweep_takes_old_parts_and_nothing_else() {
-    let root = folder("sweep");
+    let root = Scratch::new("replacing-sweep");
     let inner = root.join("library").join("items");
     std::fs::create_dir_all(&inner).unwrap();
     let old = now() - STALE;
     let young = now() - STALE + Duration::from_secs(1);
     let own = Part { process: this_process(), thread: 0, slot: 0 }.name();
     for (folder, name, when) in [
-        (&root, others(0), old),
+        (&*root, others(0), old),
         (&inner, others(1), old),
         (&root, others(2), young),
         (&root, own.clone(), old),
@@ -645,7 +642,7 @@ fn the_sweep_takes_old_parts_and_nothing_else() {
         std::fs::write(&path, "x").unwrap();
         written_at(&path, when);
     }
-    let elsewhere = folder("sweep-elsewhere");
+    let elsewhere = Scratch::new("replacing-sweep-elsewhere");
     std::fs::write(elsewhere.join(others(3)), "x").unwrap();
     written_at(&elsewhere.join(others(3)), old);
     #[cfg(unix)]
@@ -761,7 +758,7 @@ proptest::proptest! {
 /// it made (issue 558).
 #[test]
 fn a_folder_whose_part_will_not_go_does_not_take_one() {
-    let folder = folder("takes-a-part");
+    let folder = Scratch::new("replacing-takes-a-part");
     std::fs::write(folder.join("theirs"), b"theirs").unwrap();
     assert!(takes_a_part(&folder), "a folder that takes a part said it does not");
     assert_eq!(names_in(&folder), ["theirs"], "the probe left its part, or took another");
@@ -784,7 +781,7 @@ fn in_turn(path: &Path, bytes: &[u8], down: &PutDown, number: u64) -> std::io::R
 /// and one after all are forgotten are written over it.
 #[test]
 fn an_older_one_gives_way_to_a_later_one_that_is_there() {
-    let folder = folder("turns");
+    let folder = Scratch::new("replacing-turns");
     let there = folder.join("share").join("s.hani");
     std::fs::create_dir_all(folder.join("share")).unwrap();
     let down = PutDown::default();
@@ -818,7 +815,7 @@ fn an_older_one_gives_way_to_a_later_one_that_is_there() {
 /// at the target gives way: the later one is known before it is there.
 #[test]
 fn an_older_one_gives_way_at_whatever_moment_it_looks() {
-    let folder = folder("turns-race");
+    let folder = Scratch::new("replacing-turns-race");
     let there = folder.join("s.hani");
     let later_is_there = || {
         std::fs::metadata(&there).is_ok_and(|there| there.len() == b"the later one".len() as u64)
@@ -855,7 +852,7 @@ fn an_older_one_gives_way_at_whatever_moment_it_looks() {
 /// nearer, it is the older one's, and is written over.
 #[test]
 fn the_file_that_stands_there_is_known_by_when_it_was_written() {
-    let folder = folder("turns-times");
+    let folder = Scratch::new("replacing-turns-times");
     let (elsewhere, there) = (folder.join("other.hani"), folder.join("s.hani"));
     let down = PutDown::default();
     assert_eq!(in_turn(&elsewhere, b"later.", &down, 5).unwrap(), Finished::InPlace);
@@ -890,7 +887,7 @@ fn the_file_that_stands_there_is_known_by_when_it_was_written() {
 /// One whose rename fails has put nothing down.
 #[test]
 fn one_that_could_not_be_put_down_is_not_noted() {
-    let folder = folder("turns-failing");
+    let folder = Scratch::new("replacing-turns-failing");
     let there = folder.join("s.hani");
     std::fs::create_dir_all(there.join("full")).unwrap();
     let down = PutDown::default();
@@ -903,7 +900,7 @@ fn one_that_could_not_be_put_down_is_not_noted() {
 /// one that is dropped leaves the old file and no part.
 #[test]
 fn a_file_that_is_ready_is_not_in_place_until_it_is_put() {
-    let folder = folder("ready");
+    let folder = Scratch::new("replacing-ready");
     let ready = |name: &str| {
         let mut file = Replacement::begin(&folder.join(name), Links::Follow).unwrap();
         std::io::Write::write_all(&mut file, b"new").unwrap();
@@ -921,5 +918,4 @@ fn a_file_that_is_ready_is_not_in_place_until_it_is_put() {
     assert_eq!(std::fs::read(folder.join("first")).unwrap(), b"new");
     assert_eq!(std::fs::read(folder.join("dropped")).unwrap(), b"old");
     assert_eq!(names_in(&folder), ["dropped", "first", "in the way"]);
-    std::fs::remove_dir_all(&folder).unwrap();
 }

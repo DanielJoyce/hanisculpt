@@ -71,6 +71,16 @@
 //! of a [`TestDevice`] and kept past it is destroyed outside any turn.
 //! Nothing refuses that: a clone must not outlive its `TestDevice`.
 //!
+//! **And an instance that a dependency makes** (issue 523). The renderer that
+//! iced lays the application's screens out with (`app/pressing.rs`) has an
+//! instance of its own, made in no turn and kept to the end of the process.
+//! Under `cargo test` it is alive beside every device handed out here from
+//! the first screen on, and the thread that makes it does not wait for a
+//! turn. Under nextest it cannot meet another test's: of the application's
+//! 2,726 tests, 57 made 58 instances in all (counted by a probe,
+//! 2026-12-30), and the one test that made two is the one that asks whether
+//! a device can be had beside iced's, one after the other on one thread.
+//!
 //! **What it costs, and where it no longer applies.** Under `cargo test` the
 //! tests that draw run one after another within a binary: `tests/offscreen.rs`
 //! did from 2026-11-28, when its 36 tests took 35 to 39 s with its lock
