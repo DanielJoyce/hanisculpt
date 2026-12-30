@@ -13,22 +13,12 @@ use crate::brick::{
     NARROW_BAND, OUTSIDE, Stored, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, mesh_apron, within_cells};
+use crate::mesh::{BrickMesh, MeshScratch, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::progress::Told;
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
 use crate::undo::{StrokeEdit, loose, unpacked};
-
-/// Below this many bricks in ONE call, the thread hand off costs more than the
-/// meshing saves.
-///
-/// "In one call" is the load-bearing half of that sentence and is why this is a
-/// module constant rather than a local of [`Volume::mesh_bricks`]:
-/// [`crate::body::Document::mesh_dirty`] batches dirty bricks from every body
-/// so that the comparison is made once, against the real total, instead of once
-/// per body against a fraction of it.
-pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 
 // The voxels of a brick with detail in it that an edit cannot change. See
 // `volume/settled.rs`.
@@ -1820,7 +1810,9 @@ impl Volume {
 ///
 /// **Zero counts as being on both sides**, so an apron containing one is sent
 /// down the full path. `>= 0` and `> 0` split the lattice differently and which
-/// convention the mesher uses is not this function's to assume.
+/// convention the mesher uses is not this function's to assume. It counted as
+/// not positive alone until 2026-12-30, and a hollow of exact zeros in the
+/// solid, which the mesher draws, was not drawn (issue 643).
 ///
 /// The two accumulators are deliberately kept separate rather than short
 /// circuiting on the first sign change: a branch per sample would cost more
@@ -1828,13 +1820,13 @@ impl Volume {
 /// that is entirely one sign and has to be read to the end anyway.
 #[inline]
 fn apron_straddles_zero(samples: &[f32; APRON_VOXELS]) -> bool {
-    let mut any_positive = false;
-    let mut any_non_positive = false;
+    let mut any_not_negative = false;
+    let mut any_not_positive = false;
     for value in samples {
-        any_positive |= *value > 0.0;
-        any_non_positive |= *value <= 0.0;
+        any_not_negative |= *value >= 0.0;
+        any_not_positive |= *value <= 0.0;
     }
-    any_positive && any_non_positive
+    any_not_negative && any_not_positive
 }
 
 impl Volume {
@@ -1937,22 +1929,9 @@ impl Volume {
     /// size a full mesh takes over two seconds on one core, and a stroke's
     /// remesh reaches 70 percent of its budget.
     pub fn mesh_bricks(&self, coords: &[BrickCoord], out: &mut [BrickMesh]) {
-        assert_eq!(coords.len(), out.len(), "one output mesh per brick");
-
-        if coords.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = KeptScratch::take();
-            for (coord, mesh) in coords.iter().zip(out.iter_mut()) {
-                self.mesh_brick(*coord, &mut scratch, mesh);
-            }
-            return;
-        }
-
-        out.par_iter_mut().zip(coords.par_iter()).for_each_init(
-            KeptScratch::take,
-            |scratch, (mesh, coord)| {
-                self.mesh_brick(*coord, scratch, mesh);
-            },
-        );
+        crate::mesh::each_of(coords, out, |coord, scratch, mesh| {
+            self.mesh_brick(*coord, scratch, mesh);
+        });
     }
 
     // ---------------------------------------------------------- dirty tracking

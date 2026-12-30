@@ -76,7 +76,7 @@ fn main() {
                 meshes.push(BrickMesh::default());
             }
             let began = Instant::now();
-            volume.mesh_bricks(&dirty, &mut meshes[..dirty.len()]);
+            volume.mesh_bricks_drawn(&dirty, false, &mut meshes[..dirty.len()]);
             mesh += began.elapsed().as_secs_f64();
             meshed += dirty.len();
         }

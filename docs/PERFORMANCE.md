@@ -7613,3 +7613,63 @@ stamps of Draw and one search, medians of 40 by turns, load 1.5 to 2.7:
 So it is shared out from 27 bricks. Stopping at a surface turned away costs
 the search nothing that shows up to a radius of 12 voxels, and 1.1 to 1.3 ms, 1.2
 to 1.5 and 2.7 to 3.2 at 18, 24 and 48.
+
+### The light on a drawn vertex, read a voxel wider (issues 251 and 178, 2026-12-30)
+
+Every vertex the window draws is lit by the field a voxel either side of it, where
+the mesher's own normal reads one cell; and *Creases* is read at the vertex, where
+it was read at the middle of its cell. One brick on one core, a ball of 30 mm at
+0.25 mm a voxel with 400 dabs of Clay on it, 408 bricks and 298,192 vertices,
+medians of 20 by turns, three runs of each build (`main` at abe250ed):
+
+| Microseconds a brick | Before | First written | Bricks round it looked up once | A row of four at a time | As it is |
+|---|---:|---:|---:|---:|---:|
+| Creases off | 82 to 88 | 161 to 171 | 148 to 155 | 136 to 141 | 108 to 110 |
+| Creases on | 149 to 160 | 181 to 188 | 168 to 172 | 153 to 158 | 122 to 124 |
+
+The last step writes the twelve rows out with no loop, leaves out the second
+differences where no crease is shown, and reads a row at a brick's face as a
+slice. `what_a_stroke_costs`, medians a frame in milliseconds, two runs of each by
+turns on 4 cores, load 2.5 to 3:
+
+| | Remesh, before | After | Whole frame, before | After |
+|---|---:|---:|---:|---:|
+| Draw, the ball, 3 mm | 0.42, 0.43 | 0.51, 0.49 | 0.72, 0.74 | 0.82, 0.80 |
+| The same, creases on | 0.59, 0.59 | 0.56, 0.56 | 0.88, 0.89 | 0.88, 0.85 |
+| Draw, four times across, 3 mm | 0.92, 0.96 | 1.17, 1.28 | 3.16, 3.30 | 3.54, 3.68 |
+| The same, creases on | 1.68, 1.61 | 1.53, 1.43 | 4.01, 3.94 | 3.92, 3.80 |
+| Smooth, four times, 3 mm | 0.92, 0.91 | 1.21, 1.19 | 7.37, 7.68 | 7.86, 7.81 |
+| The same, creases on | 1.58, 1.59 | 1.37, 1.34 | 8.32, 8.24 | 8.18, 7.96 |
+| Move, four times, 8 mm | 2.79, 2.72 | 3.51, 3.69 | 14.7, 14.2 | 14.9, 15.4 |
+
+In `benches/budget.rs` the remesh of a fast drag went from 0.45 to 0.51 ms to 0.56
+to 0.65, and with a brush of 80 voxels from 1.64 to 1.70 to 2.16 to 2.26.
+
+These were taken with the wider normal everywhere. Since then the mesher's own is
+kept where the two part, at a hard edge and a thin wall (`Reading::facing`): 113
+and 128 microseconds a brick in one run on a quiet machine, 109 and 125 at the
+least.
+
+**The threshold, measured on four rules.** The two readings blend from the wider to
+the mesher's as they part by the degrees said. An edge of a cube at 10 pixels a
+voxel, by how far the light takes to go from 10 to 90 per cent of the way across
+it; a stroke of clay, by how far a normal is off its neighbours'; and a wall of
+1.4 voxels, by how far its normals are off its faces:
+
+| | Edge, voxels | Clay, degrees | Wall, degrees |
+|---|---:|---:|---:|
+| The mesher's normal | 1.43 | 1.73 | 7.0 |
+| The wider one everywhere | 1.79 | 1.04 | 11.1 |
+| 1 to 3 degrees | 1.44 | 1.41 | 6.9 |
+| 2 to 4 | 1.46 | 1.25 | 6.9 |
+| **3 to 6, taken** | 1.53 | 1.11 | 6.9 |
+| 5 to 10 | 1.67 | 1.05 | 8.7 |
+
+What it gives up, on the mesh: a rod of 2 voxels is 6.0 degrees off, for 6.3 with
+the mesher's normal and 3.4 with the wider one everywhere. Of what the wider one
+mends of the hatch, clay strips keep 87 per cent, *Draw* 76, *Clay* 55 and
+*Flatten* 97.
+
+So a remesh costs about 30 per cent more with *Creases* off, and less than it did
+with them on. **Not done:** a way that only a brick with a crease pays for. The
+hatch the wider reading takes away is over a whole stroke and not at its creases.
