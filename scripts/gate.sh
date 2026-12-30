@@ -438,7 +438,10 @@ for step in $steps; do
         draft) run draft python3 scripts/draft_release_test.py ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
-        wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
+        wasm)
+            web_flags=$(scripts/web-flags.sh) || exit 70
+            RUSTFLAGS="-D warnings $web_flags" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown
+            ;;
         core | gpu | app) run "$step" "$serial" nextest run ${packages[$step]} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac

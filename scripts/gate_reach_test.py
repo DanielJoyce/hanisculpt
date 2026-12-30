@@ -776,7 +776,7 @@ class TheGate(ARepository):
 
     def setUp(self):
         super().setUp()
-        for script in ("gate.sh", "gate_names.py", "gate_reach.py", "cargo-serial.sh"):
+        for script in ("gate.sh", "gate_names.py", "gate_reach.py", "cargo-serial.sh", "web-flags.sh"):
             os.makedirs(os.path.join(self.root, "scripts"), exist_ok=True)
             shutil.copy2(os.path.join(ROOT, "scripts", script), os.path.join(self.root, "scripts"))
         for free in ("scripts/no-dashes.sh", ".claude/hooks/guide-on-read.py"):
