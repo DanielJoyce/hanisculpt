@@ -15,6 +15,8 @@
 //!   typed over, and is none for a number that is no longer that. So what
 //!   changes a number need not know who draws it, and what changes another
 //!   leaves the draft alone (issue 365);
+//! - another document is put in place (`Hani::replace_document`), whose
+//!   rows and layers are numbered as this one's were;
 //! - its field is not on the screen any more, which the view says
 //!   ([`Drafts::begin_view`]): one drawn again later starts at its value.
 
@@ -110,6 +112,11 @@ impl Drafts {
     /// place, which may have the same values.
     pub fn drop_all_of(&mut self, names: &[&str]) {
         self.typed.retain(|field, _| !names.contains(&field.name));
+    }
+
+    /// Let go of all of it: another document is in place.
+    pub fn drop_all(&mut self) {
+        self.typed.clear();
     }
 
     /// A view of the whole interface begins.

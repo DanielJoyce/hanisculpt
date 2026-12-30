@@ -108,7 +108,6 @@ impl Hani {
         // different resolution, so keeping it would splice nonsense back in.
         self.history.clear();
         self.rebuild_everything_from(drawn);
-        self.refresh_detail_advice();
 
         let voxel_size = self.doc.voxel_size();
         // Said over a tool's prompt, as when the press itself said it.
@@ -274,16 +273,17 @@ impl Hani {
         // which publishes the camera too.
         self.refresh_camera_lattice();
         self.refresh_overlay();
-        self.refresh_detail_advice();
-        self.status = format!("working size {longest_mm:.1} mm, {}", self.detail_advice);
+        self.status = format!("working size {longest_mm:.1} mm, {}", self.detail_advice());
         log::info!("{}", self.status);
     }
 
-    /// Recompute the cached readout. See the field for why it is cached.
-    pub(super) fn refresh_detail_advice(&mut self) {
-        let bounds = self.doc.active_volume().surface_bounds();
-        self.longest_mm = bounds.map_or(0.0, |(lo, hi)| (hi - lo).max_element());
-        self.detail_advice = self.measure_detail_advice();
+    /// The longest side of the body in hand, in millimetres; 0 with no surface.
+    /// Of the last stroke while another is under way. See the field.
+    pub(super) fn longest_mm(&self) -> f32 {
+        *self.longest_mm.get_or_init(|| {
+            let bounds = self.doc.active_volume().surface_bounds();
+            bounds.map_or(0.0, |(lo, hi)| (hi - lo).max_element())
+        })
     }
 
     /// What the current resolution actually means for a print, in one line.
@@ -297,12 +297,12 @@ impl Hani {
     /// demanding one -- a consumer resin printer resolves around 0.03 mm in XY,
     /// where a filament nozzle lays down 0.4 mm lines and cannot use anything
     /// like this much.
-    fn measure_detail_advice(&self) -> String {
-        if self.longest_mm <= 0.0 {
+    pub(super) fn detail_advice(&self) -> String {
+        let longest = self.longest_mm();
+        if longest <= 0.0 {
             return "no model".into();
         }
         let voxel_size = self.doc.voxel_size();
-        let longest = self.longest_mm;
         let across = (longest / voxel_size).round() as i64;
         let verdict = if voxel_size <= RESIN_XY_MM {
             "at or below what a resin printer resolves"
@@ -327,6 +327,73 @@ mod working_size_tests {
 
     fn app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
+    }
+
+    fn longest(app: &Hani) -> f32 {
+        let (low, high) = app.doc.active_volume().surface_bounds().expect("a surface");
+        (high - low).max_element()
+    }
+
+    /// The print size is the body's as it is now: after a stroke, its undo,
+    /// and with another body in hand. Entered as it is shown it would
+    /// otherwise scale the model.
+    #[test]
+    fn the_print_size_is_the_size_now() {
+        use crate::app::test_support::{centre_of_viewport, press, release};
+        let mut app = app();
+        app.brush.radius = 12.0;
+        app.brush.strength = 1.0;
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        let first = app.longest_mm();
+        assert_eq!(first, longest(&app));
+        for _ in 0..12 {
+            press(&mut app, centre_of_viewport());
+            release(&mut app);
+        }
+        let grown = longest(&app);
+        assert!(grown > first + 0.5, "the fixture grew nothing: {first} to {grown}");
+        assert_eq!(app.longest_mm(), grown, "after a stroke");
+        for _ in 0..12 {
+            update(&mut app, Message::Undo);
+        }
+        assert_eq!(longest(&app), first);
+        assert_eq!(app.longest_mm(), first, "after its undo");
+        let ball = app.doc.active();
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        assert!((longest(&app) - first).abs() > 1.0, "the cube is as long as the ball");
+        assert_eq!(app.longest_mm(), longest(&app), "with the cube in hand");
+        update(&mut app, Message::BodySelected(ball));
+        assert_eq!(app.longest_mm(), first, "with the ball in hand again");
+    }
+
+    /// *set* enters what is typed when it is pressed: it was made with the
+    /// button, and lost the digits typed since. With no model it is greyed,
+    /// and the field with it.
+    #[test]
+    fn set_enters_what_is_typed_when_it_is_pressed() {
+        use crate::app::pressing::{Screen, stands_down};
+        if stands_down("set pressed") {
+            return;
+        }
+        let mut app = app();
+        let pressed = {
+            let mut screen = Screen::of(app.print_size_panel());
+            screen.press("set")
+        };
+        let typed = app.working_size().typing("30 mm");
+        update(&mut app, typed);
+        for message in pressed {
+            update(&mut app, message);
+        }
+        assert!((app.longest_mm() - 30.0).abs() < 0.5, "{} mm: {}", app.longest_mm(), app.status);
+
+        let empty = Volume::new(app.doc.voxel_size());
+        let body = app.doc.active();
+        app.doc.replace_volume(body, empty);
+        app.refresh_model_radius();
+        assert!(Screen::of(app.print_size_panel()).press("set").is_empty(), "nothing to size");
     }
 
     /// Scaling is a change to `voxel_size` and nothing else, so the field has
@@ -447,7 +514,7 @@ mod working_size_tests {
     fn a_size_is_read_past_its_unit() {
         let mut app = app();
         type_a_size(&mut app, "30 mm");
-        assert!((app.longest_mm - 30.0).abs() < 0.5, "{} mm: {}", app.longest_mm, app.status);
+        assert!((app.longest_mm() - 30.0).abs() < 0.5, "{} mm: {}", app.longest_mm(), app.status);
         assert!(app.drafts.is_empty());
     }
 
@@ -602,7 +669,7 @@ mod working_size_tests {
     #[test]
     fn the_advice_names_both_the_resolution_and_what_it_measures() {
         let app = app();
-        let advice = app.measure_detail_advice();
+        let advice = app.detail_advice();
         assert!(advice.contains("voxels wide"), "no voxel count: {advice}");
         assert!(advice.contains("mm across"), "no physical size: {advice}");
         assert!(advice.contains("voxel "), "no voxel size: {advice}");

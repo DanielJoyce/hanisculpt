@@ -280,6 +280,7 @@ walk! {
     Message::LinkUnopened(_) => Message::LinkUnopened(String::new()),
     Message::Resample(_) => Message::Resample(0.5),
     Message::WorkingSize(_) => Message::WorkingSize(30.0),
+    Message::WorkingSizeSet => Message::WorkingSizeSet,
     Message::TitleBarDragged => Message::TitleBarDragged,
     Message::TitleBarDoubleClicked => Message::TitleBarDoubleClicked,
     Message::WindowMinimise => Message::WindowMinimise,

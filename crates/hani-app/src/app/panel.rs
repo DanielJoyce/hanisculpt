@@ -3251,36 +3251,45 @@ impl Hani {
 
     /// The model's longest side, which entered scales the model to it.
     pub(super) fn working_size(&self) -> crate::ui::Number<'_> {
+        let longest = self.longest_mm();
         crate::ui::number(
             &self.drafts,
             WORKING_SIZE_KEY,
             "Print size",
-            self.longest_mm,
+            longest,
             // What the voxel's range refuses is said, and not held to.
             0.0..=f32::MAX,
             Message::WorkingSize,
         )
-        .shown(format!("{:.1} mm", self.longest_mm))
+        .shown(format!("{longest:.1} mm"))
         .tip("How long the model's longest side is")
         .typed_only()
+        .greyed_because(self.nothing_to_size())
+    }
+
+    /// Why the print size is greyed, when it is.
+    fn nothing_to_size(&self) -> Option<&'static str> {
+        (self.longest_mm() <= 0.0).then_some("There is no model to size")
     }
 
     /// The print size, and what the voxel means at it: the second half of
     /// DETAIL, now the head of SIZE AND FACING.
     pub(super) fn print_size_panel(&self) -> Element<'_, Message> {
         let size = self.working_size();
-        let set = crate::ui::tip(
+        let greyed = self.nothing_to_size();
+        let set = crate::ui::tip_unless(
             button(text("set").size(theme::LABEL_SIZE))
                 .style(theme::tool_button)
-                .on_press(size.submitted()),
+                .on_press_maybe(greyed.is_none().then_some(Message::WorkingSizeSet)),
             "Scale the model so its longest side is this long",
+            greyed,
         );
         column![
             size.trailing(set),
             // Scaling is free and changes no voxel, so the only honest thing to
             // show beside it is what the current resolution MEANS at that size.
             // Without this the field reads as a detail control, which it is not.
-            text(&self.detail_advice).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+            text(self.detail_advice()).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
         ]
         .spacing(theme::S2)
         .into()

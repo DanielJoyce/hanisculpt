@@ -546,6 +546,22 @@ mod tests {
         }
     }
 
+    /// What is typed for one plane's picture is not shown under another's.
+    #[test]
+    fn a_number_typed_for_a_picture_is_that_picture_s() {
+        let mut app = app();
+        let mut drawn = Vec::new();
+        for plane in [Plane::Front, Plane::Side] {
+            let message = ReferenceMessage::Loaded(plane, Some(Ok(taken(40, 20))));
+            update(&mut app, Message::Reference(message));
+            update(&mut app, Message::Reference(ReferenceMessage::Editing(plane)));
+            let numbers = crate::ui::numbers_drawn_by(|| drop(app.references_panel()));
+            drawn.push(numbers.iter().map(|number| number.field).collect::<Vec<_>>());
+        }
+        assert!(!drawn[0].is_empty(), "no number of a picture is drawn");
+        assert!(drawn[0].iter().all(|field| !drawn[1].contains(field)), "{drawn:?}");
+    }
+
     /// Issue 774: a picture lined up with the model is so at the new size.
     #[test]
     fn a_new_working_size_scales_the_reference_pictures() {

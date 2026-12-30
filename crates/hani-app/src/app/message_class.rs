@@ -885,6 +885,7 @@ impl Message {
             | Message::WelcomeOnStartupSet(..)
             | Message::Resample(..)
             | Message::WorkingSize(..)
+            | Message::WorkingSizeSet
             | Message::TitleBarDragged
             | Message::TitleBarDoubleClicked
             | Message::WindowMinimise

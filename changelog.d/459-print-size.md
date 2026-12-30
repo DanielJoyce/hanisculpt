@@ -1,4 +1,4 @@
 ### Changed: *Print size* shows the size and takes a unit
 
-*Print size* shows how long the longest side is now, and takes "120 mm" as every
-other number does.
+*Print size* and the line under it follow the body in hand, after a stroke and
+when another is chosen, and the field takes "120 mm" as every other number does.

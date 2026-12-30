@@ -1896,6 +1896,10 @@ pub enum Message {
     /// Scale the model so its longest dimension is that many millimetres.
     /// Free, and buys no detail -- see `Volume::rescale`.
     WorkingSize(f32),
+    /// *set* pressed beside the print size: what is typed in its field is
+    /// entered, as *Enter* does. Read when it is pressed and not when the
+    /// button was drawn, or the digits since would be lost.
+    WorkingSizeSet,
     /// The title bar was pressed: start moving the window. The bar IS the
     /// title bar -- the window is undecorated -- so this is what replaces the
     /// one the compositor would otherwise have drawn.

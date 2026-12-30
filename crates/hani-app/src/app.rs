@@ -852,18 +852,14 @@ pub struct Hani {
     /// 200 mm bust's and scale the brush by forty. See
     /// [`Hani::rescale_radius`].
     model_radius_body: NodeId,
-    /// The longest side of the body in hand, as `detail_advice` says it: worked
-    /// out with it, for the working size's field.
-    pub(crate) longest_mm: f32,
-    /// The cached one-line readout of what the current resolution means.
+    /// The longest side of the body in hand, once something has asked for it:
+    /// [`Hani::longest_mm`].
     ///
-    /// CACHED because computing it reads the body's outermost bricks, and the
-    /// widget tree is rebuilt every frame. Refreshed only when something that changes the
-    /// answer happens -- import, open, resample, resize, re-orient. Sculpting
-    /// moves the model's extent slightly and deliberately does NOT refresh it:
-    /// a millimetre of drift in a readout that exists to answer "is 0.25 mm fine
-    /// enough" changes nothing.
-    pub(crate) detail_advice: String,
+    /// KEPT because working it out reads the body's outermost bricks, and the
+    /// widget tree is rebuilt every frame. Forgotten where the body is
+    /// measured again ([`Hani::refresh_model_radius`]), so a stroke with the
+    /// panel shut does not pay for it.
+    longest_mm: std::cell::OnceCell<f32>,
     /// Stored views on the strip above the viewport, and the state of
     /// scrubbing through them.
     /// What this session has done, for a bug report.
@@ -2504,8 +2500,7 @@ impl Hani {
             sizing: None,
             dynamic_radius: false,
             model_radius: ball_mm,
-            longest_mm: 0.0,
-            detail_advice: String::new(),
+            longest_mm: std::cell::OnceCell::new(),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
             crumbed_status: String::new(),
             said: said::Said::default(),
@@ -2640,7 +2635,6 @@ impl Hani {
         // Under the view's lens as kept, the starting ball framed through
         // it (`app/view_lens.rs`), which publishes the camera.
         app.open_under(view_lens::kept(&app.settings), ball_mm);
-        app.refresh_detail_advice();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty
         // hidden set it was never given.
@@ -4167,6 +4161,10 @@ impl Hani {
             }
             Message::Resample(voxel_size) => self.resample(voxel_size),
             Message::WorkingSize(longest_mm) => self.set_working_size(longest_mm),
+            Message::WorkingSizeSet => {
+                let entered = self.working_size().submitted();
+                return self.update(entered);
+            }
             Message::SpaceMouse(setting) => self.configure_spacemouse(setting),
             Message::SectionToggled(section) => {
                 let open = &mut self.expanded[section as usize];

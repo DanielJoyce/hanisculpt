@@ -58,9 +58,10 @@
 //! draft and leaves the value where it was. Both the slider and a submit
 //! send [`Message::FieldSet`], which clears the draft before the message it
 //! carries is acted on, and a number changed by any other road has no
-//! draft, so none outlives the value it was typed against. `Hani::update` unwraps that message first, before any of the
-//! guards that look at what a message is, so the carried message meets them
-//! exactly as it would have without the wrapper.
+//! draft, so none outlives the value it was typed against. `Hani::update`
+//! unwraps that message first, before any of the guards that look at what a
+//! message is, so the carried message meets them exactly as it would have
+//! without the wrapper.
 //!
 //! A number given an [`Number::on_release`] (one undo entry for a drag, or
 //! one write of a settings file) ends the same way whether it was dragged
@@ -1182,8 +1183,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             let on_change = Rc::clone(&on_change);
             let field =
                 field.on_input(move |typed| Message::FieldEdited(at, Draft { typed, over: value }));
-            entry::Entry::new(field, at, move |typed| {
-                let typed = typed.or(held.as_deref());
+            entry::Entry::new(field, at, held, move |typed| {
                 entered(at, typed, &range, &*on_change, release.as_ref())
             })
             .into()

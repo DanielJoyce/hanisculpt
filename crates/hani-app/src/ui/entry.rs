@@ -26,8 +26,7 @@ use crate::message::Message;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 
-/// What *Enter* sends, given what was typed since the field was drawn, if
-/// anything was.
+/// What *Enter* sends, given what is typed in the field, if anything is.
 type Entered<'a> = Box<dyn Fn(Option<&str>) -> Message + 'a>;
 
 pub(super) struct Entry<'a> {
@@ -35,7 +34,7 @@ pub(super) struct Entry<'a> {
     input: TextInput<'a, Message>,
     field: Field,
     entered: Entered<'a>,
-    /// What was typed since the field was drawn.
+    /// What is typed by now and neither entered nor let go.
     typed: Option<String>,
 }
 
@@ -43,10 +42,11 @@ impl<'a> Entry<'a> {
     pub(super) fn new(
         input: TextInput<'a, Message>,
         field: Field,
+        typed: Option<String>,
         entered: impl Fn(Option<&str>) -> Message + 'a,
     ) -> Self {
         let input = input.on_submit(Message::FieldDropped(field));
-        Self { input, field, entered: Box::new(entered), typed: None }
+        Self { input, field, entered: Box::new(entered), typed }
     }
 }
 
@@ -120,7 +120,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Entry<'_> {
                 *typed.borrow_mut() = Some(draft.typed.clone());
                 Message::FieldEdited(field, draft)
             }
-            Message::FieldDropped(_) => (self.entered)(typed.borrow().as_deref()),
+            Message::FieldDropped(_) => (self.entered)(typed.take().as_deref()),
             message => message,
         });
         self.typed = typed.into_inner();

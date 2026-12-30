@@ -289,6 +289,8 @@ impl Hani {
         self.body_picked();
         self.row_drag = None;
         self.soft_drag.put_the_joins_away();
+        // What was typed for a number of it.
+        self.drafts.drop_all();
         // The setting of a layer that further messages would join.
         self.painting.layers = super::layers::LayersHeld::default();
         // The mask card is keyed on `(body, mask revision)`, and a mask read

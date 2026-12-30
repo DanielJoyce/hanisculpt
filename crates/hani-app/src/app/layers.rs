@@ -644,7 +644,7 @@ impl Hani {
         .align_y(Alignment::Center);
         let opacity = crate::ui::number(
             &self.drafts,
-            Field::of("layer.opacity", meta.id.into()),
+            opacity_field(self.doc.active(), meta.id),
             "Layer opacity",
             meta.opacity,
             0.0..=1.0,
@@ -782,6 +782,12 @@ impl MetalBoxes {
             chrome_live: takes && meta.metal,
         }
     }
+}
+
+/// The field a layer's opacity is typed in. The layers of each body are
+/// numbered from one, so a layer is told by its body too.
+pub(super) fn opacity_field(body: NodeId, layer: LayerId) -> Field {
+    Field::of("layer.opacity", u64::from(body.0) << 32 | u64::from(layer))
 }
 
 /// What a message of the layers would do to the paint's charge, as

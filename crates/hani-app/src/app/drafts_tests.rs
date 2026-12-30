@@ -207,3 +207,90 @@ fn escape_lets_go_of_what_was_typed_in_the_field() {
     assert_eq!(app.drafts.get(GLOBAL), Some("1."), "Escape in one field dropped another's");
     assert_eq!(app.brush.radius, radius);
 }
+
+/// *Enter* again, with nothing typed since, sends nothing again: a number
+/// whose release makes an undo entry would make two.
+#[test]
+fn a_second_enter_sends_nothing_again() {
+    if super::pressing::stands_down("a number typed") {
+        return;
+    }
+    let app = app();
+    let enter = Key::Named(Named::Enter);
+    let keys = [Key::Character("4".into()), enter.clone(), enter];
+    let said = in_the_field(&app).type_keys(&keys, Modifiers::empty());
+    let sets = said.iter().filter(|message| {
+        let Message::FieldSet(_, carried, _) = message else { return false };
+        !matches!(**carried, Message::FieldDropped(_))
+    });
+    assert_eq!(sets.count(), 1, "{said:?}");
+}
+
+/// The fields named `name` that the whole interface draws.
+fn fields_named(app: &Hani, name: &str) -> Vec<Field> {
+    seen(app).iter().map(|drawn| drawn.field).filter(|field| field.name == name).collect()
+}
+
+/// A soft join typed for one row is that row's while the list moves under
+/// it: hidden, the row after it stands in its place, and *Enter* there set
+/// the join of that one. Past sixteen rows they shared a field besides.
+#[test]
+fn a_join_typed_for_a_row_is_that_row_s() {
+    use super::booleans::{BooleanMessage, soft_field};
+    let mut app = all_open(super::test_support::with_ball(6.0));
+    for _ in 0..19 {
+        update(&mut app, Message::BodyDuplicated);
+    }
+    let first = app.doc.nodes()[0].id;
+    update(&mut app, Message::BodySelected(first));
+    let below = BooleanMessage::WithBelow(hani_core::combine::BoolOp::Cut);
+    update(&mut app, Message::Boolean(below));
+    let folder = app.doc.nodes()[0].id;
+    let bodies = app.doc.nodes().iter().filter(|node| node.is_body());
+    for body in bodies.map(|node| node.id).collect::<Vec<_>>() {
+        app.doc.move_to_folder(body, Some(folder));
+    }
+    update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+    let joins = |app: &Hani| -> Vec<Field> {
+        app.doc.operands(folder).iter().skip(1).map(|(row, _)| soft_field(*row)).collect()
+    };
+    let before = joins(&app);
+    assert!(before.len() > 16, "{} rows", before.len());
+    assert_eq!(fields_named(&app, "boolean.soft"), before);
+    let row = app.doc.operands(folder)[1].0;
+    update(&mut app, typed_in(before[0], "3", 0.0));
+    update(&mut app, Message::BodyVisibilityToggled(row));
+    assert_eq!(fields_named(&app, "boolean.soft"), before[1..]);
+    update(&mut app, Message::Frame);
+    assert!(app.drafts.is_empty(), "typed for a row that is not drawn");
+}
+
+/// An opacity typed for one body's layer is not shown under another body's,
+/// whose layers have the same numbers, nor under another layer.
+#[test]
+fn an_opacity_typed_for_a_layer_is_that_layer_s() {
+    use crate::message::LayersMessage;
+    let mut app = all_open(app());
+    let ball = app.doc.active();
+    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    let cube = app.doc.active();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    let mut fields = Vec::new();
+    for body in [ball, cube] {
+        update(&mut app, Message::BodySelected(body));
+        for _ in 0..2 {
+            update(&mut app, Message::Layers(LayersMessage::Added));
+            let mut drawn = Vec::new();
+            for tab in DockTab::ALL {
+                update(&mut app, Message::DockTabChosen(tab));
+                drawn.extend(fields_named(&app, "layer.opacity"));
+            }
+            assert!(!drawn.is_empty(), "no layer's opacity is drawn");
+            fields.push(drawn[0]);
+        }
+    }
+    let all = fields.len();
+    fields.sort();
+    fields.dedup();
+    assert_eq!(fields.len(), all, "two layers share a field: {fields:?}");
+}
