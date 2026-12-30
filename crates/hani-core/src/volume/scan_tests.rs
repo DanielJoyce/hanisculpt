@@ -11,7 +11,7 @@ use proptest::prelude::*;
 
 use super::apron_straddles_zero;
 use crate::brick::{APRON_HALO, BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
-use crate::mesh::MeshScratch;
+use crate::mesh::{BrickMesh, MeshScratch};
 use crate::testing::float_in;
 use crate::volume::Volume;
 
@@ -67,6 +67,27 @@ fn no_empty_brick_round_the_starting_ball_is_gathered() {
     let mut volume = Volume::new(0.25);
     volume.seed_sphere(Vec3::ZERO, 30.0);
     assert_eq!(gathered_for_nothing(&mut volume), (552, 0));
+}
+
+/// A hollow of one voxel at exactly nought in the solid is meshed: nought is
+/// not negative to the mesher, so there is a surface round it, and the gate
+/// before the mesher let it go by (issue 643).
+#[test]
+fn a_voxel_at_nought_in_the_solid_is_meshed() {
+    let mut volume = Volume::new(1.0);
+    for index in 0..27 {
+        let at = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
+        volume.insert_brick(BrickCoord(at), Brick::Uniform(INSIDE));
+    }
+    write(&mut volume, IVec3::splat(7), INSIDE, 0.0);
+    let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
+    volume.mesh_brick(BrickCoord::new(0, 0, 0), &mut scratch, &mut mesh);
+    let mut asked = BrickMesh::default();
+    let coord = BrickCoord::new(0, 0, 0);
+    crate::mesh::mesh_apron(&scratch.apron, coord, 1.0, &mut scratch.surface_nets, &mut asked);
+    // A vertex in each cell round the voxel, and a quad for each edge from it.
+    assert_eq!((asked.vertices.len(), asked.triangle_count()), (8, 12));
+    assert_eq!((&mesh.vertices, &mesh.indices), (&asked.vertices, &asked.indices));
 }
 
 proptest! {
