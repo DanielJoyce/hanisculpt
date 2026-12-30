@@ -498,6 +498,23 @@ fn by_itself(one: &OneSide, volume: &Volume, voxel: IVec3) -> u8 {
 }
 
 proptest! {
+    /// What the mask's brush says of all the points about one is so of each.
+    #[test]
+    fn a_ball_says_of_many_points_what_it_says_of_each(
+        at in prop::array::uniform3(float_in(-3.0..=3.0)),
+        way in prop::array::uniform3(float_in(-1.0..=1.0)),
+        round in float_in(0.0..=1.5),
+        times in float_in(1.0..=2.0),
+    ) {
+        let ball = Ball { centre: Vec3::new(0.3, 0.1, -0.2), radius: 1.5 };
+        let (at, way) = (Vec3::from(at), Vec3::from(way).clamp_length_max(1.0));
+        if let Some(all) = ball.within_all(at, round, times) {
+            prop_assert_eq!(ball.within(at + way * round, times), all);
+        }
+    }
+}
+
+proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
     /// A brick at a time is a voxel at a time: across the faces of bricks,

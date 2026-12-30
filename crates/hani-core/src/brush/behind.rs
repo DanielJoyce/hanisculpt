@@ -42,7 +42,7 @@ use rayon::prelude::*;
 
 use self::kept::{Asked, Backs, Kept, READ};
 use self::reached::Cells;
-use super::facing::Side;
+use super::facing::{A_SLOPE, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::paint::field::{PaintField, bricks_between, can_hold_paint};
 use crate::paint::mirror::{Alike, VoxelFlip};
@@ -87,8 +87,6 @@ fn back_to_back(cosine: f32, bends: f32) -> f32 {
 /// One voxel's answer: its top bit is whether the stamp reaches it, and the
 /// rest how much of it is not behind the stamp's side.
 type Mark = u8;
-#[cfg(test)]
-pub(crate) static ORACLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const REACHED: Mark = 0x80;
 const CLEAR: Mark = 0x7f;
 
@@ -244,95 +242,11 @@ impl<W: Within> Under<'_, W> {
             self.anything_to_ask(sides).then(|| Arc::new(self.all_marks(&field, sides, kept)));
         let (flip, from) = (self.flip, self.from);
         known.push(Known { flip, from, sides: sides.to_vec(), marks: marks.clone() });
-        let new = marks.map(|marks| Behind { marks, of: None });
-        #[cfg(test)]
-        if std::env::var_os("ORACLE").is_some() {
-            use super::behind_old as old;
-            let within = |at: Vec3, times: f32| self.within.within(at, times);
-            let was = old::Under {
-                volume: self.volume,
-                flip: self.flip,
-                bricks: self.bricks,
-                from: self.from,
-                lo: self.lo,
-                hi: self.hi,
-                within,
-            }
-            .behind(sides, &mut old::Twins::default());
-            for (coord, lo, hi) in self.bricks {
-                for z in lo.z..=hi.z {
-                    for y in lo.y..=hi.y {
-                        for x in lo.x..=hi.x {
-                            let _ = coord;
-                            if !old::same(&new, &was, IVec3::new(x, y, z)) {
-                                let voxel = IVec3::new(x, y, z);
-                                let at = self.asked(voxel).as_vec3() * self.volume.voxel_size();
-                                let own = self.volume.brick(*coord).unwrap();
-                                let index = {
-                                    let l = voxel - coord.origin();
-                                    brick_index(l.x as usize, l.y as usize, l.z as usize)
-                                };
-                                let slope =
-                                    self.asked_slope(self.volume.slope_in(own, voxel, index));
-                                {
-                                    let field =
-                                        Field::over(self.volume, self.flip, self.lo, self.hi);
-                                    let foot = crate::surface::foot_of(
-                                        voxel,
-                                        own_value(own, index),
-                                        slope,
-                                    )
-                                    .unwrap();
-                                    let which = field.which(foot.at, foot.normal);
-                                    eprintln!(
-                                        "field {}..{} foot {foot:?} which {which:?}",
-                                        field.lo, field.hi
-                                    );
-                                    let of = match which {
-                                        kept::Which::Cell(c) => field.foot_in(c),
-                                        _ => None,
-                                    };
-                                    for f in [Some(foot), of].into_iter().flatten() {
-                                        eprintln!("  line from {f:?}: {:?}", field.line_in(f));
-                                    }
-                                    let fresh = Some(Behind {
-                                        marks: Arc::new(self.all_marks(
-                                            &field,
-                                            sides,
-                                            &mut Kept::default(),
-                                        )),
-                                        of: None,
-                                    });
-                                    eprintln!("fresh {:?}", fresh.map(|n| n.mark(voxel)));
-                                }
-                                panic!(
-                                    "ORACLE {voxel} of {coord:?} {lo}..{hi} box {}..{} flip {} new {:?} was {:?} within {} {} slope {slope} len {} value {} takes {:?} opposed {} sides {sides:?}",
-                                    self.lo,
-                                    self.hi,
-                                    self.flip.is_some(),
-                                    new.as_ref().map(|n| n.mark(voxel)),
-                                    was.as_ref().map(|n| n.mark(voxel)),
-                                    self.within.within(at, 1.0),
-                                    self.within.within(at, BEYOND),
-                                    slope.length(),
-                                    own_value(own, index),
-                                    sides.iter().map(|s| s.takes(slope)).collect::<Vec<_>>(),
-                                    opposed(sides, slope, slope.length())
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            ORACLED.fetch_add(usize::from(new.is_some()), Relaxed);
-        }
-        new
+        marks.map(|marks| Behind { marks, of: None })
     }
 
     fn all_marks(&self, field: &Field<'_>, sides: &[Side], kept: &mut Kept) -> Marks {
-        let t0 = web_time::Instant::now();
         let reached = self.reached(field, kept);
-        let t1 = t0.elapsed();
         let coords = || self.bricks.iter().map(|(coord, ..)| *coord);
         let mut backs = kept.take(self.volume, self.flip, coords());
         let marked = |(at, backs): (&(BrickCoord, IVec3, IVec3), &mut Backs)| {
@@ -344,11 +258,7 @@ impl<W: Within> Under<'_, W> {
             let each = self.bricks.par_iter().zip(&mut backs).filter_map(marked);
             each.collect::<Vec<_>>().into_iter().collect()
         };
-        let t2 = t0.elapsed();
         kept.put(self.flip, coords().zip(backs));
-        if std::env::var_os("T839").is_some() {
-            eprintln!("  reached {t1:?}, marks {:?}, put {:?}", t2 - t1, t0.elapsed() - t2);
-        }
         marks
     }
 
@@ -473,7 +383,7 @@ impl<W: Within> Under<'_, W> {
             // It faces no way: a voxel of a thin wall that both its sides are
             // drawn from.
             let length = slope.length();
-            if length < super::facing::A_SLOPE {
+            if length < A_SLOPE {
                 backs.silence(index);
                 return;
             }
@@ -512,7 +422,7 @@ impl<W: Within> Under<'_, W> {
 
 impl Behind {
     #[inline]
-    pub(crate) fn mark(&self, voxel: IVec3) -> Mark {
+    fn mark(&self, voxel: IVec3) -> Mark {
         let voxel = self.of.map_or(voxel, |of| of.source(voxel));
         let coord = BrickCoord::containing(voxel);
         let place = self.marks.over.place(coord);

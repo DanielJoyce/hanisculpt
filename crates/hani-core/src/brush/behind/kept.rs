@@ -213,7 +213,7 @@ fn nearest(cells: impl Iterator<Item = Near>, reached: &Cells) -> Option<(usize,
 impl Which {
     /// The cell, and whether it is one of `reached`.
     #[inline]
-    fn of(&self, reached: &Cells) -> Option<(IVec3, bool)> {
+    pub(super) fn of(&self, reached: &Cells) -> Option<(IVec3, bool)> {
         match self {
             Which::None => None,
             Which::Cell(cell) => Some((*cell, reached.has(*cell))),
@@ -275,10 +275,10 @@ impl Backs {
         index: usize,
         asked: &Asked,
     ) -> Option<(By, bool)> {
-        if self.places()[index] == UNASKED {
-            if let Some(by) = self.find(field, reached, index, asked) {
-                return Some(by);
-            }
+        if self.places()[index] == UNASKED
+            && let Some(by) = self.find(field, reached, index, asked)
+        {
+            return Some(by);
         }
         let place = self.places()[index];
         if place & TIED != 0 {
@@ -415,7 +415,7 @@ const ENDS: [f32; 2] = [0.0, 0.5];
 impl Field<'_> {
     /// The line in from `foot`, until it is out of the form or of the stamp's
     /// box.
-    pub(super) fn line_in(&self, foot: Foot) -> Line {
+    fn line_in(&self, foot: Foot) -> Line {
         // By what the field says is free of a surface, but never less than a
         // quarter.
         let mut gone = BEGIN;
