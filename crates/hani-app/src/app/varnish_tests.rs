@@ -383,6 +383,9 @@ fn a_decal_is_drawn_as_it_will_be_laid() {
                 finish: Finish::Matte,
                 ..hani_core::paint::stroke::Pigment::default()
             };
+            // Not under the whole mask of the line above.
+            let open = strongest_drawn(&mut app, 0);
+            assert!(open > 0.8, "{open} with the mask gone");
             app.doc.active_volume_mut().coat(matte);
             let kept = strongest_drawn(&mut app, 160);
             assert_eq!(kept, 0.0, "drawn where the matte stays");
