@@ -149,6 +149,8 @@ impl Hani {
     pub(super) fn page_hidden(&mut self) -> Task<Message> {
         let paid = self.flush_settings();
         self.warn_if_unsaved();
+        // This message ends here (`Hani::update_once`).
+        self.say_a_body_went();
         paid
     }
 
@@ -270,6 +272,8 @@ impl Hani {
         let (_, paid) = self.replace_document(|_| doc.into());
         // An answer that let the document go was about the one that went.
         self.let_go = None;
+        // A deleted body the gesture just ended let go was that one's too.
+        self.let_a_body_go = false;
         // And so was what it is kept as, and a question about its name.
         self.shelf.another_document();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");

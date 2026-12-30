@@ -200,8 +200,9 @@ impl Hani {
             return;
         }
         // The layers the coat added, which is all undoing it takes out.
-        self.status = format!("laid a {name}");
-        self.push_layers_entry(body, before, None);
+        let done = format!("laid a {name}");
+        self.status = done.clone();
+        self.push_layers_entry(body, before, None, &done);
         self.remesh_dirty();
     }
 

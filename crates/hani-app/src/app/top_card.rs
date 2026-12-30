@@ -156,16 +156,19 @@ impl Hani {
                 self.shelf_escaped();
             }
             Some(TopCard::Preferences) => self.preferences = false,
+            // These hold what was typed or drawn, and stay; and what is under
+            // them is not what Escape was pressed at.
+            Some(TopCard::Designer | TopCard::BugReport) => {}
             Some(
                 TopCard::Confirm
-                | TopCard::Designer
                 | TopCard::Delete
                 | TopCard::Merge
                 | TopCard::Split
-                | TopCard::BugReport
                 | TopCard::Orient,
             )
-            | None => return self.update(Message::MenuClosed),
+            | None => {
+                return self.update(Message::MenuClosed);
+            }
         }
         Task::none()
     }

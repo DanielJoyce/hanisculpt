@@ -206,6 +206,16 @@ registry! {
         range: crate::camera::FOV_DEGREES,
     }
 
+    /// How far a mask drawn as a shape fades either side of its edge, in
+    /// voxels. `app/sketch_mask.rs`.
+    MASK_FEATHER: f32 = {
+        file: SETTINGS,
+        key: "mask.feather",
+        default: crate::app::HALFSPACE_FEATHER_VOXELS,
+        // From one, under which the core makes no narrower an edge.
+        range: 1.0..=20.0,
+    }
+
     /// Whether the mask's brush goes through thin parts, and not only over the
     /// side it is pressed on. `app/sketch_mask.rs`.
     MASK_THROUGH: bool = {

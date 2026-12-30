@@ -405,12 +405,11 @@ impl Hani {
         if commit {
             self.gizmo_baked = None;
             let base = self.gizmo_base.take().expect("checked just above");
-            let before = self.history.stats();
             let mut changes = vec![hani_core::Change::WholeVolume { body, volume: base }];
             // The body's symmetry goes with it. See `app/symmetry_frame.rs`.
             changes.extend(self.move_frames(&[body], gizmo.placement));
-            self.history.push(hani_core::Entry::new(changes));
-            self.record_history(before);
+            let name = format!("moved {}", self.body_name(body));
+            self.commit(hani_core::Entry::new(changes), name);
             return;
         }
 
