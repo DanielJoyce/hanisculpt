@@ -201,7 +201,7 @@ impl Hani {
                 FLOW_RANGE,
                 |flow| Message::Airbrush(AirbrushMessage::Flow(flow)),
             )
-            .shown(format!("{:.2} /s", airbrush.flow))
+            .unit(" /s")
             .tip("Coats a second at the middle of the spot"),
             checkbox(airbrush.overspray)
                 .label("Overspray")

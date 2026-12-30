@@ -147,7 +147,7 @@ fn a_card_and_the_menu_buttons_keep_their_presses() {
     press(&mut app, "BRUSHES");
     assert!(app.studio.popup.is_some(), "a press on the palette's heading put it away");
     let mut app = with(Up::CubeMenu);
-    press(&mut app, "move it to");
+    press(&mut app, "FRONT FACE");
     assert!(app.cube_menu.is_some(), "a press on the cube's menu put it away");
 
     let mut app = with(Up::FileMenu);
