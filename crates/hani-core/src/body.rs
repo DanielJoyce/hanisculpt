@@ -1376,7 +1376,8 @@ impl Document {
     /// Take the box of each body whose bricks changed since the last time: a
     /// walk of its brick map, 0.26 ms at 72,084 bricks (measured, a release
     /// build). For [`Document::measured_bounds`]; asked after a remesh, not for
-    /// each stamp.
+    /// each stamp. A brick changed since is seen once [`Document::take_dirty`]
+    /// has handed it over, and not before.
     pub fn measure(&mut self) {
         for data in self.nodes.iter_mut().filter_map(|node| node.body.as_mut()) {
             if data.cache.changed {

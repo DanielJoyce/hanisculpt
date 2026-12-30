@@ -103,7 +103,7 @@ impl Hani {
     /// harmless when the eye is even further away, which is true of the camera
     /// alone and false of the two derived quantities above.
     ///
-    /// It is [`Document::world_bounds`] and not the active body, because a user
+    /// It is [`Document::measured_bounds`] and not the active body, because a user
     /// panning across a two body document is doing something reasonable and
     /// must not be fenced into whichever one happens to be selected.
     ///
@@ -1004,6 +1004,7 @@ mod free_camera_tests {
             assert!(near(held, read), "{held} mm worked on and {read} read");
             assert!(app.camera.target.distance(opened.camera.target) < 1.0e-2);
             assert!(near(opened.camera.distance, app.camera.distance));
+            assert!(app.camera.distance <= app.camera.max_distance(), "past the zoom's end");
         }
     }
 
