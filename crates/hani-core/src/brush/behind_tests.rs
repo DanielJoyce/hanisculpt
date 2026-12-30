@@ -748,10 +748,16 @@ fn what_is_kept_is_not_of_another_stamps_box() {
         let lean = Quat::from_rotation_y(0.3) * at;
         slab(lean, Vec3::new(1.5, 6.0, 2.0))
     };
-    // The last says less than how far off it is, as a stretched form does: a voxel's
-    // foot is further from it, and more often past the box.
-    let shapes: [&(dyn Fn(Vec3) -> f32 + Sync); 4] =
-        [&bar, &tipped, &|at| over(crumpled, at).abs() - 0.6, &|at| tipped(at) * 0.6];
+    // Two faces that meet at 40 degrees: back to back if the form bends there and
+    // not if it is flat, which is read well to the side of the line in.
+    let wedge = |at: Vec3| {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        (at.x.abs() * cos - (at.z + 3.0) * sin).max(at.z - 4.0)
+    };
+    // The fourth says less than how far off it is, as a stretched form does: a
+    // voxel's foot is further from it, and more often past the box.
+    let shapes: [&(dyn Fn(Vec3) -> f32 + Sync); 5] =
+        [&bar, &tipped, &|at| over(crumpled, at).abs() - 0.6, &|at| tipped(at) * 0.6, &wedge];
     let mut seed = 5_u32;
     let mut roll = |most: i32| {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

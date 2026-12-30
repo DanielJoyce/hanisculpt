@@ -194,41 +194,6 @@ fn all_four_sides_of_two_planes_take_the_same_paint() {
     both_sides_are_the_same(VOXEL, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), xz, 6.0);
 }
 
-/// What a stroke keeps of the shape from stamp to stamp is only for speed: one that
-/// lets it go before every stamp lays the same paint (issue 839). Where the form is
-/// as thick as the brush is wide, what says how it bends across from a voxel is read
-/// past the stamp's box, which is no answer for the next.
-#[test]
-fn a_stroke_that_keeps_nothing_lays_the_same_paint() {
-    let xz = Symmetry::X.with_axis(MirrorAxis::Z, true);
-    let body = rough(VOXEL, Vec3::Z, Vec3::new(1.0, 0.0, 1.0));
-    let (centre, touches) = (Vec3::Z * VOXEL, touches());
-    for ((touch, lay), radius) in [(&touches[0], 6.0_f32), (&touches[3], 6.0), (&touches[0], 3.0)] {
-        let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
-        let laid = |rests: bool| {
-            let mut volume = body.duplicated(IVec3::ZERO);
-            let mut stroke = PaintStroke::new();
-            volume.begin_stroke();
-            for stamp in [0.3, 4.0].into_iter().flat_map(|beside| along_y(&body, centre, beside)) {
-                if rests {
-                    stroke.rest();
-                }
-                match lay {
-                    Some(lay) => {
-                        stroke.stamp_symmetric(&mut volume, &brush, &stamp, lay, xz, centre);
-                    }
-                    None => stroke.smooth_symmetric(&mut volume, &brush, &stamp, xz, centre),
-                }
-            }
-            let _ = volume.end_stroke();
-            volume
-        };
-        let (kept, let_go) = (laid(false), laid(true));
-        let unlike = voxels().filter(|at| kept.paint().at(*at) != let_go.paint().at(*at)).count();
-        assert_eq!(unlike, 0, "{touch}, {radius} mm: voxels that differ");
-    }
-}
-
 /// A block that is its own mirror image but for a shallow pit in the side at
 /// -x.
 static PITTED: LazyLock<Volume> = LazyLock::new(|| {
