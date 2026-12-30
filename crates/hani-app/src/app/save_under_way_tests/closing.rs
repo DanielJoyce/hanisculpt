@@ -27,7 +27,7 @@ pub(super) fn until_the_card(it: &mut Running) {
     assert_eq!(it.app.next_due(), Some(since + PATIENCE), "nothing wakes the window for it");
     update(&mut it.app, Message::Wake);
     assert!(!it.app.offers_to_go_on(), "offered at once");
-    it.app.saves.waits = SaveWaits::Since(since - PATIENCE);
+    it.app.saves.waits = SaveWaits::Since(hani_core::testing::ago(PATIENCE));
     update(&mut it.app, Message::Wake);
     assert!(it.app.offers_to_go_on() && it.app.modal_open(), "nothing was offered");
 }
@@ -40,7 +40,7 @@ fn until_it_is_read(it: &mut Running) {
     assert_eq!(it.app.next_due(), Some(up + READING), "nothing draws the button live");
     update(&mut it.app, Message::Wake);
     assert_eq!(it.app.saves.waits, SaveWaits::Offered(up), "live at once");
-    it.app.saves.waits = SaveWaits::Offered(up - READING);
+    it.app.saves.waits = SaveWaits::Offered(hani_core::testing::ago(READING));
     update(&mut it.app, Message::Wake);
     assert_eq!(it.app.saves.waits, SaveWaits::Answerable);
     assert!(it.app.offers_to_go_on());

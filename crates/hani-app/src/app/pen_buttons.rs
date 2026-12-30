@@ -417,7 +417,7 @@ mod tests {
         drop(app.view());
 
         // Dark on release, once the moment a tap is lit for has passed.
-        let long_ago = Instant::now() - super::super::BUTTON_LIT * 2;
+        let long_ago = hani_core::testing::ago(super::super::BUTTON_LIT * 2);
         for tried in &mut app.pen_buttons.tried {
             tried.1 = long_ago;
         }

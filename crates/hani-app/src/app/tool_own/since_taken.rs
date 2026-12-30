@@ -15,8 +15,10 @@
 //! numbers from then on, and those are compared with what they were when
 //! they came to hand. What the application changes and not the person is
 //! changed here as well: every size when the model is scaled
-//! ([`Hani::sizes_kept`]), and what a file opened sets
-//! ([`Hani::numbers_set_by_a_file`]).
+//! ([`Hani::sizes_kept`]), what a file opened sets
+//! ([`Hani::size_set_by_a_file`]), and what a tool not in hand starts
+//! with over another document ([`Hani::tools_start_afresh`]), which is not
+//! known until it is brought out there.
 //!
 //! What the kept brush **said** of them is noted with them. A brush whose
 //! file says another size since, read again or restored, is not in hand at
@@ -32,8 +34,10 @@ pub(super) struct First {
     pub owner: Owner,
     /// Whether it is of a part over the brush, whose own are kept under it.
     part: bool,
-    pub radius: f32,
-    pub strength: f32,
+    /// Its size and its strength then: none where it has not had one in hand
+    /// since the document was put here, and so has none of its own yet.
+    pub radius: Option<f32>,
+    pub strength: Option<f32>,
     /// The size and the strength the kept brush said then, which these
     /// stand for.
     said: (Option<f32>, Option<f32>),
@@ -71,14 +75,25 @@ impl Hani {
     pub(super) fn note_the_first(&mut self) {
         let owners = self.brush_owners();
         for owner in [owners.radius, owners.strength] {
+            // Over another document, once it has them there.
+            let (own, of) = (self.own(owner), self.owned.of);
+            let put_away = self.owned.has_kept(owner);
+            for first in self.owned.first.iter_mut().filter(|first| first.owner == owner) {
+                if put_away || of.radius == owner {
+                    first.radius.get_or_insert(own.radius);
+                }
+                if put_away || of.strength == owner {
+                    first.strength.get_or_insert(own.strength);
+                }
+            }
             if self.first(owner).is_none() {
                 let (own, (size, strength)) = (self.own(owner), self.kept_says());
                 let is = |size: &f32| !differ(self.fitted(*size), self.fitted(own.radius));
                 self.owned.first.push(First {
                     owner,
                     part: self.part_over_a_brush(),
-                    radius: own.radius,
-                    strength: own.strength,
+                    radius: Some(own.radius),
+                    strength: Some(own.strength),
                     said: (size.filter(is), strength.filter(|says| !differ(*says, own.strength))),
                 });
             }
@@ -118,15 +133,12 @@ impl Hani {
         }
     }
 
-    /// The live size and strength set by a file opened, and not by hand.
-    pub(in crate::app) fn numbers_set_by_a_file(&mut self) {
+    /// The live size set by a file opened, and not by hand.
+    pub(in crate::app) fn size_set_by_a_file(&mut self) {
         let (of, live) = (self.owned.of, self.brush);
         for first in &mut self.owned.first {
             if first.owner == of.radius {
-                first.radius = live.radius;
-            }
-            if first.owner == of.strength {
-                first.strength = live.strength;
+                first.radius = Some(live.radius);
             }
         }
         self.note_the_first();
@@ -138,7 +150,7 @@ impl Hani {
     pub(super) fn first_is_fitted(&mut self, owner: Owner) {
         let (least, most) = (MIN_RADIUS_MM, self.max_radius());
         for first in self.owned.first.iter_mut().filter(|first| first.owner == owner) {
-            first.radius = first.radius.clamp(least, most);
+            first.radius = first.radius.map(|radius| radius.clamp(least, most));
         }
     }
 
@@ -149,7 +161,9 @@ impl Hani {
         let owner = self.brush_owners().radius;
         self.first(owner).is_some_and(|first| {
             (says.is_some() && says != first.said.0)
-                || differ(self.fitted(first.radius), self.fitted(self.own(owner).radius))
+                || first.radius.is_some_and(|radius| {
+                    differ(self.fitted(radius), self.fitted(self.own(owner).radius))
+                })
         })
     }
 
@@ -158,7 +172,7 @@ impl Hani {
         let owner = self.brush_owners().strength;
         self.first(owner).is_some_and(|first| {
             (says.is_some() && says != first.said.1)
-                || differ(first.strength, self.own(owner).strength)
+                || first.strength.is_some_and(|was| differ(was, self.own(owner).strength))
         })
     }
 
@@ -181,12 +195,13 @@ impl Hani {
         take_up(self);
         let (owners, part) = (self.brush_owners(), self.part_over_a_brush());
         let of = |owner| was.iter().find(|first| first.owner == owner && first.part == part);
-        if let Some(first) = of(owners.radius).filter(|_| !says.0) {
-            let radius = self.fitted(first.radius);
+        if let Some(radius) = of(owners.radius).and_then(|first| first.radius).filter(|_| !says.0) {
+            let radius = self.fitted(radius);
             self.set_own(owners.radius, |own| own.radius = radius);
         }
-        if let Some(first) = of(owners.strength).filter(|_| !says.1) {
-            self.set_own(owners.strength, |own| own.strength = first.strength);
+        let strength = of(owners.strength).and_then(|first| first.strength);
+        if let Some(strength) = strength.filter(|_| !says.1) {
+            self.set_own(owners.strength, |own| own.strength = strength);
         }
         self.numbers_taken_up();
         if let Some(under) = under.filter(|_| self.inserting()) {

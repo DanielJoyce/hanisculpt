@@ -12,6 +12,8 @@
 // in `clippy.toml`); anything else that prints on purpose, such as the skip
 // in `testing.rs`, carries an `expect` with its reason.
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+// A moment less a length of time can stop the program (issue 309).
+#![deny(clippy::unchecked_time_subtraction)]
 
 // A metallic paint's flakes, the shader's hash in Rust. See `flakes.rs`.
 pub mod flakes;

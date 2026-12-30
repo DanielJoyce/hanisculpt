@@ -2,7 +2,7 @@
 
 //! What the application keeps that names a row, a layer or a point of the
 //! document, held past the thing it names (issues 360, 584, 346, 339 and
-//! 364).
+//! 364), and the tools' own sizes, which were for the model that went (579).
 //!
 //! The rows of every document are numbered from one, so a name kept past its
 //! document names a row of the next one. Each rule here is held on every
@@ -12,7 +12,7 @@
 use glam::{Vec2, Vec3};
 use hani_core::paint::layers::Blend;
 use hani_core::solid::Form;
-use hani_core::{BrushKind, Facing, NodeId, PrimitiveKind, Volume};
+use hani_core::{BrushKind, Facing, FalloffCurve, NodeId, PrimitiveKind, Volume};
 
 use super::adding::{Insert, PLACED};
 use super::booleans::BooleanMessage;
@@ -67,9 +67,11 @@ fn kept(name: &str) -> Kept {
 
 impl Road {
     /// The road taken with nothing unsaved. An import over more bodies than
-    /// one asks all the same, and is told to go on.
+    /// one asks all the same, as every road does over a stroke under way,
+    /// and is told to go on.
     fn take(self, app: &mut Hani, kept: &Kept) {
         app.unsaved = false;
+        let asks = self == Road::Import || app.has_a_body_in_hand();
         let documents = app.documents;
         let path = kept.path.clone();
         let message = match self {
@@ -93,11 +95,12 @@ impl Road {
                 let mut read = imported_with(None);
                 read.volume.seed_sphere(Vec3::ZERO, 6.0);
                 read.volume.mark_everything_dirty();
+                read.report.longest_mm = 12.0;
                 Message::ImportLoaded(ImportPayload::new(Ok(read)))
             }
         };
         update(app, message);
-        if self == Road::Import && app.confirm.is_some() {
+        if asks && app.confirm.is_some() {
             update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
         }
         assert!(app.confirm.is_none(), "{self:?}: a card asked");
@@ -1265,7 +1268,7 @@ fn the_brush_under_a_part_let_go_comes_back() {
         assert_eq!((brush.2, brush.3, brush.4), (0.4, 0.7, false));
         let what = what(&app);
         update(&mut app, Message::Add(AddMessage::Chosen(Some(what))));
-        assert_eq!((app.studio.plateau, app.studio.dabs), (0.0, 0.0), "a part takes neither");
+        assert_eq!(app.studio.dabs, 0.0, "a part takes no dabs");
         (app, brush)
     };
     // The radius is held to what the document in place allows, and an import
@@ -1289,6 +1292,128 @@ fn the_brush_under_a_part_let_go_comes_back() {
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
         assert!(!app.on_the_bench() && !app.inserting(), "{which}");
         assert_eq!(set(&app), brush, "{which}: back from the bench");
+    }
+}
+
+/// A tool by its name, and how it is taken up.
+type Tooled = (&'static str, fn(&mut Hani));
+
+/// The tools of the test below, each taken up by the messages a person's
+/// clicks send, over whatever was in hand.
+const TOOLS: [Tooled; 5] = [
+    ("Draw", |app| take_a_brush(app, BrushKind::Draw)),
+    ("Smooth", |app| take_a_brush(app, BrushKind::Smooth)),
+    ("Move", |app| {
+        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::RailChosen(Rail::Move));
+    }),
+    ("the mask", |app| {
+        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::RailChosen(Rail::Mask));
+    }),
+    ("the paint brush", |app| update(app, Message::WorkspaceChosen(Workspace::Paint))),
+];
+
+fn take_a_brush(app: &mut Hani, kind: BrushKind) {
+    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(app, Message::RailChosen(Rail::Brush));
+    update(app, Message::BrushKindChanged(kind));
+}
+
+/// Another document starts every tool but the one in hand afresh: at the size
+/// and falloff in hand, and its kind's own strength, as at the start of a run
+/// (issue 579). What the tools were left at over a large model was brought out
+/// over a small one. With each tool in hand at the swap in turn, on every
+/// road; and with the workbench gone to and left, which is no other document,
+/// each tool is as it was. Smooth put by under Move, which is the palette's
+/// Smooth still, keeps its falloff: see
+/// [`a_brush_put_by_keeps_its_cross_section_over_another_document`].
+#[test]
+fn the_tools_numbers_go_with_their_document() {
+    let kept = kept("579-tools");
+    let falloffs = [
+        FalloffCurve::Sharp,
+        FalloffCurve::Wide,
+        FalloffCurve::Linear,
+        FalloffCurve::Sharp,
+        FalloffCurve::Wide,
+    ];
+    let set_up = |last: usize| {
+        let mut app = with_ball(8.0);
+        // The one in hand at the swap last.
+        for at in (0..TOOLS.len()).map(|step| (last + 1 + step) % TOOLS.len()) {
+            TOOLS[at].1(&mut app);
+            update(&mut app, Message::BrushRadiusChanged(1.0 + at as f32 * 0.5));
+            update(&mut app, Message::BrushStrengthChanged(0.11 + at as f32 * 0.02));
+            update(&mut app, Message::FalloffChanged(falloffs[at]));
+        }
+        app
+    };
+    let numbers = |app: &Hani| (app.brush.radius, app.brush.falloff, app.brush.strength);
+    // One tool in hand at the swap on every road, and every tool on one.
+    let ways = (0..ROADS.len()).map(|at| (ROADS[at], at % TOOLS.len()));
+    let ways = ways.chain((0..TOOLS.len()).map(|last| (Road::Open, last)));
+    for (road, last) in ways {
+        let (held, _) = TOOLS[last];
+        for (at, (tool, take_up)) in TOOLS.iter().enumerate().filter(|(at, _)| *at != last) {
+            let mut app = set_up(last);
+            road.take(&mut app, &kept);
+            let (radius, falloff, _) = numbers(&app);
+            assert_eq!(falloff, falloffs[last], "{road:?}: {held} was in hand, and lost its own");
+            take_up(&mut app);
+            let (size, curve, strength) = numbers(&app);
+            let said = format!("{road:?} with {held} in hand: {tool}");
+            // Draw is taken up over the brush the rail brings back.
+            let over_smooth = ["Draw", "Smooth"].contains(tool)
+                && ["Move", "the mask", "the paint brush"].contains(&held);
+            let falloff = if over_smooth { falloffs[1] } else { falloff };
+            assert_eq!((size, curve), (radius, falloff), "{said}");
+            assert_ne!(strength, 0.11 + at as f32 * 0.02, "{said} kept its strength");
+        }
+    }
+    let mut app = set_up(0);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    for (at, (tool, take_up)) in TOOLS.iter().enumerate() {
+        take_up(&mut app);
+        let left = (1.0 + at as f32 * 0.5, falloffs[at], 0.11 + at as f32 * 0.02);
+        assert_eq!(numbers(&app), left, "{tool}, back from the workbench");
+    }
+}
+
+/// A file opened in the middle of a stroke: the stroke ends on the document it
+/// was on, with the numbers it had, and the tools start afresh over the next.
+/// The brush in hand is one kept, changed, and a part is in hand over it.
+#[test]
+fn a_file_opened_in_the_middle_of_a_stroke_starts_the_tools_afresh() {
+    let kept = kept("579-stroke");
+    for part in [None, Some(Insert::Shape(Form::Ball))] {
+        let mut app = with_ball(8.0);
+        take_a_brush(&mut app, BrushKind::Smooth);
+        update(&mut app, Message::BrushRadiusChanged(3.5));
+        let at = |app: &Hani| {
+            let brushes = app.studio.presets.palette();
+            brushes.iter().position(|(brush, _)| brush.name == "Clay").expect("Clay")
+        };
+        let clay = at(&app);
+        update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay)));
+        update(&mut app, Message::BrushRadiusChanged(1.5));
+        update(&mut app, Message::Add(AddMessage::Chosen(part)));
+        update(&mut app, pressed(CENTRE));
+        update(&mut app, moved([CENTRE[0] + 12.0, CENTRE[1]]));
+        assert!(app.has_a_body_in_hand(), "{part:?}: no stroke is under way");
+        Road::Open.take(&mut app, &kept);
+        assert!(!app.has_a_body_in_hand(), "{part:?}: the stroke went on over the next");
+        assert_eq!(app.brush.kind, BrushKind::Clay, "{part:?}");
+        assert_eq!(app.inserting(), part.is_some(), "{part:?}: a shape is no document's");
+        update(&mut app, released());
+        let radius = app.brush.radius;
+        assert_ne!(radius, 3.5);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!((app.brush.kind, app.brush.radius), (BrushKind::Clay, radius), "{part:?}");
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        assert_eq!(app.brush.radius, radius, "{part:?}: Smooth kept the last model's size");
+        assert_eq!(app.brush.strength, BrushKind::Smooth.default_strength(), "{part:?}");
     }
 }
 
@@ -1400,4 +1525,281 @@ fn a_kept_parts_name_does_not_pass_to_another_part() {
             assert_eq!(as_the_cone, !lent, "{road:?}, {:?} in hand", app.inserts.what);
         }
     }
+}
+
+/// A kept brush put by, its size and strength moved, is not in hand as
+/// changed over another document: the numbers a hand moved went with the one
+/// that was here, and *Save* would write what the tool starts with there over
+/// the brush's own (issues 579 and 819). It starts with the strength it was
+/// kept with, which is a share and the brush's own, and at the size in hand,
+/// which is in millimetres and the document's. Put by in
+/// each way there is: the other bench open, Move over it, and the mask, whose
+/// own size is moved while it waits.
+#[test]
+fn a_kept_brush_put_by_is_not_changed_by_another_document() {
+    let kept = kept("579-kept-brush");
+    for road in ROADS {
+        for away in [Rail::Paint, Rail::Move, Rail::Mask] {
+            for by_workspace in [false, true] {
+                let case = format!("{road:?}, {away:?}, by the workspace {by_workspace}");
+                if by_workspace && away != Rail::Paint {
+                    continue;
+                }
+                let mut app = app_of_its_own_over(8.0);
+                app.welcome = false;
+                update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+                update(&mut app, Message::BrushRadiusChanged(2.5));
+                take_a_brush(&mut app, BrushKind::Clay);
+                update(&mut app, Message::BrushStrengthChanged(0.42));
+                keep_as(&mut app, "My clay");
+                let says = |app: &Hani| {
+                    let kept = app.taken_up().expect("a kept brush").preset;
+                    (kept.size_mm, kept.strength)
+                };
+                let said = says(&app);
+                assert_eq!(said, (Some(2.5), Some(0.42)), "{case}: what the fixture's brush says");
+                update(&mut app, Message::BrushRadiusChanged(1.25));
+                update(&mut app, Message::BrushStrengthChanged(0.11));
+                assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}");
+                if by_workspace {
+                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                } else {
+                    update(&mut app, Message::RailChosen(away));
+                }
+                road.take(&mut app, &kept);
+                let unchanged = ("My clay".to_string(), false);
+                if away == Rail::Mask {
+                    assert_eq!(in_hand_as(&app), unchanged, "{case}: under the mask");
+                    update(&mut app, Message::BrushRadiusChanged(1.75));
+                    update(&mut app, Message::BrushStrengthChanged(0.4));
+                    assert_eq!(in_hand_as(&app), unchanged, "{case}: the mask's size moved");
+                }
+                if by_workspace {
+                    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+                }
+                update(&mut app, Message::RailChosen(Rail::Brush));
+                assert_eq!(in_hand_as(&app), unchanged, "{case}");
+                assert_eq!(app.brush.strength, 0.42, "{case}: not the strength it was kept with");
+                // Something else of it changed and saved leaves them be.
+                update(&mut app, Message::Studio(StudioMessage::LazyChanged(7.0)));
+                update(&mut app, Message::Keep(KeepMessage::Save));
+                assert_eq!((says(&app), app.studio.lazy_px), (said, 7.0), "{case}: saved");
+                // And a hand that moves one from here changes it.
+                update(&mut app, Message::BrushStrengthChanged(0.13));
+                assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}: moved");
+            }
+        }
+    }
+}
+
+/// One that says no strength, as a brush file taken in may not, starts with
+/// its kind's own over another document; and so does the brush that is left of
+/// one deleted while it was put by, which is the palette's Clay.
+#[test]
+fn a_kept_brush_that_says_no_strength_or_is_deleted_starts_as_its_kind() {
+    let kept = kept("579-no-strength");
+    let own = {
+        let mut app = app_of_its_own_over(8.0);
+        take_a_brush(&mut app, BrushKind::Clay);
+        app.brush.strength
+    };
+    for road in ROADS {
+        for deleted in [false, true] {
+            let case = format!("{road:?}, deleted {deleted}");
+            let mut app = app_of_its_own_over(8.0);
+            app.welcome = false;
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            let line = if deleted {
+                "Finch = brush:Clay, strength:0.42\n"
+            } else {
+                "Finch = brush:Clay\n"
+            };
+            let file = ("finch.brush".to_string(), line.to_string());
+            update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));
+            take_up(&mut app, "Finch");
+            let says = app.taken_up().expect("a kept brush").preset.strength;
+            assert_eq!(says, deleted.then_some(0.42), "{case}: what the fixture's brush says");
+            update(&mut app, Message::BrushStrengthChanged(0.11));
+            update(&mut app, Message::RailChosen(Rail::Mask));
+            if deleted {
+                let at =
+                    app.studio.presets.palette().iter().position(|(own, _)| own.name == "Finch");
+                let at = at.expect("the brush is on the palette");
+                update(&mut app, Message::Studio(StudioMessage::PresetRemoved(at)));
+                assert!(!app.studio.presets.palette().iter().any(|(own, _)| own.name == "Finch"));
+            }
+            road.take(&mut app, &kept);
+            update(&mut app, Message::RailChosen(Rail::Brush));
+            assert_eq!(app.brush.kind, BrushKind::Clay, "{case}");
+            assert_eq!(app.brush.strength, own, "{case}: not Clay's own strength");
+            let name = if deleted { "Clay" } else { "Finch" };
+            assert_eq!(in_hand_as(&app), (name.to_string(), false), "{case}");
+        }
+    }
+}
+
+/// The brush of the palette called `name`, taken up in Sculpt.
+fn take_up(app: &mut Hani, name: &str) {
+    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    let palette = app.studio.presets.palette();
+    let at = palette.iter().position(|(brush, _)| brush.name == name).expect(name);
+    update(app, Message::Studio(StudioMessage::PresetChosen(at)));
+}
+
+/// Away from the brush in hand to another tool, which is given a falloff of
+/// its own that no brush here has; and back.
+#[derive(Debug, Clone, Copy)]
+enum Away {
+    Mask,
+    Move,
+    PaintInSculpt,
+    Paint,
+}
+
+impl Away {
+    const ALL: [Self; 4] = [Self::Mask, Self::Move, Self::PaintInSculpt, Self::Paint];
+
+    fn go(self, app: &mut Hani) {
+        update(
+            app,
+            match self {
+                Self::Mask => Message::RailChosen(Rail::Mask),
+                Self::Move => Message::RailChosen(Rail::Move),
+                Self::PaintInSculpt => Message::RailChosen(Rail::Paint),
+                Self::Paint => Message::WorkspaceChosen(Workspace::Paint),
+            },
+        );
+        update(app, Message::FalloffChanged(FalloffCurve::Sharp));
+    }
+
+    fn back(app: &mut Hani) {
+        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::RailChosen(Rail::Brush));
+    }
+}
+
+/// A brush put by while another document comes in keeps its whole
+/// cross-section, the Round shape and the flat middle among it: it is the
+/// brush's own, and no more the document's than what the brush does. It came
+/// back with the falloff of the tool that was in hand, was said to be changed,
+/// and *Save* wrote that over it (the review of pull request 848). On every
+/// road, and over the workbench; the brushes that come with the application,
+/// Draw as the application starts with it, and one of the person's own.
+#[test]
+fn a_brush_put_by_keeps_its_cross_section_over_another_document() {
+    let kept = kept("579-cross-section");
+    let brushes = ["Bead", "Band", "Clay", "My clay", "Draw"];
+    let start = |name: &str| {
+        let mut app = app_of_its_own_over(8.0);
+        app.welcome = false;
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        if name == "My clay" {
+            take_up(&mut app, "Clay");
+            update(&mut app, Message::FalloffChanged(FalloffCurve::Linear));
+            update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.3)));
+            keep_as(&mut app, name);
+        } else if name != "Draw" {
+            take_up(&mut app, name);
+        }
+        assert_eq!(in_hand_as(&app), (name.to_string(), false));
+        app
+    };
+    let says = |app: &Hani| app.taken_up().expect("a kept brush").preset.profile;
+    // Every road and every way away for each brush, and each road with each
+    // way for one of them.
+    let roads = ROADS.map(Some).into_iter().chain([None]).enumerate();
+    for (at, road) in roads {
+        for (turn, away) in Away::ALL.into_iter().enumerate() {
+            let name = brushes[(at + turn) % brushes.len()];
+            let case = format!("{name}, away to {away:?}, {road:?}");
+            let mut app = start(name);
+            let profile = app.profile_in_hand();
+            assert_eq!(says(&app), profile, "{case}: the fixture's brush is changed");
+            away.go(&mut app);
+            match road {
+                Some(road) => road.take(&mut app, &kept),
+                None => {
+                    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+                    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+                }
+            }
+            Away::back(&mut app);
+            assert_eq!(app.profile_in_hand(), profile, "{case}");
+            assert_eq!(in_hand_as(&app), (name.to_string(), false), "{case}");
+            // Something else of it changed: *Save* writes that, and *Revert*
+            // has nothing of the falloff to put back.
+            update(&mut app, Message::Studio(StudioMessage::LazyChanged(7.0)));
+            update(&mut app, Message::Keep(KeepMessage::Save));
+            assert_eq!((says(&app), app.studio.lazy_px), (profile, 7.0), "{case}: saved");
+            update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
+            assert_eq!(in_hand_as(&app), (name.to_string(), true), "{case}");
+            update(&mut app, Message::Keep(KeepMessage::Revert));
+            assert_eq!(app.profile_in_hand(), profile, "{case}: taken up again");
+        }
+    }
+}
+
+/// The same of a brush whose cross-section was changed before it was put by:
+/// it comes back so, and *Revert* has the kept one still to give back. And of
+/// one with a part over it, which is a brush put by twice.
+#[test]
+fn a_changed_brush_put_by_comes_back_as_changed() {
+    let kept = kept("579-changed-section");
+    for part in [None, Some(Insert::Shape(Form::Ball))] {
+        for away in Away::ALL {
+            let case = format!("away to {away:?}, over it {part:?}");
+            let mut app = app_of_its_own_over(8.0);
+            app.welcome = false;
+            take_up(&mut app, "Bead");
+            let round = app.profile_in_hand();
+            update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.25)));
+            let changed = app.profile_in_hand();
+            assert_ne!(changed, round);
+            update(&mut app, Message::Add(AddMessage::Chosen(part)));
+            away.go(&mut app);
+            Road::Recent.take(&mut app, &kept);
+            Away::back(&mut app);
+            update(&mut app, Message::Add(AddMessage::Chosen(None)));
+            assert_eq!(in_hand_as(&app), ("Bead".to_string(), true), "{case}");
+            assert_eq!(app.profile_in_hand(), changed, "{case}");
+            update(&mut app, Message::Keep(KeepMessage::Revert));
+            assert_eq!(app.profile_in_hand(), round, "{case}");
+        }
+    }
+}
+
+/// A brush that was in hand, and is not put by but put down for another,
+/// starts with the falloff in hand as it does with the size: the rail still
+/// holds the one it last brought back, which is no brush to come back to.
+#[test]
+fn a_brush_put_down_for_another_starts_afresh_whole() {
+    let kept = kept("579-put-down");
+    let mut app = app_of_its_own_over(8.0);
+    app.welcome = false;
+    take_up(&mut app, "Clay");
+    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+    Away::Move.go(&mut app);
+    Away::back(&mut app);
+    assert_eq!(app.brush.kind, BrushKind::Clay);
+    take_up(&mut app, "Draw");
+    update(&mut app, Message::FalloffChanged(FalloffCurve::Linear));
+    Road::Recent.take(&mut app, &kept);
+    update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+    assert_eq!(app.brush.falloff, FalloffCurve::Linear);
+}
+
+/// A mesh taken in sets the size in hand to a twentieth of itself: that is no
+/// change of the kept brush in hand, which *Save* would write it over.
+#[test]
+fn a_mesh_taken_in_does_not_change_the_kept_brush_in_hand() {
+    let kept = kept("579-import");
+    let mut app = app_of_its_own_over(8.0);
+    app.welcome = false;
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    take_a_brush(&mut app, BrushKind::Clay);
+    update(&mut app, Message::BrushRadiusChanged(2.5));
+    keep_as(&mut app, "My clay");
+    Road::Import.take(&mut app, &kept);
+    assert_ne!(app.brush.radius, 2.5, "the fixture's mesh leaves the size as it was");
+    assert_eq!(in_hand_as(&app), ("My clay".to_string(), false));
 }

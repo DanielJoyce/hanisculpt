@@ -26,9 +26,8 @@
 //! floating; see [`SURFACE_STEPS`].
 
 use glam::Vec3;
-use hani_core::{
-    Brush, BrushDirection, FalloffCurve, MaskOp, MirrorAxis, Sampler, Symmetry, Volume,
-};
+use hani_core::brush::compound::Profile;
+use hani_core::{Brush, BrushDirection, MaskOp, MirrorAxis, Sampler, Symmetry, Volume};
 use hani_gpu::OverlayBatch;
 
 use crate::theme::{self, linear};
@@ -93,20 +92,20 @@ pub enum CursorMood {
     Unmasking,
 }
 
-/// The distance, as a fraction of the radius, at which a falloff curve has
+/// The distance, as a fraction of the radius, at which a cross-section has
 /// fallen to half weight.
 ///
 /// Drawn as an inner ring, which is ZBrush's Focal Shift readout: it is what
-/// makes the four curves legible as shapes rather than as four names. Found by
-/// bisection rather than by a table per curve, so adding a curve to
-/// [`FalloffCurve`] cannot leave a stale number here.
-fn half_weight_distance(falloff: FalloffCurve) -> f32 {
+/// makes the shapes legible as shapes rather than as names, and where a flat
+/// middle shows on the model. Found by bisection rather than by a table per
+/// shape, so adding one cannot leave a stale number here.
+fn half_weight_distance(profile: Profile) -> f32 {
     let (mut low, mut high) = (0.0f32, 1.0f32);
     // Twenty steps resolves to about one part in a million, far finer than a
     // pixel at any radius the interface offers.
     for _ in 0..20 {
         let middle = (low + high) * 0.5;
-        if falloff.weight(middle) > 0.5 {
+        if profile.weight(middle) > 0.5 {
             low = middle;
         } else {
             high = middle;
@@ -397,6 +396,7 @@ pub fn build(
     batch: &mut OverlayBatch,
     volume: &Volume,
     brush: &Brush,
+    profile: Profile,
     symmetry: Symmetry,
     mirror_centre: Vec3,
     hover: Option<Vec3>,
@@ -478,15 +478,16 @@ pub fn build(
     };
 
     push_ring(batch, volume, centre, normal, brush.radius, colour);
-    // The inner ring is where the brush has fallen to half strength. Skipped
-    // when it would sit on top of the outer one -- and skipped entirely while a
-    // press would only select, because there is no stroke for a falloff to
-    // describe and the empty middle is what makes that ring read as unfilled.
+    // The inner ring is where the brush has fallen to half strength, however
+    // near the outer one that is: a middle flat to 0.95 has it at 0.975, and
+    // with none drawn the widest middles all looked like one another. Skipped
+    // while a press would only select, because there is no stroke for a falloff
+    // to describe and the empty middle is what makes that ring read as unfilled.
     if mood == CursorMood::Selecting {
         return;
     }
-    let inner = brush.radius * half_weight_distance(brush.falloff);
-    if inner > brush.radius * 0.08 && inner < brush.radius * 0.92 {
+    let inner = brush.radius * half_weight_distance(profile);
+    if inner > brush.radius * 0.08 {
         push_ring(batch, volume, centre, normal, inner, [colour[0], colour[1], colour[2], 0.45]);
     }
 }
@@ -532,7 +533,8 @@ pub fn mood(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hani_core::BrushKind;
+    use hani_core::brush::compound::Shape;
+    use hani_core::{BrushKind, FalloffCurve};
 
     fn sphere() -> Volume {
         let mut volume = Volume::new(0.5);
@@ -544,18 +546,38 @@ mod tests {
         Brush { kind: BrushKind::Draw, radius, falloff, ..Brush::default() }
     }
 
-    /// Every curve's half weight point, checked against the curve itself rather
-    /// than against numbers written down here.
+    /// [`super::build`], for a brush whose cross-section is its curve.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        batch: &mut OverlayBatch,
+        volume: &Volume,
+        brush: &Brush,
+        symmetry: Symmetry,
+        centre: Vec3,
+        hover: Option<Vec3>,
+        mood: CursorMood,
+        model_radius: f32,
+    ) {
+        let profile = Profile::of(brush.falloff);
+        super::build(batch, volume, brush, profile, symmetry, centre, hover, mood, model_radius);
+    }
+
+    /// Every cross-section's half weight point, the Round shape's and those
+    /// with a flat middle too, checked against the cross-section itself
+    /// rather than against numbers written down here.
     #[test]
     fn the_inner_ring_sits_where_the_brush_is_at_half_strength() {
-        for curve in FalloffCurve::ALL {
-            let d = half_weight_distance(curve);
-            assert!((0.0..=1.0).contains(&d), "{curve} gave {d}");
-            assert!(
-                (curve.weight(d) - 0.5).abs() < 1.0e-3,
-                "{curve} is {} at {d}, not half",
-                curve.weight(d)
-            );
+        for shape in Shape::ALL {
+            for plateau in [0.0, 0.4, 0.95] {
+                let profile = Profile { shape, plateau };
+                let d = half_weight_distance(profile);
+                assert!((plateau..=1.0).contains(&d), "{profile:?} gave {d}");
+                assert!(
+                    (profile.weight(d) - 0.5).abs() < 1.0e-3,
+                    "{profile:?} is {} at {d}, not half",
+                    profile.weight(d)
+                );
+            }
         }
     }
 
@@ -564,9 +586,9 @@ mod tests {
     /// property that makes the inner ring worth drawing.
     #[test]
     fn a_sharper_curve_has_a_tighter_inner_ring() {
-        let sharp = half_weight_distance(FalloffCurve::Sharp);
-        let linear_curve = half_weight_distance(FalloffCurve::Linear);
-        let wide = half_weight_distance(FalloffCurve::Wide);
+        let sharp = half_weight_distance(Profile::of(FalloffCurve::Sharp));
+        let linear_curve = half_weight_distance(Profile::of(FalloffCurve::Linear));
+        let wide = half_weight_distance(Profile::of(FalloffCurve::Wide));
         assert!(sharp < linear_curve, "sharp {sharp} should be tighter than linear");
         assert!(wide > linear_curve, "wide {wide} should be broader than linear");
     }
