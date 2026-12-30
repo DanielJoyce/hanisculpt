@@ -226,27 +226,27 @@ impl Hani {
         let waits = self.what_waits().filter(|_| self.offers_to_go_on())?;
         let keep_waiting = |what| Reply {
             label: "Keep waiting",
-            what,
+            what: Some(what),
             sends: Some(Message::WaitAnswered(WaitChoice::Wait)),
             style: theme::tool_button_active,
         };
         let live = self.saves.waits == SaveWaits::Answerable;
-        let go_on = |label, what| Reply {
+        let go_on = |label| Reply {
             label,
-            what,
+            what: None,
             sends: live.then_some(Message::WaitAnswered(WaitChoice::GoOn)),
             style: theme::danger_button,
         };
         let (doing, wait, go_on) = match waits {
             Waits::AClose => (
                 "Closing",
-                keep_waiting("Close once it is written"),
-                go_on("Close without waiting", "Close now, written or not"),
+                keep_waiting("Closes once it is written"),
+                go_on("Close without waiting"),
             ),
             Waits::AnotherDocument => (
                 "Going on",
-                keep_waiting("Go on once it is written"),
-                go_on("Go on without waiting", "Go on now, written or not"),
+                keep_waiting("Goes on once it is written"),
+                go_on("Go on without waiting"),
             ),
             Waits::ItsFile => {
                 let shown = crate::files::shown_path;
@@ -254,12 +254,12 @@ impl Hani {
                     WaitedFor::ASave(file) => (
                         "Still saving",
                         format!("Not written yet: {}. It opens once it is written.", shown(file)),
-                        "Open it once it is written",
+                        "Opens it once it is written",
                     ),
                     WaitedFor::ItsDisk(file) => (
                         "Still opening",
                         format!("No answer yet from the disk of {}.", shown(file)),
-                        "Open it once its disk answers",
+                        "Opens it once its disk answers",
                     ),
                 };
                 return Some(question_card(title, text, [keep_waiting(wait)]));

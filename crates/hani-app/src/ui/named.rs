@@ -23,6 +23,11 @@ use crate::message::Message;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tip(pub String);
 
+/// What an operation is given when all that a [`Tip`] is over has been told:
+/// the words between the two are the control's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TipEnds;
+
 /// `content`, telling an operation that it says `name` on hover.
 pub struct Named<'a> {
     content: Element<'a, Message>,
@@ -80,6 +85,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Named<'_> {
     ) {
         operation.custom(None, layout.bounds(), &mut Tip(self.name.clone()));
         self.content.as_widget_mut().operate(tree, layout, renderer, operation);
+        operation.custom(None, layout.bounds(), &mut TipEnds);
     }
 
     fn update(

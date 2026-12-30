@@ -849,8 +849,7 @@ impl Hani {
                 (
                     CutWay::Line,
                     "Line",
-                    "Drag a straight line across the body to part it in two, with keys where \
-                     the cut is wide enough",
+                    "A straight line across the body parts it in two, with keys where the cut is wide enough",
                 ),
             ],
             self.ring_cut.way,
@@ -876,7 +875,7 @@ impl Hani {
                 .on_press_maybe(
                     proposal.disc.is_some().then_some(Message::Ring(RingMessage::Split)),
                 ),
-            "Cut the body along the ring into two bodies, with no pegs",
+            "Along the ring, with no pegs",
         ));
         controls.push(crate::ui::tip(
             button(text("Part with pegs").size(theme::LABEL_SIZE))
@@ -886,7 +885,7 @@ impl Hani {
                     (proposal.disc.is_some() && !proposal.keys.is_empty())
                         .then_some(Message::Ring(RingMessage::Part)),
                 ),
-            "Cut along the ring with pegs and sockets so the parts fit back",
+            "Along the ring, so that the parts fit back",
         ));
         controls.push(crate::ui::tip(
             crate::ui::button_secondary("Drop", Some(Message::Ring(RingMessage::Dropped))),

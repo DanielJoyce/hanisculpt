@@ -293,9 +293,11 @@ One pull request each.
 - **`button_secondary`, `toggle`**: one text size for
   every control's words (`theme::LABEL_SIZE`, 11 px) where there were
   three, and padding from named constants (`theme::PAD_*`).
-- **`tip`**: a name on hover. Every button that is only
-  an icon has one, and a test reads every source file and fails on a
-  `button(icon::icon(` not inside a `crate::ui::tip(`.
+- **`tip`**: what a control does not say on the screen, on hover. Every
+  button that is only an icon has one, and a test reads every source file
+  and fails on a `button(icon::icon(` not inside a `crate::ui::tip(`. Since
+  issue 206 one with a word on it has a tip only where that says more than
+  the word.
 
 Theme: a disabled button is drawn dim (it was drawn exactly as an enabled
 one, so Redo with nothing to redo looked live). Inter Regular and SemiBold 4.0 are
@@ -1317,8 +1319,8 @@ with one in hand.
   is **A REVOLVED PROFILE**, the last group of Transform's Parts tab.
 - **SYMMETRY** is on Transform's Tool tab whatever is in hand, last. The
   mirror planes and the radial copies are a body's own, and Transform
-  moves bodies. In Transform their tooltips say they repeat a part set
-  down, which is what they repeat there, and not a stroke.
+  moves bodies. In Transform the mirror's tooltip says it repeats a part set
+  down, which is what both repeat there, and not a stroke.
 - **What starts open.** PLACE, MODELS and A REVOLVED PROFILE start open,
   as ADD and REVOLVE did.
 

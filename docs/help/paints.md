@@ -141,10 +141,14 @@ showing of the one under, and then that point turns to it: one touch of
 half a coat over a whole coat does it, and so do several lighter ones. So
 the soft edge of a stroke of gloss over matte is gloss or matte, never
 satin, and a light spray of the airbrush held over another finish turns it
-after a while. Erasing takes off what has gathered with the rest. A fill of a varnish runs over the
-finish it starts on and stops at another, however faint, unless *Runs over
-paint within* is at its most, 255. Begun on bare surface, it also covers a
-finish whose coverage is no more than *Runs over paint within*.
+after a while. Erasing takes off what has gathered with the rest.
+
+A fill of paint runs on while the colour and the coverage under it are
+within *Runs over paint within* of what they are where it began. A fill of
+a varnish runs over the finish it starts on and stops at another, however
+faint, unless *Runs over paint within* is at its most, 255. Begun on bare
+surface, it also covers a finish whose coverage is no more than *Runs over
+paint within*.
 
 With a varnish in hand on its Varnish layer, the *Decal* touch's stamps
 stamp the varnish's finish in the stamp's shape on that layer, as a gloss

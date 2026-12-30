@@ -270,8 +270,8 @@ fn the_layers_tab_has_each_control_once() {
     assert_eq!(count(&tips_of(|| app.coats_block()), APPLY), 0, "COATS still draws the varnish");
     assert_eq!(count(&tips_of(|| app.varnish_block()), APPLY), 1);
     let layers = tips_of(|| app.layers_block());
-    assert!(layers.iter().any(|tip| tip.contains("is metal")), "no Metal in LAYERS: {layers:?}");
-    assert!(layers.iter().any(|tip| tip.contains("a mirror")), "no Chrome in LAYERS: {layers:?}");
+    assert!(layers.iter().any(|tip| tip.contains("With flakes")), "no Metal in LAYERS: {layers:?}");
+    assert!(layers.iter().any(|tip| tip.contains("A mirror")), "no Chrome in LAYERS: {layers:?}");
     let pick = tips_of(|| app.dock_blocks(Workspace::Paint, DockTab::Pick));
     assert_eq!(count(&pick, app.coat_tip()), 0, "PAINT IN HAND is on the Pick tab");
     assert_eq!(keys_of(|| app.dock_blocks(Workspace::Paint, DockTab::Pick)), Vec::<&str>::new());

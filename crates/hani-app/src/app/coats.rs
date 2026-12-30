@@ -242,30 +242,20 @@ impl Hani {
                 what,
             )
         };
-        let word = |words: &'static str, what: &'static str, message: CoatsMessage| {
-            crate::ui::tip(
-                button(
-                    text(words)
-                        .size(theme::LABEL_SIZE)
-                        .align_x(Alignment::Center)
-                        .width(Length::Fill),
-                )
-                .width(Length::Fill)
-                .padding(theme::PAD_CHOICE)
-                .style(theme::tool_button)
-                .on_press(send(message)),
-                what,
+        let word = |words: &'static str, message: CoatsMessage| {
+            button(
+                text(words).size(theme::LABEL_SIZE).align_x(Alignment::Center).width(Length::Fill),
             )
+            .width(Length::Fill)
+            .padding(theme::PAD_CHOICE)
+            .style(theme::tool_button)
+            .on_press(send(message))
         };
 
         let light = column![
             row![
-                word("From above", "Put the light straight overhead", CoatsMessage::Above),
-                word(
-                    "From the view",
-                    "Put the light where you are looking from",
-                    CoatsMessage::FromView
-                )
+                word("From above", CoatsMessage::Above),
+                word("From the view", CoatsMessage::FromView)
             ]
             .spacing(theme::S1),
             crate::ui::number(

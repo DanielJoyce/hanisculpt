@@ -157,17 +157,13 @@ impl Hani {
         let mut panel = column![
             self.body_verbs(),
             row![
-                verb(
-                    "Group",
-                    Message::BodyGrouped,
-                    "Put this body in a new folder (Ctrl G in Transform)"
-                ),
+                verb("Group", Message::BodyGrouped, "In a new folder  Ctrl G in Transform"),
                 verb(
                     "Ungroup",
                     Message::BodyUngrouped,
-                    "Dissolve the folder this body is in (Ctrl Shift G in Transform)"
+                    "The folder this body is in  Ctrl Shift G in Transform"
                 ),
-                verb("Show all", Message::EveryBodyShown, "Every body's eye on (Ctrl Alt ,)"),
+                verb("Show all", Message::EveryBodyShown, "Every body's eye on  Ctrl Alt ,"),
             ]
             .spacing(theme::S2),
         ]

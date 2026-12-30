@@ -28,7 +28,7 @@ const SNIP_KEY: &str = "Ctrl ?";
 
 /// Every key and held modifier, as the shortcuts card lists them: the key,
 /// and what it does. In the order a user meets them.
-const SHORTCUTS: [(&str, &str); 27] = [
+const SHORTCUTS: [(&str, &str); 28] = [
     ("Left drag", "Sculpt, paint or mask with the tool in hand"),
     ("Ctrl or Alt, held", "Carve instead of add; erase paint; unmask"),
     ("Shift, held", "Smooth while held"),
@@ -37,6 +37,7 @@ const SHORTCUTS: [(&str, &str); 27] = [
     ("Wheel", "Zoom about the surface under the pointer"),
     ("Space", "The tool's settings at the pointer; again, or Escape, puts it away"),
     ("1 to 8", "A brush in Sculpt, a shape to add in Transform, a rack's paint in Paint"),
+    ("Right click, in the palette", "Put a brush on one of those keys"),
     ("P", "The mode's palette, at the pointer"),
     ("S, held and dragged", "Brush size"),
     ("U, held and dragged", "Brush strength"),

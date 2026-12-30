@@ -71,19 +71,13 @@ impl Hani {
         let axis = settings.radial_axis();
         let greyed =
             self.greyed_why(self.takes().symmetry.on.dock == State::Greyed, Greyable::Symmetry);
-        // In Transform there is no stroke: what the mirrors and the copies
-        // repeat is a part set down.
+        // In Transform there is no stroke: what the mirrors repeat is a
+        // part set down.
         let transforming = self.desk.now == crate::message::Workspace::Transform;
-        let (mirror_tip, copies_tip) = if transforming {
-            (
-                "Mirror every part set down across this plane",
-                "Copies of every part set down turned evenly round the axis; 1 is off",
-            )
+        let mirror_tip = if transforming {
+            "Mirror every part set down across this plane"
         } else {
-            (
-                "Mirror every stroke across this plane",
-                "Copies of every stroke turned evenly round the axis; 1 is off",
-            )
+            "Mirror every stroke across this plane"
         };
         column![
             self.mirror_planes(greyed, |_| mirror_tip),
@@ -98,7 +92,7 @@ impl Hani {
             .step(1.0)
             .shown(if copies == 1 { "off".to_string() } else { copies.to_string() })
             .on_release(Message::Radial(RadialMessage::CopiesDone))
-            .tip(copies_tip)
+            .tip("Turned evenly round the axis; 1 is off")
             .greyed(greyed),
             row![
                 crate::ui::sub_label("Axis"),

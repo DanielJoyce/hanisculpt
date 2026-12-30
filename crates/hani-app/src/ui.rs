@@ -221,10 +221,9 @@ pub fn button_in_a_caption<'a>(
 }
 
 /// The Close of a card or a page that opens over another (Help, About,
-/// the shortcuts, Preferences, the browser's shelf): one wording for all,
-/// true wherever each was opened from.
+/// the shortcuts, Preferences, the browser's shelf).
 pub fn close_button<'a>(on_press: Message) -> Element<'a, Message> {
-    tip(button_secondary("Close", Some(on_press)), "Back to where you were")
+    button_secondary("Close", Some(on_press)).into()
 }
 
 /// A button that is one of a set, lit when it is the chosen one.
@@ -273,24 +272,41 @@ pub fn toggle_unless<'a>(
 /// does shown on hover. See `app/tips.rs`.
 ///
 /// For two to five choices. More than that wants a grid of tiles or a
-/// drop-down list. There is no form of it without the tips: every button
-/// says what it does (`every_button_says_what_it_does_on_hover`).
+/// drop-down list. Where the words say all there is to say, [`segmented`].
 pub fn segmented_tips<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 'a>(
     choices: impl IntoIterator<Item = (T, &'a str, W)>,
     selected: T,
     on_choose: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
-    choices
+    let tipped = choices.into_iter().map(|(value, name, what)| {
+        (name, tip(toggle(name, value == selected, on_choose(value)), what))
+    });
+    in_shares(tipped)
+}
+
+/// [`segmented_tips`] with no tips, for words that need none.
+pub fn segmented<'a, T: Copy + PartialEq + 'a>(
+    choices: impl IntoIterator<Item = (T, &'a str)>,
+    selected: T,
+    on_choose: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message> {
+    let buttons = choices
         .into_iter()
-        .fold(row![].spacing(theme::S1), |assembled, (value, name, what)| {
+        .map(|(value, name)| (name, toggle(name, value == selected, on_choose(value)).into()));
+    in_shares(buttons)
+}
+
+/// The buttons of a choice in one row, each as wide as its name wants.
+fn in_shares<'a>(
+    buttons: impl Iterator<Item = (&'a str, Element<'a, Message>)>,
+) -> Element<'a, Message> {
+    buttons
+        .fold(row![].spacing(theme::S1), |assembled, (name, button)| {
             // A share of the row for each letter and two for the padding:
             // in equal shares, seen on a screen, "Smooth" ran past the edges
             // of its button where "Wide" had room to spare.
             let share = name.len() as u16 + 2;
-            assembled.push(
-                container(tip(toggle(name, value == selected, on_choose(value)), what))
-                    .width(Length::FillPortion(share)),
-            )
+            assembled.push(container(button).width(Length::FillPortion(share)))
         })
         .into()
 }
@@ -304,15 +320,10 @@ pub fn segmented_greyed<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> 
     selected: T,
     why: &'static str,
 ) -> Element<'a, Message> {
-    choices
-        .into_iter()
-        .fold(row![].spacing(theme::S1), |assembled, (value, name, what)| {
-            let share = name.len() as u16 + 2;
-            let greyed = toggle_greyed(name, value == selected);
-            assembled
-                .push(container(tip_greyed(greyed, what, why)).width(Length::FillPortion(share)))
-        })
-        .into()
+    let greyed = choices.into_iter().map(|(value, name, what)| {
+        (name, tip_greyed(toggle_greyed(name, value == selected), what, why))
+    });
+    in_shares(greyed)
 }
 
 /// [`segmented_tips`], or [`segmented_greyed`] when `greyed` gives a
@@ -392,10 +403,13 @@ pub(crate) fn tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<String> {
     DRAWN_TIPS.with(|tips| tips.take())
 }
 
-/// A name shown when the pointer rests on `content`.
+/// What a control does not say on the screen, shown when the pointer rests on
+/// `content`: a phrase, with the key that does the same after two spaces.
 ///
-/// Every button that shows only an icon has one: a test in this module
-/// fails on one that does not.
+/// A control with no word on it, or with an abbreviation ([`says_nothing`]),
+/// has one; elsewhere it is for what the label, the icon and the place do not
+/// say, and one that says its label again is refused ([`repeats`]):
+/// `app/tips_tests.rs` asks both of what is drawn (issue 206).
 pub fn tip<'a>(
     content: impl Into<Element<'a, Message>>,
     name: impl text::IntoFragment<'a>,
@@ -418,6 +432,82 @@ pub fn tip_unless<'a>(
         Some(why) => tip_greyed(content, name, why),
         None => tip(content, name),
     }
+}
+
+/// [`tip`] where there is something to say, for a row of controls of which some
+/// need none.
+pub fn tip_maybe<'a>(
+    content: impl Into<Element<'a, Message>>,
+    said: Option<&'static str>,
+) -> Element<'a, Message> {
+    match said {
+        Some(said) => tip(content, said),
+        None => content.into(),
+    }
+}
+
+/// [`tip_maybe`] of a [`side_tip`].
+pub fn side_tip_maybe<'a>(
+    content: impl Into<Element<'a, Message>>,
+    said: Option<&'static str>,
+) -> Element<'a, Message> {
+    match said {
+        Some(said) => side_tip(content, said),
+        None => content.into(),
+    }
+}
+
+/// `content`, whose label says all there is to say, and [`tip_greyed`] where
+/// `greyed` gives a reason. `name` is what a test finds it by then.
+pub fn tip_if_greyed<'a>(
+    content: impl Into<Element<'a, Message>>,
+    name: impl text::IntoFragment<'a>,
+    greyed: Option<&'static str>,
+) -> Element<'a, Message> {
+    match greyed {
+        Some(why) => tip_greyed(content, name, why),
+        None => content.into(),
+    }
+}
+
+/// What a button may be labelled that is short for something else, or says
+/// how a tool stands and not which it is: a tip says the rest. As it is drawn:
+/// the rail's "on" stands where a tool's name was, and a light's *On* is a
+/// checkbox under the light.
+#[cfg(test)]
+const ABBREVIATIONS: [&str; 10] =
+    ["STL", "OBJ", "3MF", "PLY", "OBJ+PNG", "GLB", "on", "armed", "snap", "free"];
+
+/// Whether a button labelled so tells nobody what it is, and wants a tip: no
+/// label, no two letters together (a sign, a number, an axis), or an
+/// abbreviation.
+#[cfg(test)]
+pub(crate) fn says_nothing(label: &str) -> bool {
+    let letters: Vec<bool> = label.chars().map(char::is_alphabetic).collect();
+    !letters.windows(2).any(|two| two[0] && two[1]) || ABBREVIATIONS.contains(&label)
+}
+
+/// Whether `tip` says only what `label` does: no word in it that is not in
+/// the label, but for endings and small words, or the label itself and a
+/// colon before the rest.
+#[cfg(test)]
+pub(crate) fn repeats(label: &str, tip: &str) -> bool {
+    const SMALL: [&str; 10] = ["a", "an", "the", "this", "it", "its", "of", "to", "in", "for"];
+    let words = |said: &str| -> Vec<String> {
+        said.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty() && !SMALL.contains(word))
+            .map(|word| {
+                let ending = ["ing", "es", "ed", "s", "e"]
+                    .iter()
+                    .find_map(|end| word.strip_suffix(end).filter(|stem| stem.chars().count() > 2));
+                ending.unwrap_or(word).to_string()
+            })
+            .collect()
+    };
+    let (of_label, of_tip) = (words(label), words(tip));
+    let again = tip.to_lowercase().starts_with(&format!("{}:", label.to_lowercase()));
+    !of_label.is_empty() && (again || of_tip.iter().all(|word| of_label.contains(word)))
 }
 
 /// `content` with `shown` in a tip under it, telling what walks the
@@ -448,7 +538,8 @@ fn shown_on_hover<'a>(
 ///
 /// Built by [`icon_button`] (an icon), [`picture_button`] (a picture of the
 /// application's own making) or [`swatch_button`] (a patch of one colour):
-/// what is drawn, and what the button says on hover, which is not optional.
+/// what is drawn, and what the button says on hover, which is not optional
+/// but for one with its word under it ([`captioned_button`]).
 /// Then what the site needs of it, and nothing it needs can make the drawing
 /// smaller than it asked for. **The calls can be made in any order**: they set
 /// what is wanted, and [`IconButton::measures`] works out the one shape from
@@ -471,8 +562,8 @@ fn shown_on_hover<'a>(
 ///   look and the lit state (an icon cannot follow the button's foreground
 ///   as text does, see `icon.rs`), and [`IconButton::ink`] says another where
 ///   the state is the site's own.
-/// - **A word.** [`IconButton::label`] beside the drawing, or
-///   [`IconButton::caption`] under it, for a button that has both.
+/// - **A word.** [`IconButton::label`] beside the drawing, or under it by
+///   [`captioned_button`], for a button that has both.
 /// - **Scale.** [`IconButton::scale`] times the size the interface is drawn
 ///   at, which is 1 everywhere but in the preview of another interface size
 ///   (`app/ui_scale.rs`). The drawing, the side, the padding, the word's size
@@ -480,7 +571,8 @@ fn shown_on_hover<'a>(
 ///   button is built from, so a test that holds it holds the button.
 pub struct IconButton<'a> {
     face: Face,
-    said_on_hover: std::borrow::Cow<'a, str>,
+    /// None only for one with a word ([`captioned_button`]).
+    said_on_hover: Option<std::borrow::Cow<'a, str>>,
     lit: bool,
     scale: f32,
     // What was asked for, in any order.
@@ -591,12 +683,23 @@ pub struct Measures {
     pub gap: f32,
 }
 
+/// An icon with its word under it, which says what it is; what else there is
+/// to say, by [`IconButton::tip`].
+pub fn captioned_button<'a>(
+    name: IconName,
+    word: impl Into<std::borrow::Cow<'a, str>>,
+) -> IconButton<'a> {
+    let mut made = IconButton::of(Face::Icon(name), None);
+    made.word = Some((Word::Under, word.into()));
+    made
+}
+
 /// An icon button: see [`IconButton`].
 pub fn icon_button<'a>(
     name: IconName,
     said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
-    IconButton::of(Face::Icon(name), said_on_hover.into())
+    IconButton::of(Face::Icon(name), Some(said_on_hover.into()))
 }
 
 /// A button that is a picture of the application's own making, `width` by
@@ -610,7 +713,7 @@ pub fn picture_button<'a>(
     said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
     let mut made =
-        IconButton::of(Face::Picture(picture, Size { width, height }), said_on_hover.into());
+        IconButton::of(Face::Picture(picture, Size { width, height }), Some(said_on_hover.into()));
     made.fit = Some(iced::Padding::new(1.0));
     made
 }
@@ -624,13 +727,13 @@ pub fn swatch_button<'a>(
     said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
     let mut made =
-        IconButton::of(Face::Swatch(colour, Size { width, height }), said_on_hover.into());
+        IconButton::of(Face::Swatch(colour, Size { width, height }), Some(said_on_hover.into()));
     made.fit = Some(iced::Padding::new(1.0));
     made
 }
 
 impl<'a> IconButton<'a> {
-    fn of(face: Face, said_on_hover: std::borrow::Cow<'a, str>) -> Self {
+    fn of(face: Face, said_on_hover: Option<std::borrow::Cow<'a, str>>) -> Self {
         Self {
             face,
             said_on_hover,
@@ -734,9 +837,9 @@ impl<'a> IconButton<'a> {
         self
     }
 
-    /// A word under the drawing. The button takes the width it is given.
-    pub fn caption(mut self, word: impl Into<std::borrow::Cow<'a, str>>) -> Self {
-        self.word = Some((Word::Under, word.into()));
+    /// What it says on hover, for one whose word does not say it all.
+    pub fn tip(mut self, said: impl Into<std::borrow::Cow<'a, str>>) -> Self {
+        self.said_on_hover = Some(said.into());
         self
     }
 
@@ -908,9 +1011,13 @@ impl<'a> From<IconButton<'a>> for Element<'a, Message> {
             Shape::Square(_) => pressed.width(side).height(side),
         };
         if let Some(why) = this.greyed {
-            return tip_greyed(pressed, this.said_on_hover, why);
+            return tip_greyed(pressed, this.said_on_hover.unwrap_or_default(), why);
         }
-        tip(pressed.on_press_maybe(this.on_press), this.said_on_hover)
+        let pressed = pressed.on_press_maybe(this.on_press);
+        match this.said_on_hover {
+            Some(said) => tip(pressed, said),
+            None => pressed.into(),
+        }
     }
 }
 
@@ -1697,38 +1804,57 @@ pub(crate) mod tests {
         found
     }
 
-    /// Every button says what it does when the pointer rests on it, which
-    /// it can do only through [`tip`]. Asked for by the maintainer on
-    /// 2026-11-28: tooltips on every button, held by a test.
-    ///
-    /// Read from the source (`application_code`): in each file but this one,
-    /// outside its tests, every call of `button`, `button_secondary`,
-    /// `toggle` or `Button::new` is the first argument of a `tip(` (or a
-    /// `tooltip(`, or a [`tip_greyed`]`(` or [`tip_unless`]`(`). The folding headings made here, [`section`] and
-    /// [`disclosure`], are left out: their caret says what they do. An import
-    /// under another name cannot be caught.
+    /// A button with no word made by hand (a swatch: `text("")` with a colour
+    /// behind it) is in a tip, wherever it is made: read from the source
+    /// (`application_code`), for the screens that `app/tips_tests.rs` does not
+    /// put up. An icon and a picture cannot be drawn without one
+    /// (`no_icon_is_drawn_outside_the_component`).
     #[test]
-    fn every_button_says_what_it_does_on_hover() {
+    fn a_button_with_no_word_made_by_hand_has_a_tip() {
         let mut untipped = Vec::new();
         for (path, code) in application_code().iter().filter(|(path, _)| !path.ends_with("ui.rs")) {
             for (called, leading, inside) in buttons_in(code) {
-                if !(leading.ends_with("tip(")
-                    || leading.ends_with("tooltip(")
-                    || leading.ends_with("tip_greyed(")
-                    || leading.ends_with("tip_unless("))
-                {
+                let wordless = inside.contains("text(\"\")");
+                let tips = ["tip(", "tip_greyed(", "tip_unless("];
+                if wordless && !tips.iter().any(|tip| leading.ends_with(tip)) {
                     let shown: String = inside.chars().take(60).collect();
                     untipped.push(format!("{}: {called}({shown}", path.display()));
                 }
             }
         }
-        assert!(untipped.is_empty(), "buttons with no tip:\n{}", untipped.join("\n"));
+        assert!(untipped.is_empty(), "buttons with no word and no tip:\n{}", untipped.join("\n"));
+    }
+
+    #[test]
+    fn a_label_says_something_by_a_word_and_a_tip_repeats_it_by_its_words() {
+        for label in ["", "+", "1", "X", "-X", "STL", "3MF", "armed"] {
+            assert!(says_nothing(label), "{label:?}");
+        }
+        for label in ["Cut", "Up", "+ Add a brush", "3 lights"] {
+            assert!(!says_nothing(label), "{label:?}");
+        }
+        for (label, tip) in [
+            ("Cut", "Cut: drag a line"),
+            ("Remove last", "Removes the last"),
+            ("Open…", "Open it"),
+            ("Paint", "Paint"),
+        ] {
+            assert!(repeats(label, tip), "{label:?}, {tip:?}");
+        }
+        for (label, tip) in [
+            ("Gizmo", "Move, turn and scale the body  W"),
+            ("on", "Mask: protects what it covers  M"),
+            ("", "Delete layer"),
+            ("Paint", "Covers what is under it, on a Normal layer"),
+        ] {
+            assert!(!repeats(label, tip), "{label:?}, {tip:?}");
+        }
     }
 
     /// **No icon is drawn outside the component** (issue 240, the third report
     /// of an icon the wrong size, and the maintainer's word: "we likely need
     /// our own components"). Read from the source, as
-    /// `every_button_says_what_it_does_on_hover` is: outside this file, the
+    /// `a_button_with_no_word_made_by_hand_has_a_tip` is: outside this file, the
     /// icon module's own and the tests, there is no call of `icon::icon(` (the
     /// one function that draws an icon), and no button, however made, with an
     /// icon, a picture, a canvas or an svg anywhere in what it holds.
@@ -1907,7 +2033,7 @@ pub(crate) mod tests {
                 icon_button(IconName::Plus, "x").scale(scale).across(),
                 icon_button(IconName::Plus, "x").scale(scale).fitted(theme::PAD_BUTTON),
                 icon_button(IconName::Plus, "x").scale(scale).label("Word"),
-                icon_button(IconName::Plus, "x").scale(scale).caption("Word"),
+                captioned_button(IconName::Plus, "Word").scale(scale),
                 icon_button(IconName::Plus, "x").scale(scale).share(2),
                 icon_button(IconName::Plus, "x").scale(scale).share(2).fitted(3.0),
                 icon_button(IconName::Plus, "x").scale(scale).drawing(Drawing::Tool),
@@ -1959,7 +2085,7 @@ pub(crate) mod tests {
         assert!(icon_button(IconName::Plus, "x").across().share(2).conflict().is_some());
         assert!(icon_button(IconName::Plus, "x").dense().across().conflict().is_some());
         assert!(icon_button(IconName::Plus, "x").label("a").across().conflict().is_some());
-        assert!(icon_button(IconName::Plus, "x").label("a").caption("b").conflict().is_none());
+        assert!(captioned_button(IconName::Plus, "a").across().conflict().is_some());
         assert!(icon_button(IconName::Plus, "x").across().fitted(2.0).conflict().is_some());
         assert!(icon_button(IconName::Plus, "x").label("a").fitted(2.0).conflict().is_none());
         assert!(

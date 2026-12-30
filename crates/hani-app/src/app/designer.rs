@@ -253,7 +253,7 @@ impl Hani {
         );
 
         // The mixer: a rack paint to mix in, and how much.
-        let mut with = row![crate::ui::tip(
+        let mut with = row![
             button(text("None").size(theme::LABEL_SIZE))
                 .padding(theme::PAD_CHOICE)
                 .style(if designer.mix_with.is_none() {
@@ -261,9 +261,8 @@ impl Hani {
                 } else {
                     theme::tool_button
                 })
-                .on_press(send(DesignerMessage::MixWith(None))),
-            "Mix in nothing",
-        )]
+                .on_press(send(DesignerMessage::MixWith(None)))
+        ]
         .spacing(theme::S1)
         .align_y(Alignment::Center);
         for paint in self.painting.rack.rack().paints.iter().take(10) {
@@ -351,17 +350,11 @@ impl Hani {
                 row![
                     text(title).size(theme::TITLE_SIZE).color(theme::TEXT),
                     space().width(Length::Fill),
-                    crate::ui::tip(
-                        crate::ui::button_secondary("Cancel", Some(send(DesignerMessage::Close))),
-                        "Close without keeping the changes"
-                    ),
-                    crate::ui::tip(
-                        button(text("Save").size(theme::LABEL_SIZE))
-                            .padding(theme::PAD_CHOICE)
-                            .style(theme::tool_button_active)
-                            .on_press(send(DesignerMessage::Save)),
-                        "Keep the changes"
-                    ),
+                    crate::ui::button_secondary("Cancel", Some(send(DesignerMessage::Close))),
+                    button(text("Save").size(theme::LABEL_SIZE))
+                        .padding(theme::PAD_CHOICE)
+                        .style(theme::tool_button_active)
+                        .on_press(send(DesignerMessage::Save)),
                 ]
                 .spacing(theme::S2)
                 .align_y(Alignment::Center),

@@ -159,7 +159,8 @@ fn drop_line<'a>(depth: u8) -> Element<'a, Message> {
 }
 
 /// The Help menu's *Snip and report...*, on hover.
-pub(super) const SNIP_TIP: &str = "A picture of part of the window, marked up, for an issue";
+pub(super) const SNIP_TIP: &str =
+    "A picture of part of the window, marked up, as an issue on GitHub";
 
 impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
@@ -378,18 +379,14 @@ impl Hani {
         let menus = TopMenu::ALL.into_iter().fold(
             row![].spacing(theme::S2).align_y(Alignment::Center),
             |assembled, menu| {
-                let button = crate::ui::side_tip(
-                    button(text(menu.label()).size(theme::TEXT_SIZE_SMALL))
-                        .padding(theme::PAD_BUTTON)
-                        .style(if self.top_menu == Some(menu) {
-                            theme::tool_button_active
-                        } else {
-                            theme::section_heading
-                        })
-                        .on_press(Message::TopMenuToggled(menu)),
-                    // See `app/tips.rs`.
-                    super::tips::top_menu(menu),
-                );
+                let button = button(text(menu.label()).size(theme::TEXT_SIZE_SMALL))
+                    .padding(theme::PAD_BUTTON)
+                    .style(if self.top_menu == Some(menu) {
+                        theme::tool_button_active
+                    } else {
+                        theme::section_heading
+                    })
+                    .on_press(Message::TopMenuToggled(menu));
                 // Pressed with a menu open, it shuts it or opens its own.
                 assembled.push(crate::ui::presses::keeps(button, &self.press_kept))
             },
@@ -490,19 +487,19 @@ impl Hani {
             [
                 Reply {
                     label: "Save",
-                    what: "Save the sculpt, then go on",
+                    what: None,
                     sends: Some(Message::ConfirmAnswered(ConfirmChoice::Save)),
                     style: theme::tool_button_active,
                 },
                 Reply {
                     label: "Discard",
-                    what: "Go on and lose the changes",
+                    what: None,
                     sends: Some(Message::ConfirmAnswered(ConfirmChoice::Discard)),
                     style: theme::danger_button,
                 },
                 Reply {
                     label: "Cancel",
-                    what: "Stay with the sculpt as it is",
+                    what: None,
                     sends: Some(Message::ConfirmAnswered(ConfirmChoice::Cancel)),
                     style: theme::tool_button,
                 },
@@ -543,39 +540,36 @@ impl Hani {
         let lockup = crate::logo::lockup(112.0);
 
         type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let action =
-            |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {
-                crate::ui::tip(
-                    button(text(label).size(theme::TEXT_SIZE))
-                        .width(Length::Fill)
-                        .padding(Padding {
-                            top: theme::S2,
-                            bottom: theme::S2,
-                            left: theme::S4,
-                            right: theme::S4,
-                        })
-                        .style(style)
-                        .on_press(message),
-                    what,
-                )
-            };
+        let action = |label: &'static str,
+                      what: Option<&'static str>,
+                      message: Message,
+                      style: ButtonStyle| {
+            crate::ui::tip_maybe(
+                button(text(label).size(theme::TEXT_SIZE))
+                    .width(Length::Fill)
+                    .padding(Padding {
+                        top: theme::S2,
+                        bottom: theme::S2,
+                        left: theme::S4,
+                        right: theme::S4,
+                    })
+                    .style(style)
+                    .on_press(message),
+                what,
+            )
+        };
 
         let mut left = column![
             action(
                 "New sculpt",
-                "Start again from a ball",
+                Some("Start again from a ball"),
                 Message::NewSculpt,
                 theme::tool_button_active
             ),
-            action(
-                "Open…",
-                "Open a sculpt saved as .hani",
-                Message::OpenRequested,
-                theme::tool_button
-            ),
+            action("Open…", None, Message::OpenRequested, theme::tool_button),
             action(
                 "Import mesh…",
-                "Open a mesh file as the whole sculpt",
+                Some("As the whole sculpt"),
                 Message::ImportRequested,
                 theme::tool_button
             ),
@@ -587,7 +581,7 @@ impl Hani {
         {
             left = left.push(action(
                 "Sculpts in this browser…",
-                "The sculpts saved in this browser: open, download or delete",
+                None,
                 Message::Shelf(crate::message::ShelfMessage::Opened),
                 theme::tool_button,
             ));
@@ -676,18 +670,16 @@ impl Hani {
                 // **No `on_press` while busy**, which is what actually disables
                 // an iced button -- and the swap can take a minute on Windows,
                 // where it waits for antivirus to release the staged file.
-                crate::ui::tip(
-                    button(text(label).size(theme::TEXT_SIZE_SMALL))
-                        .padding(Padding {
-                            top: theme::S2,
-                            bottom: theme::S2,
-                            left: theme::S4,
-                            right: theme::S4,
-                        })
-                        .style(theme::tool_button_active)
-                        .on_press_maybe(action),
-                    "The build on offer: fetch it, put it in place, or see its release",
-                )
+                button(text(label).size(theme::TEXT_SIZE_SMALL))
+                    .padding(Padding {
+                        top: theme::S2,
+                        bottom: theme::S2,
+                        left: theme::S4,
+                        right: theme::S4,
+                    })
+                    .style(theme::tool_button_active)
+                    .on_press_maybe(action)
+                    .into()
             }
             None => space::horizontal().into(),
         };
@@ -713,13 +705,12 @@ impl Hani {
         // the sentence inside the row while this comment claimed it had not.
         let mut ticks = row![].spacing(theme::S3).align_y(Alignment::Center);
         if drawn(Control::WelcomeOnStartup, browser) {
-            ticks = ticks.push(crate::ui::tip(
+            ticks = ticks.push(
                 checkbox(self.welcome_on_startup)
                     .label("Show this screen on startup")
                     .on_toggle(Message::WelcomeOnStartupSet)
                     .text_size(theme::TEXT_SIZE_SMALL),
-                super::preferences::WELCOME_TIP,
-            ));
+            );
         }
         // **Every outbound connection has exactly one visible switch**, and
         // this is the updater's. In a browser there is no outbound check to
@@ -750,7 +741,7 @@ impl Hani {
                     })
                     .style(theme::tool_button)
                     .on_press(Message::WelcomeClosed),
-                "To the sculpt; Help, Welcome screen brings this back",
+                "Help, Welcome screen brings it back",
             ),
         ]
         .align_y(Alignment::Center)
@@ -848,25 +839,6 @@ impl Hani {
                 .into(),
         };
 
-        type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let action = |label: &'static str,
-                      what: &'static str,
-                      message: Option<Message>,
-                      style: ButtonStyle| {
-            crate::ui::tip(
-                button(text(label).size(theme::TEXT_SIZE))
-                    .padding(Padding {
-                        top: theme::S2,
-                        bottom: theme::S2,
-                        left: theme::S5,
-                        right: theme::S5,
-                    })
-                    .style(style)
-                    .on_press_maybe(message),
-                what,
-            )
-        };
-
         let card = container(
             column![
                 text("Report a bug").size(theme::TEXT_SIZE).color(theme::TEXT),
@@ -882,31 +854,27 @@ impl Hani {
                     .text_size(theme::CAPTION_SIZE),
                 preview,
                 row![
-                    action(
-                        "Open an issue on GitHub",
-                        "Open a new issue with this filled in, in the browser",
-                        ready.then_some(Message::BugReportSubmitted),
-                        // Styled by whether it will actually do something. A
-                        // button that looks pressable and is not is a worse
-                        // failure than one that looks unavailable, because the
-                        // user concludes the application ignored them.
-                        if ready { theme::tool_button_active } else { theme::tool_button },
+                    crate::ui::tip(
+                        answer_button(
+                            "Open an issue on GitHub",
+                            ready.then_some(Message::BugReportSubmitted),
+                            // Styled by whether it will actually do something. A
+                            // button that looks pressable and is not is a worse
+                            // failure than one that looks unavailable, because the
+                            // user concludes the application ignored them.
+                            if ready { theme::tool_button_active } else { theme::tool_button },
+                        ),
+                        "In the browser, with this filled in",
                     ),
                     // Always available, and not only as a fallback. A user
                     // without a network, or who would rather read it into an
                     // issue themselves, gets the same bytes.
-                    action(
+                    answer_button(
                         "Copy",
-                        "Copy the report, to paste where you like",
                         payload.is_some().then_some(Message::BugReportCopied),
                         theme::tool_button,
                     ),
-                    action(
-                        "Cancel",
-                        "Close without sending",
-                        Some(Message::BugReportDismissed),
-                        theme::tool_button
-                    ),
+                    answer_button("Cancel", Some(Message::BugReportDismissed), theme::tool_button),
                 ]
                 .spacing(theme::S3),
             ]
@@ -939,8 +907,8 @@ impl Hani {
     pub(super) fn top_menu_panel_in(&self, which: TopMenu, browser: bool) -> Element<'_, Message> {
         use super::in_browser::{Control, drawn};
         // Each entry says more of what it does on hover.
-        let entry = |label: &'static str, what: &'static str, message: Message| {
-            crate::ui::side_tip(
+        let entry = |label: &'static str, what: Option<&'static str>, message: Message| {
+            crate::ui::side_tip_maybe(
                 button(text(label).size(theme::TEXT_SIZE_SMALL))
                     .width(Length::Fill)
                     .padding(theme::PAD_MENU_ITEM)
@@ -953,9 +921,9 @@ impl Hani {
         // one. Greyed when there is nothing for it to do.
         let keyed = |label: &'static str,
                      key: &'static str,
-                     what: &'static str,
+                     what: Option<&'static str>,
                      message: Option<Message>| {
-            crate::ui::side_tip(
+            crate::ui::side_tip_maybe(
                 button(
                     row![
                         text(label).size(theme::TEXT_SIZE_SMALL).width(Length::Fill),
@@ -1001,7 +969,7 @@ impl Hani {
                                 ExportFormat::Textured => "Export OBJ with a texture…",
                                 ExportFormat::Glb => "Export GLB, texture inside…",
                             },
-                            super::tips::export(format),
+                            Some(super::tips::export(format)),
                             Message::ExportRequested(format),
                         ))
                     },
@@ -1038,8 +1006,8 @@ impl Hani {
                     });
 
                 let mut items = column![
-                    entry("New", "Start again from a ball", Message::NewSculpt),
-                    entry("Open…", "Open a sculpt saved as .hani", Message::OpenRequested),
+                    entry("New", Some("Start again from a ball"), Message::NewSculpt),
+                    entry("Open…", None, Message::OpenRequested),
                     // "and replace" because that is what it does: the mesh
                     // becomes the whole document, and every body already in it
                     // goes. Named "Import mesh…" it read as an add, which is
@@ -1048,7 +1016,7 @@ impl Hani {
                     // which is which.
                     entry(
                         "Import and replace…",
-                        "Open a mesh file as the whole sculpt, in place of every body",
+                        Some("In place of every body"),
                         Message::ImportRequested
                     ),
                 ]
@@ -1061,12 +1029,12 @@ impl Hani {
                     items = items
                         .push(entry(
                             "Recover autosave",
-                            "Open what was kept when the application last stopped",
+                            Some("What was kept when the application last stopped"),
                             Message::RecoverAutosave,
                         ))
                         .push(entry(
                             "Discard autosave",
-                            "Put away what was kept when the application last stopped, unopened",
+                            Some("What was kept when the application last stopped, unopened"),
                             Message::DiscardAutosave,
                         ));
                 }
@@ -1080,32 +1048,26 @@ impl Hani {
                     items = items.push(recent);
                     // The list is kept in a file, so it is the user's to clear
                     // (`app/kept_settings.rs`).
-                    items = items.push(entry(
-                        "Clear recent files",
-                        "Forget the files listed here",
-                        Message::RecentCleared,
-                    ));
+                    items = items.push(entry("Clear recent files", None, Message::RecentCleared));
                     items = items.push(separator());
                 }
-                let items = items
-                    .push(entry("Save", "Write the sculpt to its file", Message::SaveRequested))
-                    .push(entry(
-                        "Save As…",
-                        "Write the sculpt to a file of a new name",
-                        Message::SaveAsRequested,
-                    ));
+                let items = items.push(entry("Save", None, Message::SaveRequested)).push(entry(
+                    "Save As…",
+                    None,
+                    Message::SaveAsRequested,
+                ));
                 // In a browser, Save keeps the sculpt there; these list what
                 // it keeps and download one. See `app/shelf.rs`.
                 #[cfg(target_arch = "wasm32")]
                 let items = items
                     .push(entry(
                         "Sculpts in this browser…",
-                        "The sculpts saved in this browser: open, download or delete",
+                        None,
                         Message::Shelf(crate::message::ShelfMessage::Opened),
                     ))
                     .push(entry(
                         "Save to computer",
-                        "Download the sculpt as a .hani file",
+                        None,
                         Message::Shelf(crate::message::ShelfMessage::ToComputer),
                     ));
                 let items = items.push(separator()).push(exports);
@@ -1114,53 +1076,34 @@ impl Hani {
                 // browser, which can start no slicer and reach no printer
                 // (`app/in_browser.rs`, as SLICER AND PRINTER).
                 if drawn(Control::SlicerAndPrinter, browser) {
-                    items
-                        .push(entry(
-                            "Open in OrcaSlicer",
-                            "Export the bodies and open them in OrcaSlicer",
-                            Message::OpenInSlicer,
-                        ))
-                        .push(entry(
+                    items.push(entry("Open in OrcaSlicer", None, Message::OpenInSlicer)).push(
+                        entry(
                             "Check the printer",
-                            "Ask the printer set in Print's SLICER AND PRINTER whether it answers",
+                            Some("The one set in Print's SLICER AND PRINTER"),
                             Message::PrinterChecked,
-                        ))
+                        ),
+                    )
                 } else {
                     items
                 }
             }
             TopMenu::Edit => column![
-                keyed(
-                    "Undo",
-                    "Ctrl Z",
-                    "Take back the last change",
-                    self.can_undo().then_some(Message::Undo)
-                ),
+                keyed("Undo", "Ctrl Z", None, self.can_undo().then_some(Message::Undo)),
                 keyed(
                     "Redo",
                     "Ctrl Shift Z",
-                    "Put back what was taken back",
+                    None,
                     self.history.can_redo().then_some(Message::Redo)
                 ),
                 separator(),
-                keyed(
-                    "Invert the mask",
-                    "",
-                    "Protect what was free and free what was protected",
-                    Some(Message::MaskInverted)
-                ),
-                keyed("Clear the mask", "", "Free the whole body", Some(Message::MaskCleared)),
+                keyed("Invert the mask", "", None, Some(Message::MaskInverted)),
+                keyed("Clear the mask", "", None, Some(Message::MaskCleared)),
                 separator(),
                 // The settings of the application rather than of the
                 // document: the pen, the SpaceMouse, the update check. They
                 // left the panel for this card, where they are set once and
                 // not every stroke.
-                keyed(
-                    "Preferences\u{2026}",
-                    "",
-                    "The pen, its buttons, the SpaceMouse, the interface size and this application's own settings",
-                    Some(Message::PreferencesOpened)
-                ),
+                keyed("Preferences\u{2026}", "", None, Some(Message::PreferencesOpened)),
             ]
             .spacing(1),
             TopMenu::View => column![
@@ -1185,35 +1128,20 @@ impl Hani {
                 // See `app/view_lens.rs`.
                 container(self.lens_controls()).padding(theme::PAD_MENU_ITEM),
                 separator(),
-                keyed(
-                    "Frame the body",
-                    "F",
-                    "Fit the active body to the view",
-                    Some(Message::CameraFramedOnActive)
-                ),
+                keyed("Frame the body", "F", None, Some(Message::CameraFramedOnActive)),
             ]
             .spacing(1),
             TopMenu::Help => column![
                 // See `app/help.rs`.
-                keyed(
-                    "Help",
-                    "?",
-                    "The pages of help, with a search",
-                    Some(Message::Help(crate::message::HelpMessage::Opened))
-                ),
-                keyed(
-                    "Keyboard shortcuts",
-                    "",
-                    "Every key and what it does",
-                    Some(Message::ShortcutsOpened)
-                ),
+                keyed("Help", "?", None, Some(Message::Help(crate::message::HelpMessage::Opened))),
+                keyed("Keyboard shortcuts", "", None, Some(Message::ShortcutsOpened)),
                 // See `app/snip.rs`. An empty line of no height where it is
                 // not drawn, as below.
                 if drawn(Control::Snip, browser) {
                     Element::from(keyed(
                         "Snip and report\u{2026}",
                         "Ctrl ?",
-                        SNIP_TIP,
+                        Some(SNIP_TIP),
                         Some(Message::Snip(crate::message::SnipMessage::Started)),
                     ))
                 } else {
@@ -1223,12 +1151,7 @@ impl Hani {
                 // licence and how fresh the update channel is were lines
                 // here; they are on the About card now, with the platform
                 // and what it was compiled with. See `app/about.rs`.
-                keyed(
-                    "About HaniSculpt",
-                    "",
-                    "The version, the build, the platform and the graphics",
-                    Some(Message::About(true))
-                ),
+                keyed("About HaniSculpt", "", None, Some(Message::About(true))),
                 // With the tick not drawn, its group's line above is not
                 // either, so that two lines do not meet under About.
                 if drawn(Control::CheckForUpdates, browser) {
@@ -1268,27 +1191,15 @@ impl Hani {
                     let offer: Element<'_, Message> = if !drawn(Control::CheckForUpdates, browser) {
                         space::vertical().height(0).into()
                     } else if self.update_in_place().is_some() {
-                        entry(
-                            "Restart into the update",
-                            "Start the build that is in place, and leave this one",
-                            Message::UpdateInstallPressed,
-                        )
+                        entry("Restart into the update", None, Message::UpdateInstallPressed)
                     } else if self.downloaded_update.is_some() {
-                        entry(
-                            "Install the update and restart",
-                            "Put the downloaded build in place and start it",
-                            Message::UpdateInstallPressed,
-                        )
+                        entry("Install the update and restart", None, Message::UpdateInstallPressed)
                     } else if self
                         .offer
                         .as_ref()
                         .is_some_and(|o| o.payload.is_some() && !o.requires_reinstall)
                     {
-                        entry(
-                            "Download the update",
-                            "Fetch the build on offer",
-                            Message::UpdateDownloadRequested,
-                        )
+                        entry("Download the update", None, Message::UpdateDownloadRequested)
                     } else {
                         space::vertical().height(0).into()
                     };
@@ -1307,33 +1218,21 @@ impl Hani {
                         Some(_) => keyed(
                             "Go back to the previous build",
                             "",
-                            "Put back the build that ran before the last update",
+                            Some("The one that ran before the last update"),
                             self.can_go_back().then_some(Message::UpdateRevertRequested),
                         ),
                         None => space::vertical().height(0).into(),
                     };
                     revert
                 },
-                entry(
-                    "Welcome screen",
-                    "New, open, recent files and the keys",
-                    Message::WelcomeOpened
-                ),
+                entry("Welcome screen", None, Message::WelcomeOpened),
                 entry(
                     "Copy diagnostics",
-                    "Copy the build, the platform and the settings, for a report",
+                    Some("The build, the platform and the settings, for a report"),
                     Message::DiagnosticsCopied
                 ),
-                entry(
-                    "Report a bug…",
-                    "Write what happened and open an issue for it",
-                    Message::BugReportOpened
-                ),
-                entry(
-                    "Open the issue tracker",
-                    "The issues on GitHub, in the browser",
-                    Message::IssueOpened
-                ),
+                entry("Report a bug…", Some("As an issue on GitHub"), Message::BugReportOpened),
+                entry("Open the issue tracker", Some("In the browser"), Message::IssueOpened),
             ]
             .spacing(theme::S1),
         };
@@ -1563,8 +1462,8 @@ impl Hani {
             );
         }
         if card.names_the_active_body() {
-            let verb = |label: &'static str, what: &'static str, message: Message| {
-                crate::ui::tip(
+            let verb = |label: &'static str, what: Option<&'static str>, message: Message| {
+                crate::ui::tip_maybe(
                     button(text(label).size(theme::CAPTION_SIZE))
                         .padding(theme::S1)
                         .style(theme::tool_button)
@@ -1576,15 +1475,11 @@ impl Hani {
             // other two only change the mask sitting on it.
             body = body.push(
                 row![
-                    verb(
-                        "invert",
-                        "Masked becomes free and free becomes masked",
-                        Message::MaskInverted
-                    ),
-                    verb("clear", "Unmask everything", Message::MaskCleared),
+                    verb("invert", None, Message::MaskInverted),
+                    verb("clear", None, Message::MaskCleared),
                     verb(
                         "split off",
-                        "Make the masked part a body of its own",
+                        Some("Makes the masked part a body of its own"),
                         Message::BodySplitMasked
                     ),
                 ]
@@ -1722,7 +1617,7 @@ impl Hani {
                         // and a button that says so beats one that no-ops.
                         .on_press_maybe((!current).then_some(Message::OrientFace(facing))),
                     format!(
-                        "Turn the model so that this face looks {}. Exact, and turned back the same way",
+                        "Turn the model so that this face looks {}",
                         crate::navcube::facing_label(facing).to_lowercase()
                     ),
                 ))
@@ -1754,22 +1649,6 @@ impl Hani {
     /// the reason documented there: a bare `stack!` layer in iced 0.14 lets
     /// clicks through to the sliders underneath.
     pub(super) fn orient_prompt_card(&self, up: hani_core::Facing) -> Element<'_, Message> {
-        type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let answer = |label: &'static str, what: &'static str, accept: bool, style: ButtonStyle| {
-            crate::ui::tip(
-                button(text(label).size(theme::TEXT_SIZE))
-                    .padding(Padding {
-                        top: theme::S2,
-                        bottom: theme::S2,
-                        left: theme::S5,
-                        right: theme::S5,
-                    })
-                    .style(style)
-                    .on_press(Message::OrientPromptAnswered(accept)),
-                what,
-            )
-        };
-
         let card = container(
             column![
                 text("This model came in lying down").size(theme::TEXT_SIZE).color(theme::TEXT),
@@ -1784,13 +1663,19 @@ impl Hani {
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
                 row![
-                    answer(
-                        "Stand it up",
-                        "Turn the import so that this face is up. Nothing is resampled, and the cube turns it back",
-                        true,
-                        theme::tool_button_active
+                    crate::ui::tip(
+                        answer_button(
+                            "Stand it up",
+                            Some(Message::OrientPromptAnswered(true)),
+                            theme::tool_button_active
+                        ),
+                        "Nothing is resampled, and the cube turns it back",
                     ),
-                    answer("Leave it", "Keep the import as it came", false, theme::tool_button),
+                    answer_button(
+                        "Leave it",
+                        Some(Message::OrientPromptAnswered(false)),
+                        theme::tool_button
+                    ),
                 ]
                 .spacing(theme::S3),
             ]
@@ -1940,8 +1825,8 @@ impl Hani {
     /// (`with_shown`); the dock leaves it to DISPLAY on the Scene tab, which
     /// is there whatever is in hand, so that it has one home in the dock.
     pub(super) fn mask_controls(&self, with_shown: bool) -> Vec<Element<'_, Message>> {
-        let verb = |label: &'static str, what: &'static str, message: Message| {
-            crate::ui::tip(
+        let verb = |label: &'static str, what: Option<&'static str>, message: Message| {
+            crate::ui::tip_maybe(
                 button(text(label).size(theme::LABEL_SIZE))
                     .width(Length::Fill)
                     .style(theme::tool_button)
@@ -1960,7 +1845,7 @@ impl Hani {
                         theme::tool_button
                     })
                     .on_press(Message::MaskFilterChosen(which)),
-                super::tips::mask_filter(which),
+                super::tips::MASK_FILTER,
             )
         };
 
@@ -1980,16 +1865,12 @@ impl Hani {
 
         let mut controls: Vec<Element<'_, Message>> = vec![
             row![
-                verb("Clear", "Unmask everything", Message::MaskCleared),
-                verb(
-                    "Invert",
-                    "Masked becomes free and free becomes masked",
-                    Message::MaskInverted
-                )
+                verb("Clear", None, Message::MaskCleared),
+                verb("Invert", None, Message::MaskInverted)
             ]
             .spacing(theme::S1)
             .into(),
-            verb("Mask all", "Protect the whole body", Message::MaskAllApplied),
+            verb("Mask all", None, Message::MaskAllApplied),
             row![filter(MaskFilter::Blur), filter(MaskFilter::Sharpen)].spacing(theme::S1).into(),
             row![filter(MaskFilter::Grow), filter(MaskFilter::Shrink)].spacing(theme::S1).into(),
             self.mask_amount_number().into(),
@@ -2072,7 +1953,7 @@ impl Hani {
             // sentences, the card's among lower-case verbs.
             verb(
                 "Split off the mask",
-                "Make the masked part a body of its own",
+                Some("Makes the masked part a body of its own"),
                 Message::BodySplitMasked,
             ),
         ]);
@@ -2195,19 +2076,16 @@ impl Hani {
             header,
             readout,
             row![
-                crate::ui::tip(
-                    button(text("Invert all").size(theme::LABEL_SIZE))
-                        .width(Length::Fill)
-                        .style(theme::tool_button)
-                        .on_press(Message::SpaceMouse(SpaceMouseSetting::InvertAll)),
-                    "Turn every axis the other way",
-                ),
+                button(text("Invert all").size(theme::LABEL_SIZE))
+                    .width(Length::Fill)
+                    .style(theme::tool_button)
+                    .on_press(Message::SpaceMouse(SpaceMouseSetting::InvertAll)),
                 crate::ui::tip(
                     button(text("Reset").size(theme::LABEL_SIZE))
                         .width(Length::Fill)
                         .style(theme::tool_button)
                         .on_press(Message::SpaceMouse(SpaceMouseSetting::Reset)),
-                    "Every SpaceMouse setting back as it came",
+                    "Every SpaceMouse setting",
                 ),
             ]
             .spacing(theme::S2),
@@ -2342,7 +2220,7 @@ impl Hani {
         // heading and what is beside it, the brush's name or the folder's.
         // See `app/help.rs`.
         let open = self.expanded[which as usize];
-        let mut heading: Element<'a, Message> = crate::ui::tip(
+        let mut heading: Element<'a, Message> = crate::ui::tip_maybe(
             crate::ui::heading(which.title(), open, Message::SectionToggled(which), extra),
             super::help::section_tip(which),
         );
@@ -2631,13 +2509,12 @@ impl Hani {
         hani_core::PrimitiveKind::ALL
             .into_iter()
             .fold(row![].spacing(theme::S1), |assembled, kind| {
-                assembled.push(crate::ui::tip(
+                assembled.push(
                     button(text(kind.label()).size(theme::LABEL_SIZE))
                         .width(Length::Fill)
                         .style(theme::tool_button)
                         .on_press(Message::PrimitiveAdded(kind)),
-                    super::tips::primitive(kind),
-                ))
+                )
             })
             .into()
     }
@@ -2996,23 +2873,6 @@ impl Hani {
         &'a self,
         pending: &'a super::PendingDelete,
     ) -> Element<'a, Message> {
-        type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let answer =
-            |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {
-                crate::ui::tip(
-                    button(text(label).size(theme::TEXT_SIZE))
-                        .padding(Padding {
-                            top: theme::S2,
-                            bottom: theme::S2,
-                            left: theme::S5,
-                            right: theme::S5,
-                        })
-                        .style(style)
-                        .on_press(message),
-                    what,
-                )
-            };
-
         let card = container(
             column![
                 text(format!("Delete {}?", pending.name)).size(theme::TEXT_SIZE).color(theme::TEXT),
@@ -3030,13 +2890,12 @@ impl Hani {
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
                 row![
-                    answer(
+                    answer_button(
                         "Delete",
-                        "Delete it; undo brings it back while there is room",
-                        Message::BodyDeleteConfirmed,
+                        Some(Message::BodyDeleteConfirmed),
                         theme::danger_button
                     ),
-                    answer("Cancel", "Keep it", Message::BodyDeleteCancelled, theme::tool_button),
+                    answer_button("Cancel", Some(Message::BodyDeleteCancelled), theme::tool_button),
                 ]
                 .spacing(theme::S3),
             ]
@@ -3061,22 +2920,6 @@ impl Hani {
         &'a self,
         pending: &'a super::PendingMerge,
     ) -> Element<'a, Message> {
-        type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let answer =
-            |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {
-                crate::ui::tip(
-                    button(text(label).size(theme::TEXT_SIZE))
-                        .padding(Padding {
-                            top: theme::S2,
-                            bottom: theme::S2,
-                            left: theme::S5,
-                            right: theme::S5,
-                        })
-                        .style(style)
-                        .on_press(message),
-                    what,
-                )
-            };
         let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
 
         let card = container(
@@ -3097,18 +2940,8 @@ impl Hani {
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
                 row![
-                    answer(
-                        "Merge",
-                        "Merge it into the body below",
-                        Message::BodyMergeConfirmed,
-                        theme::danger_button
-                    ),
-                    answer(
-                        "Cancel",
-                        "Keep the two bodies apart",
-                        Message::BodyMergeCancelled,
-                        theme::tool_button
-                    ),
+                    answer_button("Merge", Some(Message::BodyMergeConfirmed), theme::danger_button),
+                    answer_button("Cancel", Some(Message::BodyMergeCancelled), theme::tool_button),
                 ]
                 .spacing(theme::S3),
             ]
@@ -3138,23 +2971,6 @@ impl Hani {
         &'a self,
         pending: &'a super::PendingSplit,
     ) -> Element<'a, Message> {
-        type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
-        let answer =
-            |label: &'static str, what: &'static str, message: Message, style: ButtonStyle| {
-                crate::ui::tip(
-                    button(text(label).size(theme::TEXT_SIZE))
-                        .padding(Padding {
-                            top: theme::S2,
-                            bottom: theme::S2,
-                            left: theme::S5,
-                            right: theme::S5,
-                        })
-                        .style(style)
-                        .on_press(message),
-                    what,
-                )
-            };
-
         let plan = &pending.plan;
         let detail = if plan.has_fragments() {
             let why = if plan.capped {
@@ -3197,18 +3013,8 @@ impl Hani {
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
                 row![
-                    answer(
-                        "Split",
-                        "Make each separate piece a body of its own",
-                        Message::BodySplitConfirmed,
-                        theme::danger_button
-                    ),
-                    answer(
-                        "Cancel",
-                        "Keep it in one",
-                        Message::BodySplitCancelled,
-                        theme::tool_button
-                    ),
+                    answer_button("Split", Some(Message::BodySplitConfirmed), theme::danger_button),
+                    answer_button("Cancel", Some(Message::BodySplitCancelled), theme::tool_button),
                 ]
                 .spacing(theme::S3),
             ]
@@ -3380,32 +3186,31 @@ impl Hani {
         use crate::app::KeptMessage;
         let (more, fewer) = (self.palette.takes_another(), self.palette.slots.len() > 1);
         let count = row![
-            crate::ui::tip_unless(
+            crate::ui::tip_if_greyed(
                 crate::ui::button_secondary(
                     "Add slot",
                     more.then_some(Message::Kept(KeptMessage::SlotAdded)),
                 ),
-                "One more slot, after the last",
+                "Add slot",
                 (!more).then_some("A 3MF can name no more"),
             ),
-            crate::ui::tip_unless(
+            crate::ui::tip_if_greyed(
                 crate::ui::button_secondary(
                     "Remove last",
                     fewer.then_some(Message::Kept(KeptMessage::SlotRemoved)),
                 ),
-                "Take the last slot away",
+                "Remove last",
                 (!fewer).then_some("What is not painted prints with the first"),
             ),
         ]
         .spacing(theme::S1);
         let mut panel = column![rows, count].spacing(theme::S2);
         if super::in_browser::drawn(super::in_browser::Control::SyncFilaments, browser) {
-            panel = panel.push(crate::ui::tip(
+            panel = panel.push(
                 button(text("Sync filaments from printer").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
                     .on_press(Message::PaletteSyncRequested),
-                "Read the loaded filaments' colours from the printer",
-            ));
+            );
         }
         // Show paint and show creases were here, and are in the View menu
         // now with the other view settings.
@@ -3587,7 +3392,7 @@ impl Hani {
                     button(text("reset").size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
                         .on_press(Message::ResetPressurePeak),
-                    "Forget the hardest press seen so far",
+                    "The hardest press seen so far",
                 ),
             ]
             .spacing(theme::S2)
@@ -3621,10 +3426,23 @@ const RECENT_NAME: usize = 28;
 /// One answer to a [`question_card`]: its button, and what it sends.
 pub(super) struct Reply {
     pub(super) label: &'static str,
-    pub(super) what: &'static str,
+    /// What it says on hover, if its label and the question do not.
+    pub(super) what: Option<&'static str>,
     /// Nothing while it is greyed.
     pub(super) sends: Option<Message>,
     pub(super) style: fn(&iced::Theme, button::Status) -> button::Style,
+}
+
+/// A button of a card that asks something: an answer to it.
+fn answer_button<'a>(
+    label: &'static str,
+    sends: Option<Message>,
+    style: fn(&iced::Theme, button::Status) -> button::Style,
+) -> iced::widget::Button<'a, Message> {
+    button(text(label).size(theme::TEXT_SIZE))
+        .padding(Padding { top: theme::S2, bottom: theme::S2, left: theme::S5, right: theme::S5 })
+        .style(style)
+        .on_press_maybe(sends)
 }
 
 /// A question about work that would be lost, over everything: the
@@ -3635,18 +3453,7 @@ pub(super) fn question_card<'a, const REPLIES: usize>(
     replies: [Reply; REPLIES],
 ) -> Element<'a, Message> {
     let replies = replies.into_iter().map(|reply| {
-        crate::ui::tip(
-            button(text(reply.label).size(theme::TEXT_SIZE))
-                .padding(Padding {
-                    top: theme::S2,
-                    bottom: theme::S2,
-                    left: theme::S5,
-                    right: theme::S5,
-                })
-                .style(reply.style)
-                .on_press_maybe(reply.sends),
-            reply.what,
-        )
+        crate::ui::tip_maybe(answer_button(reply.label, reply.sends, reply.style), reply.what)
     });
     let card = container(
         column![
