@@ -370,6 +370,13 @@ pub(crate) const MAX_RADIUS_VOXELS: f32 = 100.0;
 pub(crate) const MIN_STRENGTH: f32 = 0.02;
 pub(crate) const MAX_STRENGTH: f32 = 0.80;
 
+/// The highest strength a brush of this kind may have, which its slider, a
+/// brush file and an opened view all go by. Move and Paint start at 1, past
+/// what suits a brush that is laid down stamp by stamp.
+pub(crate) fn most_strength(kind: BrushKind) -> f32 {
+    MAX_STRENGTH.max(kind.default_strength())
+}
+
 /// The most a MASK stroke's strength may be, which is higher than a sculpt
 /// brush's ceiling.
 ///
@@ -2230,8 +2237,6 @@ impl Hani {
         // the developer's own `filaments.conf` would assert against whatever
         // happens to be loaded in their printer.
         app.palette = crate::palette::Palette::load(&app.places);
-        // And the brush presets, for it a third time.
-        app.studio.presets = presets::Presets::load(&app.places);
         // A row of stamps is laid a frame's worth to a frame where there
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
@@ -2256,6 +2261,9 @@ impl Hani {
         app.inserts.maps = maps::kept();
         // And the brush pictures: `app/brush_pictures.rs`.
         app.studio.own = brush_pictures::kept();
+        // And the brush presets, for the reason the palette is, after the
+        // pictures and maps one of them may name.
+        app.palette_at_start();
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();
@@ -2652,6 +2660,9 @@ impl Hani {
         if let Some(said) = &unread {
             log::warn!("{said}");
         }
+        // The first brush is in hand at the numbers it starts with, before
+        // a message can change them. See `app/tool_own/since_taken.rs`.
+        app.settle_own();
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
         // unprompted.
@@ -3264,6 +3275,7 @@ impl Hani {
                 self.kept_as.from = None;
                 self.kept_as.took_up();
                 self.inserts.put_away();
+                self.numbers_taken_up();
             }
             Message::FalloffChanged(curve) => {
                 self.brush.falloff = curve;
