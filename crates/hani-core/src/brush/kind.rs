@@ -68,17 +68,15 @@ pub enum BrushKind {
     ///
     /// Unlike every other brush, one Move is a whole gesture rather than a
     /// stamp. It locks the field at the moment the button goes down and warps
-    /// that locked copy by the TOTAL drag on every pointer event, which is what
+    /// what it locked by the TOTAL drag on every pointer event, which is what
     /// Nomad and ZBrush do with a locked vertex selection. See [`MoveStroke`]
     /// for why, and for what that costs.
     ///
     /// Dragging out and back therefore returns the form, near enough exactly:
     /// the second half of the gesture is not undoing the first, it is warping
-    /// the same locked field by a drag that has shrunk back to nothing.
-    ///
-    /// How far one gesture can carry the surface is bounded -- see
-    /// [`Brush::max_drag`]. Past that the surface stops following rather than
-    /// tearing, and the way to move something further is a second gesture.
+    /// the same locked field by a drag that has shrunk back to nothing. Past
+    /// [`Brush::max_drag`] the drag is a row of steps, each from where the last
+    /// one ended, and the way back is more of them.
     ///
     /// It drags along the surface rather than through it, because the pointer
     /// direction comes from where the cursor meets the model. Pulling a form

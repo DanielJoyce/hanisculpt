@@ -20,7 +20,6 @@ use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
 use crate::combine::{BoolOp, BoolState};
 use crate::mask::PROTECTED;
-use crate::paint::field::PaintRegion;
 use crate::region::FieldRegion;
 use crate::volume::plan::Visit;
 use crate::volume::{BrickVerdict, Settled, Volume};
@@ -155,7 +154,7 @@ fn a_brick_put_back_from_the_strokes_record_is_copied() {
 }
 
 /// A field's box and a mask's are gathered with a voxel to spare on every
-/// side, and a paint's without: twelve a side, and ten.
+/// side: twelve a side.
 #[test]
 fn a_box_gathered_to_be_read_is_copied() {
     let volume = one_brick();
@@ -164,8 +163,6 @@ fn a_box_gathered_to_be_read_is_copied() {
     assert_eq!(field, gathered(12 * 12 * 12 * 4));
     let ((), mask) = counted(|| volume.snapshot_mask(TEN.0, TEN.1, &mut FieldRegion::new()));
     assert_eq!(mask, gathered(12 * 12 * 12 * 4));
-    let ((), paint) = counted(|| volume.snapshot_paint(TEN.0, TEN.1, &mut PaintRegion::default()));
-    assert_eq!(paint, gathered(10 * 10 * 10 * 4));
 }
 
 #[test]

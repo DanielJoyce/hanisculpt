@@ -53,6 +53,15 @@ const REACH: i32 = NARROW_BAND as i32 * 2 + 1;
 /// 18 voxels and 1.54 and 2.23 for one of 24, and 125 bricks 3.5 and 7.1.
 const ACROSS_FROM: usize = 27;
 
+/// Which voxels may give their paint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum From {
+    /// Those a stroke has raised the surface away from as well.
+    Anywhere,
+    /// Those that are in the band now.
+    Band,
+}
+
 /// The paint found for the new voxels of one brick in one layer.
 struct Carried {
     layer: usize,
@@ -90,13 +99,16 @@ impl Volume {
         goes_on: impl Fn() -> bool + Sync,
     ) -> usize {
         let new = |volume: &Volume, coord| volume.new_in_band(coord, lo, hi);
-        self.carry_paint_to(lo, hi, new, |_| true, goes_on)
+        self.carry_paint_to(lo, hi, From::Anywhere, new, |_| true, goes_on)
     }
 
     /// Carry paint onto the voxels in `lo..=hi` that are in the band, hold
     /// none, and whose material the open stroke brought from out of the band,
     /// as `from_outside` says of each. For a stroke that carries the paint it
     /// moves (`brush/move_stroke.rs`).
+    ///
+    /// From the band alone: a voxel out of it keeps what it held as it left,
+    /// which hangs on how many events a drag came in.
     pub(crate) fn carry_paint_where(
         &mut self,
         lo: IVec3,
@@ -104,7 +116,7 @@ impl Volume {
         from_outside: impl Fn(IVec3) -> bool + Sync,
     ) -> usize {
         let band = |volume: &Volume, coord| volume.band_of(coord, lo, hi);
-        self.carry_paint_to(lo, hi, band, from_outside, || true)
+        self.carry_paint_to(lo, hi, From::Band, band, from_outside, || true)
     }
 
     /// Carry paint onto those voxels of each brick from `lo` to `hi` that `of`
@@ -113,6 +125,7 @@ impl Volume {
         &mut self,
         lo: IVec3,
         hi: IVec3,
+        from: From,
         of: impl Fn(&Volume, BrickCoord) -> Option<Bits> + Sync,
         wanted: impl Fn(IVec3) -> bool + Sync,
         goes_on: impl Fn() -> bool + Sync,
@@ -126,7 +139,7 @@ impl Volume {
         // carried twice in one pass.
         let coords: Vec<_> =
             bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
-        let into = |coord: &BrickCoord| self.carried_into(*coord, &of, &wanted, &fields);
+        let into = |coord: &BrickCoord| self.carried_into(*coord, from, &of, &wanted, &fields);
         let found: Vec<Carried> = if coords.len() < ACROSS_FROM {
             coords.iter().filter(|_| goes_on()).flat_map(into).collect()
         } else {
@@ -157,6 +170,7 @@ impl Volume {
     fn carried_into(
         &self,
         coord: BrickCoord,
+        from: From,
         of: impl Fn(&Volume, BrickCoord) -> Option<Bits>,
         wanted: impl Fn(IVec3) -> bool,
         fields: &[&PaintField],
@@ -194,7 +208,7 @@ impl Volume {
                 if out == Vec3::ZERO {
                     break;
                 }
-                let found = paint_along(near, &field, voxel, out);
+                let found = paint_along(near, &field, voxel, out, from);
                 carried.paint.extend(found.map(|rgba| (index, rgba)));
             }
         }
@@ -236,6 +250,7 @@ fn paint_along(
     field: &Near<Held<'_>>,
     voxel: IVec3,
     out: Vec3,
+    from: From,
 ) -> Option<Rgba> {
     let own = Side::at(out);
     let mut ways = [Some(-1.0_f32), Some(1.0)];
@@ -247,7 +262,8 @@ fn paint_along(
                 return None;
             }
             let held = paint_at(near, at);
-            (held[3] != 0).then_some(held)
+            let lies = from == From::Anywhere || PaintField::paintable(field.distance(at));
+            (held[3] != 0 && lies).then_some(held)
         })
     })
 }
@@ -364,7 +380,7 @@ mod tests {
                 volume.new_in_band(coord, lo, hi)
             };
             let goes_on = || asked.fetch_add(1, Ordering::Relaxed) + 1 < stop_at;
-            let given = volume.carry_paint_to(lo, hi, of, |_| true, goes_on);
+            let given = volume.carry_paint_to(lo, hi, From::Anywhere, of, |_| true, goes_on);
             (given, looked.into_inner())
         };
         let (given, looked) = carried(3);

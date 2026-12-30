@@ -38,7 +38,6 @@ use hani_core::brick::{BrickCoord, INSIDE, OUTSIDE};
 use hani_core::deform::{Axis, DeformKind, Deformation};
 use hani_core::form::level_for;
 use hani_core::orientation::{AxisRotation, Facing};
-use hani_core::paint::field::PaintRegion;
 use hani_core::pyramid::FormPyramid;
 use hani_core::region::FieldRegion;
 use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, Similarity, Stamp, Volume};
@@ -58,18 +57,16 @@ fn sum_of(volume: &Volume) -> u64 {
     let masked = !volume.mask().is_free();
     let mut sum = 0xcbf2_9ce4_8422_2325_u64;
     let mut region = FieldRegion::new();
-    let mut paint = PaintRegion::new();
     for coord in coords {
         coord.0.to_array().iter().for_each(|at| fold(&mut sum, *at as u32));
         let (lo, hi) = (coord.origin(), coord.max_voxel());
         volume.snapshot(lo, hi, &mut region);
-        volume.snapshot_paint(lo, hi, &mut paint);
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let voxel = IVec3::new(x, y, z);
                     fold(&mut sum, region.get(voxel).to_bits());
-                    fold(&mut sum, u32::from_le_bytes(paint.get(voxel)));
+                    fold(&mut sum, u32::from_le_bytes(volume.paint().at(voxel)));
                     if masked {
                         fold(&mut sum, u32::from(volume.mask().at(voxel)));
                     }

@@ -714,15 +714,12 @@ pub struct Hani {
     /// a scan they were carefully repairing, with the slider showing exactly
     /// what they set and no memory that it belonged to the other tool.
     owned: tool_own::Owned,
-    /// Where a Move gesture grabbed the surface, fixed for the whole drag.
+    /// What Move locked when the current gesture began and where it has been
+    /// dragged, if the current gesture is a Move.
     ///
     /// The drag target is the pointer projected into the view plane through
-    /// this point, so the surface follows the cursor across the screen rather
-    /// than crawling around the form. See `view_plane_point`.
-    move_grab: Option<Vec3>,
-    /// The field Move locked when the current gesture began, if the current
-    /// gesture is a Move. Kept here rather than rebuilt per event, because
-    /// holding it across the whole gesture is the entire point of the brush.
+    /// what it holds, so the surface follows the cursor across the screen
+    /// rather than crawling around the form. See `view_plane_point`.
     move_stroke: MoveStroke,
     /// Stamp centres produced by the current pointer event. Reused so a stroke
     /// does not allocate.
@@ -2492,7 +2489,6 @@ impl Hani {
                 Brush::default().kind,
             ))),
 
-            move_grab: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
             sketch: sketching::Sketching::default(),
@@ -3096,11 +3092,6 @@ impl Hani {
         // a finished stroke. What only moves the view goes by it. After the
         // moves, which a row has to take in first. See `app/rows.rs`.
         if self.rows_owed() && !self.rows_wait_for(&message) {
-            // But for the rest of a drag of Move, which an undo would only
-            // take back.
-            if matches!(message, Message::Undo) {
-                self.drop_the_drag_owed();
-            }
             self.finish_owed_rows();
         }
         // A stroke in hand is ended before anything a hand does not do in

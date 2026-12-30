@@ -99,17 +99,6 @@ pub enum BrickVerdict {
     /// across and a stamp reads two, so a tile sitting against the surface
     /// still has 96 percent of itself out of reach.
     OnlyNearDifferentNeighbours,
-    /// It holds one value everywhere, and the edit has worked out for itself
-    /// which part of it can change. Only that inclusive voxel range is
-    /// resolved, and the rest is left exactly as it was.
-    ///
-    /// [`BrickVerdict::OnlyNearDifferentNeighbours`] is this with the volume
-    /// doing the working out, which it can only do for an edit whose reads come
-    /// from the volume. A warping gesture reads a copy locked before the
-    /// gesture started and displaces by tens of voxels along the drag, so
-    /// neither the grid nor the shape of the reach is the volume's to reason
-    /// about, and it answers for itself. See [`crate::brush::MoveStroke`].
-    OnlyWithin(IVec3, IVec3),
 }
 
 /// What the last edit's planning phase decided, brick by brick and voxel by
@@ -129,8 +118,7 @@ pub struct PlanStats {
     /// Bricks resolved over the whole of what the box covers.
     pub bricks_whole: usize,
     /// Bricks narrowed to the part within reach of a different neighbour,
-    /// by [`BrickVerdict::OnlyNearDifferentNeighbours`] or
-    /// [`BrickVerdict::OnlyWithin`].
+    /// by [`BrickVerdict::OnlyNearDifferentNeighbours`].
     pub bricks_narrowed: usize,
     /// Voxels the edit's box covers.
     pub voxels_in_box: i64,
@@ -286,13 +274,6 @@ impl<V: Copy + PartialEq> Plan<V> {
                     let within = match verdict {
                         BrickVerdict::Skip => None,
                         BrickVerdict::Whole => Some((lo, hi)),
-                        BrickVerdict::OnlyWithin(near_lo, near_hi) => {
-                            debug_assert!(
-                                uniform.is_some(),
-                                "a brick with detail in it has no constant to leave alone"
-                            );
-                            Some((near_lo, near_hi))
-                        }
                         BrickVerdict::OnlyNearDifferentNeighbours => match (uniform, reach) {
                             // Reach is clamped to a brick so that only the 26
                             // immediate neighbours can be within it. A brush

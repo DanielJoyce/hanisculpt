@@ -322,7 +322,7 @@ fn stamp_once(
             stamp.centre + stamp.tangent,
             stamp.pressure,
         );
-        drag.end(volume);
+        drag.end(BrushScratch::new().settle(volume));
     } else {
         brush.apply(volume, stamp, scratch);
     }

@@ -328,8 +328,6 @@ impl Hani {
     pub(super) fn put_document(&mut self, doc: Document) {
         // Nobody wants a crash net of what goes. See `app/autosave.rs`.
         self.give_up_autosave();
-        // Nor the rest of a drag on it. See `app/rows.rs`.
-        self.drop_the_drag_owed();
         let (_, paid) = self.replace_document(|_| doc.into());
         // An answer that let the document go was about the one that went.
         self.let_go = None;

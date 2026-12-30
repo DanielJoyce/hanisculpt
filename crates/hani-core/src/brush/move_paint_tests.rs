@@ -46,10 +46,10 @@ fn move_by(volume: &mut Volume, from: Vec3, steps: impl IntoIterator<Item = Vec3
         let mut stroke = MoveStroke::new();
         stroke.begin(BrushScratch::new().settle(volume), &brush(), at, Symmetry::OFF, Vec3::ZERO);
         stroke.drag_to(BrushScratch::new().settle(volume), at + step, 1.0);
-        done.push((at, stroke.applied()));
-        at += stroke.applied();
-        stroke.carry_paint(BrushScratch::new().settle(volume));
-        stroke.end(volume);
+        let left = stroke.holds().expect("it is held");
+        done.push((at, left - at));
+        at = left;
+        stroke.end(BrushScratch::new().settle(volume));
         volume.end_stroke();
     }
     done
@@ -139,7 +139,7 @@ fn what_is_left_over_goes_with_the_body_and_its_undo() {
         Vec3::ZERO,
     );
     stroke.drag_to(BrushScratch::new().settle(&mut volume), from + step * 9.0, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
     let edit = volume.end_stroke().expect("it moved");
     let after = volume.duplicated(IVec3::ZERO);
     let redo = volume.apply_edit(edit);
@@ -222,13 +222,11 @@ fn what_is_left_over_is_where_the_paint_belongs() {
     let step = Vec3::new(4.3, 0.0, 2.6);
     let gestures = move_by(&mut volume, Vec3::new(45.0, TOP, 48.0), [step]);
     let (lo, hi) = (IVec3::new(27, 39, 30), IVec3::new(63, 41, 66));
-    let mut held = Default::default();
-    volume.drift.lock(lo, hi, &mut held);
     let (mut most, mut seen) = (0.0_f32, 0);
     for voxel in (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, 40, z))) {
         let [x, y, z, _] = volume.paint().at(voxel);
         let came = Vec3::new(f32::from(x), f32::from(y), f32::from(z));
-        let belongs = voxel.as_vec3() + held.at(voxel);
+        let belongs = voxel.as_vec3() + volume.drift.at(voxel);
         if came != voxel.as_vec3() {
             most = most.max(came_from(&gestures, belongs).distance(came));
             seen += 1;
@@ -300,8 +298,7 @@ fn a_move_leaves_no_clay_at_the_edge_of_the_band() {
         let centre = MIDDLE + Vec3::X * 8.0;
         stroke.begin(scratch.settle(&mut volume), &brush(), MIDDLE, symmetry, centre);
         stroke.drag_to(scratch.settle(&mut volume), MIDDLE + step, 1.0);
-        let carried = stroke.carry_paint(scratch.settle(&mut volume));
-        stroke.end(&mut volume);
+        let carried = stroke.end(scratch.settle(&mut volume));
         let edit = volume.end_stroke().expect("it moved");
         assert!(carried > 500, "{what}: {carried}");
         for (index, layer) in volume.layer_fields().into_iter().enumerate() {
@@ -349,52 +346,52 @@ fn many_large_moves_leave_the_paint_whole_and_its_edge_where_it_was() {
     }
 }
 
-/// What the paint is out by is written once, as a lock is let go: by the end
-/// of the gesture, and by the lock that follows one. By the surface it is, in
-/// this gesture, what writing it at every event left. It need not be in all: a
-/// voxel that an event took out of the band kept what that event wrote, and the
-/// locks after it could read that and bring it to the surface.
+/// A drag ends the same to the bit in however many frames it came: laid at
+/// each event or all of it at the end, over several locks and there and back,
+/// the field, the mask, and by the surface the paint and what it is out by.
 #[test]
-fn what_is_left_over_is_written_once_a_lock() {
+fn a_drag_is_the_same_in_however_many_lays() {
     let at = Vec3::new(45.0, TOP, 48.0);
-    let gesture = |at_every_event: bool| {
-        let mut volume = plain();
+    let events: Vec<Vec3> = (1..=46)
+        .map(|event| event as f32 / 46.0)
+        .map(|along| Vec3::new((along * 4.0).sin() * 45.0, along * 6.0, along * 20.0))
+        .collect();
+    let mut start = plain();
+    let (lo, hi) = (IVec3::new(0, 24, 0), IVec3::new(127, 63, 95));
+    start.edit_mask(lo, hi, |voxel, _, _| ((voxel.z - 48).clamp(0, 40) * 6) as u8);
+    let gesture = |lays_every: usize| {
+        let mut volume = start.duplicated(IVec3::ZERO);
         volume.begin_stroke();
         let (mut stroke, mut scratch) = (MoveStroke::new(), BrushScratch::new());
-        let second = at + Vec3::new(4.3, 1.6, 0.0);
-        for (from, by) in [(at, Vec3::new(4.3, 1.6, 0.0)), (second, Vec3::new(-1.2, 0.7, 2.4))] {
-            stroke.begin(scratch.settle(&mut volume), &brush(), from, Symmetry::OFF, Vec3::ZERO);
-            for share in [0.4, 1.3, 1.0] {
-                stroke.drag_to(scratch.settle(&mut volume), from + by * share, 1.0);
-                if at_every_event {
-                    stroke.leave_the_drift(&mut volume);
-                }
+        stroke.begin(scratch.settle(&mut volume), &brush(), at, Symmetry::X, Vec3::X * 62.0);
+        for (index, event) in events.iter().enumerate() {
+            stroke.pull_to(at + *event, 1.0, 1.0);
+            while index % lays_every == lays_every - 1 && stroke.is_behind() {
+                stroke.lay(scratch.settle(&mut volume));
             }
         }
-        stroke.end(&mut volume);
+        stroke.end(scratch.settle(&mut volume));
         volume.end_stroke();
         volume
     };
-    let (once, often) = (gesture(false), gesture(true));
-    let (lo, hi) = (IVec3::new(20, 34, 24), IVec3::new(75, 48, 72));
-    let held = [&once, &often].map(|volume| {
-        let mut held = crate::paint::drift::DriftRegion::default();
-        volume.drift.lock(lo, hi, &mut held);
-        held
-    });
-    let mut drifted = 0;
-    for z in lo.z..=hi.z {
-        for y in lo.y..=hi.y {
-            for voxel in (lo.x..=hi.x).map(|x| IVec3::new(x, y, z)) {
-                if once.sample_voxel(voxel).abs() < 2.0 {
-                    let paints = [&once, &often].map(|volume| volume.paint().at(voxel));
-                    assert_eq!(paints[0], paints[1], "the paint at {voxel}");
-                    let [one, other] = held.each_ref().map(|held| held.at(voxel));
-                    assert_eq!(one, other, "what is left over at {voxel}");
-                    drifted += usize::from(one != Vec3::ZERO);
-                }
-            }
+    let once = gesture(usize::MAX);
+    for every in [1, 7] {
+        let often = gesture(every);
+        let mut drifted = 0;
+        for voxel in
+            (lo.x..=hi.x).flat_map(|x| (24..=60).flat_map(move |y| (0..95).map(move |z| (x, y, z))))
+        {
+            let voxel = IVec3::from(voxel);
+            let [one, other] = [&once, &often].map(|volume| {
+                let field = volume.sample_voxel(voxel);
+                // Out of the band a voxel keeps what it held when it left it.
+                let near = field.abs() < 2.0;
+                let paint = near.then(|| (volume.paint().at(voxel), volume.drift.at(voxel)));
+                (field.to_bits(), volume.mask().at(voxel), paint)
+            });
+            assert_eq!(one, other, "at {voxel}, laid every {every}");
+            drifted += usize::from(one.2.is_some_and(|(_, drift)| drift != Vec3::ZERO));
         }
+        assert!(drifted > 500, "{drifted} drifted");
     }
-    assert!(drifted > 500, "{drifted} drifted");
 }

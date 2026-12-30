@@ -792,7 +792,8 @@ fn a_fully_masked_block_feels_no_brush_at_all() {
                 ),
                 // The planner cannot see a dense mask, so the multiply is
                 // the only thing protecting the material -- and this is the
-                // arm that would catch it being dropped.
+                // arm that would catch it being dropped. Move does see it.
+                Protection::Dense if kind == BrushKind::Move => assert_eq!(visited, 0),
                 Protection::Dense => assert!(
                     visited > 0,
                     "{kind} {direction:?} skipped a dense mask, so the multiply was never \

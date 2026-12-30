@@ -11,7 +11,7 @@
 //! surface thirty voxels and its paint none (issue 503).
 //!
 //! What is left over is kept here, a [`Drift`] a voxel, and the next lock
-//! reads it ([`DriftRegion::source`]). The error is then near that of one
+//! reads it ([`source`]). The error is then near that of one
 //! copy however many moves there were, but where the material was squeezed and
 //! stretched again: paint squeezed off the grid is lost.
 //!
@@ -36,7 +36,7 @@
 
 use glam::{IVec3, Vec3};
 
-use super::field::{BARE, PaintBrick, PaintField, PaintRegion, Rgba, can_hold_paint};
+use super::field::{BARE, PaintBrick, PaintField, Rgba, can_hold_paint};
 use crate::brick::{BRICK_DIM, Block, Brick, BrickCoord};
 use crate::volume::plan::Visit;
 use crate::volume::side_write::{GridBrick, Recorded};
@@ -44,8 +44,8 @@ use crate::volume::{Altered, Bits, Held, Near, VolumeStats, worn};
 use rustc_hash::FxHashMap;
 
 /// How far from the nearest voxel, along each axis, the one whose paint is
-/// taken may be: what a reader of a [`DriftRegion`] has to have locked round
-/// the box it asks about.
+/// taken may be: what a reader of [`source`] has to have round the box it asks
+/// about.
 pub(crate) const STRAY: i32 = 2;
 
 /// Steps to a voxel.
@@ -69,7 +69,8 @@ fn kept(drift: Vec3) -> Rgba {
     (1 << 30 | bits(steps.z) << 20 | bits(steps.y) << 10 | bits(steps.x)).to_le_bytes()
 }
 
-fn read(kept: Rgba) -> Vec3 {
+/// What was kept, in voxels.
+pub(crate) fn read(kept: Rgba) -> Vec3 {
     if kept == BARE {
         return Vec3::ZERO;
     }
@@ -182,12 +183,19 @@ impl Drift {
         self.held.add_memory_to_stats(stats);
     }
 
-    /// Copy the drift of the inclusive voxel box `lo..=hi` out.
-    pub(crate) fn lock(&self, lo: IVec3, hi: IVec3, region: &mut DriftRegion) {
-        region.any = self.held.any_in(lo, hi);
-        if region.any {
-            self.held.copy_out(lo, hi, &mut region.held);
-        }
+    /// Whether any paint of the body has drifted.
+    pub(crate) fn any(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// The brick at `coord` as it is kept: [`read`] says what of it.
+    pub(crate) fn brick(&self, coord: BrickCoord) -> Option<&PaintBrick> {
+        self.held.brick(coord)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(&self, voxel: IVec3) -> Vec3 {
+        read(self.held.at(voxel))
     }
 
     /// Write the drift of every voxel of `visits` that can hold paint, from
@@ -218,52 +226,39 @@ impl Drift {
     }
 }
 
-/// The drift of a box of voxels, as it was when a Move locked it.
-#[derive(Debug, Default)]
-pub(crate) struct DriftRegion {
-    held: PaintRegion,
-    any: bool,
+/// The voxel nearest to `from`, in voxels, and how far from there it is:
+/// [`source`] of paint that has not drifted.
+#[inline]
+pub(crate) fn nearest(from: Vec3) -> (IVec3, Vec3) {
+    let nearest = from.round();
+    (nearest.as_ivec3(), nearest - from)
 }
 
-impl DriftRegion {
-    /// Whether any voxel of the box had drifted.
-    pub(crate) fn any(&self) -> bool {
-        self.any
-    }
-
-    pub(crate) fn at(&self, voxel: IVec3) -> Vec3 {
-        if self.any { read(self.held.get(voxel)) } else { Vec3::ZERO }
-    }
-
-    /// The voxel that holds the paint which belongs at `from`, in voxels, and
-    /// how far from there it belongs itself.
-    ///
-    /// With no drift that is the nearest voxel. With some, it is looked for
-    /// from there, each step by what the last one was out: drift changes
-    /// slowly but where it wraps by a voxel, so that two steps are nearly
-    /// always enough. The nearest met is taken.
-    #[inline]
-    pub(crate) fn source(&self, from: Vec3) -> (IVec3, Vec3) {
-        let nearest = from.round().as_ivec3();
-        if !self.any {
-            return (nearest, nearest.as_vec3() - from);
+/// The voxel that holds the paint which belongs at `from`, in voxels, and how
+/// far from there it belongs itself, `drift` being what each voxel's is.
+///
+/// With no drift that is the nearest voxel. With some, it is looked for from
+/// there, each step by what the last one was out: drift changes slowly but
+/// where it wraps by a voxel, so that two steps are nearly always enough. The
+/// nearest met is taken.
+#[inline]
+pub(crate) fn source(from: Vec3, drift: impl Fn(IVec3) -> Vec3) -> (IVec3, Vec3) {
+    let nearest = from.round().as_ivec3();
+    let stray = IVec3::splat(STRAY);
+    let mut at = nearest;
+    let mut best = (nearest, Vec3::INFINITY);
+    for _ in 0..3 {
+        let off = at.as_vec3() - from + drift(at);
+        if off.length_squared() < best.1.length_squared() {
+            best = (at, off);
         }
-        let stray = IVec3::splat(STRAY);
-        let mut at = nearest;
-        let mut best = (nearest, Vec3::INFINITY);
-        for _ in 0..3 {
-            let off = at.as_vec3() - from + self.at(at);
-            if off.length_squared() < best.1.length_squared() {
-                best = (at, off);
-            }
-            let next = (at - off.round().as_ivec3()).clamp(nearest - stray, nearest + stray);
-            if next == at {
-                break;
-            }
-            at = next;
+        let next = (at - off.round().as_ivec3()).clamp(nearest - stray, nearest + stray);
+        if next == at {
+            break;
         }
-        best
+        at = next;
     }
+    best
 }
 
 #[cfg(test)]

@@ -426,14 +426,14 @@ impl Profile {
         self.slope().weight(distance)
     }
 
-    /// Steepest the weight changes between two places `apart`, as a share of
-    /// the radius: the change over the distance. With `apart` nought it is the
-    /// slope itself, which the dome has no end to at its rim.
+    /// Steepest the weight changes, over a distance of one radius. The dome
+    /// has no end to that at its rim: there it is the slope of the line from
+    /// the rim to the dome `apart` within it, as a share of the radius.
     ///
     /// Only a displacement spread over the profile needs it
     /// ([`MoveStroke`](super::MoveStroke)), which folds where it changes faster
     /// than the distance.
-    #[debug_requires(apart >= 0.0, "a distance")]
+    #[debug_requires(apart > 0.0, "a distance")]
     #[debug_ensures(ret > 0.0, "a profile falls somewhere")]
     pub fn max_slope(self, apart: f32) -> f32 {
         let Slope { shape, steepness, .. } = self.slope();
@@ -445,8 +445,7 @@ impl Profile {
             None if share < 1.0 => ((2.0 - share) / share).sqrt(),
             None => 1.0 / share,
         };
-        // No two weights are further apart than one and nought.
-        (own * steepness).min(1.0 / apart)
+        own * steepness
     }
 
     /// This profile made ready for a stamp: the plateau brought into its

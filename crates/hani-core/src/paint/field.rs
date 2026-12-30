@@ -397,28 +397,6 @@ impl PaintField {
         }
     }
 
-    #[debug_ensures(out.len() == old(out.len()) + cells.len(), "one paint for each cell")]
-    pub(crate) fn rgba_at_cells(&self, coord: BrickCoord, cells: &[IVec3], out: &mut Vec<Rgba>) {
-        if self.bricks.is_empty() {
-            out.resize(out.len() + cells.len(), BARE);
-            return;
-        }
-
-        let slab = self.slab(coord);
-        let origin = coord.origin();
-        let dim = BRICK_DIM as i32;
-        out.reserve(cells.len());
-        for cell in cells {
-            let local = *cell - origin;
-            let rgba = if local.min_element() >= 0 && local.max_element() < dim {
-                slab.rgba_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
-            } else {
-                self.at(*cell)
-            };
-            out.push(rgba);
-        }
-    }
-
     /// The paint at each of `cells`, blended from the eight voxels at the
     /// corners of the cell by where the vertex is in it, `within` (each
     /// 0..=1 from the cell's lowest corner), and by their coverage: what a
@@ -428,7 +406,7 @@ impl PaintField {
     /// stored sRGB, and the coverage the mean of their coverages: a cell half
     /// painted is half covered, in the colour of the half that is.
     ///
-    /// [`PaintField::rgba_at_cells`] reads one voxel, the cell's own corner,
+    /// Before, it was one voxel's, the cell's own corner,
     /// so where two paints meet the vertices of a triangle took one side or
     /// the other a voxel at a time, and the triangles between drew the
     /// steps as alternating wedges of the two colours. The maintainer found
@@ -439,9 +417,10 @@ impl PaintField {
     /// middle. A vertex is anywhere in its cell, so across a soft edge each
     /// one read the paint up to half a voxel from where it is, the next one
     /// off by another amount, and the edge drawn wandered either side of where
-    /// it was laid by up to half a voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
-    /// the finish's staircase (`paint/finish.rs`). Weighed by where the
-    /// vertex is, a ramp laid across the lattice is drawn as a ramp.
+    /// it was laid by up to half a voxel, a scallop a voxel long: seen close
+    /// in on 2026-11-28, beside the finish's staircase (`paint/finish.rs`).
+    /// Weighed by where the vertex is, a ramp laid across the lattice is drawn
+    /// as a ramp.
     ///
     /// Two bricks that share a seam vertex work out the same place for it, to
     /// the bit (`mesh/nets.rs`, `within_cells`), and so the same paint.
@@ -820,107 +799,6 @@ impl Volume {
         }
         paint.collapse();
         *self.paint_mut() = paint;
-    }
-
-    /// Copy the paint of the inclusive voxel box `lo..=hi` into `region`:
-    /// what a gesture that works from the surface as it WAS reads from.
-    #[debug_ensures(
-        region.values.len() == region.size.element_product() as usize,
-        "a paint for each voxel of the box"
-    )]
-    pub fn snapshot_paint(&self, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
-        self.paint().copy_out(lo, hi, region);
-    }
-
-    /// [`Volume::snapshot_paint`] of the layer at `index` in the stack.
-    pub fn snapshot_layer_paint(
-        &self,
-        index: usize,
-        lo: IVec3,
-        hi: IVec3,
-        region: &mut PaintRegion,
-    ) {
-        self.layer_fields()[index].copy_out(lo, hi, region);
-    }
-}
-
-impl PaintField {
-    /// Whether any brick of the inclusive voxel box `lo..=hi` is held.
-    pub(crate) fn any_in(&self, lo: IVec3, hi: IVec3) -> bool {
-        !self.is_empty()
-            && bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
-                .any(|coord| self.bricks.contains_key(&coord))
-    }
-
-    /// The inclusive voxel box `lo..=hi`, copied into `region`.
-    pub(crate) fn copy_out(&self, lo: IVec3, hi: IVec3, region: &mut PaintRegion) {
-        region.lo = lo;
-        region.size = (hi - lo + IVec3::ONE).max(IVec3::ZERO);
-        region.values.clear();
-        region.values.resize(region.size.element_product().max(0) as usize, BARE);
-        let _copying = tally::during(Part::Copying);
-        tally::copied(|| size_of_val(region.values.as_slice()));
-        if self.is_empty() {
-            return;
-        }
-        let size = region.size;
-        for coord in bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0) {
-            let slab = self.slab(coord);
-            if matches!(slab, PaintSlab::Uniform(BARE) | PaintSlab::Bare) {
-                continue;
-            }
-            let origin = coord.origin();
-            let from = lo.max(origin);
-            let to = hi.min(coord.max_voxel());
-            if from.cmpgt(to).any() {
-                continue;
-            }
-            for z in from.z..=to.z {
-                for y in from.y..=to.y {
-                    for x in from.x..=to.x {
-                        let at = IVec3::new(x, y, z);
-                        let local = at - origin;
-                        let index = (x - lo.x) + (y - lo.y) * size.x + (z - lo.z) * size.x * size.y;
-                        region.values[index as usize] = slab.rgba_at(brick_index(
-                            local.x as usize,
-                            local.y as usize,
-                            local.z as usize,
-                        ));
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The paint of a box of voxels, copied out. See [`Volume::snapshot_paint`].
-#[derive(Debug, Default, Clone)]
-pub struct PaintRegion {
-    lo: IVec3,
-    size: IVec3,
-    values: Vec<Rgba>,
-}
-
-impl PaintRegion {
-    /// The inclusive voxel box it holds. A read outside it is [`BARE`].
-    pub(crate) fn bounds(&self) -> (IVec3, IVec3) {
-        (self.lo, self.lo + self.size - IVec3::ONE)
-    }
-
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The paint `voxel` held when the copy was taken, or [`BARE`] for one
-    /// outside the box.
-    #[inline]
-    pub fn get(&self, voxel: IVec3) -> Rgba {
-        let local = voxel - self.lo;
-        if local.min_element() < 0 || local.cmpge(self.size).any() {
-            return BARE;
-        }
-        self.values
-            [(local.x + local.y * self.size.x + local.z * self.size.x * self.size.y) as usize]
     }
 }
 
@@ -1630,7 +1508,7 @@ mod tests {
             Vec3::ZERO,
         );
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-        stroke.end(&mut volume);
+        stroke.end(BrushScratch::new().settle(&mut volume));
         for (cell, paint) in before {
             assert_eq!(volume.paint().at(cell), paint, "protected paint moved at {cell}");
         }
@@ -1652,7 +1530,7 @@ mod tests {
         let mut stroke = MoveStroke::new();
         stroke.begin(BrushScratch::new().settle(&mut volume), &wide, at, Symmetry::OFF, Vec3::ZERO);
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 12.0, 1.0);
-        stroke.end(&mut volume);
+        stroke.end(BrushScratch::new().settle(&mut volume));
 
         let (mut judged, mut furthest) = (0, 0.0_f32);
         for x in 12..36 {
@@ -1714,7 +1592,7 @@ mod tests {
             Vec3::ZERO,
         );
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-        stroke.end(&mut volume);
+        stroke.end(BrushScratch::new().settle(&mut volume));
         let edit = volume.end_stroke().expect("the move changed the body");
 
         let arrived: Vec<IVec3> = bare_before
@@ -1792,37 +1670,6 @@ mod tests {
             assert_eq!(mesh.paint.len(), mesh.vertices.len());
             assert!(mesh.paint.iter().all(|paint| *paint == BARE));
         }
-    }
-
-    /// A copy of a box of paint reads back what was there, and bare outside
-    /// the box.
-    #[test]
-    fn a_copy_of_a_box_of_paint_reads_back_what_was_there() {
-        let volume = painted();
-        let (lo, hi) = (IVec3::new(-14, -3, -3), IVec3::new(14, 3, 3));
-        let mut region = PaintRegion::new();
-        volume.snapshot_paint(lo, hi, &mut region);
-        let mut painted = 0;
-        for x in lo.x..=hi.x {
-            for y in lo.y..=hi.y {
-                for z in lo.z..=hi.z {
-                    let cell = IVec3::new(x, y, z);
-                    assert_eq!(region.get(cell), volume.paint().at(cell), "{cell}");
-                    painted += usize::from(region.get(cell) != BARE);
-                }
-            }
-        }
-        assert!(painted > 100, "the box held only {painted} painted cells");
-        assert_eq!(region.get(IVec3::new(0, 12, 0)), BARE, "a cell outside the box");
-        assert_eq!(region.get(lo - IVec3::X), BARE);
-        // One past the far side is outside, and is not the first cell of
-        // the next row, which is painted.
-        assert_ne!(region.get(IVec3::new(lo.x, 1, 0)), BARE, "the fixture");
-        assert_eq!(region.get(IVec3::new(hi.x + 1, 0, 0)), BARE);
-
-        // Reused for a body with no paint, it is all bare.
-        ball(12.0).snapshot_paint(lo, hi, &mut region);
-        assert_eq!(region.get(IVec3::new(12, 0, 0)), BARE);
     }
 
     /// The correction that must not be re-lost: the obvious predicate selects

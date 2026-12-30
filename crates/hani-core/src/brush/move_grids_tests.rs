@@ -91,7 +91,7 @@ fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volum
     let mut scratch = BrushScratch::new();
     stroke.begin(scratch.settle(&mut volume), brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
     volume.end_stroke();
     volume.take_dirty(&mut Vec::new());
     volume
@@ -114,7 +114,7 @@ fn moved(
             let to = at + *drag;
             stroke.drag_to_where(BrushScratch::new().settle(&mut volume), to, 1.0, skipping);
         }
-        stroke.end(&mut volume);
+        stroke.end(BrushScratch::new().settle(&mut volume));
         volume.end_stroke()
     });
     let copy = |volume: &Volume| volume.duplicated(IVec3::ZERO);
@@ -268,11 +268,12 @@ fn a_move_dragged_further_than_a_brick_comes_all_the_way_back() {
     let (lo, hi) = (IVec3::new(60, 80, 80), IVec3::new(127, 143, 143));
     start.edit_paint(lo, hi, |_, _, _, _| [200, 40, 30, 255]);
     let at = middle + Vec3::X * 24.0;
-    // The cap is half the radius. The surface is carried from 123 to 166, by
-    // the falloff there; half of that reach, from 160, stops short of 128.
+    // One step, of no more than half the radius. The surface is carried from
+    // 123 to 166, by the falloff there; half of that reach, from 160, stops
+    // short of 128.
     let brush = Brush { kind: BrushKind::Move, radius: 120.0, strength: 1.0, ..Brush::default() };
     let off = (Symmetry::OFF, Vec3::ZERO);
-    let drags = [Vec3::X * 200.0, Vec3::X * 3.0, Vec3::ZERO];
+    let drags = [Vec3::X * 59.0, Vec3::X * 3.0, Vec3::ZERO];
 
     let ([out, ..], _) = moved(&start, (&brush, at), off, &drags[..1], Skipping::On);
     let past = IVec3::new(162, 112, 112);
@@ -355,7 +356,9 @@ fn a_block_filled_from_past_the_masks_edge_is_written() {
         let off = (Symmetry::OFF, Vec3::ZERO);
         let ([moved, ..], _) = moved(&start, (&brush, at), off, &[Vec3::X * 20.0], Skipping::On);
         let block = |x: i32| moved.mask().at(IVec3::new(x, 70, 48));
-        assert_eq!((block(64), block(67)), (PROTECTED, PROTECTED), "the edge did not move");
+        // What is protected stays, and what is free beside it is drawn out of
+        // its edge, which comes to lie over these.
+        assert!(block(64) > block(67) && block(67) > 0, "nothing was drawn out of the edge");
         both_ways(&start, (&brush, at), off, &[Vec3::X * 20.0]).expect("the same");
     }
 }

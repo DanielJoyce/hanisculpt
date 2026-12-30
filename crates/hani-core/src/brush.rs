@@ -96,7 +96,6 @@ mod kind;
 #[cfg(test)]
 mod kind_tests;
 // Move: one gesture, not stamps.
-mod locked_fills;
 mod move_stroke;
 // The classic path: one stamp of one of the six brushes.
 mod classic;
@@ -393,6 +392,8 @@ fn admit(value: f32, target: f32, free: f32) -> f32 {
 }
 
 #[cfg(test)]
+mod long_drag_tests;
+#[cfg(test)]
 mod move_tests;
 
 // A Move under a mask, undone and redone (issue 424).
@@ -414,10 +415,6 @@ mod skip_both_ways_tests;
 // Where a Move leaves the paint, over many gestures (issue 503).
 #[cfg(test)]
 mod move_paint_tests;
-
-// A Move whose locks go past what cannot fold.
-#[cfg(test)]
-mod long_lock_tests;
 
 // A Move's three grids against the same, of every brick visited on one core.
 #[cfg(test)]

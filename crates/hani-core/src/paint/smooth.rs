@@ -45,7 +45,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Finish;
-use super::field::{PaintField, PaintSlab, Rgba, stored};
+use super::field::{PaintField, Rgba, stored};
 use super::layers::Holds;
 use super::mirror::Asks;
 use super::stroke::{PaintStroke, Pressed, dab_box, dab_bricks, encode, light};
@@ -220,12 +220,7 @@ impl Volume {
                             if weight <= 0.0 {
                                 continue;
                             }
-                            let held = match &paint {
-                                PaintSlab::Bare => super::field::BARE,
-                                PaintSlab::Uniform(rgba) => *rgba,
-                                PaintSlab::Dense(data) => data[index],
-                            };
-                            sums.add(&Film::of(held, varnish), weight);
+                            sums.add(&Film::of(paint.rgba_at(index), varnish), weight);
                         }
                     }
                 }

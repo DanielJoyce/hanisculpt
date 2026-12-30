@@ -146,9 +146,6 @@ impl Hani {
         if action != ButtonAction::None {
             self.make_room_to_change(0);
             self.pay_what_is_owed_for_a_button();
-            if action == ButtonAction::Undo {
-                self.drop_the_drag_owed();
-            }
             self.finish_owed_rows();
         }
         match action {

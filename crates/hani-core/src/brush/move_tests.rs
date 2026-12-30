@@ -107,7 +107,7 @@ fn gesture_shaped(
     for point in through {
         stroke.drag_to(BrushScratch::new().settle(volume), *point, 1.0);
     }
-    stroke.end(volume);
+    stroke.end(scratch.settle(volume));
 }
 
 #[test]
@@ -229,54 +229,6 @@ fn strength_scales_how_much_of_the_drag_the_surface_follows() {
     assert!((follow(0.5) - 2.0).abs() < 0.05, "half strength did not halve: {}", follow(0.5));
 }
 
-#[test]
-fn dragging_past_the_cap_stops_the_surface_rather_than_tearing_it() {
-    // What the user sees when they ask for more than one gesture can give.
-    // It has to stop, and it has to stop in a shape that is still a shape:
-    // the failure to design against is a rim value smeared across the
-    // brush, which stays legally inside the narrow band and looks like
-    // geometry.
-    let slope = 0.05;
-    let brush = Brush { kind: BrushKind::Move, radius: 8.0, strength: 1.0, ..Brush::default() };
-    let cap = brush.max_drag(1.0);
-
-    let before = ramp_along_x(slope);
-    let at_the_cap = {
-        let mut volume = ramp_along_x(slope);
-        gesture(&mut volume, &brush, Vec3::ZERO, &[Vec3::X * cap]);
-        volume
-    };
-    let far_past_it = {
-        let mut volume = ramp_along_x(slope);
-        gesture(&mut volume, &brush, Vec3::ZERO, &[Vec3::X * cap * 20.0]);
-        volume
-    };
-
-    for z in -4..=4 {
-        for y in -10..=10 {
-            for x in -14..=14 {
-                let probe = Vec3::new(x as f32, y as f32, z as f32);
-                let stopped = at_the_cap.sample_world(probe);
-                let dragged = far_past_it.sample_world(probe);
-                assert!(
-                    (stopped - dragged).abs() < 1.0e-4,
-                    "dragging twenty times past the cap kept moving at {probe:?}: \
-                     {stopped} against {dragged}"
-                );
-            }
-        }
-    }
-
-    // And what it stopped at is the cap, reached from the field rather than
-    // from the rim: a clamped read would give the value at the edge of the
-    // box, which for a radius 8 brush is about -0.45.
-    let moved = (before.sample_world(Vec3::ZERO) - far_past_it.sample_world(Vec3::ZERO)) / slope;
-    assert!(
-        (moved - cap).abs() < 0.05,
-        "the field stopped {moved} from where it started rather than at the {cap} cap"
-    );
-}
-
 /// Every shape a brush can show, with no flat middle, with some and with the
 /// most there can be.
 fn profiles() -> impl Iterator<Item = Profile> {
@@ -286,18 +238,8 @@ fn profiles() -> impl Iterator<Item = Profile> {
 }
 
 #[test]
-fn a_warp_never_reads_outside_the_copy_it_locked() {
-    // The silent failure the cap is what protects against. FieldRegion::get
-    // clamps a read outside the snapshot to its edge instead of panicking,
-    // so a read that overshoots does not crash and does not produce
-    // garbage: it smears the rim value across the brush, and every value it
-    // writes is still legally inside the narrow band.
-    //
-    // The cap is set so that `u * radius + drag * w(u)` rises with `u` and
-    // therefore peaks at the rim, where the falloff is zero and it is
-    // exactly the radius. This measures that: on a ramp the value at a
-    // voxel says precisely where its source was, and a clamped read would
-    // report the rim instead.
+fn one_step_reads_where_the_cross_section_takes_it_from() {
+    // On a ramp the value at a voxel says precisely where it came from.
     //
     // It is also what says that the gesture has the cross-section the brush
     // shows, its flat middle and its dome with it (issue 440).
@@ -313,7 +255,11 @@ fn a_warp_never_reads_outside_the_copy_it_locked() {
         for y in -6..=6 {
             for x in -6..=6 {
                 let probe = Vec3::new(x as f32, y as f32, 0.0);
-                let weight = profile.weight(probe.length() / radius);
+                // The dome is upright at its rim. Its last voxel is a
+                // straight side, as steep as the step was reckoned for.
+                let steepest = profile.max_slope(1.0 / radius) / radius;
+                let side = (radius - probe.length()).max(0.0) * steepest;
+                let weight = profile.weight(probe.length() / radius).min(side);
                 let expected = (probe.x - drag * weight) * slope;
                 let measured = volume.sample_world(probe);
                 assert!(
@@ -327,40 +273,32 @@ fn a_warp_never_reads_outside_the_copy_it_locked() {
     }
 }
 
+/// A drag of many steps takes a flat middle the whole of the way, and folds
+/// nothing on it whatever the cross-section: along the drag no voxel comes from
+/// behind the one before it.
 #[test]
-fn one_gesture_never_moves_the_field_further_than_the_cap() {
-    // Measured rather than trusted, across every cross-section, because the
-    // cap is per cross-section: the two cubics are three times as steep as a
-    // line and fold three times as easily.
+fn a_drag_of_many_steps_takes_a_flat_middle_along_and_folds_nothing() {
     let slope = 0.05;
-
     for profile in profiles() {
-        for radius in [2.5_f32, 6.0, 15.0] {
+        for radius in [2.5_f32, 6.0, 10.0] {
             let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
-            let cap = max_drag(profile, radius, 1.0);
-            let before = ramp_along_x(slope);
+            let far = 10.0;
             let mut volume = ramp_along_x(slope);
-            // Asking for far more than the cap allows, which is the case
-            // that has to be bounded.
-            gesture_shaped(&mut volume, &brush, profile, Vec3::ZERO, &[Vec3::X * radius * 10.0]);
-
-            let mut furthest = 0.0_f32;
-            for z in -8..=8 {
-                for y in -8..=8 {
-                    for x in -20..=20 {
-                        let probe = Vec3::new(x as f32, y as f32, z as f32);
-                        let moved =
-                            (before.sample_world(probe) - volume.sample_world(probe)).abs() / slope;
-                        furthest = furthest.max(moved);
-                    }
+            gesture_shaped(&mut volume, &brush, profile, Vec3::ZERO, &[Vec3::X * far]);
+            let from = |x: f32, y: f32| volume.sample_world(Vec3::new(x, y, 0.0)) / slope;
+            let what = format!("a radius {radius} {profile:?}");
+            // The middle goes by all of a step while the step is no longer
+            // than the middle is wide, with a voxel to spare for the sampling
+            // of each lock; of a curve, by what the curve is there.
+            if profile.plateau * radius >= max_drag(profile, radius, 1.0) + 1.0 {
+                assert!(from(far, 0.0).abs() < 0.05, "{what} left {} behind", from(far, 0.0));
+            }
+            for y in -3..=3 {
+                for x in -20..20 {
+                    let (one, next) = (from(x as f32, y as f32), from(x as f32 + 1.0, y as f32));
+                    assert!(next >= one - 1.0e-3, "{what} folds at {x}, {y}: {one}, {next}");
                 }
             }
-
-            assert!(
-                furthest <= cap + 0.05,
-                "a radius {radius} {profile:?} gesture moved the field {furthest}, past its \
-                 {cap} cap"
-            );
         }
     }
 }
@@ -405,11 +343,11 @@ proptest::proptest! {
     // Each case drags a brush over a small field, a lock at a time.
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
-    /// However short a lock of the cross-section is, locks taken up one after
-    /// another carry the surface as far as the pointer goes, and from the same
-    /// places in however many events it goes there.
+    /// However short a step of the cross-section is, steps one after another
+    /// carry the surface as far as the pointer goes, and end in the same place
+    /// in however many events it goes there.
     #[test]
-    fn lock_after_lock_goes_where_the_pointer_goes(
+    fn step_after_step_goes_where_the_pointer_goes(
         shape in proptest::sample::select(&Shape::ALL),
         plateau in proptest::prop_oneof![proptest::strategy::Just(0.0), 0.0..=MOST_PLATEAU],
         radius in 2.0_f32..12.0,
@@ -418,44 +356,26 @@ proptest::proptest! {
         let profile = Profile { shape, plateau };
         let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
         let far = 6.0;
-        // Where the last lock was taken, and where it took what it holds.
         let carried = |step: f32| {
             let mut volume = ramp_along_x(0.05);
+            let mut scratch = BrushScratch::new();
             let mut stroke = MoveStroke::new();
-            let lock = |stroke: &mut MoveStroke, volume: &mut Volume, at| {
-                let scratch = &mut BrushScratch::new();
-                let volume = scratch.settle(volume);
-                stroke.begin_shaped(volume, &brush, profile, at, Symmetry::OFF, Vec3::ZERO);
-            };
-            let mut grab = Vec3::ZERO;
-            lock(&mut stroke, &mut volume, grab);
+            let locked = scratch.settle(&mut volume);
+            stroke.begin_shaped(locked, &brush, profile, Vec3::ZERO, Symmetry::OFF, Vec3::ZERO);
             let mut out = 0.0_f32;
             while out < far {
                 out = (out + step).min(far);
-                // As many locks as this event wants: how many a frame has
-                // time for is the application's to say.
-                for _ in 0..64 {
-                    let scratch = &mut BrushScratch::new();
-                    stroke.drag_to(scratch.settle(&mut volume), Vec3::X * out, 1.0);
-                    if !stroke.is_at_the_limit() {
-                        break;
-                    }
-                    grab += stroke.applied();
-                    lock(&mut stroke, &mut volume, grab);
-                }
+                stroke.drag_to(scratch.settle(&mut volume), Vec3::X * out, 1.0);
             }
-            (grab.x, grab.x + stroke.applied().x)
+            stroke.holds().expect("it is held").x
         };
-        let ((locked, reached), (at_once, _)) = (carried(step), carried(far));
+        let (reached, at_once) = (carried(step), carried(far));
         // What is left is too short to lay.
         proptest::prop_assert!(
             (far - reached).abs() < MOVE_SETTLE_VOXELS + 0.01,
             "{profile:?} at {radius} voxels stopped at {reached} of {far}"
         );
-        proptest::prop_assert!(
-            (locked - at_once).abs() < 0.01,
-            "{profile:?} at {radius} voxels: last locked at {locked}, and in one event at {at_once}"
-        );
+        proptest::prop_assert!((at_once - far).abs() < 0.01, "in one event it stopped at {at_once}");
     }
 }
 
@@ -530,7 +450,7 @@ fn a_mirrored_gesture_drags_the_twin_the_other_way() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::X, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 3.0, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
 
     // Both bumps rose along plus Y, because the mirror is across x and Y is
     // untouched by it.
@@ -566,7 +486,7 @@ fn a_mirrored_gesture_drags_the_twin_the_other_way() {
     );
 }
 
-/// A masked body gets half the drag cap, and that is bought rather than
+/// A masked body is dragged in half the steps, and that is bought rather than
 /// free.
 ///
 /// [`Brush::max_drag`] is derived from the condition that a domain warp
@@ -575,42 +495,26 @@ fn a_mirrored_gesture_drags_the_twin_the_other_way() {
 /// mask contributes a second term to it, so the cap has to come down or a
 /// mask edge becomes a fold in the geometry. Halved on one bool probe, so
 /// an unmasked body keeps the whole of its reach.
-///
-/// The mask here is fully protected and nowhere near the brush, so the
-/// per voxel multiply is 1.0 everywhere the gesture writes: what is being
-/// measured is the cap and nothing else.
 #[test]
-fn a_masked_body_gives_a_move_gesture_half_the_drag_cap() {
+fn a_masked_body_is_dragged_in_steps_of_half_the_cap() {
     let brush = Brush { kind: BrushKind::Move, radius: 9.0, strength: 0.8, ..Brush::default() };
-    let at = Vec3::new(24.0, 0.0, 0.0);
-    // Far past the cap, so both gestures clamp and it is the clamp being
-    // compared rather than the pointer.
-    let far = at + Vec3::Y * 200.0;
-
     let reach = |mask: bool| {
         let mut volume = sphere_with_a_bump();
         if mask {
             volume.mask_mut_unrecorded().write(IVec3::new(400, 400, 400), PROTECTED);
         }
         let mut stroke = MoveStroke::new();
-        stroke.begin(
-            BrushScratch::new().settle(&mut volume),
-            &brush,
-            at,
-            Symmetry::OFF,
-            Vec3::ZERO,
-        );
-        stroke.drag_to(BrushScratch::new().settle(&mut volume), far, 1.0);
-        let applied = stroke.applied().length();
-        stroke.end(&mut volume);
-        applied
+        let at = Vec3::new(24.0, 0.0, 0.0);
+        let mut scratch = BrushScratch::new();
+        stroke.begin(scratch.settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
+        stroke.longest_step()
     };
 
     let unmasked = reach(false);
     let masked = reach(true);
     assert!(
         (unmasked - brush.max_drag(1.0)).abs() < 1.0e-4,
-        "the unmasked gesture did not reach its own cap: {unmasked} against {}",
+        "the steps of an unmasked body are not its cap: {unmasked} against {}",
         brush.max_drag(1.0)
     );
     assert!(
@@ -670,7 +574,7 @@ fn material_dragged_into_masked_space_does_not_pick_up_its_mask() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
 
     // The material that arrived brought its own protection with it, which
     // was none. Not the half-mask that was hanging in the air.
@@ -716,7 +620,7 @@ fn every_layer_travels_with_the_material_under_a_move() {
     volume.begin_stroke();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
     let edit = volume.end_stroke().expect("a stroke");
 
     let mut arrived = 0;
@@ -773,7 +677,7 @@ fn paint_under_protection_stays_put_under_a_move() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
 
     assert!(before.iter().any(|(_, paint)| *paint != BARE), "the fixture holds no paint");
     for (cell, paint) in before {
@@ -804,7 +708,7 @@ fn undoing_a_move_puts_the_paint_back() {
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
     let edit = volume.end_stroke().expect("a drag recorded nothing");
     assert!(edit.paint_len() > 0, "the gesture recorded no paint brick");
     assert!(before.iter().any(|(cell, paint)| volume.paint().at(*cell) != *paint), "nothing moved");
@@ -821,9 +725,9 @@ fn undoing_a_move_puts_the_paint_back() {
 /// **The suite has no analogue of this and cannot grow one by accident.**
 /// `Skipping::Off` reaches Move only through `stamp_or_drag_where`, which locks,
 /// drags and releases around a SINGLE event, so every equivalence test in
-/// the file exercises the one-event path. The mask is read fresh on every
-/// event while the copy is locked once, and that is precisely where a
-/// per-event accumulation would hide.
+/// the file exercises the one-event path, and an accumulation from event to
+/// event would hide. All of it is within one step: a whole one is not taken
+/// back, but followed by another.
 ///
 /// The failure it rules out is the tempting spelling of the multiply:
 /// blending the warped value against the old one,
@@ -869,9 +773,9 @@ fn a_masked_move_gesture_ends_where_the_drag_ended_however_many_events_it_took()
         volume
     };
 
-    let mut many: Vec<Vec3> = (0..28).map(|step| out((step as f32 * 0.7).sin() * 3.0)).collect();
-    many.extend([out(-3.0), out(3.0)]);
-    let few = run(&[out(3.0), out(-3.0), out(3.0)]);
+    let mut many: Vec<Vec3> = (0..28).map(|step| out((step as f32 * 0.7).sin() * 2.5)).collect();
+    many.extend([out(-2.5), out(2.5)]);
+    let few = run(&[out(2.5), out(-2.5), out(2.5)]);
     let many = run(&many);
 
     let mut worst = 0.0_f32;
@@ -919,19 +823,13 @@ fn a_masked_move_gesture_ends_where_the_drag_ended_however_many_events_it_took()
 #[test]
 fn a_gesture_straddling_a_mirror_plane_still_reads_the_field() {
     // Two anchors close enough to overlap is the one case where a voxel's
-    // displacement is a sum rather than a single term, and where the
-    // argument that keeps every read inside the brush's own box no longer
-    // covers it -- so the copies are grown by the cap for exactly this.
+    // displacement is a sum rather than a single term, and where a read may
+    // leave both brushes: so the bricks are locked a step further round.
+    // One that is not locked reads as air in a release build.
     //
-    // Getting it wrong would not crash. FieldRegion::get clamps a read
-    // outside its box to the edge, so an overshoot smears the rim value and
-    // every value it writes is still legally inside the narrow band.
-    //
-    // The geometry is picked so the overshoot actually happens, which most
-    // arrangements do not produce. The brush centre sits half a radius from
-    // the plane, which puts it exactly on the FACE of its own twin's box;
-    // the twin is applied last, so the twin's copy is what has to reach a
-    // full cap beyond that face. On a ramp the right answer is arithmetic.
+    // The brush sits half a radius from the plane and is dragged away from
+    // it, so what is read at its middle is a full cap nearer the twin. On a
+    // ramp the right answer is arithmetic.
     let slope = 0.1;
     let radius = 6.0;
     let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
@@ -944,7 +842,7 @@ fn a_gesture_straddling_a_mirror_plane_still_reads_the_field() {
     // Away from the plane, so the read at `at` goes further from the twin
     // rather than back toward it.
     stroke.drag_to(BrushScratch::new().settle(&mut volume), at - Vec3::X * cap, 1.0);
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
 
     // At the brush centre the falloff is 1 and the twin's is 0, so the
     // field is read from a whole cap along plus X.
@@ -952,11 +850,8 @@ fn a_gesture_straddling_a_mirror_plane_still_reads_the_field() {
     let measured = volume.sample_world(at);
     assert!(
         (measured - expected).abs() < 0.02,
-        "the twin's copy did not reach the field it had to read: {measured} against the \
-         {expected} a read from {} gives. A copy grown only to the brush box would clamp at \
-         the TWIN's rim and give about {}.",
-        at.x + cap,
-        (-at.x + radius + 1.0) * slope
+        "{measured} against the {expected} a read from {} gives",
+        at.x + cap
     );
 }
 
@@ -981,7 +876,7 @@ fn a_whole_gesture_is_one_undo_entry_however_many_events_it_takes() {
             1.0,
         );
     }
-    stroke.end(&mut volume);
+    stroke.end(BrushScratch::new().settle(&mut volume));
     let edit = volume.end_stroke().expect("a gesture that moved the surface recorded nothing");
 
     assert!(bump_centre(&volume) > bump_centre(&original) + 0.5, "the gesture did nothing");
@@ -1019,15 +914,11 @@ fn an_event_that_has_not_moved_the_pointer_costs_nothing() {
     volume.take_dirty(&mut dirty);
     assert!(dirty.is_empty(), "the same drag was applied twice");
 
-    // And so does dragging on past the cap, because the displacement has
-    // already clamped and is no longer changing.
-    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 500.0, 1.0);
+    // Nor is one that is not a quarter of a voxel on.
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 3.2, 1.0);
     volume.take_dirty(&mut dirty);
-    assert!(!dirty.is_empty(), "reaching the cap is still a change");
-    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 900.0, 1.0);
-    volume.take_dirty(&mut dirty);
-    assert!(dirty.is_empty(), "dragging further past the cap redid the warp for nothing");
-    stroke.end(&mut volume);
+    assert!(dirty.is_empty(), "a drag of a fifth of a voxel was applied");
+    stroke.end(BrushScratch::new().settle(&mut volume));
 }
 
 /// Issue 438: a Move gesture has an anchor at each of a symmetry's places
@@ -1057,7 +948,7 @@ fn a_gesture_is_anchored_at_each_place_once() {
                 "{name}: anchor {index}"
             );
         }
-        stroke.end(&mut volume);
+        stroke.end(BrushScratch::new().settle(&mut volume));
     }
 }
 
@@ -1089,7 +980,7 @@ fn under_sixteen_turns_and_three_mirrors_the_material_goes_as_far_as_the_pointer
         volume.begin_stroke();
         stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, symmetry, Vec3::ZERO);
         stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 1.5, 1.0);
-        stroke.end(&mut volume);
+        stroke.end(BrushScratch::new().settle(&mut volume));
         let _ = volume.end_stroke();
         volume
     };

@@ -105,7 +105,7 @@ fn recorded_move(volume: &mut Volume, symmetry: Symmetry, through: &[Vec3]) -> S
     for point in through {
         stroke.drag_to(BrushScratch::new().settle(volume), *point, 1.0);
     }
-    stroke.end(volume);
+    stroke.end(BrushScratch::new().settle(volume));
     volume.end_stroke().expect("a drag recorded nothing")
 }
 

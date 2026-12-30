@@ -52,7 +52,6 @@
 //!   on the list of what waits first has everything owed laid, there and
 //!   then, and the stroke ended if it was let go, so that it sees a
 //!   finished row. That is the one place a row can still hold the window.
-//!   (A drag of Move, below, is held to a number of locks there.)
 //!   What waits (`Class::lets_rows_wait`): the frame; the pointer moving or
 //!   coming up, and a finger; the keys held round it changing; and a key
 //!   that does nothing of its own. A shortcut's letter is one of those: what
@@ -89,53 +88,20 @@
 //!
 //! # So does a drag of the Move brush
 //!
-//! Issue 440. One lock of Move carries the material only so far
-//! (`hani_core`'s `max_drag`): three quarters of a voxel with the widest flat
-//! middle, and half of that over a mask. A quick drag is many locks an event,
-//! and laid two an event at most the rest was dropped, so that the same 4 mm
-//! went 0.4 mm in one event and 3.7 in ten (the review of pull request 848).
+//! Issues 440 and 860. Where the pointer went is a way that Move keeps
+//! (`hani_core`'s `MoveStroke::pull_to`), and all of it that is new is written
+//! in one pass (`MoveStroke::lay`), however long: one pass a frame, and none
+//! for a move that a later one of its frame follows. So a drag is behind the
+//! hand by a pass or two at the most, with nothing to limit and nothing to
+//! drop, and an undo has it laid first like anything else. **Where the
+//! material ends does not depend on how the moves fell into frames.** The
+//! release waits, as a row's does, and the whole is one undo entry.
 //!
-//! So where the pointer went is kept ([`Owed::Drag`]) and gone to a lock at a
-//! time, one lock being one step of a frame's time as one stamp of a row is.
-//! **Where the material ends does not depend on how the moves fell into
-//! frames**: the same places in the same order, each gone to from where the
-//! last lock left it. A place that a later one follows and that would not use
-//! the lock up is passed over, which is what the later one would have made of
-//! it (`MoveStroke::would_reach_the_limit`). The release waits, as a row's
-//! does, and the whole is one undo entry.
-//!
-//! ## What is owed of a drag is bounded by what it costs to finish
-//!
-//! A second of scribbling at the widest flat middle over a mask, with a brush
-//! of 40 voxels, was owed 1681 locks, and an undo after it held the window
-//! for 37 s (the second review of pull request 848). A row's stamps cannot be
-//! dropped; the way a drag took can, since only where it ends is kept. So a
-//! drag is owed [`Hani::most_locks`] and no more, which is counted in the
-//! voxels those visit ([`MOST_VISITS`], [`MOST_LOCKS`]) and not on a clock:
-//!
-//! - **An undo drops the rest** and does not lay it first
-//!   ([`Hani::drop_the_drag_owed`]). The document is the one before the drag,
-//!   and redo gives what had been laid. So does a document put in the place
-//!   of this one.
-//! - **A way past the limit loses its detours, the oldest first**
-//!   ([`Hani::owe_a_drag`]), and in the end goes straight to the last place.
-//! - **Each lock goes further when the straight way is past it**
-//!   ([`Hani::reach_of_a_lock`], `MoveStroke::lock_again`), so that the locks
-//!   there may be suffice. The edge of the cross-section stays as it is drawn,
-//!   and the wake is a little rougher. Once the hand is done the locks left
-//!   are counted down, so that the model does not go on moving after the pen
-//!   is up either.
-//!
-//! What can still take more is a way so long that the locks would have to go
-//! further than one may (`LONGEST_SHARE` in the core's `move_stroke.rs`), over
-//! a mask a fifth of the radius each; and a brush of which one lock is past the
-//! limit by itself. **Symmetry makes both of them common**: a lock is made in
-//! every copy, and is counted so, and with eight copies of a brush of 40
-//! voxels one lock is past the limit. The way is then as many locks as it has
-//! fifths of the radius, and is not cut short: the material ends where the hand
-//! was. A press, a tool or a save waits over a second for 18 mm of it over a
-//! mask, and up to four with a mirror besides (measured in the third review of
-//! pull request 848). A quicker lock is issue 860's.
+//! Until then a drag was laid a lock at a time, each a pass that carried it
+//! three quarters of a voxel with the widest flat middle and half of that over
+//! a mask. So a quick one was owed a hundred of them, and there were limits on
+//! how many, detours dropped to keep to them, and longer locks, which were
+//! rougher, when that was not enough (pull request 848).
 //!
 //! Off unless set ([`Rows::budget`]): the application sets it for its
 //! window, and a test and a picture lay a move whole, as the relief is
@@ -146,9 +112,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use glam::{Vec2, Vec3};
-use hani_core::brush::compound::Profile;
+use hani_core::BrushDirection;
 use hani_core::brush::stamp::{Placement, StampError};
-use hani_core::{Brush, BrushDirection};
 use web_time::Instant;
 
 use super::Hani;
@@ -195,23 +160,8 @@ pub(super) const A_FRAMES_WORTH: Duration = Duration::from_millis(8);
 
 /// The most moves kept owed. Frames stop coming to a window nothing is
 /// shown of, and moves may not (`Hani::pointer_in`): they are not kept
-/// without limit. Past it a row's are laid without waiting for a frame, and
-/// a drag's first is dropped ([`Hani::owe_a_drag`]).
+/// without limit. Past it a row's are laid without waiting for a frame.
 const MOST_OWED: usize = 256;
-
-/// The most voxels the locks a drag of Move is owed may visit between them:
-/// what an undo, a press or a save can have to wait for.
-///
-/// Arithmetic from what a lock was measured at, 28 to 30 ns a voxel of
-/// `MoveStroke::visits` (a brush of 40 voxels, release): about 150 ms, of the
-/// fifth of a second in which an answer is still at once. That is 7 locks of
-/// a brush of 40 voxels.
-const MOST_VISITS: usize = 5_000_000;
-
-/// The most locks a drag of Move is owed, however small the brush. A lock
-/// costs more than the voxels it visits: of a brush of 12 voxels 142 took
-/// 0.23 s and of one of 5 voxels 823 took 0.35 s, with [`MOST_VISITS`] alone.
-const MOST_LOCKS: usize = 100;
 
 /// How many moves of a sketched line are laid as one frame of a hand's: a
 /// mouse that reports 240 times a second, over a window drawn 60 times. A
@@ -221,26 +171,13 @@ pub(super) const A_HANDS_MOVES: usize = 4;
 /// What the status line says while a sketched line's stroke is laid.
 pub(super) const LAYING: &str = "laying the stroke";
 
-/// What is owed: a move of a row, which is laid from a stamp at a time, one
-/// hand's frame of a sketched line, which is laid whole, or a move of the
-/// Move brush, which is laid from a lock at a time.
+/// What is owed: a move of a row, which is laid from a stamp at a time, or one
+/// hand's frame of a sketched line, which is laid whole. What a drag of Move
+/// owes it keeps itself (`MoveStroke::is_behind`).
 #[derive(Debug, Clone, Copy)]
 enum Owed {
     Row(RowMove),
     Line(HandsFrame),
-    Drag(DragMove),
-}
-
-/// Where one pointer event took the material Move holds, and what it held it
-/// with. Kept, and not asked for when it is laid: once the button is up
-/// Shift makes another brush of the one in hand (`Hani::effective_brush`),
-/// and a key held lets what is owed go on waiting.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct DragMove {
-    pub target: Vec3,
-    pub pressure: f32,
-    pub brush: Brush,
-    pub profile: Profile,
 }
 
 /// One hand's frame of a brush's stroke along a sketched line: up to
@@ -323,9 +260,6 @@ pub(super) struct Rows {
     owed: VecDeque<Owed>,
     /// The stroke was let go with moves owed: it ends when they are laid.
     ends: bool,
-    /// How many locks the rest of a drag has, once the hand is done with it
-    /// or something waits for it: counted down from [`Hani::most_locks`].
-    left: Option<usize>,
     /// How long a frame goes on beginning stamps, or `None` for as long as
     /// it takes: every move laid whole, as it comes. See the module's
     /// heading.
@@ -465,104 +399,18 @@ impl Hani {
         self.phases.leave(timed);
     }
 
-    /// Keep a move of the Move brush, and lay from what is kept as far as
-    /// this frame has time.
-    pub(super) fn owe_a_drag(&mut self, drag: DragMove) {
-        self.studio.rows.owed.push_back(Owed::Drag(drag));
-        // Past what may be owed the oldest are dropped: the way there is
-        // straighter, and ends in the same place.
-        while self.studio.rows.owed.len() > 1
-            && (self.studio.rows.owed.len() > MOST_OWED || self.owes_too_long_a_way())
-        {
-            self.studio.rows.owed.pop_front();
-        }
-        self.lay_owed_rows(false);
-    }
-
-    /// The most locks a drag may be owed, or `None` where every move is laid
-    /// whole as it comes ([`Rows::budget`]).
-    fn most_locks(&self) -> Option<usize> {
-        self.studio.rows.budget?;
-        let visits = self.move_stroke.visits(self.doc.voxel_size()).max(1);
-        Some((MOST_VISITS / visits).clamp(1, MOST_LOCKS))
-    }
-
-    /// How far the material Move holds has still to go: to `next`, if that is
-    /// taken off the queue already, and then by way of every place owed.
-    fn way_owed(&self, next: Option<&DragMove>) -> f32 {
-        let Some(grab) = self.move_grab else {
-            return 0.0;
-        };
-        let owed = self.studio.rows.owed.iter().filter_map(|owed| match owed {
-            Owed::Drag(drag) => Some(drag),
-            _ => None,
-        });
-        let mut places = next.into_iter().chain(owed);
-        let Some(first) = places.next() else {
-            return 0.0;
-        };
-        let holds = grab + self.move_stroke.applied();
-        let way = self.move_stroke.way(holds, first.target, first.pressure);
-        let (way, _) = places.fold((way, first.target), |(way, from), drag| {
-            (way + from.distance(drag.target), drag.target)
-        });
-        way
-    }
-
-    /// Whether the way owed is more than the locks there may be go with no
-    /// fold.
-    fn owes_too_long_a_way(&self) -> bool {
-        self.most_locks()
-            .is_some_and(|most| self.way_owed(None) > most as f32 * self.move_stroke.a_lock())
-    }
-
-    /// How far the next lock of a drag has to go for the locks it still has
-    /// to suffice, `drag` being the move it is laid for.
-    pub(super) fn reach_of_a_lock(&self, drag: &DragMove) -> f32 {
-        let Some(most) = self.most_locks() else {
-            return 0.0;
-        };
-        self.way_owed(Some(drag)) / self.studio.rows.left.unwrap_or(most).max(1) as f32
-    }
-
-    /// Give up what a drag of Move still owes, and end its stroke if it was
-    /// let go: for an undo, and for a document that goes. A row's stamps and a
-    /// sketched line's are not given up.
-    ///
-    /// One lock is laid of a drag of which nothing was: with no entry of its
-    /// own, an undo would take back the stroke before it.
-    pub(super) fn drop_the_drag_owed(&mut self) {
-        let Some(&Owed::Drag(last)) = self.studio.rows.owed.back() else {
-            return;
-        };
-        self.studio.rows.owed.clear();
-        if self.move_stroke.applied() == Vec3::ZERO {
-            self.lay_a_lock(&last);
-            self.studio.rows.unmeshed = true;
-        }
-        self.lay_all_that_is_owed();
-    }
-
     /// Lay what of a Move's drag was left to a later move of the frame, when
     /// none is to come: as far as the frame has time, like any other.
     pub(super) fn lay_the_frames_drag(&mut self) {
-        if self.move_stroke.is_active() {
+        if self.move_stroke.is_behind() {
             self.lay_owed_rows(false);
-        }
-    }
-
-    /// Where the last of the drag owed goes, if any is.
-    pub(super) fn last_owed_drag(&self) -> Option<Vec3> {
-        match self.studio.rows.owed.back() {
-            Some(Owed::Drag(drag)) => Some(drag.target),
-            _ => None,
         }
     }
 
     /// Whether there are moves not caught up with: a row's, a sketched
     /// line's, or the Move brush's.
     pub(super) fn rows_owed(&self) -> bool {
-        !self.studio.rows.owed.is_empty()
+        !self.studio.rows.owed.is_empty() || self.move_stroke.is_behind()
     }
 
     /// Whether what is owed goes on waiting at `message`: [`lets_rows_wait`],
@@ -609,10 +457,6 @@ impl Hani {
             return;
         }
         let line = self.studio.rows.line;
-        // The rest of a drag is held to the locks it may take.
-        if self.studio.rows.left.is_none() {
-            self.studio.rows.left = self.most_locks();
-        }
         self.lay_all_that_is_owed();
         // A line of paint may have left stamps waiting for the shape, which
         // whoever asked has already had laid once (`update`).
@@ -637,7 +481,6 @@ impl Hani {
             return true;
         }
         self.studio.rows.ends = true;
-        self.studio.rows.left = self.most_locks();
         false
     }
 
@@ -649,7 +492,6 @@ impl Hani {
         while let Some(mut owed) = self.studio.rows.owed.pop_front() {
             let done = match &mut owed {
                 Owed::Row(row) => self.lay_row_to(row, all),
-                Owed::Drag(drag) => self.lay_drag_to(drag, all),
                 Owed::Line(_) if !all && self.studio.rows.out_of_time() => false,
                 Owed::Line(group) => {
                     let began = Instant::now();
@@ -667,6 +509,7 @@ impl Hani {
                 break;
             }
         }
+        self.lay_the_drag(all);
         // **Whichever move laid them.** Of several moves handled together
         // only the last may mesh (`remesh_dirty`), and the last has often
         // laid nothing: asked for only by a move that laid a stamp, the
@@ -678,15 +521,15 @@ impl Hani {
             // The ring stands where Move holds the material, for as long as
             // the button is down: the stroke's, and not one that turns the
             // view after it.
-            if self.move_grab.is_some() && self.drag.is_some_and(|drag| drag.kind.is_a_stroke()) {
-                self.hover = self.move_grab;
+            let held = self.move_stroke.holds();
+            if held.is_some() && self.drag.is_some_and(|drag| drag.kind.is_a_stroke()) {
+                self.hover = held;
                 self.refresh_overlay();
             }
         }
         if self.rows_owed() {
             return;
         }
-        self.studio.rows.left = None;
         let ended = std::mem::take(&mut self.studio.rows.ends);
         if ended {
             self.finish_stroke();
@@ -701,35 +544,20 @@ impl Hani {
         }
     }
 
-    /// Take the material Move holds to where one move took it, a lock at a
-    /// time, until it is there or the frame is out of time. Whether the move
-    /// is done with.
-    ///
-    /// A move that does not use the lock up is laid over by the next one,
-    /// which warps the same locked field anew. So it is not laid when there
-    /// is a next one, and waits for one while more of the frame's moves are
-    /// to come.
-    fn lay_drag_to(&mut self, drag: &DragMove, all: bool) -> bool {
-        loop {
-            if !self.move_stroke.would_reach_the_limit(drag.target, drag.pressure) {
-                if self.rows_owed() {
-                    return true;
-                }
-                if self.batching {
-                    return false;
-                }
-            }
-            if !all && self.studio.rows.out_of_time() {
-                return false;
-            }
+    /// Write where the hand has taken what Move holds: all that is new in one
+    /// pass, or two where a lock is used up on the way, while the frame has
+    /// time. A move of several handled together leaves it to the last of them,
+    /// whose pass is as long for all as for its own.
+    fn lay_the_drag(&mut self, all: bool) {
+        while self.move_stroke.is_behind()
+            && (all || !(self.batching || self.studio.rows.out_of_time()))
+        {
             let began = Instant::now();
-            let there = self.lay_a_lock(drag);
-            self.studio.rows.left = self.studio.rows.left.map(|left| left.saturating_sub(1));
+            self.move_stroke.lay(self.brush_scratch.settle(self.doc.active_volume_mut()));
+            self.perf.stamps = 1;
+            self.count_stamps();
             self.studio.rows.unmeshed = true;
             self.studio.rows.took(began);
-            if there {
-                return true;
-            }
         }
     }
 
@@ -901,3 +729,5 @@ fn facing(normal: Vec3, ahead: Option<Vec3>, heading: Option<Vec3>, toward: Vec3
 mod drag_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod warp_probe;

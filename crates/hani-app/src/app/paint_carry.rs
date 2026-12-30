@@ -5,9 +5,9 @@
 //! Asked for by the maintainer on 2026-11-27. The work is the core's,
 //! `hani_core::paint::carry`; this says where, after each pointer event's
 //! stamps: in the box each stamp's ball reaches, and in its mirrors' when
-//! symmetry is on, since a field brush changes nothing outside its ball. And
-//! after each lock of a Move, which carries paint itself and leaves some of
-//! the band's edge without (`MoveStroke::carry_paint`).
+//! symmetry is on, since a field brush changes nothing outside its ball. Move
+//! carries paint itself, to the band's edge too, as its drag ends
+//! (`MoveStroke::end`).
 
 use glam::Vec3;
 use hani_core::{Brush, Stamp};
@@ -44,13 +44,6 @@ impl Hani {
             let (lo, hi) = volume.voxel_bounds(low, high);
             volume.carry_paint_onto_new_surface(lo, hi);
         }
-    }
-
-    /// The Move under way, if one is, is done with what it has locked: carry
-    /// paint onto what that brought into the band. Whether it did.
-    pub(super) fn carry_paint_after_a_lock(&mut self) -> bool {
-        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
-        self.move_stroke.carry_paint(volume) > 0
     }
 }
 
@@ -241,22 +234,20 @@ mod tests {
     /// and in one undo entry.
     #[test]
     fn a_long_move_leaves_no_clay_in_the_band() {
-        let (mut app, ..) = coated();
+        let (mut app, at, _) = coated();
         assert_eq!(bare(&app), 0, "the fixture");
         update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-        update(&mut app, Message::BrushRadiusChanged(4.0));
+        update(&mut app, Message::BrushRadiusChanged(3.0));
         let from = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
         let (button, size) = (PointerButton::Left, SIZE);
         app.on_pointer(PointerEvent::Moved { position: from, size });
         app.on_pointer(PointerEvent::Pressed { button, position: from, size });
-        let (grabbed, mut locks) = (app.move_grab.expect("a grab"), 0);
         for step in 1..=40 {
-            let held = app.move_grab;
             let position = Vector::new(from.x + step as f32 * 2.0, from.y);
             app.on_pointer(PointerEvent::Moved { position, size });
-            locks += usize::from(app.move_grab != held);
         }
-        assert!(locks > 1, "one lock from {grabbed}");
+        let far = app.move_stroke.holds().expect("it is held").distance(at);
+        assert!(far > 2.0 * 3.0, "{far} mm is within one lock, of twice the radius");
         let undone = app.history.stats().undo_entries;
         app.on_pointer(PointerEvent::Released { button });
         assert_eq!(bare(&app), 0);
