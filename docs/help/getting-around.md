@@ -62,7 +62,8 @@ as it was. A number typed and not entered is not in use yet.
     (*show overhangs* and how far past upright a face may lean),
     SLICER AND PRINTER (the printer's *Host* and *Port*, the slicer's
     *Presets*, *Check the printer* and *Open in OrcaSlicer*) and
-    FILAMENTS (the filament slots and *Sync filaments from printer*);
+    FILAMENTS (the filament slots, *Add slot*, *Remove last* and *Sync
+    filaments from printer*);
   - **Tool** holds the settings of what is in hand. In Sculpt and Paint:
     *Save*, *Save as new...* and *Revert* over the panels for any tool but
     the mask, *Save* and *Revert* pressable once the brush has changed;
@@ -789,6 +790,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   autosave is off. A copy there is no memory to open is not one of these: it
   keeps its name, and **File > Recover** goes on offering it, after the
   others where there are several.
+- The cross on a recent file takes that one off the list; the file stays.
+  *Clear recent files* empties the list.
 - A recent file that is gone leaves the list when you press it. One this
   build cannot read is greyed until the next start or until it opens, with
   the reason in its tooltip.
@@ -867,7 +870,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   computer* downloads it. The browser asks before you leave with work not
   saved. **Save** asks before it replaces another sculpt of the same name.
 
-**?** on the keyboard shows every key on one card.
+**?** on the keyboard opens this help, as the **?** in the title bar does.
+**Help > Keyboard shortcuts** shows every key on one card.
 
 **Ctrl ?**, which a browser does not have, snips a part of the window to report: drag across it, draw on it,
 say what should be different, and open an issue on GitHub with the picture on

@@ -223,6 +223,25 @@ fn an_ignored_key_press_is_forwarded_with_its_key_and_modifiers_intact() {
     assert!(forwarded.shift(), "the shift modifier was dropped");
 }
 
+/// The key that types a question mark opens Help, whichever key that is:
+/// the window names it without its Shift, "/" on one layout and "ß" on
+/// another, and Help never opened. Found on a screen (issue 269).
+#[test]
+fn the_key_that_types_a_question_mark_opens_help() {
+    for key in ["/", "ß", ","] {
+        let mut pressed = key_window_event(key, iced::keyboard::Modifiers::SHIFT);
+        if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { modified_key, .. }) =
+            &mut pressed
+        {
+            *modified_key = iced::keyboard::Key::Character("?".into());
+        }
+        let sent = key_event(pressed, iced::event::Status::Ignored, iced::window::Id::unique());
+        let mut app = app();
+        update(&mut app, sent.expect("a key press"));
+        assert!(app.modal_open(), "Shift and {key} did not open Help");
+    }
+}
+
 /// A left press the widget tree ignored becomes the blur signal, and a
 /// press anyone claimed does not.
 ///

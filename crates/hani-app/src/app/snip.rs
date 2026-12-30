@@ -854,7 +854,7 @@ mod tests {
         }
         assert!(matches!(
             crate::viewport::shortcut("?", false, true, false),
-            Some(Message::ShortcutsOpened)
+            Some(Message::Help(_))
         ));
     }
 }

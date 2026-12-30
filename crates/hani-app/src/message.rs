@@ -693,6 +693,9 @@ pub struct TakenPicture {
     pub name: String,
     pub picture: std::sync::Arc<hani_core::paint::decal::Picture>,
     pub kept: Result<(), String>,
+    /// The file it is kept as is this application's copy, and not one put
+    /// there by hand.
+    pub ours: bool,
 }
 
 /// A change to the Decal touch. See `app/decal.rs`.
@@ -712,6 +715,12 @@ pub enum DecalMessage {
     SlotGiven(usize),
     /// Every slot of the chosen picture back to the file's own colour.
     SlotsReset,
+    /// Typed in the name of the picture chosen, one taken in.
+    NameTyped(String),
+    /// Enter in it: the picture is called that.
+    Renamed,
+    /// Take the picture chosen out of the user's own, and delete its file.
+    Removed,
 }
 
 /// A change to the airbrush. See `app/airbrush.rs`.
@@ -1742,6 +1751,10 @@ pub enum Message {
     /// Put the brush whose key row is up on this key, 0 for the key 1.
     KeyPut(usize),
     KeyMenuClosed,
+    /// The key of the brush whose key row is up, back to the palette's own.
+    KeyCleared,
+    /// Every key of the open mode back to the palette's own.
+    KeysReset,
     /// A press that landed neither on the view nor on the card or menu that
     /// is up, which goes. See `ui/presses.rs`.
     PressedElsewhere,
@@ -1798,6 +1811,8 @@ pub enum Message {
     OpenChosen(Option<std::path::PathBuf>),
     /// Open a named file straight from the recent list, with no dialog.
     OpenRecent(std::path::PathBuf),
+    /// Forget one recent file.
+    RecentForgotten(std::path::PathBuf),
     /// Forget every recent file.
     RecentCleared,
     /// Load the crash net left behind by a session that did not save.

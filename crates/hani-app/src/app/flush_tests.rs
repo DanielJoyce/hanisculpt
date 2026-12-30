@@ -245,7 +245,7 @@ fn a_spacemouse_setting_not_written_says_so() {
     std::fs::create_dir_all(&path).unwrap();
     update(&mut app, Message::SpaceMouse(SpaceMouseSetting::InvertAll));
     assert!(
-        app.status.starts_with("the SpaceMouse settings were not kept: "),
+        app.status.starts_with("the SpaceMouse settings not kept: "),
         "the status said: {}",
         app.status
     );

@@ -31,7 +31,7 @@ use std::sync::{Arc, LazyLock};
 use glam::Vec2;
 use hani_core::paint::decal::{BuiltInPicture, Dab, Picture};
 use hani_core::{Change, Entry, NodeId};
-use iced::widget::{button, column, row, text};
+use iced::widget::{button, column, row, text, text_input};
 use iced::{Element, Length, Task};
 
 use super::Hani;
@@ -114,6 +114,8 @@ pub(super) struct DecalState {
     /// The settings file of the built-in pictures' slots; `None` where
     /// `directory` is.
     pub(super) built_in_file: Option<PathBuf>,
+    /// What is typed for the name of the picture chosen, until Enter.
+    typed: Option<String>,
     gesture: Option<Gesture>,
     /// The stack before a dab made its decal layer, for the one entry.
     made_layer: Option<Before>,
@@ -135,6 +137,7 @@ impl Default for DecalState {
             own: Vec::new(),
             directory: None,
             built_in_file: None,
+            typed: None,
             gesture: None,
             made_layer: None,
             #[cfg(test)]
@@ -200,11 +203,14 @@ impl DecalState {
     }
 }
 
-/// A picture file as a picture, and its name.
-fn read_picture(path: &Path) -> Result<(String, Arc<Picture>), String> {
+/// A picture file as a picture, its name, and whether it is a copy this
+/// application made.
+fn read_picture(path: &Path) -> Result<(String, Arc<Picture>, bool), String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let file_name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-    picture_of(&file_name, &bytes)
+    let (name, picture) = picture_of(&file_name, &bytes)?;
+    let ours = own_pictures::is_ours(path, &bytes);
+    Ok((name, picture, ours))
 }
 
 /// The stem of a picture file's name: the name it is kept and listed under.
@@ -248,7 +254,7 @@ pub(super) fn load_all(directory: PathBuf) -> Vec<Held> {
             })
         })
         .filter_map(|path| read_picture(&path).ok())
-        .map(|(name, picture)| held_own(&directory, name, picture))
+        .map(|(name, picture, ours)| held_own(&directory, name, picture).taken_in(ours))
         .collect();
     pictures.sort_by(|a, b| a.name.cmp(&b.name));
     pictures
@@ -286,9 +292,11 @@ pub(super) fn taken_from(
             let extension =
                 Path::new(&file_name).extension().map_or("png".into(), |of| of.to_string_lossy());
             let (name, kept) = keep_picture(directory, &bytes, &extension, &name);
-            TakenPicture { name, picture, kept }
+            // A copy that failed is held for this run alone.
+            let ours = kept.is_err() || own_pictures::has_ours(directory, &name);
+            TakenPicture { name, picture, kept, ours }
         }
-        None => TakenPicture { name, picture, kept: Ok(()) },
+        None => TakenPicture { name, picture, kept: Ok(()), ours: true },
     })
 }
 
@@ -327,10 +335,14 @@ fn keep_picture(
             return (of.unwrap_or(name), Ok(()));
         }
         if named.is_empty() {
-            let written = crate::files::write_replacing(
-                &directory.join(format!("{name}.{extension}")),
-                bytes,
-            );
+            let path = directory.join(format!("{name}.{extension}"));
+            let written = crate::files::write_replacing(&path, bytes);
+            if written.is_ok()
+                && let Err(why) = own_pictures::note(&path, bytes)
+            {
+                // The picture is kept all the same, as one put there by hand.
+                log::warn!("{name} is not listed as a copy of ours: {why}");
+            }
             return (name, written);
         }
     }
@@ -342,6 +354,7 @@ impl Hani {
         let decal = &mut self.painting.decal;
         match message {
             DecalMessage::Chosen(pick) => {
+                decal.typed = None;
                 decal.chosen = pick;
                 if let DecalPick::BuiltIn(which) = pick {
                     decal.as_stamp = which.is_stamp();
@@ -360,7 +373,11 @@ impl Hani {
             DecalMessage::TakenIn(Some(Err(why))) => {
                 self.status = format!("could not read the picture: {why}");
             }
-            DecalMessage::TakenIn(Some(Ok(TakenPicture { name, picture, kept }))) => {
+            DecalMessage::NameTyped(name) => decal.typed = Some(name),
+            DecalMessage::Renamed => self.rename_the_decal(),
+            DecalMessage::Removed => self.remove_the_decal(),
+            DecalMessage::TakenIn(Some(Ok(TakenPicture { name, picture, kept, ours }))) => {
+                decal.typed = None;
                 decal.own.retain(|held| held.name != name);
                 // Its slots as a slot file of the same name holds them: the
                 // same picture taken in again keeps them.
@@ -369,11 +386,11 @@ impl Hani {
                     None => Held::new(name.clone(), picture, KeptAt::Own(name.clone()), ""),
                 };
                 let slots = held.paints.len();
-                decal.own.push(held);
+                decal.own.push(held.taken_in(ours));
                 decal.chosen = DecalPick::Own(decal.own.len() - 1);
                 let name = crate::files::shown(&name);
                 self.status = match (kept, slots) {
-                    (Err(why), _) => format!("took in {name}, not kept: {why}"),
+                    (Err(why), _) => crate::files::not_kept(name, why),
                     (Ok(()), 0) => format!("took in {name}, in its own colours"),
                     (Ok(()), 1) => format!("took in {name}, one slot"),
                     (Ok(()), n) => format!("took in {name}, {n} slots"),
@@ -384,6 +401,104 @@ impl Hani {
             }
         }
         Task::none()
+    }
+
+    /// The picture chosen, taken out of the user's own, and its file with
+    /// it. The next is chosen after it, or the star when it was the last.
+    fn remove_the_decal(&mut self) {
+        let decal = &mut self.painting.decal;
+        let DecalPick::Own(at) = decal.chosen else { return };
+        let Some(name) = decal.own.get(at).filter(|held| held.ours).map(|held| held.name.clone())
+        else {
+            return;
+        };
+        let shown = crate::files::shown(&name);
+        if let Some(directory) = &decal.directory
+            && let Err(why) = own_pictures::remove(directory, &name)
+        {
+            self.status = format!("{shown} not removed: {why}");
+            return;
+        }
+        decal.own.remove(at);
+        decal.typed = None;
+        decal.chosen = match decal.own.len() {
+            0 => DecalPick::BuiltIn(BuiltInPicture::Star),
+            left => DecalPick::Own(at.min(left - 1)),
+        };
+        self.status = format!("{shown} removed");
+    }
+
+    /// The picture chosen called what was typed, its file and its slots'
+    /// with it.
+    fn rename_the_decal(&mut self) {
+        let decal = &mut self.painting.decal;
+        let DecalPick::Own(at) = decal.chosen else { return };
+        let Some(typed) = decal.typed.take() else { return };
+        let Some(from) = decal.own.get(at).filter(|held| held.ours).map(|held| held.name.clone())
+        else {
+            return;
+        };
+        // What a name cannot hold is dropped, and what is left may be the
+        // name it has.
+        let to = own_pictures::name_of(&typed);
+        if to.as_ref() == Ok(&from) {
+            return;
+        }
+        let renamed = to.and_then(|to| {
+            let taken = |held: &Held| held.name.to_lowercase() == to.to_lowercase();
+            if decal.own.iter().enumerate().any(|(other, held)| other != at && taken(held)) {
+                return Err(format!("{to} is another picture's name"));
+            }
+            if let Some(directory) = &decal.directory {
+                own_pictures::rename(directory, &from, &to)?;
+            }
+            Ok(to)
+        });
+        let from = crate::files::shown(&from);
+        self.status = match renamed {
+            Ok(to) => {
+                let held = &mut decal.own[at];
+                held.name = to.clone();
+                held.kept = KeptAt::Own(to.clone());
+                format!("{from} is called {to} now")
+            }
+            Err(why) => format!("{from} not renamed: {why}"),
+        };
+    }
+
+    /// The name of the picture chosen, to change, and *Remove*, for one
+    /// taken in; greyed for one put in the folder by hand.
+    fn own_picture_controls(&self) -> Option<Element<'_, Message>> {
+        let decal = &self.painting.decal;
+        let DecalPick::Own(at) = decal.chosen else { return None };
+        let held = decal.own.get(at)?;
+        let greyed = (!held.ours)
+            .then_some("Not known to be HaniSculpt's own copy, so its file is left alone");
+        let send = Message::Decal;
+        let shown = decal.typed.as_deref().unwrap_or(&held.name);
+        let mut name = text_input("name this picture", shown)
+            .padding(theme::PAD_FIELD)
+            .size(theme::LABEL_SIZE)
+            .width(Length::Fill);
+        if greyed.is_none() {
+            name = name
+                .on_input(move |typed| send(DecalMessage::NameTyped(typed)))
+                .on_submit(send(DecalMessage::Renamed));
+        }
+        let remove = greyed.is_none().then(|| send(DecalMessage::Removed));
+        Some(
+            row![
+                crate::ui::tip_unless(name, "The picture's name; Enter gives it", greyed),
+                crate::ui::tip_unless(
+                    crate::ui::button_secondary("Remove", remove),
+                    "Delete this picture",
+                    greyed,
+                ),
+            ]
+            .spacing(theme::S1)
+            .align_y(iced::Alignment::Center)
+            .into(),
+        )
     }
 
     /// Whether a stamp now stamps the varnish in hand's finish, on the
@@ -736,15 +851,16 @@ impl Hani {
                 crate::ui::button_secondary("Picture\u{2026}", Some(send(DecalMessage::TakeIn))),
                 "Take in a picture of your own"
             ),
-            crate::ui::segmented_tips(
-                [
-                    (false, "Decal", "The picture in its slots' colours, or its own"),
-                    (true, "Stamp", "The picture's shape in the paint in hand"),
-                ],
-                decal.as_stamp,
-                |on| Message::Decal(DecalMessage::AsStamp(on)),
-            ),
         ]
+        .push(self.own_picture_controls())
+        .push(crate::ui::segmented_tips(
+            [
+                (false, "Decal", "The picture in its slots' colours, or its own"),
+                (true, "Stamp", "The picture's shape in the paint in hand"),
+            ],
+            decal.as_stamp,
+            |on| Message::Decal(DecalMessage::AsStamp(on)),
+        ))
         .spacing(theme::S2);
         // The slots, each a swatch: see `app/decal_slots.rs`.
         if let Some(swatches) = self.decal_swatches() {
@@ -766,6 +882,9 @@ impl Hani {
     }
 }
 
+mod own_pictures;
+#[cfg(test)]
+mod own_pictures_tests;
 #[cfg(test)]
 mod taking_in_tests;
 
@@ -971,6 +1090,7 @@ mod tests {
                 name: "Aquila".to_string(),
                 picture,
                 kept: Ok(()),
+                ours: true,
             })))),
         );
         assert_eq!(app.painting.decal.chosen, DecalPick::Own(0));

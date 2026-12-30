@@ -59,8 +59,9 @@ pub use place::Place;
 #[cfg(test)]
 pub use place::silent::Silent;
 pub use replacing::{
-    Finished, Links, PutDown, Replacement, STALE, SetAside, Turn, put_over_own, replace, same_file,
-    set_aside, sweep, sweep_at_start, takes_a_part, write_replacing,
+    Finished, Links, PutDown, Replacement, STALE, SetAside, Turn, keep, moved, not_kept,
+    put_over_own, replace, same_file, set_aside, sweep, sweep_at_start, takes_a_part,
+    write_replacing,
 };
 #[cfg(test)]
 pub(crate) use replacing::{
