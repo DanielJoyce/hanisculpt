@@ -4845,16 +4845,39 @@ engine and the renderer, 236 for the application) against 365 s under
 `cargo test` (90, 106 and 167, and the renderer's library), where the
 offscreen tests' third of it now runs beside the rest.
 
+**On GitHub's runner** it came out otherwise for the tests that draw. One job
+each way on an EPYC 9V74 (main's at 6bb739c under `cargo test`, pull request
+838's under nextest), by `scripts/test_cost.py`:
+
+| binary | `cargo test` | nextest | |
+|---|---|---|---|
+| `hanisculpt` | 587 s | 982 s | 1.67 times |
+| `hani_core` | 403 s | 438 s | 1.09 times |
+| `offscreen` | 132 s | 160 s | 1.21 times |
+| `hostile_meshes` | 18 s | 21 s | 1.17 times |
+
+The container's offscreen figure, 0.92 times, had lowered that cap, and the
+first job of the pull request went over it: a cap is for the runners and is
+set from them. The tests' whole run took 479 s by the clock on the runner.
+
+**Not rayon's threads.** Four tests at a time with a pool of four rayon
+threads each is sixteen threads on four processors, and the gate here runs
+one a test (`scripts/cargo-serial.sh`). On the container, one rayon thread a
+test took the application's tests to 754 s from 801, and the offscreen tests'
+to 114 from 118: a twentieth, against the four tenths the starting ball
+costs. CI keeps rayon's own count.
+
 **The caps.** CI holds each binary's processor time to a cap
 (`scripts/test_cost.py`, "A cap on what the tests cost" above), measured
-under `cargo test`. The application's is raised by the factor above, from
-800 s to 1,120 s, and the offscreen tests' lowered by theirs, from 122 s to
-112 s (arithmetic, both). The engine's and the others' are left: their
-change is within what runs vary by.
+under `cargo test`. Each is its old one times the runner's factor above, so
+that it keeps the room it had (arithmetic): the application's 800 s to
+1,340, the engine's 450 to 490, the offscreen tests' 122 to 148 and
+hostile_meshes' 24 to 28.
 
 Not done: the ball is meshed again by every test that starts an
 application. Meshing it lazily, or reading it from where a first process
-left it, would take most of the 229 s back; neither was tried here.
+left it, would take most of the 229 s back; neither was tried here. Issue
+840 holds it.
 
 ### Where the common operations' time goes (2026-12-23, issue 667)
 

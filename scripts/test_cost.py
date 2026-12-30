@@ -66,18 +66,19 @@ from typing import NamedTuple
 #
 # Those were measured under `cargo test`, a binary a process. Under nextest, a
 # test a process (2026-12-29, docs/PERFORMANCE.md, "A process a test"), the
-# same tests took on a four-core container: the application 801 s for 572,
-# 1.40 times, for each of its tests that starts an application meshes the
-# starting ball in its own process, where the run had meshed it once; the
-# offscreen tests 118 s for 128, 0.92 times; the engine 321 s for 312 and
-# hostile_meshes 15.0 for 16.0, within what runs vary by. So the
-# application's cap is 800 times 1.40 (arithmetic, 1,120), and the offscreen
-# tests' 122 times 0.92 (arithmetic, 112).
+# same tests took on an EPYC 9V74 runner, one job each way (main's at 6bb739c
+# and pull request 838's): the application 982 s for 587, 1.67 times, for each
+# of its tests that starts an application meshes the starting ball in its own
+# process, where the run had meshed it once; the offscreen tests 160 s for
+# 132, 1.21 times; the engine 438 s for 403, 1.09 times; hostile_meshes 21 s
+# for 18, 1.17 times. Each cap is its old one times its factor, so that each
+# keeps the room it had (arithmetic): 800 to 1,340, 122 to 148, 450 to 490
+# and 24 to 28.
 CAPS = {
-    "hanisculpt": 1120,
-    "hani_core": 450,
-    "offscreen": 112,
-    "hostile_meshes": 24,
+    "hanisculpt": 1340,
+    "hani_core": 490,
+    "offscreen": 148,
+    "hostile_meshes": 28,
 }
 OTHERS = 5
 
