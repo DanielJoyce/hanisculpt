@@ -425,6 +425,12 @@ impl Hani {
         // A new sketch looks at the view afresh.
         if self.sketch.sketcher.picture().is_none() {
             self.sketch.seen.forget();
+            // A cable hung before is done and joined, as at the press of a
+            // drag: Apply would join it first, and the tube is drawn on the
+            // body as it will be then (issue 592).
+            if what == CutDrag::Stroke {
+                self.finish_placed();
+            }
         }
         self.sketch.purpose = Some(what);
         let offered = self.offer(what);
