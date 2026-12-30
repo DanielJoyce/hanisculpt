@@ -238,7 +238,7 @@ fn nothing_is_held(app: &Hani, case: &str) {
     assert!(app.drag.is_none(), "{case}: a drag is still held");
     assert!(app.inserts.press.is_none(), "{case}: the part's press was kept");
     assert!(app.inserts.preview.is_empty(), "{case}: the part's preview stayed");
-    assert!(app.inserts.placed.is_none(), "{case}: a part was placed");
+    assert!(app.waiting_shape().is_none(), "{case}: a part was placed");
     assert!(!app.doc.active_volume().is_recording(), "{case}: a stroke is still open");
 }
 
@@ -362,35 +362,43 @@ fn each_case_is_the_drag_it_says() {
     }
 }
 
-/// A new sculpt asked for mid-drag: a stroke ends on the document it was
-/// drawn on, whose card then asks about it, and none of a stroke or a part
-/// reaches the new one.
+/// A new sculpt asked for mid-drag, or the file chosen to be opened: a
+/// stroke ends on the document it was drawn on, whose card then asks about
+/// it, and none of a stroke or a part reaches the next one.
 #[test]
-fn nothing_held_reaches_a_new_sculpt() {
-    let fresh = {
-        let mut app = with_ball(8.0);
-        app.unsaved = false;
-        update(&mut app, Message::NewSculpt);
-        left(&app)
-    };
-    for with in [With::STROKES[0], With::Mask, With::Smoothing, With::Stamp(0.0), With::PARTS[0]] {
-        let case = format!("{with:?}");
-        let stroke = !matches!(with, With::Insert(_));
-        let mut app = holding(with);
-        held(&mut app, &across(), 1);
-        update(&mut app, Message::NewSculpt);
-        assert_eq!(app.confirm.is_some(), stroke, "{case}: the card asks about what was kept");
-        nothing_is_held(&app, &case);
-        assert_eq!(app.history.stats().undo_entries, usize::from(stroke), "{case}");
-        if stroke {
-            update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+fn nothing_held_reaches_another_sculpt() {
+    let folder = Scratch::new("584-open");
+    let path = folder.join("plain.hani");
+    with_ball(6.0).save_project(&path);
+    for asked in [Message::NewSculpt, Message::OpenChosen(Some(path))] {
+        let fresh = {
+            let mut app = with_ball(8.0);
+            app.unsaved = false;
+            update(&mut app, asked.clone());
+            left(&app)
+        };
+        for with in
+            [With::STROKES[0], With::Mask, With::Smoothing, With::Stamp(0.0), With::PARTS[0]]
+        {
+            let case = format!("{asked:?}, {with:?}");
+            let stroke = !matches!(with, With::Insert(_));
+            let mut app = holding(with);
+            held(&mut app, &across(), 1);
+            update(&mut app, asked.clone());
+            assert_eq!(app.confirm.is_some(), stroke, "{case}: the card asks about what was kept");
+            nothing_is_held(&app, &case);
+            if stroke {
+                assert_eq!(app.history.stats().undo_entries, 1, "{case}");
+                update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            }
+            assert_eq!(app.history.stats().undo_entries, 0, "{case}");
+            update(&mut app, moved(end()));
+            update(&mut app, released());
+            settle(&mut app);
+            nothing_is_held(&app, &case);
+            assert!(left(&app) == fresh, "{case}: something reached the next sculpt");
+            the_next_stroke_is_its_own(&mut app, &case);
         }
-        update(&mut app, moved(end()));
-        update(&mut app, released());
-        settle(&mut app);
-        nothing_is_held(&app, &case);
-        assert!(left(&app) == fresh, "{case}: something reached the new sculpt");
-        the_next_stroke_is_its_own(&mut app, &case);
     }
 }
 

@@ -180,7 +180,7 @@ impl Hani {
             .slots
             .iter()
             .map(|slot| {
-                let colour = slot.swatch().into_rgba8();
+                let colour = slot.colour.swatch().into_rgba8();
                 [colour[0], colour[1], colour[2]]
             })
             .collect()
@@ -1048,7 +1048,7 @@ mod tests {
         let directory = Scratch::new("paint-3mf");
         let path = directory.join("painted.3mf");
         let mut app = app();
-        let second = app.palette.slots[1].swatch().into_rgba8();
+        let second = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [second[0], second[1], second[2]];
         update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour(colour)));
         // A broad full middle, so that much of the stroke is the colour

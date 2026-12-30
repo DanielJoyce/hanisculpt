@@ -67,6 +67,13 @@ pub(super) struct SoftDrag {
     shown: Option<NodeId>,
 }
 
+impl SoftDrag {
+    /// The joins shown, put away.
+    pub(super) fn put_the_joins_away(&mut self) {
+        self.shown = None;
+    }
+}
+
 /// What a row's soft join is typed under while it is typed: a key a row, by
 /// its place in the folder, since a number's key is a name in the source.
 /// Rows past the last share its key, and a number being typed into one of

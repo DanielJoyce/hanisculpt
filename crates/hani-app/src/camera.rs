@@ -90,8 +90,7 @@ fn reference_tan() -> f32 {
 const SCENERY_MM: f32 = 3000.0;
 
 /// A camera that orbits a target point.
-#[derive(Debug, Clone, Copy)]
-#[cfg_attr(test, derive(PartialEq))]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OrbitCamera {
     pub target: Vec3,
     pub distance: f32,

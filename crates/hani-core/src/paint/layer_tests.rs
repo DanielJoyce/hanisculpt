@@ -1448,3 +1448,18 @@ fn a_merge_down_keeps_what_is_seen() {
     assert!(most_pooled <= 4, "a merge moved a pooling blend's colour by {most_pooled}");
     assert!(most_metal <= 0.12, "a tint merged into its metal raised it by {most_metal}");
 }
+
+/// The blend asked for alone is the active layer's own, whichever that is,
+/// and a body with no layers of its own is one of plain paint.
+#[test]
+fn the_active_blend_is_the_active_layers() {
+    let mut volume = ball();
+    assert_eq!(volume.layers().active_blend(), Blend::Normal);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    volume.add_layer("Varnish", Blend::Varnish).expect("room");
+    for at in 0..volume.layers().len() {
+        volume.set_active_layer(at);
+        let layers = volume.layers();
+        assert_eq!(layers.active_blend(), layers.metas()[at].blend, "layer {at}");
+    }
+}

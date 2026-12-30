@@ -24,7 +24,7 @@ jobs:
     name: Format, lint and test
     runs-on: ubuntu-latest
     # The tests that make a virtual pen and puck through uinput run only when
-    # asked for, so that a desktop's `cargo test` does not make them there
+    # asked for, so that a desktop's test run does not make them there
     # (issue 194). A runner is thrown away after, so here they are asked for.
     env:
       HANI_TEST_UINPUT: "1"
@@ -91,6 +91,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # The tests run under cargo-nextest; the version the move to it was
+      # measured with (docs/PERFORMANCE.md, "A process a test").
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.154
+
       # The stylus tests build a synthetic tablet with uinput. Best effort:
       # if the runner will not allow it the test prints a skip and passes, which
       # is why the local run is the one that counts for pen work.
@@ -122,52 +128,34 @@ jobs:
       - name: The tests build without debug assertions
         run: cargo check --release --workspace --tests
 
-      # Every package but the renderer, whose tests run once in the next step,
-      # where their output can be read. Until issue 427 the offscreen binary
-      # ran here and then again there: 113 s and 114 s in run 49627373266.
+      # Every package's tests, each test a process of its own under cargo-nextest
+      # (.config/nextest.toml): one that crashes its process fails alone and by
+      # name. Until 2026-12-29 the renderer's tests ran in a step of their own,
+      # with `cargo test`, so that their output could be read.
       #
-      # The runner writes down what each test binary cost, for "What the tests
-      # cost" below.
-      - name: Test
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: scripts/test_cost.py run
-          HANI_TEST_COST: ${{ runner.temp }}/test-cost
-        run: cargo test --workspace --exclude hani-gpu
-
-      # The renderer's tests: its library and `tests/offscreen.rs`, the end to
-      # end run that renders the sculpt to a texture and checks the pixels. A
-      # test that finds no adapter fails by HANI_REQUIRE_ADAPTER (issue 483);
-      # until then this step ran with `--nocapture` and failed on the words
-      # "skipping the ... test", which the application's tests, captured in
-      # the step above, never reached.
+      # The runner writes down what each test cost, for "What the tests cost"
+      # below. nextest starts each test, and each listing of a binary's tests,
+      # through it.
       #
       # `shell: bash` runs this with `-o pipefail`, so a failing test fails the
-      # step through `tee`; the output streams as it runs. cargo can exit 0
-      # having run nothing (a filter that matches nothing), so a suite that
-      # passed at least one test is required. And the step is named for the
-      # offscreen tests, so it asks for them by name: the library's tests
-      # passing say nothing of `tests/offscreen.rs`, which could be gone, or
-      # have every test in it ignored, and leave this green. The suite that
-      # follows cargo's "Running tests/offscreen.rs" line must have passed at
-      # least one test. (Here cargo colours its "Running", so the line is
-      # matched with whatever lies between that word and the path.)
-      # `scripts/gate.sh` asks the same two things.
-      - name: Test the renderer, and confirm the offscreen render tests really ran
+      # step through `tee`; the output streams as it runs. And the end to end
+      # render tests are asked for by name: the renderer's library passing says
+      # nothing of `tests/offscreen.rs`, which could be gone, or have every
+      # test in it ignored, and leave this green. A test that finds no adapter
+      # fails by HANI_REQUIRE_ADAPTER (issue 483). `scripts/gate_names.py
+      # --ran` is the one reader of nextest's lines; `scripts/gate.sh` asks the
+      # same.
+      - name: Test, and confirm the offscreen render tests really ran
         shell: bash
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: scripts/test_cost.py run
           HANI_TEST_COST: ${{ runner.temp }}/test-cost
         run: |
-          log="$RUNNER_TEMP/hani-gpu-tests.log"
-          cargo test -p hani-gpu 2>&1 | tee "$log"
-          if ! grep -qE "^test result: ok\. [1-9]" "$log"; then
-            echo "No test of the renderer ran."
-            exit 1
-          fi
-          if ! awk '/Running.* tests\/offscreen\.rs / { following = 1 }
-                    /^test result:/ { if (following && $4 > 0) ran = 1; following = 0 }
-                    END { exit !ran }' "$log"; then
-            echo "No test of tests/offscreen.rs ran."
+          log="$RUNNER_TEMP/tests.log"
+          cargo nextest run --workspace 2>&1 | tee "$log"
+          if ! python3 scripts/gate_names.py --ran "$log" |
+              awk -F'\t' '$1 == "PASS" && $2 == "hani-gpu::offscreen" { ran = 1 } END { exit !ran }'; then
+            echo "No test of tests/offscreen.rs passed."
             exit 1
           fi
 
@@ -249,17 +237,22 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.154
+
       # Separate from the test step so the report can say which of the two
       # failed. A workspace that does not build and one that builds but fails
       # its tests are different amounts of work.
       - name: Build
         run: cargo build --workspace --all-targets
 
-      # To the end, whatever fails on the way: these platforms run seldom,
-      # and a run that stopped at the first program with a failure in it said
-      # nothing of the engine and the renderer (issue 779).
+      # To the end, whatever fails on the way (`fail-fast = false` in
+      # .config/nextest.toml): these platforms run seldom, and a run that
+      # stopped at the first program with a failure in it said nothing of the
+      # engine and the renderer (issue 779).
       - name: Test
-        run: cargo test --workspace --no-fail-fast
+        run: cargo nextest run --workspace
 
   budget:
     name: Performance budget

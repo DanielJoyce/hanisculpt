@@ -118,9 +118,10 @@ fn targets() -> Vec<(&'static str, Volume)> {
     let mut varnished = painted();
     over(&mut varnished, LayerMeta { blend: Blend::Varnish, ..LayerMeta::plain(0, "V") });
     varnish(&mut varnished, Finish::Gloss);
-    let mut washed = painted();
-    over(&mut washed, LayerMeta { blend: Blend::Wash, ..LayerMeta::plain(0, "Wash") });
-    coat(&mut washed, GOLD);
+    // Not a wash, which pools by the shape: a merge gives it another crease.
+    let mut tinted = painted();
+    over(&mut tinted, LayerMeta { blend: Blend::Multiply, ..LayerMeta::plain(0, "Tint") });
+    coat(&mut tinted, GOLD);
     let mut faint = painted();
     over(&mut faint, LayerMeta { opacity: 0.4, metal: true, ..LayerMeta::plain(0, "Faint") });
     coat(&mut faint, GOLD);
@@ -129,7 +130,7 @@ fn targets() -> Vec<(&'static str, Volume)> {
         ("painted", painted()),
         ("a hidden layer in hand", hidden),
         ("a varnish in hand", varnished),
-        ("a wash in hand", washed),
+        ("a tint in hand", tinted),
         ("a faint metal in hand", faint),
         ("finished", finished(-6.0)),
     ]
