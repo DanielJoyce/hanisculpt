@@ -103,6 +103,15 @@ use crate::message::Message;
 /// millimetre for any drag a viewport has room for.
 const HALVINGS: usize = 12;
 
+/// How much of a step counts as one: less, and the line dropped behind an
+/// edge. On a surface that goes on, the halving ends within a four thousandth
+/// of the line of a whole step.
+const WHOLE_STEP: f32 = 0.5;
+
+/// How much of a step lies across the surface before a stamp is turned by it
+/// and not by the row before: half, which is 60 degrees out of the surface.
+const ACROSS: f32 = 0.5;
+
 /// The most stamps one pointer event lays along a stroke. A pointer that
 /// jumps the width of the model in one event is a row that long, and no
 /// longer than this.
@@ -202,12 +211,26 @@ struct RowMove {
     steps: usize,
 }
 
+/// Where the next stamp of a row is owed, and which way the row was going.
+#[derive(Debug, Clone, Copy)]
+struct Trail {
+    /// The point on the surface.
+    at: Vec3,
+    /// The pixel it was under.
+    under: Vec2,
+    /// The last whole step, for a stamp at an edge, where the line has no
+    /// next step to face along. None before the first.
+    heading: Option<Vec3>,
+    /// The stamp here is laid, and the row waits for the pointer to be past
+    /// the drop the line comes to next.
+    laid: bool,
+}
+
 /// What a row in progress keeps between pointer events and frames.
 #[derive(Debug, Default)]
 pub(super) struct Rows {
-    /// Where the next stamp of a row is owed: a point on the surface, and
-    /// the pixel it was under.
-    trail: Option<(Vec3, Vec2)>,
+    /// Where the next stamp of a row is owed.
+    trail: Option<Trail>,
     /// The moves not yet caught up with, the oldest first.
     owed: VecDeque<Owed>,
     /// The stroke was let go with moves owed: it ends when they are laid.
@@ -297,7 +320,8 @@ impl Hani {
                 return;
             };
             self.arm_recorder();
-            self.studio.rows.trail = Some((point, pixel));
+            self.studio.rows.trail =
+                Some(Trail { at: point, under: pixel, heading: None, laid: false });
             return;
         }
         self.owe_a_row_move(pixel, direction);
@@ -460,7 +484,7 @@ impl Hani {
     /// toward where the pointer was, until it has caught up, the frame is
     /// out of time, or the move is over. Whether the move is done with.
     fn lay_row_to(&mut self, owed: &mut RowMove, all: bool) -> bool {
-        let Some((mut anchor, mut under)) = self.studio.rows.trail else {
+        let Some(mut trail) = self.studio.rows.trail else {
             // The press was off the model: there is no row.
             return true;
         };
@@ -493,7 +517,7 @@ impl Hani {
         let height = radius * self.studio.stamp_height * owed.direction.outward_sign();
         let mut done = true;
         while owed.steps < MOST_A_MOVE {
-            if (pointer - anchor).length() < step {
+            if (pointer - trail.at).length() < step {
                 break;
             }
             if !all && self.studio.rows.out_of_time() {
@@ -502,25 +526,35 @@ impl Hani {
             }
             owed.steps += 1;
             let began = Instant::now();
-            let came = self.lay_a_step(owed, pointer, &mut anchor, &mut under, radius, height);
+            let came = self.lay_a_step(owed, pointer, &mut trail, radius, height);
             self.studio.rows.took(began);
             if came == Step::Over {
                 break;
             }
         }
-        self.studio.rows.trail = Some((anchor, under));
+        self.studio.rows.trail = Some(trail);
         done
     }
 
-    /// One step of a row: find where the step from `anchor` ends on the
-    /// move's line, press a stamp at `anchor` facing it, and move on to
+    /// One step of a row: find where the step from the trail ends on the
+    /// move's line, press a stamp at the trail facing it, and move on to
     /// there.
+    ///
+    /// **Each place is pressed once.** Where the line leaves an edge the
+    /// furthest point within a step is the edge itself, however often it is
+    /// asked for: the row pressed there again and again and climbed its own
+    /// pile, 48 mm of it off a cube (issue 294).
+    ///
+    /// **Past the drop the row goes on a step further along the screen**, and
+    /// waits for the pointer to be that far. The first of the line past it
+    /// will not do: that is a step away in depth, and the drop is as often as
+    /// not the side of a stamp this row laid, so that the row went from the
+    /// top of one to the ground behind it and back, and climbed as before.
     fn lay_a_step(
         &mut self,
         owed: &RowMove,
         pointer: Vec3,
-        anchor: &mut Vec3,
-        under: &mut Vec2,
+        trail: &mut Trail,
         radius: f32,
         height: f32,
     ) -> Step {
@@ -533,25 +567,19 @@ impl Hani {
         let (mut near, mut far) = (0.0_f32, 1.0_f32);
         for _ in 0..HALVINGS {
             let middle = (near + far) / 2.0;
-            match on_the_line(self, under.lerp(pixel, middle)) {
-                Some(at) if (at - *anchor).length() < step => near = middle,
+            match on_the_line(self, trail.under.lerp(pixel, middle)) {
+                Some(at) if (at - trail.at).length() < step => near = middle,
                 _ => far = middle,
             }
         }
-        let next_under = under.lerp(pixel, near);
-        let next = on_the_line(self, next_under).filter(|_| near > 0.0);
-        let Some(next) = next else {
-            // Nothing within a step along that line: a gap in the
-            // model, or a drop behind an edge. The row takes up again
-            // from under the pointer. NOT UNDER TEST: it wants a model
-            // with a gap in it, and the fixtures here are a ball.
-            (*anchor, *under) = (pointer, pixel);
-            return Step::Over;
-        };
-        let normal = self.doc.active_volume().gradient_world(*anchor).try_normalize();
-        if let Some(normal) = normal {
-            let placement =
-                Placement { centre: *anchor, normal, up: next - *anchor, radius, height };
+        // Not the row's own pixel, where the surface may have risen since.
+        let whole = on_the_line(self, trail.under.lerp(pixel, near))
+            .filter(|next| near > 0.0 && (*next - trail.at).length() >= step * WHOLE_STEP);
+        let ahead = whole.map(|next| next - trail.at);
+        let normal = self.doc.active_volume().gradient_world(trail.at).try_normalize();
+        if let Some(normal) = normal.filter(|_| !trail.laid) {
+            let up = facing(normal, ahead, trail.heading, pointer - trail.at);
+            let placement = Placement { centre: trail.at, normal, up, radius, height };
             let symmetry = self.framed_symmetry();
             let studio = &mut self.studio;
             studio.gesture.begin();
@@ -571,8 +599,48 @@ impl Hani {
                 self.phases.count(|frame| frame.stamps += 1);
             }
         }
-        (*anchor, *under) = (next, next_under);
-        Step::On
+        if let Some(next) = whole {
+            *trail = Trail {
+                at: next,
+                under: trail.under.lerp(pixel, near),
+                heading: ahead,
+                laid: false,
+            };
+            return Step::On;
+        }
+        trail.laid = true;
+        let a_step = step / owed.camera.world_per_pixel(trail.at, owed.viewport.y);
+        let line = pixel - trail.under;
+        if line.length() < a_step {
+            return Step::Over;
+        }
+        let past = trail.under + line.normalize() * a_step;
+        let (at, under, came) = match on_the_line(self, past) {
+            Some(at) => (at, past, Step::On),
+            // A gap in the model: from under the pointer.
+            None => (pointer, pixel, Step::Over),
+        };
+        (trail.at, trail.under, trail.laid) = (at, under, false);
+        came
+    }
+}
+
+/// Which way up a stamp of a row is laid on a surface that faces `normal`:
+/// along the step `ahead` of it. Where there is none, or it runs nearly into
+/// the surface, as over a sharp edge, along whichever of it and the row's
+/// `heading` before the edge lies more across the surface; and with neither,
+/// `toward` the pointer.
+fn facing(normal: Vec3, ahead: Option<Vec3>, heading: Option<Vec3>, toward: Vec3) -> Vec3 {
+    let across = |way: Vec3| way.normalize_or_zero().reject_from_normalized(normal).length();
+    match (ahead, heading) {
+        (Some(ahead), Some(heading))
+            if across(ahead) < ACROSS && across(heading) > across(ahead) =>
+        {
+            heading
+        }
+        (Some(ahead), _) => ahead,
+        (None, Some(heading)) if across(heading) >= across(toward) => heading,
+        (None, _) => toward,
     }
 }
 

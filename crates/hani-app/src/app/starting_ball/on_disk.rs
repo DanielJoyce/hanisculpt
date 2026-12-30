@@ -20,10 +20,12 @@
 //! that start beside it wait for it once, and none reads half a file.
 //!
 //! **Where it cannot be kept, it is made.** A folder that takes no locks or
-//! no file, or a binary that cannot be found: the process meshes the ball
+//! no file, or a binary that cannot be found: each start meshes the ball
 //! itself, as every process did before.
 
 use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -81,14 +83,20 @@ pub(super) fn read_or_made(
 
 /// The meshes at `path` if they were kept for `stamp`, each for `body`.
 fn read(path: &Path, stamp: &[u8], body: NodeId) -> Option<MeshedAhead> {
-    let bytes = std::fs::read(path).ok()?;
-    let (length, rest) = bytes.split_first_chunk::<8>()?;
-    let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
-    let (kept_for, meshes) = rest.split_at_checked(length)?;
+    let mut file = BufReader::new(File::open(path).ok()?);
+    let length = file.get_ref().metadata().ok()?.len();
+    let mut held = [0; 8];
+    file.read_exact(&mut held).ok()?;
+    if u64::from_le_bytes(held) != stamp.len() as u64 {
+        return None;
+    }
+    let mut kept_for = vec![0; stamp.len()];
+    file.read_exact(&mut kept_for).ok()?;
     if kept_for != stamp {
         return None;
     }
-    meshes_read(meshes, body)
+    let left = length.checked_sub((held.len() + stamp.len()) as u64)?;
+    meshes_read(file, left, body)
 }
 
 /// `path` with `.{what}` after its whole name.
