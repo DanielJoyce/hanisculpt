@@ -13,6 +13,8 @@
 //! **The bodies are not kept.** A test names the body the meshes are read
 //! for, as it would have named the one it meshed.
 
+use std::io::Read;
+
 use glam::IVec3;
 
 use crate::body::NodeId;
@@ -52,66 +54,79 @@ pub fn meshes_written(meshed: &MeshedAhead) -> Vec<u8> {
     bytes
 }
 
-/// The meshing `bytes` were written from ([`meshes_written`]), each mesh of
-/// it for `body`; `None` if they are not wholly that.
-pub fn meshes_read(bytes: &[u8], body: NodeId) -> Option<MeshedAhead> {
-    let mut at = Reading(bytes);
-    if at.take(HEAD.len())? != HEAD {
+/// The meshing that the `length` bytes of `from` were written from
+/// ([`meshes_written`]), each mesh of it for `body`; `None` if they are not
+/// wholly that.
+///
+/// Read into the arrays it is made of, and not first into memory of its own:
+/// a page never touched is one the system does not have to clear, which was
+/// more of a test's start than anything the test did (issue 850).
+pub fn meshes_read(from: impl Read, length: u64, body: NodeId) -> Option<MeshedAhead> {
+    let mut at = Reading { from, left: length };
+    if at.take::<8>()? != *HEAD {
         return None;
     }
-    let cavity = match at.take(1)? {
+    let cavity = match at.take()? {
         [0] => false,
         [1] => true,
         _ => return None,
     };
-    let count = usize::try_from(u64::from_le_bytes(at.take(8)?.try_into().ok()?)).ok()?;
+    let count = u64::from_le_bytes(at.take()?);
     // No more meshes than the bytes left could hold, so that a count gone
     // wrong is refused here and not after a vast allocation.
-    let mut meshes = Vec::with_capacity(count.min(at.0.len() / (12 + 7 * 8)));
+    if count > at.left / (12 + 7 * 8) {
+        return None;
+    }
+    let mut meshes = Vec::with_capacity(usize::try_from(count).ok()?);
     for _ in 0..count {
-        let coord: [i32; 3] = bytemuck::pod_read_unaligned(at.take(12)?);
-        let mut lengths = [0usize; 7];
+        let coord: [i32; 3] = bytemuck::cast(at.take::<12>()?);
+        let mut lengths = [0_u64; 7];
         for length in &mut lengths {
-            *length = usize::try_from(u64::from_le_bytes(at.take(8)?.try_into().ok()?)).ok()?;
+            *length = u64::from_le_bytes(at.take()?);
         }
         let [vertices, indices, cells, mask, paint, finish, cavity] = lengths;
         let mesh = BrickMesh {
             vertices: at.array(vertices)?,
             indices: at.array(indices)?,
-            cells: at.array::<[i32; 3]>(cells)?.into_iter().map(IVec3::from_array).collect(),
-            mask: at.take(mask)?.to_vec(),
+            cells: at.array(cells)?,
+            mask: at.array(mask)?,
             paint: at.array(paint)?,
             finish: at.array(finish)?,
-            cavity: at.take(cavity)?.to_vec(),
+            cavity: at.array(cavity)?,
         };
         meshes.push((body, BrickCoord(IVec3::from_array(coord)), mesh));
     }
-    at.0.is_empty().then_some(MeshedAhead { cavity, meshes })
+    (at.left == 0).then_some(MeshedAhead { cavity, meshes })
 }
 
-/// What is left of the bytes being read.
-struct Reading<'a>(&'a [u8]);
+/// The bytes being read, and how many are left.
+struct Reading<R> {
+    from: R,
+    left: u64,
+}
 
-impl<'a> Reading<'a> {
-    /// The next `count` bytes, if there are so many.
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
-        if count > self.0.len() {
-            return None;
-        }
-        let (taken, rest) = self.0.split_at(count);
-        self.0 = rest;
+impl<R: Read> Reading<R> {
+    /// Fill `into` with the next bytes, if there are so many.
+    fn fill(&mut self, into: &mut [u8]) -> Option<()> {
+        self.left = self.left.checked_sub(into.len() as u64)?;
+        self.from.read_exact(into).ok()
+    }
+
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let mut taken = [0; N];
+        self.fill(&mut taken)?;
         Some(taken)
     }
 
     /// The next `bytes` bytes as an array of `T`, if they are a whole number
-    /// of them. Copied, for the bytes need not be aligned for `T`.
-    fn array<T: bytemuck::Pod>(&mut self, bytes: usize) -> Option<Vec<T>> {
-        if !bytes.is_multiple_of(size_of::<T>()) {
+    /// of them, and there are so many: asked before there is an array.
+    fn array<T: bytemuck::Pod>(&mut self, bytes: u64) -> Option<Vec<T>> {
+        let size = size_of::<T>() as u64;
+        if bytes > self.left || !bytes.is_multiple_of(size) {
             return None;
         }
-        let taken = self.take(bytes)?;
-        let mut array = vec![T::zeroed(); bytes / size_of::<T>()];
-        bytemuck::cast_slice_mut::<T, u8>(&mut array).copy_from_slice(taken);
+        let mut array = bytemuck::zeroed_vec(usize::try_from(bytes / size).ok()?);
+        self.fill(bytemuck::cast_slice_mut::<T, u8>(&mut array))?;
         Some(array)
     }
 }
@@ -154,6 +169,10 @@ mod tests {
         meshed
     }
 
+    fn read(bytes: &[u8], body: u32) -> Option<MeshedAhead> {
+        meshes_read(bytes, bytes.len() as u64, NodeId(body))
+    }
+
     /// Each mesh as what it is drawn from, with its brick and body.
     fn drawn(meshed: &MeshedAhead) -> Vec<(NodeId, [i32; 3], Vec<u8>)> {
         let meshes = meshed.meshes.iter();
@@ -165,15 +184,15 @@ mod tests {
     #[test]
     fn a_meshing_read_back_is_the_one_written() {
         let meshed = meshed();
-        let read = meshes_read(&meshes_written(&meshed), NodeId(7)).expect("it is refused");
+        let back = read(&meshes_written(&meshed), 7).expect("it is refused");
         let for_seven =
             drawn(&meshed).into_iter().map(|(_, coord, bytes)| (NodeId(7), coord, bytes));
-        assert_eq!(drawn(&read), for_seven.collect::<Vec<_>>());
-        assert_eq!(read.cavity, meshed.cavity);
+        assert_eq!(drawn(&back), for_seven.collect::<Vec<_>>());
+        assert_eq!(back.cavity, meshed.cavity);
 
         let flat = MeshedAhead { cavity: false, meshes: Vec::new() };
-        let read = meshes_read(&meshes_written(&flat), NodeId(0)).expect("an empty one is refused");
-        assert!(!read.cavity && read.meshes.is_empty());
+        let back = read(&meshes_written(&flat), 0).expect("an empty one is refused");
+        assert!(!back.cavity && back.meshes.is_empty());
     }
 
     /// Bytes cut short at any point, with one more at the end, or with a
@@ -182,16 +201,19 @@ mod tests {
     fn bytes_that_are_not_wholly_a_meshing_are_refused() {
         let written = meshes_written(&meshed());
         for end in (0..written.len()).step_by(997).chain([written.len() - 1]) {
-            assert!(meshes_read(&written[..end], NodeId(0)).is_none(), "cut at {end} was read");
+            assert!(read(&written[..end], 0).is_none(), "cut at {end} was read");
         }
+        // Fewer bytes than were said, as of a file cut while it is read.
+        let said = written.len() as u64;
+        assert!(meshes_read(&written[..written.len() - 1], said, NodeId(0)).is_none());
         let mut longer = written.clone();
         longer.push(0);
-        assert!(meshes_read(&longer, NodeId(0)).is_none(), "one byte more was read");
+        assert!(read(&longer, 0).is_none(), "one byte more was read");
         let mut other = written.clone();
         other[HEAD.len() - 1] = b'0';
-        assert!(meshes_read(&other, NodeId(0)).is_none(), "another version was read");
+        assert!(read(&other, 0).is_none(), "another version was read");
         let mut vast = written;
         vast[HEAD.len() + 1..HEAD.len() + 9].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert!(meshes_read(&vast, NodeId(0)).is_none(), "a count past the bytes was read");
+        assert!(read(&vast, 0).is_none(), "a count past the bytes was read");
     }
 }
