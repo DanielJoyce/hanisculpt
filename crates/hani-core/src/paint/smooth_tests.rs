@@ -47,7 +47,7 @@ fn at(centre: Vec3) -> Stamp {
 }
 
 fn smooth(volume: &mut Volume, brush: &Brush, stamp: &Stamp) {
-    PaintStroke::new().smooth_symmetric(volume, &brush, stamp, Symmetry::OFF, Vec3::ZERO);
+    PaintStroke::new().smooth_symmetric(volume, brush, stamp, Symmetry::OFF, Vec3::ZERO);
 }
 
 /// Every voxel of the box the balls here are in.
