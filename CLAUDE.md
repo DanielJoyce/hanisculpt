@@ -214,6 +214,12 @@ README current in the same pull request as the code.
 The tests run under cargo-nextest (`cargo install cargo-nextest --locked`),
 each in a process of its own: `.config/nextest.toml`.
 
+**No run fails fast.** Said by the maintainer on 2026-12-30: *"tests should
+never fail fast."* Every test runs to its end whatever failed before it
+(`fail-fast = false`), the gate runs every step and reports them together,
+CI's checks each run whatever check failed before them (its `Ready` step),
+and neither matrix stops a platform for another's failure.
+
 `scripts/gate.sh` runs all of it in order, with a release check of the
 tests besides, and prints the counts. A test step that ran no test at all
 fails.
