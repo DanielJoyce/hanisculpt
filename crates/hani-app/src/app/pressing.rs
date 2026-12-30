@@ -112,8 +112,34 @@ pub(super) fn stands_down(what: &str) -> bool {
     true
 }
 
+/// The application's renderer, held for one screen, and [`HOLDING`] for as
+/// long: let go of with it, by a panic too, while a view is being laid out or
+/// after.
+struct Held(MutexGuard<'static, iced::Renderer>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The lock itself goes with the field, just after.
+        HOLDING.set(false);
+    }
+}
+
+impl std::ops::Deref for Held {
+    type Target = iced::Renderer;
+
+    fn deref(&self) -> &iced::Renderer {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Held {
+    fn deref_mut(&mut self) -> &mut iced::Renderer {
+        &mut self.0
+    }
+}
+
 /// The application's renderer, held for one screen.
-fn renderer() -> MutexGuard<'static, iced::Renderer> {
+fn renderer() -> Held {
     assert!(
         !HOLDING.get(),
         "a second Screen made on this thread while the first is alive: a Screen holds \
@@ -125,7 +151,7 @@ fn renderer() -> MutexGuard<'static, iced::Renderer> {
     );
     let held = shared.lock().unwrap_or_else(PoisonError::into_inner);
     HOLDING.set(true);
-    held
+    Held(held)
 }
 
 /// The application's renderer, made once, off screen, or none on a
@@ -161,7 +187,7 @@ fn shared() -> Option<&'static Mutex<iced::Renderer>> {
 pub(super) struct Screen<'a> {
     // Dropped before the lock on the renderer it was laid out with.
     interface: UserInterface<'a, Message, iced::Theme, iced::Renderer>,
-    renderer: MutexGuard<'static, iced::Renderer>,
+    renderer: Held,
 }
 
 impl<'a> Screen<'a> {
@@ -176,16 +202,7 @@ impl<'a> Screen<'a> {
         let interface = UserInterface::build(view, size, Cache::default(), &mut renderer);
         Self { interface, renderer }
     }
-}
 
-impl Drop for Screen<'_> {
-    fn drop(&mut self) {
-        // The lock itself goes with the field, just after.
-        HOLDING.set(false);
-    }
-}
-
-impl<'a> Screen<'a> {
     /// Every word drawn, in the order the view lays them out, and where.
     pub(super) fn words(&mut self) -> Vec<(String, Rectangle)> {
         self.walk().words
@@ -342,7 +359,6 @@ pub(super) fn press_in_passes<A>(
             .map(|(_, bounds)| *bounds)
             .collect();
         window.cache = Some(interface.into_cache());
-        HOLDING.set(false);
         let [bounds] = at[..] else {
             panic!("{label:?} is drawn {} times, not once", at.len());
         };
@@ -450,7 +466,6 @@ impl Window {
                 update(app, message);
             }
         }
-        HOLDING.set(false);
         all
     }
 }
@@ -671,14 +686,40 @@ mod tests {
         if stands_down("a second screen at once is refused") {
             return;
         }
-        let why = refusal(|| {
-            let first: Element<'_, Message> = text("A").into();
-            let second: Element<'_, Message> = text("B").into();
-            let _first = Screen::of(first);
-            let _second = Screen::of(second);
+        // On a thread of its own: not refused, it waits for ever, and the test
+        // is to fail then and not hang.
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let why = refusal(|| {
+                let first: Element<'_, Message> = text("A").into();
+                let second: Element<'_, Message> = text("B").into();
+                let _first = Screen::of(first);
+                let _second = Screen::of(second);
+            });
+            // And the first, dropped as the refusal unwound, let go of it.
+            let after: Element<'_, Message> = text("C").into();
+            let _ = told.send((why, Screen::of(after).shows("C")));
         });
+        let (why, after) = heard
+            .recv_timeout(hani_core::testing::NOTHING_WILL_COME)
+            .expect("the second screen was not refused, and waits, or the first was not let go");
         assert!(why.contains("a second Screen made on this thread"), "{why}");
-        // And the first, dropped as the refusal unwound, let go of it.
+        assert!(after);
+    }
+
+    /// A panic while a view is laid out lets go of the renderer, so that the
+    /// next screen on the thread is made and not refused.
+    #[test]
+    fn a_panic_in_a_layout_leaves_the_next_screen_to_be_made() {
+        if stands_down("a panic in a layout") {
+            return;
+        }
+        let why = refusal(|| {
+            let view: Element<'_, Message> =
+                iced::widget::responsive(|_| panic!("no layout for this")).into();
+            let _ = Screen::of(view);
+        });
+        assert!(why.contains("no layout for this"), "{why}");
         let after: Element<'_, Message> = text("C").into();
         assert!(Screen::of(after).shows("C"));
     }

@@ -14,8 +14,8 @@ use proptest::prelude::*;
 use super::super::BooleanMessage;
 use super::Hani;
 use crate::message::{
-    CoatsMessage, LayersMessage, Message, PanelSection, PointerButton, PointerEvent, StudioMessage,
-    TopMenu, Workspace,
+    CoatsMessage, LayersMessage, Message, PanelSection, PointerButton, PointerEvent,
+    SpaceMouseSetting, StudioMessage, TopMenu, Workspace,
 };
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
@@ -77,9 +77,11 @@ enum Road {
     Key,
     /// A button of the pen set to Undo or Redo.
     Pen,
+    /// A button of the SpaceMouse set to Undo or Redo, taken at a frame.
+    Puck,
 }
 
-const ROADS: [Road; 3] = [Road::Menu, Road::Key, Road::Pen];
+const ROADS: [Road; 4] = [Road::Menu, Road::Key, Road::Pen, Road::Puck];
 
 /// The modifier `command()` reads on this platform (`prompt_tests.rs` says
 /// why it is not a bare Ctrl).
@@ -112,6 +114,12 @@ fn step(app: &mut Hani, road: Road, again: bool) {
             update(app, Message::PenButtonSet(PenButton::Lower, PenAction::Run(action)));
             update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
             update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
+        }
+        Road::Puck => {
+            let action = if again { ButtonAction::Redo } else { ButtonAction::Undo };
+            update(app, Message::SpaceMouse(SpaceMouseSetting::Button(0, action)));
+            app.spacemouse.simulate_press(0);
+            update(app, Message::Frame);
         }
     }
 }
@@ -312,6 +320,7 @@ fn an_undo_that_takes_rows_away_shuts_nothing() {
             rows,
             app.doc.node_count()
         );
+        assert!(layers(&app) < rows.1, "{road:?}: the undos took no layer of {}", rows.1);
         assert_eq!(every_workspace(&app), before, "{road:?}: an undo shut a panel");
     }
 }
@@ -324,6 +333,11 @@ fn an_undo_that_takes_rows_away_shuts_nothing() {
 fn the_history_holds_no_brush_map_or_paint() {
     let mut app = app();
     update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    let held = |app: &Hani| {
+        let paints = app.painting.rack.rack().paints.len();
+        (app.studio.presets.list.len(), app.inserts.maps.len(), paints)
+    };
+    let before = held(&app);
     let name = (0..)
         .map(|n| format!("Undo folds {n}"))
         .find(|name| !app.studio.presets.list.iter().any(|kept| kept.name == *name))
@@ -337,30 +351,19 @@ fn the_history_holds_no_brush_map_or_paint() {
         .expect("a map name");
     update(&mut app, Message::Maps(crate::message::MapsMessage::Taken(Some(Ok(map)))));
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-    let paints = app.painting.rack.rack().paints.len();
-    for at in 0.. {
+    // The first paint of the box that is not on the rack yet goes on it.
+    for at in 0..=before.2 {
         update(&mut app, Message::Rack(crate::message::RackMessage::Added(at)));
-        if app.painting.rack.rack().paints.len() > paints {
+        if held(&app).2 > before.2 {
             break;
         }
     }
-    let kept = (
-        app.studio.presets.list.len(),
-        app.inserts.maps.len(),
-        app.painting.rack.rack().paints.len(),
-    );
+    let kept = held(&app);
+    assert_eq!(kept, (before.0 + 1, before.1 + 1, before.2 + 1), "one of each was not added");
     let rows = app.doc.node_count();
     update(&mut app, Message::Undo);
     assert_eq!(app.doc.node_count(), rows - 1, "the undo took nothing back");
-    assert_eq!(
-        (
-            app.studio.presets.list.len(),
-            app.inserts.maps.len(),
-            app.painting.rack.rack().paints.len()
-        ),
-        kept,
-        "an undo took back a brush, a map or a paint"
-    );
+    assert_eq!(held(&app), kept, "an undo took back a brush, a map or a paint");
 }
 
 /// A message of the user's that adds a row.

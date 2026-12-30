@@ -2285,15 +2285,15 @@ that it reaches the clock, that the clock does not ring early, and that a
 deadline past rings; how late a ring may come is not held, for that
 would be a test by the wall clock, which load breaks (issue 288). In a
 browser the timer is a timeout of the page's, which sleeps first and is
-cleared when its deadline is dropped. The SpaceMouse's reader thread wakes the window through a
-subscription (`SpaceMouse::wakes`), as does the kernel's pen reader while
-Preferences shows its readout (`Tablet::wakes`); each listens before the
-window asks whether it wants frames, so that an event in between is not
-lost. **Preferences up with the kernel's pen in range costs full frames**
-for as long as both are so: that readout is live by frames. (Since
-issue 270, piece 5, only with Preferences' PEN panel open: shut, the
-readout is not drawn, the reader is not listened to and no frames are
-asked for it; nor for a lit row of a shut TABLET BUTTONS or SPACEMOUSE.)
+cleared when its deadline is dropped. The SpaceMouse's reader thread wakes
+the window through a subscription (`SpaceMouse::wakes`), as does the
+kernel's pen reader while Preferences shows its readout (`Tablet::wakes`);
+each listens before the window asks whether it wants frames, so that an
+event in between is not lost. **Preferences up with the kernel's pen in
+range costs full frames** for as long as both are so: that readout is live
+by frames. (Since issue 270, piece 5, only with Preferences' PEN panel open:
+shut, the readout is not drawn, the reader is not listened to and no frames
+are asked for it; nor for a lit row of a shut TABLET BUTTONS or SPACEMOUSE.)
 
 The pen on Wayland is read by a redraw and nothing else (a window that
 asks the compositor for the pen is sent no mouse for it), so its widget

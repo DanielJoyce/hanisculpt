@@ -599,7 +599,9 @@ pub(super) fn imported_with(resting_up: Option<hani_core::Facing>) -> crate::mes
 /// Give `app` an update that is downloaded, to put in place in `folder`, and
 /// a new build that starts, which is none: no test starts a process.
 pub(super) fn with_an_update(app: &mut Hani, folder: &Scratch) {
-    app.downloaded_update = Some(folder.join("staged"));
+    let staged = folder.join("staged");
+    std::fs::write(&staged, b"the new build").expect("the staged file");
+    app.downloaded_update = Some(staged);
     app.offer = Some(crate::update::Offer {
         build: 2,
         version: None,
