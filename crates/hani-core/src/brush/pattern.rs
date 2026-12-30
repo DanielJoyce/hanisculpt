@@ -244,7 +244,11 @@ impl Back {
     /// beside it, for a frame's origin away from the middle of the room, and
     /// there the edge of a pattern's cell may lie between the two (issue
     /// 605). A place between voxels, which Smooth asks of, is as the map
-    /// has it.
+    /// has it; and so is every place where the frame is so far out, for the
+    /// size of a voxel, that rounding leaves it a thousandth of a voxel off:
+    /// some 60 mm out and further at the finest. `VoxelFlip::source` of the
+    /// position's own voxel misses fewer of those, and costs a tenth of a
+    /// stamp more (measured).
     #[inline]
     fn point(&self, position: Vec3) -> Vec3 {
         let at = self.flip.point(position);

@@ -162,7 +162,8 @@ impl Default for SymmetryFrame {
 /// half a micron out at half a metre (arithmetic). A quarter made of many
 /// free turns can be further off, 1.9e-6 as found in review, and stays as it
 /// is: a pattern is right there all the same, being read voxel for voxel
-/// (`Back::point`, `brush/pattern.rs`).
+/// (`Back::point`, `brush/pattern.rs`), as long as the copy lands within a
+/// thousandth of a voxel of one.
 const OFF_AN_AXIS: f32 = 8.0 * f32::EPSILON;
 
 /// `linear` with what is an axis but for rounding made one, exactly: a
