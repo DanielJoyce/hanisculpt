@@ -25,14 +25,19 @@
 #
 # Which test binaries have a test of a NAME is answered by
 # `scripts/gate_names.py`, which reads the names from the sources (issue 642).
-# A wrong answer does not pass: with `--tests` each NAME must have run a test,
-# in whichever crate it is, or the gate fails, and in every gate a step that
-# ran a test which that script did not read fails.
+# With `--tests` each NAME must have run a test, in whichever crate it is, or
+# the gate fails, and in every gate a step that ran a test which that script did
+# not read fails. One wrong answer passes: where a NAME is in a test that the
+# script reads and in one that it does not, in a binary left out, the second is
+# not run and nothing here says so. CI, which runs every test, fails for a test
+# that the script does not read.
 #
 # `--changed` and `--tests` fail if the files at the end are not those at the
-# start, or if one was written or moved between (its change time says so), put
-# back or not: some of the steps ran on other files. A file that was made and taken
-# away again while they ran is not seen.
+# start, or if one was written or moved between, or a folder of them moved
+# (their change times say so), put back or not: some of the steps ran on other
+# files. Not seen are a file that was made and taken away again while they ran,
+# a folder moved and then written in, and a file that git was told not to look
+# at (`assume-unchanged`, `skip-worktree`, `.git/info/exclude`).
 #
 # From its first step that builds to its end, the gate holds one of the
 # machine's places (`lane_take` in scripts/cargo-serial.sh), or with
@@ -211,6 +216,7 @@ case "${1:-}" in
         fi
         steps=""
         nameless=""
+        binaries=""
         for step in ${reach_steps% release}; do
             case "$step" in
                 core | gpu | app)
@@ -218,6 +224,7 @@ case "${1:-}" in
                         nameless="$nameless $step"
                         continue
                     fi
+                    binaries="$binaries ${packages[$step]}"
                     ;;
             esac
             steps="$steps $step"
@@ -230,6 +237,10 @@ case "${1:-}" in
             esac
         done
         which="--tests ${wanted[*]}, CI runs the rest before a merge, $reach_against: of the tests only those named"
+        # Each crate with its binaries: that a step ran does not say that each
+        # of its crates did.
+        binaries=${binaries# -p }
+        which="$which${binaries:+, in ${binaries// -p /, }}"
         which="$which; left out release${unreached:+, and what nothing that differs reaches:$unreached}${nameless:+, and what has no test of those names:$nameless}"
         ;;
     "")
@@ -485,8 +496,8 @@ moved=""
 if [ -z "$tree_at_start" ] || [ "$reach_tree" != "$tree_at_start" ]; then
     reach_at=$at_start
     moved="the files changed while the gate ran, or git could not say"
-elif [ "$reach_touched" != "$touched_at_start" ]; then
-    moved="written while the gate ran, though now as it was: ${reach_touched#* }"
+elif [ "${reach_touched%% *}" -gt "${touched_at_start%% *}" ]; then
+    moved="written or moved while the gate ran, though now as it was: ${reach_touched#* }"
 fi
 if [ -n "$moved" ] && [ -n "$chosen" ]; then
     failed=$((failed + 1))
