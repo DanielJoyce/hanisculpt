@@ -10,13 +10,14 @@
 //! held to nothing but their own count of bricks skipped.
 
 use glam::{IVec3, Vec3};
+use proptest::prelude::*;
 
 use super::compound::{Actions, Compound, Layer, Profile};
 use super::skip::Skipping;
 use crate::brick::BRICK_DIM;
 use crate::mask::PROTECTED;
 use crate::pattern::Pattern;
-use crate::testing::{Noise, same_field};
+use crate::testing::{Noise, float_in, same_field, voxels_that_differ};
 use crate::{
     Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, MirrorAxis, Stamp, Symmetry,
     Volume,
@@ -380,6 +381,100 @@ fn the_verdict_leaves_the_field_its_oracle_leaves_by_a_flat_surface() {
         differ.len(),
         differ.join("\n")
     );
+}
+
+/// The bricks a slab's surface is in, for a brush of a hundred voxels to have
+/// solid as far under it as it reads.
+const SLAB: f32 = 4.0 * BRICK_DIM as f32;
+
+/// What `dabs` leave of a slab with its surface `surface` voxels up, each given
+/// as its size, its pressure and how far it leans.
+fn dabbed(
+    road: Road,
+    surface: f32,
+    compound: &Compound,
+    direction: BrushDirection,
+    dabs: &[(f32, f32, f32)],
+    skipping: Skipping,
+) -> Volume {
+    let mut volume = super::classic::skipping_tests::slab(surface);
+    let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+    layer.begin(false);
+    layer.up_to(compound.radius);
+    let (off, middle) = (Symmetry::OFF, Vec3::ZERO);
+    volume.begin_stroke();
+    for (at, (share, pressure, lean)) in dabs.iter().enumerate() {
+        let compound = Compound { radius: compound.radius * share, ..*compound };
+        let normal = Vec3::new(1.0, *lean, 0.5 * lean).normalize();
+        let centre = Vec3::new(surface, 112.0 + 12.0 * at as f32, 112.0);
+        let mut stamp =
+            Stamp::new(centre, normal, direction).with_tangent(normal.any_orthonormal_vector());
+        stamp.pressure = *pressure;
+        let (volume, scratch) = (&mut volume, &mut scratch);
+        if road == Road::Layer {
+            let layer = &mut layer;
+            compound
+                .lay_symmetric_where(volume, &stamp, None, off, middle, layer, scratch, skipping);
+        } else {
+            compound.apply_symmetric_where(volume, &stamp, None, off, middle, scratch, skipping);
+        }
+    }
+    scratch.finish_frame(&mut volume);
+    volume.end_stroke();
+    volume
+}
+
+/// One dab of the largest and strongest brush the application has, 100 voxels
+/// at 0.8, with the surface where the bricks it reads across are of one value: a
+/// layer pushes half the size times the strength, 40 voxels, and a brick that
+/// something two bricks off reached into was left as it was (issue 874).
+#[test]
+fn the_largest_dab_leaves_the_field_its_oracle_leaves() {
+    let compound = Compound {
+        actions: Actions::DRAW,
+        radius: 100.0,
+        strength: 0.8,
+        profile: Profile::default(),
+        pattern: Pattern::default(),
+    };
+    let (add, surface) = (BrushDirection::Add, SLAB + 28.0);
+    let lay = |skipping| dabbed(Road::Layer, surface, &compound, add, &[(1.0, 1.0, 0.0)], skipping);
+    assert_eq!(voxels_that_differ(&lay(Skipping::On), &lay(Skipping::Off)), (0, 0.0));
+}
+
+proptest! {
+    // Each is dabs of up to a hundred voxels, made twice, and the second time
+    // over all of the box: a second or two each on CI. `PROPTEST_CASES` asks
+    // for more.
+    #![proptest_config(ProptestConfig::with_cases(2))]
+
+    /// The same of any brush of a size and strength the application allows,
+    /// wherever the surface is in its brick, and of dabs a pen sizes. But for
+    /// Smooth by itself as a layer, which asks no further than a brick away and
+    /// is not held to this (`compound/layer.rs`).
+    #[test]
+    fn dabs_of_any_size_leave_the_field_their_oracle_leaves(
+        layered in prop::bool::weighted(0.9),
+        actions in prop::sample::select(actions().to_vec()),
+        radius in prop_oneof![Just(100.0_f32), float_in(40.0..=100.0)],
+        strength in prop_oneof![Just(0.8_f32), float_in(0.05..=0.8)],
+        plateau in prop_oneof![Just(0.0_f32), Just(0.6)],
+        subtract in any::<bool>(),
+        surface in float_in(0.0..32.0),
+        dabs in prop::collection::vec((float_in(0.4..=1.0), float_in(0.3..=1.0), float_in(-0.5..0.5)), 1..3),
+    ) {
+        let layered = layered && actions != Actions::SMOOTH;
+        let road = if layered { Road::Layer } else { Road::Compound };
+        let direction = if subtract { BrushDirection::Subtract } else { BrushDirection::Add };
+        let profile = Profile { plateau, ..Profile::default() };
+        let compound =
+            Compound { actions, radius, strength, profile, pattern: Pattern::default() };
+        let lay = |skipping| {
+            dabbed(road, SLAB + surface, &compound, direction, &dabs, skipping)
+        };
+        let (count, most) = voxels_that_differ(&lay(Skipping::On), &lay(Skipping::Off));
+        prop_assert_eq!(count, 0, "{} voxels, {} at most", count, most);
+    }
 }
 
 /// Two dabs of a layer that levels, by a flat surface with empty bricks

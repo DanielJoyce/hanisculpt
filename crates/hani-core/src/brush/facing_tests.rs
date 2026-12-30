@@ -60,6 +60,18 @@ impl Touch {
         symmetry: Symmetry,
         middle: Vec3,
     ) {
+        self.stroke_timed(volume, radius, stamps, symmetry, middle);
+    }
+
+    /// The same, and how long each stamp took, in ms.
+    pub(in crate::brush) fn stroke_timed(
+        self,
+        volume: &mut Volume,
+        radius: f32,
+        stamps: &[Stamp],
+        symmetry: Symmetry,
+        middle: Vec3,
+    ) -> Vec<f64> {
         let brush = Brush { kind: BrushKind::Paint, radius, strength: 1.0, ..Brush::default() };
         let mode = if self == Touch::Erase { Mode::Erase } else { Mode::Paint };
         let catch = match self {
@@ -79,13 +91,16 @@ impl Touch {
         };
         let mut stroke = PaintStroke::new();
         volume.begin_stroke();
-        for stamp in stamps {
+        let lay = |stamp| {
+            let started = web_time::Instant::now();
             if self == Touch::Smooth {
                 stroke.smooth_symmetric(volume, &brush, stamp, symmetry, middle);
             } else {
                 stroke.stamp_symmetric(volume, &brush, stamp, &lay, symmetry, middle);
             }
-        }
+            started.elapsed().as_secs_f64() * 1e3
+        };
+        stamps.iter().map(lay).collect()
     }
 
     /// What a voxel holds before the stroke, of the two paints given: on a
@@ -552,6 +567,25 @@ fn the_slope_an_edit_is_handed_is_the_fields() {
 }
 
 proptest! {
+    /// What is said of many slopes at once is so of each, and what is said without a
+    /// length is what the rule says.
+    #[test]
+    fn a_side_says_of_many_slopes_what_it_says_of_each(
+        ways in prop::array::uniform2(prop::array::uniform3(float_in(-1.0..=1.0))),
+        ends in prop::array::uniform2(prop::array::uniform3(float_in(-3.0..=3.0))),
+        wide in float_in(0.0..=1.0),
+        at in prop::array::uniform3(float_in(0.0..=1.0)),
+    ) {
+        let [point, footprint] = ways.map(|way| Vec3::from(way).normalize_or(Vec3::Z));
+        let side = Side { point, footprint };
+        let [one, other] = ends.map(Vec3::from);
+        let other = one.lerp(other, wide);
+        let (lo, hi) = (one.min(other), one.max(other));
+        let slope = lo + (hi - lo) * Vec3::from(at);
+        prop_assert_eq!(side.takes_all_of(slope), side.takes(slope) >= 1.0);
+        prop_assert!(!side.takes_all(lo, hi) || side.takes(slope) >= 1.0, "{}", slope);
+    }
+
     /// More turned away never takes more; toward the stamp or side on takes
     /// all; past the end of the fade takes none; and a small turn is a small
     /// change, at any length of slope.

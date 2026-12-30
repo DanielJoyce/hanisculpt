@@ -7977,7 +7977,8 @@ of the first twin round which the model is the same to the bit, so it is worked
 out once for a form that is mirrored, and again for each twin where it is not.
 Whether it is, is found once for a brick and kept while the shape stays as it
 is: by the stroke, of paint, of Smooth and of the mask. **Not met:** 15 to 20 ms
-a stamp at a radius of 100 voxels on such shapes.
+a stamp at a radius of 100 voxels on such shapes. The next part
+takes it to between a half and two thirds, after the first stamp of a stroke.
 
 **Tried on the way:** the first form asked each voxel by itself and took 109 ms
 on the wall at 48 and 464 at 100, and 1282 on the saw at 100. A cell of the
@@ -7987,6 +7988,57 @@ asked at all brought it here.
 A flat wall was asked too, 32.7 ms a stamp at 100 voxels, until it was seen that
 of two surfaces back to back one is always more than 60 degrees from the stamp or
 turned right about and got to over one that is not.
+
+**Kept from stamp to stamp (issue 839, 2026-12-30).** Neither paint, Smooth nor the
+mask changes the shape, so what the shape alone says is kept: which cell of the
+surface a voxel is of, and where the line in from it comes out
+(`brush/behind/kept.rs`). What a stamp reaches is found by rows of 32 cells
+(`brush/behind/reached.rs`). `what_ridges_cost`, a stroke of 8 stamps 0.15 of a
+radius apart, 0.1 mm a voxel, release, medians of 5 strokes, five runs of each by
+turns, 4 cores and no graphics card, load 1.2 to 3.8. The stamps after the first, in
+ms:
+
+| Radius 100 voxels | Flat, before | After | Ridges of 66 degrees, before | After | Saw, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Loaded | 20.2 to 25.2 | 20.5 to 23.9 | 147 to 162 | 71 to 85 | 110 to 136 | 60 to 72 |
+| Loaded, X and Y | 79 to 86 | 72 to 81 | 402 to 429 | 218 to 257 | 318 to 335 | 184 to 213 |
+| Smooth | 30.1 to 33.7 | 28.1 to 34.6 | 150 to 169 | 82 to 99 | 124 to 144 | 68 to 82 |
+| Drybrush | 35.5 to 39.3 | 32.5 to 40.4 | 192 to 203 | 106 to 126 | 140 to 166 | 89 to 98 |
+
+| Radius 48 voxels | Flat, before | After | Ridges, before | After | Saw, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Loaded | 3.9 to 5.2 | 4.2 to 4.8 | 42.0 to 45.5 | 17.8 to 22.6 | 29.2 to 32.3 | 17.0 to 19.8 |
+
+A brush of 12 voxels, four runs of each by turns, load 1.4 to 3.8:
+
+| Loaded | Flat, before | After | Ridges, before | After | Saw, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| The first stamp | 0.8 to 1.1 | 0.5 to 1.4 | 2.4 to 3.2 | 2.9 to 3.6 | 1.4 to 2.0 | 1.9 to 2.0 |
+| The others | 0.5 to 0.6 | 0.4 to 0.6 | 2.4 to 3.2 | 1.7 to 2.5 | 1.7 to 1.9 | 1.3 to 1.6 |
+
+The first stamp of a stroke has nothing kept: at 100 voxels it is 96 to 118 ms on the
+saw before and 102 to 120 after, and 136 to 144 and 107 to 133 on the ridges. At 12 it
+was twice as dear at first (2.9 to 3.6 ms on the saw). Bricks that the stamp's box cuts,
+which are most of a small one's, were read whole and then again cut; the ways every
+block of a brick leans were found, asked for or not; and a dozen bricks were shared out
+across the cores, which cost more than reading them, as it did the search below.
+
+Held of the bricks under the last stamp, until the next or the end of the stroke: 62 MB
+on the saw at 100 voxels and 75 on the ridges, and 124 and 151 with X and Y (counted),
+besides 16 KB a brick with surface in it for the rows of cells (arithmetic). The catch
+preview holds the same while it is shown.
+
+**Where the time went:** of some 95 ms in the question on the saw at 100 voxels 19
+were what is reached, on one core. The rest was some 300 ms of processor time, of
+which the lines were only about 125 and finding each voxel's cell most of what was
+left. **Not met:** within 20 ms of open ground. It is some 37 to 51 over. In a run of the
+release build with a print round each part some 7 ms of a later stamp were what is
+reached and 15 to 24 the marks. The rest, some 30, is the painter's own, which has
+more surface under the brush there than on the flat.
+
+**Tried on the way:** asking whether the brush gets to a voxel before which way it
+faces was slower, as nine in ten do. A voxel as near to two cells was first asked
+again at every stamp, which on ridges along the lattice is many: both are kept now.
 
 **The search for paint to carry on one core.** A few bricks shared out across the
 cores cost more than looking through them. A coated ball at 0.1 mm a voxel, three
@@ -8221,3 +8273,39 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### An edit that reads from more than a brick away (2026-12-30, issue 874)
+
+Not a change made for speed. A brick of one value was asked about the 26 bricks beside
+it however far the edit reads, and so was left as it was where something two bricks off
+reached into it. It is asked about as many as the reach crosses. The other way, to visit
+such a brick whole, was built and measured beside it. `what_a_layer_costs` with these
+sizes, a dozen stamps in a row on a ball of 150, milliseconds a stamp, best of three,
+two runs of each, three threads (what `scripts/cargo-serial.sh test` gives one; one
+thread takes about three times as long):
+
+| Brush | Size, strength | Before (wrong) | Asked as far as it reads | Visited whole |
+|---|---|---:|---:|---:|
+| Draw | 48, 0.3 | 8.7 to 9.1 | 8.9 to 9.3 | 9.3 to 9.4 |
+| Draw | 84, 0.8 | 48.9 to 49.8 | 52.8 to 53.0 | 57.9 to 58.4 |
+| Draw | 100, 0.8 | 73.9 to 76.1 | 84.9 to 85.4 | 96.1 to 96.5 |
+| Clay | 100, 0.8 | 57.6 to 59.0 | 58.1 to 59.1 | 59.1 to 59.2 |
+| Draw with half a smooth | 100, 0.8 | 158.4 to 161.2 | 188.7 to 190.2 | 179.5 to 189.6 |
+
+An edit that reads no more than a brick away asks what it asked. The blur of a layer
+that smooths is made over more than that from a size of about 45 voxels, and over 88 at
+100. How far such a layer has to ask was counted against the same strokes with nothing
+skipped, 300 of them, of one or two dabs whose size a pen changes:
+
+| The blur's part of the reach | Strokes that differ | Most, voxels |
+|---|---:|---:|
+| In full | 0 | 0 |
+| All of it cut to a brick, as before | 10 | 2.4 |
+| The larger of the push and a brick | 9 | 3.2 |
+| The push, and a brick more for the blur | 1 | 0.000002 |
+
+and 1.9 for the last of them in 400 of two or three dabs. So a layer that smooths and
+does anything else asks in full. Smooth by itself is left as it was, at a brick: in full
+it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
+0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
+and pressure rise and fall together, and by 0.00001 where one dab is all there is.

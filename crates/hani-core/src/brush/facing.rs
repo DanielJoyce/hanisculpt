@@ -50,6 +50,10 @@ const TURNED_AWAY: f32 = -0.1;
 /// it is nearly nothing, and which way it points is rounding.
 pub(super) const A_SLOPE: f32 = 0.5;
 
+/// How near side on, by the slope along a way, rounding may say either: a slope is
+/// no longer than six, and rounded to some 1e-6 of that.
+const NEXT_TO: f32 = 1e-3;
+
 /// How many lines are let down along each side of the footprint
 /// ([`on_its_side`]): 9, of which the 69 inside the brush's circle are asked.
 const LINES: i32 = 9;
@@ -101,11 +105,27 @@ impl Side {
         if by_footprint >= 1.0 { by_footprint } else { by_footprint.max(takes(slope, self.point)) }
     }
 
-    /// How much a surface of this `slope` is turned right about from the ground
-    /// under the footprint, 0..=1 ([`ABOUT`]).
+    /// Whether that is all of it: said without a length for all but those next to
+    /// side on.
     #[inline]
-    pub(crate) fn opposed(&self, slope: Vec3) -> f32 {
-        let cosine = slope.dot(self.footprint) / slope.length().max(A_SLOPE);
+    pub(crate) fn takes_all_of(&self, slope: Vec3) -> bool {
+        let most = slope.dot(self.footprint).max(slope.dot(self.point));
+        most >= 0.0 || (most > -NEXT_TO || most.is_nan()) && self.takes(slope) >= 1.0
+    }
+
+    /// Whether it is so of every slope in the box from `lo` to `hi`: only for
+    /// speed, so not of one next to side on.
+    #[inline]
+    pub(crate) fn takes_all(&self, lo: Vec3, hi: Vec3) -> bool {
+        let least = |way: Vec3| (lo * way).min(hi * way).element_sum();
+        least(self.footprint) > NEXT_TO || least(self.point) > NEXT_TO
+    }
+
+    /// How much a surface of this `slope`, so long, is turned right about from the
+    /// ground under the footprint, 0..=1 ([`ABOUT`]).
+    #[inline]
+    pub(crate) fn opposed(&self, slope: Vec3, length: f32) -> f32 {
+        let cosine = slope.dot(self.footprint) / length.max(A_SLOPE);
         ((-cosine - ABOUT.0) / (ABOUT.1 - ABOUT.0)).clamp(0.0, 1.0)
     }
 
@@ -272,29 +292,57 @@ impl<'a> Slope<'a> {
     /// them (arithmetic: 30 cubed of 32 cubed).
     #[inline]
     pub fn read(&self) -> Vec3 {
-        if let Brick::Dense(values) = self.field {
-            const ROW: usize = BRICK_DIM;
-            const PLANE: usize = BRICK_DIM * BRICK_DIM;
-            let inner = |at: usize| (1..BRICK_DIM - 1).contains(&(at % BRICK_DIM));
-            let index = self.index;
-            if inner(index) && inner(index / ROW) && inner(index / PLANE) {
-                return Vec3::new(
-                    values[index + 1] - values[index - 1],
-                    values[index + ROW] - values[index - ROW],
-                    values[index + PLANE] - values[index - PLANE],
-                ) * 0.5;
-            }
+        const ROW: usize = BRICK_DIM;
+        const PLANE: usize = BRICK_DIM * BRICK_DIM;
+        // The places along x, y and z, all but the first and the last of each.
+        const INNER: usize = BRICK_DIM - 2;
+        let index = self.index;
+        let inner = |place: usize| place.wrapping_sub(1) < INNER;
+        if let Brick::Dense(values) = self.field
+            && inner(index % ROW)
+            && inner(index / ROW % ROW)
+            && inner(index / PLANE)
+        {
+            return Vec3::new(
+                values[index + 1] - values[index - 1],
+                values[index + ROW] - values[index - ROW],
+                values[index + PLANE] - values[index - PLANE],
+            ) * 0.5;
         }
-        crate::surface::gradient(
-            |voxel| {
-                let coord = BrickCoord::containing(voxel);
-                self.bricks.get(&coord).map_or(OUTSIDE, |brick| {
-                    let local = voxel - coord.origin();
-                    brick.get(local.x as usize, local.y as usize, local.z as usize)
-                })
-            },
-            self.voxel,
-        )
+        self.at_an_edge()
+    }
+
+    /// The same where one or more of the six are in the bricks beside, and only
+    /// those looked up there.
+    #[inline(never)]
+    fn at_an_edge(&self) -> Vec3 {
+        let held = |brick: &Brick, index: usize| match brick {
+            Brick::Dense(values) => values[index],
+            Brick::Uniform(value) => *value,
+        };
+        let beside = |step: IVec3, index: usize| {
+            let coord = BrickCoord(BrickCoord::containing(self.voxel).0 + step);
+            self.bricks.get(&coord).map_or(OUTSIDE, |brick| held(brick, index))
+        };
+        let along = |axis: IVec3, step: usize| {
+            let (at, whole) = (self.index / step % BRICK_DIM, step * (BRICK_DIM - 1));
+            let after = if at + 1 < BRICK_DIM {
+                held(self.field, self.index + step)
+            } else {
+                beside(axis, self.index - whole)
+            };
+            let before = if at > 0 {
+                held(self.field, self.index - step)
+            } else {
+                beside(-axis, self.index + whole)
+            };
+            after - before
+        };
+        Vec3::new(
+            along(IVec3::X, 1),
+            along(IVec3::Y, BRICK_DIM),
+            along(IVec3::Z, BRICK_DIM * BRICK_DIM),
+        ) * 0.5
     }
 }
 
