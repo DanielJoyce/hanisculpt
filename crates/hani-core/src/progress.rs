@@ -114,6 +114,11 @@ impl Stretch<'_> {
         Self { from: at(these.start), to: at(these.end), ..self }
     }
 
+    /// Whether the operation was asked to stop.
+    pub fn is_stopped(self) -> bool {
+        self.progress.is_stopped()
+    }
+
     /// Whether all of it has been told, or it was stopped.
     pub fn is_over(self) -> bool {
         self.progress.is_stopped() || self.progress.thousandths() >= self.to

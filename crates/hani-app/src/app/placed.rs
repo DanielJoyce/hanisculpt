@@ -74,6 +74,7 @@
 use hani_core::combine::{BoolOp, BoolState, MOST_BLEND_HALVES};
 use hani_core::{Change, Entry, NodeId, Volume};
 
+use super::set_down::Goes;
 use super::{BodyInHand, Hani};
 use crate::message::Workspace;
 
@@ -113,10 +114,14 @@ impl Hani {
         (half as f32).max(super::MAX_RADIUS_VOXELS * self.doc.voxel_size())
     }
 
-    /// Place `made` with the body in hand in a folder that combines them,
-    /// added or cut; one undo entry.
-    pub(super) fn place(&mut self, made: Volume, name: String, cut: bool) {
-        let target = self.doc.active();
+    /// Place `made` with the body it was set down on in a folder that combines
+    /// them, added or cut; one undo entry. That body is in the document.
+    pub(super) fn place(&mut self, made: Volume, goes: Goes) {
+        let Goes { name, on: target, cut, blend, .. } = goes;
+        let active = self.doc.active();
+        // A model's insert may have been put away while it was made
+        // (`app/set_down.rs`).
+        let no_next_press = self.placing_in().is_none();
         if self.doc.node_count() + 2 > hani_core::MAX_NODES {
             self.status =
                 "could not place it: the document holds as many rows as it can".to_string();
@@ -147,8 +152,7 @@ impl Hani {
                 .set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 }),
         );
         let op = if cut { BoolOp::Cut } else { BoolOp::Add };
-        let blend =
-            (self.inserts.blend * 2.0).round().clamp(0.0, f32::from(MOST_BLEND_HALVES)) as u8;
+        let blend = (blend * 2.0).round().clamp(0.0, f32::from(MOST_BLEND_HALVES)) as u8;
         changes.extend(self.doc.set_bool_state(id, BoolState { combines: false, op, blend }));
         // **A cut is made at once.** Placed, a cutter is drawn see-through
         // over the hole it makes until the next press or another brush
@@ -158,22 +162,31 @@ impl Hani {
         // dismiss". So the folder is made and baked in the one step, and
         // one undo takes the cut back. A shape that is added is still
         // placed, to be moved before it is joined.
-        if cut {
-            changes.extend(self.bake_folder(folder));
-            let from = self.body_name(target);
-            let in_hand = BodyInHand::Was(target);
-            self.commit(Entry::new(changes), in_hand, format!("cut {name} from {from}"));
-            self.status = format!("{name} cut from the body");
-            self.remesh_dirty();
-            // The rows changed: see `finish_placed`.
-            self.publish_visibility();
-            self.refresh_overlay();
-            return;
-        }
-        self.commit(Entry::new(changes), BodyInHand::Was(target), format!("placed {name}"));
-        self.inserts.placed.push(Placed { folder, body: target, shape: id });
-        // Sculpt's rail has no Transform tool to move it with (issue 269).
-        self.status = format!("{name} placed, adding: joined when done");
+        //
+        // So is one with no next press to join it. Where the bake is refused,
+        // the body it was set down on having been hidden since, it waits as any
+        // shape that could not be joined, and what is said is why.
+        let baked = if cut || no_next_press { self.bake_folder(folder) } else { Vec::new() };
+        let joined = !baked.is_empty();
+        changes.extend(baked);
+        let refused = (cut || no_next_press) && !joined;
+        let from = self.body_name(target);
+        let (done, says) = match (joined, cut) {
+            (false, _) => {
+                self.inserts.placed.push(Placed { folder, body: target, shape: id });
+                // Sculpt's rail has no Transform tool to move it with (issue 269).
+                (format!("placed {name}"), format!("{name} placed, adding: joined when done"))
+            }
+            (true, true) => {
+                (format!("cut {name} from {from}"), format!("{name} cut from the body"))
+            }
+            (true, false) => {
+                (format!("joined {name} to {from}"), format!("{name} joined to the body"))
+            }
+        };
+        let why = refused.then(|| self.status.clone());
+        self.commit(Entry::new(changes), BodyInHand::Was(active), done);
+        self.status = why.unwrap_or(says);
         self.remesh_dirty();
         // The rows changed: see `finish_placed`.
         self.publish_visibility();

@@ -7046,6 +7046,32 @@ most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12
 mm and at three tolerances). The percentage on the status line is told by those
 shares.
 
+### A model made ready, beside the window (issue 230, 2026-12-30)
+
+The time went to the operation's own work, reading, parsing and voxelising a
+mesh, all of it in one call on the thread that draws; the mend is the way the
+long works go, and nothing was made quicker. `what_a_model_holds`
+(`app/models/tests.rs`, ignored), release, on a cloud container of four threads,
+load about 3, one run of each: a mesh of 303,420 triangles, a binary STL of 14.5
+MB, taken in hand and dragged out on the starting ball at 0.25 mm. "Longest" is
+the longest of the release and the frames after it, the landing among them; a
+frame here is what the application does for one and not the drawing of it.
+
+| | Held as it is taken in hand | Ready after | Longest, set down | Down after |
+|---|---:|---:|---:|---:|
+| Its own body, 16 mm, before | 576 ms | 577 ms | 501 ms | 501 ms |
+| now | under 1 ms | 617 ms | 8 ms | 583 ms |
+| Its own body, 35 mm, before | 516 ms | 517 ms | 822 ms | 822 ms |
+| now | under 1 ms | 727 ms | 11 ms | 896 ms |
+| Placed, 16 mm, before | 539 ms | 540 ms | 498 ms | 498 ms |
+| now | under 1 ms | 525 ms | 6 ms | 603 ms |
+| Placed, 35 mm, before | 525 ms | 526 ms | 868 ms | 868 ms |
+| now | under 1 ms | 563 ms | 13 ms | 869 ms |
+
+What is left of the longest is the landing: the undo entry, the meshes handed
+on, and for one that is placed the join drawn. It grows with the shape, and a
+shape larger than 35 mm or at a finer voxel was not timed.
+
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 
 A vertex reads the mask from the eight voxels round it, as it reads the paint,

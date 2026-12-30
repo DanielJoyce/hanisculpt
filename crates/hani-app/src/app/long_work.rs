@@ -307,6 +307,19 @@ impl LongWork {
     }
 }
 
+/// Start `worker` on a thread of its own, named so that a panic of it is
+/// reported as what it is (`crash.rs`). Whether it could be.
+fn start(worker: impl FnOnce() + Send + 'static) -> bool {
+    std::thread::Builder::new().name(crate::crash::OUTLIVED.to_string()).spawn(worker).is_ok()
+}
+
+/// Do `work` on a thread and a pool of its own, as a long work is, but that
+/// nothing waits its turn for it: for what has no document that may change
+/// under it (`app/making.rs`). Whether it was begun.
+pub(super) fn beside_the_window(work: impl FnOnce() + Send + 'static) -> bool {
+    cores::pool_beside_the_window().is_ok_and(|pool| start(move || pool.install(work)))
+}
+
 impl Hani {
     /// Whether there is a long work already, running or done and waiting, and
     /// if so says which on the status line: asked before what another would
@@ -362,8 +375,8 @@ impl Hani {
             let (send, answer) = mpsc::channel();
             #[cfg(test)]
             let held = self.long_work.held.take();
-            let begun = self.long_work.pool().and_then(|pool| {
-                let worker = move || {
+            let begun = self.long_work.pool().is_some_and(|pool| {
+                start(move || {
                     #[cfg(test)]
                     let held = held.inspect(Held::wait);
                     let done = pool.install(|| Done::of(work, &telling));
@@ -376,13 +389,9 @@ impl Hani {
                     if let Some(done) = done {
                         let _ = send.send(done);
                     }
-                };
-                std::thread::Builder::new()
-                    .name(crate::crash::OUTLIVED.to_string())
-                    .spawn(worker)
-                    .ok()
+                })
             });
-            if begun.is_none() {
+            if !begun {
                 self.status = format!("{}: no thread could be started for it", words.not_done);
                 return None;
             }

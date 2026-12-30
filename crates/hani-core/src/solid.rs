@@ -49,6 +49,7 @@ use glam::{IVec3, Mat3, Vec2, Vec3};
 
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
 use crate::mask::PROTECTED;
+use crate::progress::{Progress, Steps, Stretch};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Held, Volume};
 
@@ -929,16 +930,33 @@ impl Blocks {
 /// other and to nothing else. Every brick comes back marked dirty, as
 /// [`crate::primitive::build`]'s does and for its reason.
 pub fn body(voxel_size: f32, solids: &[&dyn Solid]) -> Volume {
+    let made = body_telling(voxel_size, solids, Progress::default().whole());
+    made.expect("nobody has this progress to stop it by")
+}
+
+/// [`body`], telling each solid as it is joined. `None` if it was stopped.
+pub fn body_telling(
+    voxel_size: f32,
+    solids: &[&dyn Solid],
+    stretch: Stretch<'_>,
+) -> Option<Volume> {
+    // One more, for what is done to the whole after them.
+    let steps = Steps::new(stretch, solids.len() + 1);
     let mut volume = Volume::new(voxel_size);
     let mut join = Join::new();
     volume.begin_stroke();
     for solid in solids {
+        if !steps.goes_on() {
+            return None;
+        }
         join.add(&mut volume, *solid, How::ADD);
+        steps.step(1);
     }
     // The record is of an empty body, and nobody wants it back.
     drop(volume.end_stroke());
     volume.mark_everything_dirty();
-    volume
+    steps.step(1);
+    steps.goes_on().then_some(volume)
 }
 
 #[cfg(test)]

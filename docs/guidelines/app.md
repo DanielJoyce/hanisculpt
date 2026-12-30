@@ -16,11 +16,11 @@ paths:
 - **The status line is said after an action, here.** `Hani::say` (`app/said.rs`) is for what is not a message of its own. The words are made here (issue 447).
 - **No `self.update(Message::...)` from inside an update.** 25 do (issue 461). Call the handler.
 - **A save, a browser's too, ends with its answer** (`app/saving.rs`), not its press; what lets the document go waits for it (`Class::waits_for_a_save`) or goes on without it (`app/save_waits.rs`), a test `settle_saves`. A file chosen goes in by `replace_now` (`app/let_go.rs`).
-- **What the document comes to is `Hani::charged`,** as Save counts it, not `resident_bytes`. A door that makes a body asks it, with a row in `app/ceiling_doors_tests.rs`.
+- **What the document comes to is `Hani::charged`,** as Save counts it, not `resident_bytes`. A door that makes a body asks it: a row in `app/ceiling_doors_tests.rs`.
 - **A restart into an update has one order,** at the head of `app/restart.rs`; no test starts a process. **The window closes by one door,** `Hani::leave`, after an export.
-- **Long work goes beside the window by one door,** `begin_long_work` (`app/long_work.rs`): one at a time, on its own pool, meshed there; its loops ask `Progress` whether to end; landed with no body in hand, card or bench up, an export always. No feature has a thread of its own. A new global cache is bounded (460).
-- **The browser is the same code.** What differs has a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. In the browser every directory of `paths.rs` is `None` and only saved sculpts are kept (`docs/WEB.md`).
-- **The document is lent between updates** to the panic hook, for a lost graphics card (`app/lost_card.rs`, 739). No other shares its `Arc`: the next change would panic.
+- **Long work goes beside the window by one door,** `begin_long_work` (`app/long_work.rs`): one at a time, on its own pool, meshed there; its loops ask `Progress` whether to end; landed with no body in hand, card or bench up; an export always. No feature has its own thread; a model made ready has `beside_the_window`. A new global cache is bounded (460).
+- **The browser is the same code.** Differences have a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), not behind a new `cfg` in a feature. There every directory of `paths.rs` is `None` and only saved sculpts are kept (`docs/WEB.md`).
+- **The document is lent between updates** to the panic hook, for a lost graphics card (`app/lost_card.rs`, 739). No other shares its `Arc`: a panic.
 - **One SHA-256,** `sha256.rs`, in both builds (467).
 - **One writer replaces a file:** `files::Replacement`, fronts `replace`, `write_replacing`. Links followed, not by the updater or the crash net; mode kept; read-only refused; old parts swept (477).
 - **Tests drive it by its messages and pointer events** through `app/test_support.rs`. No private copies (464).
