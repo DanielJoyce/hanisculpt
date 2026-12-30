@@ -180,37 +180,32 @@ fn a_mesh_is_made_ready_from_its_exemplar_alone() {
     assert_eq!(&*located.at.bytes().expect("bytes"), gear.as_bytes());
 }
 
-/// What was made is let go oldest first past the bytes it may hold, but
-/// for the newest.
+/// What was made is held to the bytes of its fields, and one longest not asked
+/// for goes (`app/cache.rs`).
 #[test]
 fn what_was_made_is_held_to_its_bytes() {
-    assert_eq!(Made::default().most, MOST_MADE_BYTES);
-    let key = |byte: u8| Key { hash: Hash::of(&[byte]), fineness: None };
-    let ready = || {
-        let mut volume = Volume::new(1.0);
-        volume.seed_sphere(Vec3::ZERO, 20.0);
-        Arc::new(Ready::of(volume, false).expect("a surface"))
-    };
-    let bytes = ready().volume.stats().resident_bytes;
-    assert!(bytes > 0);
-    let mut held = Made { most: bytes * 3, ..Made::default() };
-    for byte in 0..5 {
-        held.put(key(byte), ready());
-    }
-    assert!(held.get(key(1), 0).is_none(), "the oldest was held past the limit");
-    assert!(held.get(key(4), 0).is_some(), "the newest was let go");
-    // Wanted again, the oldest is the newest, and the next is let go.
-    assert!(held.get(key(2), 0).is_some());
-    held.put(key(5), ready());
-    assert!(held.get(key(3), 0).is_none() && held.get(key(2), 0).is_some());
-    let total: usize = held.entries.iter().map(|(_, _, bytes)| bytes).sum();
-    assert!(total <= bytes * 3);
-    // One bigger than the limit is held all the same, alone.
-    let mut small = Made { most: 1, ..Made::default() };
-    small.put(key(9), ready());
-    small.put(key(8), ready());
-    assert_eq!(small.entries.len(), 1);
-    assert!(small.get(key(8), 0).is_some());
+    assert_eq!(made().most(), MOST_MADE_BYTES);
+    let name =
+        keep("Ready gear weighed", gear_obj(9, 4.0, 6.0, 2.0).as_bytes(), "obj").expect("kept");
+    forget_made();
+    let ready = ready(name, Fineness::Preview, ROOMY).expect("made");
+    assert_eq!((made().len(), made().weight()), (1, ready.volume.stats().resident_bytes));
+}
+
+/// A file refused as a model is not refused for good: the same bytes taken in
+/// when there is room are made ready from then on.
+#[test]
+fn a_model_taken_in_is_no_longer_refused() {
+    let mut volume = Volume::new(0.5);
+    volume.seed_sphere(Vec3::ZERO, 8.5);
+    let bytes = exemplar_of_body(&volume, ROOMY.ceiling()).expect("written");
+    let name = keep("Refused and taken in", &bytes, HANI).expect("kept");
+    let tight = ReadRoom::under(1024);
+    assert!(ready(name, Fineness::Preview, tight).is_err());
+    let asking = Asking { beside: true, ..tight.into() };
+    assert!(matches!(ready_to_picture(name, &asking), Err(Without::Room(1024))));
+    keep_file("Refused and taken in.hani", &bytes, ROOMY).expect("there is room");
+    assert!(refusals().get(&Hash::of(&bytes)).is_none(), "it is refused still");
 }
 
 /// A brush file's `model:` finds a shape that comes with the application
@@ -469,7 +464,7 @@ fn what_a_model_holds() {
 fn a_model_past_the_ceiling_is_refused_with_both_numbers() {
     let bytes = exemplar_of_body(&painted_ball(), ROOMY.ceiling()).expect("written");
     let name = keep("Ball over the ceiling", &bytes, HANI).expect("kept");
-    ready(name, Fineness::Preview, ROOMY).expect("made under the shipped ceiling");
+    let first = ready(name, Fineness::Preview, ROOMY).expect("made under the shipped ceiling");
     let Err(why) = ready(name, Fineness::Preview, ReadRoom::under(1)) else {
         panic!("made over its ceiling")
     };
@@ -480,15 +475,14 @@ fn a_model_past_the_ceiling_is_refused_with_both_numbers() {
     );
     // One copy is kept whatever ceilings it is read under: at the byte it is
     // charged it is handed back, and one under that it is not.
-    let hash = Hash::of(&bytes);
     let doc =
         hani_core::project::read_under(&mut &bytes[..], None, ROOMY.ceiling()).expect("read").0;
     let charged = hani_core::project::charged(&doc);
-    let held = times_made(hash);
     for ceiling in [charged, charged + 1, ROOMY.ceiling() - 1] {
-        ready(name, Fineness::Preview, ReadRoom::under(ceiling)).expect("the ceiling holds it");
+        let again = ready(name, Fineness::Preview, ReadRoom::under(ceiling));
+        let again = again.expect("the ceiling holds it");
+        assert!(Arc::ptr_eq(&first, &again), "it was read again under another ceiling");
     }
-    assert_eq!(times_made(hash), held, "it was read again under another ceiling");
     assert!(ready(name, Fineness::Preview, ReadRoom::under(charged - 1)).is_err());
     let why = keep_file("Ball over the ceiling.hani", &bytes, ReadRoom::under(1))
         .expect_err("kept over it");

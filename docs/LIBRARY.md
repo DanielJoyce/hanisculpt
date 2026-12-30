@@ -308,9 +308,13 @@ second writer of the undo entry. What the window is held for is in
 
 **What was made is a cache**, held in memory for the session, under the
 exemplar's hash and the fineness it was made at: at most 768 MiB of field,
-the oldest let go first (but always the newest). Nothing of it is on the
-disk; it is thrown away when the application closes and when brushes are
-read again, and what is wanted after that is made again from its exemplar.
+what was asked for longest ago let go first. One larger than that by itself
+is not kept: the brush in hand holds it, and its pictures are drawn as it is
+made. Nothing of it is on the disk; it is thrown away when the application
+closes, when brushes are read again, and before Open refuses a sculpt for want
+of memory, and what is wanted after that is made again from its exemplar.
+The shapes of maps are kept the same way, at most 384 MiB of them, and the
+brush pictures, at most 64 (`app/cache.rs`).
 Nothing breaks when it is gone
 (`a_mesh_is_made_ready_from_its_exemplar_alone`).
 

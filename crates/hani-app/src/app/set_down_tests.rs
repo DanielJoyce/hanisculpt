@@ -75,14 +75,14 @@ fn a_model_refused_at_one_size_keeps_its_picture() {
     let mut app = with_a_gear("Gear by a plate");
     app.inserts.group.as_mut().expect("in hand").models.push(models::Model::Kept(kept));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Model(kept)))));
-    assert!(models::ready_to_picture(kept, app.asking()).is_ok(), "{}", app.status);
+    assert!(models::ready_to_picture(kept, &app.asking()).is_ok(), "{}", app.status);
     let before = app.doc.node_count();
     dragged_out(&mut app, 5.0);
     let held = let_go(&mut app);
     land(&mut app, held);
     assert_eq!(app.doc.node_count(), before, "it was not too small: {}", app.status);
     assert!(app.status.contains("too thin"), "{}", app.status);
-    assert!(models::ready_to_picture(kept, app.asking()).is_ok(), "its picture is gone");
+    assert!(models::ready_to_picture(kept, &app.asking()).is_ok(), "its picture is gone");
 }
 
 /// The soft join is the one there was as the button was let go.

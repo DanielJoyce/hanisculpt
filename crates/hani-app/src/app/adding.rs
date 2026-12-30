@@ -341,6 +341,9 @@ pub(super) struct AddState {
     /// very one it was lent from. For a model of an insert brush, the
     /// model made ready for the drag (`app/models.rs`).
     pub(super) lent: Option<Arc<Ready>>,
+    /// The shape of the map in hand, held here so that no bound on the shapes
+    /// kept has it made again in the middle of a drag (`app/maps.rs`).
+    shape: Option<(MapOf, Arc<solid::Relief>)>,
     /// The model last let go, until it is in the document.
     pub(super) on_its_way: Option<OnItsWay>,
     /// The insert brush in hand and its models, when what is in hand is
@@ -400,6 +403,7 @@ impl Default for AddState {
             end: End::Round,
             sag: 0.15,
             lent: None,
+            shape: None,
             on_its_way: None,
             group: None,
             hands: HashMap::new(),
@@ -464,7 +468,26 @@ impl AddState {
     pub(super) fn put_away(&mut self) {
         self.what = None;
         self.lent = None;
+        self.shape = None;
         self.view.let_the_picture_go();
+    }
+
+    /// The shape of `map`, held from now on while it is in hand.
+    pub(super) fn shape_of(&mut self, map: MapOf) -> Result<Arc<solid::Relief>, String> {
+        if let Some((of, shape)) = &self.shape
+            && *of == map
+        {
+            return Ok(shape.clone());
+        }
+        let shape = maps::take_up(map)?;
+        self.shape = Some((map, shape.clone()));
+        Ok(shape)
+    }
+
+    /// Let the shape in hand go: the library is read again, and its name may
+    /// find another file.
+    pub(super) fn forget_the_shape(&mut self) {
+        self.shape = None;
     }
 
     /// The body lent as a shape, and the box of its surface.
@@ -597,6 +620,7 @@ impl Hani {
 
     pub(super) fn add_changed(&mut self, message: AddMessage) {
         let room = self.read_room();
+        let asking = self.asking();
         let state = &mut self.inserts;
         match message {
             AddMessage::Chosen(None) => {
@@ -627,7 +651,7 @@ impl Hani {
                 // away if it cannot be. See `app/making.rs`.
                 if let Insert::Model(name) = what {
                     if self.makings.beside {
-                        lent = super::models::held(name, room);
+                        lent = super::models::held(name, &asking);
                     } else {
                         match super::models::ready(name, Fineness::Preview, room) {
                             Ok(ready) => lent = Some(ready),
@@ -641,7 +665,7 @@ impl Hani {
                 // A map is made a shape the first time it is taken up,
                 // and one that cannot be is not taken up.
                 if let Insert::Map(map) = what
-                    && let Err(why) = maps::take_up(map)
+                    && let Err(why) = state.shape_of(map)
                 {
                     self.status = why;
                     return;
@@ -651,6 +675,9 @@ impl Hani {
                     self.makings.before = state.what;
                 }
                 state.lent = lent;
+                if !matches!(what, Insert::Map(_)) {
+                    state.shape = None;
+                }
                 // The insert brush it is one of. See `app/insert_brushes.rs`.
                 state.hold_group_for(what);
                 state.what = Some(what);
@@ -1071,7 +1098,7 @@ impl Hani {
     /// Held at the largest that can be stamped, which the status line then
     /// says ([`AT_ITS_LARGEST`]). See `adding/fit.rs`.
     fn set_map(&mut self, map: MapOf, seat: Option<Placed>) {
-        let Ok(relief) = maps::relief(map) else {
+        let Ok(relief) = self.inserts.shape_of(map) else {
             return;
         };
         let (seat, drapes, held) = match seat {
@@ -1233,7 +1260,9 @@ impl Hani {
         // groove with a low lip lifts nothing dragged small and a body
         // dragged larger (the review of pull request 335).
         let only_lowers = match what {
-            Insert::Map(map) => maps::relief(map).is_ok_and(|relief| relief.span().1 <= 0.0),
+            Insert::Map(map) => {
+                self.inserts.shape_of(map).is_ok_and(|relief| relief.span().1 <= 0.0)
+            }
             _ => false,
         };
         // A body of its own: nothing of it stays in the body in hand.

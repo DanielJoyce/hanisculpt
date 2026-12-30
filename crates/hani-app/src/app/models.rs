@@ -26,17 +26,17 @@
 //!   another voxel, it is made again from the mesh, never from what was
 //!   made before, so nothing wears with use.
 //! * **What was made is a cache** ([`forget_made`]): held in memory for the
-//!   session, at most [`MOST_MADE_BYTES`] of it, the oldest let go first,
-//!   and gone when the application closes. Nothing of it is on the disk,
-//!   and throwing it away costs only the making again.
+//!   session, at most [`MOST_MADE_BYTES`] of it, what was asked for longest
+//!   ago let go first (`app/cache.rs`), and gone when the application closes.
+//!   Nothing of it is on the disk, and throwing it away costs only the making
+//!   again.
 //! * **It is done beside the window** where there are threads: `app/making.rs`
 //!   for what is in hand and for the pictures, a long work as it is set down.
 //! * **Not super large**: an exemplar over [`MOST_BYTES`] is refused when it
 //!   is added, with its size and the limit on the status line.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock};
 
 use contracts::{debug_ensures, debug_requires};
 use glam::Vec3;
@@ -45,6 +45,7 @@ use hani_core::progress::{Progress, Stretch};
 use hani_core::solid::Form;
 
 use super::adding::Kind;
+use super::cache::Cache;
 use super::library::{self, BuiltInItem, Library};
 use super::maps::MapName;
 use super::read_room::ReadRoom;
@@ -114,9 +115,12 @@ pub(super) const READABLE: crate::files::Readable = crate::files::Readable {
 /// side: enough to see what it is in a picture and while it is dragged.
 const PREVIEW_ACROSS: f32 = 96.0;
 
-/// The most of what was made that is held, in bytes of field: past it the
-/// oldest is let go. A few figures' worth.
+/// The most of what was made that is held, in bytes of field: past it what was
+/// asked for longest ago is let go. A few figures' worth.
 pub(super) const MOST_MADE_BYTES: usize = 768 * 1024 * 1024;
+
+/// How many exemplars are remembered as refused.
+const MOST_REFUSALS: usize = 1024;
 
 /// A model an insert brush holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,10 +281,13 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8], room: ReadRoom) -> Result
         .map_err(|refused| format!("{}: {}", crate::files::shown(file_name), refused.why))?
         .expect("nobody stops it");
     let kept = keep(&stem, bytes, &extension)?;
-    // What was read is what its first use makes, and is held as that.
+    // What was read is what its first use makes, and is held as that. If the
+    // same bytes were refused before, for want of memory, they are not now.
     let field = extension == HANI;
     let fineness = (!field).then(|| fineness_bits(Fineness::Preview));
-    made().put(Key { hash: Hash::of(bytes), fineness }, Arc::new(preview));
+    let key = Key { hash: Hash::of(bytes), fineness };
+    refusals().remove(&key.hash);
+    made().put(key, Arc::new(Ready { key: Some(key), ..preview }));
     Ok(kept)
 }
 
@@ -304,7 +311,7 @@ pub(super) enum Fineness {
 
 /// A model made ready to set down: its field, and the box of its surface
 /// that [`hani_core::solid::Lent`] asks for.
-pub(super) struct Ready {
+pub struct Ready {
     pub volume: Volume,
     pub extent: (Vec3, Vec3),
     /// Made from a mesh, and so made again at the fineness a set-down
@@ -317,6 +324,29 @@ pub(super) struct Ready {
     /// 0 for a model made from a mesh and for a body lent, which are held to no
     /// ceiling.
     charged: u64,
+    /// What it is kept under. Nothing for a body lent.
+    key: Option<Key>,
+}
+
+/// Two are one if they are the same making: a message holds one.
+impl PartialEq for Ready {
+    fn eq(&self, other: &Self) -> bool {
+        self.serial == other.serial
+    }
+}
+
+/// Without its field, which is no reading.
+impl std::fmt::Debug for Ready {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { extent, meshed, serial, charged, key, volume: _ } = self;
+        f.debug_struct("Ready")
+            .field("extent", extent)
+            .field("meshed", meshed)
+            .field("serial", serial)
+            .field("charged", charged)
+            .field("key", key)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Ready {
@@ -325,7 +355,18 @@ impl Ready {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let extent = volume.surface_bounds()?;
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(Self { volume, extent, meshed, serial, charged: 0 })
+        Some(Self { volume, extent, meshed, serial, charged: 0, key: None })
+    }
+
+    /// Whether this is what is kept under `key`, and `ceiling` holds it.
+    fn is_for(&self, key: &Key, ceiling: u64) -> bool {
+        self.key.as_ref() == Some(key) && self.charged <= ceiling
+    }
+
+    /// Whether this is still what the drag of the model kept as `name` is of,
+    /// under `ceiling`.
+    pub(super) fn is_still(&self, name: MapName, ceiling: u64) -> bool {
+        preview_key(name).is_some_and(|key| self.is_for(&key, ceiling))
     }
 
     /// The fineness that sets this model down `half` from its middle, as
@@ -341,82 +382,44 @@ impl Ready {
 
 /// What a made model is kept under: the exemplar's hash, and the fineness
 /// for one made from a mesh (nothing for a field, which is made one way).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
     hash: Hash,
     fineness: Option<u32>,
 }
 
-/// What has been made, the most lately wanted last, and its bytes, and
-/// the most bytes of it held.
-struct Made {
-    entries: Vec<(Key, Arc<Ready>, usize)>,
-    most: usize,
+/// What has been made, by what it was made from. One for the application and
+/// not `Hani`'s: it is made on threads that have no `Hani`, and asked for by
+/// functions that have none. One of more than [`MOST_MADE_BYTES`] by itself is
+/// given to who asked and not kept: what is in hand holds its own
+/// (`AddState::lent`).
+fn made() -> &'static Cache<Key, Arc<Ready>> {
+    static MADE: LazyLock<Cache<Key, Arc<Ready>>> = LazyLock::new(|| {
+        Cache::of_bytes(MOST_MADE_BYTES, |ready| ready.volume.stats().resident_bytes)
+    });
+    &MADE
 }
 
-impl Default for Made {
-    fn default() -> Self {
-        Self { entries: Vec::new(), most: MOST_MADE_BYTES }
-    }
-}
-
-fn made() -> MutexGuard<'static, Made> {
-    static MADE: LazyLock<Mutex<Made>> = LazyLock::new(|| Mutex::new(Made::default()));
-    MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-impl Made {
-    /// What was made under `key`, where `ceiling` holds it: a field read under
-    /// a higher ceiling is not handed out under a lower (issue 557), and is
-    /// kept once, whatever ceilings it has been read under (issue 607).
-    fn get(&mut self, key: Key, ceiling: u64) -> Option<Arc<Ready>> {
-        let at = self
-            .entries
-            .iter()
-            .position(|(held, ready, _)| *held == key && ready.charged <= ceiling)?;
-        let entry = self.entries.remove(at);
-        let ready = entry.1.clone();
-        self.entries.push(entry);
-        Some(ready)
-    }
-
-    /// Whether [`Made::get`] would find it.
-    fn holds(&self, key: Key, ceiling: u64) -> bool {
-        self.entries.iter().any(|(held, ready, _)| *held == key && ready.charged <= ceiling)
-    }
-
-    fn put(&mut self, key: Key, ready: Arc<Ready>) {
-        self.entries.retain(|(held, _, _)| *held != key);
-        let bytes = ready.volume.stats().resident_bytes;
-        self.entries.push((key, ready, bytes));
-        while self.entries.len() > 1
-            && self.entries.iter().map(|(_, _, bytes)| bytes).sum::<usize>() > self.most
-        {
-            self.entries.remove(0);
-        }
-    }
-}
-
-/// Throw away everything that was made. Nothing breaks: what is wanted
-/// again is made again from its exemplar.
+/// Throw away everything that was made, and what was refused. Nothing breaks:
+/// what is wanted again is made again from its exemplar.
 pub(super) fn forget_made() {
-    made().entries.clear();
+    let_go();
     refusals().clear();
 }
 
-/// How many times each exemplar has been made something, for the tests:
-/// never forgotten, as what was made is.
+/// How many finenesses the mesh of `hash` is kept made at: the drag's, and
+/// those it was set down at.
 #[cfg(test)]
-fn makes() -> MutexGuard<'static, std::collections::HashMap<Hash, usize>> {
-    static MAKES: LazyLock<Mutex<std::collections::HashMap<Hash, usize>>> =
-        LazyLock::new(Mutex::default);
-    MAKES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+pub(super) fn made_at(hash: Hash) -> (usize, usize) {
+    let of_it: Vec<Key> = made().keys().into_iter().filter(|key| key.hash == hash).collect();
+    let drags = of_it.iter().filter(|key| key.fineness == Some(0)).count();
+    (drags, of_it.len() - drags)
 }
 
-/// How many times the exemplar `hash` has been made something.
-#[cfg(test)]
-pub(super) fn times_made(hash: Hash) -> usize {
-    makes().get(&hash).copied().unwrap_or(0)
+/// Let what was made go, for the memory. What was refused stays known.
+/// Says how many bytes it came to.
+pub(super) fn let_go() -> usize {
+    made().clear()
 }
 
 /// Whether the model whose exemplar is `hash` has been made at
@@ -424,7 +427,7 @@ pub(super) fn times_made(hash: Hash) -> usize {
 #[cfg(test)]
 pub(super) fn is_made(hash: Hash, fineness: Option<Fineness>) -> bool {
     let key = Key { hash, fineness: fineness.map(fineness_bits) };
-    made().entries.iter().any(|(held, _, _)| *held == key)
+    made().holds_if(&key, |_| true)
 }
 
 fn fineness_bits(fineness: Fineness) -> u32 {
@@ -451,16 +454,18 @@ pub(super) fn ready(
 /// What a picture of a model is asked for with: the room for one kept as a
 /// project, and whether a model that is not ready is made so beside the window
 /// (`app/making.rs`) and not here.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Asking {
     pub room: ReadRoom,
     pub beside: bool,
+    /// One that who asks holds, and that may be too large to be kept.
+    pub holding: Option<Arc<Ready>>,
 }
 
 /// Made here, where it is asked for.
 impl From<ReadRoom> for Asking {
     fn from(room: ReadRoom) -> Self {
-        Self { room, beside: false }
+        Self { room, beside: false, holding: None }
     }
 }
 
@@ -477,31 +482,32 @@ pub(super) enum Without {
 
 impl Without {
     /// Whether the picture would be another now.
-    pub(super) fn is_over(self, room: ReadRoom) -> bool {
+    pub(super) fn is_over(self, asking: &Asking) -> bool {
         match self {
-            Without::NotYet(name) => !is_yet_to_be_made(name, room),
-            Without::Room(limit) => room.is_more_than(limit),
+            Without::NotYet(name) => !is_yet_to_be_made(name, asking),
+            Without::Room(limit) => asking.room.is_more_than(limit),
             Without::ForGood => false,
         }
     }
 }
 
 /// The exemplars that could not be made ready, each with the bytes it was held
-/// to where it was refused for want of memory.
-fn refusals() -> MutexGuard<'static, HashMap<Hash, Option<u64>>> {
-    static REFUSED: LazyLock<Mutex<HashMap<Hash, Option<u64>>>> = LazyLock::new(Mutex::default);
-    REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// to where it was refused for want of memory. One forgotten is read once more.
+fn refusals() -> &'static Cache<Hash, Option<u64>> {
+    static REFUSED: LazyLock<Cache<Hash, Option<u64>>> =
+        LazyLock::new(|| Cache::of_count(MOST_REFUSALS));
+    &REFUSED
 }
 
 /// Why a picture of the exemplar `hash` is not to be asked for again, if it was
 /// refused: until there is more room ([`ReadRoom::is_more_than`]) where that
 /// was why (issue 824).
 fn was_refused(hash: Hash, room: ReadRoom) -> Option<Without> {
-    let why = match *refusals().get(&hash)? {
-        Some(limit) => Without::Room(limit),
-        None => Without::ForGood,
-    };
-    (!why.is_over(room)).then_some(why)
+    match refusals().get(&hash)? {
+        Some(limit) if room.is_more_than(limit) => None,
+        Some(limit) => Some(Without::Room(limit)),
+        None => Some(Without::ForGood),
+    }
 }
 
 /// The key a model is made ready under for the drag and for its picture.
@@ -512,39 +518,51 @@ fn preview_key(name: MapName) -> Option<Key> {
     Some(Key { hash: item.hash, fineness })
 }
 
+/// What is ready under `key`, held by who asks or kept, where the ceiling holds
+/// it: a field read under a higher ceiling is not handed out under a lower
+/// (issue 557), and is kept once, whatever ceilings it has been read under
+/// (issue 607).
+fn at_hand(key: &Key, asking: &Asking) -> Option<Arc<Ready>> {
+    let ceiling = asking.room.ceiling();
+    let holding = asking.holding.as_ref().filter(|ready| ready.is_for(key, ceiling));
+    holding.cloned().or_else(|| made().get_if(key, |ready| ready.charged <= ceiling))
+}
+
 /// The model kept as `name`, if it is ready for the drag.
-pub(super) fn held(name: MapName, room: ReadRoom) -> Option<Arc<Ready>> {
-    let key = preview_key(name)?;
-    made().get(key, room.ceiling())
+pub(super) fn held(name: MapName, asking: &Asking) -> Option<Arc<Ready>> {
+    at_hand(&preview_key(name)?, asking)
 }
 
 /// Whether the model kept as `name` is neither ready for its picture nor known
 /// not to be possible.
-pub(super) fn is_yet_to_be_made(name: MapName, room: ReadRoom) -> bool {
+pub(super) fn is_yet_to_be_made(name: MapName, asking: &Asking) -> bool {
     let Some(key) = preview_key(name) else {
         return false;
     };
-    was_refused(key.hash, room).is_none() && !made().holds(key, room.ceiling())
+    let ceiling = asking.room.ceiling();
+    let holding = asking.holding.as_ref().is_some_and(|ready| ready.is_for(&key, ceiling));
+    !holding
+        && was_refused(key.hash, asking.room).is_none()
+        && !made().holds_if(&key, |ready| ready.charged <= ceiling)
 }
 
 /// The model kept as `name`, for a picture of it, which is drawn again and
 /// again: one that was refused is not read again for each.
-pub(super) fn ready_to_picture(name: MapName, asking: Asking) -> Result<Arc<Ready>, Without> {
-    let Asking { room, beside } = asking;
+pub(super) fn ready_to_picture(name: MapName, asking: &Asking) -> Result<Arc<Ready>, Without> {
     let Some(key) = preview_key(name) else {
         return Err(Without::ForGood);
     };
-    if let Some(why) = was_refused(key.hash, room) {
+    if let Some(why) = was_refused(key.hash, asking.room) {
         return Err(why);
     }
-    if let Some(ready) = made().get(key, room.ceiling()) {
+    if let Some(ready) = at_hand(&key, asking) {
         return Ok(ready);
     }
-    if beside {
+    if asking.beside {
         return Err(Without::NotYet(name));
     }
-    ready(name, Fineness::Preview, room)
-        .map_err(|_| was_refused(key.hash, room).unwrap_or(Without::ForGood))
+    ready(name, Fineness::Preview, asking.room)
+        .map_err(|_| was_refused(key.hash, asking.room).unwrap_or(Without::ForGood))
 }
 
 /// Why a model was not made ready.
@@ -581,27 +599,23 @@ pub(super) fn made_ready(
     };
     let field = extension == HANI;
     let key = Key { hash: located.hash, fineness: (!field).then(|| fineness_bits(fineness)) };
-    if let Some(ready) = made().get(key, room.ceiling()) {
+    if let Some(ready) = made().get_if(&key, |ready| ready.charged <= room.ceiling()) {
         return Ok(Some(ready));
     }
     let bytes = located.at.bytes()?;
     let ready = match make(&bytes, &extension, fineness, room, stretch) {
-        Ok(Some(ready)) => Arc::new(ready),
+        Ok(Some(ready)) => Arc::new(Ready { key: Some(key), ..ready }),
         Ok(None) => return Ok(None),
         Err(refused) => {
             // Of the exemplar, and not of one size: a thin model that a drag
             // made too small has its picture still.
             if field || fineness == Fineness::Preview {
-                refusals().insert(located.hash, refused.limit);
+                refusals().put(located.hash, refused.limit);
             }
             return Err(refused);
         }
     };
     refusals().remove(&located.hash);
-    #[cfg(test)]
-    {
-        *makes().entry(located.hash).or_default() += 1;
-    }
     made().put(key, ready.clone());
     Ok(Some(ready))
 }

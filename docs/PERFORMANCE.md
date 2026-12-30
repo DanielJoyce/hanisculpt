@@ -8146,3 +8146,34 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### What is kept so as not to be made twice has a bound (2026-12-30, issue 460)
+
+Not a change made for speed. The memory of the process after each thing of a library
+was shown once, by `what_the_caches_hold`, release, on the build machine to itself
+(load average over five minutes 6.6 before and 5.7 after), in MiB over what it began
+with:
+
+| After | Before | After |
+|---|---:|---:|
+| the 3 maps that come with it | 35 | 36 |
+| 6 more, which lean three half-widths past their square | 735 | 415 |
+| 24 models and their pictures | 809 | 481 |
+| 100 brush pictures of 512 a side | 972 | 610 |
+| the brush palette, and a rack of 200 paints | 1189 | 772 |
+
+With twice the maps it would be 700 more before and the same after (arithmetic): the
+shapes of maps stop at 384 MiB, the brush pictures at 64, the models at 768 as before.
+Let go for the memory, 262 MiB of the 772 went back to the system there and then.
+
+A frame, the middle of 200, milliseconds:
+
+| | Before | After |
+|---|---:|---:|
+| the brush palette, the view | 0.237 | 0.231 |
+| laid out too | 0.975 | 0.935 |
+| a rack of 200 paints, the view | 0.345 | 0.362 |
+| laid out too | 1.100 | 1.089 |
+
+**Not done:** two maps of the largest kind (330 MiB, by arithmetic) looked at by turns
+are each made again when a brush of theirs is next taken up; their tiles are not.

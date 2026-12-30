@@ -80,6 +80,35 @@ fn a_file_the_machine_cannot_spare_the_memory_for_is_refused_by_open() {
     assert!(app.project_path.is_none() && app.marked_unsaved(), "the work was marked saved");
 }
 
+/// Before Open refuses a file for what the machine has left, what is kept only
+/// to save its making is let go and the machine asked again: here it has more
+/// then, though not enough, and the words say what it had the second time. A
+/// file past the ceiling is refused at once, and nothing is let go for it.
+#[test]
+fn what_is_kept_is_let_go_before_a_file_is_refused_for_want_of_memory() {
+    use crate::app::maps;
+    let folder = Scratch::new("spare-kept");
+    let path = chosen(&folder, &a_large_project());
+    let kept = || maps::most_weight_and_made().1;
+    let horn = maps::MapOf::BuiltIn(hani_core::solid::BuiltInMap::Horn);
+    maps::relief(horn).expect("a shape");
+    let mut app = app();
+
+    with_ceiling(&mut app, GIB);
+    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    assert!(app.status.ends_with("the memory ceiling in Preferences"), "{}", app.status);
+    assert!(kept() > 0, "let go for a file that would not open for it");
+
+    with_ceiling(&mut app, 6 * GIB);
+    with_spare(&mut app, || {
+        let kept = maps::most_weight_and_made().1;
+        Some(if kept > 0 { GIB + GIB / 4 } else { GIB + GIB * 3 / 8 })
+    });
+    update(&mut app, Message::OpenChosen(Some(path)));
+    assert!(app.status.contains("has 1.3 GB of memory to spare"), "{}", app.status);
+    assert_eq!(kept(), 0);
+}
+
 /// The other bound: where the ceiling is the less, a file past it is refused
 /// in the ceiling's words, whatever can be spared. So is a file saved under
 /// a ceiling since lowered, which is what a file written on another machine
@@ -349,13 +378,13 @@ fn a_picture_made_without_its_model_is_made_again_once_there_is_room() {
     setup.what = crate::app::adding::Kind::Model(name);
 
     let charge = hani_core::project::charged(&doc);
-    let picture =
-        |ceiling| crate::app::swatch::handle(&preset, ReadRoom::under(ceiling), 24, 1).id();
+    let tiles = crate::app::swatch::Tiles::default();
+    let picture = |ceiling| tiles.shown(&preset, &ReadRoom::under(ceiling).into(), 24).handle.id();
     let without = picture(charge / 2);
     assert_eq!(picture(charge / 2), without, "a picture was made again with no more room");
     assert_eq!(picture(charge / 2 + charge / 20), without, "a little more room is not a reason");
     // Nor for another brush that sets the same model down.
-    let again = models::ready_to_picture(name, ReadRoom::under(charge / 2 + charge / 20).into());
+    let again = models::ready_to_picture(name, &ReadRoom::under(charge / 2 + charge / 20).into());
     assert_eq!(again.err(), Some(models::Without::Room(charge / 2)), "the file was read again");
     let with = picture(charge * 2);
     assert_ne!(with, without, "the picture is without its model still");

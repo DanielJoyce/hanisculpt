@@ -334,9 +334,10 @@ fn a_model_set_down_at_two_sizes_is_what_each_is_alone() {
     in_hand(&mut twice);
     let small = set_down(&mut twice, Vec2::new(330.0, 230.0), 25.0);
     let large_after_small = set_down(&mut twice, MIDDLE + Vec2::new(30.0, 40.0), 60.0);
-    // Made three times from its exemplar: for the drag, and at each size.
+    // A making of the exemplar for the drag, and one for each size: neither
+    // size was set down as another's.
     let hash = library::library().find(library::Kind::Shape, gear).expect("kept").hash;
-    assert_eq!(models::times_made(hash), 3, "it was not made again for the second size");
+    assert_eq!(models::made_at(hash), (1, 2));
     models::forget_made();
     // In folders of its own, where no brush has the name.
     let mut once = app_of_its_own();
@@ -409,10 +410,10 @@ const AT: (u32, u32) = (52, 40);
 #[test]
 fn a_model_s_picture_is_drawn_from_it() {
     let lit = |pixels: &[u8]| pixels.chunks(4).filter(|pixel| pixel[0] > 60).count();
-    let ball = drawn(Model::BuiltIn(Form::Ball), ROOMY.into(), AT).expect("a picture");
-    let ring = drawn(Model::BuiltIn(Form::Torus), ROOMY.into(), AT).expect("a picture");
+    let ball = drawn(Model::BuiltIn(Form::Ball), &ROOMY.into(), AT).expect("a picture");
+    let ring = drawn(Model::BuiltIn(Form::Torus), &ROOMY.into(), AT).expect("a picture");
     let gear =
-        drawn(Model::Kept(kept_gear("Gear to picture", 12)), ROOMY.into(), AT).expect("a picture");
+        drawn(Model::Kept(kept_gear("Gear to picture", 12)), &ROOMY.into(), AT).expect("a picture");
     assert_eq!(ball.len(), (AT.0 * AT.1 * 4) as usize);
     let area = (AT.0 * AT.1) as usize;
     for (what, pixels) in [("ball", &ball), ("ring", &ring), ("gear", &gear)] {
@@ -421,7 +422,7 @@ fn a_model_s_picture_is_drawn_from_it() {
     assert_ne!(ball, ring);
     assert_ne!(ring, gear);
     assert!(
-        drawn(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), ROOMY.into(), AT)
+        drawn(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), &ROOMY.into(), AT)
             .is_none()
     );
 }
@@ -441,8 +442,11 @@ fn a_kept_model_s_pictures_follow_the_ceiling() {
     new_brush(&mut app, "Pictured under a ceiling");
     send(&mut app, ModelsMessage::BodyAdded);
     let Some(Insert::Model(name)) = app.inserts.what else { panic!("the body was not added") };
-    let shown =
-        |room| picture(Model::Kept(name), Asking::from(room), (52, 40)).map(|handle| handle.id());
+    let pictures = ModelPictures::default();
+    let shown = |room| {
+        let picture = picture(&pictures, Model::Kept(name), &Asking::from(room), (52, 40));
+        picture.map(|handle| handle.id())
+    };
     let high = shown(ROOMY).expect("a picture under the shipped ceiling");
     assert_eq!(shown(ROOMY), Some(high), "the picture was drawn twice");
     assert_eq!(shown(ReadRoom::under(1)), None, "a model past the ceiling shows its picture");
@@ -479,7 +483,7 @@ fn pictures_of_models_to_look_at() {
     };
     let mut row = ::image::RgbaImage::new(AT.0 * (shown.len() as u32 + 1), AT.1);
     for (at, (_, model)) in shown.iter().chain([&("Body".to_string(), body_model)]).enumerate() {
-        let pixels = drawn(*model, ROOMY.into(), AT).expect("a picture");
+        let pixels = drawn(*model, &ROOMY.into(), AT).expect("a picture");
         let picture = ::image::RgbaImage::from_raw(AT.0, AT.1, pixels).unwrap();
         ::image::imageops::overlay(&mut row, &picture, (at as u32 * AT.0) as i64, 0);
     }

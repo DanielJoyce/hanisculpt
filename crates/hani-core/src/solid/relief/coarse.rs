@@ -100,14 +100,32 @@ impl Coarse {
     /// stamp reads. A block at the edge that goes past them has no cell
     /// there that is read, and takes the edge's voxels again for those.
     pub(super) fn of(field: &FieldRegion, lo: IVec3, hi: IVec3, half: f32) -> Self {
-        let first = lo.div_euclid(IVec3::splat(CELLS));
-        let last = hi.div_euclid(IVec3::splat(CELLS));
-        let size = last - first + IVec3::ONE;
+        let (first, size) = Self::over(lo, hi);
         let blocks = (0..size.element_product())
             .into_par_iter()
             .map(|index| Block::of(field, (first + place(index, size)) * CELLS, half))
             .collect();
         Self { low: first, size, blocks }
+    }
+
+    /// The lowest block of a level whose voxels from `lo` to `hi` are read,
+    /// and how many there are each way.
+    fn over(lo: IVec3, hi: IVec3) -> (IVec3, IVec3) {
+        let first = lo.div_euclid(IVec3::splat(CELLS));
+        (first, hi.div_euclid(IVec3::splat(CELLS)) - first + IVec3::ONE)
+    }
+
+    /// What one over the voxels from `lo` to `hi` comes to, in bytes.
+    pub(super) fn bytes(lo: IVec3, hi: IVec3) -> usize {
+        let count: usize =
+            Self::over(lo, hi).1.to_array().iter().map(|side| *side as usize).product();
+        count * size_of::<Block>()
+    }
+
+    /// What this one holds, in bytes.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        size_of_val(self.blocks.as_slice())
     }
 
     /// Whether every block that holds a cell from `from` to `to` passes

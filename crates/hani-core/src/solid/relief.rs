@@ -502,6 +502,22 @@ impl Relief {
     pub fn span(&self) -> (f32, f32) {
         (self.low, self.high)
     }
+
+    /// What it comes to with every size of it built, in bytes, whichever are
+    /// built now: what a cache of shapes counts one as, since a size may be
+    /// built long after the shape was put there. By arithmetic, from how far
+    /// it leans and rises; nothing is built for it.
+    pub fn most_bytes(&self) -> usize {
+        let level = |across: &usize| {
+            let (lo, hi) = Level::reads(*across, self.low, self.high, self.lean);
+            if !FieldRegion::holds(lo, hi) {
+                return 0;
+            }
+            let samples = FieldRegion::samples(lo, hi).unwrap_or(0) as usize;
+            samples * size_of::<f32>() + coarse::Coarse::bytes(lo, hi)
+        };
+        size_of_val(self.map.vectors.as_slice()) + LEVELS.iter().map(level).sum::<usize>()
+    }
 }
 
 /// Where a grid of `cells` puts its line `index`, from -1 to 1.
@@ -1612,6 +1628,29 @@ mod tests {
         assert!(!FieldRegion::holds(lo, hi), "the finest level would be held: {lo} to {hi}");
         assert_eq!([32.0, 64.0, 128.0].map(|across| relief.level(across).across), [32, 64, 64]);
         assert!(top_at(&stamped(&relief, false), 0.0, 0.0) > 2.0, "nothing was set down");
+    }
+
+    /// What a shape is said to come to is what it comes to once every size is
+    /// built, one that has no finest size as well, and is said before any is.
+    #[test]
+    fn a_shape_says_what_every_size_of_it_comes_to() {
+        let leaning = |by: f32| {
+            VectorMap::from_fn(9, move |u, v| {
+                let off = (1.0 - Vec2::new(u, v).length()).max(0.0);
+                Vec3::new(by, 0.0, by) * off
+            })
+        };
+        let maps = BuiltInMap::ALL.map(BuiltInMap::map).into_iter().chain([1.5, 4.0].map(leaning));
+        for map in maps {
+            let relief = Relief::of(&map).expect("a shape");
+            let said = relief.most_bytes();
+            relief.build();
+            let levels = relief.levels.iter().filter_map(|level| level.get()?.as_ref());
+            let held: usize =
+                levels.map(|level| size_of_val(level.field.layout().2) + level.coarse.held()).sum();
+            assert_eq!(said, held + size_of_val(relief.map.vectors.as_slice()));
+            assert_eq!(said, relief.most_bytes());
+        }
     }
 
     /// The surface a stamp is draped on is the surface as it was before

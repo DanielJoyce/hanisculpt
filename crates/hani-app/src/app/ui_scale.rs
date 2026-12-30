@@ -196,7 +196,7 @@ impl Hani {
         let per = self.ui_scale.factor() * self.ui_scale.system;
         if (per - self.ui_scale.pictures_at).abs() > 1e-3 {
             self.ui_scale.pictures_at = per;
-            super::paint_preview::forget();
+            self.pictures.paints.forget();
         }
     }
 
@@ -415,9 +415,12 @@ mod tests {
         assert_eq!(app.picture_pixels(22), 44, "nonsense is not heard");
         // A picture kept at 44, and the size taken to 1.5 (66 pixels) and
         // back: the same size again is made afresh, not the one kept before.
-        let made =
-            || super::super::paint_preview::handle([10, 20, 30], Kind::Paint, false, 44, 0.0);
-        let before = made();
+        let made = |app: &Hani| {
+            let gloss = hani_core::paint::Finish::Gloss;
+            app.pictures.paints.of_paint([10, 20, 30], Kind::Paint, false, gloss, 44, 0.0)
+        };
+        let before = made(&app);
+        assert_eq!(made(&app).id(), before.id(), "it was not kept");
         update(&mut app, Message::Scale(ScaleMessage::AutoToggled(false)));
         update(&mut app, Message::Scale(ScaleMessage::Previewed(1.5)));
         update(&mut app, Message::Scale(ScaleMessage::Applied));
@@ -425,7 +428,7 @@ mod tests {
         update(&mut app, Message::Scale(ScaleMessage::Previewed(1.0)));
         update(&mut app, Message::Scale(ScaleMessage::Applied));
         assert_eq!(app.picture_pixels(22), 44);
-        let after = made();
+        let after = made(&app);
         assert_ne!(after.id(), before.id(), "the pictures were not let go");
     }
 
@@ -455,14 +458,15 @@ mod tests {
             update(&mut app, Message::Scale(ScaleMessage::SystemMeasured(system)));
             let at = |logical: usize| (logical as f32 * per).ceil() as usize;
             let designed = app.painting.designer.as_ref().expect("open");
-            let tile = app.tile_picture(&preset, 1);
+            let tile = app.tile_picture(&preset).handle;
             assert_eq!(of(tile.clone()), swatch::size(at(SWATCH_HEIGHT)), "a tile at {per}");
             assert_eq!(of(tile.clone()).1, at(SWATCH_HEIGHT));
             let button = of(app.model_picture(model).expect("a picture"));
             assert_eq!(button, (at(PICTURE_WIDTH), at(PICTURE_HEIGHT)), "a model at {per}");
             let across = at(designer::PICTURE);
             assert_eq!(of(app.designed_picture(designed)), (across, across), "designer at {per}");
-            assert_eq!(app.tile_picture(&preset, 1).id(), tile.id(), "a tile made again at {per}");
+            let again = app.tile_picture(&preset).handle;
+            assert_eq!(again.id(), tile.id(), "a tile made again at {per}");
             assert_ne!(before, Some(tile.id()));
             before = Some(tile.id());
         }

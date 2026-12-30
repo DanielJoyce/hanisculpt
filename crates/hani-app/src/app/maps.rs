@@ -18,19 +18,20 @@
 //!   of `maps` in the data directory, called by its name; that folder is
 //!   taken in at the start and left as it is (`app/library/moving.rs`).
 //! * **Making them shapes.** A map is made a shape once, when it is first
-//!   wanted, and the shape is kept for as long as the application runs
-//!   ([`relief`]), its finer sizes built when it is taken up ([`take_up`]).
-//!   What each takes: `what_a_stamp_costs` in the core.
+//!   wanted ([`relief`]), its finer sizes built when it is taken up
+//!   ([`take_up`]). The shapes last asked for are kept, up to
+//!   [`MOST_SHAPE_BYTES`], and one in hand is held by what has it in hand
+//!   (`AddState::shape`). What each takes: `what_a_stamp_costs` in the core.
 //!
 //! In a browser there is no directory: a map taken in is held for the
 //! session.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use hani_core::solid::{BuiltInMap, MAX_MAP_SIZE, Relief, VectorMap};
 
+use super::cache::Cache;
 #[cfg(test)]
 use super::library::Library;
 use super::library::{self, BuiltInItem, Kind, Located};
@@ -158,7 +159,7 @@ pub(super) fn take_in(file_name: &str, bytes: &[u8]) -> Result<MapName, String> 
     // Read with the library let go, and kept with it held.
     let (name, shape) = read(file_name, bytes)?;
     let taken = library::library().take_in(Kind::Vector, name, bytes, EXTENSION)?;
-    shapes().entry(Made::Kept(taken.hash)).or_insert_with(|| Arc::new(shape));
+    shapes().get_or_make(&Made::Kept(taken.hash), || Arc::new(shape));
     Ok(taken.label)
 }
 
@@ -171,7 +172,7 @@ pub(super) fn take_in_to(
 ) -> Result<MapName, String> {
     let (name, shape) = read(file_name, bytes)?;
     let taken = library.take_in(Kind::Vector, name, bytes, EXTENSION)?;
-    shapes().entry(Made::Kept(taken.hash)).or_insert_with(|| Arc::new(shape));
+    shapes().get_or_make(&Made::Kept(taken.hash), || Arc::new(shape));
     Ok(taken.label)
 }
 
@@ -186,11 +187,20 @@ enum Made {
     Kept(Hash),
 }
 
-/// The shapes made so far.
-fn shapes() -> std::sync::MutexGuard<'static, HashMap<Made, Arc<Relief>>> {
-    static SHAPES: LazyLock<Mutex<HashMap<Made, Arc<Relief>>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    SHAPES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The most the shapes kept come to, in bytes, every size of each counted
+/// ([`Relief::most_bytes`]). The three that come with the application are
+/// 35 MB together, one that leans three half-widths past its square is 115 MB,
+/// and the largest there is, whose finest size is the most a region holds, is
+/// 330 MB (arithmetic): so any one map is kept, and two of the largest by
+/// turns are each made again.
+const MOST_SHAPE_BYTES: usize = 384 << 20;
+
+/// The shapes kept. One for the application and not `Hani`'s: a brush's
+/// picture asks for them, and that is made where there is no `Hani`.
+fn shapes() -> &'static Cache<Made, Arc<Relief>> {
+    static SHAPES: LazyLock<Cache<Made, Arc<Relief>>> =
+        LazyLock::new(|| Cache::of_bytes(MOST_SHAPE_BYTES, |shape| shape.most_bytes()));
+    &SHAPES
 }
 
 /// The shape of a map, made the first time it is asked for. A map that
@@ -209,19 +219,20 @@ pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
 /// comes to one finds it, or waits for what is left of it; found by the drag
 /// alone it was a quarter of a second of it (`what_a_stamp_costs`). In a
 /// browser, which has no thread for it, they are built here.
-pub(super) fn take_up(map: MapOf) -> Result<(), String> {
+pub(super) fn take_up(map: MapOf) -> Result<Arc<Relief>, String> {
     let relief = relief(map)?;
     if relief.is_built() {
-        return Ok(());
+        return Ok(relief);
     }
     if super::in_browser::BROWSER {
         relief.build();
-        return Ok(());
+        return Ok(relief);
     }
     // Where there is no thread or no pool to be had, the stamp that wants a
     // size builds it.
-    let _ = super::long_work::beside_the_window(move || relief.build());
-    Ok(())
+    let whole = relief.clone();
+    let _ = super::long_work::beside_the_window(move || whole.build());
+    Ok(relief)
 }
 
 /// [`relief`], from a library of the caller's choosing.
@@ -242,23 +253,34 @@ fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String>
             return Err(format!("there is no map called {}", name.as_str()));
         }
     };
-    if let Some(shape) = shapes().get(&made) {
-        return Ok(shape.clone());
-    }
-    let read = match (map, located) {
-        (MapOf::BuiltIn(kind), _) => kind.map(),
-        (_, Some(located)) => read_bytes(&located.at.bytes()?)?,
-        (_, None) => unreachable!("said above"),
-    };
-    let shape = Arc::new(Relief::of(&read).map_err(|why| format!("{}: {why}", map.label()))?);
-    shapes().insert(made, shape.clone());
-    Ok(shape)
+    shapes().try_get_or_make(&made, || {
+        let read = match (map, located) {
+            (MapOf::BuiltIn(kind), _) => kind.map(),
+            (_, Some(located)) => read_bytes(&located.at.bytes()?)?,
+            (_, None) => unreachable!("said above"),
+        };
+        let shape = Relief::of(&read).map_err(|why| format!("{}: {why}", map.label()))?;
+        Ok(Arc::new(shape))
+    })
+}
+
+/// Let every shape go, for the memory: each is made again when it is next
+/// wanted. Says how many bytes they came to.
+pub(super) fn let_go() -> usize {
+    shapes().clear()
+}
+
+/// The most the shapes kept may come to, what they do, and how many were ever
+/// made.
+#[cfg(test)]
+pub(super) fn most_weight_and_made() -> (usize, usize, usize) {
+    (shapes().most(), shapes().weight(), shapes().made())
 }
 
 /// Forget the shapes of the maps that were taken in: the library is read
 /// again with the brushes, and what a name finds may have changed.
 pub(super) fn forget_kept() {
-    shapes().retain(|made, _| matches!(made, Made::BuiltIn(_)));
+    shapes().retain(|made| matches!(made, Made::BuiltIn(_)));
 }
 
 /// What a map file is to the picker: refused by its size before it is

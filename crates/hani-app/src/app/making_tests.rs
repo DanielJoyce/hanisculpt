@@ -118,7 +118,7 @@ fn a_model_that_cannot_be_made_ready_is_put_away() {
         assert!(app.status.starts_with("Flat thing: "), "{}", app.status);
     }
     // Its picture is not asked for again.
-    assert!(!models::is_yet_to_be_made(flat, app.read_room()));
+    assert!(!models::is_yet_to_be_made(flat, &app.asking()));
 }
 
 /// Where nothing is made beside the window, one that cannot be made is not
@@ -152,10 +152,9 @@ fn a_picture_gives_way_to_the_model_in_hand() {
     let [one, two, in_hand] = names;
     let mut app = beside("Three to draw", &names);
     models::forget_made();
-    let room = app.read_room();
     for name in names {
         assert_eq!(
-            models::ready_to_picture(name, app.asking()).err(),
+            models::ready_to_picture(name, &app.asking()).err(),
             Some(Without::NotYet(name)),
             "it was made as it was drawn"
         );
@@ -170,7 +169,8 @@ fn a_picture_gives_way_to_the_model_in_hand() {
     heard(&mut app, first);
     heard(&mut app, task);
     assert!(app.inserts.lent.is_some());
-    assert!(names.iter().all(|name| models::held(*name, room).is_some()), "one was not made");
+    let kept = app.read_room().into();
+    assert!(names.iter().all(|name| models::held(*name, &kept).is_some()), "one was not made");
     assert!(under_way(&app).is_none() && app.makings.wanted.is_empty());
 }
 
@@ -183,11 +183,57 @@ fn a_tile_is_drawn_again_with_its_model() {
     let mut preset = preset.expect("kept").clone();
     preset.add.as_mut().expect("an insert").what = super::super::adding::Kind::Model(gear);
     models::forget_made();
-    let bare = app.tile_picture(&preset, 1).id();
-    assert_eq!(app.tile_picture(&preset, 1).id(), bare, "drawn again for nothing");
+    let bare = app.tile_picture(&preset).handle.id();
+    assert_eq!(app.tile_picture(&preset).handle.id(), bare, "drawn again for nothing");
+    assert!(app.tile_picture(&preset).waits, "its model is not asked for");
     let task = app.update(Message::Models(ModelsMessage::PictureWanted(gear)));
     heard(&mut app, task);
-    assert_ne!(app.tile_picture(&preset, 1).id(), bare, "it is without its model still");
+    let whole = app.tile_picture(&preset);
+    assert_ne!(whole.handle.id(), bare, "it is without its model still");
+    // With its model in it, the tile does not ask for it, though the model has
+    // been let go since: each view of the palette had it made again.
+    models::forget_made();
+    let again = app.tile_picture(&preset);
+    assert_eq!((again.handle.id(), again.waits), (whole.handle.id(), false));
+}
+
+/// A model too large to be kept among those made (`app/cache.rs`; here the lot
+/// is let go before the window hears of it) is handed to what waits for it, and
+/// once: the brush in hand has it, and a tile is drawn with it. Read from what
+/// is kept, it was made again for as long as its brush was in view.
+#[test]
+fn a_model_that_is_not_kept_is_handed_to_what_waits_for_it() {
+    let gear = kept("Gear not kept", 16);
+    let mut app = beside("Tile of a gear not kept", &[gear]);
+    let place =
+        app.studio.presets.list.iter().position(|preset| preset.name == "Tile of a gear not kept");
+    let place = place.expect("kept");
+    let add = app.studio.presets.list[place].add.as_mut().expect("an insert");
+    add.what = super::super::adding::Kind::Model(gear);
+    let preset = app.studio.presets.list[place].clone();
+    let heard_with_nothing_kept = |app: &mut Hani, task: Task<Message>| {
+        let answers = answers_of(task);
+        models::forget_made();
+        for answer in answers {
+            if let iced_runtime::Action::Output(message) = answer {
+                drop(app.update(message));
+            }
+        }
+    };
+    assert!(app.tile_picture(&preset).waits);
+    let task = app.update(Message::Models(ModelsMessage::PictureWanted(gear)));
+    heard_with_nothing_kept(&mut app, task);
+    assert!(!app.tile_picture(&preset).waits, "its tile is without it still");
+    assert!(app.model_picture(Model::Kept(gear)).is_some(), "its picture is without it still");
+    assert!(under_way(&app).is_none() && app.makings.wanted.is_empty(), "it is made again");
+
+    let task = chosen(&mut app, gear);
+    heard_with_nothing_kept(&mut app, task);
+    assert!(app.inserts.lent.is_some(), "it is not in hand: {}", app.status);
+    assert!(under_way(&app).is_none(), "it is made again");
+    let centre = centre_of_viewport();
+    press(&mut app, centre);
+    assert!(app.inserts.press.is_some(), "{}", app.status);
 }
 
 /// With none to be made ready there is nothing to do after a message; and in a
@@ -201,5 +247,5 @@ fn with_no_threads_a_model_is_made_where_it_is_wanted() {
     models::forget_made();
     let _ = chosen(&mut app, gear);
     assert!(app.inserts.lent.is_some() && under_way(&app).is_none());
-    assert!(models::ready_to_picture(gear, app.asking()).is_ok());
+    assert!(models::ready_to_picture(gear, &app.asking()).is_ok());
 }

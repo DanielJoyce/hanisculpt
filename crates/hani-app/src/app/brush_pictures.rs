@@ -28,12 +28,12 @@
 //! In a browser there is no directory: a picture taken in is held for the
 //! session, and a brush that names it finds it until the page is left.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use hani_core::brush::alpha::Alpha;
 
+use super::cache::Cache;
 #[cfg(test)]
 use super::library::Library;
 use super::library::{self, Kind, Located, Taken};
@@ -132,16 +132,30 @@ fn held(
     if !taken.new {
         log::info!("{file_name} is the picture {} already kept", taken.label.as_str());
     }
-    pictures().insert(taken.hash, alpha.clone());
+    pictures().put(taken.hash, alpha.clone());
     Ok((taken.label, alpha))
 }
 
-/// The pictures read so far, by what they are: two names of one picture
-/// are one picture, read once.
-fn pictures() -> std::sync::MutexGuard<'static, HashMap<Hash, Arc<Alpha>>> {
-    static PICTURES: LazyLock<Mutex<HashMap<Hash, Arc<Alpha>>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The most the pictures read come to, in bytes: 64 of the largest there is,
+/// 512 heights a side (arithmetic). One in hand is held by its brush.
+const MOST_PICTURE_BYTES: usize = 64 << 20;
+
+/// The pictures read, by what they are: two names of one picture are one
+/// picture, read once. One for the application and not `Hani`'s: a brush file
+/// is read, and a stamp made, where there is no `Hani`.
+fn pictures() -> &'static Cache<Hash, Arc<Alpha>> {
+    static PICTURES: LazyLock<Cache<Hash, Arc<Alpha>>> = LazyLock::new(|| {
+        let bytes = |alpha: &Arc<Alpha>| alpha.size() * alpha.size() * size_of::<f32>();
+        Cache::of_bytes(MOST_PICTURE_BYTES, bytes)
+    });
+    &PICTURES
+}
+
+/// The most the pictures read may come to, what they do, and how many were ever
+/// read.
+#[cfg(test)]
+pub(super) fn most_weight_and_made() -> (usize, usize, usize) {
+    (pictures().most(), pictures().weight(), pictures().made())
 }
 
 /// A kept picture by name, read once.
@@ -164,19 +178,24 @@ pub(super) fn found_in(library: &Library, name: MapName) -> Result<(MapName, Arc
 
 fn picture_of(name: MapName, located: Option<Located>) -> Result<(MapName, Arc<Alpha>), String> {
     let located = located.ok_or_else(|| format!("there is no picture called {}", name.as_str()))?;
-    if let Some(held) = pictures().get(&located.hash) {
-        return Ok((located.label, held.clone()));
-    }
-    let bytes = located.at.bytes()?;
-    let alpha = Arc::new(decode(name.as_str(), &bytes).map_err(|why| why.to_string())?);
-    pictures().insert(located.hash, alpha.clone());
+    let read = || {
+        let bytes = located.at.bytes()?;
+        decode(name.as_str(), &bytes).map(Arc::new).map_err(|why| why.to_string())
+    };
+    let alpha = pictures().try_get_or_make(&located.hash, read)?;
     Ok((located.label, alpha))
 }
 
 /// Forget the pictures read: the library is read again with the brushes,
 /// and what a name finds may have changed.
 pub(super) fn forget_kept() {
-    pictures().clear();
+    let_go();
+}
+
+/// Let every picture go, for the memory: each is read again when it is next
+/// wanted. Says how many bytes they came to.
+pub(super) fn let_go() -> usize {
+    pictures().clear()
 }
 
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.

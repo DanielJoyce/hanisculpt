@@ -150,6 +150,12 @@ impl Refusal {
         self.for_want_of_memory().then_some(self.limit)
     }
 
+    /// Whether it was refused for what the machine had to spare, and not by the
+    /// ceiling: with more to spare the same file opens.
+    pub(super) fn held_by_the_machine(&self) -> bool {
+        self.for_want_of_memory() && self.spare.is_some()
+    }
+
     /// The words, after "could not read <file>: ". Held to the ceiling they
     /// are [`words`]'s; held to what the machine can spare they say that, and
     /// not that the ceiling should be raised, which would open nothing.
@@ -192,6 +198,15 @@ impl Refusal {
         let spare = Gigabytes::rounded_down(spare as f64);
         format!("{what} to {bytes} or more, and {who} has {spare} of memory to spare{lever}")
     }
+}
+
+/// Let go, for the memory, of what is kept only so as not to be made again: the
+/// models made ready, the shapes of maps and the brush pictures, each made
+/// again when it is next wanted. The panels' own pictures are not of a size to
+/// matter, and would be drawn again at once. Whether there was any.
+pub(super) fn let_what_is_kept_go() -> bool {
+    let gone = [super::models::let_go(), super::maps::let_go(), super::brush_pictures::let_go()];
+    gone.iter().sum::<usize>() > 0
 }
 
 impl Hani {

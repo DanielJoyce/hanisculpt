@@ -196,7 +196,7 @@ impl Hani {
     /// The paint as it is designed, at the pixels its picture has on the
     /// screen.
     pub(super) fn designed_picture(&self, designer: &Designer) -> iced::widget::image::Handle {
-        super::paint_preview::designed(
+        self.pictures.paints.designed(
             designer.colour(),
             designer.kind,
             designer.is_chrome(),
@@ -505,11 +505,11 @@ mod tests {
         let mut app = app();
         update(&mut app, Message::Designer(DesignerMessage::New));
         let mut designed = app.painting.designer.clone().expect("open");
-        let kept = super::super::paint_preview::kept();
+        let kept = app.pictures.paints.kept_and_made();
         for red in 0..20 {
             designed.base[0] = red * 10;
             app.designed_picture(&designed);
         }
-        assert_eq!(super::super::paint_preview::kept(), kept);
+        assert_eq!(app.pictures.paints.kept_and_made(), kept);
     }
 }
