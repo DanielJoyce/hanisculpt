@@ -210,15 +210,41 @@ pub struct PaintField {
     revision: u64,
 }
 
-/// A brick of paint with `theirs` laid over it at the voxels `at`, or `None`
-/// where that changes nothing.
-fn merged_brick(held: Option<&PaintBrick>, theirs: &PaintBrick, at: &Bits) -> Option<PaintBrick> {
+/// The paint `within` a cell, from the eight voxels at its corners in the
+/// order of [`crate::volume::corners::CORNERS`]. See
+/// [`PaintField::rgba_weighted_at_cells`].
+#[inline]
+pub(crate) fn blended(corners: [Rgba; 8], within: Vec3) -> Rgba {
+    let mut sum = [0.0_f32; 3];
+    let mut cover = 0.0_f32;
+    for ([r, g, b, a], weight) in corners.into_iter().zip(corner_weights(within)) {
+        let a = f32::from(a) * weight;
+        sum[0] += f32::from(r) * a;
+        sum[1] += f32::from(g) * a;
+        sum[2] += f32::from(b) * a;
+        cover += a;
+    }
+    let coverage = cover.round().clamp(0.0, 255.0) as u8;
+    if coverage == 0 {
+        return BARE;
+    }
+    let colour = |channel: f32| (channel / cover).round().clamp(0.0, 255.0) as u8;
+    [colour(sum[0]), colour(sum[1]), colour(sum[2]), coverage]
+}
+
+/// A brick of paint with what `theirs` holds at the voxels `at` in place of
+/// its own, bare where there is none of them, or `None` where that changes
+/// nothing.
+fn taken_over(
+    held: Option<&PaintBrick>,
+    theirs: Option<&PaintBrick>,
+    at: &Bits,
+) -> Option<PaintBrick> {
     tally::visited(Grid::Paint, || at.iter().map(|bits| bits.count_ones() as usize).sum());
+    let of = |brick: Option<&PaintBrick>, index| brick.map_or(BARE, |brick| brick.rgba_at(index));
     let mut changes = voxels(at)
-        .map(|index| (index, theirs.rgba_at(index)))
-        .filter(|&(index, rgba)| {
-            rgba != BARE && rgba != held.map_or(BARE, |held| held.rgba_at(index))
-        })
+        .map(|index| (index, of(theirs, index)))
+        .filter(|&(index, rgba)| rgba != of(held, index))
         .peekable();
     changes.peek()?;
     let mut merged = held.cloned().unwrap_or(PaintBrick::Uniform(BARE));
@@ -435,23 +461,7 @@ impl PaintField {
         out.reserve(cells.len());
         let mut at = within.iter();
         corners_at_cells(&self.bricks, coord, cells, |corners| {
-            let weights = corner_weights(at.next().copied().unwrap_or(Vec3::splat(0.5)));
-            let mut sum = [0.0_f32; 3];
-            let mut cover = 0.0_f32;
-            for ([r, g, b, a], weight) in corners.into_iter().zip(weights) {
-                let a = f32::from(a) * weight;
-                sum[0] += f32::from(r) * a;
-                sum[1] += f32::from(g) * a;
-                sum[2] += f32::from(b) * a;
-                cover += a;
-            }
-            let coverage = cover.round().clamp(0.0, 255.0) as u8;
-            if coverage == 0 {
-                out.push(BARE);
-                return;
-            }
-            let colour = |channel: f32| (channel / cover).round().clamp(0.0, 255.0) as u8;
-            out.push([colour(sum[0]), colour(sum[1]), colour(sum[2]), coverage]);
+            out.push(blended(corners, at.next().copied().unwrap_or(Vec3::splat(0.5))));
         });
     }
 
@@ -539,40 +549,33 @@ impl PaintField {
         self.successor(sides::through(&self.bricks, wanted, source_of))
     }
 
-    /// Take `other`'s paint at the voxels `admits` says of each brick, and
-    /// keep what is here where the other is bare. `record` is handed each
+    /// Hold at the voxels `of` of each brick what `theirs` does, bare where
+    /// it is bare or there is none, and keep the rest. `record` is handed each
     /// brick that changes as it was, once it has been replaced. What changed.
     ///
     /// Each brick is worked out from what both fields hold, across the
     /// cores, and put in place on this thread. One is copied at the first
     /// voxel of it that changes, and what it was is handed over and not
-    /// copied again. Stopped, it changes nothing.
-    pub(crate) fn union_from(
+    /// copied again.
+    pub(crate) fn take_over(
         &mut self,
-        other: &PaintField,
-        told: Told<'_>,
-        admits: impl Fn(BrickCoord) -> Option<Bits> + Sync,
+        theirs: Option<&PaintField>,
+        of: &FxHashMap<BrickCoord, Bits>,
         mut record: impl FnMut(BrickCoord, Option<PaintBrick>),
     ) -> Vec<Altered> {
         let held = &self.bricks;
-        let shared = Shared::of(told, other.bricks.len());
-        let merged: Vec<(BrickCoord, PaintBrick, Altered)> = other
-            .bricks
+        let taken: Vec<(BrickCoord, PaintBrick, Altered)> = of
             .par_iter()
-            .filter(|_| Shared::takes_the_next(&shared))
-            .filter(|(_, theirs)| !matches!(theirs, PaintBrick::Uniform(BARE)))
-            .filter_map(|(coord, theirs)| {
+            .filter_map(|(coord, at)| {
                 let held = held.get(coord);
-                let brick = merged_brick(held, theirs, &admits(*coord)?)?;
+                let theirs = theirs.and_then(|theirs| theirs.bricks.get(coord));
+                let brick = taken_over(held, theirs, at)?;
                 let altered = Altered::of_side(*coord, held, Some(&brick));
                 Some((*coord, brick, altered))
             })
             .collect();
-        if shared.is_some_and(|shared| !shared.goes_on()) {
-            return Vec::new();
-        }
-        let mut changed = Vec::with_capacity(merged.len());
-        for (coord, brick, altered) in merged {
+        let mut changed = Vec::with_capacity(taken.len());
+        for (coord, brick, altered) in taken {
             // Dense, whatever it now holds: the end of the stroke collapses.
             let prior = self.bricks.insert(coord, brick);
             self.touch();
@@ -817,40 +820,6 @@ impl Volume {
         }
         paint.collapse();
         *self.paint_mut() = paint;
-    }
-
-    /// Take `other`'s paint wherever `other` has surface: what a merge does
-    /// with the paint of the body merged in.
-    pub(crate) fn union_paint_from(&mut self, other: &Volume, told: Told<'_>) {
-        let _visiting = tally::during(Part::Visiting(Grid::Paint));
-        let parts = self.paint_parts();
-        let recorder = parts.recorder;
-        // The other body's stack, put together, into this one's active
-        // layer: two stacks of different layers do not line up, and what
-        // the other body looks like is what it should bring.
-        //
-        // Of the steps the most are the putting together, where there is any:
-        // it reads every layer of a brick, and this the one field of them.
-        let (first, then) = match told {
-            Some((steps, of)) if !other.layers().is_plain() => {
-                (Some((steps, of * 3 / 4)), Some((steps, of - of * 3 / 4)))
-            }
-            told => (None, told),
-        };
-        let flat = other.flattened_paint_telling(first);
-        let changed = parts.paint.union_from(
-            &flat,
-            then,
-            |coord| other.material_in(coord),
-            |coord, prior| {
-                if let Some(recorder) = recorder.as_mut() {
-                    recorder.entry(coord).or_insert(prior);
-                }
-            },
-        );
-        for altered in changed {
-            self.paint_altered(altered);
-        }
     }
 
     /// Copy the paint of the inclusive voxel box `lo..=hi` into `region`:

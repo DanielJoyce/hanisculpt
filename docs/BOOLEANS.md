@@ -91,8 +91,8 @@ implied:
 ## On the model
 
 - A combining folder's result is drawn in place of its rows, in their paint
-  as a bake would leave it: the base's paint, and an added row's where that
-  row has material; a cut or a kept face bare. Worked out at each vertex as
+  and finish as a bake would leave it: the base's, and an added row's where
+  that row has material and is painted; a cut or a kept face bare. Worked out at each vertex as
   a brick of the result is meshed (`result_paint.rs`), so nothing more is
   kept, and a stroke of paint on a row shows on the result as it lands.
   Where one row alone reaches, its own mesh is drawn, and not a second one
@@ -114,10 +114,12 @@ implied:
 named as the folder was, where the folder was: the base, with each row
 after it applied in turn, and nested folders collapsed first (a plain one
 as the union of what it holds). The base keeps its paint and its mask; what
-an added row brings is carried as a merge carries it, and a cut face is
+an added row brings is carried as a merge carries it, its metal, chrome and
+varnish on layers of their own (`paint/joined.rs`), and a cut face is
 bare. One undo puts the folder, its rows and the base's field back. A
 folder with a hidden row is not baked: the row would be lost or left out,
-and the status line says to show it or delete it.
+and the status line says to show it or delete it. Nor is one whose body
+would come to more layers of paint than a body holds.
 
 ## Saved
 

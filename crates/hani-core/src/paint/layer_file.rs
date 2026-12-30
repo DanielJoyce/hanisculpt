@@ -23,7 +23,8 @@
 //!     u16 name length, then that many bytes of UTF-8
 //!     u8  blend           see `Blend::code`
 //!     f32 opacity
-//!     u8  1: shown; 2: locked; 4: metal; 8: chrome, with 4 only
+//!     u8  1: shown; 2: locked; 4: metal; 8: chrome, with 4 only;
+//!                         16: a decal's
 //!   u64 length of the layers' paint, then a paint section of that many
 //!       bytes holding one field a layer (0 when every layer is empty)
 //! ```
@@ -31,7 +32,7 @@
 //! All little endian. Strict as the paint section is: anything this
 //! writer could not have written is refused, and the file with it. Chrome
 //! (8) is a kind of metal and is written only beside metal (4), so a flags
-//! byte with 8 and not 4, or with a bit past 8, is refused.
+//! byte with 8 and not 4, or with a bit past 16, is refused.
 
 use super::layers::{Blend, LayerMeta, LayerState, MAX_LAYERS};
 use crate::io::project::ProjectError;
@@ -42,6 +43,7 @@ const SHOWN: u8 = 1;
 const LOCKED: u8 = 2;
 const METAL: u8 = 4;
 const CHROME: u8 = 8;
+const DECAL: u8 = 16;
 
 /// [`encode_while`] of layers nobody gives up.
 #[cfg(test)]
@@ -87,7 +89,8 @@ pub(crate) fn encode_while(
                 if meta.visible { SHOWN } else { 0 }
                     | if meta.locked { LOCKED } else { 0 }
                     | if meta.metal { METAL } else { 0 }
-                    | if meta.metal && meta.chrome { CHROME } else { 0 },
+                    | if meta.metal && meta.chrome { CHROME } else { 0 }
+                    | if meta.decal { DECAL } else { 0 },
             );
         }
         let paint = super::file::encode_while(state.fields.iter(), wanted)?.unwrap_or_default();
@@ -151,7 +154,8 @@ pub(crate) fn decode(
                 return Err(Refused::Unreadable);
             }
             let flags = take(1)?[0];
-            if flags > SHOWN | LOCKED | METAL | CHROME || flags & (METAL | CHROME) == CHROME {
+            if flags > SHOWN | LOCKED | METAL | CHROME | DECAL || flags & (METAL | CHROME) == CHROME
+            {
                 return Err(Refused::Unreadable);
             }
             metas.push(LayerMeta {
@@ -163,6 +167,7 @@ pub(crate) fn decode(
                 locked: flags & LOCKED != 0,
                 metal: flags & METAL != 0,
                 chrome: flags & CHROME != 0,
+                decal: flags & DECAL != 0,
             });
         }
         let mut ids: Vec<u32> = metas.iter().map(|meta| meta.id).collect();
@@ -251,8 +256,8 @@ mod tests {
 
     /// A chrome layer reads back as chrome, its flags byte carrying metal
     /// too; a metal layer reads back as metal and not chrome; and a flags
-    /// byte this writer never makes (chrome without metal, a bit past
-    /// chrome) is refused.
+    /// byte this writer never makes (chrome without metal, a bit past a
+    /// decal's) is refused.
     #[test]
     fn a_chrome_layer_reads_back_and_a_flag_never_written_is_refused() {
         let mut volume = painted_ball();
@@ -278,8 +283,12 @@ mod tests {
         assert!(read.metal && !read.chrome, "a metal layer read as {read:?}");
         other[at] = SHOWN | CHROME;
         assert!(decode(&other, 1).is_err(), "chrome without metal was read");
-        other[at] = SHOWN | METAL | 16;
-        assert!(decode(&other, 1).is_err(), "a bit past chrome was read");
+        other[at] = SHOWN | METAL | DECAL;
+        let read = decode(&other, 1).expect("it reads");
+        let read = &read[0].as_ref().expect("a stack").metas[1];
+        assert!(read.metal && read.decal && !back.decal, "a decal's metal read as {read:?}");
+        other[at] = SHOWN | METAL | 32;
+        assert!(decode(&other, 1).is_err(), "a bit past a decal's was read");
     }
 
     /// A name longer than its length can say is cut on a character, so

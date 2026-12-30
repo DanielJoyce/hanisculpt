@@ -62,24 +62,16 @@ impl CoatsState {
 }
 
 impl Hani {
-    /// What is on the brush, for a stroke in `direction`: on a Varnish
-    /// layer, the finish chosen, and not the colour in hand. See
-    /// `hani_core::paint::layers`.
+    /// What is on the brush, for a stroke in `direction`: the colour in hand
+    /// at its opacity, and on a Varnish layer, which takes the finish of it
+    /// and not the colour (`hani_core::paint::layers::Holds`), all of it.
     pub(super) fn pigment(
         &self,
         direction: hani_core::BrushDirection,
     ) -> hani_core::paint::stroke::Pigment {
         let pigment = self.painting.pigment(direction);
-        let layers = self.doc.active_volume().layers();
-        let varnish = layers
-            .metas()
-            .get(layers.active())
-            .is_some_and(|meta| meta.blend == hani_core::paint::layers::Blend::Varnish);
-        if !varnish {
-            return pigment;
-        }
-        let lays = hani_core::paint::stroke::Lays::Finish(self.painting.coats.varnish);
-        hani_core::paint::stroke::Pigment { lays, opacity: 1.0, ..pigment }
+        let opacity = if self.on_a_varnish_layer() { 1.0 } else { pigment.opacity };
+        hani_core::paint::stroke::Pigment { opacity, ..pigment }
     }
 
     pub(super) fn coats_changed(&mut self, message: CoatsMessage) {
@@ -523,11 +515,10 @@ mod tests {
         update(&mut app, Message::Painting(paint));
         assert_eq!(names(&app), ["Paint", "Varnish: Gloss"]);
         let pigment = app.pigment(hani_core::BrushDirection::Add);
-        use hani_core::paint::stroke::Lays;
-        assert_eq!(pigment.lays, Lays::Finish(Finish::Gloss));
+        assert_eq!((pigment.finish, app.lays_a_finish()), (Finish::Gloss, true));
         update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
-        let colour = Lays::Colour(app.painting.colour);
-        assert_eq!(app.pigment(hani_core::BrushDirection::Add).lays, colour);
+        let pigment = app.pigment(hani_core::BrushDirection::Add);
+        assert_eq!((pigment.colour, app.lays_a_finish()), (app.painting.colour, false));
         update(&mut app, Message::Undo);
         assert_eq!(names(&app), ["Paint"]);
     }
