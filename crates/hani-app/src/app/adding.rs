@@ -1651,10 +1651,12 @@ mod tests {
         let spent = tally::spent();
         let each = |time: std::time::Duration| time.as_secs_f64() * 1000.0 / f64::from(moves);
         format!(
-            "copying {:.1}, visiting {:.1}, scanning {:.1}",
+            "planning {:.1}, copying {:.1}, visiting {:.1}, scanning {:.1}, marking {:.1}",
+            each(spent.planning),
             each(spent.copying),
             each(spent.visiting.iter().sum()),
             each(spent.scanning),
+            each(spent.marking),
         )
     }
 

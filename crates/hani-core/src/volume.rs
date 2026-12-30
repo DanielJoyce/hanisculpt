@@ -2509,6 +2509,7 @@ impl Volume {
         if settled::off() {
             return false;
         }
+        let _planning = tally::during(Part::Planning);
         let EditScratch { plan, lines, line_store, lines_wanted, .. } = scratch;
         let Plan { fills, grid_min, grid_size, visits, stats } = plan;
         let (grid_min, grid_size) = (*grid_min, *grid_size);
@@ -2651,6 +2652,7 @@ impl Volume {
             *altered = write_voxels(pass, visit, lifted, recorder);
         });
 
+        let _marking = tally::during(Part::Marking);
         for Taken { visit, lifted, altered } in taken.drain(..) {
             lifted.put_back(&mut self.bricks, self.recorder.as_mut(), visit.coord);
             self.field_altered(visit.coord, altered);

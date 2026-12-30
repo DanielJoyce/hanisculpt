@@ -21,6 +21,7 @@ use glam::IVec3;
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord};
 use crate::paint::field::bricks_between;
+use crate::tally::{self, Part};
 
 /// Voxels to visit below which an edit of the field stays on one core. The
 /// mask and the paint have their own (`ACROSS_FROM` in `side_write.rs`).
@@ -236,6 +237,7 @@ impl<V: Copy + PartialEq> Plan<V> {
         protection: impl Fn(BrickCoord) -> Option<u8>,
         decide: impl Fn(&BrickPreview<V>) -> BrickVerdict,
     ) {
+        let _planning = tally::during(Part::Planning);
         let b_min = BrickCoord::containing(v_min).0;
         let b_max = BrickCoord::containing(v_max).0;
         // As many bricks of margin as a voxel at a brick's face reads across.

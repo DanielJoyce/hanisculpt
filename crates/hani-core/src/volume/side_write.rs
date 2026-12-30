@@ -31,7 +31,7 @@ use crate::brick::{
 };
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
-use crate::tally::{Grid, Visited};
+use crate::tally::{self, Grid, Part, Visited};
 
 use super::altered::{Altered, Row, row_at};
 use super::kept::KeptBricks;
@@ -461,6 +461,7 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
         .zip(lifted.par_iter_mut())
         .map(|(visit, lifted)| write(visit, lifted, recorded))
         .collect();
+    let _marking = tally::during(Part::Marking);
     for (visit, lifted) in visits.iter().zip(lifted) {
         lifted.put_back(bricks, recorder.as_mut(), visit.coord);
     }
