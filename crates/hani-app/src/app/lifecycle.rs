@@ -90,6 +90,7 @@ impl Hani {
             }
             PendingAction::OpenRecent(path) => {
                 self.open_project(&path);
+                self.say_what_did_not_reach(&path);
                 Task::none()
             }
             PendingAction::RecoverAutosave => {
@@ -182,8 +183,11 @@ impl Hani {
     ///
     /// Open is deliberately NOT guarded the same way: it puts a document the
     /// user picked in place of this one, which is what its name promises.
+    ///
+    /// What the card of a save that does not come down has just been answered
+    /// about is not asked about again (`app/save_waits.rs`).
     fn would_lose_work(&self, action: &PendingAction) -> bool {
-        self.document_unsaved()
+        (self.document_unsaved() && !self.saves.told_to_go_on())
             || (matches!(action, PendingAction::Import | PendingAction::ImportRead(_))
                 && self.doc.body_count() > 1)
     }

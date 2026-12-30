@@ -161,30 +161,64 @@ impl PaintingState {
     }
 }
 
+/// What is on the brush: all that taking up a paint, a touch or a way of
+/// painting sets. Kept from before one is taken up and put back where the
+/// layer it wants is refused, so that what is in hand is always what a stroke
+/// would lay (issue 607).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct OnTheBrush {
+    colour: [u8; 3],
+    metal: super::layers::Metal,
+    varnish: bool,
+    finish: hani_core::paint::Finish,
+    touch: PaintTouch,
+    mode: PaintMode,
+}
+
 fn swatch_colour(colour: [u8; 3]) -> iced::Color {
     iced::Color::from_rgb8(colour[0], colour[1], colour[2])
 }
 
 impl Hani {
+    /// What is on the brush now.
+    pub(super) fn on_the_brush(&self) -> OnTheBrush {
+        OnTheBrush {
+            colour: self.painting.colour,
+            metal: self.painting.metal,
+            varnish: self.painting.varnish,
+            finish: self.painting.coats.varnish,
+            touch: self.touch.kind,
+            mode: self.painting.mode,
+        }
+    }
+
+    /// What was on the brush put back on it.
+    pub(super) fn put_back_on_the_brush(&mut self, was: OnTheBrush) {
+        self.painting.colour = was.colour;
+        self.painting.metal = was.metal;
+        self.painting.varnish = was.varnish;
+        self.painting.coats.varnish = was.finish;
+        self.touch.kind = was.touch;
+        self.painting.mode = was.mode;
+    }
+
     pub(super) fn painting_changed(&mut self, message: PaintingMessage) {
         match message {
             PaintingMessage::Colour(colour) => {
-                self.painting.colour = colour;
-                self.painting.metal = super::layers::Metal::No;
-                self.colour_taken();
+                self.take_up_colour(colour);
             }
             PaintingMessage::Channel(channel, level) => {
-                if let Some(slot) = self.painting.colour.get_mut(channel) {
+                let mut colour = self.painting.colour;
+                if let Some(slot) = colour.get_mut(channel) {
                     *slot = level;
                 }
-                self.painting.metal = super::layers::Metal::No;
-                self.colour_taken();
+                self.take_up_colour(colour);
             }
             PaintingMessage::Opacity(opacity) => {
                 self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
             }
             PaintingMessage::Mode(mode) => {
-                let before = (self.touch.kind, self.painting.mode);
+                let was = self.on_the_brush();
                 // What is lit is what is in hand: a layer chosen by hand, an
                 // undo or another body may have changed the layer under the
                 // brush since the touch was chosen (`Hani::touch_in_hand`).
@@ -213,7 +247,7 @@ impl Hani {
                     self.suit_the_layer_to_the_brush(None, None)
                 };
                 if refused {
-                    (self.touch.kind, self.painting.mode) = before;
+                    self.put_back_on_the_brush(was);
                     return;
                 }
                 self.varnish_left_or_kept();
@@ -343,11 +377,11 @@ impl Hani {
             self.touch.kind = touch;
             return;
         }
-        let before = (self.touch.kind, self.painting.mode);
+        let was = self.on_the_brush();
         self.touch.kind = touch;
         self.painting.mode = self.mode_in_hand();
         if self.suit_the_layer_to_the_brush(None, None) {
-            (self.touch.kind, self.painting.mode) = before;
+            self.put_back_on_the_brush(was);
             return;
         }
         self.varnish_left_or_kept();
@@ -363,11 +397,10 @@ impl Hani {
             self.status = "nothing is painted there to take a colour from".to_string();
             return;
         }
-        self.painting.colour = [paint[0], paint[1], paint[2]];
-        self.painting.metal = super::layers::Metal::No;
+        // Said first, so that what the layer did is said over it.
         self.status =
             format!("took the colour {} {} {} from the model", paint[0], paint[1], paint[2]);
-        self.colour_taken();
+        self.take_up_colour([paint[0], paint[1], paint[2]]);
     }
 
     /// Lay one stamp of the stroke in colour. `coat` is the stroke's own

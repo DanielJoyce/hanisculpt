@@ -352,7 +352,7 @@ impl Hani {
     /// a new layer, the blend's own name if none is given. `metal`, when
     /// given, is asked of the layer as well: a paint of the rack is
     /// metallic, chrome or neither; a touch or a way of painting leaves a
-    /// metal layer be. True where the memory ceiling refused it, as
+    /// metal layer be. True where it was refused, as
     /// [`Hani::suit_the_layer`] says.
     pub(super) fn suit_the_layer_to_the_brush(
         &mut self,
@@ -377,8 +377,8 @@ impl Hani {
     /// The active layer suited to a varnish of the rack: a Varnish layer,
     /// as an empty one becomes and one with paint gets over it, named
     /// plainly "Varnish" since a later varnish taken up lays its own finish
-    /// on it. Nothing when it is a Varnish layer already. True where the
-    /// memory ceiling refused it.
+    /// on it. Nothing when it is a Varnish layer already. True where it was
+    /// refused.
     pub(super) fn suit_the_layer_for_a_varnish(&mut self) -> bool {
         self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No))
     }
@@ -414,14 +414,21 @@ impl Hani {
     /// eyedropper) is a colour to paint with: a brush on a Varnish layer
     /// leaves it for a layer the brush in hand suits, as taking up a paint
     /// of the rack does. Found in review of issue 240: after a varnish,
-    /// the colour in hand showed a colour and strokes laid the varnish.
-    pub(super) fn colour_taken(&mut self) {
+    /// the colour in hand showed a colour and strokes laid the varnish. So
+    /// where that layer is refused the varnish stays in hand, and the colour
+    /// is not taken.
+    pub(super) fn take_up_colour(&mut self, colour: [u8; 3]) {
+        let was = self.on_the_brush();
+        self.painting.colour = colour;
+        self.painting.metal = Metal::No;
         self.painting.varnish = false;
         if self.painting.mode == crate::message::PaintMode::Erase || !self.on_a_varnish_layer() {
             return;
         }
-        if let Some(blend) = self.blend_in_hand() {
-            self.suit_the_layer(blend.label(), blend, Some(self.painting.metal));
+        if let Some(blend) = self.blend_in_hand()
+            && self.suit_the_layer(blend.label(), blend, Some(Metal::No))
+        {
+            self.put_back_on_the_brush(was);
         }
     }
 
@@ -435,9 +442,10 @@ impl Hani {
     /// paint's; on a layer with paint the paint goes on a new layer over it,
     /// and the one set by hand is left as it was.
     ///
-    /// True where the memory ceiling refused it (`app/ceiling.rs`), so that
-    /// what asked for it can put back what it set; the status line has said
-    /// what was refused.
+    /// True where it was refused, by the memory ceiling (`app/ceiling.rs`) or
+    /// by a body that holds no more layers, so that what asked for it can put
+    /// back what it set ([`Hani::put_back_on_the_brush`]); the status line has
+    /// said why.
     fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) -> bool {
         let body = self.doc.active();
         let volume = self.doc.active_volume();
@@ -497,7 +505,7 @@ impl Hani {
         } else {
             self.status =
                 format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
-            return false;
+            return true;
         };
         self.status = said.clone();
         self.push_layers_entry(body, before, None, &said);

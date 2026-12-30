@@ -225,6 +225,42 @@ fn packed_a_few_at_a_time_it_comes_to_the_same() {
     assert_eq!(in_turns, at_once.bytes);
 }
 
+/// The number of bricks is a frame's, not a body's (issue 758): of an entry
+/// over three bodies one asking packs that many in all, and enough askings
+/// pack every one.
+#[test]
+fn an_asking_packs_so_many_bricks_whatever_the_bodies() {
+    const MOST: usize = 5;
+    let mut doc = dressed();
+    let mut bodies = vec![doc.active()];
+    for name in ["second", "third"] {
+        let copy = doc.active_volume().duplicated(IVec3::ZERO);
+        bodies.push(doc.add_body(name, copy));
+    }
+    let mut changes = Vec::new();
+    for id in bodies {
+        let body = doc.volume_mut(id).expect("a body");
+        body.begin_stroke();
+        write(body, Part::Mask, TOP, 12, 90);
+        let edit = body.end_stroke().expect("the stroke changed nothing");
+        changes.push(Change::Bricks { body: id, edit });
+    }
+    let mut history = History::new(usize::MAX);
+    history.push(Entry::new(changes));
+    let serial = history.undo[0].serial;
+    for sides in history.undo[0].sides() {
+        assert!(sides.len() > MOST, "a body with {} bricks to pack", sides.len());
+    }
+    let mut left = loose_bricks(&history);
+    while history.is_packing() {
+        history.pack_here(serial, MOST);
+        left = left.saturating_sub(MOST);
+        assert_eq!(loose_bricks(&history), left);
+        assert_eq!(history.stats().bytes, weighed(&history));
+    }
+    assert_eq!(left, 0);
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Gesture(Part, IVec3, u8),

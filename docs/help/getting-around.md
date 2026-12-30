@@ -797,13 +797,25 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   *saving* until it is down, and the `*` in the title, which marks work in
   no file, goes only then, and stays if you have changed something since.
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
-  the save; if it fails, they do not go ahead. If the disk has not
-  answered within five seconds of your quitting, a card names what is not
-  written, and you can *Keep waiting* or *Close without waiting*; closing
-  leaves the last autosave, if there is one, to be offered at the next start.
-  A sculpt that takes more than half the memory ceiling (below) is saved with the window held until
-  the file is down, and a change that would take the sculpt and the copy
-  being written past the ceiling waits for the save first.
+  the save; if it fails, they do not go ahead.
+- **A disk that does not answer.** If a save has kept one of those waiting
+  for five seconds, a card names what is not written, and you can *Keep
+  waiting* or go on without it. *Close without waiting* leaves the last
+  autosave, if there is one, to be offered at the next start. *Go on without
+  waiting*, for *New*, *Open*, *Recover* and *Import*, puts the other sculpt
+  in place and leaves the save to itself: if the disk comes back the file is
+  written, unless something newer is there by then, and the status line says
+  so, as it does if it cannot be written. What you save next does not wait for
+  it, unless it goes to the same file and the disk is only slow. A file of the
+  same name takes about two seconds longer, to save or to open, while the disk
+  that does not answer cannot say which file it has. *Open* of the file that is not written waits until it is,
+  and is not offered to go on, since what is there until then is the older
+  one. In a browser it is offered for a download, not for a sculpt being kept
+  in the browser.
+- While a sculpt of more than half the memory ceiling (below) is being
+  written, your first change to it waits until the writing has read all of
+  the sculpt. It does not wait for the disk to finish, unless what is to be
+  written does not fit under the ceiling beside the sculpt.
 - *Open* and *Import* ask about work not saved before you choose a file,
   and again when it comes in if you have changed something since.
 - A save is written beside the file and put in its place only when it is
@@ -822,8 +834,13 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   copied layer, a layer's blend or metal changed where that would put the
   layers together, a coat, a Fill and a decal's own layer. A change that
   adds nothing is never refused. A spongechop is asked as if all four of
-  its layers covered the sculpt, so it is refused a little early, by up to
-  about a quarter of what it adds.
+  its layers covered the sculpt, so it is refused a little early, by about a
+  quarter of what it adds.
+- A finer working size that would come to more than the ceiling is made at the
+  finest size that fits, and the status line says which. A copy of a body, a
+  mask made or filtered over the whole body, and an import that would pass the
+  ceiling are refused, with the sculpt and its undo as they were. *Transform*
+  makes a body no larger than fits.
 - A stroke, of paint or of a sculpting brush, is asked when it begins. A
   stroke begun under the ceiling is finished, so one stroke can take a
   sculpt over it. Past the ceiling no stroke is taken, the eraser and
@@ -832,9 +849,10 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   still work.
 - A sculpt past the ceiling is not saved, nor saved aside, and the status
   line says how much it comes to and what to do: remove or merge paint
-  layers, or raise the ceiling in Preferences, which lets the next Save
-  through at once (of the saving aside it says so once, until the sculpt
-  has been saved again or another is opened). A file or a model that comes to more
+  layers, or, where the computer has the memory for it, raise the ceiling in
+  Preferences, which lets the next Save through at once (of the saving aside
+  it says so once, until the sculpt has been saved again or another is
+  opened). A file or a model that comes to more
   than the ceiling is not opened, and the status line says both numbers.
 - **What the computer can spare.** A file or a model that comes to more than
   the memory the computer has free as you open it is not opened either: the
