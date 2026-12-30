@@ -412,7 +412,9 @@ fn a_cable_along_a_line_has_the_ends_of_the_card() {
 /// and none off the join, which is as soft as it goes.
 #[test]
 fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
-    let cases: [(&str, Shape, bool, &[(f32, f32)]); 5] = [
+    /// What it is called, its shape, whether it is closed, and its points.
+    type Line = (&'static str, Shape, bool, &'static [(f32, f32)]);
+    let cases: [Line; 5] = [
         ("line", Shape::Line, false, &[(-0.6, 0.3), (0.6, 0.2)]),
         ("loop", Shape::Polyline, true, &[(-0.5, 0.3), (0.0, -0.5), (0.5, 0.3)]),
         ("crossing", Shape::Polyline, false, &[(-0.5, 0.3), (0.5, 0.3), (0.3, -0.4), (0.0, 0.6)]),
