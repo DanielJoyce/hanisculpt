@@ -207,7 +207,8 @@ impl Hani {
             )
             .on_release(Message::Sketch(SketchMessage::MaskFeatherKept))
             .step(0.5)
-            .shown(format!("{feather:.1} voxels"))
+            .shown(format!("{feather:.1}"))
+            .unit(" voxels")
             .tip("How far the mask fades, either side of the line")
             .inline()
             .into(),

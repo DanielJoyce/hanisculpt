@@ -51,40 +51,21 @@ import sys
 import time
 from typing import NamedTuple
 
-# The one place for the numbers. Seconds of processor time on REFERENCE, a
-# fifth over what was measured there (docs/PERFORMANCE.md, "A cap on what the
-# tests cost"). The engine's was not measured there: its tests are about 340 s
-# by their instructions, and some 35 more are left for the new Smooth of pull
-# request 712, whose tests come under this cap: 375, and a fifth over that is
-# 450. A runner has been 34 in a hundred slower than its factor. That is 456 of
-# the 340, and with the 35 added a runner more than 20 in a hundred slower goes
-# over. The application's is with room for the 34, over the 581 s of one job on
-# REFERENCE, of pull request 771 (issue 631). A job on an EPYC 9V74 (a2049804)
-# was 615 of the same seconds by that processor's factor, so arithmetic: the
-# room is for such as that, and the cap is 30 in a hundred over it. Every binary
-# named here must have run. One that is not named is held to OTHERS.
-#
-# Those were measured under `cargo test`, a binary a process. Under nextest, a
-# test a process (2026-12-29, docs/PERFORMANCE.md, "A process a test"), the
-# same tests took on an EPYC 9V74 runner, one job each way (main's at 6bb739c
-# and pull request 838's): the application 982 s for 587, 1.67 times, for each
-# of its tests that starts an application meshes the starting ball in its own
-# process, where the run had meshed it once; the offscreen tests 160 s for
-# 132, 1.21 times; the engine 438 s for 403, 1.09 times; hostile_meshes 21 s
-# for 18, 1.17 times. Each cap is its old one times its factor, so that each
-# keeps the room it had (arithmetic): 800 to 1,340, 122 to 148, 450 to 490
-# and 24 to 28. Then the starting ball's meshes were kept on disk (issue 840):
-# the application's tests took 735 s of processor time for 800 on a four-core
-# container, one run each way, so its cap was 1,340 times that (arithmetic),
-# 1,230. Then a start was made to read less (issue 850): 706 s for 749 there,
-# two runs each way, and 1,230 times that is 1,160 (arithmetic).
+# The one place for the numbers. Seconds of processor time on REFERENCE, each
+# tests' last usual figure and 30 in a hundred over it: GitHub's runners of one
+# model differ by up to 34 in a hundred, and less room than that had gone red with
+# every test passing (docs/PERFORMANCE.md, "The caps, and how far runners of one
+# model differ", which has the figures and the caps before these). So a cap here
+# finds tests that cost a third more, not a tenth: the growth between is seen in
+# what each job says it took. Every binary named here must have run. One that is
+# not named is held to OTHERS.
 CAPS = {
-    "hanisculpt": 1160,
-    "hani_core": 490,
-    "offscreen": 148,
+    "hanisculpt": 1300,
+    "hani_core": 600,
+    "offscreen": 170,
     "hostile_meshes": 28,
 }
-OTHERS = 5
+OTHERS = 7
 
 # One test, in the same seconds, and those let over it: the test, its own
 # limit, and why. A test that is renamed or gone takes its line here with it.

@@ -50,8 +50,8 @@
 //! squeezed until they cannot be pressed. A press anywhere on the card keeps
 //! it up (the card is `opaque`: it takes the press, and the viewport under it
 //! never sees one); a press in the view outside it puts it away and does
-//! nothing else; a press on the dock or the bars is not the view's, and
-//! leaves the card up.
+//! nothing else; a press on the dock, the bars or a button over the view puts
+//! it away too, and the control pressed acts (`ui/presses.rs`).
 //!
 //! Space was nobody's before this: the application's key handler
 //! (`Hani::on_key`) ignored every named key but Escape and Tab, and no
@@ -104,25 +104,41 @@ fn along(at: f32, card: f32, room: f32) -> f32 {
 pub struct AtPointer<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     at: Point,
+    /// Where the card goes, given the pointer, its size and the room.
+    place: Place,
+}
+
+type Place = fn(Point, Size, Size) -> Point;
+
+/// Where the corner of `card` goes for its middle to be at the pointer, held
+/// inside `window`: the palette's, whose tiles are each a short move away.
+/// One larger than the window starts at its top left.
+pub fn centred(at: Point, card: Size, window: Size) -> Point {
+    let along = |at: f32, card: f32, room: f32| (at - card / 2.0).min(room - card).max(0.0);
+    Point::new(along(at.x, card.width, window.width), along(at.y, card.height, window.height))
 }
 
 /// `content` at `at`, inside whatever it is laid out in.
 pub fn at_pointer<'a, Message, Theme, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
     at: Point,
+    place: Place,
 ) -> AtPointer<'a, Message, Theme, Renderer> {
-    AtPointer { content: content.into(), at }
+    AtPointer { content: content.into(), at, place }
 }
 
 /// A card at the pointer: `content` in a scroll pane that is never larger
-/// than the view, that takes every press on it, placed by [`corner`]. See the
-/// head of this file.
+/// than the view, that takes every press on it, placed by `place`: [`corner`]
+/// or [`centred`]. A press on it leaves it up, which `kept` is told
+/// (`ui/presses.rs`). See the head of this file.
 pub fn card<'a, Message, Theme, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
     at: Point,
+    place: Place,
+    kept: &'a std::cell::Cell<bool>,
 ) -> Element<'a, Message, Theme, Renderer>
 where
-    Message: 'a,
+    Message: Clone + 'a,
     Theme: iced::widget::scrollable::Catalog + 'a,
     Renderer: iced::advanced::text::Renderer + 'a,
 {
@@ -131,7 +147,7 @@ where
         vertical: Scrollbar::default(),
         horizontal: Scrollbar::default(),
     });
-    at_pointer(iced::widget::opaque(scrolling), at).into()
+    at_pointer(crate::ui::presses::keeps(iced::widget::opaque(scrolling), kept), at, place).into()
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -171,7 +187,7 @@ where
             renderer,
             &layout::Limits::new(Size::ZERO, window),
         );
-        let place = corner(self.at, node.size(), window);
+        let place = (self.place)(self.at, node.size(), window);
         layout::Node::with_children(window, vec![node.move_to(place)])
     }
 
@@ -262,10 +278,26 @@ impl Hani {
     /// Put the tool's card up at `at`, in the viewport's pixels: the other
     /// cards and a palette at the pointer go, as one menu at a time is up.
     pub(super) fn open_tool_menu(&mut self, at: Vec2) {
+        self.put_the_cards_away();
+        self.menu = Some(at);
+    }
+
+    /// Whether a card at the pointer or a menu of the title bar is up.
+    pub(super) fn a_card_is_up(&self) -> bool {
+        self.menu.is_some()
+            || self.top_menu.is_some()
+            || self.cube_menu.is_some()
+            || self.studio.popup.is_some()
+    }
+
+    /// Put away whichever of them is up, and say whether one was.
+    pub(super) fn put_the_cards_away(&mut self) -> bool {
+        let up = self.a_card_is_up();
+        self.menu = None;
         self.top_menu = None;
         self.cube_menu = None;
         self.close_palette();
-        self.menu = Some(at);
+        up
     }
 
     /// What Space does: the tool's card at the pointer, or away if it is up.
@@ -455,7 +487,7 @@ mod tests {
             (Point::new(600.0, 500.0), Point::new(600.0 - 260.0, 500.0 - 230.0)),
         ] {
             let card = container(space().width(260.0).height(230.0));
-            let mut element: Element<'_, (), iced::Theme, ()> = at_pointer(card, at).into();
+            let mut element: Element<'_, (), iced::Theme, ()> = at_pointer(card, at, corner).into();
             let mut tree = Tree::new(element.as_widget());
             let node = element.as_widget_mut().layout(&mut tree, &(), &limits);
             let inside = &node.children()[0];
@@ -775,8 +807,9 @@ mod tests {
             [(Size::new(640.0, 620.0), 260.0), (Size::new(140.0, 620.0), 260.0)]
         {
             let limits = layout::Limits::new(Size::ZERO, window);
+            let kept = std::cell::Cell::new(false);
             let mut element: Element<'_, (), iced::Theme, ()> =
-                card(rows(content_width), Point::new(10.0, 10.0));
+                card(rows(content_width), Point::new(10.0, 10.0), corner, &kept);
             let mut tree = Tree::new(element.as_widget());
             let node = element.as_widget_mut().layout(&mut tree, &(), &limits);
             // The widget's node holds the card; the card is the scroll pane.
@@ -809,7 +842,8 @@ mod tests {
         let mut renderer = ();
         let content: Element<'_, (), iced::Theme, ()> =
             container(space().width(100.0).height(80.0)).width(100.0).height(80.0).into();
-        let element = card(content, Point::new(50.0, 50.0));
+        let kept = std::cell::Cell::new(false);
+        let element = card(content, Point::new(50.0, 50.0), corner, &kept);
         let mut interface =
             UserInterface::build(element, Size::new(400.0, 300.0), Cache::default(), &mut renderer);
         let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));

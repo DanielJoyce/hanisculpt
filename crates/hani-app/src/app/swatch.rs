@@ -38,14 +38,26 @@
 //!
 //! A picture is a few thousand voxels and a few thousand rays, and is
 //! made the first time its brush is drawn and kept by the brush's
-//! settings ([`Preset::key`]) for as long as the application runs. iced
-//! gives every image handle an identity of its own, so making one afresh
+//! settings ([`Preset::key`]), as many as there are brushes in the palette:
+//! those longest not asked for go first, which are the settings a brush had
+//! before it was changed.
+//!
+//! It is made at the pixels the screen has (issue 258), and again when those
+//! change. Running the brush is most of the cost and looking at what it did
+//! is little: 570 ms and 17 ms for the 31 brushes that come with the
+//! application at 72 by 28 pixels, 570 and 44 at the size a tile has at
+//! 200%, measured in the dev profile on the build machine. So the slab is
+//! kept (a quarter of a megabyte, by arithmetic) and only looked at again.
+//! The slab is not made finer for more pixels: a brush smooths and pushes by
+//! the voxel, and would be another brush on a finer one.
+//!
+//! iced gives every image handle an identity of its own, so making one afresh
 //! on every draw would also upload it afresh on every draw.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::{Actions, Compound, Layer};
 use hani_core::brush::stamp::{Placement, StampGesture};
@@ -58,8 +70,8 @@ use super::adding::Kind;
 use super::presets::{Preset, StampOf};
 use super::read_room::ReadRoom;
 
-/// How big a picture is, in pixels, which is also the slab's size in
-/// voxels: a pixel a voxel.
+/// How big the slab in a picture is, in voxels, and the shape of the
+/// picture.
 pub(super) const WIDTH: usize = 72;
 pub(super) const HEIGHT: usize = 28;
 
@@ -431,21 +443,28 @@ fn stroked(preset: &Preset, room: ReadRoom, without: &mut Option<u64>) -> Volume
     volume
 }
 
-/// A slab seen from above with a light on it: `WIDTH` by `HEIGHT` pixels
-/// of red, green, blue and alpha.
-fn seen(volume: &Volume) -> Vec<u8> {
+/// What of a slab its picture is made of.
+fn copied(volume: &Volume) -> FieldRegion {
     let mut region = FieldRegion::new();
     let low = IVec3::new(-2, -2, -DEEP);
     let high = IVec3::new(WIDTH as i32 + 2, HEIGHT as i32 + 2, DEEP);
     volume.snapshot(low, high, &mut region);
+    region
+}
+
+/// A slab seen from above with a light on it: [`size`] of `tall` in pixels
+/// of red, green, blue and alpha.
+fn seen(region: &FieldRegion, tall: usize) -> Vec<u8> {
+    let (columns, rows) = size(tall);
     // From over the top left, as the viewport's own light is.
     let light = Vec3::new(-0.45, -0.6, 0.66).normalize();
     let clay = Vec3::new(0.80, 0.78, 0.76);
     let top = (DEEP - 2) as f32;
-    let mut pixels = Vec::with_capacity(WIDTH * HEIGHT * 4);
-    for row in 0..HEIGHT {
-        for column in 0..WIDTH {
-            let (x, y) = (column as f32 + 0.5, row as f32 + 0.5);
+    let mut pixels = Vec::with_capacity(columns * rows * 4);
+    let across = Vec2::new(WIDTH as f32 / columns as f32, HEIGHT as f32 / rows as f32);
+    for row in 0..rows {
+        for column in 0..columns {
+            let Vec2 { x, y } = Vec2::new(column as f32 + 0.5, row as f32 + 0.5) * across;
             // Down from the top until under the surface, by as far as the
             // field says the surface is, which it never is nearer than.
             let mut z = top;
@@ -477,37 +496,70 @@ fn seen(volume: &Volume) -> Vec<u8> {
     pixels
 }
 
-/// The picture of a brush: `WIDTH` by `HEIGHT` pixels of red, green, blue
-/// and alpha.
-#[cfg(test)]
-pub(super) fn pixels(preset: &Preset, room: ReadRoom) -> Vec<u8> {
-    seen(&stroked(preset, room, &mut None))
+/// How many pixels a picture `tall` pixels high is, across and down: the
+/// slab's shape.
+pub(super) fn size(tall: usize) -> (usize, usize) {
+    ((tall * WIDTH).div_ceil(HEIGHT), tall)
 }
 
-/// A picture kept, and, where its model was left out for want of memory, the
-/// bytes that model was held to.
+/// The picture of a brush, `tall` pixels high.
+#[cfg(test)]
+pub(super) fn pixels(preset: &Preset, room: ReadRoom, tall: usize) -> Vec<u8> {
+    seen(&copied(&stroked(preset, room, &mut None)), tall)
+}
+
+/// A picture kept: the slab after the brush, its picture as last asked for
+/// and how tall that was, and, where its model was left out for want of
+/// memory, the bytes that model was held to.
 struct Picture {
+    slab: FieldRegion,
+    tall: usize,
     handle: Handle,
     without: Option<u64>,
+    /// When it was last asked for, in askings.
+    asked: u64,
 }
 
-/// The picture of a brush, as something to draw: made the first time it
-/// is asked for and kept. See the module documentation. One made without its
-/// model for want of memory is made again once there is more
-/// (`models::ready_to_picture`, issue 824).
-pub(super) fn handle(preset: &Preset, room: ReadRoom) -> Handle {
-    static KEPT: LazyLock<Mutex<HashMap<String, Picture>>> = LazyLock::new(Mutex::default);
+/// The pictures kept, and how many askings there have been.
+type Pictures = (HashMap<String, Picture>, u64);
+
+/// The picture of a brush, `tall` pixels high, as something to draw: made
+/// the first time it is asked for and kept. Asked for at another size, it is
+/// looked at again and the brush not run again. See the module
+/// documentation. One made without its model for want of memory is made
+/// again once there is more (`models::ready_to_picture`, issue 824). `most`
+/// pictures are kept, or this one alone.
+pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) -> Handle {
+    static KEPT: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
+    let drawn = |slab: &FieldRegion| {
+        let (across, down) = size(tall);
+        Handle::from_rgba(across as u32, down as u32, seen(slab, tall))
+    };
     let key = preset.key();
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(found) = kept.get(&key)
+    let (kept, askings) = &mut *kept;
+    *askings += 1;
+    let asked = *askings;
+    if let Some(found) = kept.get_mut(&key)
         && found.without.is_none_or(|limit| !room.is_more_than(limit))
     {
+        found.asked = asked;
+        if found.tall != tall {
+            (found.tall, found.handle) = (tall, drawn(&found.slab));
+        }
         return found.handle.clone();
     }
     let mut without = None;
-    let pixels = seen(&stroked(preset, room, &mut without));
-    let handle = Handle::from_rgba(WIDTH as u32, HEIGHT as u32, pixels);
-    kept.insert(key, Picture { handle: handle.clone(), without });
+    let slab = copied(&stroked(preset, room, &mut without));
+    let handle = drawn(&slab);
+    while kept.len() >= most.max(1)
+        && !kept.contains_key(&key)
+        && let Some(oldest) = kept.iter().min_by_key(|(_, held)| held.asked).map(|(key, _)| key)
+    {
+        let oldest = oldest.clone();
+        kept.remove(&oldest);
+    }
+    kept.insert(key, Picture { slab, tall, handle: handle.clone(), without, asked });
     handle
 }
 
@@ -516,6 +568,20 @@ mod tests {
     use super::super::presets::{Presets, core};
     use super::*;
     use crate::app::read_room::ROOMY;
+
+    /// As many pictures are kept as are asked to be: the one longest not
+    /// asked for goes, and those a palette goes on drawing stay. They were
+    /// kept for every setting a brush ever had.
+    #[test]
+    fn the_picture_longest_not_asked_for_goes() {
+        let of = |place: usize| handle(&core()[place], ROOMY, HEIGHT, 3).id();
+        let first = [of(0), of(1), of(2)];
+        assert_eq!([of(0), of(1), of(2)], first, "three of three were not kept");
+        let _ = of(0);
+        let _ = of(3);
+        assert_eq!((of(0), of(2)), (first[0], first[2]), "a picture asked for since went");
+        assert_ne!(of(1), first[1], "four pictures were kept of three");
+    }
 
     /// How many pixels of two pictures differ by more than a shade.
     fn apart(one: &[u8], other: &[u8]) -> usize {
@@ -531,14 +597,16 @@ mod tests {
     /// same picture, which is the least a picture is for.
     #[test]
     fn every_brush_has_a_picture_of_its_own() {
-        let grounds =
-            [Ground::Flat, Ground::Rippled, Ground::Ridged].map(|ground| seen(&slab(ground)));
+        let grounds = [Ground::Flat, Ground::Rippled, Ground::Ridged]
+            .map(|ground| seen(&copied(&slab(ground)), HEIGHT));
         let [flat, rippled, ridged] = &grounds;
         assert_eq!(flat.len(), WIDTH * HEIGHT * 4);
         assert!(apart(flat, rippled) > WIDTH * HEIGHT / 3, "the rippled slab is not rippled");
         assert!(apart(flat, ridged) > 150, "the ridged slab has no ridge");
-        let pictures: Vec<(&str, Vec<u8>)> =
-            core().iter().map(|preset| (preset.name.as_str(), pixels(preset, ROOMY))).collect();
+        let pictures: Vec<(&str, Vec<u8>)> = core()
+            .iter()
+            .map(|preset| (preset.name.as_str(), pixels(preset, ROOMY, HEIGHT)))
+            .collect();
         for (name, picture) in &pictures {
             assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{name}");
             assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{name} has holes in it");
@@ -660,18 +728,22 @@ mod tests {
     #[test]
     fn a_picture_is_made_once_and_follows_its_brush() {
         let draw = core().iter().find(|preset| preset.name == "Draw").expect("Draw").clone();
-        assert_eq!(pixels(&draw, ROOMY), pixels(&draw, ROOMY), "a picture came out two ways");
         assert_eq!(
-            handle(&draw, ROOMY).id(),
-            handle(&draw, ROOMY).id(),
+            pixels(&draw, ROOMY, HEIGHT),
+            pixels(&draw, ROOMY, HEIGHT),
+            "a picture came out two ways"
+        );
+        assert_eq!(
+            handle(&draw, ROOMY, HEIGHT, 2).id(),
+            handle(&draw, ROOMY, HEIGHT, 2).id(),
             "the picture was made twice"
         );
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
-        assert_eq!(handle(&renamed, ROOMY).id(), handle(&draw, ROOMY).id());
+        assert_eq!(handle(&renamed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
         let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
-        assert_ne!(handle(&changed, ROOMY).id(), handle(&draw, ROOMY).id());
-        assert!(apart(&pixels(&changed, ROOMY), &pixels(&draw, ROOMY)) > 20);
+        assert_ne!(handle(&changed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
+        assert!(apart(&pixels(&changed, ROOMY, HEIGHT), &pixels(&draw, ROOMY, HEIGHT)) > 20);
     }
 
     mod properties {
@@ -702,7 +774,7 @@ mod tests {
             ) {
                 let line = format!("A brush = {}", parts.join(", "));
                 let preset = Presets::parse(&line).list.remove(0);
-                let picture = pixels(&preset, ROOMY);
+                let picture = pixels(&preset, ROOMY, HEIGHT);
                 prop_assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{}", line);
                 prop_assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{}", line);
             }
@@ -722,12 +794,23 @@ mod timing {
     #[test]
     #[ignore = "a measurement, not a claim: run by hand"]
     fn what_the_pictures_cost() {
+        for tall in [24, 36, 48] {
+            let slabs: Vec<FieldRegion> = super::super::presets::core()
+                .iter()
+                .map(|preset| copied(&stroked(preset, ROOMY, &mut None)))
+                .collect();
+            let looked = web_time::Instant::now();
+            for slab in &slabs {
+                std::hint::black_box(seen(slab, tall));
+            }
+            println!("looked at, {tall} high: {:.1} ms", looked.elapsed().as_secs_f64() * 1000.0);
+        }
         let started = web_time::Instant::now();
         let brushes = super::super::presets::core();
         let mut slowest = (0.0_f64, "");
         for preset in brushes {
             let one = web_time::Instant::now();
-            std::hint::black_box(pixels(preset, ROOMY));
+            std::hint::black_box(pixels(preset, ROOMY, HEIGHT));
             let took = one.elapsed().as_secs_f64() * 1000.0;
             if took > slowest.0 {
                 slowest = (took, preset.name.as_str());

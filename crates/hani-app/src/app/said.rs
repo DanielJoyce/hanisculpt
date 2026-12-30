@@ -22,8 +22,8 @@
 //!   cube's menu, and begins nothing;
 //! - a change of what is in hand: the workspace, the tool, the brush (its
 //!   kind, or another brush taken up from the palette, of the same kind or
-//!   not), the part to add, measuring armed or not, a stamp or not, the
-//!   Stroke strip's shape ([`InHand`]);
+//!   not), the part to add, measuring armed or not, a stamp or not, one or
+//!   a row of them, the Stroke strip's shape ([`InHand`]);
 //! - undo and redo, after which what was said is no longer so;
 //! - anything else written to the status line after it, which is then
 //!   no longer what the action said.
@@ -46,8 +46,8 @@
 //!   its asking's would, and one that writes nothing and leaves what is in
 //!   hand changes nothing, so a job that ends while the person does
 //!   something else leaves their last line where it is (issue 488).
-//! - What a drag said as it went, where the moves are taken on the frame
-//!   and not as an action: a stamp too big to press ([`Hani::say`]).
+//! - What long work said as it ended, on the frame and not as an action
+//!   ([`Hani::say`]).
 //!
 //! Never the frame, a wake of the clock, the pointer moving, a pen's
 //! sample, the wheel, or an answer that came back by itself (an update
@@ -73,6 +73,8 @@ pub(super) struct InHand {
     part: Option<Insert>,
     measuring: bool,
     stamping: bool,
+    /// Whether a stamp is laid in a row, whose prompt is another.
+    row: bool,
     /// The Stroke strip's shape: a press draws a line, or lays the brush
     /// (issue 591).
     stroke: Option<crate::sketch::Shape>,
@@ -134,6 +136,7 @@ impl Hani {
             part: self.inserts.what,
             measuring: self.measure.armed,
             stamping: self.stamping(),
+            row: self.studio.stamp_along > 0.0,
             stroke: self.sketch.stroke_shape,
         }
     }
@@ -167,18 +170,10 @@ impl Hani {
     }
 
     /// Write the status line as what an action said, from where the action
-    /// is not a message of its own: a drag's moves, taken on the frame.
+    /// is not a message of its own: long work that ends on the frame.
     pub(super) fn say(&mut self, words: String) {
         self.said.words = Some((words.clone(), self.in_hand()));
         self.status = words;
-    }
-
-    /// What was said with [`Hani::say`] is no longer so: the prompt comes
-    /// back over it.
-    pub(super) fn unsay(&mut self, words: &str) {
-        if self.said.words.as_ref().is_some_and(|(said, _)| said == words) {
-            self.said.words = None;
-        }
     }
 
     /// A press on the model or the view that begins something: the prompt
@@ -191,8 +186,18 @@ impl Hani {
         }
     }
 
+    /// Something is taken up whose prompt says what a press does, a part or
+    /// the measure: the status line is the prompt's until something is said.
+    /// The instruction was written in it as well, and was left there once the
+    /// thing was put away (issue 336).
+    pub(super) fn leave_it_to_the_prompt(&mut self) {
+        self.unsay();
+        self.said.covered = None;
+        self.status.clear();
+    }
+
     /// Undo or redo: what was said of what is undone is no longer so.
-    pub(super) fn unsay_at_a_history_step(&mut self) {
+    pub(super) fn unsay(&mut self) {
         self.said.words = None;
     }
 
