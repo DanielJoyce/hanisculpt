@@ -7902,7 +7902,8 @@ of the first twin round which the model is the same to the bit, so it is worked
 out once for a form that is mirrored, and again for each twin where it is not.
 Whether it is, is found once for a brick and kept while the shape stays as it
 is: by the stroke, of paint, of Smooth and of the mask. **Not met:** 15 to 20 ms
-a stamp at a radius of 100 voxels on such shapes. The next part halves it.
+a stamp at a radius of 100 voxels on such shapes. The next part
+takes it to between a half and two thirds, after the first stamp of a stroke.
 
 **Tried on the way:** the first form asked each voxel by itself and took 109 ms
 on the wall at 48 and 464 at 100, and 1282 on the saw at 100. A cell of the
