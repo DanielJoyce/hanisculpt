@@ -715,6 +715,7 @@ impl Hani {
             crate::ui::tip(
                 checkbox(boxes.metal)
                     .label("Metal")
+                    .style(theme::tick)
                     .on_toggle_maybe(
                         boxes
                             .metal_live
@@ -726,6 +727,7 @@ impl Hani {
             crate::ui::tip(
                 checkbox(boxes.chrome)
                     .label("Chrome")
+                    .style(theme::tick)
                     .on_toggle_maybe(
                         boxes
                             .chrome_live

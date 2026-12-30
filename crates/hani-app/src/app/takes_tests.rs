@@ -1814,3 +1814,32 @@ fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
         }
     }
 }
+
+/// A greyed number says why wherever the pointer rests on it, the field and
+/// the slider with the label, and a live one names its key on the label
+/// alone, clear of the field. On the bar and in the dock's form.
+#[test]
+fn a_greyed_number_says_why_all_over() {
+    if stands_down("a greyed number's reason") {
+        return;
+    }
+    let mut app = app();
+    let covered = |app: &Hani, on: State, inline: bool| {
+        let number = app.radius_number(inline, on).expect("a radius");
+        let mut screen = Screen::of(number);
+        let (words, tips) = (screen.words(), screen.tips());
+        let label = words.iter().find(|(word, _)| word == "Radius").expect("its label").1;
+        let [(said, at)] = &tips[..] else { panic!("not one tip: {tips:?}") };
+        (said.clone(), at.width > label.width + 100.0)
+    };
+    for inline in [true, false] {
+        let (said, all_over) = covered(&app, State::Live, inline);
+        assert!(!all_over, "live, {said:?} covers the field, inline {inline}");
+    }
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    for inline in [true, false] {
+        let (said, all_over) = covered(&app, State::Greyed, inline);
+        assert_eq!(said, app.why_greyed(Greyable::Radius));
+        assert!(all_over, "greyed, its reason is on the label alone, inline {inline}");
+    }
+}

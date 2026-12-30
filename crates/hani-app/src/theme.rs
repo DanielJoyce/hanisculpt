@@ -364,6 +364,20 @@ pub fn tool_button_lit_greyed(
     iced::widget::button::Style { background: Some(Color { a: 0.25, ..ACCENT }.into()), ..greyed }
 }
 
+/// A tick that can be greyed: the toolkit's own, with its label dimmed as
+/// the box is while it takes no press.
+pub fn tick(
+    theme: &iced::Theme,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox;
+    let own = checkbox::primary(theme, status);
+    match status {
+        checkbox::Status::Disabled { .. } => checkbox::Style { text_color: Some(TEXT_MUTE), ..own },
+        _ => own,
+    }
+}
+
 /// A greyed number's bar, in place of its slider (issue 333): the rail in
 /// the hairline, filled to the value in the dim text's grey.
 pub fn greyed_rail(_theme: &iced::Theme) -> iced::widget::progress_bar::Style {

@@ -1156,8 +1156,15 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             greyed,
             on_change,
         } = number;
-        let hover = greyed.or(hover);
-        let greyed = greyed.is_some();
+        let why = greyed;
+        let greyed = why.is_some();
+        // A live number's tip is on its label, clear of the field and the
+        // slider that are being used; a greyed one's reason is on all of it,
+        // as on any other greyed control.
+        let whole = |number: Element<'a, Message>| match why {
+            Some(why) => tip(number, why),
+            None => number,
+        };
         let shown = shown.unwrap_or_else(|| format!("{value:.2}"));
         let draft = drafts.over(at, value).filter(|_| !greyed);
         if draft.is_some() {
@@ -1187,8 +1194,8 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             let colour = if greyed { theme::TEXT_MUTE } else { theme::TEXT_DIM };
             let label = text(label).size(theme::LABEL_SIZE).color(colour);
             match hover {
-                Some(hover) => tip(label, hover),
-                None => label.into(),
+                Some(hover) if !greyed => tip(label, hover),
+                _ => label.into(),
             }
         };
         let length = if inline { Length::Fixed(INLINE_SLIDER) } else { Length::Fill };
@@ -1226,7 +1233,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             if let Some(trailing) = trailing {
                 line = line.push(trailing);
             }
-            return line.into();
+            return whole(line.into());
         }
         let mut top = row![label, Space::new().width(Length::Fill), field]
             .align_y(Alignment::Center)
@@ -1235,9 +1242,9 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             top = top.push(trailing);
         }
         if !with_slider {
-            return top.into();
+            return whole(top.into());
         }
-        column![top, slide].spacing(theme::S1).into()
+        whole(column![top, slide].spacing(theme::S1).into())
     }
 }
 
