@@ -588,9 +588,9 @@ fn what_was_added_has_a_root_and_what_was_not_is_nothing() {
         let united = before.sample_world(point).min(made.sample_world(point));
         assert!(united < -0.9, "{along} voxels off the join the union is at {united}");
     }
-    // And no deeper than its root, which is a voxel and a half.
+    // And as deep as its root, which is a voxel and a half, and no deeper.
     let under = made.sample_world(seat.centre - Vec3::Y * 2.0);
-    assert!(under > 0.0, "two voxels down it is {under}: the root is deeper than it should be");
+    assert!((under - 0.5).abs() < 0.2, "two voxels down it is {under}, and the root ends at 1.5");
 
     let (_, _, nothing) = lift_of(&relief, &[seat], false, Lift::Taken);
     assert_eq!(nothing.brick_count(), 0, "a stud took something out of the ball");
@@ -829,10 +829,54 @@ fn a_piece_is_whole_across_the_faces_of_its_bricks() {
         assert!((over - 0.8).abs() < 1e-4, "{what}: over the top, in the brick above: {over}");
     }
 
-    let ball = |at: Vec3| at.distance(Vec3::splat(15.5)) - 32.0;
-    let made =
-        lifted(&stroke((IVec3::splat(-20), IVec3::splat(52)), |_| OUTSIDE, ball), Lift::Added);
-    assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "a ball added is hollow");
+    for (lift, none) in [(Lift::Added, OUTSIDE), (Lift::Taken, INSIDE)] {
+        let ball = |at: Vec3| lift.sign() * (at.distance(Vec3::splat(15.5)) - 32.0);
+        let made = lifted(&stroke((IVec3::splat(-20), IVec3::splat(52)), |_| none, ball), lift);
+        assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "{lift:?}: a ball is hollow");
+        // And where the brick within is held as one value before and after,
+        // as a field is once it has been made a distance again: what is
+        // drawn is half as steep as one, so that it has to be.
+        let mut drawn = Volume::new(1.0);
+        let (lo, hi) = (IVec3::splat(-20), IVec3::splat(52));
+        if lift == Lift::Taken {
+            let body = |at: Vec3| 0.5 * (at.distance(Vec3::splat(15.5)) - 34.0);
+            drawn.edit_voxels(lo, hi, |_, at, _| body(at).clamp(INSIDE, OUTSIDE));
+            drawn.redistance();
+        }
+        let within = crate::BrickCoord::new(0, 0, 0);
+        assert_eq!(one_value(drawn.brick(within)), Some(none), "{lift:?}: not a tile before");
+        drawn.begin_stroke();
+        drawn.edit_voxels(lo, hi, |_, at, _| (0.5 * ball(at)).clamp(INSIDE, OUTSIDE));
+        drawn.redistance();
+        assert_eq!(one_value(drawn.brick(within)), Some(-none), "{lift:?}: not a tile after");
+        let made = lifted(&drawn, lift);
+        assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "{lift:?}: hollow of tiles");
+    }
+}
+
+/// The band round a piece is whole where it is in bricks the piece itself is
+/// not in: beside its brick across a face, an edge and a corner. A cube a
+/// voxel in from every side of its brick, put where there was
+/// nothing or cut out of what was solid, comes back as it was drawn.
+#[test]
+fn the_band_round_a_piece_is_whole_in_the_bricks_beside_it() {
+    let side = BRICK_DIM as f32;
+    let cube = |at: Vec3| {
+        let out =
+            (at - Vec3::splat(side * 1.5 - 0.5)).abs() - Vec3::splat((side - 1.0) / 2.0 - 0.5);
+        out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
+    };
+    let (lo, hi) = (IVec3::splat(BRICK_DIM as i32 - 4), IVec3::splat(2 * BRICK_DIM as i32 + 3));
+    for (lift, none) in [(Lift::Added, OUTSIDE), (Lift::Taken, INSIDE)] {
+        let made = lifted(&stroke((lo, hi), |_| none, |at| lift.sign() * cube(at)), lift);
+        for at in 0..40 * 40 * 40 {
+            let voxel = lo + IVec3::new(at % 40, at / 40 % 40, at / 1600);
+            let (held, drawn) = (made.sample_voxel(voxel), cube(voxel.as_vec3()));
+            // Less than [`DIFFERS`] of a change is no part of what was added.
+            let off = (held - drawn.clamp(INSIDE, OUTSIDE)).abs();
+            assert!(off <= DIFFERS, "{lift:?} at {voxel}: {held}, and drawn {drawn}");
+        }
+    }
 }
 
 /// The reading at the surface is read the way round that adds where the

@@ -1035,6 +1035,7 @@ impl Hani {
     /// is upstream's stamp, called and not copied. See the module
     /// documentation.
     pub(super) fn stamp_field(&mut self, brush: Brush, stamp: &Stamp) {
+        let widest = brush.radius;
         let brush = self.studio.sized(brush, stamp.pressure);
         // Shift is Smooth, and not the brush in hand with its amounts and
         // the picture across its tip.
@@ -1060,6 +1061,7 @@ impl Hani {
                     pattern: brush.pattern,
                 };
                 if one_layer {
+                    self.studio.layer.up_to(widest);
                     compound.lay_symmetric(
                         volume,
                         stamp,
@@ -2082,6 +2084,25 @@ mod tests {
             narrow * 2 < wide,
             "with size following pressure the stroke moved {narrow} voxels against {wide}"
         );
+    }
+
+    /// A layer is told the whole width of the brush and not of the stamp a
+    /// light touch makes: what a narrow stamp may leave out hangs on how wide
+    /// one after it can be (`Layer::up_to`, issue 565).
+    #[test]
+    fn a_light_touch_tells_its_layer_how_wide_a_hard_one_would_be() {
+        let mut app = app();
+        update(&mut app, Message::Studio(StudioMessage::SizeFromPressureChanged(1.0)));
+        update(&mut app, Message::Studio(StudioMessage::BuildUpToggled(false)));
+        app.tablet.simulate(crate::tablet::PenState {
+            in_proximity: true,
+            pressure: 0.4,
+            eraser: false,
+            tilt: Vec2::ZERO,
+        });
+        stroke(&mut app);
+        assert!(app.studio.layer.bricks() > 0, "the stroke laid no layer");
+        assert_eq!(app.studio.layer.widest(), app.brush.radius);
     }
 
     /// How far the surface under the middle of the viewport is from where a

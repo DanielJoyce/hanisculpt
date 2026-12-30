@@ -732,6 +732,20 @@ mod tests {
         // First order upwind differencing is good to a few tenths of a voxel
         // this far out, and a missing brick is wrong by a half or more.
         assert!(worst < 0.3, "the level's band is off by {worst} voxels somewhere round the ball");
+
+        // And below a brick, which the ball's low poles stop too far from: a
+        // face looking down with its fine band all on one side of a coarse
+        // brick's border and its coarse band on both.
+        for axis in 0..3 {
+            let level = slab(-Vec3::AXES[axis], Vec3::splat(67.0), (40.0, 100.0)).coarsened();
+            for along in 29..=35 {
+                let mut at = IVec3::splat(35);
+                at[axis] = along;
+                let wanted = (33.5 - along as f32).clamp(INSIDE, OUTSIDE);
+                let held = level.sample_voxel(at);
+                assert!((held - wanted).abs() < 0.3, "axis {axis}, {held} at {along}");
+            }
+        }
     }
 
     #[test]

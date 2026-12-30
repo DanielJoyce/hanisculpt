@@ -242,6 +242,20 @@ mod tests {
         volume.mask_mut_unrecorded().collapse();
     }
 
+    /// A soften goes to the mean where the region is full and nowhere where it
+    /// is nought, and between the two to the nearest step of the way.
+    #[test]
+    fn a_soften_goes_all_the_way_under_a_full_region_and_to_the_nearest_step_under_part() {
+        let soften = |from, region, mean| RegionOp::Soften.lay(from, region, mean);
+        for (from, mean) in [(0, 255), (255, 0), (17, 200), (200, 17)] {
+            assert_eq!(soften(from, PROTECTED, mean), mean, "{from} to {mean}, full");
+            assert_eq!(soften(from, 0, mean), from, "{from} to {mean}, nought");
+        }
+        // A fifth of the way, both ways: 0.4 of a step and 0.6 of one.
+        assert_eq!((soften(0, 51, 2), soften(0, 51, 3)), (0, 1));
+        assert_eq!((soften(3, 51, 1), soften(3, 51, 0)), (3, 2));
+    }
+
     const OPS: [RegionOp; 3] = [RegionOp::Add, RegionOp::Erase, RegionOp::Soften];
 
     /// Under either polarity, for the ball's middle is the corner of eight
