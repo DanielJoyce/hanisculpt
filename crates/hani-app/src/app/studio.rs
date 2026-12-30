@@ -449,6 +449,14 @@ fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
     if value.is_nan() { *range.start() } else { value.clamp(*range.start(), *range.end()) }
 }
 
+/// What the picture chosen in a picker is for, which its tips say.
+#[derive(Clone, Copy)]
+enum PictureGoes {
+    AcrossTheTip,
+    /// Set down whole, by Stamp.
+    Pressed,
+}
+
 impl Hani {
     pub(super) fn studio_changed(&mut self, message: StudioMessage) -> Task<Message> {
         // What of it is a workspace's own: Stamp, which Paint has none of,
@@ -597,7 +605,7 @@ impl Hani {
                 }
                 if new && let Err(why) = Presets::write(&self.places, &brush) {
                     let name = crate::files::shown(&brush.name);
-                    refused.push(format!("{name} is kept until the application closes: {why}"));
+                    refused.push(crate::files::not_kept(name, why));
                 }
                 taken.add(&brush);
                 renamed += usize::from(numbered);
@@ -811,9 +819,7 @@ impl Hani {
                 self.status = match (place, done) {
                     (Place::Changed, Ok(())) => format!("{name} is back as it came"),
                     (_, Ok(())) => format!("brush forgotten: {name}"),
-                    (_, Err(why)) => {
-                        format!("brush forgotten until the application closes: {why}")
-                    }
+                    (_, Err(why)) => crate::files::not_kept(format!("{name} forgotten,"), why),
                 };
             }
             _ => {}
@@ -1204,7 +1210,7 @@ impl Hani {
                 .push(
                     amount(
                         "amount.plane",
-                        "Plane, radii proud",
+                        "Plane",
                         -1.0..=1.0,
                         actions.plane,
                         |actions, plane| Actions { plane, ..actions },
@@ -1213,7 +1219,8 @@ impl Hani {
                         "surface".to_string()
                     } else {
                         format!("{:+.2}", actions.plane)
-                    }),
+                    })
+                    .tip("How far above the surface Level's plane is, or below it, in radii of the brush"),
                 )
                 .push(crate::ui::segmented_unless(
                     Side::ALL.map(|side| (side, side.label(), super::tips::side(side))),
@@ -1234,6 +1241,7 @@ impl Hani {
         let palette = self.studio.presets.palette();
         let name = palette.get(place)?.0.name.clone();
         let on = self.key_of_place(place);
+        let (clears, resets) = (self.key_to_clear().is_some(), self.keys_set());
         let keys = (0..super::keys::KEYS).fold(row![].spacing(2), |assembled, key| {
             assembled.push(crate::ui::tip(
                 crate::ui::toggle((key + 1).to_string(), on == Some(key), Message::KeyPut(key))
@@ -1259,6 +1267,22 @@ impl Hani {
                 ]
                 .align_y(iced::Alignment::Center),
                 keys,
+                row![
+                    crate::ui::tip_unless(
+                        crate::ui::button_secondary("Clear", clears.then_some(Message::KeyCleared)),
+                        "Give its key back to the palette's own brush",
+                        (!clears).then_some("It is on no key you gave it"),
+                    ),
+                    crate::ui::tip_unless(
+                        crate::ui::button_secondary(
+                            "Reset all",
+                            resets.then_some(Message::KeysReset),
+                        ),
+                        "Give every key back to the palette's own brushes",
+                        (!resets).then_some("Every key is the palette's own"),
+                    ),
+                ]
+                .spacing(theme::S1),
             ]
             .spacing(theme::S1)
             .into(),
@@ -1551,7 +1575,17 @@ impl Hani {
     /// user's own, three to a row, and a button that adds a picture.
     /// Greyed, each shows which is in hand, takes no press and says why
     /// on hover.
-    fn picture_picker(&self, greyed: Option<&'static str>) -> Element<'_, Message> {
+    fn picture_picker(
+        &self,
+        goes: PictureGoes,
+        greyed: Option<&'static str>,
+    ) -> Element<'_, Message> {
+        let (built_in, own) = match goes {
+            PictureGoes::AcrossTheTip => {
+                ("This picture across the tip", "Your picture across the tip")
+            }
+            PictureGoes::Pressed => ("Press this picture", "Press your picture"),
+        };
         let changed = |message: StudioMessage| greyed.is_none().then_some(Message::Studio(message));
         let mut pictures = column![].spacing(theme::S1);
         for kinds in BuiltIn::ALL.chunks(3) {
@@ -1567,7 +1601,7 @@ impl Hani {
                                 theme::tool_button
                             })
                             .on_press_maybe(changed(StudioMessage::StampChosen(*kind))),
-                        "This picture across the tip",
+                        built_in,
                         greyed,
                     ))
                 }));
@@ -1582,7 +1616,7 @@ impl Hani {
                         .width(Length::Fill)
                         .style(if live { theme::tool_button_active } else { theme::tool_button })
                         .on_press_maybe(changed(StudioMessage::OwnPictureChosen(*name))),
-                    "Your picture across the tip",
+                    own,
                     greyed,
                 ))
             });
@@ -1606,7 +1640,7 @@ impl Hani {
                 .width(Length::Fill)
                 .style(if unkept { theme::tool_button_active } else { theme::tool_button })
                 .on_press_maybe(changed(StudioMessage::StampImageRequested)),
-                "Take in a picture of your own for the tip",
+                "Take in a picture of your own",
                 greyed,
             ))
             .into()
@@ -1640,7 +1674,7 @@ impl Hani {
         )]
         .spacing(theme::S2);
         if tipped {
-            settings = settings.push(self.picture_picker(greyed));
+            settings = settings.push(self.picture_picker(PictureGoes::AcrossTheTip, greyed));
         }
         settings.into()
     }
@@ -1734,17 +1768,18 @@ impl Hani {
             // size: pressed again, the row is put away.
             let along = self.studio.stamp_along > 0.0;
             stamp = stamp
-                .push(self.picture_picker(greyed))
+                .push(self.picture_picker(PictureGoes::Pressed, greyed))
                 .push(
                     crate::ui::number(
                         &self.drafts,
                         "studio.stamp_height",
-                        "Height, of its size",
+                        "Height",
                         self.studio.stamp_height,
                         HEIGHT_RANGE,
                         move |share| changed(StudioMessage::StampHeightChanged(share)),
                     )
                     .step(0.01)
+                    .tip("How tall the stamp is, as a share of its size")
                     .greyed(greyed),
                 )
                 .push(crate::ui::toggle_unless(

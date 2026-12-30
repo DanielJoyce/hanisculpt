@@ -64,27 +64,18 @@ fn read_from(path: Option<&std::path::Path>) -> bool {
         .is_none_or(|(_, value)| value != "false")
 }
 
-/// Remember the answer. A write that fails is dropped: the preference is worth
-/// less than the session, and there is nothing useful to say about a read-only
-/// config directory in the middle of closing a dialog.
-pub fn set_on_startup(show: bool) {
-    if let Some(path) = file() {
-        write_to(&path, show);
-    }
+/// Remember the answer, or say why it could not be.
+pub fn set_on_startup(show: bool) -> Result<(), String> {
+    write_to(file().as_deref(), show)
 }
 
-fn write_to(path: &std::path::Path, show: bool) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(
-        path,
-        format!(
-            "# HaniSculpt welcome screen.\n\
-             # Delete this file to see it again on startup.\n\
-             {KEY} = {show}\n"
-        ),
+fn write_to(path: Option<&std::path::Path>, show: bool) -> Result<(), String> {
+    let text = format!(
+        "# HaniSculpt welcome screen.\n\
+         # Delete this file to see it again on startup.\n\
+         {KEY} = {show}\n"
     );
+    crate::files::keep(path, &text)
 }
 
 #[cfg(test)]
@@ -111,9 +102,9 @@ mod tests {
     fn the_preference_survives_being_written_and_read_back() {
         let folder = Scratch::new("welcome-roundtrip");
         let path = folder.join("welcome");
-        write_to(&path, false);
+        write_to(Some(&path), false).unwrap();
         assert!(!read_from(Some(&path)), "false did not stick");
-        write_to(&path, true);
+        write_to(Some(&path), true).unwrap();
         assert!(read_from(Some(&path)), "true did not stick");
     }
 

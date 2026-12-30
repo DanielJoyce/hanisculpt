@@ -721,10 +721,6 @@ const BARE_NAMES: [&str; 4] = ["write", "rename", "copy", "hard_link"];
 /// Why a bare write stands today.
 #[derive(Debug, Clone, Copy)]
 enum Stands {
-    /// A settings file with a bare writer of its own, not yet on the store:
-    /// of what issue 450 has still to port, those that write with no door.
-    /// A file ported loses its row here.
-    NotYetOnTheStore,
     /// The updater puts a new build where the running one is, by a protocol
     /// of its own (the old set aside, the new moved in, the old put back if
     /// that fails), which `files::Replacement` says it does not do.
@@ -738,26 +734,15 @@ enum Stands {
 
 /// Every file of the application, outside `files` and the tests, that
 /// writes a file with no door, with how many lines of it do and why they
-/// stand. The rows of [`Stands::NotYetOnTheStore`] are the settings files
-/// written bare, and are not all of stage two's list: a settings file
-/// already written through `files::write_replacing` (`palette.rs`,
-/// `app/rack.rs`, `app/presets.rs`, `recent.rs` and others) has no row
-/// here, and is stage two's as well. The count of all of them is in
+/// stand. No settings file does: each not
+/// yet on the store (issue 450) is written through `files::keep` or
+/// `files::write_replacing`, and the count of them is in
 /// `docs/guidelines/settings.md`.
-const BARE_WRITERS: [(&str, usize, Stands); 13] = [
-    ("app/kept_settings.rs", 1, Stands::NotYetOnTheStore),
-    ("app/keys.rs", 1, Stands::NotYetOnTheStore),
-    ("app/lighting.rs", 1, Stands::NotYetOnTheStore),
+const BARE_WRITERS: [(&str, usize, Stands); 4] = [
     ("app/phases.rs", 1, Stands::ALogWrittenAsItGoes),
-    ("app/pooling.rs", 1, Stands::NotYetOnTheStore),
     ("app/replay.rs", 1, Stands::ALogWrittenAsItGoes),
-    ("app/sketching.rs", 1, Stands::NotYetOnTheStore),
     ("crash.rs", 1, Stands::TheCrashReport),
-    ("devices/pen/buttons.rs", 1, Stands::NotYetOnTheStore),
-    ("devices/spacemouse.rs", 1, Stands::NotYetOnTheStore),
-    ("update.rs", 3, Stands::NotYetOnTheStore),
     ("update/apply.rs", 17, Stands::TheUpdater),
-    ("welcome.rs", 1, Stands::NotYetOnTheStore),
 ];
 
 /// The lines of `code` that write a file with no door, or bring a function

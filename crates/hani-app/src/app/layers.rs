@@ -1029,6 +1029,36 @@ mod tests {
         assert_eq!(names(&app), ["Paint", "Layer 2", "Layer 3"]);
     }
 
+    /// A merge and a flatten asked for the moment the unpainted colour
+    /// changed keep the paint as it is seen over the new colour: the films
+    /// waited for the colour to be still, and were kept over the old one.
+    #[test]
+    fn a_merge_at_once_after_a_change_of_the_bare_colour_is_over_the_new_one() {
+        use crate::app::lighting::{LightingMessage, Tint, Unpainted};
+        let kept = |wait: bool, merge: LayersMessage| {
+            // Folders of its own: the colour is kept, and read at a start.
+            let mut app = set_up(crate::app::test_support::app_of_its_own_over(4.0));
+            layers(&mut app, LayersMessage::Added);
+            layers(&mut app, LayersMessage::Blended(1, Blend::Glaze));
+            update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+            update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
+            let colour = LightingMessage::Colour(Tint::Resin, [40, 90, 200]);
+            update(&mut app, Message::Lighting(colour));
+            if wait {
+                app.keep_lighting();
+                update(&mut app, Message::Frame);
+            }
+            layers(&mut app, merge);
+            let volume = app.doc.active_volume();
+            hani_core::testing::painted_cells(volume, volume.display_paint())
+        };
+        for merge in [LayersMessage::MergedDown(1), LayersMessage::Flattened] {
+            let settled = kept(true, merge.clone());
+            assert!(!settled.is_empty());
+            assert!(kept(false, merge.clone()) == settled, "{merge:?} is over the old colour");
+        }
+    }
+
     /// A mask still holds paint back on a layer.
     #[test]
     fn a_mask_holds_paint_off_a_layer() {

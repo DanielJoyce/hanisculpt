@@ -121,9 +121,8 @@ const DOWNLOAD_PREFIX: &str = beta_download!("");
 /// The signed `size` is a *secondary tightening* applied after the signature
 /// verifies. Using the declared size as the only cap would let anyone who can
 /// answer the request make us stream gigabytes into the user's directory before
-/// the digest check fails. `MAX_THUMB_BYTES` in `articles.rs` is the precedent,
-/// and it is the right one precisely because it is a constant the far end
-/// cannot set.
+/// the digest check fails. A constant the far end cannot set is the only cap
+/// it cannot raise.
 const MAX_UPDATE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// The manifest and its signature, as plain release-download URLs rather than
@@ -780,8 +779,6 @@ impl Offer {
 pub enum When {
     /// Never. The packager kill switch also lands here.
     Never,
-    /// Only while the welcome screen is up, alongside the articles.
-    Welcome,
     /// Every launch. **The default**, settled 2026-08-30: it matches what the
     /// old unconditional check did and adds a switch where there was none, and
     /// the person who most needs to hear their build is stale is the one who
@@ -816,7 +813,6 @@ pub fn settings_from(text: &str) -> Settings {
             "check_for_updates" => {
                 settings.when = match value {
                     "never" => When::Never,
-                    "welcome" => When::Welcome,
                     "always" => When::Always,
                     _ => settings.when,
                 }
@@ -847,14 +843,12 @@ pub fn settings() -> Settings {
 pub fn settings_text(settings: &Settings) -> String {
     let when = match settings.when {
         When::Never => "never",
-        When::Welcome => "welcome",
         When::Always => "always",
     };
     let mut text = format!(
         "# HaniSculpt update checks.\n\
-         # never:   do not check at all\n\
-         # welcome: only while the welcome screen is up\n\
-         # always:  every launch (the default)\n\
+         # never:  do not check at all\n\
+         # always: every launch (the default)\n\
          check_for_updates = {when}\n"
     );
     if let Some(build) = settings.skip_build {
@@ -869,17 +863,12 @@ pub fn settings_text(settings: &Settings) -> String {
     text
 }
 
-/// Remember the answer. A write that fails is dropped, like `welcome.rs`: the
-/// preference is worth less than the session, and there is nothing useful to say
-/// about a read-only config directory in the middle of a click.
-pub fn store(settings: &Settings) {
-    let Some(path) = crate::paths::config_file("update.conf") else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(path, settings_text(settings));
+/// Remember the answer, or say why it could not be.
+pub fn store(settings: &Settings) -> Result<(), String> {
+    crate::files::keep(
+        crate::paths::config_file("update.conf").as_deref(),
+        &settings_text(settings),
+    )
 }
 
 /// Parse `update.state`.
@@ -959,10 +948,7 @@ fn record_state_at(
     if let Some(checked) = checked {
         text.push_str(&format!("last_check = {checked}\n"));
     }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(path, text);
+    let _ = crate::files::write_replacing(path, text.as_bytes());
 }
 
 /// Record a successful apply: raise the floor, and remember what was installed.
@@ -996,10 +982,7 @@ pub fn record_applied(seq: u64, key_epoch: u32, build: u64) {
     if let Some(checked) = keep("last_check") {
         text.push_str(&format!("last_check = {checked}\n"));
     }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(path, text);
+    let _ = crate::files::write_replacing(&path, text.as_bytes());
 }
 
 /// Note that a check succeeded, for freshness only.
@@ -1023,7 +1006,6 @@ pub fn outcome_line() -> String {
     let settings = settings();
     let when = match settings.when {
         When::Never => "off",
-        When::Welcome => "with the welcome screen",
         When::Always => "on",
     };
     let installed = installed_build()
@@ -1986,7 +1968,7 @@ mod tests {
     /// control to fail.
     #[test]
     fn the_update_preference_survives_a_round_trip_through_its_own_file_format() {
-        for when in [When::Never, When::Welcome, When::Always] {
+        for when in [When::Never, When::Always] {
             let written = Settings { when, skip_build: None };
             let read_back = settings_from(&settings_text(&written));
             assert_eq!(read_back.when, when, "{when:?} did not survive");
@@ -2369,7 +2351,6 @@ mod tests {
     fn the_settings_default_to_checking_always_and_survive_a_broken_file() {
         assert_eq!(Settings::default().when, When::Always, "settled 2026-08-30");
         assert_eq!(settings_from("check_for_updates = never").when, When::Never);
-        assert_eq!(settings_from("check_for_updates = welcome").when, When::Welcome);
         assert_eq!(settings_from("check_for_updates = always").when, When::Always);
         // An unreadable value keeps the default rather than refusing to launch:
         // this is the user's own file, not attacker bytes.

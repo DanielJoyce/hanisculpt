@@ -932,7 +932,7 @@ mod tests {
             at in prop::array::uniform3(20.0_f32..44.0),
             drag in prop::array::uniform3(-20.0_f32..20.0),
             // Where the mask goes from free to protected, and how steeply.
-            edge in prop::option::of((16.0_f32..48.0, 0.02_f32..1.0)),
+            edge in prop::option::of((16.0_f32..48.0, crate::testing::float_in(0.02..1.0))),
         ) {
             let mut volume = Volume::new(1.0);
             if let Some((edge, slope)) = edge {

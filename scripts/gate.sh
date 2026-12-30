@@ -12,7 +12,7 @@
 #                                   only those whose name holds a NAME, with
 #                                   nothing built that has none of them
 #
-# Steps: dashes guides reach cost changelog draft fmt clippy wasm core gpu app release
+# Steps: dashes guides floats reach cost changelog draft fmt clippy wasm core gpu app release
 #
 # The gate before a merge is CI, green on the commit that is merged. Before a
 # pull request and on a further commit it is `--tests`, with the modules
@@ -39,9 +39,9 @@
 # HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
 # Other worktrees build and test beside it in the other places. A test
 # step that begins with nothing beside it is not held to a share. The dashes,
-# guides, reach, cost, changelog, draft and fmt steps build nothing and take none, so
-# `scripts/gate.sh dashes guides reach fmt` never waits behind another
-# worktree's build.
+# guides, floats, reach, cost, changelog, draft and fmt steps build nothing
+# and take none, so `scripts/gate.sh dashes guides reach fmt` never waits
+# behind another worktree's build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
 # checkout's last gate is kept, passed or failed: the next gate of the same
@@ -74,15 +74,18 @@
 # skips (`hani_gpu::testing::no_adapter`, issue 483). Until then the gpu step
 # ran with `--nocapture` and failed when a test printed "skipping the ...
 # test", which covered the renderer's tests and not the application's. A
-# test step (core, gpu, app) also fails when no test passed. And the gpu
-# step fails when no test of `tests/offscreen.rs` passed: the library's tests
-# passing say nothing of the render tests, which could be gone or all
-# ignored.
+# test step (core, gpu, app) also fails when no test of a crate it runs
+# passed. And the gpu step fails when no test of `tests/offscreen.rs` passed:
+# the library's tests passing say nothing of the render tests, which could be
+# gone or all ignored.
 #
 # The test steps run `cargo nextest run` (.config/nextest.toml), a process
 # for each test, as CI does. Which tests a log says ran, and how each ended,
 # is read by `scripts/gate_names.py --ran`, the one reader of nextest's lines;
-# the counts are its summary line's.
+# the counts are its summary line's. The app step runs `hani-evdev` with the
+# application, which alone uses it: three tests, and no gate ran them until
+# issue 619. `crates_of` below says which crates a step tests, and the reach
+# step fails for a crate of the workspace that is in none.
 #
 # A step that uses cargo fails when cargo does not say that it finished, and
 # the gate fails when a step it was to run has no result: that a step gave no
@@ -96,6 +99,10 @@
 # The dashes step is `scripts/no-dashes.sh`: no text file of the checkout
 # outside `assets/` holds an em-dash or an en-dash, or an HTML entity that
 # draws one (issue 530). It needs no cargo either.
+#
+# The floats step is `scripts/float_ranges_test.py`: no property test draws a
+# float from a range that proptest's own sampler fails on (issue 550), and the
+# scan that says so sees each way such a range is written.
 #
 # The reach step is `scripts/gate_reach_test.py`: the rule of `--changed`
 # answers a table of cases as it should, and its rows name the files outside
@@ -121,12 +128,21 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # `gate_reach.py` reads these two lines. The first are the steps that build
 # nothing: they take no place, and every gate but one of named steps runs them.
-free_steps="dashes guides reach cost changelog draft fmt"
+free_steps="dashes guides floats reach cost changelog draft fmt"
 build_steps="clippy wasm core gpu app release"
 all_steps="$free_steps $build_steps"
-# With --tests, the options that build only the binaries of a crate with a
-# test of a name, by the crate's step.
-declare -A binaries=()
+# The crates whose tests each step runs (`gate_reach_test.py` reads these too).
+declare -A crates_of=(
+    [core]="hani-core"
+    [gpu]="hani-gpu"
+    [app]="hani-app hani-evdev"
+)
+# The packages each step asks nextest for; with --tests, those with a test of
+# a name alone, and the options that build only the binaries it is in.
+declare -A packages=()
+for step in "${!crates_of[@]}"; do
+    packages[$step]="-p ${crates_of[$step]// / -p }"
+done
 
 # What gate_reach.py says of the tree as it stands: sets reach_steps,
 # reach_against, reach_why, reach_at, reach_tree and reach_touched. If it
@@ -184,18 +200,21 @@ case "${1:-}" in
         chosen=yes
         # Without an answer, all of what is reached is built.
         if named=$(python3 scripts/gate_names.py "${wanted[@]}"); then
+            packages=()
             while IFS=$'\t' read -r crate options; do
-                [ -z "$crate" ] || binaries[${crate#hani-}]=$options
+                for step in "${!crates_of[@]}"; do
+                    case " ${crates_of[$step]} " in
+                        *" $crate "*) packages[$step]="${packages[$step]:+${packages[$step]} }-p $crate $options" ;;
+                    esac
+                done
             done <<<"$named"
-        else
-            binaries=([core]="" [gpu]="" [app]="")
         fi
         steps=""
         nameless=""
         for step in ${reach_steps% release}; do
             case "$step" in
                 core | gpu | app)
-                    if [ -z "${binaries[$step]+known}" ]; then
+                    if [ -z "${packages[$step]:-}" ]; then
                         nameless="$nameless $step"
                         continue
                     fi
@@ -325,9 +344,9 @@ ran_in() {
     python3 scripts/gate_names.py --ran "$@"
 }
 
-# Whether a log says a test passed, and of one binary if it is named.
+# Whether a log says a test passed of a binary, or of any of a crate.
 passed_in() {
-    ran_in "$1" | binary=${2:-} awk -F'\t' '$1 == "PASS" && (ENVIRON["binary"] == "" || $2 == ENVIRON["binary"]) { ran = 1 }
+    ran_in "$1" | of=$2 awk -F'\t' '$1 == "PASS" && ($2 == ENVIRON["of"] || index($2, ENVIRON["of"] "::") == 1) { ran = 1 }
         END { exit !ran }'
 }
 
@@ -365,12 +384,15 @@ run() {
     esac
     case "$step" in
         core | gpu | app)
-            if [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! passed_in "$log"; then
-                status=1
-                note="$note (no test passed)"
-            fi
+            local crate
+            for crate in ${crates_of[$step]}; do
+                if [ ${#wanted[@]} -eq 0 ] && [ "$status" -eq 0 ] && ! passed_in "$log" "$crate"; then
+                    status=1
+                    note="$note (no test of $crate passed)"
+                fi
+            done
             local unread
-            unread=$(python3 scripts/gate_names.py --unread "hani-$step" "$log" | paste -sd' ') || unread="its log"
+            unread=$(python3 scripts/gate_names.py --unread "$log" | paste -sd' ') || unread="its log"
             if [ -n "$unread" ]; then
                 status=1
                 note="$note (scripts/gate_names.py did not read $unread)"
@@ -394,10 +416,11 @@ for step in $steps; do
         *" $step "*) ;;
         *) take_a_place; share_or_all ;;
     esac
-    # shellcheck disable=SC2086 # the options of a crate's binaries are words
+    # shellcheck disable=SC2086 # the packages and their options are words
     case "$step" in
         dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
+        floats) run floats python3 scripts/float_ranges_test.py ;;
         reach) run reach python3 scripts/gate_reach_test.py ;;
         cost) run cost python3 scripts/test_cost_test.py ;;
         changelog) run changelog python3 scripts/changelog_test.py ;;
@@ -405,7 +428,7 @@ for step in $steps; do
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
-        core | gpu | app) run "$step" "$serial" nextest run -p "hani-$step" ${binaries[$step]:-} ${wanted[@]+-- "${wanted[@]}"} ;;
+        core | gpu | app) run "$step" "$serial" nextest run ${packages[$step]} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
 done

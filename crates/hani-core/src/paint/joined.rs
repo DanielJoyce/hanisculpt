@@ -232,7 +232,7 @@ impl Volume {
         let stack = self.layer_stack();
         let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
         let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
-        let fields = put_together(&metas, &fields, true, told).unwrap_or_default();
+        let fields = put_together(&metas, &fields, true, self.bare(), told).unwrap_or_default();
         Kind::FLAT
             .into_iter()
             .zip(fields)

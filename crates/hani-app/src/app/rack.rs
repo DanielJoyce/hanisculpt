@@ -825,7 +825,7 @@ impl Hani {
         let said = self.painting.rack.unkept.take();
         match kept {
             Err(why) => {
-                self.status = format!("the racks were not saved: {why}");
+                self.status = crate::files::not_kept("the racks", why);
                 self.painting.rack.unkept = Some(self.status.clone());
             }
             Ok(()) if said.is_some_and(|said| said == self.status) => self.status.clear(),
