@@ -5098,6 +5098,17 @@ The engine's tests also cost more than they did in the morning: 458 to 470 s on 
 model at five o'clock, 495 with pull request 849. That is tests added, and
 not a slower runner.
 
+Later that day pull request 858 went red with all its tests passing: the
+application's 1,374 s of 1,326 on an EPYC 9V74, and one test 37.3 s of its 36. That
+test is `the_newest_work_is_what_is_in_a_file`, sixteen random runs of saves. Most
+of it was `hani_core::testing::field_digest`, 87 ms for a ball of 35 mm
+(measured with a clock round it on the build machine), which hashed the field a
+byte at a time and is asked for by some 250 lines of tests. It takes two voxels a
+step now, and the test makes its two files once in place of once a run. On the
+build machine the test's processor time (`time`, the load about 8 to 15) went
+from about 38 s, the mean of four, to 17 to 18.5 s, three runs. No case is
+dropped, and no cap is changed.
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared

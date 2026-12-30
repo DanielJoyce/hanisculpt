@@ -181,13 +181,18 @@ impl Hani {
             crate::ui::number(
                 &self.drafts,
                 "add.lift",
-                if what.is_cable() { "Held off, of its radius" } else { "Held off, of its size" },
+                "Held off",
                 state.lift,
                 LIFT_RANGE,
                 |lift| Message::Add(AddMessage::LiftChanged(lift)),
             )
             .step(0.05)
             .shown(format!("{:+.2}", state.lift))
+            .tip(if what.is_cable() {
+                "How far above the surface it is held, or below it, as a share of its radius"
+            } else {
+                "How far above the surface it is held, or below it, as a share of its size"
+            })
             .into(),
         ]
     }

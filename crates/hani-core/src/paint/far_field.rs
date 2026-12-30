@@ -1838,6 +1838,35 @@ mod tests {
         }
     }
 
+    /// Of two points as near a node as each other the first has it, from the
+    /// moment they are put on nodes: the other is on no node after that, and
+    /// so is nowhere in the flood.
+    #[test]
+    fn a_node_between_two_points_is_given_the_first() {
+        let blocks = Blocks::of(vec![IVec3::ZERO]);
+        let (spacing, node) = (0.5, IVec3::splat(3));
+        for off in Vec3::AXES.map(|axis| axis * 0.125) {
+            let seeds =
+                [off, -off].map(|off| Seed { at: node.as_vec3() * spacing + off, normal: Vec3::X });
+            let nearest = flood(&blocks, &seeds, spacing, 8);
+            assert!(nearest[0].iter().all(|number| *number == 0), "{off}: {nearest:?}");
+        }
+    }
+
+    /// Points are told apart by their number however many there are: past
+    /// 2^24, where a number is no longer a float of its own, too. A ball of
+    /// 41 mm at a voxel of 0.05 has as many (arithmetic).
+    #[test]
+    fn a_point_s_number_is_kept_however_many_there_are() {
+        for most in [0, 1 << 23, 1 << 24, 1 << 25, 1 << 30] {
+            for number in most..most + 5 {
+                assert_eq!(number_of(order_of(number)), number);
+                assert!(order_of(number) < order_of(number + 1), "{number} and the next");
+            }
+        }
+        assert_eq!(number_of(f32::INFINITY), NONE);
+    }
+
     /// A chunk's margin is asked the same whichever way it is asked: of the
     /// chunks themselves, or of the places one could be in.
     #[test]

@@ -334,6 +334,22 @@ mod tests {
         }
     }
 
+    /// Every primitive, as big as the one added beside a ball and where it
+    /// would go, is a closed mesh. The cube beside a 10 mm ball has a face
+    /// on the last voxel of a brick, and was open along the bricks' edges.
+    #[test]
+    fn a_shape_added_beside_a_ball_is_watertight() {
+        for radius in [5.0, 10.0, 25.0] {
+            let mut ball = Volume::new(0.25);
+            ball.seed_sphere(Vec3::ZERO, radius);
+            let (centre, half) = placement(&Document::from_volume(ball), 25.0);
+            for kind in PrimitiveKind::ALL {
+                let (_, report) = build(kind, 0.25, centre, half).export_mesh();
+                assert!(report.is_printable(), "{radius} {kind:?}: {}", report.summary());
+            }
+        }
+    }
+
     /// A solid primitive must allocate only its shell, and its middle must be a
     /// uniform tile rather than nothing.
     ///

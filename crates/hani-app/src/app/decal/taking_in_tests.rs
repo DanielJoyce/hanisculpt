@@ -93,7 +93,7 @@ fn a_copy_that_fails_is_said() {
 
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
     drop(app.update(Message::Decal(DecalMessage::TakenIn(Some(Ok(taken))))));
-    assert!(app.status.starts_with("took in Wolf, not kept: Wolf.png: "), "{}", app.status);
+    assert!(app.status.starts_with("Wolf not kept: Wolf.png: "), "{}", app.status);
     assert_eq!(app.painting.decal.held().name, "Wolf");
 }
 

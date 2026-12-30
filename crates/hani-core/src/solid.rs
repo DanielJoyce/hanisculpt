@@ -1059,6 +1059,48 @@ mod tests {
         assert!(differing > 30, "only {differing} of the joins changed the ball at all");
     }
 
+    /// What a block of voxels is said to be is true of each of its voxels: a
+    /// far block's are all out of the solid's reach, and a sunk one's all past
+    /// the end of the band. Of the steepest solid there may be, faced along the
+    /// block's diagonal, and slid a fiftieth of a voxel at a time so that some
+    /// block's nearest corner is only just out of it.
+    #[test]
+    fn what_a_block_is_said_to_be_is_true_of_every_voxel_of_it() {
+        struct Slope(f32);
+        impl Solid for Slope {
+            fn distance(&self, point: Vec3) -> f32 {
+                (point.element_sum() / 3.0_f32.sqrt() - self.0) * STEEPEST
+            }
+            fn bounds(&self) -> (Vec3, Vec3) {
+                (Vec3::ZERO, Vec3::splat(BRICK_DIM as f32 - 1.0))
+            }
+        }
+        const REACH: f32 = 4.0;
+        let (lo, hi) = (IVec3::ZERO, IVec3::splat(BRICK_DIM as i32 - 1));
+        let mut said = [0; 2];
+        for step in 0..100 {
+            let solid = Slope(25.0 + step as f32 * 0.02);
+            let blocks = Blocks::of(&solid, 1.0, REACH, lo, hi);
+            for index in 0..(BLOCKS * BLOCKS * BLOCKS) as i32 {
+                let across = BLOCKS as i32;
+                let block =
+                    IVec3::new(index % across, index / across % across, index / (across * across));
+                // The steepest way is the diagonal, so these two of its
+                // voxels are the nearest and the furthest.
+                let low = block << BLOCK_SHIFT;
+                let nearest = solid.distance(low.as_vec3());
+                let furthest = solid.distance((low + (BLOCK as i32 - 1)).as_vec3());
+                match blocks.class(block) {
+                    FAR => assert!(nearest >= REACH - 1.0e-3, "{block} is far, and {nearest} off"),
+                    SUNK => assert!(furthest <= INSIDE + 1.0e-3, "{block} is sunk, at {furthest}"),
+                    _ => continue,
+                }
+                said[usize::from(blocks.class(block) == SUNK)] += 1;
+            }
+        }
+        assert!(said[0] > 1000 && said[1] > 1000, "far and sunk: {said:?}");
+    }
+
     /// A join taken a slab of its box at a time is the join taken whole, to
     /// the bit, with the same undo: slabs a voxel deep, a few deep and
     /// deeper than a brick, every form, added and cut, soft and hard.
