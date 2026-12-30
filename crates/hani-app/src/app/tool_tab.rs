@@ -203,6 +203,7 @@ impl Hani {
             let scale = takes.scale_with_model.on.dock;
             let checkbox = iced::widget::checkbox(self.dynamic_radius)
                 .label("scale with model")
+                .style(theme::tick)
                 .text_size(theme::LABEL_SIZE);
             block
                 .push(match scale.drawn() {

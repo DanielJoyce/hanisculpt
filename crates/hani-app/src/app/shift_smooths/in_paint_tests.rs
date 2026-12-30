@@ -169,7 +169,7 @@ fn under_shift_the_smooth_touch_is_in_hand() {
         update(&mut app, Message::PaintTouchChosen(touch));
         let aside = app.tool_in_hand();
         keys(&mut app, true);
-        assert_eq!(app.tool_in_hand(), ToolInHand::PaintStroke, "{touch:?}");
+        assert_eq!(app.tool_in_hand(), ToolInHand::PaintStroke { laid: false }, "{touch:?}");
         keys(&mut app, false);
         assert_eq!(app.tool_in_hand(), aside, "{touch:?} after Shift");
     }

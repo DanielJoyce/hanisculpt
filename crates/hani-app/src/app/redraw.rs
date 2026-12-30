@@ -280,8 +280,8 @@ impl Hani {
     /// **Each source must move on once it has woken the window**: the crash
     /// net begun (none is due while it is written), and then heard of or put
     /// off (`last_autosave`, `last_activity`), the lights kept (`changed`
-    /// cleared), a close that waits for a save offered, and then answerable
-    /// (`app/close_waits.rs`), a sculpt to open again tried (`app/resume.rs`),
+    /// cleared), the card of what waits for a save up, and then answerable
+    /// (`app/save_waits.rs`), a sculpt to open again tried (`app/resume.rs`),
     /// a lit row gone out (only rows still to come count), a
     /// picture settled (then a frame's to ask for). The clock does not ring
     /// twice for one deadline (`app/clock.rs`, `rung`), so a source that
@@ -312,7 +312,7 @@ impl Hani {
             self.autosave_due(),
             self.lighting_kept_at(),
             settling,
-            self.close_offered_at(),
+            self.offer_due_at(),
             self.resume_due(),
         ]
         .into_iter()
@@ -370,7 +370,7 @@ impl Hani {
         let autosaved = self.maybe_autosave();
         self.phases.leave(timed);
         self.keep_lighting_when_still();
-        self.offer_to_close(Instant::now());
+        self.offer_to_go_on(Instant::now());
         self.go_on_with_the_resume(Instant::now());
         autosaved
     }

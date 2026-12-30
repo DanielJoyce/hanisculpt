@@ -497,6 +497,18 @@ impl Material {
         }
     }
 
+    /// The one flat colour nearest to it, sRGB: what a film over the bare
+    /// surface is seen over, and what an export gives a surface nobody
+    /// painted.
+    pub fn colour(self) -> [u8; 3] {
+        match self {
+            Material::Clay => hani_core::paint::srgb(matcap::BASE.to_array()),
+            Material::Polystyrene(rgb) | Material::Resin(rgb) => rgb,
+            Material::GreenStuff => GREEN_STUFF,
+            Material::Pewter => PEWTER,
+        }
+    }
+
     /// The surface it is.
     pub fn surface(self) -> Surface {
         let linear = |rgb: [u8; 3]| Vec3::from(hani_core::paint::linear(rgb));
@@ -796,6 +808,18 @@ pub fn shade(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// A material's one flat colour is the colour of its surface, and the
+    /// clay's is the one a body starts with.
+    #[test]
+    fn a_materials_colour_is_its_surfaces() {
+        assert_eq!(Material::Clay.colour(), hani_core::paint::layers::CLAY);
+        for material in Material::ALL {
+            let surface = material.surface();
+            let lit = if surface.metal > 0.0 { surface.f0 } else { surface.key };
+            assert_eq!(material.colour(), hani_core::paint::srgb(lit.to_array()), "{material:?}");
+        }
+    }
 
     /// A light fixed in the world is where the view matrix turns it: from
     /// the upper left of the world, seen by a camera that has gone a quarter

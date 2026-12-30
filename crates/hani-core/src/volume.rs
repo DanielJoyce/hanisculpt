@@ -416,6 +416,16 @@ impl Freedom<'_> {
         self.slab.fill().map(|byte| mask::free(mask::resolved(byte, self.inverted)))
     }
 
+    /// [`Freedom::uniform`], with a brick that holds all its voxels read
+    /// through for whether they are one value. For a cut, which is made once
+    /// and does for a brick that is wholly free or wholly protected what it
+    /// does for no other (issue 394). **Not for a brush**: that asks for each
+    /// brick at every stamp, and would read 32 KB to be told no.
+    pub(crate) fn uniform_read_through(&self) -> Option<f32> {
+        let byte = self.slab.fill_read_through()?;
+        Some(mask::free(mask::resolved(byte, self.inverted)))
+    }
+
     /// The factor for one voxel of a brick that carries detail.
     #[inline]
     pub(crate) fn at(&self, index: usize) -> f32 {
@@ -680,6 +690,9 @@ pub struct Volume {
     pub(crate) pooling: f32,
     /// How far it reaches round a recess. See `paint/occlusion.rs`.
     pub(crate) pooling_reach: f32,
+    /// The colour of the surface nobody painted, sRGB: what a film is seen
+    /// over there.
+    bare: [u8; 3],
     /// The form at coarser scales, kept for paint that reads the shape. See
     /// `paint/ball.rs`. Derived: never saved, never in an undo entry.
     relief: crate::paint::ball::ReliefCache,
@@ -749,6 +762,7 @@ impl Volume {
             drift: crate::paint::drift::Drift::default(),
             pooling: crate::paint::occlusion::POOLING,
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
+            bare: crate::paint::layers::CLAY,
             relief: crate::paint::ball::ReliefCache::default(),
             field_generation: first_generation(),
             strokes_begun: 0,
@@ -773,6 +787,7 @@ impl Volume {
         let Volume {
             pooling,
             pooling_reach,
+            bare,
             // Brought by the road, where the voxels go.
             bricks: _,
             mask: _,
@@ -799,6 +814,7 @@ impl Volume {
         let mut made = Volume::new(voxel_size);
         made.pooling = *pooling;
         made.pooling_reach = *pooling_reach;
+        made.bare = *bare;
         made
     }
 
@@ -973,7 +989,7 @@ impl Volume {
                 let crease = |voxel: IVec3| {
                     relief.as_ref().map_or(0.0, |relief| this.crease_with(relief, voxel))
                 };
-                this.layers.put_together(*coord, &this.paint, *voxels, composed, crease);
+                this.layers.put_together(*coord, &this.paint, *voxels, composed, this.bare, crease);
             });
         }
         for (coord, _, composed) in bricks {
@@ -984,6 +1000,23 @@ impl Volume {
     /// Whether a shown layer pools by the shape of the surface.
     pub(crate) fn layers_read_the_shape(&self) -> bool {
         !self.layers.is_plain() && self.layers.reads_the_shape()
+    }
+
+    /// The colour of the surface nobody painted, sRGB.
+    pub fn bare(&self) -> [u8; 3] {
+        self.bare
+    }
+
+    /// The unpainted surface is this colour, sRGB: a stack with a blend that
+    /// reads what is under it is put together again over it.
+    pub fn set_bare(&mut self, bare: [u8; 3]) {
+        if bare == self.bare {
+            return;
+        }
+        self.bare = bare;
+        if !self.layers.is_plain() && self.layers.reads_the_ground() {
+            self.restack();
+        }
     }
 
     /// Put the whole stack together again. See [`Self::set_pooling`].
@@ -1266,7 +1299,7 @@ impl Volume {
         &mut self,
         index: usize,
     ) -> Result<crate::paint::layers::Merged, crate::paint::layers::MergeRefused> {
-        let merged = self.layers.merge_down(index, &mut self.paint);
+        let merged = self.layers.merge_down(index, &mut self.paint, self.bare);
         self.layers_changed();
         merged
     }
@@ -1277,7 +1310,7 @@ impl Volume {
     #[debug_requires(self.layers_may_change())]
     pub fn flatten_layers(&mut self) -> Result<(), crate::paint::flatten::TooManyLayers> {
         self.layers_changed();
-        let flattened = self.layers.flatten(&mut self.paint);
+        let flattened = self.layers.flatten(&mut self.paint, self.bare);
         self.layers_changed();
         flattened
     }

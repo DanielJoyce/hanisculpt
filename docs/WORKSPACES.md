@@ -165,18 +165,19 @@ out there is in `app/in_browser.rs`, one function, and in
 | `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |
 | `filaments.conf` | the filament slots | a name, a colour and a material a slot | FILAMENTS, Print's Export tab |
 | `spacemouse.conf` | the SpaceMouse's settings | SPACEMOUSE's controls | SPACEMOUSE, Preferences |
-| `keys.conf` | the brush on each number key | a palette tile right-clicked, then a key | the palette, Sculpt's Brushes tab and Transform's Parts tab |
+| `keys.conf` | the brush on each number key | a palette tile right-clicked, then a key, *Clear* or *Reset all* | the palette, Sculpt's Brushes tab and Transform's Parts tab |
 | `lighting.conf` | the lit preset, the lights and global light of each preset changed, and the unpainted material | the presets, LIGHTING's other controls and its *Reset*; UNPAINTED MATERIAL's controls and its *Reset* | LIGHTING and UNPAINTED MATERIAL, the Scene tab; View, Lighting opens LIGHTING |
 | `rack.conf` | which rack is in hand | the rack's choice | RACK, Paint's Paints tab |
 | `decal-slots.conf` | the colours given to the slots of the decals that come with the application | a slot's swatch, *Reset* | TOUCH with the Decal touch chosen, Paint's Tool tab |
-| `recent` | the files opened lately | *Clear recent files* | the File menu |
+| `recent` | the files opened lately | the cross on a row, and *Clear recent files* | the File menu |
 
 That is every file the application writes to the settings directory.
 What it writes to the data directory is the user's own work, each made
 and unmade where it is used: the brushes (`brushes/`, the brush studio's
 save and remove), the racks (`racks/`, RACK's *New rack*, *Delete rack*
 and its name), the pictures and maps taken in (`library/`) and the decals
-taken in (`decals/`, with their slots beside them). The state directory
+taken in (`decals/`, with their slots beside them, and `decals.taken`, the
+list of which files there are its own copies). The state directory
 holds what the application keeps for itself (the autosave, the update's
 record, a crash report), which is no setting.
 
@@ -348,7 +349,7 @@ Not done in U1:
   No key: Ctrl and comma already hides the active body. (It held the
   printer and the slicer for a time, which are Print's since piece 5 of
   issue 270; what it holds now is in "Where everything is now" above.)
-- **Keyboard shortcuts** (Help menu, or `?`): every key and held modifier
+- **Keyboard shortcuts** (Help menu): every key and held modifier
   on one card, in two columns. The cheat sheet at the foot of the panel
   went, and so did every caption that said what a key or a modifier does.
 - **Captions out**, the rest of them: what ctrl does, S and U, the
@@ -514,8 +515,8 @@ Not done in U4:
 - The `b` palette at the pointer shows the open workspace's groups; in
   Paint and Print it shows Sculpt's.
 - Each workspace's scroll position is not kept.
-- Tab cannot be seen working under Xvfb, which passes no keys; it is
-  tested through the key message.
+- Tab was not seen working on a screen; it is tested through the key
+  message.
 
 ### U5: drawn curves, and paint under a sculpt stroke
 

@@ -187,11 +187,19 @@ enum PictureOf {
     Kept(Hash),
 }
 
-/// The pictures kept, one a model, each with the pixels it was made at.
-type Pictures = HashMap<PictureOf, ((u32, u32), Handle)>;
+/// A picture kept, one a model, with what it was made at: its pixels, and
+/// the memory ceiling, as a model kept as a project may be past another
+/// (`app/ceiling.rs`).
+struct Kept {
+    size: (u32, u32),
+    ceiling: u64,
+    handle: Handle,
+}
+
+type Pictures = HashMap<PictureOf, Kept>;
 
 fn pictures() -> std::sync::MutexGuard<'static, Pictures> {
-    static PICTURES: LazyLock<Mutex<Pictures>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    static PICTURES: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
     PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -216,7 +224,11 @@ fn drawn(model: Model, room: ReadRoom, (width, height): (u32, u32)) -> Option<Ve
 
 /// A model's picture at `size` in pixels, drawn the first time it is wanted
 /// and kept for the session by what the model is made of. One wanted at
-/// another size takes the place of the one kept.
+/// another size takes the place of the one kept. A kept model's is drawn again
+/// when the memory ceiling has changed too, so that one the ceiling refuses to
+/// set down shows no picture, and shows it once the ceiling is raised (issue
+/// 607). One there was no room for is asked for again
+/// (`models::ready_to_picture`).
 fn picture(model: Model, room: ReadRoom, size: (u32, u32)) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
@@ -224,13 +236,15 @@ fn picture(model: Model, room: ReadRoom, size: (u32, u32)) -> Option<Handle> {
             PictureOf::Kept(library::library().find(library::Kind::Shape, name)?.hash)
         }
     };
-    if let Some((at, handle)) = pictures().get(&key)
-        && *at == size
+    let ceiling = room.ceiling();
+    if let Some(kept) = pictures().get(&key)
+        && kept.size == size
+        && (matches!(key, PictureOf::BuiltIn(_)) || kept.ceiling == ceiling)
     {
-        return Some(handle.clone());
+        return Some(kept.handle.clone());
     }
     let handle = Handle::from_rgba(size.0, size.1, drawn(model, room, size)?);
-    pictures().insert(key, (size, handle.clone()));
+    pictures().insert(key, Kept { size, ceiling, handle: handle.clone() });
     Some(handle)
 }
 
@@ -335,7 +349,7 @@ impl Hani {
         }
         self.status = match written {
             Ok(()) => format!("insert brush made: {name}"),
-            Err(why) => format!("insert brush made until the application closes: {why}"),
+            Err(why) => crate::files::not_kept(&name, why),
         };
     }
 
@@ -380,7 +394,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(insert_of(model))));
         self.status = match written {
             Ok(()) => format!("{} added to {name}", model.label()),
-            Err(why) => format!("{} added to {name}, {why}", model.label()),
+            Err(why) => format!("{} added to {name}; {why}", model.label()),
         };
     }
 
@@ -406,7 +420,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(next.map_or(Insert::Nothing, insert_of))));
         self.status = match written {
             Ok(()) => format!("{} taken out of {name}", model.label()),
-            Err(why) => format!("{} taken out of {name}, {why}", model.label()),
+            Err(why) => format!("{} taken out of {name}; {why}", model.label()),
         };
         Ok(())
     }
@@ -439,7 +453,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(insert_of(renamed))));
         self.status = match written {
             Ok(()) => format!("{} is called {} now", from.as_str(), to.as_str()),
-            Err(why) => format!("{} is called {} now, {why}", from.as_str(), to.as_str()),
+            Err(why) => format!("{} is called {} now; {why}", from.as_str(), to.as_str()),
         };
         Ok(())
     }
@@ -453,15 +467,15 @@ impl Hani {
         };
         let palette = self.studio.presets.palette();
         let Some(kept) = palette.iter().find(|(preset, _)| preset.name == group.name) else {
-            return Err(format!("but {} is not on the palette any more", group.name));
+            return Err(format!("{} is not on the palette any more", group.name));
         };
         let preset = Preset { models: group.models.clone(), ..kept.0.clone() }.settled();
         drop(palette);
         if !self.studio.presets.put(preset.clone()) {
-            return Err("but there is no room to keep the brush".to_string());
+            return Err("there is no room to keep the brush".to_string());
         }
         Presets::write(&self.places, &preset)
-            .map_err(|why| format!("kept until the application closes: {why}"))
+            .map_err(|why| crate::files::not_kept(&group.name, why))
     }
 
     /// A model's picture, at the pixels it has on its button.

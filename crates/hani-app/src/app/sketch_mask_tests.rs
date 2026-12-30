@@ -23,6 +23,7 @@ use super::sketch_cut_tests::{
     dense, down_the_ball_at, facing_point_at, judged, on_the_cube, pixels, under_the_surface_seen,
     v,
 };
+use super::takes::why;
 use super::test_support::*;
 use super::*;
 use crate::message::{SketchMessage, Workspace};
@@ -748,11 +749,20 @@ fn the_mask_s_shapes_work_in_paint() {
 #[test]
 fn the_mask_s_flip_is_not_kept_and_through_greys_as_the_cut_s() {
     let mut app = mask_armed(Some(Shape::Line));
+    // The cut's own shape is no Line, and its Flip is off: the reasons are
+    // the mask's.
+    update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
+    let said = |app: &Hani| {
+        let greyed = crate::ui::greyed_tips_drawn_by(|| app.mask_sketch_bar());
+        greyed.into_iter().map(|greyed| greyed.why).collect::<Vec<_>>()
+    };
     assert!(!app.mask_through_is_live(), "Through is live for a Line");
+    assert_eq!(said(&app), [why::A_LINE_GOES_THROUGH]);
     update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand))));
     assert!(app.mask_through_is_live(), "Through is greyed for Freehand");
     update(&mut app, Message::Sketch(SketchMessage::MaskFlip(true)));
     assert!(!app.mask_through_is_live(), "Through is live with Flip on");
+    assert_eq!(said(&app), [why::THE_OUTSIDE_GOES_THROUGH]);
     update(&mut app, Message::ToolChanged(Tool::Sculpt));
     update(&mut app, Message::ToolChanged(Tool::Mask));
     assert!(!app.sketch.mask_flip, "Flip outlived the mask");

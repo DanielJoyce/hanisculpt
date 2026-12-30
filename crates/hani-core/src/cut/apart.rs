@@ -109,9 +109,10 @@ impl TakenApart {
         self.parts.len()
     }
 
-    /// What they hold, by the measure of [`Document::totals`].
-    pub fn resident_bytes(&self) -> usize {
-        self.parts.iter().map(|(_, volume)| volume.stats().resident_bytes).sum()
+    /// What they add to what a document is charged
+    /// ([`crate::project::charged_body`]).
+    pub fn charged(&self) -> u64 {
+        self.parts.iter().map(|(_, volume)| crate::project::charged_body(volume).total()).sum()
     }
 
     /// The same with every brick meshed, with creases or without, or as it is
