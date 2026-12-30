@@ -272,12 +272,17 @@ impl Ready {
         Ok(())
     }
 
-    /// Whether both go to one file: by one name, or by a link to the other.
+    /// Whether both go to one file: by one name, but for its case, which some
+    /// disks do not tell apart, or by a link.
     pub fn goes_where(&self, other: &Ready) -> bool {
+        super::place::go_to_one_file(self.goes_to(), other.goes_to())
+    }
+
+    fn goes_to(&self) -> &Path {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.target == other.target;
+        return &self.target;
         #[cfg(target_arch = "wasm32")]
-        return self.inner.name == other.inner.name;
+        return Path::new(&self.inner.name);
     }
 
     /// Put it in place of the old file, and sync the folder. In a browser, hand

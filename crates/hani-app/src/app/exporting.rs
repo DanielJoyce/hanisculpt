@@ -24,9 +24,9 @@
 //! to be stopped any more. What can be seen to be in the way of any file is
 //! looked for just before it. A disk that refuses one all the same, once others
 //! are in their places, leaves some new and some not, and the status line names
-//! the one and says which are which. So of two exports to one file the later is what is
-//! there: the second does not begin until the first is over or has lost its
-//! right to the place.
+//! the one and says which are which. So of two exports to one file the later is
+//! what is there: the second does not begin until the first is over or has lost
+//! its right to the place.
 //!
 //! # What waits for it
 //!

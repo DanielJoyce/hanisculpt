@@ -669,17 +669,57 @@ fn what_names_the_others_is_put_in_place_last() {
 }
 
 /// Two files of one export that would go to one place, the one over the other,
-/// are refused, and what is there stays: the model given its materials' name.
+/// are refused, and what is there stays: the model given its materials' name, in
+/// any case, as some disks have one file by both.
 #[test]
 fn two_files_of_an_export_do_not_go_to_one_place() {
-    let folder = Scratch::new("export-one-place");
     let mut app = painted_bodies();
-    let path = folder.join("model.mtl");
-    std::fs::write(&path, b"older").expect("an older file");
-    let older = files_in(&folder);
-    export_to(&mut app, ExportFormat::Textured, &path);
-    assert!(app.status.ends_with("another file of the export goes there"), "{}", app.status);
-    assert!(files_in(&folder) == older, "a file was put in place");
+    for name in ["model.mtl", "model.MTL"] {
+        let folder = Scratch::new("export-one-place");
+        let path = folder.join(name);
+        std::fs::write(&path, b"older").expect("an older file");
+        let older = files_in(&folder);
+        export_to(&mut app, ExportFormat::Textured, &path);
+        assert!(app.status.ends_with("another file of the export goes there"), "{}", app.status);
+        assert!(files_in(&folder) == older, "{name}: a file was put in place");
+    }
+}
+
+/// Nor by a link, however it says where it goes.
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_put_two_files_of_an_export_in_one_place() {
+    let mut app = painted_bodies();
+    for through in ["", "out", "linked"] {
+        let folder = Scratch::new("export-one-place-linked");
+        let out = folder.join("out");
+        std::fs::create_dir(&out).expect("a folder");
+        std::os::unix::fs::symlink("out", folder.join("linked")).expect("a link to it");
+        std::fs::write(out.join("model.obj"), b"older").expect("an older file");
+        let whole = folder.join(through).join("model.obj");
+        let to = if through.is_empty() { Path::new("model.obj") } else { &whole };
+        std::os::unix::fs::symlink(to, out.join("model.mtl")).expect("a link");
+        let older = files_in(&out);
+        export_to(&mut app, ExportFormat::Textured, &out.join("model.obj"));
+        assert!(app.status.ends_with("another file of the export goes there"), "{}", app.status);
+        assert!(files_in(&out) == older, "{to:?}: a file was put in place");
+    }
+}
+
+/// A picture that cannot be written is the file that is named, and not the
+/// model: here it is a link into a folder that is not there.
+#[cfg(unix)]
+#[test]
+fn a_picture_that_cannot_be_written_is_named() {
+    let format = ExportFormat::Textured;
+    let mut app = painted_bodies();
+    let folder = Scratch::new("export-picture-refused");
+    std::os::unix::fs::symlink("gone/model_2.png", folder.join("model_2.png")).expect("a link");
+    export_to(&mut app, format, &target(&folder, format));
+    assert!(app.status.starts_with("could not write "), "{}", app.status);
+    assert!(app.status.contains("model_2.png: "), "{}", app.status);
+    let there: Vec<_> = files_in(&folder).into_keys().collect();
+    assert_eq!(there, ["model_2.png"]);
 }
 
 /// Stopped, a file is not begun, and one that is begun goes no further.
