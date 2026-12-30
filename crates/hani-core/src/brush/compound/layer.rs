@@ -61,14 +61,23 @@
 //! **What "one layer" can and cannot promise of a line.** A brush that
 //! dwells leaves the field the same to the bit: each voxel is what the one
 //! stamp that covered it best made of it. Dabs set down over the same
-//! ground in another order do too, but for the voxels two stamps weigh
-//! alike: within [`MORE`] the first to come keeps the voxel, and in
-//! another order the first is another stamp. None at a brush of 12 voxels
-//! on the tests' fixture for Draw and Smooth; a review's probe (pull
-//! request 383) counted 128 voxels of Draw at 24, by 0.026 of one at most,
-//! and clay, whose every dab has a plane of its own, 8 at 12. Not chased:
-//! issue 384. A line walked back over itself is one
-//! layer too, no taller anywhere, but not to the bit: a step of the line
+//! ground in another order do too: a dab has a voxel when it gives it more, by
+//! however little, and of two that give it alike to the bit the one that moves it
+//! further has it ([`goes_before`]). The first to come had it, for as long as
+//! the next gave no more than [`MORE`] over it, and at a brush of 36 on the
+//! tests' ball of 30, where two dabs face 2.4 radians apart, that was 2.39 voxels
+//! one way or the other (issue 384). A smoothing is the same to 0.00001 of a
+//! voxel (measured), its blur adding the same numbers up in another order, for
+//! as long as the dabs are of one size. Where the pen sets the size of a brush
+//! that smooths it is not the same: the blur is as wide as the stamp it is made
+//! with, so the last to change a spot says how far it is smoothed from (1.35
+//! voxels at most for Draw with half a smooth at 36, by the pen from 0.4 of that).
+//! That is of dabs that go one way, as a stroke's all do: one that takes away
+//! leaves out what is empty already and does not say what it would have given
+//! it (`brush/skip.rs`), and so one that adds could have it after.
+//!
+//! A line walked back over itself is one layer too, no taller anywhere, but
+//! not to the bit: a step of the line
 //! is measured across the way its LATER end faces, and walked the other
 //! way that is the other end. On a surface that curves the two differ by
 //! the turn of the surface between two stamps, and a few voxels at the
@@ -147,10 +156,9 @@
 //! was laid where anything was and the field only where nothing was, and a
 //! voxel is written from what was laid on it. So a stamp that gives
 //! nothing more changes nothing, to the bit, and takes neither step two nor
-//! a copy; and dabs set down in any order smooth the same, wherever what
-//! they lay and how far each voxel's smoothing goes are the same. Those
-//! are the plain layer's to keep, and it keeps them but for the voxels two
-//! stamps weigh alike (above).
+//! a copy; and dabs of one size set down in any order smooth the same,
+//! wherever what they lay and how far each voxel's smoothing goes are the
+//! same. Those are the plain layer's to keep, and it keeps them (above).
 //!
 //! Built first: what was laid written back into the field, over the box
 //! the smoothing is made in, for the blur to read. A review found what
@@ -214,15 +222,16 @@ pub const MOST_OFFSET_VOXELS: f32 = 2.0;
 /// of its middle, with room for a curved surface to fall away under it.
 const REACH: f32 = std::f32::consts::SQRT_2;
 
-/// By how much a stamp has to give a voxel more than it has been given
-/// before it writes it, as a share of all a stamp can give.
+/// By how much a stamp of a line has to give a voxel more than it has been
+/// given before it writes it, as a share of all a stamp can give.
 ///
 /// Not nothing, because a second pass over the same ground does not give
 /// exactly what the first did: the same step of the line walked the other
 /// way finds each voxel's foot on it a rounding apart. Without this a
 /// pass that gives nothing more rewrote a scatter of voxels by the last
 /// bit of their values, which is no harm to the surface and a whole
-/// undo record's worth of bricks marked changed.
+/// undo record's worth of bricks marked changed. A dab set down again gives
+/// what it did to the bit, and needs none.
 const MORE: f32 = 1.0e-4;
 
 /// How near the axis of the brush a pinch may read from, as a share of how
@@ -545,6 +554,16 @@ fn smoothing_share(amount: f32, shape: f32) -> f32 {
     (amount * LAYER_STAMPS).clamp(0.0, 1.0) * (1.0 - rest * rest)
 }
 
+/// Whether of two dabs that weigh a voxel alike the first has it and not the
+/// second, each given as what it lays there and how much of the way its
+/// smoothing goes: the one that moves it further from what it held `before` the
+/// stroke. Past that something fixed, so that no two that differ go before each
+/// other and the order the dabs came in is never asked.
+fn goes_before(one: (f32, f32), other: (f32, f32), before: f32) -> bool {
+    let key = |(laid, share): (f32, f32)| [(laid - before).abs(), -laid, share];
+    key(one) > key(other)
+}
+
 /// The point of the step from `from` to `to` that is nearest `point`.
 #[inline]
 fn nearest_on(from: Vec3, to: Vec3, point: Vec3) -> Vec3 {
@@ -673,6 +692,7 @@ impl Compound {
         let near_last = layer.last[which].filter(|last| last.distance(centre) < radius * 2.0);
         let came_from = near_last.filter(|last| layer.line && *last != centre);
         layer.last[which] = Some(centre);
+        let line = layer.line;
 
         let pinch_turn = match direction {
             BrushDirection::Subtract if actions.only_pinches() => -1.0,
@@ -810,11 +830,12 @@ impl Compound {
                 // it was before the stroke.
                 let place = covering.place(voxel);
                 let most = covering.slot(place);
-                if weight <= f32::from_bits(most.load(RELAXED)) + MORE {
+                let given = f32::from_bits(most.load(RELAXED));
+                if if line { weight <= given + MORE } else { weight < given } {
                     return value;
                 }
-                most.store(weight.to_bits(), RELAXED);
-                let mut held = region.get(voxel);
+                let before = region.get(voxel);
+                let mut held = before;
 
                 if actions.push != 0.0 || actions.pinch != 0.0 || actions.gather != 0.0 {
                     let mut from = position;
@@ -871,12 +892,24 @@ impl Compound {
                     };
                     held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
                 }
+                held = held.clamp(INSIDE, OUTSIDE);
+                // The mask comes in once, as it does to what was laid.
+                let share = if smooths {
+                    smoothing_share(gain * actions.smooth, patterned / gain) * free
+                } else {
+                    0.0
+                };
+                // Two dabs that give it alike, to the bit.
+                if weight == given {
+                    let kept = if smooths { covering.laid(voxel) } else { Some((value, 0.0)) };
+                    if kept.is_some_and(|kept| !goes_before((held, share), kept, before)) {
+                        return value;
+                    }
+                }
+                most.store(weight.to_bits(), RELAXED);
                 // What a brush that smooths has laid here, kept: the field
                 // will hold the smoothing of it.
                 if smooths {
-                    held = held.clamp(INSIDE, OUTSIDE);
-                    // The mask comes in once, as it does to what was laid.
-                    let share = smoothing_share(gain * actions.smooth, patterned / gain) * free;
                     covering.lay(place, held, share);
                 }
                 held
@@ -1564,16 +1597,13 @@ mod tests {
     }
 
     /// A layer's smoothing is made from what was laid and from nothing
-    /// else, so where dabs in another order lay the same, as they do at
-    /// this brush of 12, they smooth the same to the bit; a mirrored stroke
-    /// is its mirror image as near as the blur's cells let it be, and a
-    /// mask lets through what it lets through of the layer. At a brush of
-    /// 24 the layers laid are not the same (a voxel two stamps weigh alike
-    /// is the first's), and the review's probe has Smooth 0.00058 of a
-    /// voxel apart and a push that smooths 0.0127. Found by a review of the
-    /// first of this: the blur read a margin past the box that what was
-    /// laid had been written back to, and nine dabs of Smooth set down
-    /// backwards differed at 3150 voxels.
+    /// else, so where dabs in another order lay the same they smooth the
+    /// same, to the bit at this brush of 12; a mirrored stroke is its mirror
+    /// image as near as the blur's cells let it be, and a mask lets through
+    /// what it lets through of the layer. Found by a review of the first of
+    /// this: the blur read a margin past the box that what was laid had been
+    /// written back to, and nine dabs of Smooth set down backwards differed
+    /// at 3150 voxels.
     #[test]
     fn a_layers_smoothing_does_not_hang_on_the_order_of_its_dabs() {
         let radius = 12.0;
@@ -1592,24 +1622,10 @@ mod tests {
         let forward: Vec<usize> = (0..9).collect();
         let backward: Vec<usize> = (0..9).rev().collect();
         let shuffled = [4, 0, 7, 2, 8, 1, 5, 3, 6];
-        // How many voxels of two fields differ, and by how much at most.
-        let differ = |one: &Volume, other: &Volume| {
-            let (mut count, mut most) = (0, 0.0_f32);
-            for z in 10..90 {
-                for y in 40..100 {
-                    for x in 10..90 {
-                        let voxel = IVec3::new(x, y, z);
-                        let apart = (one.sample_voxel(voxel) - other.sample_voxel(voxel)).abs();
-                        count += usize::from(apart != 0.0);
-                        most = most.max(apart);
-                    }
-                }
-            }
-            (count, most)
-        };
         for (name, compound) in [
             ("Smooth", brush(Actions::SMOOTH, radius, 0.33)),
             ("Draw that smooths", brush(Actions { smooth: 0.5, ..Actions::DRAW }, radius, 0.5)),
+            ("Clay that smooths", brush(Actions { smooth: 1.0, ..Actions::CLAY }, radius, 0.3)),
         ] {
             let first = dabbed(&compound, &forward);
             // Control: it smoothed.
@@ -1617,20 +1633,6 @@ mod tests {
             assert_same_field(&first, &dabbed(&compound, &backward), "dabs forwards and backwards");
             assert_same_field(&first, &dabbed(&compound, &shuffled), "dabs in order and shuffled");
         }
-        // Clay's dabs are not the same layer in another order to begin
-        // with: a few voxels two dabs weigh alike go to whichever came
-        // first, and their planes differ. Its smoothing adds nothing to
-        // that but the blur of it.
-        let clay = |smooth: f32| brush(Actions { smooth, ..Actions::CLAY }, radius, 0.3);
-        let plain = differ(&dabbed(&clay(0.0), &forward), &dabbed(&clay(0.0), &backward));
-        let smoothed = differ(&dabbed(&clay(1.0), &forward), &dabbed(&clay(1.0), &backward));
-        // Measured: 8 voxels by 0.022 of one at most, and smoothed 3966
-        // by 0.020.
-        assert!(
-            smoothed.1 <= plain.1 + 0.01,
-            "clay's dabs differ by {plain:?}, smoothed {smoothed:?}"
-        );
-
         // Mirrored across X, close enough to the plane that the two sides'
         // boxes overlap: the field is its own mirror image to a hundredth
         // of a voxel. Measured: 0.0024, where a layer with no
@@ -1798,6 +1800,135 @@ mod tests {
             ) {
                 let profile = Profile { shape, plateau };
                 is_laid_once_in_reach(actions, profile, radius, strength, subtract, stamps)?;
+            }
+        }
+
+        /// How many voxels of a stroke of dabs differ, and by how much at most,
+        /// from the same dabs in the order `keys` sorts them into. Each dab has
+        /// the brush it is laid with, whose size a pen may have set.
+        fn apart_in_another_order(
+            symmetry: Symmetry,
+            dabs: &[(Compound, Stamp)],
+            keys: &[u32],
+        ) -> (usize, f32) {
+            let dabbed = |order: &[usize]| {
+                let mut volume = knobbed();
+                volume.edit_mask(IVec3::new(50, 0, 0), IVec3::splat(100), |_, _, _| 90);
+                let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+                volume.begin_stroke();
+                layer.begin(false);
+                for index in order {
+                    let (compound, stamp) = &dabs[*index];
+                    compound.lay_symmetric(
+                        &mut volume,
+                        stamp,
+                        None,
+                        symmetry,
+                        CENTRE,
+                        &mut layer,
+                        &mut scratch,
+                    );
+                }
+                volume.end_stroke();
+                volume
+            };
+            let first: Vec<usize> = (0..dabs.len()).collect();
+            let mut other = first.clone();
+            other.sort_by_key(|index| keys[*index]);
+            crate::testing::voxels_that_differ(&dabbed(&first), &dabbed(&other))
+        }
+
+        /// Of two dabs that weigh a voxel alike and differ in anything, one
+        /// goes before the other and not the other way about, whichever of the
+        /// two things laid it is that they differ in; and one that differs in
+        /// nothing does not go before itself.
+        #[test]
+        fn of_two_dabs_that_differ_one_goes_before_the_other() {
+            let before = 0.5;
+            let laid = [-1.5, 0.5, 1.0, 2.5];
+            let all: Vec<(f32, f32)> =
+                laid.iter().flat_map(|laid| [0.0, 0.25, 1.0].map(|share| (*laid, share))).collect();
+            for one in &all {
+                for other in &all {
+                    let ways =
+                        [goes_before(*one, *other, before), goes_before(*other, *one, before)];
+                    let wanted = usize::from(one != other);
+                    let went = ways.iter().filter(|way| **way).count();
+                    assert_eq!(went, wanted, "{one:?} and {other:?}: {ways:?}");
+                }
+            }
+        }
+
+        /// Nine dabs over the ball from side to side, forwards and backwards
+        /// (issue 384). At a brush of 36, which is wider than the ball, the
+        /// first and the last give a voxel at its side the same to the bit and
+        /// face 2.4 radians apart: it was 2.39 voxels one way or the other.
+        #[test]
+        fn dabs_forwards_and_backwards_are_one_layer() {
+            for (name, actions, strength) in
+                [("Draw", Actions::DRAW, 0.5), ("Clay", Actions::CLAY, 0.3)]
+            {
+                for radius in [12.0, 24.0, 36.0] {
+                    let compound = brush(actions, radius, strength);
+                    let dabs: Vec<_> =
+                        path(radius, 9).into_iter().map(|at| (compound, stamp(at))).collect();
+                    let keys: Vec<u32> = (0..9).rev().collect();
+                    let apart = apart_in_another_order(Symmetry::OFF, &dabs, &keys);
+                    assert_eq!(apart, (0, 0.0), "{name} at {radius}");
+                }
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(12))]
+
+            /// Dabs set down in any order are the same layer (issue 384):
+            /// whatever the brush is made of, wherever they are, whichever way
+            /// the stroke goes and however hard each is pressed, over ground half
+            /// of which is masked, and mirrored; and, for a brush that does not
+            /// smooth, whatever size the pen gives each. To the bit, but for a
+            /// smoothing, whose blur adds the same numbers up in another order:
+            /// 0.00001 of a voxel is the most that was measured.
+            #[test]
+            fn dabs_in_any_order_are_one_layer(
+                actions in actions(),
+                smooths in any::<bool>(),
+                shape in prop::sample::select(Shape::ALL.to_vec()),
+                plateau in prop_oneof![Just(0.0_f32), 0.0_f32..0.9],
+                radius in prop::sample::select(vec![12.0_f32, 24.0, 36.0]),
+                strength in float_in(0.05..=1.0),
+                subtract in any::<bool>(),
+                mirrored in any::<bool>(),
+                dabs in prop::collection::vec(
+                    (-1.0_f32..1.0, -1.0_f32..1.0, 1_u8..4, any::<u32>()),
+                    2..7,
+                ),
+            ) {
+                let actions =
+                    Actions { smooth: if smooths { actions.smooth } else { 0.0 }, ..actions };
+                let profile = Profile { shape, plateau };
+                let compound = Compound { profile, ..brush(actions, radius, strength) };
+                let direction =
+                    if subtract { BrushDirection::Subtract } else { BrushDirection::Add };
+                let laid: Vec<(Compound, Stamp)> = (dabs.iter())
+                    .map(|(x, z, pressure, _)| {
+                        let pressure = f32::from(*pressure) / 3.0;
+                        let at = stamp(Vec3::new(*x, 1.0, *z).normalize());
+                        // A smoothing reads as far as the stamp it is made with.
+                        let sized = if actions.smooth == 0.0 { pressure } else { 1.0 };
+                        (
+                            Compound { radius: radius * sized, ..compound },
+                            Stamp { direction, pressure, ..at },
+                        )
+                    })
+                    .collect();
+                let keys: Vec<u32> = dabs.iter().map(|dab| dab.3).collect();
+                let symmetry = Symmetry::OFF.with_axis(crate::brush::MirrorAxis::X, mirrored);
+                let (count, most) = apart_in_another_order(symmetry, &laid, &keys);
+                if actions.smooth == 0.0 {
+                    prop_assert_eq!(count, 0, "{} voxels, {} at most", count, most);
+                }
+                prop_assert!(most < 1.0e-4, "{} voxels, {} at most", count, most);
             }
         }
 
