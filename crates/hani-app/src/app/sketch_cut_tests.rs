@@ -106,14 +106,14 @@ pub(super) fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
 /// (`lost`, of `plain`).
 #[derive(Debug, Default)]
 pub(super) struct Agreement {
-    left: usize,
-    shaded: usize,
-    lost: usize,
+    pub(super) left: usize,
+    pub(super) shaded: usize,
+    pub(super) lost: usize,
     plain: usize,
     /// Those the line surely shades ([`surely_shaded`]), judged or not, and
     /// how many of them the layer shaded.
     surely: usize,
-    of_surely: usize,
+    pub(super) of_surely: usize,
 }
 
 /// `path` drawn with the cut and released, in `app` as it is: what was

@@ -194,9 +194,10 @@ impl SeenCache {
         self.owe(false);
     }
 
-    /// Whether the last drawing of a closed sketch left points under its
-    /// shading unlooked at, so that it showed the line alone: frames are
-    /// asked for until it is finished (`Why::Look`).
+    /// Whether the last drawing of a sketch left points under its shading
+    /// unlooked at, so that a closed line was shown alone, and an open one with
+    /// what the mask spares: frames are asked for until it is finished
+    /// (`Why::Look`).
     pub(super) fn owed(&self) -> bool {
         self.owed.load(Ordering::Relaxed)
     }
@@ -465,12 +466,13 @@ impl Hani {
     }
 
     /// Look at the points of `window` not yet looked at, the first surface
-    /// of `volumes` under each, on every core, [`LOOK_PIECE`] at a time for
+    /// of `bodies` under each, on every core, [`LOOK_PIECE`] at a time for
     /// as long as the frame has (`Sketching::look_budget`, counted from
-    /// `began`), and at least one piece. Whether the shading can be drawn in this frame: every
-    /// point of the window looked at, and, with a budget, no more than half
-    /// of it spent on the look, for the shading costs a few milliseconds
-    /// more (`docs/PERFORMANCE.md`); else the frame after draws it.
+    /// `began`), and at least one piece. Whether the shading can be drawn in
+    /// this frame: every point of the window looked at, and, with a budget, no
+    /// more than half of it spent on the look, for the shading costs a few
+    /// milliseconds more (`docs/PERFORMANCE.md`); else the frame after draws
+    /// it.
     fn look(
         &self,
         seen: &mut Seen,

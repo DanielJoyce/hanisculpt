@@ -7851,7 +7851,8 @@ the frames from the view's rest to the shading.
 
 With Mirror X on, whose twin is now shaded with the line, a move at 4K is 5.6
 and 6.7 ms (worst 7.6 and 9.1), where with the twin's line alone it was 22.3
-and 20.8. No frame of any row after was over 20 ms.
+and 20.8. No frame of any row after was over 20 ms. (On one thread, with
+Mirror X, 1 of 1,710 frames of the look was, at 24.3 ms, in a later run.)
 
 - **The move** was the tracing, which made a list for every cell of the grid,
   nearly all of which no edge is in, and copies of the whole grid; and the
@@ -7869,6 +7870,14 @@ and 20.8. No frame of any row after was over 20 ms.
   not. They are now the same call (`RayBody`), which is engine work every
   caller shares. The box is the exact one: with the box the pick keeps, which
   may be a brick larger all round, the same rows were 20 and 168 to 182 frames.
+
+**Not done:** a ray that skims a wall for its whole length goes on at the least
+step, a quarter of a voxel, and no longer gives up after 512 of them. 256 such
+rays along 4,000 voxels were 157 ms on one thread in the test profile, against
+5.3 with the old bound (measured in the review of pull request 865). A wall
+seen exactly edge on can so take one frame of the look past 20 ms. Looking 64
+rays at a time and not 256 would hold that to a quarter, and was dropped: the
+shading landed in 28 to 48 in a hundred more frames (no mirror, load about 3).
 
 On one thread, which is what the browser has, the shading lands in about 0.7
 to 5.5 s at 60 frames a second (arithmetic from the frames). It was not run in

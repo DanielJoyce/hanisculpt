@@ -25,7 +25,7 @@
 use super::redraw::Why;
 use super::sketch_cut_tests::{
     Drawn, armed_as, c_drawn, closed_loop_cut_as_shaded, closed_loop_cut_as_shaded_in, cut_armed,
-    the_review_s_u,
+    shaded_and_cut_of, the_review_s_u, under_the_surface_seen,
 };
 use super::test_support::*;
 use super::*;
@@ -289,6 +289,28 @@ fn the_twin_of_a_closed_loop_is_cut_as_shaded() {
         armed_as(&mut app, how);
         update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
         closed_loop_cut_as_shaded_in(app, "a loop and its twin", &path, how).unwrap();
+    }
+}
+
+/// And in an orthographic view from above: the twin across Z, and the copies
+/// of a turn.
+#[test]
+fn the_twin_across_z_and_the_copies_of_a_turn_are_cut_as_shaded() {
+    let how = Drawn { flip: false, through: true, orthographic: true };
+    let path = circle(middle() + Vec2::new(90.0, 60.0), 30.0);
+    let across_z = Message::SymmetryAxisToggled(MirrorAxis::Z);
+    for symmetry in [across_z, Message::Radial(RadialMessage::Copies(5.0))] {
+        let case = format!("{symmetry:?}");
+        let mut app = cut_armed(Shape::Freehand);
+        app.camera.pitch += 0.9;
+        app.publish_camera();
+        armed_as(&mut app, how);
+        update(&mut app, symmetry);
+        let points = under_the_surface_seen(&app);
+        let (_, agreement, app) = shaded_and_cut_of(app, &path, &points);
+        let said = format!("{case}: {agreement:?} ({})", app.status);
+        assert!(agreement.left == 0 && agreement.lost == 0, "{said}");
+        assert!(agreement.shaded > agreement.of_surely, "only the loop was shaded: {said}");
     }
 }
 
@@ -830,10 +852,13 @@ fn the_look_s_budget_counts_what_the_shading_did_before_it() {
     let line = app.sketch_drawing().expect("the line went down").line;
     let (sweep, _) = app.closed_cutter(&line, false, true).expect("a cutter");
     app.sketch.seen.forget();
-    let budget = std::time::Duration::from_secs(60);
+    let budget = std::time::Duration::from_millis(20);
     app.sketch.look_budget = Some(budget);
-    let spent = web_time::Instant::now().checked_sub(budget).expect("a minute since the start");
-    let shaded = app.over_what_is_seen(&[sweep], spent, |_, _, _| Vec::new());
+    let began = web_time::Instant::now();
+    while began.elapsed() < budget {
+        std::hint::spin_loop();
+    }
+    let shaded = app.over_what_is_seen(&[sweep], began, |_, _, _| Vec::new());
     assert!(shaded.is_none(), "the whole look was done in a frame with no time left");
     assert_eq!(app.sketch.seen.looked_at(), super::sketch_shade::LOOK_PIECE);
 }

@@ -345,9 +345,10 @@ prism.
 - **A frame's worth to a frame.** The look under a line just closed, or
   after the view rests, is longer than a frame: 13 frames on the starting
   ball at 1080p and 99 on a ball of 0.1 mm voxels at 4K, measured in
-  `docs/PERFORMANCE.md`; on one thread, as in the browser, 43 and 330. Not on a thread, as the smoothing of
-  a body is: that owns a copy of each body, 9 to 11 ms of the frame on the
-  starting ball and about 88 ms on the finer one. So it is done 256 rays
+  `docs/PERFORMANCE.md`; on one thread, as in the browser, 43 and 330. Not
+  on a thread, as the smoothing of a body is: that owns a copy of each body,
+  9 to 11 ms of the frame on the starting ball and about 88 ms on the finer
+  one. So it is done 256 rays
   at a time for as long as the frame has (`Sketching::look_budget`, the
   8 ms a row of stamps has, `rows::A_FRAMES_WORTH`, the building of the
   cutter in them), frames are asked for

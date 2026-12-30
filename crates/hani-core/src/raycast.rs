@@ -106,9 +106,15 @@ impl<'a> RayBody<'a> {
     /// Backed off a narrow band, because that is the width of the only part
     /// of the field that carries a distance: a surface sitting against the
     /// box face has to be bracketed from outside it to be found at all.
+    ///
+    /// The box is met a voxel wider all round: a body solid to its brick's
+    /// last voxel, with no brick past it, has its surface between that voxel
+    /// and the next, and a ray may meet the body there and nowhere else.
     fn start(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
-        let entry = ray_meets_box(origin, direction, self.bounds, max_distance)?;
-        Some((entry - NARROW_BAND * self.volume.voxel_size()).max(0.0))
+        let voxel = self.volume.voxel_size();
+        let (low, high) = self.bounds;
+        let entry = ray_meets_box(origin, direction, (low - voxel, high + voxel), max_distance)?;
+        Some((entry - NARROW_BAND * voxel).max(0.0))
     }
 
     /// [`raycast`] at this body.
@@ -658,6 +664,20 @@ mod tests {
 
     /// A ray still in solid at the end of its march has its surface where it
     /// went in, and no made-up far side.
+    #[test]
+    fn a_body_filled_to_its_brick_s_face_is_met_past_it() {
+        let mut volume = Volume::new(1.0);
+        volume.edit_box(Vec3::ZERO, Vec3::splat(31.0), |_, _| crate::brick::INSIDE);
+        let body = RayBody::of(&volume).expect("a brick");
+        let (_, high) = body.bounds();
+        // Along the face, a fifth of a voxel past the box.
+        let origin = Vec3::new(high.x + 0.2, 16.0, -20.0);
+        let along = raycast(&volume, origin, Vec3::Z, 100.0).expect("the surface is past the box");
+        let first = body.first_crossing(origin, Vec3::Z, 100.0).expect("begun at the box");
+        assert!((first - along.distance).abs() < 0.01, "{first} for {}", along.distance);
+        assert!(body.hit(origin, Vec3::Z, 100.0).is_some());
+    }
+
     #[test]
     fn a_ray_that_ends_in_solid_keeps_the_surface_it_entered() {
         let (volume, centre, radius) = sphere_volume();
