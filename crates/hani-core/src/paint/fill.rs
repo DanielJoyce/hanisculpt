@@ -104,7 +104,8 @@ use crate::mask::{free, masked};
 use crate::paint::Finish;
 use crate::paint::field::{PaintField, Rgba};
 use crate::paint::growth::PaintChange;
-use crate::paint::stroke::{Lays, Pigment, laid};
+use crate::paint::layers::Holds;
+use crate::paint::stroke::{Pigment, laid};
 use crate::shell::voxel_of;
 use crate::volume::Volume;
 
@@ -257,11 +258,12 @@ impl Volume {
     ) -> Filled {
         let seed = seed_at(self, seed);
         let like = self.paint().at(seed);
-        if laid(like, pigment, 1.0) == like || self.painted_this_stroke(seed) {
+        let holds = self.layers().active_holds();
+        if laid(like, pigment, holds, 1.0) == like || self.painted_this_stroke(seed) {
             return Filled::NOTHING;
         }
         let same = |volume: &Volume, voxel: IVec3| {
-            alike(volume.paint().at(voxel), like, tolerance, pigment.lays)
+            alike(volume.paint().at(voxel), like, tolerance, holds)
                 && !volume.painted_this_stroke(voxel)
         };
         let flood = match self.flooded(seed, lines, &same) {
@@ -285,7 +287,7 @@ impl Volume {
                 return held;
             }
             let free = free(protection);
-            laid(held, pigment, free)
+            laid(held, pigment, holds, free)
         });
         let ended = if flood.reached_the_limit { Ended::AtTheLimit } else { Ended::RanOut };
         Filled { voxels: flood.reached.len(), ended, refused: None }
@@ -527,24 +529,24 @@ struct Flood {
     reached_the_limit: bool,
 }
 
-/// Whether two paints are alike enough for a fill that `lays` to run from
-/// one onto the other: their coverage within `tolerance` levels, and what
-/// they hold too, unless there is so little of either that it is not to be
-/// seen. Colours are alike within `tolerance` levels. Finishes are a
+/// Whether two paints of a layer that `holds` a colour or a finish are
+/// alike enough for a fill to run from one onto the other: their coverage
+/// within `tolerance` levels, and what they hold too, unless there is so
+/// little of either that it is not to be seen. Colours are alike within `tolerance` levels. Finishes are a
 /// category: two that each hold one are alike when it is the same one,
 /// however faint, and every finish is alike at the most tolerance; where
 /// one holds none, they are alike when both are faint, so that a fill
 /// begun on bare surface runs over the faint edge of a spray (issue 434).
 #[debug_ensures(!(one == other) || ret, "a paint is like itself")]
-pub fn alike(one: Rgba, other: Rgba, tolerance: u8, lays: Lays) -> bool {
+pub fn alike(one: Rgba, other: Rgba, tolerance: u8, holds: Holds) -> bool {
     let apart = |channel: usize| one[channel].abs_diff(other[channel]);
     if apart(3) > tolerance {
         return false;
     }
     let faint = one[3] <= tolerance && other[3] <= tolerance;
-    match lays {
-        Lays::Colour(_) => faint || (0..3).all(|channel| apart(channel) <= tolerance),
-        Lays::Finish(_) => {
+    match holds {
+        Holds::Colour => faint || (0..3).all(|channel| apart(channel) <= tolerance),
+        Holds::Finish => {
             tolerance == u8::MAX
                 || match (Finish::held(one), Finish::held(other)) {
                     (Some(one), Some(other)) => one == other,
@@ -1310,9 +1312,10 @@ mod tests {
 
         assert_eq!(pour(&mut volume, Vec3::new(-8.0, 6.0, HALF), plain()), Filled::NOTHING);
         let eraser = Pigment {
-            lays: Lays::Colour(RED),
+            colour: RED,
             opacity: 1.0,
             mode: crate::paint::stroke::Mode::Erase,
+            ..Pigment::PLAIN
         };
         let stripped = volume.fill_colour(Vec3::new(-8.0, 6.0, HALF), eraser, 0, plain());
         assert_eq!(stripped.voxels, changed);
@@ -1370,7 +1373,7 @@ mod tests {
     const RED: [u8; 3] = [200, 30, 20];
 
     fn paint(colour: [u8; 3], opacity: f32) -> Pigment {
-        Pigment { lays: Lays::Colour(colour), opacity, mode: crate::paint::stroke::Mode::Paint }
+        Pigment { colour, opacity, ..Pigment::PLAIN }
     }
 
     /// It spreads over paint like the paint it began on and stops at paint
@@ -1424,7 +1427,7 @@ mod tests {
     /// anything is alike, it takes everything.
     #[test]
     fn a_fill_of_a_finish_stops_at_another_finish() {
-        let two = || halves(Finish::Matte.coat(255), Finish::Satin.coat(255));
+        let two = || varnished_halves(Finish::Matte.coat(255), Finish::Satin.coat(255));
         let mut volume = two();
         let filled = volume.fill_colour(FROM_BELOW, GLOSS, 254, plain());
         assert!(filled.voxels > 5000, "{filled:?}");
@@ -1443,7 +1446,7 @@ mod tests {
     /// over both).
     #[test]
     fn a_fill_of_a_faint_finish_stops_at_another_as_faint() {
-        let mut volume = halves(Finish::Matte.coat(20), Finish::Satin.coat(20));
+        let mut volume = varnished_halves(Finish::Matte.coat(20), Finish::Satin.coat(20));
         let filled = volume.fill_colour(FROM_BELOW, GLOSS, 32, plain());
         assert!(filled.voxels > 5000, "{filled:?}");
         for (at, rgba) in voxels(&volume) {
@@ -1456,7 +1459,7 @@ mod tests {
     /// be seen, the edge a spray leaves, so it leaves no rim of it.
     #[test]
     fn a_fill_from_bare_surface_runs_over_a_faint_finish() {
-        let mut volume = halves(BARE, Finish::Matte.coat(20));
+        let mut volume = varnished_halves(BARE, Finish::Matte.coat(20));
         volume.fill_colour(FROM_BELOW, GLOSS, 32, plain());
         for (at, rgba) in voxels(&volume) {
             assert_eq!(rgba, Finish::Gloss.coat(255), "at {at}");
@@ -1464,22 +1467,23 @@ mod tests {
     }
 
     /// A whole coat of gloss varnish, as a fill lays it.
-    const GLOSS: Pigment = Pigment {
-        lays: Lays::Finish(Finish::Gloss),
-        opacity: 1.0,
-        mode: crate::paint::stroke::Mode::Paint,
-    };
+    const GLOSS: Pigment = Pigment { finish: Finish::Gloss, ..Pigment::PLAIN };
 
-    /// A place on the lower half of `halves`.
+    /// A place on the lower half of `varnished_halves`.
     const FROM_BELOW: Vec3 = Vec3::new(-8.0, -6.0, HALF);
 
-    /// The slotted cube painted `below` where y is under nothing and
-    /// `above` elsewhere.
-    fn halves(below: Rgba, above: Rgba) -> Volume {
-        let mut volume = slotted_cube();
+    /// `below` where y is under nothing and `above` elsewhere.
+    fn paint_halves(volume: &mut Volume, below: Rgba, above: Rgba) {
         volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
             if at.y < 0.0 { below } else { above }
         });
+    }
+
+    /// The slotted cube in halves of two finishes, on a Varnish layer.
+    fn varnished_halves(below: Rgba, above: Rgba) -> Volume {
+        let mut volume = slotted_cube();
+        volume.add_layer("Varnish", crate::paint::layers::Blend::Varnish).expect("room");
+        paint_halves(&mut volume, below, above);
         volume
     }
 
@@ -1497,10 +1501,11 @@ mod tests {
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [200, 30, 20, 128]));
         // A full coat of grey over that covers it, the red and the clay
         // the red left bare alike; an eraser takes all of it off again.
-        let grey = Pigment { lays: Lays::Colour([128, 128, 128]), opacity: 1.0, mode: Mode::Paint };
+        let grey =
+            Pigment { colour: [128, 128, 128], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
         volume.fill_colour(ON_THE_TOP, grey, 0, plain());
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [128, 128, 128, 255]));
-        let eraser = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase };
+        let eraser = Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase, ..Pigment::PLAIN };
         volume.fill_colour(ON_THE_TOP, eraser, 0, plain());
         assert!(
             voxels(&volume).iter().all(|(_, rgba)| *rgba == [0; 4]),
@@ -1573,7 +1578,7 @@ mod tests {
             let (mut first, mut second, mut beyond) = (0, 0, 0);
             for (at, rgba) in &all {
                 let wanted = if crossed || at.x >= 0.0 {
-                    laid(BARE, red, free(protection(*at, wall)))
+                    laid(BARE, red, Holds::Colour, free(protection(*at, wall)))
                 } else {
                     BARE
                 };

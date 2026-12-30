@@ -12,7 +12,7 @@ use crate::brush::{Brush, BrushDirection, BrushKind, Flip, MirrorAxis, Stamp, Sy
 use crate::paint::Finish;
 use crate::paint::ball::field_read_within;
 use crate::paint::catch::{Drybrush, Foam, Sponge};
-use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use crate::testing::painted_cells;
 use crate::volume::Volume;
 
@@ -51,8 +51,9 @@ pub(super) fn rough(voxel: f32, about: Vec3, mirrored: Vec3) -> Volume {
 
 /// Every touch that lays paint by a stamp and its mirrors; `None` is Smooth.
 fn touches() -> Vec<(&'static str, Option<Lay>)> {
-    let red = |mode| Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode };
-    let varnish = Pigment { lays: Lays::Finish(Finish::Gloss), opacity: 1.0, mode: Mode::Paint };
+    let red = |mode| Pigment { colour: [200, 30, 20], opacity: 0.8, mode, ..Pigment::PLAIN };
+    let varnish =
+        Pigment { finish: Finish::Gloss, opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
     let lay = |pigment, catch| Some(Lay { catch, seed: 7, ..Lay::loaded(pigment) });
     let foam = |foam| Catch::Specks(Sponge { foam, ..Sponge::default() });
     vec![
@@ -242,7 +243,7 @@ fn a_twin_over_another_shape_reads_its_own() {
 
 /// The touches with no pattern that read the rolling ball.
 fn plain_catches() -> [Lay; 2] {
-    let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
+    let red = Pigment { colour: [200, 30, 20], opacity: 0.8, mode: Mode::Paint, ..Pigment::PLAIN };
     let even = Sponge { foam: Foam::Smooth, ..Sponge::default() };
     let dry = Drybrush { streak: 0.0, ..Drybrush::default() };
     [Catch::Raised(dry), Catch::Specks(even)].map(|catch| Lay { catch, ..Lay::loaded(red) })

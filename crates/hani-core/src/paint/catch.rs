@@ -895,8 +895,9 @@ impl Volume {
             let most = &mut most[asked.voxel as usize];
             *most = most.max(*laid);
         }
+        let holds = self.layers().active_holds();
         for (most, under) in most.iter_mut().zip(under.iter()) {
-            *most = pigment.changes(*under, *most);
+            *most = pigment.changes(holds, *under, *most);
         }
         let shown: Vec<f32> = vertices
             .iter()
@@ -1355,7 +1356,9 @@ mod tests {
     /// it over another colour; and of an eraser, what it takes off.
     #[test]
     fn the_preview_shows_what_a_dab_adds_or_takes_off() {
-        use crate::paint::stroke::{Lays, Mode};
+        use crate::paint::Finish;
+        use crate::paint::layers::Blend;
+        use crate::paint::stroke::Mode;
         let (red, blue) = ([200, 30, 20], [20, 40, 200]);
         let shown = |under: Option<([u8; 3], u8)>, mode: Mode| {
             let mut volume = cube();
@@ -1363,7 +1366,7 @@ mod tests {
                 let all = IVec3::splat((HALF / VOXEL) as i32 + 4);
                 volume.edit_paint(-all, all, |_, _, _, _| [r, g, b, alpha]);
             }
-            let pigment = Pigment { lays: Lays::Colour(red), opacity: 1.0, mode };
+            let pigment = Pigment { colour: red, mode, ..Pigment::PLAIN };
             let dab = Dab { pigment, ..Dab::plain(&volume, Vec3::new(HALF, HALF, 0.0), 3.0) };
             let sponge = Sponge::PLAIN;
             volume
@@ -1382,6 +1385,28 @@ mod tests {
         assert_eq!(shown(None, Mode::Erase), 0.0, "an eraser over the bare body");
         let off = shown(Some((blue, 128)), Mode::Erase);
         assert!((off - bare * 0.5).abs() < 0.01, "{off} off half a coat, {bare} laid");
+        // A finish on a Varnish layer: over its own what it adds, over another
+        // all that is laid, though some of it gathers unseen.
+        let varnish = |finish: Finish, coverage: u8, mode: Mode| {
+            let mut volume = cube();
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            let all = IVec3::splat((HALF / VOXEL) as i32 + 4);
+            volume.edit_paint(-all, all, |_, _, _, _| Finish::Matte.coat(coverage));
+            let pigment = Pigment { finish, mode, ..Pigment::PLAIN };
+            let dab = Dab { pigment, ..Dab::plain(&volume, Vec3::new(HALF, HALF, 0.0), 3.0) };
+            let shown = volume.sponge_would_catch(&dab, Sponge::PLAIN, &mut CatchScratch::new());
+            shown.amounts.iter().fold(0.0_f32, |most, amount| most.max(*amount))
+        };
+        assert_eq!(varnish(Finish::Matte, 255, Mode::Paint), 0.0, "matte over whole matte");
+        for (finish, coverage, mode, share) in [
+            (Finish::Matte, 128, Mode::Paint, 0.5),
+            (Finish::Gloss, 255, Mode::Paint, 1.0),
+            (Finish::Gloss, 128, Mode::Erase, 0.5),
+        ] {
+            let shown = varnish(finish, coverage, mode);
+            let what = format!("{finish:?}, {mode:?}, over matte at {coverage}");
+            assert!((shown - bare * share).abs() < 0.01, "{what}: {shown}, {bare} over none");
+        }
     }
 
     /// The triangles of the drawn mesh, each as its three corners' bits in
