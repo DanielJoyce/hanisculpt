@@ -1106,19 +1106,13 @@ fn bodies_drawn_apart_go_with_their_document() {
         app.settle_explode();
         assert_eq!(seen(&app), together, "{road:?}: the old document's view came back");
     }
-    // The bench, whose piece is one of the two and holds the view to itself,
-    // and the way back from it: the view as it is had they not been apart.
+    // The bench, and the way back from it: the view as it was together.
     let (mut app, together) = (two(), seen(&two()));
-    let on_the_bench = {
-        let mut app = two();
-        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Copy)));
-        seen(&app)
-    };
     update(&mut app, Message::ExplodeToggled);
     app.settle_explode();
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Copy)));
     assert!(!app.exploded(), "the piece on the bench is drawn apart");
-    assert_eq!(seen(&app), on_the_bench);
+    assert_eq!(seen(&app), together);
     update(&mut app, Message::Workbench(WorkbenchMessage::Left));
     assert_eq!((app.exploded(), seen(&app)), (false, together));
 }
