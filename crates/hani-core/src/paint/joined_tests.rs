@@ -176,6 +176,22 @@ fn a_layer_of_the_kind_is_used_before_one_is_added() {
     assert_eq!(doc.volume(lower).expect("the body").layers().metas(), once);
 }
 
+/// The layer in hand is passed over where it lies on top of those that would
+/// take the rest: each merge into such a body added a metal and a varnish
+/// over it.
+#[test]
+fn paint_in_hand_on_top_makes_no_layer_the_body_has() {
+    let mut into = finished(-6.0);
+    over(&mut into, LayerMeta::plain(0, "Top"));
+    let had = into.layers().metas();
+    let mut ours = into.duplicated(IVec3::ZERO);
+    let (mut doc, upper, lower) = pair(finished(6.0), into);
+    doc.merge_down(upper).expect("a body below");
+    let merged = doc.volume_mut(lower).expect("the body");
+    assert_eq!(merged.layers().metas(), had);
+    assert_worn(merged, &mut finished(6.0), &mut ours, "paint on top in hand");
+}
+
 fn undo(history: &mut History, doc: &mut Document) {
     let shown = vec![true; doc.node_count()];
     history.undo(doc, &shown);

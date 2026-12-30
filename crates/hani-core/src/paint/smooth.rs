@@ -57,7 +57,8 @@ use crate::volume::plan::Visit;
 
 /// What a voxel holds, as amounts that can be mixed: its coverage, its
 /// colour as light times that coverage, and on a Varnish layer its finish,
-/// which cannot be mixed and is one of them or another.
+/// which cannot be mixed and is one of them or another. What has gathered of
+/// a second finish (`varnish.rs`) is not kept where Smooth changes a voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Film {
     coverage: f32,

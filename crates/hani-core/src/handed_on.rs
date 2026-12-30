@@ -16,9 +16,10 @@
 //!
 //! What a mesh is made of besides the field: a result shows no mask, so a row
 //! that has any there does not hand its mesh on. It shows the rows' paint and
-//! finish (`result_paint.rs`), which where one row reaches are that row's. Creases are worked out of the field, no further off than the reach.
-//! Where a row stands and how it is tinted is the renderer's, by whose mesh it
-//! is, and is in no mesh.
+//! finish (`result_paint.rs`), which where one row reaches are that row's.
+//! Creases are worked out of the field, no further off than the reach. Where
+//! a row stands and how it is tinted is the renderer's, by whose mesh it is,
+//! and is in no mesh.
 
 use glam::IVec3;
 use rayon::prelude::*;

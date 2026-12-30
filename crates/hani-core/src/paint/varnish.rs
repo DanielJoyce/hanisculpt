@@ -38,8 +38,15 @@
 //! two, high byte first, and the coverage in the last, where every reader
 //! of paint looks for it. Two bytes and not one, since a frame of an
 //! airbrush can lay less than a 255th of a coat, which one byte would round
-//! away for ever. Anything else those bytes can say is no finish
-//! ([`Varnished::read`]), so a stray byte does not read as one.
+//! away for ever. So with nothing gathering those two hold the coverage
+//! itself, as finely, where it is not a whole number of 255ths; where it is,
+//! they are 0, as a plain coat's always were.
+//!
+//! Anything else those bytes can say is no finish ([`Varnished::read`]), so
+//! a stray byte does not read as one. A colour is four bytes too, and about
+//! one in thirteen would read as a finish: nothing here puts a colour on a
+//! Varnish layer, but 0.2.0 could, by a merge or by a layer's blend, and a
+//! file of its may hold one.
 
 use contracts::{debug_ensures, debug_requires};
 
@@ -48,6 +55,15 @@ use super::field::{BARE, Rgba};
 
 /// All of a coat, as what is gathered is kept.
 const WHOLE: f32 = u16::MAX as f32;
+
+/// A 255th of a coat, of those.
+const LEVEL: u16 = u16::MAX / 255;
+
+/// The coverage byte of a coverage held finely: the nearest, and never none,
+/// which would be no paint.
+fn level(fine: u16) -> u8 {
+    (f32::from(fine) / f32::from(LEVEL)).round().max(1.0) as u8
+}
 
 /// What one voxel of a Varnish layer holds. See the module's notes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,30 +84,35 @@ impl Varnished {
             return None;
         }
         let finish = Finish::from_code(codes & 0xf)?;
-        let gathered = u16::from_be_bytes([high, low]);
-        let gathering = match (Finish::from_code(codes >> 4), gathered) {
-            (None, 0) if codes >> 4 == 0 => None,
-            (Some(second), 1..) if second != finish => Some((second, f32::from(gathered) / WHOLE)),
-            _ => return None,
-        };
-        Some(Self { finish, coverage: f32::from(coverage) / 255.0, gathering })
+        let fine = u16::from_be_bytes([high, low]);
+        let whole = f32::from(coverage) / 255.0;
+        if codes >> 4 == 0 {
+            let plain = fine == 0;
+            if !plain && (fine % LEVEL == 0 || level(fine) != coverage) {
+                return None;
+            }
+            let coverage = if plain { whole } else { f32::from(fine) / WHOLE };
+            return Some(Self { finish, coverage, gathering: None });
+        }
+        let second =
+            Finish::from_code(codes >> 4).filter(|second| *second != finish && fine > 0)?;
+        Some(Self { finish, coverage: whole, gathering: Some((second, f32::from(fine) / WHOLE)) })
     }
 
     /// As a voxel holds it, bare at no coverage.
     #[debug_ensures(ret == BARE || Self::read(ret).is_some(), "it reads back")]
     pub(crate) fn bytes(self) -> Rgba {
-        let coverage = (self.coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let fine = |share: f32| (share.clamp(0.0, 1.0) * WHOLE).round() as u16;
+        let coverage = fine(self.coverage);
         if coverage == 0 {
             return BARE;
         }
-        let gathered = |(_, share): (Finish, f32)| (share.clamp(0.0, 1.0) * WHOLE).round() as u16;
-        match self.gathering.map(|second| (second.0, gathered(second))) {
-            Some((second, share @ 1..)) => {
-                let [high, low] = share.to_be_bytes();
-                [self.finish.code() | second.code() << 4, high, low, coverage]
-            }
-            _ => [self.finish.code(), 0, 0, coverage],
-        }
+        let (second, [high, low]) = match self.gathering {
+            Some((second, share)) if fine(share) > 0 => (second.code(), fine(share).to_be_bytes()),
+            _ if coverage % LEVEL == 0 => (0, [0, 0]),
+            _ => (0, coverage.to_be_bytes()),
+        };
+        [self.finish.code() | second << 4, high, low, level(coverage)]
     }
 
     /// What `before` holds once `a` of a coat of `finish` is laid on it.
@@ -102,7 +123,7 @@ impl Varnished {
             return super::field::stored(before);
         }
         let Some(was) = Self::read(before) else {
-            return finish.coat((a * 255.0).round() as u8);
+            return Self { finish, coverage: a, gathering: None }.bytes();
         };
         let left = |share: f32| share * (1.0 - a);
         if was.finish == finish {
@@ -126,7 +147,8 @@ impl Varnished {
     }
 
     /// What `before` holds once `a` of a coat is taken off it, or `None`
-    /// where it holds no finish.
+    /// where it holds no finish. Bare at less than half a 255th, which is
+    /// not to be seen and would be a fleck for ever.
     #[debug_requires((0.0..=1.0).contains(&a), "a share of a coat")]
     pub(crate) fn erased(before: Rgba, a: f32) -> Option<Rgba> {
         if a <= 0.0 {
@@ -135,7 +157,11 @@ impl Varnished {
         let was = Self::read(before)?;
         let left = |share: f32| share * (1.0 - a);
         let gathering = was.gathering.map(|(second, share)| (second, left(share)));
-        Some(Self { coverage: left(was.coverage), gathering, ..was }.bytes())
+        let coverage = left(was.coverage);
+        if coverage * 255.0 < 0.5 {
+            return Some(BARE);
+        }
+        Some(Self { coverage, gathering, ..was }.bytes())
     }
 }
 
@@ -227,7 +253,27 @@ mod tests {
                 assert!(passes < 100, "still matte");
             }
             assert_eq!(Finish::held(held), Some(Finish::Gloss));
-            assert!(held[3] > thin && held[1..3] == [0, 0], "{held:?}");
+            let gathering = Varnished::read(held).expect("a finish").gathering;
+            assert!(held[3] > thin && gathering.is_none(), "{held:?}");
+        }
+    }
+
+    /// On a bare voxel a finish builds up by how much of it is laid and not
+    /// by how it is cut up: a pass of less than half a 255th was rounded
+    /// away for ever, and 0.2 of a coat a second at 144 frames laid nothing.
+    /// Rubbed out as lightly, it goes.
+    #[test]
+    fn a_first_finish_builds_up_however_it_is_cut() {
+        let whole = after(BARE, Finish::Gloss, 1, 0.33);
+        for passes in [10, 100, 1000, 10_000] {
+            let each = 1.0 - 0.67_f32.powf(1.0 / passes as f32);
+            let mut held = after(BARE, Finish::Gloss, passes, each);
+            assert_eq!(Finish::held(held), Some(Finish::Gloss), "{passes}: {held:?}");
+            assert!(held[3].abs_diff(whole[3]) <= 2, "{passes}: {held:?} and not {whole:?}");
+            for _ in 0..20 * passes {
+                held = Varnished::erased(held, each).unwrap_or(BARE);
+            }
+            assert_eq!(held, BARE, "{passes}: what is left when it is rubbed out");
         }
     }
 

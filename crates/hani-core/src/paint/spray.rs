@@ -249,6 +249,30 @@ mod tests {
         }
     }
 
+    /// A light spray of varnish on a bare surface lays as much at any frame
+    /// rate: a frame of less than half a 255th laid nothing (issue 509).
+    #[test]
+    fn a_light_spray_of_a_first_finish_builds_up_at_any_frame_rate() {
+        use crate::paint::Finish;
+        use crate::paint::layers::Blend;
+        let laid = |frames: i32| {
+            let mut volume = ball();
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            let gloss = Pigment { finish: Finish::Gloss, ..Pigment::PLAIN };
+            let gloss = Spray { pigment: gloss, ..spray(3.0) };
+            for _ in 0..frames {
+                volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &gloss, 0.4 / frames as f32);
+            }
+            volume.paint().at(middle())[3]
+        };
+        let slow = laid(10);
+        assert!(slow > 40, "{slow}");
+        for frames in [60, 480] {
+            let quick = laid(frames);
+            assert!(quick.abs_diff(slow) <= 2, "{quick} in {frames} frames and {slow} in 10");
+        }
+    }
+
     /// Held still, a spot gets darker the longer it is held, and a quick
     /// pass barely tints.
     #[test]

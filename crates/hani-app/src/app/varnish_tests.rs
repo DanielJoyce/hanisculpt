@@ -81,7 +81,10 @@ fn a_varnish_from_the_rack_is_brushed_on_clear_and_glossy() {
     release(&mut app);
     let coat = painted(&app);
     assert!(coat.len() > 500, "the stroke laid {} voxels", coat.len());
-    assert!(coat.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]), "a colour was laid");
+    assert!(
+        coat.iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Gloss)),
+        "a colour was laid"
+    );
     app.remesh_dirty();
     let after = seen(&app);
     assert_eq!(
@@ -115,7 +118,7 @@ fn a_varnish_is_sprayed_and_poured_as_a_finish() {
         let coat = painted(&app);
         assert!(coat.len() > 50, "{touch:?} laid {} voxels", coat.len());
         assert!(
-            coat.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]),
+            coat.iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Gloss)),
             "{touch:?} laid a colour"
         );
     }
@@ -344,7 +347,7 @@ fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
     let (_, blend, paint) = stack.last().expect("the varnish's layer");
     assert_eq!(*blend, Blend::Varnish);
     assert!(!paint.is_empty(), "the stamp laid no finish");
-    assert!(paint.iter().all(|(_, rgba)| rgba[..3] == [Finish::Gloss.code(), 0, 0]));
+    assert!(paint.iter().all(|(_, rgba)| Finish::held(*rgba) == Some(Finish::Gloss)));
     for (name, blend, paint) in &stack {
         if *blend != Blend::Varnish {
             assert!(
@@ -361,33 +364,40 @@ fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
 /// half a mask, where the varnish there keeps the surface (issue 509).
 #[test]
 fn a_decal_is_drawn_as_it_will_be_laid() {
-    // The strongest cell drawn of a stamp dragged over a model masked so.
-    let drawn = |finish: bool, over: Option<Finish>, protection: u8| {
+    for finish in [false, true] {
         let mut app = varnish_in_hand();
-        if let Some(over) = over {
-            let whole = hani_core::paint::stroke::Pigment { finish: over, ..Default::default() };
-            app.doc.active_volume_mut().coat(whole);
-        }
-        app.doc
-            .active_volume_mut()
-            .edit_mask(IVec3::splat(-400), IVec3::splat(400), |_, _, _| protection);
         if !finish {
             let red = crate::message::PaintingMessage::Colour([170, 40, 35]);
             update(&mut app, Message::Painting(red));
         }
         drag_hazard(&mut app);
         assert_eq!(app.stamps_a_finish(), finish, "the fixture");
-        app.painting.decal.gesture_preview().iter().map(|colour| colour[3]).fold(0.0, f32::max)
-    };
-    for finish in [false, true] {
-        let open = drawn(finish, None, 0);
+        let open = strongest_drawn(&mut app, 0);
         assert!(open > 0.8, "a finish: {finish}, drawn at {open} with no mask");
-        let half = drawn(finish, None, 128);
+        let half = strongest_drawn(&mut app, 128);
         assert!((half - open * 0.5).abs() < 0.03, "a finish: {finish}, {half} of {open}");
-        assert_eq!(drawn(finish, None, 255), 0.0, "a finish: {finish}, on a masked model");
+        let masked = strongest_drawn(&mut app, 255);
+        assert_eq!(masked, 0.0, "a finish: {finish}, on a masked model");
+        if finish {
+            let matte = hani_core::paint::stroke::Pigment {
+                finish: Finish::Matte,
+                ..hani_core::paint::stroke::Pigment::default()
+            };
+            app.doc.active_volume_mut().coat(matte);
+            let kept = strongest_drawn(&mut app, 160);
+            assert_eq!(kept, 0.0, "drawn where the matte stays");
+            assert!(strongest_drawn(&mut app, 0) > 0.8, "not drawn over a matte coat");
+        }
     }
-    assert!(drawn(true, Some(Finish::Matte), 0) > 0.8);
-    assert_eq!(drawn(true, Some(Finish::Matte), 160), 0.0, "drawn where the matte stays");
+}
+
+/// The strongest cell drawn of the decal being dragged, once the model is
+/// masked by `protection` and it is drawn anew.
+fn strongest_drawn(app: &mut Hani, protection: u8) -> f32 {
+    let (low, high) = (IVec3::splat(-400), IVec3::splat(400));
+    app.doc.active_volume_mut().edit_mask(low, high, |_, _, _| protection);
+    app.decal_to(glam::Vec2::new(CENTRE.x + 40.0, CENTRE.y), false);
+    app.painting.decal.gesture_preview().iter().map(|colour| colour[3]).fold(0.0, f32::max)
 }
 
 /// *Runs over paint within* says what it means on a Varnish layer.
@@ -474,7 +484,7 @@ fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
     assert_eq!(app.painting.coats.varnish, Finish::Matte);
     press(&mut app, CENTRE);
     release(&mut app);
-    assert!(painted(&app).iter().all(|rgba| rgba[..3] == [Finish::Matte.code(), 0, 0]));
+    assert!(painted(&app).iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Matte)));
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
     assert!(painted(&app) == red, "a stroke laid on the red");
 

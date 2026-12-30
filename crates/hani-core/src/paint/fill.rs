@@ -530,9 +530,9 @@ struct Flood {
 }
 
 /// Whether two paints of a layer that `holds` a colour or a finish are
-/// alike enough for a fill to run from one onto the other: their coverage within `tolerance` levels, and what
-/// they hold too, unless there is so little of either that it is not to be
-/// seen. Colours are alike within `tolerance` levels. Finishes are a
+/// alike enough for a fill to run from one onto the other: their coverage
+/// within `tolerance` levels, and what they hold too, unless there is so
+/// little of either that it is not to be seen. Colours are alike within `tolerance` levels. Finishes are a
 /// category: two that each hold one are alike when it is the same one,
 /// however faint, and every finish is alike at the most tolerance; where
 /// one holds none, they are alike when both are faint, so that a fill

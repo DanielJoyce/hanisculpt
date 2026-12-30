@@ -6,9 +6,9 @@
 //! Asked for by the maintainer on 2026-11-28, of the boolean groups'
 //! not-done list: "continue on those gaps". A result is a field and
 //! nothing else (`combine.rs`), so it meshed bare. Its paint and its finish
-//! are worked out here, at the vertices of each brick as it is meshed, from the rows: the
-//! base's paint, then each added row's where that row has material, which
-//! is what [`crate::Document::bake_boolean`] does to the voxels (a merge's
+//! are worked out here, at the vertices of each brick as it is meshed, from
+//! the rows: the base's paint, then each added row's where that row has
+//! material, which is what [`crate::Document::bake_boolean`] does to the voxels (a merge's
 //! `union_paint_from`, `paint/joined.rs`); a cut or a kept face is
 //! bare, as a bake leaves it. A nested combining folder stands for its own
 //! result's paint, worked out the same way; a plain folder for the union of

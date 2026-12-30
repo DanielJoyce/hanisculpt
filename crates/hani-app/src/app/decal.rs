@@ -29,7 +29,6 @@ use std::sync::{Arc, LazyLock};
 
 use glam::Vec2;
 use hani_core::paint::decal::{BuiltInPicture, Dab, Picture};
-
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, column, row, text};
 use iced::{Element, Length, Task};

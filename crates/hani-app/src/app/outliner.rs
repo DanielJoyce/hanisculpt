@@ -353,7 +353,7 @@ impl Hani {
         if let Err(TooManyLayers(needed)) = self.doc.merge_has_room(source) {
             let into = self.doc.node(target).map_or_else(String::new, |node| node.name.clone());
             self.status = format!(
-                "could not merge {name}: {into} would need {needed} layers of paint, more than \
+                "could not merge {name}: {into} may need {needed} layers of paint, more than \
                  {MAX_LAYERS}; flatten its layers or merge some first"
             );
             return;

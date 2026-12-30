@@ -266,7 +266,7 @@ impl Hani {
             }
             Err(BakeRefusal::Layers(TooManyLayers(needed))) => {
                 self.status = format!(
-                    "not baked: a body of {name} would need {needed} layers of paint, more than \
+                    "not baked: a body of {name} may need {needed} layers of paint, more than \
                      {MAX_LAYERS}; flatten its layers or merge some first"
                 );
                 Vec::new()

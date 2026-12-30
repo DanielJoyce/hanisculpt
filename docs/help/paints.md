@@ -207,9 +207,9 @@ much of a metal under them they hide alike, as a merge does.
 A body merged into another, or added to one by a bake, keeps the look of
 its paint: the colour, the metal, the chrome and the varnish. Each goes on
 a layer of the other body that is of that kind, shown, unlocked and at full
-opacity, the active one first, and on a new one where there is none:
-"Paint", "Metal", "Chrome", "Varnish". Where the body that comes in is
+opacity, the active one first, and on a new one where none lies in the
+right order: "Paint", "Metal", "Chrome", "Varnish". Where the body that comes in is
 painted its look is the only one there, whatever layers the other has;
 where it is bare the other's paint stays. A hidden layer does not come in.
-A merge or a bake that would need more layers than a body holds is refused,
+A merge or a bake that may need more layers than a body holds is refused,
 and the status line says so. Pooling is not kept, as it is not in a flatten.

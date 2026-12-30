@@ -125,9 +125,10 @@ const MAGIC: &[u8; 8] = b"HANISC\x00\x01";
 /// nothing converts an older layout. 5 is the first whose sections are read
 /// and written by one table (`project/sections.rs`).
 ///
-/// It stays where a file of before reads as it did and what is new is a value
-/// no build had written: a layer's decal flag (`paint/layer_file.rs`), and
-/// what has gathered of a second varnish (`paint/varnish.rs`).
+/// It stayed 5 for a layer's decal flag (`paint/layer_file.rs`) and for the
+/// spare bytes of a varnish (`paint/varnish.rs`), which 0.2.0 did not write:
+/// its files read as they did, but for a Varnish layer that a fault of its
+/// own had put colours on, whose voxels are a finish or none by chance.
 const CONTAINER_VERSION: u16 = 5;
 
 /// Version of how each body's streams are *encoded*: its bricks, then its

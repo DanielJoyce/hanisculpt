@@ -91,16 +91,26 @@ impl Kind {
 /// first.
 ///
 /// Each goes over the one before it, so that they lie as they did: on the
-/// layer `active` where that takes it, or on the lowest that does.
+/// layer `active` where that takes it, or on the lowest that does. Where the
+/// one in hand lies over layers that would take the rest, so that using it
+/// would add more of them, it is not preferred.
 #[debug_ensures(ret.len() == kinds.len())]
 #[debug_ensures(ret.windows(2).all(|pair| pair[0].0 < pair[1].0), "over one another")]
 pub(super) fn places(metas: &[LayerMeta], active: LayerId, kinds: &[Kind]) -> Vec<(usize, bool)> {
+    let new = |places: &[(usize, bool)]| places.iter().filter(|(_, new)| *new).count();
+    let first = places_from(metas, Some(active), kinds);
+    let lowest = places_from(metas, None, kinds);
+    if new(&lowest) < new(&first) { lowest } else { first }
+}
+
+/// [`places`], `first` going before the lowest where it takes a kind.
+fn places_from(metas: &[LayerMeta], first: Option<LayerId>, kinds: &[Kind]) -> Vec<(usize, bool)> {
     let mut metas = metas.to_vec();
     let mut from = 0;
     let mut out = Vec::with_capacity(kinds.len());
     for kind in kinds {
         let takes = |at: &usize| kind.takes(&metas[*at]);
-        let in_hand = metas.iter().position(|meta| meta.id == active).filter(|at| *at >= from);
+        let in_hand = metas.iter().position(|meta| Some(meta.id) == first).filter(|at| *at >= from);
         let found = in_hand.filter(takes).or_else(|| (from..metas.len()).find(takes));
         let at = found.unwrap_or(from);
         if found.is_none() {
