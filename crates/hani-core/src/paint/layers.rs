@@ -565,9 +565,11 @@ fn says_nothing(metas: &[LayerMeta]) -> bool {
 /// The relief is a brick by measure and not by its layout: 91 KB of the 131 a
 /// brick of a wash over all of a ball of 30 mm at 0.1 mm, at the reach that
 /// takes the most (`what_a_relief_takes`), whatever the reach, so that moving
-/// the slider changes no charge. A few bricks alone keep more than that each,
-/// for the ring round them. What is worked out ahead of need, over a body or
-/// for a brush's ball, is not counted: it is let go and worked out again.
+/// the slider changes no charge. A body that is hollows all over keeps more:
+/// 137 to 162 KB a brick, measured over 50 to 200 balls of 4 to 6 mm run
+/// into each other. `tests/what_composing_takes.rs` holds a ball's stacks to
+/// the count. What is worked out ahead of need, over a body or for a brush's
+/// ball, is not counted: it is let go and worked out again.
 ///
 /// Counted by coordinates alone, not by voxels, so that the project's reader
 /// can charge it before the stack is put together and its writer the same

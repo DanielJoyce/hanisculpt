@@ -912,7 +912,9 @@ proptest! {
     /// stack of any plain layers, metal or chrome or neither, and varnishes,
     /// flattened, looks as it did at every cell of the surface: its colour,
     /// and its metal, its flakes and its varnish. A stack with no metal
-    /// flattens to no metal layer.
+    /// flattens to no metal layer. And it is charged no more than the stack
+    /// was, which is why the application asks the memory ceiling nothing of
+    /// a flatten (issue 557).
     #[test]
     fn flattening_keeps_what_is_seen(layers in proptest::collection::vec(any_layer(), 1..6)) {
         let mut volume = ball();
@@ -933,9 +935,12 @@ proptest! {
         drained(&mut volume);
         let cells = shell(&volume);
         let before = seen_at(&volume, &cells);
+        let charged = |volume: &Volume| crate::project::charged_body(volume).total();
+        let was_charged = charged(&volume);
 
         volume.flatten_layers().expect("room");
         drained(&mut volume);
+        prop_assert!(charged(&volume) <= was_charged, "a flatten came to more than the stack");
         let after = seen_at(&volume, &cells);
         for ((now, was), cell) in after.into_iter().zip(before).zip(&cells) {
             prop_assert!(looks_the_same(now, was), "at {:?}: {:?} was {:?}", cell, now, was);
