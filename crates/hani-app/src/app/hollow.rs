@@ -355,7 +355,7 @@ mod tests {
         let source = app.doc.active();
         let outer = outer_radius(app.doc.active_volume(), Vec3::Y);
         let cap = outer * 0.7;
-        hani_core::extract::mask_where(app.doc.active_volume_mut(), |world| world.y > cap);
+        hani_core::testing::mask_where(app.doc.active_volume_mut(), |world| world.y > cap);
         let bodies = app.doc.body_count();
         update(&mut app, Message::Hollow(HollowMessage::ThicknessChanged(1.0)));
         update(&mut app, Message::Hollow(HollowMessage::InwardChanged(0.0)));
@@ -379,7 +379,7 @@ mod tests {
         let mut app = app();
         let source = app.doc.active();
         let outer = outer_radius(app.doc.active_volume(), Vec3::Y);
-        hani_core::extract::mask_where(app.doc.active_volume_mut(), |world| world.y > outer * 0.7);
+        hani_core::testing::mask_where(app.doc.active_volume_mut(), |world| world.y > outer * 0.7);
         let inside = Vec3::Y * (outer - 0.4);
         let body_at = |app: &Hani| app.doc.volume(source).expect("body").sample_world(inside);
         update(&mut app, Message::Hollow(HollowMessage::ThicknessChanged(1.0)));

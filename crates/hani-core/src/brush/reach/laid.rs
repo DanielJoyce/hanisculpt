@@ -122,7 +122,8 @@ pub(crate) struct LaidScratch {
     back: Back,
     /// The width the table was made for, as its bits.
     back_for: Option<u32>,
-    /// How many copies have been made: what a test and a measurement count.
+    /// How many copies have been made: what a test counts.
+    #[cfg(test)]
     made: usize,
     /// For each cell of the copy last made, whether a read made nearest it
     /// is the end of the band whatever the point: [`ALL_INSIDE`],
@@ -142,6 +143,7 @@ const ALL_OUTSIDE: u8 = 2;
 
 impl LaidScratch {
     /// How many copies this has made, over every stroke.
+    #[cfg(test)]
     pub(crate) fn made(&self) -> usize {
         self.made
     }
@@ -165,7 +167,10 @@ impl LaidScratch {
         // is held to the grid's rim: a read that is, is not the read
         // another copy makes of the same point.
         let pad = IVec3::splat(2 * plan.step);
-        self.made += 1;
+        #[cfg(test)]
+        {
+            self.made += 1;
+        }
         let smoothed = smoothed_over(
             volume,
             IVec3::ZERO,

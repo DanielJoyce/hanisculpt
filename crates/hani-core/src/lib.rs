@@ -134,11 +134,12 @@ pub use similarity::{Bake, Similarity};
 pub use split::{Part, SIGNIFICANT_MM3, SplitPlan};
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
 pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
+#[cfg(any(test, feature = "test-support"))]
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
     Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{
-    BrickPreview, BrickVerdict, Held, PlanStats, Sampler, Settled, Volume, VolumeStats, VoxelEdit,
+    BrickPreview, BrickVerdict, Held, Sampler, Settled, Volume, VolumeStats, VoxelEdit,
 };

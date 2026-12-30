@@ -106,7 +106,11 @@ fn all_three_formats_write_to_disk() {
     stl::write(&mesh, &mut file).expect("could not write the STL");
     drop(file);
     let stl_size = fs::metadata(&stl_path).expect("the STL exists").len() as usize;
-    assert_eq!(stl_size, stl::size_of(&mesh), "the STL on disk is not the expected size");
+    assert_eq!(
+        stl_size,
+        84 + mesh.triangles.len() * 50,
+        "the STL on disk is not the expected size"
+    );
 
     let obj_path = directory.join("sculpt.obj");
     let mut file = fs::File::create(&obj_path).expect("could not create the OBJ");

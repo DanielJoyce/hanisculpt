@@ -276,7 +276,7 @@ impl Hani {
 
     /// The brush `kind` on the bench open, with the paint tool in hand.
     pub(super) fn owner_of(&self, kind: BrushKind) -> Owner {
-        Owner::of_brush(self.bench(), kind, self.touch.kind)
+        Owner::of_brush(self.bench(), kind, self.catch.kind)
     }
 
     /// Whose the live numbers are to be, by the tool in hand.

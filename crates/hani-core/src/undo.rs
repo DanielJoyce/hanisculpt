@@ -275,8 +275,8 @@ impl StrokeEdit {
     }
 
     /// How many bricks' paint this edit holds.
-    #[inline]
-    pub fn paint_len(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn paint_len(&self) -> usize {
         self.sides.paints.len()
     }
 

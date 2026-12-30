@@ -127,7 +127,7 @@ impl Hani {
             }
         }
         // The sponge prefers what faces the same light.
-        self.touch.sponge.light = self.painting.coats.light();
+        self.catch.sponge.light = self.painting.coats.light();
     }
 
     /// The coat a button of COATS lays, as the coats in hand have it; none
@@ -151,7 +151,7 @@ impl Hani {
             CoatsMessage::Spongechop => {
                 coats.chop.seed = coats.chop.seed.wrapping_add(1);
                 let chop =
-                    Spongechop { light: coats.light(), sponge: self.touch.sponge, ..coats.chop };
+                    Spongechop { light: coats.light(), sponge: self.catch.sponge, ..coats.chop };
                 let blends: &[Blend] = match chop.contrast {
                     Some(_) => &[Blend::Normal, Blend::Normal, Blend::Normal, Blend::Contrast],
                     None => &[Blend::Normal, Blend::Normal, Blend::Normal],
@@ -541,7 +541,7 @@ mod tests {
         coats(&mut app, CoatsMessage::FromView);
         let toward = (app.camera.eye() - app.camera.target).normalize();
         assert!((app.painting.coats.light() - toward).length() < 1e-3);
-        assert!((app.touch.sponge.light - toward).length() < 1e-3);
+        assert!((app.catch.sponge.light - toward).length() < 1e-3);
         drop(app.coats_block());
         drop(app.varnish_block());
     }

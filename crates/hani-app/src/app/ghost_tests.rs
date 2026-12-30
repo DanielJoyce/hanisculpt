@@ -14,14 +14,14 @@
 //! square a voxel across at each voxel of the half layer, a step of its
 //! value down the unit gradient: [`old_squares`]): squares off the mesh,
 //! and triangles of the mesh no square covers. The counts of the old half
-//! layer are [`hani_core::surface::Census`]. Run with `--nocapture` to read
+//! layer are [`hani_core::testing::Census`]. Run with `--nocapture` to read
 //! them; the pull request quotes them.
 
 use std::collections::HashSet;
 
 use glam::{Vec2, Vec3};
 use hani_core::solid::Form;
-use hani_core::surface::Census;
+use hani_core::testing::Census;
 use hani_core::{BrickCoord, BrickMesh, Volume};
 
 use super::adding::Insert;
@@ -104,7 +104,7 @@ fn mesh_near(volume: &Volume, centre: Vec3, reach: f32) -> Vec<[Vec3; 3]> {
 fn sponge_preview(app: &mut Hani, hover: Vec3, radius: f32) -> hani_core::paint::catch::CatchMesh {
     update(app, Message::BrushKindChanged(BrushKind::Paint));
     update(app, Message::PaintTouchChosen(PaintTouch::Sponge));
-    app.touch.sponge = hani_core::paint::catch::Sponge::PLAIN;
+    app.catch.sponge = hani_core::paint::catch::Sponge::PLAIN;
     app.brush.radius = radius;
     app.hover = Some(hover);
     app.catch_points()
@@ -226,7 +226,7 @@ fn app_with(volume: Option<Volume>) -> Hani {
     let mut app = test_support::app();
     if let Some(volume) = volume {
         crate::app::test_support::resampled_to(&mut app, volume.voxel_size());
-        app.doc.replace_active_volume(volume);
+        crate::app::test_support::with_field(&mut app, volume);
     }
     app
 }

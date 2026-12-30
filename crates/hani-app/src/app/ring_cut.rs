@@ -1183,7 +1183,7 @@ pub(super) mod tests {
             (ball.min(along.max(round)) / voxel)
                 .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(figure);
+        crate::app::test_support::with_field(&mut app, figure);
         take_up_part(&mut app);
         // The cut a ring round the arm proposes, set as if proposed: where
         // the arm is on the screen depends on the camera.
@@ -1252,7 +1252,7 @@ pub(super) mod tests {
             (ball.min(along.max(round)) / voxel)
                 .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(figure);
+        crate::app::test_support::with_field(&mut app, figure);
         take_up_part(&mut app);
         let body = app.doc.active();
         set_proposal(&mut app, body, &Disc::round(Vec3::new(16.0, 0.0, 0.0), Vec3::X, 4.0));
@@ -1738,7 +1738,7 @@ pub(super) mod tests {
                             .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
                     },
                 );
-                app.doc.replace_active_volume(figure);
+                crate::app::test_support::with_field(&mut app, figure);
                 let solid =
                     |app: &Hani, at: Vec3| app.doc.bodies().any(|(_, v)| v.sample_world(at) < 0.0);
                 assert!(points.iter().all(|at| solid(&app, *at)), "the figure is not whole");

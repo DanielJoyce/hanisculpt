@@ -45,11 +45,6 @@ pub struct Coloured<'a> {
     pub colours: &'a [[u8; 3]],
 }
 
-/// Bytes one vertex takes: six floats and three bytes.
-const VERTEX_BYTES: usize = 6 * 4 + 3;
-/// Bytes one triangle takes: a count of one byte and three indices.
-const FACE_BYTES: usize = 1 + 3 * 4;
-
 fn header(vertices: usize, faces: usize) -> String {
     format!(
         "ply\n\
@@ -70,13 +65,6 @@ fn header(vertices: usize, faces: usize) -> String {
          property list uchar int vertex_indices\n\
          end_header\n"
     )
-}
-
-/// How many bytes [`write_all`] will write for these bodies.
-pub fn size_of_all(bodies: &[Coloured<'_>]) -> usize {
-    let vertices: usize = bodies.iter().map(|body| body.mesh.positions.len()).sum();
-    let faces: usize = bodies.iter().map(|body| body.mesh.triangles.len()).sum();
-    header(vertices, faces).len() + vertices * VERTEX_BYTES + faces * FACE_BYTES
 }
 
 /// Write several bodies as one PLY.
@@ -148,6 +136,18 @@ pub fn write_all(bodies: &[Coloured<'_>], out: &mut impl Write) -> io::Result<()
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    /// Bytes one vertex takes: six floats and three bytes.
+    const VERTEX_BYTES: usize = 6 * 4 + 3;
+    /// Bytes one triangle takes: a count of one byte and three indices.
+    const FACE_BYTES: usize = 1 + 3 * 4;
+
+    /// How many bytes [`write_all`] will write for these bodies.
+    fn size_of_all(bodies: &[Coloured<'_>]) -> usize {
+        let vertices: usize = bodies.iter().map(|body| body.mesh.positions.len()).sum();
+        let faces: usize = bodies.iter().map(|body| body.mesh.triangles.len()).sum();
+        header(vertices, faces).len() + vertices * VERTEX_BYTES + faces * FACE_BYTES
+    }
 
     /// What a PLY written here holds, read back the way a stranger's reader
     /// would: the header a line at a time, then the bytes it describes.

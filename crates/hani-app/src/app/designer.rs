@@ -425,7 +425,7 @@ mod tests {
             ("Goblin", Kind::Contrast, [40, 0x50, 0xA0])
         );
         assert_eq!(app.painting.colour, [40, 0x50, 0xA0], "the paint was not taken up");
-        assert_eq!(app.touch.kind, crate::message::PaintTouch::Contrast);
+        assert_eq!(app.catch.kind, crate::message::PaintTouch::Contrast);
     }
 
     /// A metallic designed as chrome is kept as chrome on the rack, read
