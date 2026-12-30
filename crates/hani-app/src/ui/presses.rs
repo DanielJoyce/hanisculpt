@@ -8,7 +8,7 @@
 //! drawn over the view never reaches it, and left the card up. So the whole
 //! interface is wrapped by [`whole`], which says that a press was elsewhere
 //! once every widget has had it, and what a press may land on without that
-//! is wrapped by [`keeps`]: a card, the view, which answers for itself, and
+//! is wrapped by [`keeps`]: a card, and
 //! the buttons that open and close a menu, which would otherwise find it
 //! shut and open it again. A control pressed elsewhere acts as it does with
 //! no card up.

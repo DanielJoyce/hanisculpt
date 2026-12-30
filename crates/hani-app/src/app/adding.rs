@@ -99,6 +99,10 @@ pub(super) const PLACED: &str = "Placed: the next one, or another brush, joins i
 
 /// What a release in Transform says that set nothing down (issue 283).
 pub(super) const DRAG_FURTHER: &str = "nothing was set down: drag further";
+/// What the release of a map says when it left no body though it was held at
+/// its largest: no drag is further.
+pub(super) const TOO_SLIGHT: &str =
+    "nothing was set down: this map is too slight here, even at its largest";
 
 /// ...and of a drag begun beside the model, or a cable's let go of there
 /// (issue 336), in Sculpt as in Transform.
@@ -661,7 +665,10 @@ impl Hani {
                     self.hold_the_brush_under();
                 }
                 self.studio.put_away();
-                self.status = self.how_it_goes_on(what).to_string();
+                // What a press does is the prompt's to say, for as long as
+                // the part is in hand. Written in the status line as well, it
+                // was left there once the part was put away (issue 336).
+                self.unsay();
             }
             AddMessage::SeparateToggled(separate) => state.separate = separate,
             AddMessage::BlendChanged(voxels) => {
@@ -1157,7 +1164,6 @@ impl Hani {
     /// and the press and its preview go. Does nothing where no press of an
     /// insert is held, as under a stamp or a smoothing.
     pub(super) fn give_up_the_insert(&mut self) {
-        self.inserts.beside = false;
         if self.inserts.press.take().is_none() {
             return;
         }
@@ -1187,7 +1193,6 @@ impl Hani {
         if self.inserts.press.take().is_none() {
             return;
         }
-        self.inserts.held = false;
         // What was previewed is set down now, once. See
         // `app/insert_preview.rs`.
         if !self.inserts.preview.is_empty()
@@ -1211,6 +1216,7 @@ impl Hani {
             self.remesh_dirty();
         }
         self.set_down(what);
+        self.inserts.held = false;
     }
 
     /// What a gesture that adds has set down, once it is whole: baked in,
@@ -1303,6 +1309,7 @@ impl Hani {
         });
         if made.world_bounds().is_none() {
             self.status = match (only_lowers, self.inserts.cut) {
+                (false, _) if self.inserts.held => TOO_SLIGHT,
                 (false, _) => DRAG_FURTHER,
                 (true, false) => ONLY_LOWERS,
                 (true, true) => TURNED_ONLY_RAISES,
@@ -1477,8 +1484,7 @@ impl Hani {
         Some(self.how_it_goes_on(what))
     }
 
-    /// The gesture that adds `what`: the prompt, and what taking it up says
-    /// (issue 591).
+    /// The gesture that adds `what`: the prompt (issue 591).
     fn how_it_goes_on(&self, what: Insert) -> &'static str {
         // With a shape on the Stroke strip a cable follows the line drawn.
         // See `app/sketch_tube.rs`.
@@ -1884,7 +1890,7 @@ mod tests {
         choose(&mut app, Insert::Shape(Form::Ball));
         assert!(app.inserting());
         assert_eq!(app.live_brush_name(), "INSERT: BALL");
-        assert_eq!(app.status, "Press, drag to size and turn; Ctrl or Alt takes it out");
+        assert_eq!(app.status_shown().0, "Press, drag to size and turn; Ctrl or Alt takes it out");
         set(&mut app, AddMessage::LiftChanged(0.0));
         drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
         // How far the pointer went, on the ball: what the ball is across.

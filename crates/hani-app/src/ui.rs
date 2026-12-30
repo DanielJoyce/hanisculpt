@@ -2023,7 +2023,10 @@ pub(crate) mod tests {
         /// the value it shows: so pressing enter on a field nobody changed
         /// sets what was already there.
         #[test]
-        fn what_a_field_shows_reads_back(value in -1000.0_f32..1000.0, after in proptest::sample::select(vec!["", " mm", "%", "°", " vx"])) {
+        fn what_a_field_shows_reads_back(
+            value in -1000.0_f32..1000.0,
+            after in proptest::sample::select(vec!["", " mm", "%", "°", " vx"]),
+        ) {
             let shown = format!("{value:.2}{after}");
             let read = parse_number(&shown, Unit { after, ..Unit::NONE }).expect("a shown number reads");
             let rounded: f32 = format!("{value:.2}").parse().unwrap();

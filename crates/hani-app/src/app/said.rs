@@ -22,8 +22,8 @@
 //!   cube's menu, and begins nothing;
 //! - a change of what is in hand: the workspace, the tool, the brush (its
 //!   kind, or another brush taken up from the palette, of the same kind or
-//!   not), the part to add, measuring armed or not, a stamp or not, the
-//!   Stroke strip's shape ([`InHand`]);
+//!   not), the part to add, measuring armed or not, a stamp or not, one or
+//!   a row of them, the Stroke strip's shape ([`InHand`]);
 //! - undo and redo, after which what was said is no longer so;
 //! - anything else written to the status line after it, which is then
 //!   no longer what the action said.
@@ -73,6 +73,8 @@ pub(super) struct InHand {
     part: Option<Insert>,
     measuring: bool,
     stamping: bool,
+    /// Whether a stamp is laid in a row, whose prompt is another.
+    row: bool,
     /// The Stroke strip's shape: a press draws a line, or lays the brush
     /// (issue 591).
     stroke: Option<crate::sketch::Shape>,
@@ -134,6 +136,7 @@ impl Hani {
             part: self.inserts.what,
             measuring: self.measure.armed,
             stamping: self.stamping(),
+            row: self.studio.stamp_along > 0.0,
             stroke: self.sketch.stroke_shape,
         }
     }
@@ -183,8 +186,9 @@ impl Hani {
         }
     }
 
-    /// Undo or redo: what was said of what is undone is no longer so.
-    pub(super) fn unsay_at_a_history_step(&mut self) {
+    /// What was said is no longer to the point: undo or redo, after which it
+    /// may not be so, or a part taken up, the one in hand or another.
+    pub(super) fn unsay(&mut self) {
         self.said.words = None;
     }
 

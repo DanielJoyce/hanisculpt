@@ -241,7 +241,7 @@ impl Hani {
         self.disarm_gizmo(true);
         self.finish_symmetry_drag();
         // See `app/said.rs`.
-        self.unsay_at_a_history_step();
+        self.unsay();
         !a_part_in_hand
     }
 

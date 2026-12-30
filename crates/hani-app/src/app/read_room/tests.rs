@@ -349,7 +349,8 @@ fn a_picture_made_without_its_model_is_made_again_once_there_is_room() {
     setup.what = crate::app::adding::Kind::Model(name);
 
     let charge = hani_core::project::charged(&doc);
-    let picture = |ceiling| crate::app::swatch::handle(&preset, ReadRoom::under(ceiling), 24).id();
+    let picture =
+        |ceiling| crate::app::swatch::handle(&preset, ReadRoom::under(ceiling), 24, 1).id();
     let without = picture(charge / 2);
     assert_eq!(picture(charge / 2), without, "a picture was made again with no more room");
     assert_eq!(picture(charge / 2 + charge / 20), without, "a little more room is not a reason");

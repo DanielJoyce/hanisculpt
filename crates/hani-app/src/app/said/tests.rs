@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::app::adding::{
-    AT_ITS_LARGEST, DRAG_FURTHER, OFF_THE_MODEL, ONLY_LOWERS, PLACED, TURNED_ONLY_RAISES,
+    AT_ITS_LARGEST, DRAG_FURTHER, OFF_THE_MODEL, ONLY_LOWERS, PLACED, TOO_SLIGHT,
+    TURNED_ONLY_RAISES,
 };
 use crate::app::maps::{self, MapOf};
 use crate::app::test_support::{charged, with_ceiling};
@@ -756,6 +757,116 @@ fn a_map_that_lowers_and_raises_is_sent_further() {
     let bodies = app.doc.body_count();
     drag(&mut app, Vector::new(80.0, 0.0));
     assert_eq!(app.doc.body_count(), bodies + 1, "dragged further: {}", app.status);
+}
+
+/// A map barely raised, let go of while it is held at its largest: no drag is
+/// further, and it was told to drag further (issue 336). Dragged a little it
+/// is told so, since it is not at its largest yet.
+#[test]
+fn a_map_too_slight_at_its_largest_is_not_sent_further() {
+    let slight = exr_of(65, |u, v| {
+        if (u * u + v * v).sqrt() < 0.5 { 0.002 } else { -0.2 * (1.0 - u.abs().max(v.abs())) }
+    });
+    let name = maps::take_in("issue 336 slight.exr", &slight).expect("a map taken in");
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::Named(name)));
+    let bodies = app.doc.body_count();
+    drag(&mut app, Vector::new(20.0, 0.0));
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    move_to(&mut app, MIDDLE);
+    press(&mut app, MIDDLE);
+    move_to(&mut app, Vector::new(3000.0, 300.0));
+    assert_eq!(app.prompt(), Some(AT_ITS_LARGEST), "the fixture's drag is not held");
+    release(&mut app);
+    assert_eq!(app.doc.body_count(), bodies, "the fixture set a body down");
+    assert_eq!(shown(&app), TOO_SLIGHT);
+}
+
+/// A stamp made a row, by Along, brings the row's prompt over what was said
+/// (issue 336).
+#[test]
+fn a_stamp_made_a_row_brings_its_prompt_back() {
+    let mut app = app();
+    update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+    let one = app.prompt().expect("a prompt");
+    update(&mut app, Message::WorkingSize(0.0));
+    assert_eq!(shown(&app), app.status, "the fixture's refusal");
+    update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(1.0)));
+    let row = app.prompt().expect("a prompt");
+    assert_ne!(row, one);
+    assert_eq!(shown(&app), row);
+}
+
+/// A part put away leaves nothing of its instruction in the status bar, in
+/// either workspace (issue 336), and one taken up again shows it again.
+#[test]
+fn a_part_put_away_takes_its_instruction_with_it() {
+    for space in [Workspace::Sculpt, Workspace::Transform] {
+        for what in [Insert::Shape(Form::Ball), Insert::Hung, Insert::Laid] {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(space));
+            choose(&mut app, what);
+            let prompt = app.prompt().expect("a prompt");
+            update(&mut app, Message::WorkingSize(0.0));
+            assert_ne!(shown(&app), prompt, "the fixture's refusal");
+            choose(&mut app, what);
+            assert_eq!(shown(&app), prompt, "{what:?} in {space:?}, taken up again");
+            update(&mut app, Message::Add(AddMessage::Chosen(None)));
+            assert_eq!(app.prompt(), None);
+            assert_ne!(shown(&app), prompt, "{what:?} in {space:?}");
+        }
+    }
+}
+
+/// The key of the brush in hand takes it up again, and the prompt is back:
+/// the kind is the same, and measuring is armed still.
+#[test]
+fn the_same_kind_taken_up_again_brings_the_prompt_back() {
+    let mut app = app();
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    update(&mut app, Message::WorkingSize(0.0));
+    assert_eq!(shown(&app), app.status, "the fixture's refusal");
+    let kind = app.brush.kind;
+    update(&mut app, Message::BrushKindChanged(kind));
+    assert_eq!(Some(shown(&app).as_str()), app.prompt());
+}
+
+/// Undo and redo while a part is dragged out give the drag up, say nothing,
+/// and let go of what its press said.
+#[test]
+fn a_history_step_that_gives_a_drag_up_brings_the_prompt_back() {
+    for step in [Message::Undo, Message::Redo] {
+        let mut app = app();
+        choose(&mut app, Insert::Shape(Form::Ball));
+        drag(&mut app, Vector::new(40.0, 0.0));
+        let from = Vector::new(550.0, 300.0);
+        move_to(&mut app, from);
+        press(&mut app, from);
+        assert!(shown(&app).starts_with("baked "), "the fixture's press: {}", shown(&app));
+        drop(app.update(step.clone()));
+        assert_eq!(Some(shown(&app).as_str()), app.prompt(), "{step:?}");
+    }
+}
+
+/// A press of the left button on the navigation cube turns the view and
+/// begins nothing: what was said stays, as Help says.
+#[test]
+fn a_press_on_the_cube_leaves_what_was_said() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
+    drag(&mut app, Vector::new(3.0, 0.0));
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    let (corner, size) = crate::navcube::corner_rect(glam::Vec2::new(SIZE.x, SIZE.y));
+    let middle = corner + size * 0.5;
+    let at = Vector::new(middle.x, middle.y);
+    move_to(&mut app, at);
+    press(&mut app, at);
+    assert!(app.flight.is_some(), "the fixture's press is not on the cube");
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    release(&mut app);
+    assert_eq!(shown(&app), DRAG_FURTHER);
 }
 
 /// One step of a random session: what the property below does.

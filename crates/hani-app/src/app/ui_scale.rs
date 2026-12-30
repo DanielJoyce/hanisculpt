@@ -455,14 +455,14 @@ mod tests {
             update(&mut app, Message::Scale(ScaleMessage::SystemMeasured(system)));
             let at = |logical: usize| (logical as f32 * per).ceil() as usize;
             let designed = app.painting.designer.as_ref().expect("open");
-            let tile = app.tile_picture(&preset);
+            let tile = app.tile_picture(&preset, 1);
             assert_eq!(of(tile.clone()), swatch::size(at(SWATCH_HEIGHT)), "a tile at {per}");
             assert_eq!(of(tile.clone()).1, at(SWATCH_HEIGHT));
             let button = of(app.model_picture(model).expect("a picture"));
             assert_eq!(button, (at(PICTURE_WIDTH), at(PICTURE_HEIGHT)), "a model at {per}");
             let across = at(designer::PICTURE);
             assert_eq!(of(app.designed_picture(designed)), (across, across), "designer at {per}");
-            assert_eq!(app.tile_picture(&preset).id(), tile.id(), "a tile made again at {per}");
+            assert_eq!(app.tile_picture(&preset, 1).id(), tile.id(), "a tile made again at {per}");
             assert_ne!(before, Some(tile.id()));
             before = Some(tile.id());
         }

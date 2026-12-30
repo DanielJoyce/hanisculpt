@@ -38,14 +38,16 @@
 //!
 //! A picture is a few thousand voxels and a few thousand rays, and is
 //! made the first time its brush is drawn and kept by the brush's
-//! settings ([`Preset::key`]) for as long as the application runs.
+//! settings ([`Preset::key`]), as many as there are brushes in the palette:
+//! those longest not asked for go first, which are the settings a brush had
+//! before it was changed.
 //!
 //! It is made at the pixels the screen has (issue 258), and again when those
 //! change. Running the brush is most of the cost and looking at what it did
 //! is little: 570 ms and 17 ms for the 31 brushes that come with the
-//! application at 72 by 28 pixels, 570 and 46 at the size a tile has at
+//! application at 72 by 28 pixels, 570 and 44 at the size a tile has at
 //! 200%, measured in the dev profile on the build machine. So the slab is
-//! kept (a third of a megabyte, by arithmetic) and only looked at again.
+//! kept (a quarter of a megabyte, by arithmetic) and only looked at again.
 //! The slab is not made finer for more pixels: a brush smooths and pushes by
 //! the voxel, and would be another brush on a finer one.
 //!
@@ -514,24 +516,34 @@ struct Picture {
     tall: usize,
     handle: Handle,
     without: Option<u64>,
+    /// When it was last asked for, in askings.
+    asked: u64,
 }
+
+/// The pictures kept, and how many askings there have been.
+type Pictures = (HashMap<String, Picture>, u64);
 
 /// The picture of a brush, `tall` pixels high, as something to draw: made
 /// the first time it is asked for and kept. Asked for at another size, it is
 /// looked at again and the brush not run again. See the module
 /// documentation. One made without its model for want of memory is made
-/// again once there is more (`models::ready_to_picture`, issue 824).
-pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize) -> Handle {
-    static KEPT: LazyLock<Mutex<HashMap<String, Picture>>> = LazyLock::new(Mutex::default);
+/// again once there is more (`models::ready_to_picture`, issue 824). `most` pictures are kept, or this
+/// one alone.
+pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) -> Handle {
+    static KEPT: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
     let drawn = |slab: &FieldRegion| {
         let (across, down) = size(tall);
         Handle::from_rgba(across as u32, down as u32, seen(slab, tall))
     };
     let key = preset.key();
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (kept, askings) = &mut *kept;
+    *askings += 1;
+    let asked = *askings;
     if let Some(found) = kept.get_mut(&key)
         && found.without.is_none_or(|limit| !room.is_more_than(limit))
     {
+        found.asked = asked;
         if found.tall != tall {
             (found.tall, found.handle) = (tall, drawn(&found.slab));
         }
@@ -540,7 +552,14 @@ pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize) -> Handle {
     let mut without = None;
     let slab = copied(&stroked(preset, room, &mut without));
     let handle = drawn(&slab);
-    kept.insert(key, Picture { slab, tall, handle: handle.clone(), without });
+    while kept.len() >= most.max(1)
+        && !kept.contains_key(&key)
+        && let Some(oldest) = kept.iter().min_by_key(|(_, held)| held.asked).map(|(key, _)| key)
+    {
+        let oldest = oldest.clone();
+        kept.remove(&oldest);
+    }
+    kept.insert(key, Picture { slab, tall, handle: handle.clone(), without, asked });
     handle
 }
 
@@ -549,6 +568,20 @@ mod tests {
     use super::super::presets::{Presets, core};
     use super::*;
     use crate::app::read_room::ROOMY;
+
+    /// As many pictures are kept as are asked to be: the one longest not
+    /// asked for goes, and those a palette goes on drawing stay. They were
+    /// kept for every setting a brush ever had.
+    #[test]
+    fn the_picture_longest_not_asked_for_goes() {
+        let of = |place: usize| handle(&core()[place], ROOMY, HEIGHT, 3).id();
+        let first = [of(0), of(1), of(2)];
+        assert_eq!([of(0), of(1), of(2)], first, "three of three were not kept");
+        let _ = of(0);
+        let _ = of(3);
+        assert_eq!((of(0), of(2)), (first[0], first[2]), "a picture asked for since went");
+        assert_ne!(of(1), first[1], "four pictures were kept of three");
+    }
 
     /// How many pixels of two pictures differ by more than a shade.
     fn apart(one: &[u8], other: &[u8]) -> usize {
@@ -701,15 +734,15 @@ mod tests {
             "a picture came out two ways"
         );
         assert_eq!(
-            handle(&draw, ROOMY, HEIGHT).id(),
-            handle(&draw, ROOMY, HEIGHT).id(),
+            handle(&draw, ROOMY, HEIGHT, 2).id(),
+            handle(&draw, ROOMY, HEIGHT, 2).id(),
             "the picture was made twice"
         );
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
-        assert_eq!(handle(&renamed, ROOMY, HEIGHT).id(), handle(&draw, ROOMY, HEIGHT).id());
+        assert_eq!(handle(&renamed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
         let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
-        assert_ne!(handle(&changed, ROOMY, HEIGHT).id(), handle(&draw, ROOMY, HEIGHT).id());
+        assert_ne!(handle(&changed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
         assert!(apart(&pixels(&changed, ROOMY, HEIGHT), &pixels(&draw, ROOMY, HEIGHT)) > 20);
     }
 

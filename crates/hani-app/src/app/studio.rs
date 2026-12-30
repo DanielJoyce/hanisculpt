@@ -1411,8 +1411,9 @@ impl Hani {
     }
 
     /// A brush's picture, at the pixels its tile has on the screen.
-    pub(super) fn tile_picture(&self, preset: &Preset) -> iced::widget::image::Handle {
-        super::swatch::handle(preset, self.read_room(), self.picture_pixels(SWATCH_HEIGHT))
+    /// `of` is how many brushes the palette has.
+    pub(super) fn tile_picture(&self, preset: &Preset, of: usize) -> iced::widget::image::Handle {
+        super::swatch::handle(preset, self.read_room(), self.picture_pixels(SWATCH_HEIGHT), of)
     }
 
     /// The brushes at these places of the palette, a button each, the one in
@@ -1435,7 +1436,7 @@ impl Hani {
             };
             // A picture of a stroke of it, made by the brush itself, over
             // its name. See `app/swatch.rs`.
-            let picture = iced::widget::image(self.tile_picture(preset))
+            let picture = iced::widget::image(self.tile_picture(preset, palette.len()))
                 .width(Length::Fill)
                 .height(Length::Fixed(SWATCH_HEIGHT as f32))
                 .content_fit(iced::ContentFit::Contain);

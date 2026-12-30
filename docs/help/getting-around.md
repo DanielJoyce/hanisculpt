@@ -42,8 +42,7 @@ Rest the pointer on a button to see what it does.
 A number is dragged by its slider or typed in its field: **Enter** sets it, with
 or without the unit the field shows, and **Escape** drops what you typed. Another
 unit ("12 cm" in a field of mm) or a decimal comma is refused, and the value stays
-as it was. A number typed and not
-entered is not in use yet.
+as it was. A number typed and not entered is not in use yet.
 
 ## The window
 
