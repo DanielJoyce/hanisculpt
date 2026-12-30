@@ -10,286 +10,404 @@
 //! fifty milliseconds a move for a ball 80 voxels across, measured by
 //! `what_a_move_of_an_insert_costs` in release on the build machine, and
 //! then the meshing of every brick it touched. Now a move samples the
-//! shape's own distance on a grid of [`CELLS`] a side and meshes that,
-//! which is a few thousand samples, and the join is done once, when the
-//! button comes up. What the preview does not show is the soft join to
-//! the body, which only the real join makes.
+//! shape's own distance on a grid and meshes that, and the join is done
+//! once, when the button comes up.
 //!
-//! A cable's tube is not drawn on that grid but swept along its centre
-//! line ([`tube_mesh`]), a ring of [`SIDES`] corners at each of its points.
-//! The grid's cells are a fortieth of the longest side of the box the
-//! cable is in, so a cable thinner than about two of them (a millimetre
-//! thick along a path ten centimetres long) fell between the samples and
-//! was not drawn, and a cable whose box is a cube cost the grid's 74,000
-//! samples times its runs (arithmetic: 42 cubed, and a run of a laid
-//! cable is 0.6 of its radius). Its ends, a collar, a ball or a flange,
-//! are small and are drawn on the grid. Issue 571.
+//! **The grid is only where the surface is** ([`surface_of`]): in blocks of
+//! [`BLOCK`] cells, and a block whose middle is further from every solid
+//! than the block reaches is never made. So its cells can be as small as
+//! the shape needs: a [`CELLS`]th of the box of a shape, and of a cable a
+//! share of its own radius ([`cable_cell`]) however long it is.
+//!
+//! A cable was first drawn as a tube swept along its centre line (issue
+//! 571). A sweep folds through itself where the path turns tighter than the
+//! radius or crosses itself or its mirror, and it cannot show a join (issue
+//! 592). This is the surface of the cable's distance, the nearest of the
+//! very pieces Apply joins, so it has no inside to show; and with [`Onto`]
+//! that distance is eased into the body's by the join's own formula, and
+//! what lies inside the body is left out.
 
-use glam::{IVec3, Quat, Vec3};
-use hani_core::solid::Solid;
+use glam::{IVec3, Vec3};
+use hani_core::Volume;
+use hani_core::solid::{self, STEEPEST, Solid, Step};
+use rayon::prelude::*;
 
-/// How many cells the preview's grid is across its longest side.
+/// How many cells the preview's grid is across the longest side of a shape.
 pub(super) const CELLS: usize = 40;
 
-/// A coarse mesh of the union of `solids`, as triangles: surface nets on a
-/// grid over the box that holds them.
+/// How many cells a block of the grid is across.
+const BLOCK: i32 = 8;
+
+/// Corners along a side of what a block reads: its own cells' and one cell
+/// before them, whose vertices its first quads need.
+const SIDE: usize = BLOCK as usize + 2;
+
+/// The most runs of a cable drawn as one.
+const MOST_MERGED: usize = 16;
+
+/// How many times, at the most, a vertex is moved nearer the surface.
+const PUTS: usize = 5;
+
+/// How near the surface is near enough for a vertex, in cells.
+const NEAR_ENOUGH: f32 = 0.08;
+
+/// How many cells the surface of all of a cable is drawn with, at the most
+/// that [`cable_cell`] can hold it to.
+const CABLE_CELLS: f32 = 15_000.0;
+
+/// A body the shape is drawn as joined to, and how softly.
+#[derive(Clone, Copy)]
+pub(super) struct Onto<'a> {
+    pub body: &'a Volume,
+    /// How wide the join is, in the body's voxels.
+    pub blend: f32,
+}
+
+/// How big a cell a cable of `radius` is drawn with, `length` of it in all
+/// with its mirrors: a quarter of the radius, and for a very long one more,
+/// up to three quarters of it, which still draws it whole.
+pub(super) fn cable_cell(radius: f32, length: f32) -> f32 {
+    let area = std::f32::consts::TAU * radius * length;
+    (area / CABLE_CELLS).sqrt().clamp(radius * 0.25, radius * 0.75)
+}
+
+/// `points` with those left out that a straight run passes within `off` of:
+/// a line as it was drawn is a thousand short runs, most of them all but
+/// straight on. The first run and the last stay as they are, for the ends
+/// of the cable face along them.
+pub(super) fn straightened(points: &[Vec3], off: f32) -> Vec<Vec3> {
+    let count = points.len();
+    if count < 5 {
+        return points.to_vec();
+    }
+    let passes = |from: usize, to: usize| {
+        let run = Step { from: points[from], to: points[to], radius: off };
+        points[from + 1..to].iter().all(|point| run.distance(*point) <= 0.0)
+    };
+    let mut kept = vec![points[0], points[1]];
+    let mut from = 1;
+    while from < count - 2 {
+        let mut to = from + 1;
+        while to < count - 2 && to - from < MOST_MERGED && passes(from, to + 1) {
+            to += 1;
+        }
+        kept.push(points[to]);
+        from = to;
+    }
+    kept.push(points[count - 1]);
+    kept
+}
+
+/// A coarse mesh of the union of `solids`, a [`CELLS`]th of their box to a
+/// cell.
 pub(super) fn coarse_mesh(solids: &[&dyn Solid]) -> Vec<[Vec3; 3]> {
     let Some((low, high)) =
         solids.iter().map(|solid| solid.bounds()).reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     else {
         return Vec::new();
     };
-    let span = (high - low).max_element();
-    if !(span.is_finite() && span > 0.0) {
+    surface_of(solids, (high - low).max_element() / CELLS as f32, None)
+}
+
+/// The surface of the union of `solids` as triangles: surface nets on a
+/// grid of `cell`. With `onto`, the surface they make joined softly to that
+/// body, as far as it is outside the body: what is added to it.
+pub(super) fn surface_of(
+    solids: &[&dyn Solid],
+    cell: f32,
+    onto: Option<Onto<'_>>,
+) -> Vec<[Vec3; 3]> {
+    if !(cell.is_finite() && cell > 0.0) {
         return Vec::new();
     }
-    let step = span / CELLS as f32;
-    let low = low - Vec3::splat(step);
-    let counts = (((high - low) / step).ceil().as_ivec3() + IVec3::splat(2)).max(IVec3::ONE);
-    let (nx, ny, nz) = (counts.x as usize, counts.y as usize, counts.z as usize);
-    let at = |x: usize, y: usize, z: usize| low + Vec3::new(x as f32, y as f32, z as f32) * step;
-    let index = |x: usize, y: usize, z: usize| (z * ny + y) * nx + x;
-    let mut values = vec![0.0_f32; nx * ny * nz];
-    for z in 0..nz {
-        for y in 0..ny {
-            for x in 0..nx {
-                let point = at(x, y, z);
-                values[index(x, y, z)] =
-                    solids.iter().map(|solid| solid.distance(point)).fold(f32::MAX, f32::min);
+    let drawn = Drawn { solids, cell, onto };
+    let blocks = drawn.blocks();
+    let groups: Vec<&[(IVec3, u32)]> = blocks.chunk_by(|a, b| a.0 == b.0).collect();
+    groups
+        .par_iter()
+        .map_init(|| onto.map(|onto| onto.body.sampler()), |body, near| drawn.block(near, body))
+        .flatten_iter()
+        .collect()
+}
+
+/// The body joined to, read by one thread.
+type Body<'a> = Option<hani_core::Sampler<'a>>;
+
+/// The solids being drawn, and the grid they are drawn on.
+struct Drawn<'a> {
+    solids: &'a [&'a dyn Solid],
+    cell: f32,
+    onto: Option<Onto<'a>>,
+}
+
+/// The corners of a cell, from its first, in a block's row of them.
+const CORNERS: [usize; 8] = [
+    0,
+    1,
+    SIDE,
+    SIDE + 1,
+    SIDE * SIDE,
+    SIDE * SIDE + 1,
+    SIDE * SIDE + SIDE,
+    SIDE * SIDE + SIDE + 1,
+];
+
+/// The twelve edges of a cell.
+const EDGES: [([usize; 3], [usize; 3]); 12] = [
+    ([0, 0, 0], [1, 0, 0]),
+    ([0, 1, 0], [1, 1, 0]),
+    ([0, 0, 1], [1, 0, 1]),
+    ([0, 1, 1], [1, 1, 1]),
+    ([0, 0, 0], [0, 1, 0]),
+    ([1, 0, 0], [1, 1, 0]),
+    ([0, 0, 1], [0, 1, 1]),
+    ([1, 0, 1], [1, 1, 1]),
+    ([0, 0, 0], [0, 0, 1]),
+    ([1, 0, 0], [1, 0, 1]),
+    ([0, 1, 0], [0, 1, 1]),
+    ([1, 1, 0], [1, 1, 1]),
+];
+
+/// Where a corner or a cell of a block's reading is in its row.
+fn index(at: [usize; 3]) -> usize {
+    (at[2] * SIDE + at[1]) * SIDE + at[0]
+}
+
+impl Drawn<'_> {
+    /// How wide the join is, in world units.
+    fn width(&self) -> f32 {
+        self.onto.map_or(0.0, |onto| onto.blend.max(0.0) * onto.body.voxel_size())
+    }
+
+    /// How far from a solid a corner is worth asking about: the surface is
+    /// within the join's width of the solids, and the corners of a cell it
+    /// passes through are less than two cells further.
+    fn reach(&self) -> f32 {
+        self.width() + self.cell * 2.0
+    }
+
+    /// Each block within reach of a solid, with that solid, in the order of
+    /// the blocks.
+    fn blocks(&self) -> Vec<(IVec3, u32)> {
+        let side = self.cell * BLOCK as f32;
+        // A block reads a cell before its own and a corner after.
+        let pad = Vec3::splat(self.reach() + self.cell);
+        let mut near: Vec<(IVec3, u32)> = self
+            .solids
+            .par_iter()
+            .enumerate()
+            .flat_map_iter(|(which, solid)| {
+                let mut found = Vec::new();
+                let (low, high) = solid.bounds();
+                if low.is_finite() && high.is_finite() {
+                    let lo = ((low - pad) / side).floor().as_ivec3();
+                    let hi = ((high + pad) / side).floor().as_ivec3();
+                    self.blocks_of(*solid, lo, hi, &mut |block| found.push((block, which as u32)));
+                }
+                found
+            })
+            .collect();
+        near.par_sort_unstable_by_key(|(block, which)| (block.z, block.y, block.x, *which));
+        near
+    }
+
+    /// The blocks from `lo` to `hi` within reach of `solid`, by halves: a
+    /// long run aslant is in few of the blocks of its box, and they are not
+    /// all gone through to find it.
+    fn blocks_of(&self, solid: &dyn Solid, lo: IVec3, hi: IVec3, found: &mut dyn FnMut(IVec3)) {
+        let side = self.cell * BLOCK as f32;
+        let span = hi - lo + IVec3::ONE;
+        if solid.steady() {
+            let middle = (lo.as_vec3() + span.as_vec3() * 0.5) * side;
+            // From there to the furthest corner any of them reads.
+            let half = (span.as_vec3() * 0.5 * side + self.cell).length();
+            if solid.distance(middle) > half * STEEPEST + self.reach() {
+                return;
             }
         }
+        let axis = span.max_position();
+        if span[axis] == 1 {
+            found(lo);
+            return;
+        }
+        let half = lo[axis] + span[axis] / 2;
+        let (mut first, mut second) = (hi, lo);
+        (first[axis], second[axis]) = (half - 1, half);
+        self.blocks_of(solid, lo, first, found);
+        self.blocks_of(solid, second, hi, found);
     }
-    let inside = |x: usize, y: usize, z: usize| values[index(x, y, z)] < 0.0;
 
-    // A vertex in each cell the surface passes through: the mean of where
-    // it crosses the cell's edges.
-    let mut vertex: Vec<Option<Vec3>> = vec![None; nx * ny * nz];
-    const EDGES: [([usize; 3], [usize; 3]); 12] = [
-        ([0, 0, 0], [1, 0, 0]),
-        ([0, 1, 0], [1, 1, 0]),
-        ([0, 0, 1], [1, 0, 1]),
-        ([0, 1, 1], [1, 1, 1]),
-        ([0, 0, 0], [0, 1, 0]),
-        ([1, 0, 0], [1, 1, 0]),
-        ([0, 0, 1], [0, 1, 1]),
-        ([1, 0, 1], [1, 1, 1]),
-        ([0, 0, 0], [0, 0, 1]),
-        ([1, 0, 0], [1, 0, 1]),
-        ([0, 1, 0], [0, 1, 1]),
-        ([1, 1, 0], [1, 1, 1]),
-    ];
-    for z in 0..nz - 1 {
-        for y in 0..ny - 1 {
-            for x in 0..nx - 1 {
-                let mut sum = Vec3::ZERO;
-                let mut crossings = 0;
-                for (a, b) in EDGES {
-                    let (pa, pb) = ((x + a[0], y + a[1], z + a[2]), (x + b[0], y + b[1], z + b[2]));
-                    let (va, vb) =
-                        (values[index(pa.0, pa.1, pa.2)], values[index(pb.0, pb.1, pb.2)]);
-                    if (va < 0.0) != (vb < 0.0) {
-                        let t = (va / (va - vb)).clamp(0.0, 1.0);
-                        sum += at(pa.0, pa.1, pa.2).lerp(at(pb.0, pb.1, pb.2), t);
-                        crossings += 1;
+    /// The distance `off` from the nearest of the solids at `point`, joined
+    /// to the body, and the body's own, in world units. The body is read
+    /// where it can matter: past the width the join changes nothing, and
+    /// inside the solids it is inside whatever the body says.
+    fn joined(&self, body: &mut Body<'_>, point: Vec3, off: f32) -> (f32, f32) {
+        let (Some(onto), Some(body)) = (self.onto, body) else {
+            return (off, f32::INFINITY);
+        };
+        let held = body.sample(point);
+        let from_body = held * onto.body.voxel_size();
+        // A field at the end of its band is at least that far, and no
+        // distance: the join is a sixteenth of a voxel there at its widest.
+        // Inside the body nothing is drawn, and the solid is left as it is.
+        if held <= 0.0 || held >= hani_core::OUTSIDE * 0.99 || off >= self.width() {
+            return (off, from_body);
+        }
+        (solid::nearer(off, from_body, self.width()), from_body)
+    }
+
+    /// The triangles of one block, `near` naming it and the solids near it.
+    fn block(&self, near: &[(IVec3, u32)], body: &mut Body<'_>) -> Vec<[Vec3; 3]> {
+        let Some(&(block, _)) = near.first() else {
+            return Vec::new();
+        };
+        let reach = self.reach();
+        let near: Vec<(&dyn Solid, Vec3, Vec3)> = near
+            .iter()
+            .map(|(_, which)| {
+                let solid = self.solids[*which as usize];
+                let (low, high) = solid.bounds();
+                (solid, low - reach, high + reach)
+            })
+            .collect();
+        let origin = block * BLOCK - IVec3::ONE;
+        let at = |corner: [usize; 3]| {
+            let corner = IVec3::new(corner[0] as i32, corner[1] as i32, corner[2] as i32);
+            (origin + corner).as_vec3() * self.cell
+        };
+        // Each solid is asked of the corners in its own box and as far round
+        // it as matters. A long cable is a thousand short runs, some twenty
+        // of them near a block, and each is near few of its corners.
+        let mut values = [f32::INFINITY; SIDE * SIDE * SIDE];
+        for (solid, low, high) in &near {
+            let last = Vec3::splat((SIDE - 1) as f32);
+            let from = (*low / self.cell - origin.as_vec3()).ceil().max(Vec3::ZERO);
+            let to = (*high / self.cell - origin.as_vec3()).floor().min(last);
+            if from.cmpgt(to).any() {
+                continue;
+            }
+            let (from, to) = (from.as_uvec3(), to.as_uvec3());
+            let (first, last) = (from.x as usize, to.x as usize);
+            for z in from.z as usize..=to.z as usize {
+                for y in from.y as usize..=to.y as usize {
+                    let mut corners = [Vec3::ZERO; SIDE];
+                    for (x, corner) in corners.iter_mut().enumerate() {
+                        *corner = at([x, y, z]);
+                    }
+                    let row = index([0, y, z]);
+                    solid.lower(&corners[first..=last], &mut values[row + first..=row + last]);
+                }
+            }
+        }
+        if !values.iter().any(|value| *value < reach) {
+            return Vec::new();
+        }
+        let width = self.width();
+        // One for each corner inside.
+        let mut within = [0_u8; SIDE * SIDE * SIDE];
+        for z in 0..SIDE {
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let value = &mut values[index([x, y, z])];
+                    if *value > 0.0 && *value < width {
+                        *value = self.joined(body, at([x, y, z]), *value).0;
+                    }
+                    within[index([x, y, z])] = u8::from(*value < 0.0);
+                }
+            }
+        }
+        if within.iter().all(|corner| *corner == within[0]) {
+            return Vec::new();
+        }
+        let mut read = |point: Vec3| {
+            let off = near
+                .iter()
+                .filter(|(_, low, high)| point.cmpge(*low).all() && point.cmple(*high).all())
+                .map(|(solid, _, _)| solid.distance(point))
+                .fold(f32::INFINITY, f32::min);
+            self.joined(body, point, off)
+        };
+        // A vertex in each cell the surface passes through: the mean of where
+        // it crosses the cell's edges, put on the surface along the way the
+        // distance grows. With it whether it is outside the body.
+        let mut vertex = [None::<(Vec3, bool)>; SIDE * SIDE * SIDE];
+        for z in 0..SIDE - 1 {
+            for y in 0..SIDE - 1 {
+                for x in 0..SIDE - 1 {
+                    let value = |c: [usize; 3]| values[index([x + c[0], y + c[1], z + c[2]])];
+                    let cell = index([x, y, z]);
+                    let inside: u8 = CORNERS.iter().map(|corner| within[cell + corner]).sum();
+                    if inside == 0 || usize::from(inside) == CORNERS.len() {
+                        continue;
+                    }
+                    let (mut sum, mut crossings) = (Vec3::ZERO, 0);
+                    let mut uphill = Vec3::ZERO;
+                    for (a, b) in EDGES {
+                        let (va, vb) = (value(a), value(b));
+                        uphill += (Vec3::from(b.map(|c| c as f32))
+                            - Vec3::from(a.map(|c| c as f32)))
+                            * (vb - va);
+                        if (va < 0.0) != (vb < 0.0) {
+                            let t = (va / (va - vb)).clamp(0.0, 1.0);
+                            sum += at([x + a[0], y + a[1], z + a[2]])
+                                .lerp(at([x + b[0], y + b[1], z + b[2]]), t);
+                            crossings += 1;
+                        }
+                    }
+                    let mut uphill = uphill.normalize_or_zero();
+                    let mut put = sum / crossings as f32;
+                    let mut shown = true;
+                    // Once does on a smooth part. Where two meet the way up
+                    // of the cell is neither's, and it is asked for.
+                    for round in 0..PUTS {
+                        let (off, from_body) = read(put);
+                        shown = from_body > 0.0;
+                        if !shown || off.abs() < self.cell * NEAR_ENOUGH {
+                            break;
+                        }
+                        if round > 0 {
+                            let by = self.cell * 0.02;
+                            uphill = Vec3::from(
+                                [Vec3::X, Vec3::Y, Vec3::Z]
+                                    .map(|axis| read(put + axis * by).0 - off),
+                            )
+                            .normalize_or_zero();
+                        }
+                        put -= uphill * off.clamp(-self.cell * 0.5, self.cell * 0.5);
+                    }
+                    vertex[index([x, y, z])] = Some((put, shown));
+                }
+            }
+        }
+        // A quad across each edge of the block's own that the surface
+        // crosses, between the four cells round it.
+        let mut triangles = Vec::new();
+        let mut quad = |cells: [[usize; 3]; 4]| {
+            if let [Some(a), Some(b), Some(c), Some(d)] = cells.map(|cell| vertex[index(cell)])
+                && (a.1 || b.1 || c.1 || d.1)
+            {
+                triangles.push([a.0, b.0, c.0]);
+                triangles.push([a.0, c.0, d.0]);
+            }
+        };
+        let inside = |corner: [usize; 3]| within[index(corner)];
+        for z in 1..SIDE - 1 {
+            for y in 1..SIDE - 1 {
+                for x in 1..SIDE - 1 {
+                    let here = inside([x, y, z]);
+                    if here != inside([x + 1, y, z]) {
+                        quad([[x, y - 1, z - 1], [x, y, z - 1], [x, y, z], [x, y - 1, z]]);
+                    }
+                    if here != inside([x, y + 1, z]) {
+                        quad([[x - 1, y, z - 1], [x, y, z - 1], [x, y, z], [x - 1, y, z]]);
+                    }
+                    if here != inside([x, y, z + 1]) {
+                        quad([[x - 1, y - 1, z], [x, y - 1, z], [x, y, z], [x - 1, y, z]]);
                     }
                 }
-                if crossings > 0 {
-                    vertex[index(x, y, z)] = Some(sum / crossings as f32);
-                }
             }
         }
-    }
-
-    // A quad across each grid edge the surface crosses, between the four
-    // cells round it.
-    let mut triangles = Vec::new();
-    let mut quad = |cells: [(usize, usize, usize); 4]| {
-        let corners: Option<Vec<Vec3>> =
-            cells.iter().map(|(x, y, z)| vertex[index(*x, *y, *z)]).collect();
-        if let Some(c) = corners {
-            triangles.push([c[0], c[1], c[2]]);
-            triangles.push([c[0], c[2], c[3]]);
-        }
-    };
-    for z in 1..nz - 1 {
-        for y in 1..ny - 1 {
-            for x in 1..nx - 1 {
-                let here = inside(x, y, z);
-                if x + 1 < nx && here != inside(x + 1, y, z) {
-                    quad([(x, y - 1, z - 1), (x, y, z - 1), (x, y, z), (x, y - 1, z)]);
-                }
-                if y + 1 < ny && here != inside(x, y + 1, z) {
-                    quad([(x - 1, y, z - 1), (x, y, z - 1), (x, y, z), (x - 1, y, z)]);
-                }
-                if z + 1 < nz && here != inside(x, y, z + 1) {
-                    quad([(x - 1, y - 1, z), (x, y - 1, z), (x, y, z), (x - 1, y, z)]);
-                }
-            }
-        }
-    }
-    triangles
-}
-
-/// How many corners a ring of a tube's preview has.
-pub(super) const SIDES: usize = 16;
-
-/// The most a tube's direction turns between two of its rings at a corner,
-/// in radians: about twenty degrees. A corner that turns less has one ring,
-/// facing half way between the two runs.
-const MOST_TURN: f32 = 0.35;
-
-/// How many rings a round end of a tube has, the end's own point after.
-const CAP_RINGS: usize = 3;
-
-/// A mesh of the tube of `radius` round the path through `points`, as
-/// triangles, which is what a cable of steps (`hani_core::solid::Step`)
-/// between those points is: round at each end, and closed from the last
-/// point back to the first when `closed`.
-///
-/// Every corner is `radius` from a point of the path: a ring round each
-/// point, square to the path, and at a corner that turns further than
-/// [`MOST_TURN`], rings round the corner's point turning from the one run
-/// to the next, which is the ball the steps' round ends make there. So no
-/// corner is outside the cable, and where the path does not come back near
-/// itself every corner is on its surface. The rings are carried from one
-/// to the next without turning about the path, so that the sides do not
-/// twist; a closed tube's twist round the loop is spread over its rings.
-///
-/// Points nearer together than a hundredth of the radius are one. A path
-/// of one point is a ball.
-pub(super) fn tube_mesh(points: &[Vec3], radius: f32, closed: bool) -> Vec<[Vec3; 3]> {
-    if !(radius.is_finite() && radius > 0.0) {
-        return Vec::new();
-    }
-    let near = radius * 0.01;
-    let mut path: Vec<Vec3> = Vec::with_capacity(points.len());
-    for &point in points.iter().filter(|point| point.is_finite()) {
-        if path.last().is_none_or(|last| last.distance(point) > near) {
-            path.push(point);
-        }
-    }
-    while closed && path.len() > 1 && path[path.len() - 1].distance(path[0]) <= near {
-        path.pop();
-    }
-    let closed = closed && path.len() > 2;
-    let Some(&first) = path.first() else {
-        return Vec::new();
-    };
-    // The rings, each a centre and the way the path goes through it.
-    let mut rings: Vec<(Vec3, Vec3)> = Vec::new();
-    if path.len() == 1 {
-        rings.push((first, Vec3::X));
-    } else {
-        let count = path.len();
-        let runs = if closed { count } else { count - 1 };
-        let along: Vec<Vec3> =
-            (0..runs).map(|run| (path[(run + 1) % count] - path[run]).normalize()).collect();
-        for (index, &point) in path.iter().enumerate() {
-            let before = if index > 0 {
-                Some(along[index - 1])
-            } else if closed {
-                Some(along[runs - 1])
-            } else {
-                None
-            };
-            let after = along.get(index).copied();
-            match (before, after) {
-                (Some(before), Some(after)) => corner(&mut rings, point, before, after),
-                (Some(only), None) | (None, Some(only)) => rings.push((point, only)),
-                (None, None) => {}
-            }
-        }
-    }
-    // Each ring's first corner points this way: carried along the path.
-    let mut sides: Vec<Vec3> = Vec::with_capacity(rings.len());
-    let mut side = rings[0].1.any_orthonormal_vector();
-    for (index, &(_, through)) in rings.iter().enumerate() {
-        if index > 0 {
-            side = Quat::from_rotation_arc(rings[index - 1].1, through) * side;
-        }
-        side = (side - through * side.dot(through)).normalize_or(through.any_orthonormal_vector());
-        sides.push(side);
-    }
-    if closed {
-        // Round the loop and back to the first ring, the side has turned
-        // about the path by the loop's twist: spread back over the rings.
-        let (_, through) = rings[0];
-        let last = rings[rings.len() - 1].1;
-        let home = Quat::from_rotation_arc(last, through) * sides[sides.len() - 1];
-        let twist = through.cross(sides[0]).dot(home).atan2(sides[0].dot(home));
-        let count = rings.len() as f32;
-        for (index, side) in sides.iter_mut().enumerate() {
-            let back = Quat::from_axis_angle(rings[index].1, -twist * index as f32 / count);
-            *side = back * *side;
-        }
-    }
-    let corners = |centre: Vec3, through: Vec3, side: Vec3, wide: f32| -> [Vec3; SIDES] {
-        let up = through.cross(side);
-        std::array::from_fn(|corner| {
-            let angle = std::f32::consts::TAU * corner as f32 / SIDES as f32;
-            centre + (side * angle.cos() + up * angle.sin()) * wide
-        })
-    };
-    let made: Vec<[Vec3; SIDES]> = rings
-        .iter()
-        .zip(&sides)
-        .map(|(&(centre, through), &side)| corners(centre, through, side, radius))
-        .collect();
-    let mut triangles = Vec::new();
-    let band = |triangles: &mut Vec<[Vec3; 3]>, from: &[Vec3; SIDES], to: &[Vec3; SIDES]| {
-        for corner in 0..SIDES {
-            let next = (corner + 1) % SIDES;
-            triangles.push([from[corner], from[next], to[next]]);
-            triangles.push([from[corner], to[next], to[corner]]);
-        }
-    };
-    for pair in made.windows(2) {
-        band(&mut triangles, &pair[0], &pair[1]);
-    }
-    if closed {
-        band(&mut triangles, &made[made.len() - 1], &made[0]);
-        return triangles;
-    }
-    // A round end at each end, the start's facing back along the path.
-    let ends = [(0, -1.0), (made.len() - 1, 1.0)];
-    for (ring, facing) in ends {
-        let (centre, through) = rings[ring];
-        let out = through * facing;
-        let mut last = made[ring];
-        for step in 1..=CAP_RINGS {
-            let angle = std::f32::consts::FRAC_PI_2 * step as f32 / (CAP_RINGS + 1) as f32;
-            let next = corners(
-                centre + out * (radius * angle.sin()),
-                through,
-                sides[ring],
-                radius * angle.cos(),
-            );
-            band(&mut triangles, &last, &next);
-            last = next;
-        }
-        let tip = centre + out * radius;
-        for corner in 0..SIDES {
-            triangles.push([last[corner], last[(corner + 1) % SIDES], tip]);
-        }
-    }
-    triangles
-}
-
-/// The rings round a corner of a tube at `at`, where the path comes in
-/// along `before` and goes on along `after`: one facing half way when it
-/// turns by no more than [`MOST_TURN`], and otherwise rings that turn from
-/// the one to the other by at most that.
-fn corner(rings: &mut Vec<(Vec3, Vec3)>, at: Vec3, before: Vec3, after: Vec3) {
-    let turn = before.angle_between(after);
-    if turn.is_nan() || turn <= MOST_TURN {
-        rings.push((at, (before + after).normalize_or(after)));
-        return;
-    }
-    let whole = Quat::from_rotation_arc(before, after);
-    let steps = (turn / MOST_TURN).ceil() as usize;
-    for step in 0..=steps {
-        let share = step as f32 / steps as f32;
-        rings.push((at, (Quat::IDENTITY.slerp(whole, share) * before).normalize()));
+        triangles
     }
 }
 
@@ -315,31 +433,27 @@ mod tests {
     #[test]
     fn nothing_is_no_mesh() {
         assert!(coarse_mesh(&[]).is_empty());
-        assert!(tube_mesh(&[], 1.0, false).is_empty());
+        assert!(surface_of(&[], 1.0, None).is_empty());
     }
 
-    /// How far `point` is from the path through `points`.
-    fn off_the_path(points: &[Vec3], closed: bool, point: Vec3) -> f32 {
-        let step = |from: Vec3, to: Vec3| {
-            let run = to - from;
-            let along = ((point - from).dot(run) / run.length_squared().max(f32::MIN_POSITIVE))
-                .clamp(0.0, 1.0);
-            point.distance(from + run * along)
-        };
-        let mut nearest = points.iter().map(|at| at.distance(point)).fold(f32::MAX, f32::min);
-        for pair in points.windows(2) {
-            nearest = nearest.min(step(pair[0], pair[1]));
+    /// The steps of a cable of `radius` through `points`.
+    fn steps(points: &[Vec3], radius: f32, closed: bool) -> Vec<Step> {
+        let step = |from: Vec3, to: Vec3| Step { from, to, radius };
+        let mut steps: Vec<Step> = points.windows(2).map(|run| step(run[0], run[1])).collect();
+        if closed && points.len() > 2 {
+            steps.push(step(points[points.len() - 1], points[0]));
         }
-        if closed && let (Some(&first), Some(&last)) = (points.first(), points.last()) {
-            nearest = nearest.min(step(last, first));
-        }
-        nearest
+        steps
     }
 
-    /// Every edge of `triangles` is an edge of exactly two of them: the
-    /// mesh is a closed shell, with no hole where a corner, an end or the
-    /// seam of a loop meets the rest. Corners are compared bit for bit:
-    /// each is made once and copied into every triangle it is a corner of.
+    fn drawn(steps: &[Step], cell: f32, onto: Option<Onto<'_>>) -> Vec<[Vec3; 3]> {
+        let solids: Vec<&dyn Solid> = steps.iter().map(|step| step as &dyn Solid).collect();
+        surface_of(&solids, cell, onto)
+    }
+
+    /// Every edge of `triangles` is an edge of two of them, or of four where
+    /// two parts of the surface touch: a closed shell with no hole, over the
+    /// seams of the blocks too. Corners are compared bit for bit.
     fn closed_shell(triangles: &[[Vec3; 3]]) -> bool {
         let key = |point: Vec3| point.to_array().map(f32::to_bits);
         let mut edges: std::collections::HashMap<([u32; 3], [u32; 3]), u32> =
@@ -350,131 +464,156 @@ mod tests {
                 *edges.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
             }
         }
-        edges.values().all(|count| *count == 2)
+        edges.values().all(|count| count % 2 == 0)
     }
 
-    /// **A tube's preview is the cable**: an open path with a right-angled
-    /// corner, and a closed loop, at a radius of 1.5. No corner of any
-    /// triangle is further from the path than the radius, and three in
-    /// four of them are the radius from it to a fiftieth of it. A ring
-    /// stands square to the turn at its point, so its inner side dips
-    /// into the cable by up to the radius times 1 - cos(`MOST_TURN` / 2),
-    /// 0.015; the inner half of each ring turning a sharp corner is
-    /// nearer the next run, deeper inside. And each is a closed shell.
+    /// **A cable's preview is its surface, and nothing inside it** (issue
+    /// 592): a right angle, a loop, a path that doubles back tighter than
+    /// the radius, and one that crosses itself. Each a closed shell, and
+    /// each corner of it on the surface to a twelfth of the radius, inside
+    /// as well as outside: a tube swept along the path has corners the whole
+    /// radius deep at a turn and at a crossing.
     #[test]
-    fn a_tubes_preview_lies_on_the_cable_round_its_path() {
+    fn a_cables_preview_has_nothing_inside_the_cable() {
         let radius = 1.5;
-        let bent = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)];
         let ring: Vec<Vec3> = (0..24)
             .map(|step| {
                 let angle = std::f32::consts::TAU * step as f32 / 24.0;
                 Vec3::new(angle.cos(), 0.3 * angle.sin(), angle.sin()) * 12.0
             })
             .collect();
-        for (case, points, closed) in [("bent", &bent[..], false), ("loop", &ring[..], true)] {
-            let triangles = tube_mesh(points, radius, closed);
+        let bent = [Vec3::ZERO, Vec3::X * 10.0, Vec3::new(10.0, 10.0, 0.0)];
+        let back = [Vec3::ZERO, Vec3::X * 10.0, Vec3::new(0.0, 1.0, 0.0)];
+        let across =
+            [Vec3::ZERO, Vec3::X * 10.0, Vec3::new(5.0, 6.0, 0.0), -Vec3::Y * 6.0 + Vec3::X * 5.0];
+        for (case, points, closed) in [
+            ("a right angle", &bent[..], false),
+            ("a loop", &ring[..], true),
+            ("back on itself", &back[..], false),
+            ("over itself", &across[..], false),
+        ] {
+            let steps = steps(points, radius, closed);
+            let triangles = drawn(&steps, cable_cell(radius, 40.0), None);
+            assert!(triangles.len() > 500, "{case}: only {} triangles", triangles.len());
             assert!(closed_shell(&triangles), "{case}: not a closed shell");
-            let mut on = 0;
-            let corners = triangles.len() * 3;
             for corner in triangles.iter().flatten() {
-                let off = off_the_path(points, closed, *corner);
-                assert!(off <= radius * 1.0001, "{case}: {corner} is {off} from the path");
-                if (off - radius).abs() <= radius * 0.02 {
-                    on += 1;
-                }
+                let off = steps.iter().map(|step| step.distance(*corner)).fold(f32::MAX, f32::min);
+                assert!(off.abs() < radius / 12.0, "{case}: {corner} is {off} from the surface");
             }
-            assert!(on * 4 >= corners * 3, "{case}: only {on} of {corners} on the cable");
         }
     }
 
-    /// How far along the ray from `from` along `way` (a unit vector) it
-    /// first meets one of `triangles`, if it does. A triangle reaches
-    /// `EDGE` of its sides past them: a ray through the edge of two is
-    /// otherwise put just outside of each by rounding, and which rays are
-    /// so differs from one system's cosine to the next (issue 779).
-    fn first_hit(triangles: &[[Vec3; 3]], from: Vec3, way: Vec3) -> Option<f32> {
-        const EDGE: f32 = 1.0e-5;
-        let mut nearest: Option<f32> = None;
-        for &[a, b, c] in triangles {
-            let (ab, ac) = (b - a, c - a);
-            let p = way.cross(ac);
-            let det = ab.dot(p);
-            if det.abs() < 1.0e-9 {
-                continue;
-            }
-            let to = from - a;
-            let u = to.dot(p) / det;
-            let q = to.cross(ab);
-            let v = way.dot(q) / det;
-            let t = ac.dot(q) / det;
-            if u >= -EDGE && v >= -EDGE && u + v <= 1.0 + EDGE && t > 0.0 {
-                nearest = Some(nearest.map_or(t, |n| n.min(t)));
-            }
-        }
-        nearest
-    }
-
-    /// **A sharp corner of a tube is round on its outside**, as the round
-    /// ends of the steps meeting there make it: a path that turns a right
-    /// angle, and every way out of the corner's point over the outside of
-    /// the turn, a tenth of a degree apart in its plane and tilted out of
-    /// it, meets the tube the radius away, to a twentieth of it. The rings
-    /// round the corner turn by at most `MOST_TURN`, so a band between two
-    /// sags inside by the radius times 1 - cos(`MOST_TURN` / 2), 0.015, and
-    /// a side of a ring of 16 by 1 - cos(pi / 16), 0.019: 0.034 at most,
-    /// together.
+    /// A long thin run aslant is found without going through its whole box,
+    /// which here has eight million blocks.
     #[test]
-    fn a_sharp_corner_of_a_tube_is_round_outside() {
-        let radius = 1.5;
-        let at = Vec3::new(10.0, 0.0, 0.0);
-        let bent = [Vec3::ZERO, at, Vec3::new(10.0, 10.0, 0.0)];
-        let triangles = tube_mesh(&bent, radius, false);
-        for round in 0..=900 {
-            let turned = std::f32::consts::FRAC_PI_2 * round as f32 / 900.0;
-            for tilt in [-60.0_f32, -30.0, 0.0, 30.0, 60.0] {
-                let tilt = tilt.to_radians();
-                let way =
-                    Vec3::new(turned.cos(), -turned.sin(), 0.0) * tilt.cos() + Vec3::Z * tilt.sin();
-                let hit = first_hit(&triangles, at, way);
-                assert!(
-                    hit.is_some_and(|far| far <= radius * 1.0001 && far >= radius * 0.95),
-                    "out of the corner along {way}, the tube is met at {hit:?}, not {radius}"
-                );
+    fn a_long_run_aslant_is_drawn_from_the_blocks_it_is_in() {
+        let steps = steps(&[Vec3::ZERO, Vec3::splat(100.0)], 0.25, false);
+        let solids: [&dyn Solid; 1] = [&steps[0]];
+        let drawn = Drawn { solids: &solids, cell: 0.0625, onto: None };
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        struct Counted<'a>(&'a Step, &'a std::sync::atomic::AtomicUsize);
+        impl Solid for Counted<'_> {
+            fn distance(&self, point: Vec3) -> f32 {
+                self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.0.distance(point)
             }
+            fn bounds(&self) -> (Vec3, Vec3) {
+                self.0.bounds()
+            }
+            fn steady(&self) -> bool {
+                true
+            }
+        }
+        let counted = Counted(&steps[0], &asked);
+        let counting: [&dyn Solid; 1] = [&counted];
+        let found = Drawn { solids: &counting, ..drawn }.blocks();
+        assert!(found.len() > 200, "only {} blocks", found.len());
+        let asked = asked.into_inner();
+        assert!(asked < 100_000, "{asked} askings for {} blocks", found.len());
+    }
+
+    /// A line of many short runs is drawn from few, and none of its points
+    /// is further from them than was asked; its first and last runs stay.
+    #[test]
+    fn a_line_all_but_straight_is_drawn_from_few_runs() {
+        let points: Vec<Vec3> = (0..200)
+            .map(|at| {
+                let angle = at as f32 * 0.015;
+                Vec3::new(angle.cos(), angle.sin(), 0.1 * angle) * 20.0
+            })
+            .collect();
+        let few = straightened(&points, 0.05);
+        assert!(few.len() < 60, "{} runs of 200", few.len());
+        assert_eq!((few[0], few[1]), (points[0], points[1]));
+        assert_eq!(few[few.len() - 2..], points[198..]);
+        let runs = steps(&few, 0.0, false);
+        for point in &points {
+            let off = runs.iter().map(|run| run.distance(*point));
+            assert!(off.fold(f32::MAX, f32::min) <= 0.0501, "{point} is off the line");
         }
     }
 
-    /// One point, or several in one place, is a ball of the radius.
+    /// **The soft join is drawn where the join puts it** (issue 592): a
+    /// cable over a ball, joined over nothing, two voxels and the most there
+    /// is. Every corner drawn is on the surface of the body the cable was
+    /// really joined to, to half a voxel (in a crease the field, read between
+    /// its voxels, is a third of one under), and some are where neither
+    /// the cable nor the ball is alone, so the join is there.
     #[test]
-    fn a_tube_of_one_point_is_a_ball() {
-        let at = Vec3::new(1.0, 2.0, 3.0);
-        for points in [vec![at], vec![at, at + Vec3::splat(1.0e-4)]] {
-            let triangles = tube_mesh(&points, 2.0, false);
-            assert!(closed_shell(&triangles), "not a closed shell");
-            for corner in triangles.iter().flatten() {
-                assert!((corner.distance(at) - 2.0).abs() < 1.0e-3, "{corner} is off the ball");
+    fn the_join_is_drawn_where_it_is_made() {
+        let ball = Placed::on(Form::Ball, Vec3::ZERO, Vec3::Y, Vec3::X, 12.0, 0.0).expect("a ball");
+        let body = solid::body(0.5, &[&ball]);
+        let points =
+            [Vec3::new(-9.0, 0.0, 13.0), Vec3::new(0.0, 0.0, 13.0), Vec3::new(3.0, 9.0, 11.0)];
+        let steps = steps(&points, 2.0, false);
+        let solids: Vec<&dyn Solid> = steps.iter().map(|step| step as &dyn Solid).collect();
+        for blend in [0.0, 2.0, super::super::adding::MOST_BLEND] {
+            let mut joined = body.duplicated(IVec3::ZERO);
+            joined.begin_stroke();
+            let mut join = solid::Join::new();
+            join.begin();
+            join.set(&mut joined, &solids, solid::How { cut: false, blend });
+            let triangles = drawn(&steps, 0.4, Some(Onto { body: &body, blend }));
+            // What is inside the body is not seen, and not drawn.
+            for triangle in &triangles {
+                let highest = triangle.map(|at| body.sample_world(at)).into_iter();
+                let highest = highest.fold(f32::MIN, f32::max);
+                assert!(highest > -0.5, "blend {blend}: {triangle:?} is inside the body");
             }
+            let mut eased = 0;
+            for corner in triangles.iter().flatten().filter(|at| body.sample_world(**at) > 0.0) {
+                let off = joined.sample_world(*corner);
+                assert!(off.abs() < 0.5, "blend {blend}: {corner} is {off} voxels off");
+                let alone =
+                    steps.iter().map(|step| step.distance(*corner)).fold(f32::MAX, f32::min);
+                eased += usize::from(alone > 0.1 && body.sample_world(*corner) > 0.2);
+            }
+            assert_eq!(eased > 20, blend > 0.0, "blend {blend}: {eased} corners of a join");
         }
     }
 
     use hani_core::testing::float_in;
 
     proptest::proptest! {
-        /// For any path, open or closed, at any radius: no corner of the
-        /// preview is further from the path than the radius.
+        /// For any path, open or closed, at any radius: a closed shell, no
+        /// corner of which is outside the cable by more than a cell's half
+        /// or deeper in it than that.
         #[test]
-        fn no_corner_of_a_tube_is_outside_the_cable(
+        fn any_cable_is_drawn_whole_and_with_nothing_inside(
             points in proptest::collection::vec(
-                (float_in(-20.0..20.0), float_in(-20.0..20.0), float_in(-20.0..20.0)), 1..12),
-            radius in float_in(0.1..5.0),
+                (float_in(-20.0..20.0), float_in(-20.0..20.0), float_in(-20.0..20.0)), 2..7),
+            radius in float_in(1.0..5.0),
             closed: bool,
         ) {
             let points: Vec<Vec3> = points.into_iter().map(Vec3::from).collect();
-            let triangles = tube_mesh(&points, radius, closed);
+            let steps = steps(&points, radius, closed);
+            let cell = cable_cell(radius, f32::MAX);
+            let triangles = drawn(&steps, cell, None);
             proptest::prop_assert!(!triangles.is_empty());
+            proptest::prop_assert!(closed_shell(&triangles));
             for corner in triangles.iter().flatten() {
-                let off = off_the_path(&points, closed, *corner);
-                proptest::prop_assert!(off <= radius * 1.001 + 1.0e-4, "{} is {} off", corner, off);
+                let off = steps.iter().map(|step| step.distance(*corner)).fold(f32::MAX, f32::min);
+                proptest::prop_assert!(off.abs() <= cell * 0.5, "{} is {} off", corner, off);
             }
         }
     }

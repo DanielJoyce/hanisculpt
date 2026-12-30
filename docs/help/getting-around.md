@@ -352,8 +352,9 @@ as it was. A number typed and not entered is not in use yet.
     is laid on the model under the line, and not where the cable would
     hang.
   - A closed line makes a loop, with no ends.
-  - What is drawn is the cable's centre and radius; the *Soft join*
-    where it meets the model is not drawn.
+  - What is drawn is what **Apply** adds, with the *Soft join* where it
+    meets the model. With the invert key held it is the cable that is
+    taken away, in red, without the join.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name,
   which goes on being the name of the brush *Save* writes over: Draw with

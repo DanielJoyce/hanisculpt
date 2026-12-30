@@ -403,57 +403,50 @@ fn a_cable_along_a_line_has_the_ends_of_the_card() {
     }
 }
 
-/// **The tube drawn is the surface of what Apply adds**: a laid Line, a
-/// laid closed Polyline and a hung Line, each up in Edit with its tube
-/// drawn. After Enter no corner of the tube is outside the cable, and
-/// two in three are on its surface, to a voxel and a half: the hung
-/// cable's own body, and of the ball with
-/// the laid cable, the corners clear of the ball as it was by half the
-/// radius (nearer it the soft join fills in, which the tube does not show).
+/// **The tube drawn is the surface of what Apply adds** (issue 592): laid
+/// and hung, of a Line, a loop, a line that crosses itself, one with a sharp
+/// turn, and one over the edge of the ball and back, with the mirror that
+/// each crosses on. The line is up in Edit with its tube drawn, and after
+/// Enter every corner of the tube is on the body, joined with the cable, to
+/// a voxel: none outside it, none inside it where the line meets itself,
+/// and none off the join, which is as soft as it goes.
 #[test]
 fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
-    let cases: [(&str, Insert, Shape, bool); 3] = [
-        ("laid line", Insert::Laid, Shape::Line, false),
-        ("laid loop", Insert::Laid, Shape::Polyline, true),
-        ("hung line", Insert::Hung, Shape::Line, false),
+    let cases: [(&str, Shape, bool, &[(f32, f32)]); 5] = [
+        ("line", Shape::Line, false, &[(-0.6, 0.3), (0.6, 0.2)]),
+        ("loop", Shape::Polyline, true, &[(-0.5, 0.3), (0.0, -0.5), (0.5, 0.3)]),
+        ("crossing", Shape::Polyline, false, &[(-0.5, 0.3), (0.5, 0.3), (0.3, -0.4), (0.0, 0.6)]),
+        ("sharp", Shape::Polyline, false, &[(-0.5, 0.3), (0.5, 0.0), (-0.5, 0.2)]),
+        ("edge", Shape::Freehand, false, &[(0.2, 0.2), (1.3, 0.1), (0.3, -0.3)]),
     ];
-    for (case, cable, shape, closed) in cases {
-        let mut app = sketching(cable, shape);
-        let points: Vec<Vec2> = if closed {
-            vec![on_ball(&app, -0.5, 0.3), on_ball(&app, 0.0, -0.5), on_ball(&app, 0.5, 0.3)]
-        } else {
-            vec![on_ball(&app, -0.6, 0.3), on_ball(&app, 0.6, 0.2)]
-        };
-        draw_up(&mut app, shape, &points, closed);
-        assert!(app.inserts.sketched.is_some(), "{case}: no tube is drawn");
-        let tube = app.inserts.preview.clone();
-        assert!(!tube.is_empty(), "{case}: the tube is empty: {}", app.status);
-        let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
-        key(&mut app, Named::Enter);
-        assert!(app.inserts.preview.is_empty(), "{case}: the tube stayed after Apply");
-        assert!(app.inserts.sketched.is_none(), "{case}: the tube's key stayed after Apply");
-        let tolerance = app.doc.voxel_size() * 1.5;
-        let (mut tried, mut on) = (0, 0);
-        for corner in tube.iter().flatten() {
-            let field = if cable == Insert::Hung {
-                hung_cable(&app).sample_world(*corner)
-            } else if before.sample_world(*corner) > RADIUS * 0.5 {
-                app.doc.active_volume().sample_world(*corner)
-            } else {
+    for cable in [Insert::Laid, Insert::Hung] {
+        for (case, shape, closed, points) in cases {
+            if cable == Insert::Hung && case == "edge" {
                 continue;
-            };
-            assert!(
-                field < tolerance,
-                "{case}: the tube's corner {corner} is {field} outside the cable"
-            );
-            tried += 1;
-            on += usize::from(field.abs() < tolerance);
+            }
+            let mut app = sketching(cable, shape);
+            update(&mut app, Message::Add(AddMessage::BlendChanged(super::adding::MOST_BLEND)));
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            let points: Vec<Vec2> = points.iter().map(|(x, y)| on_ball(&app, *x, *y)).collect();
+            draw_up(&mut app, shape, &points, closed);
+            assert!(app.inserts.sketched.is_some(), "{cable:?} {case}: no tube is drawn");
+            let tube = app.inserts.preview.clone();
+            let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+            key(&mut app, Named::Enter);
+            assert!(app.inserts.preview.is_empty(), "{cable:?} {case}: the tube stayed");
+            assert!(app.inserts.sketched.is_none(), "{cable:?} {case}: its key stayed");
+            // A hung cable is placed, and joined to the ball when it is done.
+            app.finish_placed();
+            let after = app.doc.active_volume();
+            let mut tried = 0;
+            // What dips into the ball is behind its surface, and not seen.
+            for corner in tube.iter().flatten().filter(|at| before.sample_world(**at) > 0.0) {
+                let off = after.sample_world(*corner);
+                assert!(off.abs() < 1.0, "{cable:?} {case}: {corner} is {off} voxels off");
+                tried += 1;
+            }
+            assert!(tried > 2000, "{cable:?} {case}: only {tried} corners tried");
         }
-        assert!(tried > 200, "{case}: only {tried} corners tried");
-        // The rest are inside, on the inner side of a turn, where the
-        // rings of the bend cross into the cable either side of it: the
-        // loop's three corners turn by about two thirds of a half turn.
-        assert!(on * 3 >= tried * 2, "{case}: only {on} of {tried} corners on the cable");
     }
 }
 
@@ -512,7 +505,7 @@ fn tube_is_fresh(app: &mut Hani) -> bool {
 #[test]
 fn the_tube_follows_each_setting_changed_with_the_line_up() {
     type Change = fn(&mut Hani);
-    let cases: [(&str, Insert, Change); 10] = [
+    let cases: [(&str, Insert, Change); 13] = [
         ("radius, laid", Insert::Laid, |app| update(app, Message::BrushRadiusChanged(5.0))),
         ("radius, hung", Insert::Hung, |app| update(app, Message::BrushRadiusChanged(5.0))),
         ("radius by ]", Insert::Laid, |app| {
@@ -532,6 +525,14 @@ fn the_tube_follows_each_setting_changed_with_the_line_up() {
         }),
         ("mirror, hung", Insert::Hung, |app| {
             update(app, Message::SymmetryAxisToggled(MirrorAxis::X));
+        }),
+        ("soft join", Insert::Laid, |app| update(app, Message::Add(AddMessage::BlendChanged(4.0)))),
+        ("a body of its own", Insert::Hung, |app| {
+            update(app, Message::Add(AddMessage::SeparateToggled(true)));
+        }),
+        ("the invert key", Insert::Laid, |app| {
+            let down = PointerEvent::Modifiers { shift: false, control: true, alt: false };
+            update(app, Message::Pointer(down));
         }),
         ("undo", Insert::Laid, |app| update(app, Message::Undo)),
     ];
@@ -714,7 +715,12 @@ fn the_tube_and_the_cable_are_mirrored() {
     draw_up(&mut app, Shape::Line, &points, false);
     let left = app.inserts.preview.iter().flatten().filter(|corner| corner.x < -5.0).count();
     let right = app.inserts.preview.iter().flatten().filter(|corner| corner.x > 5.0).count();
-    assert!(left > 0 && left == right, "the tube has {left} corners on the left, {right} right");
+    // The two are cut into cells of one grid, and a corner may fall either
+    // side of the 5 mm.
+    assert!(
+        left > 1000 && left.abs_diff(right) * 100 < left,
+        "the tube has {left} corners on the left, {right} right"
+    );
     let middle = centre_over(&app, points[0].lerp(points[1], 0.5)).expect("off the ball");
     key(&mut app, Named::Enter);
     let twin = Vec3::new(-middle.x, middle.y, middle.z);
@@ -867,6 +873,59 @@ fn what_a_move_of_a_knot_costs() {
             eprintln!(
                 "{cable:?} radius {radius} mm: best {best:.2} ms, worst {worst:.2} ms a move, \
                  {pixels} pixels of line, {triangles} triangles"
+            );
+        }
+    }
+}
+
+/// What drawing a long Freehand line with a cable in hand costs (issue
+/// 586): a scribble over the ball in 300 moves, each a pointer event and
+/// the frame after it, laid and hung, at 0.25 mm and 1 mm. Not a claim: run
+/// by hand,
+/// `cargo test --release -p hani-app -- --ignored what_a_long_freehand_cable_costs --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_long_freehand_cable_costs() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        for radius in [0.25, 1.0] {
+            let mut app = sketching(cable, Shape::Freehand);
+            update(&mut app, Message::BrushRadiusChanged(radius));
+            let at = |app: &Hani, step: usize| {
+                let share = step as f32 / 300.0;
+                let across = 0.75 * (share * 44.0).sin();
+                on_ball(app, across, 0.7 - 1.4 * share)
+            };
+            let start = at(&app, 0);
+            pressed(&mut app, start);
+            let (mut worst, mut all, mut line) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for step in 1..=300 {
+                let to = at(&app, step);
+                line += to.distance(at(&app, step - 1));
+                let started = web_time::Instant::now();
+                moved(&mut app, to);
+                update(&mut app, Message::Frame);
+                let took = started.elapsed().as_secs_f32() * 1000.0;
+                worst = worst.max(took);
+                all += took;
+            }
+            released(&mut app);
+            let sketch = app.sketch.sketcher.picture().expect("a line").sketch;
+            let triangles = app.inserts.preview.len();
+            let started = web_time::Instant::now();
+            let path = app.cable_line(&sketch).expect("a cable");
+            let path_ms = started.elapsed().as_secs_f32() * 1000.0;
+            let started = web_time::Instant::now();
+            app.preview_cable(&path.points, path.closed);
+            let tube_ms = started.elapsed().as_secs_f32() * 1000.0;
+            let started = web_time::Instant::now();
+            key(&mut app, Named::Enter);
+            let apply = started.elapsed().as_secs_f32() * 1000.0;
+            eprintln!(
+                "{cable:?} {radius} mm: {line:.0} px, {} points, {triangles} triangles; a move \
+                 {:.1} ms mean, {worst:.1} worst; at the end the path {path_ms:.1} ms, the tube \
+                 {tube_ms:.1} ms; Apply {apply:.0} ms",
+                path.points.len(),
+                all / 300.0,
             );
         }
     }

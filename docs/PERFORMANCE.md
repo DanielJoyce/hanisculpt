@@ -3239,6 +3239,40 @@ A laid cable costs about twice a hung one: each sample of its line is
 cast onto the model. Uploading the mesh to the graphics card is not in
 these numbers (the build machine draws offscreen in the tests, not here).
 
+### The cable's preview is its surface (2026-12-30, issue 592)
+
+Not a change made for speed: the tube of a cable is no longer swept along
+its path but is the surface of what Apply adds, soft join and mirrors with
+it (`app/insert_preview.rs`). What a move costs, one pointer event and the
+frame after it: `what_a_move_of_a_knot_costs` as above, and
+`what_a_long_freehand_cable_costs`, a Freehand scribble of 5,083 pixels over
+the ball in 300 moves, no mirror (both in `app/sketch_tube_tests.rs`,
+ignored). One run each in release on a container of 4 processors, not the
+machine of the tables above; load (`uptime`) 2 to 3, the tests' own.
+
+| A move, at the worst | swept | the surface |
+|---|---|---|
+| A knot, laid, 3 mm | 1.5 ms | 7.5 ms |
+| A knot, laid, 12 mm | 1.8 ms | 4.1 ms |
+| A knot, hung, 3 mm | 0.5 ms | 5.5 ms |
+| A knot, hung, 12 mm | 0.8 ms | 2.4 ms |
+| The scribble, laid, 0.25 mm | 16.2 ms (mean 5.5) | 21.1 ms (mean 12.4) |
+| The scribble, laid, 1 mm | 5.6 ms (mean 3.2) | 17.6 ms (mean 8.2) |
+| The scribble, hung, 0.25 mm | 5.2 ms (mean 2.0) | 8.7 ms (mean 5.3) |
+| The scribble, hung, 1 mm | 1.7 ms (mean 0.7) | 5.6 ms (mean 3.1) |
+
+Of a laid scribble's move 5 to 7 ms at the end is the line dropped onto the
+model, as before; that, and Apply's 0.2 to 0.5 s, are issue 586's. A shape
+dragged out (`what_a_move_of_an_insert_costs`) is drawn by the same mesher,
+and a move of a ball or a box went from 4.6 to 7.8 ms to 1.9 to 2.8, because
+the grid is made only near the surface.
+
+What it took, on the thin scribble laid at half the length: 118 ms with every
+run near a block asked of each corner it reads; 58 with nearly straight runs
+drawn as one and what is hidden in the body left alone; 23 with a row of
+corners asked at once (`Solid::lower`) and the cells with no surface passed
+over; 8 with cells no finer than such a line can show.
+
 ### A closed sketch shades what goes (2026-12-21, issue 399)
 
 Not a change made for speed: the layer of a closed sketch in perspective

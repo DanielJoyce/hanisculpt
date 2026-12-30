@@ -913,23 +913,36 @@ impl Hani {
     }
 
     /// Draw a cable of the brush's radius through `points`, and its
-    /// mirrors, without touching the body: its tube swept along the path
-    /// and its ends on the coarse grid. See `app/insert_preview.rs`.
+    /// mirrors, without touching the body: the surface of the very pieces
+    /// that are set down, and, added to the body in hand, its soft join.
+    /// See `app/insert_preview.rs`.
     pub(super) fn preview_cable(&mut self, points: &[Vec3], closed: bool) {
-        let mut mesh = super::insert_preview::tube_mesh(points, self.brush.radius, closed);
-        for end in self.cable_ends(points, closed) {
-            mesh.extend(super::insert_preview::coarse_mesh(&[&end]));
-        }
+        use super::insert_preview::{Onto, cable_cell, straightened, surface_of};
+        let radius = self.brush.radius;
+        // To a fiftieth of the radius, which is not to be seen.
+        let pieces = self.cable_pieces(&straightened(points, radius * 0.02), closed);
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
-        let one = mesh.len();
-        for flip in twins.copies() {
-            for index in 0..one {
-                let mirrored = mesh[index].map(|corner| flip.point(corner));
-                mesh.push(mirrored);
-            }
-        }
+        let long: f32 = points.windows(2).map(|run| run[0].distance(run[1])).sum();
+        let cell = cable_cell(radius, long * (twins.copies().len() + 1) as f32);
+        // A body of its own joins nothing, and what a cut takes is the
+        // cable's own shape inside the body.
+        let joins = !self.inserts.separate && !self.preview_cuts();
+        let onto =
+            joins.then(|| Onto { body: self.doc.active_volume(), blend: self.inserts.blend });
+        let mesh =
+            with_solids(&pieces, None, twins.copies(), |solids| surface_of(solids, cell, onto));
         self.inserts.preview = mesh;
         self.refresh_overlay();
+    }
+
+    /// Whether what is drawn now takes away: a drag's as it was begun, and
+    /// one along a sketch by the invert key as it would be at Apply.
+    pub(super) fn preview_cuts(&self) -> bool {
+        if self.inserts.press.is_some() {
+            self.inserts.cut
+        } else {
+            self.stroke_direction() == BrushDirection::Subtract
+        }
     }
 
     /// A cable in hand set down along `points` at once, as a drag that
@@ -973,13 +986,10 @@ impl Hani {
     /// take away. A drag's, or a cable's along a sketch, whose invert key
     /// is read as it would be at Apply.
     pub(super) fn add_insert_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        let cut = if self.inserts.press.is_some() {
-            self.inserts.cut
-        } else if self.inserts.sketched.is_some() {
-            self.stroke_direction() == BrushDirection::Subtract
-        } else {
+        if self.inserts.press.is_none() && self.inserts.sketched.is_none() {
             return;
-        };
+        }
+        let cut = self.preview_cuts();
         let colour = if cut { [0.8, 0.12, 0.08, 0.35] } else { [1.0, 0.2, 0.05, 0.3] };
         for [a, b, c] in &self.inserts.preview {
             batch.push_triangle(*a, *b, *c, colour);

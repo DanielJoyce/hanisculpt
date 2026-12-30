@@ -89,6 +89,16 @@ pub trait Solid: Sync {
     /// A box that holds all of it.
     fn bounds(&self) -> (Vec3, Vec3);
 
+    /// Lower each of `values` to the distance from the point of `points` in
+    /// its place, where that is nearer: [`Solid::distance`] of many points
+    /// asked at once. What it says of a point does not depend on the points
+    /// asked with it.
+    fn lower(&self, points: &[Vec3], values: &mut [f32]) {
+        for (point, value) in points.iter().zip(values) {
+            *value = value.min(self.distance(*point));
+        }
+    }
+
     /// How far from its surface [`Solid::distance`] is sure to be the
     /// distance and not an underestimate, in world units. A shape with a
     /// formula is sure of it everywhere, which is what this says unless a
@@ -381,6 +391,17 @@ impl Solid for Step {
         (point - (self.from + run * along)).length() - self.radius
     }
 
+    fn lower(&self, points: &[Vec3], values: &mut [f32]) {
+        let run = self.to - self.from;
+        let length = run.length_squared();
+        let share = if length > 0.0 { length.recip() } else { 0.0 };
+        for (point, value) in points.iter().zip(values) {
+            let from = *point - self.from;
+            let along = (from.dot(run) * share).clamp(0.0, 1.0);
+            *value = value.min((from - run * along).length() - self.radius);
+        }
+    }
+
     fn bounds(&self) -> (Vec3, Vec3) {
         let reach = Vec3::splat(self.radius);
         (self.from.min(self.to) - reach, self.from.max(self.to) + reach)
@@ -406,6 +427,17 @@ impl Mirrored<'_> {
 impl Solid for Mirrored<'_> {
     fn distance(&self, point: Vec3) -> f32 {
         self.of.distance(self.across(point))
+    }
+
+    fn lower(&self, points: &[Vec3], values: &mut [f32]) {
+        const AT_ONCE: usize = 16;
+        for (points, values) in points.chunks(AT_ONCE).zip(values.chunks_mut(AT_ONCE)) {
+            let mut across = [Vec3::ZERO; AT_ONCE];
+            for (across, point) in across.iter_mut().zip(points) {
+                *across = self.across(*point);
+            }
+            self.of.lower(&across[..points.len()], values);
+        }
     }
 
     fn steady(&self) -> bool {
@@ -609,8 +641,10 @@ fn wide_part(how: How) -> Option<f32> {
 }
 
 /// The nearer of two distances, with the corner where they meet eased
-/// over `width`. With no width it is the nearer of the two.
-fn nearer(a: f32, b: f32, width: f32) -> f32 {
+/// over `width`, all three in one unit: what a soft join of two shapes is.
+/// With no width it is the nearer of the two. Asked too by the picture of
+/// a cable before it is joined (`app/insert_preview.rs`).
+pub fn nearer(a: f32, b: f32, width: f32) -> f32 {
     if width <= 0.0 {
         return a.min(b);
     }
@@ -1366,6 +1400,27 @@ mod tests {
 
     /// A solid in a mirror is the same solid on the other side, and its
     /// box is on that side with it.
+    #[test]
+    fn many_points_asked_at_once_are_told_what_each_is() {
+        let step = Step { from: CENTRE, to: CENTRE + Vec3::new(4.0, 9.0, -3.0), radius: 2.5 };
+        let point_like = Step { to: step.from, ..step };
+        let ball = knob(6.0);
+        let flip = crate::brush::Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), CENTRE + Vec3::X * 3.0);
+        let mirrored = Mirrored { of: &step, flip };
+        let points: Vec<Vec3> = (0..50)
+            .map(|at| CENTRE + Vec3::new(at as f32 * 0.7 - 17.0, (at % 7) as f32, (at % 5) as f32))
+            .collect();
+        let solids: [&dyn Solid; 4] = [&step, &point_like, &ball, &mirrored];
+        for (which, solid) in solids.into_iter().enumerate() {
+            let mut values = vec![4.0_f32; points.len()];
+            solid.lower(&points, &mut values);
+            for (point, value) in points.iter().zip(&values) {
+                let alone = solid.distance(*point).min(4.0);
+                assert!((value - alone).abs() < 1.0e-4, "solid {which} at {point}");
+            }
+        }
+    }
+
     #[test]
     fn a_solid_in_a_mirror_is_on_the_other_side() {
         let knob = Placed::on(Form::Cone, Vec3::new(10.0, 2.0, 3.0), Vec3::X, Vec3::Y, 4.0, 1.0)
