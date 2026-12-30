@@ -31,11 +31,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "crates", "hani-app", "src", "web.js")
 CASES = os.path.join(HERE, "web_store_test.js")
 BROWSERS = ["google-chrome", "chromium", "chromium-browser", "/opt/pw-browsers/chromium"]
-# A script that does not load says so, where the page would say nothing.
+# A script that does not load, and an error in what the browser calls back, say
+# so, where the page would say nothing.
 PAGE = b"""<!doctype html><title>The store</title>
 <script>
 const said = (wrong) => fetch("/report", {
-  method: "POST", body: JSON.stringify({ name: "the scripts load", wrong, over: true }),
+  method: "POST", body: JSON.stringify({ uncaught: wrong }),
 });
 addEventListener("error", (event) => said(event.message || "a script was not found"), true);
 </script>
@@ -46,9 +47,8 @@ PATIENCE = 60
 
 
 def browser():
-    if chosen := os.environ.get("CHROME"):
-        return chosen
-    return next(filter(None, map(shutil.which, BROWSERS)), None)
+    chosen = os.environ.get("CHROME")
+    return next(filter(None, map(shutil.which, [chosen] if chosen else BROWSERS)), None)
 
 
 def serving(script, told):
@@ -93,23 +93,37 @@ def read(path):
         return file.read()
 
 
-def heard(told):
+def heard(told, running):
     """How many cases passed, and how many did not or were not told of."""
     passed = failed = 0
+    under_way = "the scripts load"
+    quiet = time.monotonic()
     while True:
+        # Asked before what it told: a browser that ended says no more.
+        ended = running.poll()
         try:
-            said = told.get(timeout=PATIENCE)
+            said = told.get(timeout=1)
+            quiet = time.monotonic()
         except queue.Empty:
-            print(f"FAILED  the page said nothing for {PATIENCE} s")
+            if ended is not None:
+                print(f"FAILED  {under_way}\n        the browser ended, with {ended}")
+                return passed, failed + 1
+            if time.monotonic() - quiet > PATIENCE:
+                print(f"FAILED  {under_way}\n        nothing was heard of it for {PATIENCE} s")
+                return passed, failed + 1
+            continue
+        if "uncaught" in said:
+            print(f"FAILED  {under_way}\n        {said['uncaught']}")
             return passed, failed + 1
+        if "begun" in said:
+            under_way = said["begun"]
+            continue
         if "done" in said:
             missing = said["done"] - passed - failed
             return passed, failed + missing + (said["done"] == 0)
         if said["wrong"]:
             failed += 1
             print(f"FAILED  {said['name']}\n        {said['wrong']}")
-            if said.get("over"):
-                return passed, failed
         else:
             passed += 1
             print(f"ok      {said['name']}")
@@ -135,7 +149,7 @@ def main(script=SCRIPT):
                 stderr=said,
             )
             try:
-                passed, failed = heard(told)
+                passed, failed = heard(told, running)
             finally:
                 running.terminate()
                 try:

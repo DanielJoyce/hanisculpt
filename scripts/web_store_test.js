@@ -25,17 +25,25 @@ async function kept(name) {
   return found && { bytes: Array.from(found.bytes), saved: found.saved };
 }
 
-/// The names in one of the two object stores, asked of the browser itself.
-function names_in(which) {
+/// What one of the two object stores answers, asked of the browser itself.
+function asked_of(which, mode, ask) {
   return new Promise((done, failed) => {
-    const asked = indexedDB.open("hanisculpt");
-    asked.onerror = () => failed(asked.error);
-    asked.onsuccess = () => {
-      const names = asked.result.transaction(which).objectStore(which).getAllKeys();
-      names.onsuccess = () => { asked.result.close(); done(names.result); };
-      names.onerror = () => { asked.result.close(); failed(names.error); };
+    const opened = indexedDB.open("hanisculpt");
+    opened.onerror = () => failed(opened.error);
+    opened.onsuccess = () => {
+      const t = opened.result.transaction(which, mode);
+      const asked = ask(t.objectStore(which));
+      t.oncomplete = () => { opened.result.close(); done(asked.result); };
+      t.onabort = () => { opened.result.close(); failed(t.error); };
     };
   });
+}
+
+/// `work` with a method of one of the browser's own classes as `made` makes it.
+async function with_its(which, method, made, work) {
+  const real = which.prototype[method];
+  which.prototype[method] = made(real);
+  try { return await work(); } finally { which.prototype[method] = real; }
 }
 
 /// `work` with the clock standing at `time`.
@@ -68,6 +76,31 @@ const CASES = {
     same(await kept("sculpt"), { bytes: [1], saved: stamp }, "kept");
   },
 
+  async "a save that answers is one the browser has done"() {
+    // Not one it was only asked for: the sculpt is unsaved until then.
+    let complete = false;
+    await with_its(IDBDatabase, "transaction", (real) => function (...them) {
+      const t = real.apply(this, them);
+      t.addEventListener("complete", () => { complete = true; });
+      return t;
+    }, async () => {
+      await put("sculpt", bytes(1));
+      holds(complete, "it answered before the browser was done");
+    });
+  },
+
+  async "a save the browser stops is refused, and what was there stays"() {
+    const stamp = await put("sculpt", bytes(1));
+    const answer = await with_its(IDBObjectStore, "put", (real) => function (...them) {
+      const asked = real.apply(this, them);
+      if (this.name === "bytes") { this.transaction.abort(); }
+      return asked;
+    }, () => put("sculpt", bytes(1, 2), stamp).catch(() => "refused"));
+    same(answer, "refused", "the answer");
+    same(await kept("sculpt"), { bytes: [1], saved: stamp }, "kept");
+    same((await store.hani_store_list()).map((row) => row.size), [1], "its size in the list");
+  },
+
   async "the stamp it has lets it be written over"() {
     const first = await put("sculpt", bytes(1));
     const second = await put("sculpt", bytes(2), first);
@@ -80,6 +113,20 @@ const CASES = {
     const second = await put("sculpt", bytes(2), first);
     same(await put("sculpt", bytes(3), first), "taken", "the answer");
     same(await kept("sculpt"), { bytes: [2], saved: second }, "kept");
+  },
+
+  async "a stamp later than what is there is refused too"() {
+    // Deleted in another tab, and another kept as it, by a clock set back.
+    const own = await at(5000, () => put("sculpt", bytes(1)));
+    await store.hani_store_delete("sculpt");
+    await at(1000, () => put("sculpt", bytes(2)));
+    same(await put("sculpt", bytes(3), own), "taken", "the answer");
+  },
+
+  async "a sculpt deleted meanwhile is kept again under its name"() {
+    const own = await put("sculpt", bytes(1));
+    await store.hani_store_delete("sculpt");
+    holds((await put("sculpt", bytes(2), own)) !== "taken", "a free name was refused");
   },
 
   async "Replace writes over whatever is there, and over nothing"() {
@@ -97,6 +144,11 @@ const CASES = {
       same([first, second], [5000, 5001], "the stamps");
       same(await put("sculpt", bytes(3), first), "taken", "with the first one's");
     });
+  },
+
+  async "a save over another has the time it was made"() {
+    const first = await at(1000, () => put("sculpt", bytes(1)));
+    same(await at(9000, () => put("sculpt", bytes(2), first)), 9000, "the stamp");
   },
 
   async "a clock set back gives no stamp a second time"() {
@@ -156,7 +208,7 @@ const CASES = {
     same(await kept("sculpt"), null, "kept");
     same((await store.hani_store_list()).map((row) => row.name), ["other"], "the list");
     // Nor the bytes, which no list would show: they are most of it.
-    same(await names_in("bytes"), ["other"], "the bytes");
+    same(await asked_of("bytes", "readonly", (those) => those.getAllKeys()), ["other"], "the bytes");
   },
 
   async "the list has the latest first, with its size"() {
@@ -165,6 +217,15 @@ const CASES = {
     await at(2000, () => put("between", bytes(1, 2)));
     const rows = (await store.hani_store_list()).map((row) => [row.name, row.size]);
     same(rows, [["new", 3], ["between", 2], ["old", 1]], "the list");
+    holds((await store.hani_store_list()).every((row) => row.when), "a row has no date");
+  },
+
+  async "a sculpt of which only a part is there is none"() {
+    await put("no bytes", bytes(1));
+    await put("no entry", bytes(1));
+    await asked_of("bytes", "readwrite", (those) => those.delete("no bytes"));
+    await asked_of("about", "readwrite", (those) => those.delete("no entry"));
+    same([await kept("no bytes"), await kept("no entry")], [null, null], "kept");
   },
 
   async "what is kept is as it was when the save was asked for"() {
@@ -192,6 +253,7 @@ const tell = (what) => fetch("/report", { method: "POST", body: JSON.stringify(w
 if (location.pathname === "/") {
   for (const [name, run] of Object.entries(CASES)) {
     let wrong = null;
+    await tell({ begun: name });
     try { await emptied(); await run(); } catch (error) { wrong = String(error); }
     await tell({ name, wrong });
   }

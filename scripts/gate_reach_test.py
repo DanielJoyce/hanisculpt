@@ -1003,6 +1003,14 @@ class TheGate(ARepository):
         self.assertIn("  ok      tests  core::only: 1 ran", said)
         self.assertIn("FAILED  tests  panic: no test of that name ran", said)
 
+    def test_no_flags_for_the_browser_fail_its_step_and_no_other_is_kept_from_running(self):
+        self.write("scripts/web-flags.sh", "#!/bin/sh\nexit 3\n")
+        os.chmod(os.path.join(self.root, "scripts/web-flags.sh"), 0o755)
+        status, said, tested = self.gate("wasm", "app")
+        self.assertEqual((status, len(tested)), (1, 1), said)
+        self.assertIn("FAILED  wasm  exit 3", said)
+        self.assertRegex(said, r"  ok      app ")
+
     def test_what_it_does_not_take_is_refused(self):
         for arguments in (["--tests"], ["--tests", ""], ["--tests", "--ignored"]):
             self.assertEqual(self.gate(*arguments)[0], 64, arguments)

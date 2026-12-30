@@ -422,6 +422,13 @@ run() {
     finished="$finished $step"
 }
 
+# With the flags the page is built with, and not at all without them.
+clippy_for_the_browser() {
+    local flags
+    flags=$(scripts/web-flags.sh) || return
+    RUSTFLAGS="-D warnings $flags" "$serial" clippy --workspace --target wasm32-unknown-unknown
+}
+
 for step in $steps; do
     case " $free_steps " in
         *" $step "*) ;;
@@ -438,10 +445,7 @@ for step in $steps; do
         draft) run draft python3 scripts/draft_release_test.py ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
-        wasm)
-            web_flags=$(scripts/web-flags.sh) || exit 70
-            RUSTFLAGS="-D warnings $web_flags" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown
-            ;;
+        wasm) run wasm clippy_for_the_browser ;;
         core | gpu | app) run "$step" "$serial" nextest run ${packages[$step]} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
