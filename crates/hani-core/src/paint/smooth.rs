@@ -294,8 +294,8 @@ impl PaintStroke {
         let mut visits: Vec<Visit<Reached>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
         self.twins.start();
-        for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
-            let asks = Asks::of(&stamp, &twin, flip, voxel_size);
+        for twin in symmetry.twins(centre).stamps(&stamp) {
+            let asks = Asks::of(&stamp, &twin, voxel_size);
             let pressed = Pressed::new(volume, brush, &twin, &asks, &mut self.twins);
             let Some(mean) = volume.mean_paint_under(brush, &twin, &asks, &pressed, varnish) else {
                 continue;

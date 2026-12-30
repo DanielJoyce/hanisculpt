@@ -611,8 +611,13 @@ impl End {
         }
     }
 
-    /// The end as a twin's copy sees it.
-    fn flipped(self, flip: Flip) -> Self {
+    /// The end as `twin` sees it, carried by the copy that carried the
+    /// stamp there; for the stroke's own stamp, the end itself.
+    fn carried_as(self, twin: &Stamp) -> Self {
+        let flip = twin.twin;
+        if flip == Flip::IDENTITY {
+            return self;
+        }
         Self {
             at: flip.point(self.at),
             facing: flip.direction(self.facing),
@@ -687,9 +692,8 @@ impl PaintStroke {
         };
         // Every box asked for, so that all of them are worked out together.
         let mut ready = true;
-        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
-            let from = if index == 0 { from } else { from.flipped(flip) };
-            ready &= ready_over(from, &twin);
+        for twin in symmetry.twins(centre).stamps(stamp) {
+            ready &= ready_over(from.carried_as(&twin), &twin);
         }
         ready
     }
@@ -718,18 +722,14 @@ impl PaintStroke {
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
         self.twins.start();
-        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
-            // Where a twin is swept from is the mirror image of where the
-            // stamp is.
-            let twin_from = if index == 0 { from } else { from.flipped(flip) };
-            let mirror = Mirror { of: stamp, of_from: from, flip, from: twin_from };
-            self.stamp_flipped(volume, brush, &twin, mirror, lay);
+        for twin in symmetry.twins(centre).stamps(stamp) {
+            self.stamp_twin(volume, brush, &twin, Origin { stamp, from }, lay);
         }
         self.last = Some(here);
     }
 
-    /// `stamp` is where the paint goes. `mirror` says which stamp it is the
-    /// mirror image of, and where it is swept from.
+    /// `twin` is where the paint goes: the stroke's own stamp, or a copy of
+    /// it, which is swept from the image of where the stamp is.
     ///
     /// Of a twin whose copy takes voxels to voxels, everything is asked as
     /// the stamp it is the image of asks it, at the voxel's own image
@@ -739,25 +739,28 @@ impl PaintStroke {
         self.coverage.len() >= old(self.coverage.len()),
         "what a stroke has covered, it has covered"
     )]
-    fn stamp_flipped(
+    fn stamp_twin(
         &mut self,
         volume: &mut Volume,
         brush: &Brush,
-        stamp: &Stamp,
-        mirror: Mirror<'_>,
+        twin: &Stamp,
+        origin: Origin<'_>,
         lay: &Lay,
     ) {
         let radius = brush.radius;
         if radius <= 0.0 || lay.pigment.opacity <= 0.0 {
             return;
         }
-        let Mirror { of: source, of_from, flip, from } = mirror;
         let voxel_size = volume.voxel_size();
         // Where the paint goes, before what is asked.
-        let place = Sweep::between(from, End::of(stamp), radius);
-        let asks = Asks::of(source, stamp, flip, voxel_size);
-        let (stamp, from) =
-            if asks.flip.is_some() { (&asks.stamp, of_from) } else { (stamp, from) };
+        let from = origin.from.carried_as(twin);
+        let place = Sweep::between(from, End::of(twin), radius);
+        let asks = Asks::of(origin.stamp, twin, voxel_size);
+        let stamp = &asks.stamp;
+        let from = if asks.flip.is_some() { origin.from } else { from };
+        // From the stamp that is asked to the stroke's own: nowhere, where it
+        // is that one that is asked.
+        let to_own = stamp.twin.inverse();
         // The path here from the last stamp, and the brush set down here
         // as well, square to the surface where it is: on a curved surface
         // the path's own axis is a compromise between its two ends, and
@@ -823,7 +826,7 @@ impl PaintStroke {
             (ball, volume.relief_over(ball, &read))
         });
         let pattern = brush.pattern.prepare(voxel_size, stamp);
-        let frame = Frame::of(source, lay.origin);
+        let frame = Frame::of(origin.stamp, lay.origin);
         let falloff = brush.falloff;
         // Which way the brush is travelling over this stamp, for the lee
         // side of a drybrush. A stroke that has not moved has none.
@@ -877,9 +880,8 @@ impl PaintStroke {
                     // One step down the gradient to the surface this voxel
                     // is paint for.
                     let surface::Foot { at, normal } = asks.foot(voxel, value, slope);
-                    // The pattern on the stamp's side.
-                    let world = at * voxel_size;
-                    let in_source = if asks.flip.is_some() { world } else { flip.source_of(world) };
+                    // The pattern on the stroke's own side.
+                    let in_source = to_own.point(at * voxel_size);
                     let rolled = relief.rolled(asks.rolled_at(at, *image) * voxel_size, *ball);
                     thinned *= match lay.catch {
                         Catch::All => 1.0,
@@ -927,15 +929,12 @@ impl PaintStroke {
     }
 }
 
-/// Which stamp a stamp is the mirror image of, through which flip, and
-/// where the two are swept from: the last stamp's place and facing, and that
-/// mirrored the same way. A stamp that is nobody's twin is its own, through
-/// no flip.
+/// What a twin is a copy of: the stroke's own stamp and where it is swept
+/// from, the last stamp's place and facing. Which copy the twin is, it says
+/// itself ([`Stamp::twin`]).
 #[derive(Debug, Clone, Copy)]
-struct Mirror<'a> {
-    of: &'a Stamp,
-    of_from: End,
-    flip: Flip,
+struct Origin<'a> {
+    stamp: &'a Stamp,
     from: End,
 }
 
@@ -2052,11 +2051,9 @@ mod tests {
                     let from = stroke.last.unwrap_or(here);
                     let twins = old_stamps(symmetry, Vec3::ZERO, stamp);
                     let take = if of == 0 { twins.len() } else { of };
-                    for (index, (flip, twin)) in twins[..take].iter().enumerate() {
-                        let twin_from = if index == 0 { from } else { from.flipped(*flip) };
-                        let mirror =
-                            Mirror { of: stamp, of_from: from, flip: *flip, from: twin_from };
-                        stroke.stamp_flipped(volume, &wide, twin, mirror, &speckled);
+                    for twin in &twins[..take] {
+                        let origin = Origin { stamp, from };
+                        stroke.stamp_twin(volume, &wide, twin, origin, &speckled);
                     }
                     stroke.last = Some(here);
                 }

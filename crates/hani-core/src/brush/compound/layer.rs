@@ -614,7 +614,7 @@ impl Compound {
         scratch: &mut BrushScratch,
         skipping: Skipping,
     ) {
-        for (which, (_, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
+        for (which, twin) in symmetry.twins(centre).stamps(stamp).enumerate() {
             self.lay_one(volume, &twin, tip, layer, which, scratch, skipping);
         }
     }
@@ -1983,7 +1983,7 @@ mod tests {
                 if !name.starts_with("sixteen") {
                     assert_eq!(twins.len(), places, "{name}: the old loop repeated");
                 }
-                for (which, (_, twin)) in twins[..places].iter().enumerate() {
+                for (which, twin) in twins[..places].iter().enumerate() {
                     compound.lay_one(volume, twin, None, layer, which, scratch, Skipping::On);
                 }
             });

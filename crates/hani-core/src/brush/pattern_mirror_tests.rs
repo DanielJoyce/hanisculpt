@@ -391,13 +391,12 @@ fn every_writer_under_every_symmetry_carries_the_image_of_its_pattern() {
             .unwrap_or_else(|| panic!("no stroke clear of its copies under {name}"));
         for (turn, writer) in WRITERS.into_iter().enumerate() {
             let kind = KINDS[(index + turn) % KINDS.len()];
-            // Not a scale that divides the lattice. At 5.0 a weave cell's
-            // edge falls exactly on a voxel (50 / 5 = 10.0), and a turn's
-            // rounding (a quarter turn's cosine is -4.4e-8 in f32, not 0)
-            // reads 49.99999 there and floors it into the cell before: an
-            // edge one voxel off on a turned copy, measured at up to 936
-            // voxel pairs. The rounding of the turn, not the image.
-            let pattern = Pattern { kind, scale_mm: 4.7, depth: 0.8 };
+            // A scale that divides the lattice: a weave cell's edge falls
+            // exactly on a voxel (50 / 5 = 10.0), and is on its image to the
+            // bit only if a quarter turn is exact (issue 605). By a cosine of
+            // -4.4e-8 it was read at 49.99999, in the cell before: up to 936
+            // voxel pairs were off by a voxel at that edge.
+            let pattern = Pattern { kind, scale_mm: 5.0, depth: 0.8 };
             let volume = laid(writer, pattern, symmetry, &stamps);
             let (count, most) =
                 off_its_image(writer, &volume, symmetry, &stamps, tolerance(writer));

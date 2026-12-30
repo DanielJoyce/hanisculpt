@@ -220,8 +220,7 @@ fn a_mask_fades_where_the_surface_turns_away() {
     let stamp = on(Vec3::Z * 18.0, Vec3::Z);
     let radius = 40.0;
     let side = OneSide::found(&bare, &stamp, radius * VOXEL);
-    let one =
-        OneSide::of(&bare, &side, &side, Flip::IDENTITY, radius * VOXEL, &mut Default::default());
+    let one = OneSide::of(&bare, &side, &side, radius * VOXEL, &mut Default::default());
     let bricks: Vec<BrickCoord> =
         crate::paint::field::bricks_between(IVec3::splat(-1), IVec3::splat(0)).collect();
     let shares = one.of_bricks(&bare, &bricks);
@@ -517,7 +516,7 @@ proptest! {
         let radius = 40.0 * VOXEL;
         let stamp = on(way * (shift + thick * 0.5), way);
         let found = OneSide::found(&volume, &stamp, 8.0 * VOXEL);
-        let one = OneSide::of(&volume, &found, &found, Flip::IDENTITY, radius, &mut Default::default());
+        let one = OneSide::of(&volume, &found, &found, radius, &mut Default::default());
         let bricks: Vec<BrickCoord> = crate::paint::field::bricks_between(
             IVec3::splat(-1), IVec3::splat(0),
         ).collect();

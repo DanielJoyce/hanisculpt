@@ -388,8 +388,8 @@ fn a_twin_has_the_marks_it_would_work_out() {
             super::super::facing::on_its_side(&volume, &on(at, volume.gradient_world(at)), radius);
         let (lo, hi) = volume.voxel_bounds(at - radius, at + radius);
         let mut twins = Twins::default();
-        for (flip, _) in symmetry.twins(Vec3::ZERO).stamps(&stamp) {
-            let flip = VoxelFlip::of(flip, VOXEL);
+        for flip in symmetry.twins(Vec3::ZERO).iter() {
+            let flip = VoxelFlip::of(*flip, VOXEL);
             let image = |voxel: IVec3| flip.map_or(voxel, |flip| flip.image(voxel));
             let (one, other) = (image(lo), image(hi));
             let (first, last) = (one.min(other), one.max(other));
