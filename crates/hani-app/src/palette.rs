@@ -705,7 +705,7 @@ slot3 = Green, #00B050, PLA
     /// could not, and leaves nothing beside it (issue 477).
     #[test]
     fn a_palette_that_cannot_be_written_leaves_the_kept_one_whole() {
-        let places = crate::paths::Places::under(&crate::paths::test_root().join("palette-fails"));
+        let places = crate::paths::Places::of_its_own("palette-fails");
         let mut palette = Palette::default();
         palette.save(&places).expect("the first palette was not written");
         let path = places.config_file(FILE).unwrap();

@@ -131,6 +131,10 @@ pub struct Places {
     data: Option<PathBuf>,
     state: Option<PathBuf>,
     slicer: crate::slicer::Roots,
+    /// The folder of a test's own that the three are in, if it was made for
+    /// them: it goes with the last copy of this ([`Places::of_its_own`]).
+    #[cfg(test)]
+    own: Option<std::sync::Arc<hani_core::testing::Scratch>>,
 }
 
 impl Places {
@@ -161,6 +165,8 @@ impl Places {
             data: data_directory(),
             state: state_directory(),
             slicer: crate::slicer::Roots::of_user(),
+            #[cfg(test)]
+            own: None,
         }
     }
 
@@ -173,7 +179,18 @@ impl Places {
             data: Some(root.join("data")),
             state: Some(root.join("state")),
             slicer: crate::slicer::Roots::under(&root.join("machine")),
+            own: None,
         }
+    }
+
+    /// Three folders in a new one that nothing else is given, which is
+    /// removed when the last copy of this is dropped: with the application
+    /// built over it, or with the test (issue 599).
+    #[cfg(test)]
+    pub(crate) fn of_its_own(name: &str) -> Self {
+        let own = hani_core::testing::Scratch::under(test_root(), name);
+        let places = Self::under(&own);
+        Self { own: Some(std::sync::Arc::new(own)), ..places }
     }
 
     /// What [`Places::of_user`] would be if the environment named `config`,
@@ -191,6 +208,7 @@ impl Places {
             data: Some(data.join(APPLICATION)),
             state: Some(state.join(APPLICATION)),
             slicer: crate::slicer::Roots::default(),
+            own: None,
         }
     }
 
@@ -282,27 +300,25 @@ pub fn marked(text: &str) -> (&str, &str) {
 /// is handed to this one.
 ///
 /// A static is never dropped, so the folder is removed as the process
-/// exits, by `atexit`, after the last test (issue 528). On Windows it is
-/// left.
+/// exits, by `atexit`, after the last test (issue 528). On Windows a run that
+/// ends with a failure leaves it: the harness ends the process there with no
+/// word to the C library.
 #[cfg(test)]
 pub(crate) fn test_root() -> &'static std::path::Path {
     static ROOT: std::sync::OnceLock<hani_core::testing::Scratch> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        #[cfg(unix)]
-        {
-            unsafe extern "C" {
-                fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
-            }
-            extern "C" fn remove_the_root() {
-                if let Some(root) = ROOT.get() {
-                    root.remove();
-                }
-            }
-            // SAFETY: `atexit` takes a function of no arguments and no
-            // result, which `remove_the_root` is; it is called once, at
-            // exit, on the thread that exits.
-            unsafe { atexit(remove_the_root) };
+        unsafe extern "C" {
+            fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
         }
+        extern "C" fn remove_the_root() {
+            if let Some(root) = ROOT.get() {
+                root.remove();
+            }
+        }
+        // SAFETY: `atexit` takes a function of no arguments and no
+        // result, which `remove_the_root` is; it is called once, at
+        // exit, on the thread that exits.
+        unsafe { atexit(remove_the_root) };
         hani_core::testing::Scratch::new("test-places")
     })
 }
@@ -392,6 +408,21 @@ mod tests {
         for tests in [Places::of_user(), Places::of_this_test(), Places::under(&scratch)] {
             assert_ne!(tests.slicer_roots(), &users);
         }
+    }
+
+    /// Places of a test's own are nobody else's, though the name is the
+    /// same, and their folder goes with the last copy (issue 599).
+    #[test]
+    fn places_of_its_own_go_with_the_last_copy() {
+        let (first, second) = (Places::of_its_own("twice"), Places::of_its_own("twice"));
+        assert_ne!(first, second);
+        let copy = first.clone();
+        let root = first.own.as_ref().expect("a folder was made for it").to_path_buf();
+        assert!(first.folders().all(|folder| folder.starts_with(&root)));
+        drop(first);
+        assert!(root.is_dir(), "the folder went before the last copy");
+        drop(copy);
+        assert!(!root.exists(), "the folder is left");
     }
 
     /// Settings, data and state must not collide: an autosave sitting next

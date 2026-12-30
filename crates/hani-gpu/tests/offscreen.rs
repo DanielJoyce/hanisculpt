@@ -872,7 +872,7 @@ fn a_leaned_stroke_looks_different_from_an_upright_one() {
 /// visibly wrong, and a pattern is exactly that class of thing: "is this
 /// hair or is it corduroy" is not a question any number answers.
 ///
-///     env HANI_DUMP_FRAMES=/tmp/patterns cargo test -p hani-gpu --test offscreen
+///     env HANI_DUMP_FRAMES=/tmp/patterns cargo nextest run -p hani-gpu --test offscreen
 ///
 /// then convert the PPMs and look at them.
 #[test]
@@ -4396,7 +4396,7 @@ fn the_contact_sheet_of_the_lights() {
 /// (the old arithmetic, kept in the shader), the default rig on bare clay,
 /// and a metallic with its flakes. An instrument, run by hand:
 ///
-///     cargo test -p hani-gpu --test offscreen what_the_lights_cost -- --ignored --nocapture
+///     cargo nextest run -p hani-gpu --run-ignored only --no-capture what_the_lights_cost
 #[test]
 #[ignore = "an instrument, run by hand"]
 fn what_the_lights_cost() {

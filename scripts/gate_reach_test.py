@@ -108,6 +108,8 @@ BY_HAND = {
         'let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");',
     ): [],
     ("crates/hani-app/src/app/maps.rs", 'assert!(MapName::new(" ../ ").is_none());'): [],
+    # A path that a test is refused, and nothing reads.
+    ("crates/hani-app/src/outside.rs", 'let climbing = folder.join("../program");'): [],
     (
         "crates/hani-app/src/app/presets.rs",
         r'''for name in ["../../etc/passwd", "a\0b", "CON", "x".repeat(80).as_str(), "*?<>|\""] {''',
