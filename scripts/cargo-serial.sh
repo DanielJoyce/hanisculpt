@@ -141,6 +141,12 @@ run_folders_ended() {
 # collates, and takes accented letters too). Anything else is left, and said
 # on standard error.
 #
+# A folder in it that a killed test had shut is opened first. What cannot be
+# removed all the same is said and left, and the caller goes on. Its `owner`
+# goes, so no later call tries it again, unless the folder itself cannot be
+# written in: that one is said by every call. (`rm` used to end the call that
+# met one before it came to cargo, issue 599.)
+#
 #   run_folder_remove PREFIX FOLDER PARENT
 run_folder_remove() {
     local LC_ALL=C
@@ -149,7 +155,11 @@ run_folder_remove() {
     if [ "$folder" = "$parent/$name" ] &&
         [[ $name =~ ^"$prefix"\.[A-Za-z0-9]{6}$ ]] &&
         [ -d "$folder" ] && [ ! -L "$folder" ] && [ -O "$folder" ]; then
-        rm -rf -- "$folder"
+        find "$folder" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null || true
+        if ! rm -rf -- "$folder"; then
+            rm -f -- "$folder/owner" 2>/dev/null || true
+            printf 'cargo-serial: %q cannot be removed, and is left for you\n' "$folder" >&2
+        fi
     else
         printf 'cargo-serial: not removing %q: not a run folder of this code in %q\n' \
             "$folder" "$parent" >&2

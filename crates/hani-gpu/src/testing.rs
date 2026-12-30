@@ -66,11 +66,23 @@
 //! ends, which is after the turn is given back. The first core dump of
 //! issue 247 had, beside the thread that faulted making its instance,
 //! another test's thread ending through the thread-local destructors of
-//! NVIDIA's EGL library; that is still open there. And a clone:
+//! NVIDIA's EGL library. Under nextest, which the gate and CI run, a test is
+//! a process of its own and no other test's thread is in it; `cargo test`
+//! can still meet it. And a clone:
 //! `wgpu::Device` and `wgpu::Queue` are counted handles, and one cloned out
 //! of a [`TestDevice`] and kept past it is destroyed outside any turn, and
 //! so is one kept by what was made from it, a buffer or a renderer. That is
 //! seen where the `TestDevice` is dropped, and fails the test ([`Last`]).
+//!
+//! **And an instance that a dependency makes** (issue 523). The renderer that
+//! iced lays the application's screens out with (`app/pressing.rs`) has an
+//! instance of its own, made in no turn and kept to the end of the process.
+//! Under `cargo test` it is alive beside every device handed out here from
+//! the first screen on, and the thread that makes it does not wait for a
+//! turn. Under nextest it cannot meet another test's: of the application's
+//! 2,812 tests, 59 made 60 instances in all (counted by a probe,
+//! 2026-12-30), and the one test that made two is the one that asks whether
+//! a device can be had beside iced's, one after the other on one thread.
 //!
 //! **What it costs, and where it no longer applies.** Under `cargo test` the
 //! tests that draw run one after another within a binary: `tests/offscreen.rs`

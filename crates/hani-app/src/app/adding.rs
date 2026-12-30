@@ -571,7 +571,7 @@ pub(super) fn with_solids<R>(
     solids.extend(lent.iter().map(|lent| lent as &dyn Solid));
     let twins: Vec<Mirrored<'_>> = solids
         .iter()
-        .flat_map(|solid| flips.iter().map(|flip| Mirrored { of: *solid, flip: *flip }))
+        .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
         .collect();
     solids.extend(twins.iter().map(|twin| twin as &dyn Solid));
     then(&solids)
@@ -595,7 +595,7 @@ pub(super) fn with_pieces<R>(
         .collect();
     let twins: Vec<Mirrored<'_>> = solids
         .iter()
-        .flat_map(|solid| flips.iter().map(|flip| Mirrored { of: *solid, flip: *flip }))
+        .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
         .collect();
     let all: Vec<&dyn Solid> = (solids.iter().enumerate())
         .flat_map(|(at, solid)| {

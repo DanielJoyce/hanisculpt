@@ -61,8 +61,8 @@ mod mask_edit;
 mod near;
 pub(crate) use near::{Near, voxels};
 pub(crate) use settled::{
-    Around, Bits, Lines, NO_BITS, above_nought, ends as line_ends, in_band as line_in_band,
-    settled_lines, worn,
+    Around, Bits, Lines, NO_BITS, above_nought, below_nought as solid_in_line, ends as line_ends,
+    in_band as line_in_band, settled_lines, worn,
 };
 
 // Reading the field between its voxels with the brick it is in kept. See

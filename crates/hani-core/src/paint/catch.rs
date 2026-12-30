@@ -625,6 +625,17 @@ impl CatchScratch {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Nothing is previewed for now: what is kept from one place of the brush
+    /// to the next for speed is let go.
+    pub fn rest(&mut self) {
+        self.twins.rest();
+    }
+
+    /// How many bricks something is kept of for the next place.
+    pub fn held(&self) -> usize {
+        self.twins.held()
+    }
 }
 
 /// What a drybrush or a sponge would catch under the brush, as the part of
@@ -753,8 +764,8 @@ impl Volume {
         let twins: Vec<Twin> = symmetry
             .twins(centre)
             .stamps(&stamp)
-            .map(|(flip, twin)| {
-                let asks = Asks::of(&stamp, &twin, flip, voxel_size);
+            .map(|twin| {
+                let asks = Asks::of(&stamp, &twin, voxel_size);
                 let (lo, hi) = dab_box(self, &brush, &asks);
                 let pressed = Pressed::new(self, &brush, &twin, &asks, known);
                 let image = asks

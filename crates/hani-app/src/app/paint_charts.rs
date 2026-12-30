@@ -7,7 +7,7 @@
 //! shallow bumps are a poor stand-in for that.
 //!
 //! ```text
-//! HANI_PAINT_CHART=/some/dir cargo test -p hani-app charts_of_the_paints -- --ignored
+//! HANI_PAINT_CHART=/some/dir cargo nextest run -p hani-app --run-ignored only charts_of_the_paints
 //! ```
 //!
 //! Written against the core's public interface only, so that the same file

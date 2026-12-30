@@ -826,6 +826,7 @@ impl Hani {
     fn end_the_stroke(&mut self) {
         self.stroke.end();
         self.mask_stroke = None;
+        self.painting.stroke.rest();
         self.painting.poured = Default::default();
         if self.move_stroke.is_active() && self.carry_paint_after_a_lock() {
             self.remesh_dirty();

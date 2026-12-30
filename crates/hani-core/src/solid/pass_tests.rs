@@ -113,7 +113,7 @@ fn with_solids(random: &mut Noise, then: impl FnOnce(&[&dyn Solid])) {
     solids.extend(placed.iter().map(|placed| placed as &dyn Solid));
     solids.extend(lent.iter().map(|lent| lent as &dyn Solid));
     let flip = Flip::mirror(Vec3::new(1.0, -1.0, 1.0), CENTRE);
-    let twins: Vec<Mirrored<'_>> = solids.iter().map(|of| Mirrored { of: *of, flip }).collect();
+    let twins: Vec<Mirrored<'_>> = solids.iter().map(|of| Mirrored::new(*of, flip)).collect();
     let all: Vec<&dyn Solid> = solids
         .iter()
         .zip(&twins)

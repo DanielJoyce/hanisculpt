@@ -54,7 +54,7 @@ use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
-use crate::brush::behind::{self, BEYOND, Behind, Twins, Under};
+use crate::brush::behind::{self, BEYOND, Behind, Twins, Under, Within};
 use crate::brush::facing::{self, Side, on_its_side};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
@@ -481,17 +481,25 @@ impl Sweep {
     /// The same, of a brush that goes so many `times` as far up and down.
     #[inline]
     fn reach_down(&self, position: Vec3, times: f32) -> (f32, f32) {
+        let (gap, depth, pressed) = self.off(position);
+        if depth.abs() > self.radius * times {
+            return (2.0, pressed);
+        }
+        ((gap - self.axis * depth).length() / self.radius, pressed)
+    }
+
+    /// The way to a world position from the point of the path nearest it across
+    /// the surface, how much of that is up, and how hard the pen was pressed
+    /// there.
+    #[inline]
+    fn off(&self, position: Vec3) -> (Vec3, f32, f32) {
         let offset = position - self.from;
         let across = offset - self.axis * offset.dot(self.axis);
         let t = (across.dot(self.along) * self.per_length).clamp(0.0, 1.0);
         let nearest = self.from + (self.to - self.from) * t;
         let pressed = self.pressed.0 + (self.pressed.1 - self.pressed.0) * t;
         let gap = position - nearest;
-        let depth = gap.dot(self.axis);
-        if depth.abs() > self.radius * times {
-            return (2.0, pressed);
-        }
-        ((gap - self.axis * depth).length() / self.radius, pressed)
+        (gap, gap.dot(self.axis), pressed)
     }
 
     /// What is behind the side of the model the sweep is on, and each of
@@ -506,9 +514,31 @@ impl Sweep {
         twins: &mut Twins,
     ) -> Option<Behind> {
         let (lo, hi) = Self { radius: self.radius * BEYOND, ..*self }.bounds(volume);
-        let within = |at: Vec3, times: f32| self.reach_down(at, times).0 <= 1.0;
         let from = [self.from, self.to];
-        Under { volume, flip: asks.flip, bricks, from, lo, hi, within }.behind(sides, twins)
+        Under { volume, flip: asks.flip, bricks, from, lo, hi, within: *self }.behind(sides, twins)
+    }
+}
+
+impl Within for Sweep {
+    #[inline]
+    fn within(&self, at: Vec3, times: f32) -> bool {
+        self.reach_down(at, times).0 <= 1.0
+    }
+
+    #[inline]
+    fn within_all(&self, at: Vec3, round: f32, times: f32) -> Option<bool> {
+        let (gap, depth, _) = self.off(at);
+        let across = (gap - self.axis * depth).length();
+        // Going a way changes how far across one is by no more than that. The path
+        // may climb under it, and changes how far up by what it climbs besides.
+        let climbs = (self.to - self.from).dot(self.axis).abs() * self.per_length.sqrt();
+        let up = round * (1.0 + climbs);
+        // Rounding is far less than this.
+        let (rim, top) = (self.radius, self.radius * times);
+        let near = self.radius * 1e-3;
+        let all = across + round < rim - near && depth.abs() + up < top - near;
+        let none = across - round > rim + near || depth.abs() - up > top + near;
+        (all || none).then_some(all)
     }
 }
 
@@ -560,7 +590,8 @@ impl Pressed {
         if reach <= 0.0 {
             return 0.0;
         }
-        reach * behind::takes(self.behind.as_ref(), &self.sweep.side, voxel, slope())
+        let [takes] = behind::takes(self.behind.as_ref(), [&self.sweep.side], voxel, slope());
+        reach * takes
     }
 
     /// How much `voxel` counts to a stamp that reads what is under it, for
@@ -611,8 +642,13 @@ impl End {
         }
     }
 
-    /// The end as a twin's copy sees it.
-    fn flipped(self, flip: Flip) -> Self {
+    /// The end as `twin` sees it, carried by the copy that carried the
+    /// stamp there; for the stroke's own stamp, the end itself.
+    fn carried_as(self, twin: &Stamp) -> Self {
+        let flip = twin.twin;
+        if flip == Flip::IDENTITY {
+            return self;
+        }
         Self {
             at: flip.point(self.at),
             facing: flip.direction(self.facing),
@@ -632,6 +668,17 @@ impl PaintStroke {
     pub fn begin(&mut self) {
         self.coverage.clear();
         self.last = None;
+    }
+
+    /// The stroke has ended, or waits a while: what is kept from stamp to stamp
+    /// for speed is let go. A stamp laid after it is the same.
+    pub fn rest(&mut self) {
+        self.twins.rest();
+    }
+
+    /// How many bricks something is kept of for the next stamp.
+    pub fn held(&self) -> usize {
+        self.twins.held()
     }
 
     /// How many bricks this stroke has laid paint in.
@@ -687,9 +734,8 @@ impl PaintStroke {
         };
         // Every box asked for, so that all of them are worked out together.
         let mut ready = true;
-        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
-            let from = if index == 0 { from } else { from.flipped(flip) };
-            ready &= ready_over(from, &twin);
+        for twin in symmetry.twins(centre).stamps(stamp) {
+            ready &= ready_over(from.carried_as(&twin), &twin);
         }
         ready
     }
@@ -718,18 +764,14 @@ impl PaintStroke {
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
         self.twins.start();
-        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
-            // Where a twin is swept from is the mirror image of where the
-            // stamp is.
-            let twin_from = if index == 0 { from } else { from.flipped(flip) };
-            let mirror = Mirror { of: stamp, of_from: from, flip, from: twin_from };
-            self.stamp_flipped(volume, brush, &twin, mirror, lay);
+        for twin in symmetry.twins(centre).stamps(stamp) {
+            self.stamp_twin(volume, brush, &twin, Origin { stamp, from }, lay);
         }
         self.last = Some(here);
     }
 
-    /// `stamp` is where the paint goes. `mirror` says which stamp it is the
-    /// mirror image of, and where it is swept from.
+    /// `twin` is where the paint goes: the stroke's own stamp, or a copy of
+    /// it, which is swept from the image of where the stamp is.
     ///
     /// Of a twin whose copy takes voxels to voxels, everything is asked as
     /// the stamp it is the image of asks it, at the voxel's own image
@@ -739,25 +781,28 @@ impl PaintStroke {
         self.coverage.len() >= old(self.coverage.len()),
         "what a stroke has covered, it has covered"
     )]
-    fn stamp_flipped(
+    fn stamp_twin(
         &mut self,
         volume: &mut Volume,
         brush: &Brush,
-        stamp: &Stamp,
-        mirror: Mirror<'_>,
+        twin: &Stamp,
+        origin: Origin<'_>,
         lay: &Lay,
     ) {
         let radius = brush.radius;
         if radius <= 0.0 || lay.pigment.opacity <= 0.0 {
             return;
         }
-        let Mirror { of: source, of_from, flip, from } = mirror;
         let voxel_size = volume.voxel_size();
         // Where the paint goes, before what is asked.
-        let place = Sweep::between(from, End::of(stamp), radius);
-        let asks = Asks::of(source, stamp, flip, voxel_size);
-        let (stamp, from) =
-            if asks.flip.is_some() { (&asks.stamp, of_from) } else { (stamp, from) };
+        let from = origin.from.carried_as(twin);
+        let place = Sweep::between(from, End::of(twin), radius);
+        let asks = Asks::of(origin.stamp, twin, voxel_size);
+        let stamp = &asks.stamp;
+        let from = if asks.flip.is_some() { origin.from } else { from };
+        // From the stamp that is asked to the stroke's own: nowhere, where it
+        // is that one that is asked.
+        let to_own = stamp.twin.inverse();
         // The path here from the last stamp, and the brush set down here
         // as well, square to the surface where it is: on a curved surface
         // the path's own axis is a compromise between its two ends, and
@@ -823,7 +868,7 @@ impl PaintStroke {
             (ball, volume.relief_over(ball, &read))
         });
         let pattern = brush.pattern.prepare(voxel_size, stamp);
-        let frame = Frame::of(source, lay.origin);
+        let frame = Frame::of(origin.stamp, lay.origin);
         let falloff = brush.falloff;
         // Which way the brush is travelling over this stamp, for the lee
         // side of a drybrush. A stroke that has not moved has none.
@@ -862,9 +907,13 @@ impl PaintStroke {
                 // Nothing on another side of the model than the brush's, the
                 // path and the stamp at its end each asked by its own way.
                 let (value, slope) = (slope.value(), asks.slope(slope.read()));
-                swept *= behind::takes(behind, &sweep.side, voxel, slope);
                 if let Some(dab) = &dab {
-                    dabbed *= behind::takes(behind, &dab.side, voxel, slope);
+                    let sides = [&sweep.side, &dab.side];
+                    let [path, end] = behind::takes(behind, sides, voxel, slope);
+                    (swept, dabbed) = (swept * path, dabbed * end);
+                } else {
+                    let [path] = behind::takes(behind, [&sweep.side], voxel, slope);
+                    swept *= path;
                 }
                 let reach = swept.max(dabbed);
                 if reach <= 0.0 {
@@ -877,9 +926,8 @@ impl PaintStroke {
                     // One step down the gradient to the surface this voxel
                     // is paint for.
                     let surface::Foot { at, normal } = asks.foot(voxel, value, slope);
-                    // The pattern on the stamp's side.
-                    let world = at * voxel_size;
-                    let in_source = if asks.flip.is_some() { world } else { flip.source_of(world) };
+                    // The pattern on the stroke's own side.
+                    let in_source = to_own.point(at * voxel_size);
                     let rolled = relief.rolled(asks.rolled_at(at, *image) * voxel_size, *ball);
                     thinned *= match lay.catch {
                         Catch::All => 1.0,
@@ -927,15 +975,12 @@ impl PaintStroke {
     }
 }
 
-/// Which stamp a stamp is the mirror image of, through which flip, and
-/// where the two are swept from: the last stamp's place and facing, and that
-/// mirrored the same way. A stamp that is nobody's twin is its own, through
-/// no flip.
+/// What a twin is a copy of: the stroke's own stamp and where it is swept
+/// from, the last stamp's place and facing. Which copy the twin is, it says
+/// itself ([`Stamp::twin`]).
 #[derive(Debug, Clone, Copy)]
-struct Mirror<'a> {
-    of: &'a Stamp,
-    of_from: End,
-    flip: Flip,
+struct Origin<'a> {
+    stamp: &'a Stamp,
     from: End,
 }
 
@@ -987,6 +1032,7 @@ mod tests {
     use crate::brush::{BrushDirection, BrushKind, FalloffCurve};
     use crate::mask::PROTECTED;
     use crate::paint::field::{BARE, PaintField};
+    use crate::testing::float_in;
 
     const VOXEL: f32 = 0.5;
     const HALF: f32 = 12.0;
@@ -2052,11 +2098,9 @@ mod tests {
                     let from = stroke.last.unwrap_or(here);
                     let twins = old_stamps(symmetry, Vec3::ZERO, stamp);
                     let take = if of == 0 { twins.len() } else { of };
-                    for (index, (flip, twin)) in twins[..take].iter().enumerate() {
-                        let twin_from = if index == 0 { from } else { from.flipped(*flip) };
-                        let mirror =
-                            Mirror { of: stamp, of_from: from, flip: *flip, from: twin_from };
-                        stroke.stamp_flipped(volume, &wide, twin, mirror, &speckled);
+                    for twin in &twins[..take] {
+                        let origin = Origin { stamp, from };
+                        stroke.stamp_twin(volume, &wide, twin, origin, &speckled);
                     }
                     stroke.last = Some(here);
                 }
@@ -2090,6 +2134,43 @@ mod tests {
                     twice > once && here == there,
                     "{name}: {once} on {here}, {twice} on {there}"
                 );
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2000))]
+
+        /// What a sweep says of all the points about one is so of each, one that
+        /// climbs along its own way up, and one that has not moved, too.
+        #[test]
+        fn a_sweep_says_of_many_points_what_it_says_of_each(
+            to in proptest::array::uniform3(float_in(-2.0..=2.0)),
+            climb in float_in(0.0..=1.0),
+            still in proptest::bool::ANY,
+            facing in proptest::array::uniform3(float_in(-1.0..=1.0)),
+            at in proptest::array::uniform3(float_in(-3.0..=3.0)),
+            round in float_in(0.0..=1.0),
+            times in float_in(1.0..=2.0),
+        ) {
+            let facing = Vec3::from(facing).normalize_or(Vec3::Z);
+            let to = Vec3::from(to).lerp(facing * 2.0, climb);
+            let to = if still { Vec3::ZERO } else { to };
+            let end = |at| End::of(&Stamp::new(at, facing, BrushDirection::Add));
+            let sweep = Sweep::between(end(Vec3::ZERO), end(to), 1.5);
+            let at = Vec3::from(at);
+            if let Some(all) = sweep.within_all(at, round, times) {
+                // Every way about it, and those of the sweep's own.
+                let steps = || -1..=1;
+                let ways = steps()
+                    .flat_map(|x| steps().flat_map(move |y| steps().map(move |z| (x, y, z))))
+                    .map(|(x, y, z)| glam::IVec3::new(x, y, z).as_vec3())
+                    .chain([sweep.axis, sweep.along, sweep.axis + sweep.along.normalize_or_zero()])
+                    .chain([sweep.axis - sweep.along.normalize_or_zero()]);
+                for way in ways.flat_map(|way| [way, -way]) {
+                    let there = at + way.normalize_or_zero() * round;
+                    proptest::prop_assert_eq!(sweep.within(there, times), all, "{}", there);
+                }
             }
         }
     }
