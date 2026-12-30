@@ -80,7 +80,10 @@
 //! each other's voxels all through ([`BACK_TO_BACK`]). There the nearer face
 //! has the voxel, and a stamp reads no further in than the middle between the
 //! two ([`room_beside`]): a wall thinner than the stamp is tall rises on both
-//! sides and stays one wall.
+//! sides and stays one wall. On faces that bend from one another two pictures
+//! can be as high over a voxel as each other ([`ALIKE`]), and there too the
+//! nearer face has it: taken by which twin came first, one side of a ridge was
+//! pressed and the other not.
 //!
 //! # What a press passes over
 //!
@@ -526,8 +529,13 @@ fn near(along: f32, height: f32, band: f32, voxel_size: f32) -> f32 {
 
 /// Two twins whose normals' product is under this are on faces that look apart
 /// or at each other, a body or a gap between them, and not on one surface that
-/// bends: more than 120 degrees from one another.
-const BACK_TO_BACK: f32 = -0.5;
+/// bends. Those of three copies round an axis, 120 degrees from one another,
+/// are: a product of -0.5, and this is clear of it.
+const BACK_TO_BACK: f32 = -0.49;
+
+/// Two shifts no further apart than this share of the stamp's height are one:
+/// the twin whose face the voxel is nearer has it.
+const ALIKE: f32 = 1.0e-3;
 
 /// How far a stamp may shift a point that is `along` its own normal from its
 /// face and `theirs` along the other's, that of a twin back to back with it.
@@ -806,7 +814,8 @@ impl StampGesture {
             if free <= 0.0 {
                 return None;
             }
-            let mut most = 0.0_f32;
+            let (mut most, mut nearest) = (0.0_f32, f32::INFINITY);
+            let alike = height.abs() * ALIKE;
             let mut by = None;
             for twin in twins {
                 let offset = position - twin.centre;
@@ -824,8 +833,9 @@ impl StampGesture {
                         shift = shift.min(room_beside(along, theirs, height));
                     }
                 }
-                if shift > most {
-                    most = shift;
+                let tied = shift > 0.0 && shift >= most - alike && along.abs() < nearest;
+                if shift > most + alike || tied {
+                    (most, nearest) = (shift, along.abs());
                     by = Some(twin);
                 }
             }
@@ -1514,6 +1524,103 @@ mod tests {
                         x += 0.1;
                     }
                 }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Every face of a bar with three or four of them, and both sides of a
+    /// ridge and of a groove 64 degrees wide, take the picture alike, raised
+    /// and engraved, and what is raised is not torn (issue 291). Three copies
+    /// round an axis are 120 degrees apart and four are 90, so which twins are
+    /// back to back, and which of two equal shifts wins, both tell here.
+    #[test]
+    fn copies_round_an_axis_and_across_a_bend_press_every_face_alike() {
+        let alpha = Alpha::built_in(BuiltIn::Rivet);
+        let block = |p: Vec3| (p.abs() - Vec3::splat(11.0)).max_element();
+        let mut wrong = Vec::new();
+        let mut press = |name: String,
+                         field: &(dyn Fn(Vec3) -> f32 + Sync),
+                         (centre, normal): (Vec3, Vec3),
+                         height: f32,
+                         symmetry: Symmetry,
+                         faces: &[(Vec3, Vec3)]| {
+            let mut volume = Volume::new(0.5);
+            let field = |p: Vec3| field(p).max(block(p));
+            volume.edit_box(Vec3::splat(-14.0), Vec3::splat(14.0), |p, _| {
+                (field(p) / 0.5).clamp(INSIDE, OUTSIDE)
+            });
+            let up = if normal.z == 0.0 { Vec3::Z } else { Vec3::Y };
+            let mut gesture = StampGesture::new();
+            gesture.begin();
+            let placement = Placement { centre, normal, up, radius: 4.0, height };
+            let mut scratch = BrushScratch::new();
+            let settled = scratch.settle(&mut volume);
+            gesture.apply(settled, &alpha, &placement, symmetry, Vec3::ZERO).expect("a stamp");
+            gesture.end();
+            for (centre, normal) in faces {
+                // Outward from the face to the first of the air.
+                let mut rose = -1.5_f32;
+                while rose < 6.0 && volume.sample_world(*centre + *normal * rose) < 0.0 {
+                    rose += 0.02;
+                }
+                if (rose - height).abs() > 0.1 {
+                    wrong.push(format!("{name}, height {height}, facing {normal}: rose {rose}"));
+                }
+            }
+            let mut torn = 0;
+            for z in -22..=22 {
+                for y in -22..=22 {
+                    for x in -22..=22 {
+                        let p = IVec3::new(x, y, z).as_vec3() * 0.5;
+                        let now = volume.sample_world(p);
+                        torn += usize::from(height > 0.0 && field(p) < -0.25 && now >= 0.0);
+                    }
+                }
+            }
+            torn
+        };
+        for height in [1.5_f32, 2.5, -0.5] {
+            for copies in [3_u8, 4] {
+                for inside in [1.5_f32, 2.5] {
+                    let turn = |i: u8| {
+                        glam::Quat::from_rotation_z(
+                            std::f32::consts::TAU * f32::from(i) / f32::from(copies),
+                        )
+                    };
+                    let outward: Vec<Vec3> = (0..copies).map(|i| turn(i) * Vec3::X).collect();
+                    let faces: Vec<(Vec3, Vec3)> =
+                        (outward.iter()).map(|out| (*out * inside + Vec3::Z * 0.3, *out)).collect();
+                    let bar = |p: Vec3| {
+                        outward.iter().map(|out| p.dot(*out) - inside).fold(f32::MIN, f32::max)
+                    };
+                    let symmetry = Symmetry::OFF.with_radial(copies, MirrorAxis::Z);
+                    let torn = press(
+                        format!("{copies} faces {inside} from the axis"),
+                        &bar,
+                        faces[0],
+                        height,
+                        symmetry,
+                        &faces,
+                    );
+                    assert_eq!(torn, 0, "{copies} faces {inside} from the axis, height {height}");
+                }
+            }
+            let (along, across) = 32.0_f32.to_radians().sin_cos();
+            for (name, way) in [("a ridge", 1.0_f32), ("a groove", -1.0)] {
+                let half = 2.0;
+                let sides = |p: Vec3| way * (p.x.abs() * across + way * p.z * along - half);
+                let normal = Vec3::new(way * across, 0.0, along);
+                let z = -way;
+                let centre = Vec3::new((half - way * z * along) / across, 0.3, z);
+                let flip = Vec3::new(-1.0, 1.0, 1.0);
+                let both = [(centre, normal), (centre * flip, normal * flip)];
+                let two = press(name.to_string(), &sides, both[0], height, Symmetry::X, &both);
+                // One stamp by itself reads through a gap into the wall across
+                // it. Its mirror does the same there, and no more.
+                let one =
+                    press(name.to_string(), &sides, both[0], height, Symmetry::OFF, &both[..1]);
+                assert!(two <= 2 * one, "{name}, height {height}: {two} torn out, {one} by one");
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
