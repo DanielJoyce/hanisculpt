@@ -413,10 +413,18 @@ class TheNames(unittest.TestCase):
         log += "        SLOW [> 60.000s] a::bin/a slow\n     SIGSEGV [   1.000s] (3/4) a::t c\n"
         log += "        FAIL [   0.100s] (4/4) a::t d\n     Summary [   1.000s] 4 tests run: 2 passed\n"
         log += "        FAIL [   0.100s] (4/4) a::t d\n"
-        self.assertEqual(gate_names.unread(log, {"--lib": {"x::a"}, "--test t": {"d"}}), ["b", "c"])
+        # As CI writes it, with CARGO_TERM_COLOR=always.
+        log += "\x1b[32;1m        PASS\x1b[0m [   2.739s] (5/5) \x1b[35;1ma::t\x1b[0m \x1b[34;1me\x1b[0m\n"
+        self.assertEqual(gate_names.unread(log, {"--lib": {"x::a"}, "--test t": {"d"}}), ["b", "c", "e"])
         self.assertEqual(
             gate_names.ran(log),
-            {("a", "x::a"): "PASS", ("a", "b"): "PASS", ("a::t", "c"): "SIGSEGV", ("a::t", "d"): "FAIL"},
+            {
+                ("a", "x::a"): "PASS",
+                ("a", "b"): "PASS",
+                ("a::t", "c"): "SIGSEGV",
+                ("a::t", "d"): "FAIL",
+                ("a::t", "e"): "PASS",
+            },
         )
 
     def test_every_file_of_the_crates_with_a_test_is_read(self):

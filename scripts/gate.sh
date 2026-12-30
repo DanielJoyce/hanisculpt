@@ -308,7 +308,8 @@ signalled=""
 
 # The passed, failed and skipped counts of nextest's summary lines in a log.
 counts() {
-    awk '/^ *Summary \[.* tests? run:/ {
+    awk '{ gsub(/\033\[[0-9;]*m/, "") }
+         /^ *Summary \[.* tests? run:/ {
             runs += 1
             if (match($0, /[0-9]+ passed/)) passed += substr($0, RSTART, RLENGTH) + 0
             if (match($0, /[0-9]+ failed/)) failed += substr($0, RSTART, RLENGTH) + 0
@@ -479,7 +480,7 @@ if [ "$failed" -eq 0 ]; then
     echo "gate: passed"
 else
     echo "gate: $failed step(s) FAILED"
-    grep -h -E "^ +(FAIL|SIG[A-Z]+|TIMEOUT|ABORT) \[|panicked at|^error" "$logs"/*.log | sort -u | head -20
+    sed 's/\x1b\[[0-9;]*m//g' "$logs"/*.log | grep -E "^ +(FAIL|SIG[A-Z]+|TIMEOUT|ABORT) \[|panicked at|^error" | sort -u | head -20
 fi
 [ -n "$signalled" ] || lane_let_go over
 exit "$failed"

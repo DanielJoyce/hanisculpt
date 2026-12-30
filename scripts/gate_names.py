@@ -55,11 +55,13 @@ A_MACRO = re.compile(r"^\s*macro_rules!\s*(\w+)")
 A_PATH = re.compile(r"^\s*#\[path\s*=\s*\"([^\"]*)\"\]")
 # A line of nextest's for a test that ended: its status, then its time in
 # brackets (a SLOW line has `>` there and is not one), its place in the run,
-# its binary and its name.
+# its binary and its name. Read with its colours taken off (`COLOUR`): CI
+# sets CARGO_TERM_COLOR=always, and nextest colours each part.
 RAN = re.compile(
     r"^\s+(?:TRY \d+ )?([A-Z][A-Z-]*) \[\s*[0-9.]+s\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S+)\s*$",
     re.M,
 )
+COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def lines_of(path: str) -> list:
@@ -168,7 +170,7 @@ def ran(log: str) -> dict:
     """Each test that a log says ended, by its binary and name: how it ended,
     the first time it is written."""
     ended = {}
-    for status, binary, name in RAN.findall(log):
+    for status, binary, name in RAN.findall(COLOUR.sub("", log)):
         ended.setdefault((binary, name), status)
     return ended
 
