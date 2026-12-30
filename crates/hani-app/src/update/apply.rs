@@ -831,9 +831,10 @@ pub fn relaunch_within(
     let deadline = web_time::Instant::now() + budget;
     let mut wait = std::time::Duration::from_millis(20);
     let mut tries = 0u32;
+    let mut build = crate::outside::program(path).map_err(|error| Refused { error, tries })?;
     loop {
         tries += 1;
-        match std::process::Command::new(path).spawn() {
+        match build.spawn() {
             Ok(child) => return Ok(child),
             Err(error) => {
                 if launch_is_hopeless(error.kind()) || web_time::Instant::now() >= deadline {

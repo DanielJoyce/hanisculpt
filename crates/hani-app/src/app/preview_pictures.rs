@@ -6,7 +6,7 @@
 //!
 //! Each test here is a picture and not a claim, run by hand on a machine
 //! with a graphics adapter:
-//! `HANI_DUMP_PREVIEW=<directory> cargo test -p hani-app -- --ignored pictures_of --nocapture`.
+//! `HANI_DUMP_PREVIEW=<directory> cargo nextest run -p hani-app --run-ignored only --no-capture pictures_of`.
 
 use glam::{Mat4, Vec2, Vec3};
 use hani_core::solid::Form;

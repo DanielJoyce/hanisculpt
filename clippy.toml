@@ -21,6 +21,8 @@ disallowed-types = [
 disallowed-methods = [
     { path = "hani_gpu::testing::device", reason = "`hani_gpu::testing::device_or_skip` fails where an adapter is required and there is none (issue 483)", allow-invalid = true },
     { path = "wgpu::Instance::new", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
+    { path = "rfd::AsyncFileDialog::new", reason = "`outside::file_dialog`, which a test is stopped at (issue 599)", allow-invalid = true },
+    { path = "rfd::FileDialog::new", reason = "`outside::file_dialog`, which a test is stopped at (issue 599)", allow-invalid = true },
     { path = "std::io::stdout", reason = "a print written by hand, which `print_stdout` does not see (issue 542); use `log::`" },
     { path = "std::io::stderr", reason = "a print written by hand, which `print_stderr` does not see (issue 542); use `log::`" },
     { path = "wgpu::util::new_instance_with_webgpu_detection", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },

@@ -422,7 +422,7 @@ mod tests {
         assert_ne!(of(9).id(), first.id(), "more than the last is kept");
     }
 
-    /// `cargo test -p hani-app what_a_paint_s_picture_costs -- --ignored --nocapture`
+    /// `cargo nextest run -p hani-app --run-ignored only --no-capture what_a_paint_s_picture_costs`
     #[test]
     #[ignore = "a measurement, not a claim: run by hand"]
     fn what_a_paint_s_picture_costs() {
@@ -453,8 +453,8 @@ mod tests {
     /// Pictures of the stack's arithmetic, to be looked at: each kind of
     /// paint on the slapchopped ball, and each translucent blend over each
     /// of a row of undercoats, across a cell from an edge to a crease.
-    /// `HANI_PAINT_CHART=/some/dir cargo test -p hani-app
-    /// charts_of_the_paints -- --ignored`.
+    /// `HANI_PAINT_CHART=/some/dir cargo nextest run -p hani-app
+    /// --run-ignored only charts_of_the_paints`.
     #[test]
     #[ignore = "pictures, written to a directory"]
     fn charts_of_the_paints() {

@@ -783,6 +783,31 @@ mod tests {
         assert!(!failed.exists(), "a folder of a test that failed is left");
     }
 
+    /// A file in a [`Scratch`] that is linked from outside it is somebody
+    /// else's too, and one a link points at is theirs alone: neither one's
+    /// mode is changed when the folder goes (issue 599).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_linked_from_outside_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let theirs = Scratch::new("scratch-theirs");
+        let (linked, pointed_at) = (theirs.join("linked"), theirs.join("pointed at"));
+        let kept = Scratch::new("scratch-linked");
+        for file in [&linked, &pointed_at] {
+            std::fs::write(file, b"bytes").unwrap();
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        std::fs::hard_link(&linked, kept.join("mine")).unwrap();
+        std::os::unix::fs::symlink(&pointed_at, kept.join("a link")).unwrap();
+        let gone = kept.to_path_buf();
+        drop(kept);
+        assert!(!gone.exists(), "the folder is left");
+        for file in [&linked, &pointed_at] {
+            let mode = std::fs::metadata(file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o444, "{} was opened up", file.display());
+        }
+    }
+
     /// Two tests that ask for a folder of one name, side by side, are given
     /// two folders, and the one dropped first leaves the other's alone.
     #[test]

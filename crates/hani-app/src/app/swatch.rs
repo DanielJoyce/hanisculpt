@@ -860,7 +860,7 @@ mod timing {
     /// What the pictures of every brush that comes with the application
     /// cost to make, which is what the first draw of the palette waits
     /// for. Run by hand:
-    /// `cargo test -p hani-app -- what_the_pictures_cost --ignored --nocapture`
+    /// `cargo nextest run -p hani-app --run-ignored only --no-capture what_the_pictures_cost`
     #[test]
     #[ignore = "a measurement, not a claim: run by hand"]
     fn what_the_pictures_cost() {
