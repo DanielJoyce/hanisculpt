@@ -334,7 +334,7 @@ fn refuse_unreadable_extensions(model: Node) -> Result<(), ImportError> {
         for (refused, what) in REFUSED_EXTENSIONS {
             if namespace == refused {
                 return Err(ImportError::Unsupported(format!(
-                    "it requires {what} -- importing it would produce a different solid than the \
+                    "it requires {what}: importing it would produce a different solid than the \
                      file describes"
                 )));
             }

@@ -145,12 +145,13 @@ impl Hani {
     /// What a `.hani` file stores beside the sculpt, so a reopen comes back to
     /// the same working setup.
     pub(super) fn current_view(&self) -> hani_core::View {
+        let camera = self.contained(self.camera);
         hani_core::View {
-            camera_target: self.camera.target,
+            camera_target: camera.target,
             // The reference lens's distance for this view, so that a file
             // opens the same size at its target under any field of view
             // (`app/view_lens.rs`).
-            camera_distance: self.camera.reference_distance(),
+            camera_distance: camera.reference_distance(),
             camera_yaw: self.camera.yaw,
             camera_pitch: self.camera.pitch,
             camera_roll: self.camera.roll,
@@ -230,48 +231,34 @@ impl Hani {
         // below is built on; it simply was not applied to the distance.
         camera.set_lattice(self.doc.voxel_size(), self.document_ball().1);
 
-        // **A file written before that fix carries the bad numbers, so the
-        // restore has to be able to recover one rather than merely stop making
-        // them.** Two ways a saved view can be unusable, and both are checked
-        // against the body rather than against a constant:
+        // **What the next gesture would do to the view is done to it here,
+        // and by the same rules** ([`Hani::contained`], and the zoom's ends),
+        // so that the loader and the live camera cannot disagree.
         //
-        // The target may sit outside the model's bounding sphere, in which case
-        // the camera is aimed at empty space and no amount of orbiting brings
-        // the model back -- orbiting turns about the target, so the model stays
-        // exactly as far off screen as it was. The real file that prompted this
-        // had a target 435 mm from a model of radius 133 mm.
-        //
-        // And the distance may be outside what `zoom_by` will now admit, which
-        // is what a floor computed from the wrong radius leaves behind.
-        //
-        // **The target test is [`Hani::document_ball`] and not the active
-        // body's own sphere, so that the loader and the live camera cannot
-        // disagree about the same word.** [`Hani::contain_target`] holds the
-        // camera inside that ball on every mutation; if the restore accepted a
-        // smaller one, a target the live camera reaches legitimately -- panned
-        // across a two body document, say -- would be refused on the way back
-        // in and the user's framing thrown away for no reason. The union spans
-        // the gaps between bodies, which for a camera bound is the safe
-        // direction to be loose in.
+        // **A view that has lost the model is framed anew.** Aimed at empty
+        // space, no amount of orbiting brings the model back: orbiting turns
+        // about the target, so the model stays as far off screen as it was.
+        // The real file that prompted this had a target 435 mm from a model of
+        // radius 133 mm. Lost is outside the document's ball by a tenth of it,
+        // which no saved view is ([`Hani::current_view`]), or no number at all.
         //
         // The angles are kept in both cases. They are the part of a saved view
         // that is still meaningful when the rest of it is not, and re-framing
         // without them would spin a model the user had deliberately turned.
-        let (ball_centre, ball_radius) = self.document_ball();
-        let lost_target =
-            !camera.target.is_finite() || camera.target.distance(ball_centre) > ball_radius;
-        let lost_distance = !camera.distance.is_finite()
-            || camera.distance < camera.min_distance()
-            || camera.distance > camera.max_distance();
-        if lost_target {
-            camera.target = framed.target;
-        }
-        if lost_distance {
-            // Clamped for the same reason `frame_active` clamps: a body smaller
-            // than a couple of voxels frames at a distance under its own floor.
-            camera.distance = framed.distance.clamp(camera.min_distance(), camera.max_distance());
-        }
-        if lost_target || lost_distance {
+        let inside = self.contained(camera);
+        let lost = !camera.target.is_finite()
+            || !camera.distance.is_finite()
+            || camera.target.distance(inside.target) > self.document_ball().1 * 0.1;
+        camera = if lost {
+            self.contained(OrbitCamera {
+                target: framed.target,
+                distance: framed.distance,
+                ..camera
+            })
+        } else {
+            inside
+        };
+        if lost {
             // Said out loud rather than fixed silently: the view really is not
             // the one the file asked for, and a user who had framed a detail
             // deliberately should be told why it moved.
@@ -737,7 +724,7 @@ impl Hani {
                 // on and so somebody is asking. See `app/overhang.rs`.
                 let decimation = format!("{decimation}{}", self.overhang_summary(&bodies));
                 self.status = format!(
-                    "exported {} of {} bodies; {omitted} hidden{} -- {summary}{decimation} to {} \
+                    "exported {} of {} bodies; {omitted} hidden{}: {summary}{decimation} to {} \
                      ({:.1} MB, {:.0} ms){}",
                     parts.len(),
                     self.doc.body_count(),

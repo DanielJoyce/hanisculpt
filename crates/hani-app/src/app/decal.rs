@@ -854,10 +854,8 @@ mod tests {
                     let dab = app.painting.decal.gesture.as_ref().expect("a decal in hand").dab;
                     let picture = &app.painting.decal.held().picture;
                     let seen = |uv: Vec2| {
-                        let at = dab.on_plane(picture, uv).extend(1.0);
-                        let clip = app.camera.view_projection(SIZE.x / SIZE.y) * at;
-                        let ndc = clip.truncate() / clip.w;
-                        Vec2::new((ndc.x + 1.0) * SIZE.x, (1.0 - ndc.y) * SIZE.y) * 0.5
+                        let size = Vec2::new(SIZE.x, SIZE.y);
+                        app.camera.pixel_of(dab.on_plane(picture, uv), size).expect("in view")
                     };
                     let way = format!("perspective {perspective}, from {yaw} {pitch}, by {pull}");
                     let middle = seen(Vec2::splat(0.5));

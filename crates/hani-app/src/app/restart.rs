@@ -284,19 +284,28 @@ impl Hani {
     /// Install, or restart into what is installed, was pressed: step 1, or
     /// step 3 again.
     pub(super) fn install_requested(&mut self, id: iced::window::Id) -> Task<Message> {
+        if self.has_nothing_to_install() {
+            return Task::none();
+        }
         match self.restart.install {
             // A second press changes nothing at all: not the note on the card
             // either, which says what is going on.
             Install::UnderWay { .. } | Install::Leaving => Task::none(),
-            Install::None if self.downloaded_update.is_none() => {
-                // Through the one writer like every other update outcome: this
-                // is reachable from the welcome card's own button, so the
-                // status line alone would put it behind the card.
-                self.update_says(Step::Install, "download the update first".to_string());
-                Task::none()
-            }
             Install::None | Install::InPlace { .. } => self.guard(PendingAction::Restart(id)),
         }
+    }
+
+    /// Whether nothing is downloaded, nor installed already, and that said.
+    pub(super) fn has_nothing_to_install(&mut self) -> bool {
+        let nothing =
+            matches!(self.restart.install, Install::None) && self.downloaded_update.is_none();
+        if nothing {
+            // Through the one writer like every other update outcome: this
+            // is reachable from the welcome card's own button, so the
+            // status line alone would put it behind the card.
+            self.update_says(Step::Install, "download the update first".to_string());
+        }
+        nothing
     }
 
     /// The work is answered for: go on with the restart from where it is.
@@ -335,7 +344,7 @@ impl Hani {
             // would look like a dead button.
             self.update_says(
                 Step::Install,
-                "the update was withdrawn -- switch checking back on and look again".to_string(),
+                "the update was withdrawn: switch checking back on and look again".to_string(),
             );
             return Task::none();
         };
@@ -572,7 +581,7 @@ fn not_started(name: &str, refused: &Refused) -> String {
         tries => format!("{tries} tries"),
     };
     format!(
-        "{name} is installed, but starting it failed after {tries} ({}) -- this window is still \
+        "{name} is installed, but starting it failed after {tries} ({}). This window is still \
          the old build; close it and start HaniSculpt again",
         refused.error
     )

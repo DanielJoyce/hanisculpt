@@ -791,7 +791,7 @@ impl MaskField {
         let gigabyte = 1024.0 * 1024.0 * 1024.0;
         let coarser = voxel_size * (wanted / ceiling).sqrt() as f32 * MARGIN;
         let why = format!(
-            "it needs about {:.1} GB of memory against a {:.0} GB ceiling -- {coarser:.3} mm is \
+            "it needs about {:.1} GB of memory against a {:.0} GB ceiling. {coarser:.3} mm is \
              the finest voxel that fits",
             wanted / gigabyte,
             ceiling / gigabyte,

@@ -213,7 +213,7 @@ fn a_laid_line_keeps_its_ends_off_the_model() {
     let seen: Vec<Vec2> = line
         .points
         .iter()
-        .map(|at| super::measure::to_pixels(&app.camera, *at, size).expect("off the view"))
+        .map(|at| app.camera.pixel_of(*at, size).expect("off the view"))
         .collect();
     let (first, last) = (seen[0], seen[seen.len() - 1]);
     assert!(first.distance(ends[0]) < 3.0, "it begins at {first}, not {}", ends[0]);

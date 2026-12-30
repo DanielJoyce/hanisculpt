@@ -1075,7 +1075,7 @@ fn no_room_for_a_split(bodies: usize, nodes: usize) -> String {
         };
     format!(
         "this document holds {held} of its {ceiling} {what}, and a split holds the source row \
-         while it builds the parts -- so it needs two free rows before it can make even two \
+         while it builds the parts, so it needs two free rows before it can make even two \
          bodies. Delete or merge a row first"
     )
 }
@@ -1095,7 +1095,7 @@ fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<Str
     // read the other way round.
     let coarser = voxel_size / workable.max(f32::MIN_POSITIVE);
     Some(format!(
-        "{why} -- a split holds the original and the parts at the same time, so resampling to \
+        "{why}. A split holds the original and the parts at the same time, so resampling to \
          about {coarser:.3} mm first is what would fit"
     ))
 }

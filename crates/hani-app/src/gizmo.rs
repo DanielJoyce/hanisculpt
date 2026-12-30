@@ -278,19 +278,6 @@ pub fn world_per_pixel(camera: &OrbitCamera, origin: Vec3, viewport_height: f32)
     camera.world_per_pixel(origin, viewport_height)
 }
 
-/// Where a world point lands, in widget pixels. `None` when it is behind the
-/// eye, where the perspective divide would fold it back onto the screen at a
-/// plausible-looking and completely wrong position.
-fn to_pixels(camera: &OrbitCamera, viewport: Vec2, point: Vec3) -> Option<Vec2> {
-    let aspect = viewport.x / viewport.y.max(1.0);
-    let clip = camera.view_projection(aspect) * point.extend(1.0);
-    if clip.w <= 1.0e-6 {
-        return None;
-    }
-    let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
-    Some(Vec2::new((ndc.x + 1.0) * 0.5 * viewport.x, (1.0 - ndc.y) * 0.5 * viewport.y))
-}
-
 fn axis_of(index: u8) -> Vec3 {
     [Vec3::X, Vec3::Y, Vec3::Z][index as usize % 3]
 }
@@ -375,7 +362,7 @@ fn ring_point(origin: Vec3, scale: f32, index: u8, radius_px: f32, step: usize) 
 /// never refuse a press that a handle would have wanted.
 pub fn contains(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> bool {
     let origin = gizmo.origin();
-    let Some(centre) = to_pixels(camera, viewport, origin) else {
+    let Some(centre) = camera.pixel_of(origin, viewport) else {
         return false;
     };
     // The disc is measured on screen rather than in world units, because that
@@ -384,8 +371,7 @@ pub fn contains(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -
     // projects to an ellipse inside that circle, never outside it, so the
     // circle bounds every part of the gizmo whatever the camera is doing.
     let scale = world_per_pixel(camera, origin, viewport.y);
-    let Some(edge) = to_pixels(camera, viewport, origin + camera.right() * (RING_PX * scale))
-    else {
+    let Some(edge) = camera.pixel_of(origin + camera.right() * (RING_PX * scale), viewport) else {
         return false;
     };
     at.distance(centre) <= centre.distance(edge) + GRAB_PX
@@ -412,7 +398,7 @@ pub fn pick(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> Op
     }
     let origin = gizmo.origin();
     let scale = world_per_pixel(camera, origin, viewport.y);
-    let centre = to_pixels(camera, viewport, origin)?;
+    let centre = camera.pixel_of(origin, viewport)?;
 
     if at.distance(centre) <= CENTRE_PX + GRAB_PX {
         return Some(Handle::Uniform);
@@ -423,7 +409,7 @@ pub fn pick(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> Op
         let mut projected = [Vec2::ZERO; 4];
         let mut all_on_screen = true;
         for (slot, point) in projected.iter_mut().zip(corners) {
-            match to_pixels(camera, viewport, point) {
+            match camera.pixel_of(point, viewport) {
                 Some(pixel) => *slot = pixel,
                 None => all_on_screen = false,
             }
@@ -437,7 +423,7 @@ pub fn pick(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> Op
         let axis = axis_of(index);
         let tip = origin + axis * ((SHAFT_PX + HEAD_PX) * scale);
         let (Some(from), Some(to)) =
-            (to_pixels(camera, viewport, origin), to_pixels(camera, viewport, tip))
+            (camera.pixel_of(origin, viewport), camera.pixel_of(tip, viewport))
         else {
             continue;
         };
@@ -458,11 +444,10 @@ pub fn pick(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> Op
         // Walked segment by segment rather than collected, for the reason
         // `ring_point` gives: this runs on every pointer move.
         let mut nearest = f32::INFINITY;
-        let mut previous =
-            to_pixels(camera, viewport, ring_point(origin, scale, index, RING_PX, 0));
+        let mut previous = camera.pixel_of(ring_point(origin, scale, index, RING_PX, 0), viewport);
         for step in 1..=RING_SEGMENTS {
             let point = ring_point(origin, scale, index, RING_PX, step);
-            let current = to_pixels(camera, viewport, point);
+            let current = camera.pixel_of(point, viewport);
             if let (Some(a), Some(b)) = (previous, current) {
                 nearest = nearest.min(distance_to_segment(at, a, b));
             }
@@ -483,7 +468,7 @@ pub fn pick(camera: &OrbitCamera, viewport: Vec2, gizmo: &Gizmo, at: Vec2) -> Op
     // the ring wanted was never meant for the box.
     for index in 0..3u8 {
         let box_centre = origin + scale_axis_of(gizmo, index) * (SCALE_BOX_PX * scale);
-        if let Some(pixel) = to_pixels(camera, viewport, box_centre)
+        if let Some(pixel) = camera.pixel_of(box_centre, viewport)
             && at.distance(pixel) <= SCALE_BOX_HALF_PX + GRAB_PX
         {
             return Some(Handle::Scale(index));
@@ -624,7 +609,7 @@ pub fn drag(
             Similarity::about(origin, Quat::from_axis_angle(normal, angle), Vec3::ONE, Vec3::ZERO)
         }
         Handle::Uniform => {
-            let Some(centre) = to_pixels(camera, viewport, origin) else {
+            let Some(centre) = camera.pixel_of(origin, viewport) else {
                 return Similarity::IDENTITY;
             };
             // Radial on screen, in pixels. A world-space measure would need a
@@ -681,7 +666,7 @@ pub fn drag(
             // [`scale_axis_of`] for why that is not the world axis and why this
             // is the one part of the gizmo that turns with the body.
             let axis = scale_axis_of(gizmo, index);
-            let Some(centre) = to_pixels(camera, viewport, origin) else {
+            let Some(centre) = camera.pixel_of(origin, viewport) else {
                 return Similarity::IDENTITY;
             };
             // A screen direction for this axis, from the body's own extent so
@@ -690,7 +675,7 @@ pub fn drag(
             // world length would do, and a large one keeps the projection out
             // of the noise.
             let span = (gizmo.base_high - gizmo.base_low).length().max(1.0);
-            let Some(tip) = to_pixels(camera, viewport, origin + axis * span) else {
+            let Some(tip) = camera.pixel_of(origin + axis * span, viewport) else {
                 return Similarity::IDENTITY;
             };
             let along = tip - centre;
@@ -832,7 +817,7 @@ pub fn build(batch: &mut OverlayBatch, camera: &OrbitCamera, viewport: Vec2, giz
         // honesty `MIN_SHAFT_PX` already gives the arrow.
         let box_colour = colour(Handle::Scale(index));
         let box_centre = origin + scale_axis_of(gizmo, index) * (SCALE_BOX_PX * scale);
-        let box_is_reachable = to_pixels(camera, viewport, box_centre).is_some_and(|pixel| {
+        let box_is_reachable = camera.pixel_of(box_centre, viewport).is_some_and(|pixel| {
             pick(camera, viewport, gizmo, pixel) == Some(Handle::Scale(index))
         });
         let half = SCALE_BOX_HALF_PX * scale;
@@ -952,7 +937,7 @@ mod tests {
 
                 for index in 0..3u8 {
                     let centre = origin + scale_axis_of(&gizmo, index) * (SCALE_BOX_PX * scale);
-                    let Some(pixel) = to_pixels(&camera, VIEWPORT, centre) else {
+                    let Some(pixel) = camera.pixel_of(centre, VIEWPORT) else {
                         continue;
                     };
                     checked += 1;
@@ -1047,13 +1032,13 @@ mod tests {
     }
 
     fn centre(camera: &OrbitCamera, gizmo: &Gizmo) -> Vec2 {
-        to_pixels(camera, VIEWPORT, gizmo.origin()).expect("the gizmo is in front of the camera")
+        camera.pixel_of(gizmo.origin(), VIEWPORT).expect("the gizmo is in front of the camera")
     }
 
     /// The property that makes a gizmo usable at any distance, and the one that
     /// silently fails when the draw and the hit test keep separate scales.
     ///
-    /// Measured two ways, because they check different halves and the first one
+    /// Measured two ways in each view, because they check different halves and the first one
     /// alone passes for a factor that is merely CONSISTENTLY wrong:
     ///
     /// * A world axis holds the same number of pixels at every zoom. It does
@@ -1064,33 +1049,40 @@ mod tests {
     #[test]
     fn the_gizmo_is_the_same_size_on_screen_at_every_distance() {
         let gizmo = gizmo();
-        let mut sizes = Vec::new();
-        for notches in [-8.0_f32, -3.0, 0.0, 4.0, 9.0] {
-            let mut camera = camera();
-            camera.zoom_by(OrbitCamera::zoom_factor(notches));
-            let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
-            let middle = centre(&camera, &gizmo);
+        for orthographic in [false, true] {
+            let mut sizes = Vec::new();
+            for notches in [-8.0_f32, -3.0, 0.0, 4.0, 9.0] {
+                let mut camera = camera();
+                camera.set_lens(crate::camera::Lens::default().orthographic(orthographic));
+                // Beyond the target, where the two views measure differently.
+                camera.target -= camera.forward() * 25.0;
+                camera.zoom_by(OrbitCamera::zoom_factor(notches));
+                let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
+                let middle = centre(&camera, &gizmo);
 
-            let tip = to_pixels(&camera, VIEWPORT, gizmo.origin() + Vec3::X * (SHAFT_PX * scale))
-                .expect("the tip is on screen");
-            sizes.push(middle.distance(tip));
+                let tip = camera
+                    .pixel_of(gizmo.origin() + Vec3::X * (SHAFT_PX * scale), VIEWPORT)
+                    .expect("the tip is on screen");
+                sizes.push(middle.distance(tip));
 
-            let across =
-                to_pixels(&camera, VIEWPORT, gizmo.origin() + camera.right() * (SHAFT_PX * scale))
+                let across = camera
+                    .pixel_of(gizmo.origin() + camera.right() * (SHAFT_PX * scale), VIEWPORT)
                     .expect("on screen");
-            let measured = middle.distance(across);
-            assert!(
-                (measured - SHAFT_PX).abs() < 0.5,
-                "across the view the shaft is {measured} px at {notches} notches, \
+                let measured = middle.distance(across);
+                assert!(
+                    (measured - SHAFT_PX).abs() < 0.5,
+                    "across the view the shaft is {measured} px at {notches} notches, \
+                 orthographic {orthographic}, \
                  expected {SHAFT_PX}"
-            );
-        }
-        let first = sizes[0];
-        for size in &sizes {
-            assert!(
-                (size - first).abs() < 1.0,
-                "the shaft measured {sizes:?} pixels across a range of zooms"
-            );
+                );
+            }
+            let first = sizes[0];
+            for size in &sizes {
+                assert!(
+                    (size - first).abs() < 1.0,
+                    "the shaft measured {sizes:?} pixels across a range of zooms"
+                );
+            }
         }
     }
 
@@ -1140,7 +1132,7 @@ mod tests {
                 for step in 0..RING_SEGMENTS {
                     let on_ring = ring_point(origin, scale, index, RING_PX + RING_HALF_PX, step);
                     for point in [tip, corner, on_ring] {
-                        let Some(at) = to_pixels(&camera, VIEWPORT, point) else {
+                        let Some(at) = camera.pixel_of(point, VIEWPORT) else {
                             continue;
                         };
                         assert!(
@@ -1173,12 +1165,9 @@ mod tests {
         let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
         for index in 0..3u8 {
             // Halfway along the shaft, clear of the centre box and the head.
-            let at = to_pixels(
-                &camera,
-                VIEWPORT,
-                gizmo.origin() + axis_of(index) * (SHAFT_PX * 0.55 * scale),
-            )
-            .expect("the shaft is on screen");
+            let at = camera
+                .pixel_of(gizmo.origin() + axis_of(index) * (SHAFT_PX * 0.55 * scale), VIEWPORT)
+                .expect("the shaft is on screen");
             assert_eq!(
                 pick(&camera, VIEWPORT, &gizmo, at),
                 Some(Handle::Axis(index)),
@@ -1200,7 +1189,7 @@ mod tests {
         for index in 0..3u8 {
             let (u, v) = other_axes(index);
             let diagonal = (u + v).normalize() * (RING_PX * scale);
-            let at = to_pixels(&camera, VIEWPORT, gizmo.origin() + diagonal).expect("on");
+            let at = camera.pixel_of(gizmo.origin() + diagonal, VIEWPORT).expect("on");
             assert_eq!(
                 pick(&camera, VIEWPORT, &gizmo, at),
                 Some(Handle::Ring(index)),
@@ -1263,7 +1252,8 @@ mod tests {
         let gizmo = gizmo();
         let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
         let middle = centre(&camera, &gizmo);
-        let tip = to_pixels(&camera, VIEWPORT, gizmo.origin() + Vec3::Z * (SHAFT_PX * scale))
+        let tip = camera
+            .pixel_of(gizmo.origin() + Vec3::Z * (SHAFT_PX * scale), VIEWPORT)
             .expect("on screen");
         assert!(middle.distance(tip) < MIN_SHAFT_PX, "the fixture's Z axis is not edge on");
 
@@ -1370,9 +1360,9 @@ mod tests {
         for index in 0..3u8 {
             let (u, v) = other_axes(index);
             let radius = RING_PX * scale;
-            let from = to_pixels(&camera, VIEWPORT, gizmo.origin() + u * radius).expect("on");
+            let from = camera.pixel_of(gizmo.origin() + u * radius, VIEWPORT).expect("on");
             // A right angle round the ring.
-            let to = to_pixels(&camera, VIEWPORT, gizmo.origin() + v * radius).expect("on");
+            let to = camera.pixel_of(gizmo.origin() + v * radius, VIEWPORT).expect("on");
 
             let snapped =
                 drag(&camera, VIEWPORT, &gizmo, Handle::Ring(index), from, to, Some(VOXEL));
@@ -1384,12 +1374,12 @@ mod tests {
 
             // A third of the way round is not a quarter turn under any
             // tolerance, and the routing has to say so rather than rounding.
-            let third = to_pixels(
-                &camera,
-                VIEWPORT,
-                gizmo.origin() + (u * (0.5f32).cos() + v * (0.5f32).sin()) * radius,
-            )
-            .expect("on");
+            let third = camera
+                .pixel_of(
+                    gizmo.origin() + (u * (0.5f32).cos() + v * (0.5f32).sin()) * radius,
+                    VIEWPORT,
+                )
+                .expect("on");
             let free = drag(&camera, VIEWPORT, &gizmo, Handle::Ring(index), from, third, None);
             assert!(free.route(VOXEL).is_lossy(), "a 0.5 rad turn was called exact");
         }
@@ -1405,7 +1395,7 @@ mod tests {
         let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
         let middle = centre(&camera, &gizmo);
         let on_ring =
-            to_pixels(&camera, VIEWPORT, gizmo.origin() + Vec3::Y * (RING_PX * scale)).expect("on");
+            camera.pixel_of(gizmo.origin() + Vec3::Y * (RING_PX * scale), VIEWPORT).expect("on");
 
         for (handle, from) in [
             (Handle::Axis(0), middle),

@@ -230,7 +230,7 @@ pub fn document_verdict(bodies: &[ExportedBody]) -> Result<(), String> {
     let Some((meta, _, report)) = bodies.iter().find(|(_, _, report)| !report.is_printable())
     else {
         if bodies.is_empty() {
-            return Err("nothing to export -- every body is hidden".to_string());
+            return Err("nothing to export: every body is hidden".to_string());
         }
         return Ok(());
     };
