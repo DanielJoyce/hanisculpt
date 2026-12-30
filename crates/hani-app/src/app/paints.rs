@@ -1015,7 +1015,7 @@ mod tests {
         };
         let over_clay = seen(&app);
         update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
-        update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
+        update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, [200, 60, 60])));
         // Not at each step of a drag of the colour, which stuttered, but once
         // it is still.
         update(&mut app, Message::Frame);
@@ -1023,7 +1023,8 @@ mod tests {
         app.keep_lighting();
         update(&mut app, Message::Frame);
         assert_ne!(seen(&app), over_clay, "the glaze is still over clay");
-        update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, [9, 9, 9])));
+        assert_eq!(app.doc.active_volume().dirty_count(), 0, "the glaze is not drawn again");
+        // An export the moment the colour changed is over the new one.
         update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
         app.export(crate::message::ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
@@ -1031,6 +1032,11 @@ mod tests {
         assert!(colours.contains(&bare), "the export's bare surface is another colour");
         assert!(!colours.contains(&CLAY), "the export is still clay");
         assert!(app.lighting_kept_at().is_some(), "the export kept the lighting, unsaid");
+        app.keep_lighting();
+        update(&mut app, Message::Frame);
+        app.export(crate::message::ExportFormat::Ply, &path);
+        let still = ply_colours(&std::fs::read(&path).expect("the file"));
+        assert!(colours == still, "the export's glaze was over the colour of before");
 
         update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
         app.keep_lighting();
