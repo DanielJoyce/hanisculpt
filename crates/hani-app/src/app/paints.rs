@@ -453,7 +453,8 @@ impl Hani {
         if let (Ended::PastTheCeiling(past), Some(area)) = (filled.ended, filled.refused) {
             poured.refused = Some((past, area));
         }
-        let (at_the_limit, said) = (poured.at_the_limit, poured.said);
+        let at_the_limit = poured.at_the_limit;
+        let stands = !poured.said.is_empty() && poured.said == self.status;
         let did = (poured.voxels > 0).then(|| format!("filled {} voxels", poured.voxels));
         let refused = match filled.ended {
             Ended::PastTheCeiling(past) => Some(super::ceiling::past_words("the fill", past)),
@@ -472,10 +473,10 @@ impl Hani {
             (Some(did), Some(refused)) => format!("{did}; {refused}"),
             (Some(said), None) | (None, Some(said)) => said,
             // Off what stopped it, with nothing filled.
-            (None, None) if said => String::new(),
+            (None, None) if stands => String::new(),
             (None, None) => return,
         };
-        self.painting.poured.said = true;
+        self.painting.poured.said.clone_from(&self.status);
     }
 
     /// TOUCH, on Paint's Tool tab under PAINT IN HAND while the paint brush

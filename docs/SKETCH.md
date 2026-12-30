@@ -481,8 +481,11 @@ cut), rewritten. Where it went otherwise than written here:
   there, and brought back to the glass. A point with nothing under it is
   not drawn. Its image lies on the mirrored cutter, which is where the
   twin's cut meets the surface wherever the model is symmetric across the
-  plane, as a model sculpted under a mirror is. It is drawn over the model
-  even where that surface faces away from the eye.
+  plane, as a model sculpted under a mirror is. Since issue 401 it goes on
+  with the parts an open cut is carried on by, as far as a body reaches; it
+  breaks where the surface jumps in depth, a steep step being halved until
+  it is seen to be a slope or a jump; and what the model hides from the eye
+  is drawn dotted, one more ray a point, at most 128 over all the twins.
 - Changed in review (round three): a Freehand line closes when it is
   released with its ends within 28 px, whether or not the pointer left that
   reach; the first round also asked that it had, and a circle of 12 px
@@ -608,7 +611,7 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
 The S and U drags and the brackets, which changed the greyed size
 and strength with a shape chosen, do nothing there since issue 442.
 
-Not done: the twin carries ticket 401's faults; it was not seen on a screen.
+Not done: it was not seen on a screen.
 
 ### K4. The revolve's profile (issue 389)
 
@@ -630,7 +633,12 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   is, within 6 px of the path drawn (`FIT_BOUND_PX`), so the profile spun
   is the fitted line and not every point of the drag; a Freehand line let
   go with its ends within the closing reach (28 px) closes, and is spun as
-  a ring, unless either end is within the axis' snap (`AXIS_SNAP_PX`,
+  a ring, unless it is a small ball's outline drawn a little off the axis
+  (never further than the reach from where it began, an end nearer the axis
+  than its ends are to each other, and they three quarters or more of its
+  furthest from its start: closed, it was spun round a hole, issue 412), or
+  either
+  end is within the axis' snap (`AXIS_SNAP_PX`,
   4 px), when it stays open whatever the distance between its ends: the
   axis closes it, and a ball's outline drawn from the axis and back is a
   ball (`Sketcher::set_open_beside`). The cut's and the mask's Freehand
@@ -655,8 +663,10 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   axis is filled to it, with no wall there), and the distance is tabled as
   the open profile's is, both only as far from the outline as a voxel can
   tell (issue 410). One with points more than half a voxel either
-  side is refused (`CrossesAxis`), and one nowhere half a voxel deep is
-  `TooThin`.
+  side is refused (`CrossesAxis`). A line of either kind nowhere half a
+  voxel deep is `TooThin`, which is asked of the outline and not of the
+  table's points, so it does not go by where the line is drawn (issue 409),
+  but for widths within a few hundredths of a voxel of the least.
 - The axis is sticky by pixels. Half a voxel is 1 px at the opening view
   (0.125 mm at 0.1245 mm a pixel, arithmetic), which no hand holds: a half
   disc drawn 1 to 5 px off the axis spun round a hole, and 2 px across it
