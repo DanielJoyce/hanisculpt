@@ -10,6 +10,7 @@ use super::mirror::{Alike, Asks, VoxelFlip};
 use crate::brick::{BrickCoord, INSIDE, OUTSIDE};
 use crate::brush::{Brush, BrushDirection, BrushKind, Flip, MirrorAxis, Stamp, Symmetry};
 use crate::paint::Finish;
+use crate::paint::ball::field_read_within;
 use crate::paint::catch::{Drybrush, Foam, Sponge};
 use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
 use crate::testing::painted_cells;
@@ -340,15 +341,18 @@ fn what_is_not_the_image_is_found_as_far_as_it_is_asked() {
     let flip = VoxelFlip::of(flip, VOXEL).expect("voxels to voxels");
     let mut volume = Volume::new(VOXEL);
     volume.seed_sphere(Vec3::ZERO, 24.0);
-    let bricks: Vec<BrickCoord> = (0..3).map(|x| BrickCoord::new(-1 - x, 0, 0)).collect();
+    let bricks: Vec<(IVec3, IVec3)> = (0..3)
+        .map(|x| BrickCoord::new(-1 - x, 0, 0))
+        .map(|coord| (coord.origin(), coord.max_voxel()))
+        .collect();
     let mut alike = Alike::default();
-    assert_eq!(alike.round(&volume, flip, &bricks, 8), [true; 3]);
-    // One voxel in the last of them.
+    assert_eq!(alike.round(&volume, flip, &bricks, 8.0), [true; 3]);
+    // One voxel in the last of them, 26 from the next and 58 from the first.
     let changed = Vec3::new(-90.0, 5.0, 5.0) * VOXEL;
     volume.edit_box(changed, changed, |_, _| 0.25);
-    assert_eq!(alike.round(&volume, flip, &bricks, 0), [true, true, false]);
-    assert_eq!(alike.round(&volume, flip, &bricks, 8), [true, false, false]);
-    assert_eq!(alike.round(&volume, flip, &bricks, 33), [false; 3]);
+    assert_eq!(alike.round(&volume, flip, &bricks, 25.9), [true, true, false]);
+    assert_eq!(alike.round(&volume, flip, &bricks, 26.0), [true, false, false]);
+    assert_eq!(alike.round(&volume, flip, &bricks, 58.0), [false; 3]);
 }
 
 /// A twin asks which side of a thin wall it is on as its stamp does: of two
@@ -430,4 +434,52 @@ fn a_copy_that_takes_voxels_to_voxels_is_known() {
         }
     }
     assert!(turns(6).copies().iter().any(|flip| VoxelFlip::of(*flip, VOXEL).is_none()));
+}
+
+/// Nothing past [`field_read_within`] of a point moves what a ball finds there
+/// by as much as paint can tell, on ground rough at the ball's own size: what a
+/// twin asks before it takes its stamp's ball for its own.
+#[test]
+fn nothing_further_than_it_is_asked_moves_what_a_ball_finds() {
+    let mut furthest = 0.0_f32;
+    for radius in [0.5_f32, 1.25] {
+        let body = rough(VOXEL, Vec3::ZERO, Vec3::X);
+        let bound = field_read_within(VOXEL, radius);
+        let points: Vec<Vec3> = (0..24)
+            .filter_map(|at| {
+                let (x, y) = ((at % 6) as f32 * 1.7 - 4.0, (at / 6) as f32 * 1.9 - 3.0);
+                Some(crate::raycast(&body, Vec3::new(x, y, 20.0), -Vec3::Z, 40.0)?.position)
+            })
+            .collect();
+        let found = |volume: &Volume| {
+            let (lo, hi) = (Vec3::new(-5.0, -4.0, 3.0), Vec3::new(5.0, 4.0, 7.0));
+            let relief = volume.relief_near(radius, lo, hi);
+            let tells = |at: &Vec3| {
+                let rolled = relief.rolled(*at, radius);
+                (crate::paint::catch::shut(rolled), crate::paint::catch::raised(rolled))
+            };
+            points.iter().map(tells).collect::<Vec<_>>()
+        };
+        let before = found(&body);
+        for cut in 0..6 {
+            let way = Vec3::new((cut % 5) as f32 - 2.0, (cut % 7) as f32 - 3.0, 9.0);
+            let Some(hit) = crate::raycast(&body, way + Vec3::Z * 11.0, -Vec3::Z, 40.0) else {
+                continue;
+            };
+            let mut changed = body.duplicated(IVec3::ZERO);
+            let (middle, half) = (hit.position, Vec3::splat(1.0 + (cut % 3) as f32 * 0.5));
+            let fill = if cut % 2 == 0 { OUTSIDE } else { crate::brick::INSIDE };
+            changed.edit_box(middle - half, middle + half, |_, _| fill);
+            for ((at, was), is) in points.iter().zip(&before).zip(found(&changed)) {
+                let from = (*at - middle).abs() - half;
+                let from = from.max(Vec3::ZERO).length();
+                let moved = (was.0 - is.0).abs().max((was.1 - is.1).abs());
+                if moved > 1.0 / 255.0 {
+                    furthest = furthest.max(from / radius);
+                    assert!(from <= bound, "{moved} at {at} by a change {from} off, {bound} asked");
+                }
+            }
+        }
+    }
+    assert!(furthest > 0.5, "the changes moved nothing: {furthest}");
 }

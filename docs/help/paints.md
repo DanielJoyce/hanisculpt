@@ -57,6 +57,17 @@ that. A wall about one voxel thick can show some of the paint on its other side,
 or stay partly covered on the side you paint. *finer*, in RESOLUTION, gives such
 a part more voxels.
 
+## What a drybrush or a sponge will catch
+
+With the *Drybrush* or the *Sponge* picked, the surface under the ring is tinted
+where a press would lay paint: the stronger the tint, the more. Where the bristles
+or the specks will fall differs from one stroke to the next, so the tint shows
+what they leave on average. Orange is paint that would be added. Where the same
+colour is already whole there is nothing to add, so there is no tint. Blue is
+paint that would come off, with *Erase* or an inverted stroke. With a mirror or a
+radial symmetry on, every side is tinted. A layer that is locked or hidden takes
+no paint, and shows none.
+
 ## Blending paint
 
 The **Smooth** touch blends the paint that is there and lays none. In Paint,

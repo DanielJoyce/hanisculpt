@@ -7524,3 +7524,33 @@ stamps of Draw and one search, medians of 40 by turns, load 1.5 to 2.7:
 So it is shared out from 27 bricks. Stopping at a surface turned away costs
 the search nothing that shows up to a radius of 12 voxels, and 1.1 to 1.3 ms, 1.2
 to 1.5 and 2.7 to 3.2 at 18, 24 and 48.
+
+**A mirror's twin, and what it asks (issue 730).** Each read of the field under a
+twin went through a matrix, six a voxel for its slope, and before that a copy of
+the field was taken for them. The walk has the voxel's value and slope at hand,
+and turned to the stamp's side they are the stamp's to the bit, so no twin, and no
+stamp, copies the field any more. A drybrush and a sponge, 0.25 mm a voxel, one
+stamp and the same with X on, by turns in one process, medians of 10 and three
+runs of each, load 1.4 to 3.8, 4 cores; the twin is the two less the stamp:
+
+| | Stamp, before | After | Twin, before | After |
+|---|---:|---:|---:|---:|
+| Ball, 40 voxels | 5.3 to 6.5 ms | 5.1 to 6.1 | 6.2 to 7.6 | 4.9 to 6.2 |
+| Ball, 100 | 38.6 to 44.0 | 36.3 to 41.8 | 40.0 to 49.0 | 29.9 to 39.1 |
+| Rough, 40 | 5.6 to 7.3 | 5.3 to 6.1 | 5.6 to 8.0 | 5.1 to 6.6 |
+| Rough, 100 | 88.8 to 95.6 | 81.4 to 85.3 | 41.0 to 54.0 | 31.8 to 37.3 |
+
+On the rough form a twin costs less than its stamp, which works out the ball for
+the both of them. How far round a place the model must be alike for that is now
+how far the ball really reads (`field_read_within`), and asked of voxels where it
+was asked of whole bricks: 67 voxels where it was 78 for a ball of 20
+(arithmetic).
+
+**The catch preview with symmetry (issue 261).** `what_the_catch_costs`, release,
+the edge of a box at 0.25 mm a voxel, two runs, load 1.4 to 2.6, ms a pointer move:
+
+| Brush | No mirror | One plane | Three planes |
+|---:|---:|---:|---:|
+| 2 mm | 0.21, 0.21 | 0.57, 0.53 | 1.03, 1.22 |
+| 5 mm | 1.45, 1.66 | 2.77, 2.77 | 5.38, 6.40 |
+| 10 mm | 4.00, 4.33 | 7.50, 7.23 | 15.8, 15.1 |

@@ -49,7 +49,7 @@
 //! bytes does. [`laid`] is the whole of that arithmetic, and the shader's
 //! compositing of paint over clay is its twin.
 
-use contracts::{debug_requires, test_ensures};
+use contracts::{debug_ensures, debug_requires, test_ensures};
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
@@ -62,7 +62,7 @@ use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 
 use crate::paint::ball::field_read_within;
-use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
+use crate::paint::catch::{Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::far_field::Region;
 use crate::paint::mirror::Asks;
 use crate::paint::{Finish, linear, srgb};
@@ -100,6 +100,34 @@ pub struct Pigment {
     /// How much of it a full touch of the brush lays, 0..=1.
     pub opacity: f32,
     pub mode: Mode,
+}
+
+/// How far apart two colours are, in the furthest of their channels, that one
+/// laid over the other is seen for all it is, for [`Pigment::changes`].
+const UNLIKE: f32 = 32.0;
+
+impl Pigment {
+    /// How much paint is seen to come or go where `amount` of this is laid over
+    /// `before`, 0..=1: what the catch preview shows (issue 261). An eraser
+    /// takes off its share of what is there. Paint is seen for all that is laid
+    /// over the bare body or over another paint, and over its own colour only
+    /// for what it adds to the coverage.
+    #[debug_ensures((0.0..=1.0).contains(&ret))]
+    pub(super) fn changes(self, before: Rgba, amount: f32) -> f32 {
+        let a = (amount * self.opacity).clamp(0.0, 1.0);
+        let under = f32::from(before[3]) / 255.0;
+        if self.mode == Mode::Erase {
+            return under * a;
+        }
+        let alike = match self.lays {
+            Lays::Colour(colour) => {
+                let apart = colour.iter().zip(before).map(|(to, from)| to.abs_diff(from)).max();
+                1.0 - (f32::from(apart.unwrap_or(0)) / UNLIKE).min(1.0)
+            }
+            Lays::Finish(finish) => f32::from(u8::from(Finish::held(before) == Some(finish))),
+        };
+        a * (1.0 - under * alike)
+    }
 }
 
 impl Default for Pigment {
@@ -317,7 +345,6 @@ pub struct PaintStroke {
     /// Where the model is its own mirror image: of the field and not of the
     /// stroke, so the next stroke has it as well.
     pub(super) twins: Twins,
-    scratch: CatchScratch,
 }
 
 /// The brush's footprint between two stamps: a disc pressed onto the
@@ -745,7 +772,7 @@ impl PaintStroke {
         let moved_across =
             if sweep.per_length > 0.0 { sweep.per_length.recip().sqrt() } else { 0.0 };
         let per_reach = moved_across / (2.0 * radius * falloff_mean(brush.falloff)) * COAT as f32;
-        let Self { coverage, scratch, twins, .. } = self;
+        let Self { coverage, twins, .. } = self;
         // The box the stamp asked of lies in, and the one the paint goes in.
         let asked = sweep.bounds(volume);
         let (lo, hi) = asks.covers(asked);
@@ -767,15 +794,14 @@ impl PaintStroke {
         // model it is carried from: there it reads the ball the stamp read.
         let images = match (ball, asks.flip) {
             (Some(ball), Some(flip)) => {
-                let within = field_read_within(voxel_size, ball) / voxel_size + NARROW_BAND + 2.0;
-                let bricks: Vec<BrickCoord> = places.iter().map(|place| place.0).collect();
-                twins.alike.round(volume, flip, &bricks, within.ceil() as i32)
+                // Of the surface a voxel is paint for, no further off than the band.
+                let within = field_read_within(voxel_size, ball) / voxel_size + NARROW_BAND;
+                let places: Vec<_> = places.iter().map(|(_, lo, hi)| (*lo, *hi)).collect();
+                twins.alike.round(volume, flip, &places, within)
             }
             _ => vec![false; places.len()],
         };
         let relief = ball.map(|ball| {
-            let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
-            volume.snapshot(lo - reach, hi + reach, &mut scratch.region);
             // Worked out under the stamp and no further: see `paint/ball.rs`.
             let over = |lo: IVec3, hi: IVec3| Region {
                 lo: lo.as_vec3() * voxel_size,
@@ -791,8 +817,6 @@ impl PaintStroke {
             }
             (ball, volume.relief_over(ball, &read))
         });
-        let region = &scratch.region;
-
         let pattern = brush.pattern.prepare(voxel_size, stamp);
         let frame = Frame::of(source, lay.origin);
         let falloff = brush.falloff;
@@ -832,7 +856,7 @@ impl PaintStroke {
                 }
                 // Nothing on another side of the model than the brush's, the
                 // path and the stamp at its end each asked by its own way.
-                let slope = asks.slope(slope.read());
+                let (value, slope) = (slope.value(), asks.slope(slope.read()));
                 swept *= behind::takes(behind, &sweep.side, voxel, slope);
                 if let Some(dab) = &dab {
                     dabbed *= behind::takes(behind, &dab.side, voxel, slope);
@@ -847,25 +871,11 @@ impl PaintStroke {
                 if let Some((ball, relief)) = &relief {
                     // One step down the gradient to the surface this voxel
                     // is paint for.
-                    let (voxel, foot) = match &asks.flip {
-                        None => (voxel, surface::foot(|at| region.get(at), voxel)),
-                        Some(flip) => {
-                            let from = flip.source(voxel);
-                            (from, surface::foot(|at| region.get(flip.image(at)), from))
-                        }
-                    };
-                    let foot =
-                        foot.unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
-                    let normal = foot.normal;
-                    let world = position + (foot.at - voxel.as_vec3()) * voxel_size;
-                    // The ball where it is read, the pattern on the stamp's
-                    // side, and the light in the room, which no mirror turns.
-                    let (rolled_at, in_source, in_room) = match &asks.flip {
-                        None => (foot.at, flip.source_of(world), normal),
-                        Some(flip) if *image => (foot.at, world, flip.direction(normal)),
-                        Some(flip) => (flip.point(foot.at), world, flip.direction(normal)),
-                    };
-                    let rolled = relief.rolled(rolled_at * voxel_size, *ball);
+                    let surface::Foot { at, normal } = asks.foot(voxel, value, slope);
+                    // The pattern on the stamp's side.
+                    let world = at * voxel_size;
+                    let in_source = if asks.flip.is_some() { world } else { flip.source_of(world) };
+                    let rolled = relief.rolled(asks.rolled_at(at, *image) * voxel_size, *ball);
                     thinned *= match lay.catch {
                         Catch::All => 1.0,
                         Catch::Raised(dry) => {
@@ -876,7 +886,7 @@ impl PaintStroke {
                         Catch::Specks(sponge) => sponge.amount(
                             raised(rolled),
                             shut(rolled),
-                            in_room.dot(sponge.light),
+                            asks.in_room(normal).dot(sponge.light),
                             Frame::speck(in_source, sponge, lay.seed),
                         ),
                     };

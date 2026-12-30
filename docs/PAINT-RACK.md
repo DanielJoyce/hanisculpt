@@ -887,9 +887,33 @@ face nothing is, and with another touch nothing is. On the screen: a box
 inserted on the ball, its top edge tinted under the ring and its faces
 not.
 
-Not done: the bristles' streaks and the side a stroke travels toward are
-not in what is shown (it is the middle of both), and a smooth ball, which
-stands up nowhere, shows nothing, as a drybrush catches nothing there.
+Not done: the side a stroke travels toward is not in what is shown (it is
+the middle), and a ball much larger than the brush shows next to nothing, as a
+drybrush catches next to nothing there.
+
+**After, 2026-12-30 (issue 261).** What is shown is what a press there would
+change:
+
+* A drybrush's bristles on average and not the middle one
+  (`Drybrush::expected`), as a sponge's specks were. The middle one missed
+  what nearly half of the others catch.
+* Over paint, only what the dab would add: nothing where its own colour is
+  whole already, and all of it over another colour, which is seen for all it
+  is laid (`Pigment::changes`).
+* Under *Erase* or an inverted stroke, what would come off, in blue.
+* Nothing on a layer that is locked or hidden, which takes no paint.
+* As hard as the pen is pressed, and fully for a mouse and a pen that hovers.
+* On every side of a mirror or a radial symmetry, each read as the stroke's
+  twin reads it.
+
+Against 160 dabs of the default drybrush and of the default sponge, each with
+bristles or specks of its own, on a ball, a box's edge and the horns: within
+0.08 of a whole coat at the worst vertex, and 0.005 on the whole
+(`the_preview_of_bristles_and_specks_is_what_dabs_lay_on_average`).
+
+Not done, and not to be: a combining folder shows what it is on the body in
+hand, which is what the stroke paints, and not on the folder's drawn result. A
+large brush is still asked on the window's thread.
 
 ### The sponge's, beside it (2026-11-28)
 

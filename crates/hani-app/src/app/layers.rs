@@ -522,22 +522,27 @@ impl Hani {
         false
     }
 
-    /// Whether the active layer refuses paint, being hidden or locked; and
-    /// if so the status line says why. Asked before a stroke, a fill or a
-    /// coat in colour.
+    /// Why the active layer refuses paint, being hidden or locked: nothing
+    /// where it takes it.
+    pub(super) fn why_no_paint(&self) -> Option<String> {
+        let layers = self.doc.active_volume().layers();
+        let metas = layers.metas();
+        let meta = metas.get(layers.active())?;
+        match (meta.locked, meta.visible) {
+            (true, _) => Some(format!("{} is locked", meta.name)),
+            (_, false) => Some(format!("{} is hidden", meta.name)),
+            _ => None,
+        }
+    }
+
+    /// Whether the active layer refuses paint; and if so the status line says
+    /// why. Asked before a stroke, a fill or a coat in colour.
     pub(super) fn layer_refuses_paint(&mut self) -> bool {
-        let volume = self.doc.active_volume();
-        let layers = volume.layers();
-        let Some(meta) = layers.metas().get(layers.active()).cloned() else {
-            return false;
-        };
-        let why = match (meta.locked, meta.visible) {
-            (true, _) => "is locked",
-            (_, false) => "is hidden",
-            _ => return false,
-        };
-        self.status = format!("{} {why}", meta.name);
-        true
+        let why = self.why_no_paint();
+        if let Some(why) = &why {
+            self.status.clone_from(why);
+        }
+        why.is_some()
     }
 
     /// LAYERS: which layer a stroke goes to is chosen here, as which body

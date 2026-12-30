@@ -125,8 +125,7 @@ use web_time::{Duration, Instant};
 
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::paint::far_field::{
-    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, chunks_meeting,
-    field_margin, volume_box,
+    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, chunks_meeting, volume_box,
 };
 use crate::volume::Volume;
 
@@ -216,14 +215,27 @@ fn quantised(radius_mm: f32) -> f32 {
     ((radius_mm.max(1e-3).log2() * STEPS_AN_OCTAVE).round() / STEPS_AN_OCTAVE).exp2()
 }
 
-/// How far from a point the field can say what a ball of `radius_mm` finds
-/// at it, over a field of `voxel` mm, millimetres.
+/// How far from a point of the surface the field can say what a ball of
+/// `radius_mm` finds at it, over a field of `voxel` mm, millimetres.
+///
+/// Less than what it is worked out from (`field_margin` of `far_field.rs`), that
+/// being for every node of a chunk. The nodes round the point are a cell's diagonal off; the
+/// ball's centre nearest to one of them is its radius away and as much further
+/// as the point is shut in, of which no paint tells [`DEEP_MM`] from more; and
+/// the centre is where the surface is the radius off, read at the nodes of an
+/// edge and their neighbours. The small balls the convexity is read by, half
+/// the radius off, reach no further.
 pub(crate) fn field_read_within(voxel: f32, radius_mm: f32) -> f32 {
     let radius = quantised(radius_mm);
-    let lattice = lattice_of(voxel, radius);
-    // The nodes of the cell round the point, and the field round those.
-    lattice.spacing + field_margin(lattice, radius)
+    let spacing = lattice_of(voxel, radius).spacing;
+    let (to_a_node, to_an_edge) = (1.75 * spacing, 4.0 * spacing);
+    2.0 * radius + DEEP_MM + to_a_node + to_an_edge + 2.0 * voxel
 }
+
+/// How deep under a ball a point is out of a sponge's reach and a drybrush's
+/// to a part in 255: [`crate::paint::catch::shut`] and [`CONVEX_DEPTH_MM`]
+/// each fall by e every tenth of a millimetre.
+const DEEP_MM: f32 = 0.65;
 
 /// Every relief made has its own number.
 static RELIEFS_MADE: AtomicU64 = AtomicU64::new(0);
