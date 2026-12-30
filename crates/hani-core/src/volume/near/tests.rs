@@ -12,8 +12,10 @@ use rustc_hash::FxHashMap;
 
 use super::voxels;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::brush::facing::Side;
 use crate::paint::field::{BARE, PaintBrick, PaintField, Rgba, local_of, stored};
-use crate::paint::layers::Blend;
+use crate::paint::layers::{Blend, LayerMeta, merge_fields};
+use crate::surface::gradient;
 use crate::testing::Noise;
 use crate::volume::{Bits, Volume};
 
@@ -171,44 +173,51 @@ fn check_same(ours: &mut Volume, slow: &mut Volume) -> TestCaseResult {
     Ok(())
 }
 
-/// [`Volume::union_paint_from`] as it was, a voxel at a time.
+/// [`Volume::union_paint_from`] a voxel at a time, of the bodies of these
+/// tests, whose layers are all plain paint: the look of `other` goes on the
+/// layer in hand and every other is wiped there.
 fn merge_a_voxel_at_a_time(into: &mut Volume, other: &Volume) {
-    let flat = other.flattened_paint();
-    let parts = into.paint_parts();
+    let stack = other.layer_stack();
+    let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
+    let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
+    let flat = merge_fields(&metas, &fields);
+    let in_hand = into.layers().active();
     let mut changed = Vec::new();
-    for (coord, theirs) in flat.bricks() {
-        if matches!(theirs, PaintBrick::Uniform(BARE)) {
-            continue;
-        }
-        let prior = parts.paint.brick(*coord).cloned();
-        let mut brick = prior.clone().unwrap_or(PaintBrick::Uniform(BARE));
-        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-        for (index, held) in brick.open().iter_mut().enumerate() {
-            let rgba = theirs.rgba_at(index);
-            if rgba != BARE
-                && *held != rgba
-                && other.has_material_at(coord.origin() + local_of(index))
-            {
-                *held = rgba;
-                lo = lo.min(coord.origin() + local_of(index));
-                hi = hi.max(coord.origin() + local_of(index));
+    into.edit_each_layer(|into, at| {
+        let parts = into.paint_parts();
+        for (coord, theirs) in flat.bricks() {
+            let prior = parts.paint.brick(*coord).cloned();
+            let mut brick = prior.clone().unwrap_or(PaintBrick::Uniform(BARE));
+            let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+            for (index, held) in brick.open().iter_mut().enumerate() {
+                let rgba = theirs.rgba_at(index);
+                let laid = if at == in_hand { rgba } else { BARE };
+                if rgba != BARE
+                    && *held != laid
+                    && other.has_material_at(coord.origin() + local_of(index))
+                {
+                    *held = laid;
+                    lo = lo.min(coord.origin() + local_of(index));
+                    hi = hi.max(coord.origin() + local_of(index));
+                }
             }
+            if lo.x > hi.x {
+                continue;
+            }
+            if let Some(recorder) = parts.recorder.as_mut() {
+                recorder.entry(*coord).or_insert(prior);
+            }
+            parts.paint.insert(*coord, brick);
+            changed.push((lo, hi));
         }
-        if lo.x > hi.x {
-            continue;
-        }
-        if let Some(recorder) = parts.recorder.as_mut() {
-            recorder.entry(*coord).or_insert(prior);
-        }
-        parts.paint.insert(*coord, brick);
-        changed.push((lo, hi));
-    }
+    });
     for (lo, hi) in changed {
         into.mark_dirty_voxel_range(lo, hi);
     }
 }
 
-/// [`Volume::carry_paint_onto_new_surface`] as it was, a voxel at a time.
+/// [`Volume::carry_paint_onto_new_surface`], a voxel at a time: each way along
+/// the normal as far as the first voxel turned away.
 fn carry_a_voxel_at_a_time(volume: &mut Volume, lo: IVec3, hi: IVec3) -> usize {
     let at = |volume: &Volume, voxel: IVec3| volume.sample_voxel(voxel);
     let mut new: Vec<(IVec3, Vec3)> = Vec::new();
@@ -240,9 +249,15 @@ fn carry_a_voxel_at_a_time(volume: &mut Volume, lo: IVec3, hi: IVec3) -> usize {
             if paint.at(voxel)[3] != 0 {
                 continue;
             }
+            let mut stopped = [false; 2];
             'search: for step in 1..=7 {
-                for side in [-1.0_f32, 1.0] {
+                for (way, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
                     let at = (voxel.as_vec3() + out * (side * step as f32)).round().as_ivec3();
+                    let slope = gradient(|voxel| volume.sample_voxel(voxel), at);
+                    stopped[way] |= Side::at(out).takes(slope) <= 0.0;
+                    if stopped[way] {
+                        continue;
+                    }
                     if paint.at(at)[3] != 0 {
                         found.insert(voxel, paint.at(at));
                         break 'search;

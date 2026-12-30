@@ -50,6 +50,15 @@ impl Hani {
         self.painting_now() && self.touch.kind != PaintTouch::Smooth
     }
 
+    /// Whether the paint brush lays, or takes off, at full strength whatever
+    /// the opacity: a varnish's finish (`Hani::pigment`). A decal is a
+    /// colour's unless it stamps the varnish in hand.
+    pub(super) fn varnishes_at_full_strength(&self) -> bool {
+        self.weighs_opacity()
+            && self.on_a_varnish_layer()
+            && (self.touch.kind != PaintTouch::Decal || self.stamps_a_finish())
+    }
+
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
     /// `inline` for the bar.
     pub(super) fn radius_number(&self, inline: bool, on: State) -> Option<Element<'_, Message>> {
@@ -95,17 +104,11 @@ impl Hani {
     /// picker, and of the strength.
     pub(super) fn weight(&self, on: State) -> Option<crate::ui::Number<'_>> {
         let greyed = on.drawn()?;
-        let number = if self.weighs_opacity() {
-            crate::ui::number(
-                &self.drafts,
-                OPACITY_KEY,
-                "Opacity",
-                self.painting.opacity,
-                super::painting::OPACITY_RANGE,
-                |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
-            )
-            .shown(format!("{:.2}", self.painting.opacity))
-        } else {
+        let greyed = self.greyed_why(greyed, Greyable::Weight);
+        if self.weighs_opacity() {
+            return Some(self.opacity_number(greyed));
+        }
+        Some(
             crate::ui::number(
                 &self.drafts,
                 STRENGTH_KEY,
@@ -116,8 +119,23 @@ impl Hani {
             )
             .step(0.01)
             .shown(format!("{:.2}", self.brush.strength))
-        };
-        Some(number.greyed_because(self.greyed_why(greyed, Greyable::Weight)))
+            .greyed_because(greyed),
+        )
+    }
+
+    /// The paint's opacity, wherever it is drawn: greyed for the reason
+    /// given, if any.
+    pub(super) fn opacity_number(&self, greyed: Option<&'static str>) -> crate::ui::Number<'_> {
+        crate::ui::number(
+            &self.drafts,
+            OPACITY_KEY,
+            "Opacity",
+            self.painting.opacity,
+            super::painting::OPACITY_RANGE,
+            |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
+        )
+        .shown(format!("{:.2}", self.painting.opacity))
+        .greyed_because(greyed)
     }
 
     /// How the tool's edge falls away, drawn as `on` says: the five shapes

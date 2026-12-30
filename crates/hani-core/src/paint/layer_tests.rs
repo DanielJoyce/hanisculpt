@@ -310,7 +310,8 @@ fn a_stack_is_saved_with_the_document() {
 /// [`LayerMeta`] does not build until it is one of these.
 fn each_field_changed() -> Vec<(&'static str, LayerMeta)> {
     let first = ball().layers().metas().remove(0);
-    let LayerMeta { id, name, blend, opacity, visible, locked, metal, chrome } = first.clone();
+    let LayerMeta { id, name, blend, opacity, visible, locked, metal, chrome, decal } =
+        first.clone();
     assert_ne!(blend, Blend::Wash);
     vec![
         ("id", LayerMeta { id: id + 1, ..first.clone() }),
@@ -321,7 +322,8 @@ fn each_field_changed() -> Vec<(&'static str, LayerMeta)> {
         ("locked", LayerMeta { locked: !locked, ..first.clone() }),
         ("metal", LayerMeta { metal: !metal, ..first.clone() }),
         // Chrome is a kind of metal, and means nothing without it.
-        ("chrome", LayerMeta { metal: true, chrome: !chrome, ..first }),
+        ("chrome", LayerMeta { metal: true, chrome: !chrome, ..first.clone() }),
+        ("decal", LayerMeta { decal: !decal, ..first }),
     ]
 }
 
@@ -1108,7 +1110,7 @@ fn what_a_flatten_costs() {
                 let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
                 let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
                 let start = Instant::now();
-                let flat = super::layers::merge_fields(&metas, &fields, None);
+                let flat = super::layers::merge_fields(&metas, &fields);
                 let kept: Vec<PaintField> = metas
                     .iter()
                     .zip(&fields)

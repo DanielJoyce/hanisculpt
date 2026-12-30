@@ -27,6 +27,8 @@
 
 use hani_core::NodeId;
 use hani_core::combine::{BakeRefusal, BoolOp, BoolState, MOST_BLEND_HALVES};
+use hani_core::paint::flatten::TooManyLayers;
+use hani_core::paint::layers::MAX_LAYERS;
 use iced::Element;
 use iced::widget::{button, row, text};
 
@@ -244,6 +246,13 @@ impl Hani {
             }
             Err(BakeRefusal::Hidden) => {
                 self.status = format!("not baked: a row in {name} is hidden; show it or delete it");
+                Vec::new()
+            }
+            Err(BakeRefusal::Layers(TooManyLayers(needed))) => {
+                self.status = format!(
+                    "not baked: a body of {name} may need {needed} layers of paint, more than \
+                     {MAX_LAYERS}; flatten its layers or merge some first"
+                );
                 Vec::new()
             }
             Err(BakeRefusal::Empty | BakeRefusal::NotBoolean) => {

@@ -81,7 +81,10 @@ fn a_varnish_from_the_rack_is_brushed_on_clear_and_glossy() {
     release(&mut app);
     let coat = painted(&app);
     assert!(coat.len() > 500, "the stroke laid {} voxels", coat.len());
-    assert!(coat.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]), "a colour was laid");
+    assert!(
+        coat.iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Gloss)),
+        "a colour was laid"
+    );
     app.remesh_dirty();
     let after = seen(&app);
     assert_eq!(
@@ -115,7 +118,7 @@ fn a_varnish_is_sprayed_and_poured_as_a_finish() {
         let coat = painted(&app);
         assert!(coat.len() > 50, "{touch:?} laid {} voxels", coat.len());
         assert!(
-            coat.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]),
+            coat.iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Gloss)),
             "{touch:?} laid a colour"
         );
     }
@@ -302,6 +305,13 @@ fn every_layer(app: &Hani) -> Vec<Laid> {
 
 /// A dab of the built-in Hazard stamp across the middle of the view.
 fn stamp_hazard(app: &mut Hani) {
+    use crate::message::{PointerButton, PointerEvent};
+    drag_hazard(app);
+    update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+}
+
+/// The same with the button still down.
+fn drag_hazard(app: &mut Hani) {
     use crate::message::{DecalMessage, DecalPick, PointerButton, PointerEvent};
     use hani_core::paint::decal::BuiltInPicture;
     update(app, Message::PaintTouchChosen(PaintTouch::Decal));
@@ -312,7 +322,6 @@ fn stamp_hazard(app: &mut Hani) {
     update(app, Message::Pointer(pressed));
     let to = Vector { x: CENTRE.x + 40.0, y: CENTRE.y };
     update(app, Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }));
-    update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 }
 
 /// Found in review: a gloss varnish taken up, then the Decal touch and
@@ -338,7 +347,7 @@ fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
     let (_, blend, paint) = stack.last().expect("the varnish's layer");
     assert_eq!(*blend, Blend::Varnish);
     assert!(!paint.is_empty(), "the stamp laid no finish");
-    assert!(paint.iter().all(|(_, rgba)| rgba[..3] == [Finish::Gloss.code(), 0, 0]));
+    assert!(paint.iter().all(|(_, rgba)| Finish::held(*rgba) == Some(Finish::Gloss)));
     for (name, blend, paint) in &stack {
         if *blend != Blend::Varnish {
             assert!(
@@ -347,6 +356,62 @@ fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
             );
         }
     }
+}
+
+/// A decal is drawn, while it is dragged, only where it will lay: nothing on
+/// a masked model, half as strongly under half a mask, a stamped varnish as
+/// well as a colour; and over a whole coat of another finish, nothing under
+/// half a mask, where the varnish there keeps the surface (issue 509).
+#[test]
+fn a_decal_is_drawn_as_it_will_be_laid() {
+    for finish in [false, true] {
+        let mut app = varnish_in_hand();
+        if !finish {
+            let red = crate::message::PaintingMessage::Colour([170, 40, 35]);
+            update(&mut app, Message::Painting(red));
+        }
+        drag_hazard(&mut app);
+        assert_eq!(app.stamps_a_finish(), finish, "the fixture");
+        let open = strongest_drawn(&mut app, 0);
+        assert!(open > 0.8, "a finish: {finish}, drawn at {open} with no mask");
+        let half = strongest_drawn(&mut app, 128);
+        assert!((half - open * 0.5).abs() < 0.03, "a finish: {finish}, {half} of {open}");
+        let masked = strongest_drawn(&mut app, 255);
+        assert_eq!(masked, 0.0, "a finish: {finish}, on a masked model");
+        if finish {
+            let matte = hani_core::paint::stroke::Pigment {
+                finish: Finish::Matte,
+                ..hani_core::paint::stroke::Pigment::default()
+            };
+            // Not under the whole mask of the line above.
+            let open = strongest_drawn(&mut app, 0);
+            assert!(open > 0.8, "{open} with the mask gone");
+            app.doc.active_volume_mut().coat(matte);
+            let kept = strongest_drawn(&mut app, 160);
+            assert_eq!(kept, 0.0, "drawn where the matte stays");
+            assert!(strongest_drawn(&mut app, 0) > 0.8, "not drawn over a matte coat");
+        }
+    }
+}
+
+/// The strongest cell drawn of the decal being dragged, once the model is
+/// masked by `protection` and it is drawn anew.
+fn strongest_drawn(app: &mut Hani, protection: u8) -> f32 {
+    let (low, high) = (IVec3::splat(-400), IVec3::splat(400));
+    app.doc.active_volume_mut().edit_mask(low, high, |_, _, _| protection);
+    app.decal_to(glam::Vec2::new(CENTRE.x + 40.0, CENTRE.y), false);
+    app.painting.decal.gesture_preview().iter().map(|colour| colour[3]).fold(0.0, f32::max)
+}
+
+/// *Runs over paint within* says what it means on a Varnish layer.
+#[test]
+fn the_fills_likeness_says_what_it_is_on_a_varnish_layer() {
+    let mut app = varnish_in_hand();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    let tips = crate::ui::tips_drawn_by(|| {
+        drop(app.fill_likeness(iced::widget::Column::new()));
+    });
+    assert!(tips.iter().any(|tip| tip.contains("On a Varnish layer")), "{tips:?}");
 }
 
 /// A paint of the rack taken up in the Decal touch, over the Varnish layer
@@ -422,7 +487,7 @@ fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
     assert_eq!(app.painting.coats.varnish, Finish::Matte);
     press(&mut app, CENTRE);
     release(&mut app);
-    assert!(painted(&app).iter().all(|rgba| rgba[..3] == [Finish::Matte.code(), 0, 0]));
+    assert!(painted(&app).iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Matte)));
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
     assert!(painted(&app) == red, "a stroke laid on the red");
 
@@ -492,7 +557,7 @@ fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     press(&mut app, CENTRE);
     release(&mut app);
     let count = |app: &Hani, finish: Finish| {
-        painted(app).iter().filter(|rgba| rgba[0] == finish.code()).count()
+        painted(app).iter().filter(|rgba| Finish::held(**rgba) == Some(finish)).count()
     };
     let matte = count(&app, Finish::Matte);
     assert!(matte > 500 && matte == painted(&app).len(), "the matte coat laid {matte}");

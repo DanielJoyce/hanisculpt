@@ -12,12 +12,13 @@
 //!    weighed by its coverage, and the coverage itself. A voxel counts by
 //!    how far the brush reaches it (`stroke::Pressed`), by what the mask
 //!    leaves free of it ([`free`]), and by whether the surface there faces
-//!    the stamp, so that the far side of a thin wall and masked paint are
-//!    not mixed in.
+//!    the stamp and is not behind its side (`Pressed::before`), so that the
+//!    far side of a thin wall, the back of a fold and masked paint are not
+//!    mixed in.
 //! 2. Each voxel under the brush goes some of the way to that mean: by the
 //!    brush's reach, its strength and pressure ([`crate::brush::gain`]), its
 //!    pattern, and what the mask leaves free, and not at all where the
-//!    surface is turned away from the stamp (`brush/facing.rs`).
+//!    surface is not on the side the stamp is on (`brush/behind.rs`).
 //!
 //! So a stamp never adds a colour the brush was not over, stamps converge
 //! on the mean and do not overshoot it, and a layer of one paint, or of
@@ -45,9 +46,9 @@ use rayon::prelude::*;
 
 use super::Finish;
 use super::field::{PaintField, PaintSlab, Rgba, stored};
-use super::layers::Blend;
+use super::layers::Holds;
 use super::mirror::Asks;
-use super::stroke::{Pressed, dab_box, dab_bricks, encode, light};
+use super::stroke::{PaintStroke, Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
 use crate::brush::facing::{on_its_side, speaks};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
@@ -57,7 +58,8 @@ use crate::volume::plan::Visit;
 
 /// What a voxel holds, as amounts that can be mixed: its coverage, its
 /// colour as light times that coverage, and on a Varnish layer its finish,
-/// which cannot be mixed and is one of them or another.
+/// which cannot be mixed and is one of them or another. What has gathered of
+/// a second finish (`varnish.rs`) is not kept where Smooth changes a voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Film {
     coverage: f32,
@@ -175,9 +177,9 @@ impl Volume {
         brush: &Brush,
         stamp: &Stamp,
         asks: &Asks,
+        pressed: &Pressed,
         varnish: bool,
     ) -> Option<Film> {
-        let pressed = Pressed::new(brush, &asks.stamp);
         let towards = stamp.normal.normalize_or_zero();
         let voxel_size = self.voxel_size();
         let sums: Vec<Sums> = dab_bricks(self, brush, stamp, asks)
@@ -212,7 +214,9 @@ impl Volume {
                                 continue;
                             }
                             // The dearest of the three, so asked last.
-                            let weight = weight * speaks(self.surface_at(voxel).normal, towards);
+                            let weight = weight
+                                * speaks(self.surface_at(voxel).normal, towards)
+                                * pressed.before(voxel);
                             if weight <= 0.0 {
                                 continue;
                             }
@@ -251,7 +255,7 @@ struct Place<P> {
     mean: Film,
 }
 
-impl Brush {
+impl PaintStroke {
     /// Blend the active layer's paint together under one stamp, plus its
     /// twins where symmetry is on. The shape, the mask and every other layer
     /// are left as they are.
@@ -261,36 +265,42 @@ impl Brush {
     /// stamp by stamp. A step too small to change a byte changes nothing, so
     /// the last level or two of a difference stay, as they do under the
     /// mask's Blur.
+    ///
+    /// Of what a stroke holds it reads only where the model is its own mirror
+    /// image, which is found once and kept.
     #[debug_requires(
         volume.is_recording(),
         "paint is smoothed inside an undo stroke: that is where what was there is kept"
     )]
-    pub fn smooth_paint_symmetric(
-        &self,
+    pub fn smooth_symmetric(
+        &mut self,
         volume: &mut Volume,
+        brush: &Brush,
         stamp: &Stamp,
         symmetry: Symmetry,
         centre: Vec3,
     ) {
-        let gain = gain(self.strength, stamp.pressure);
-        if self.radius <= 0.0 || gain <= 0.0 || volume.paint().is_empty() {
+        let gain = gain(brush.strength, stamp.pressure);
+        if brush.radius <= 0.0 || gain <= 0.0 || volume.paint().is_empty() {
             return;
         }
-        let varnish = volume.layers().active_blend() == Blend::Varnish;
+        let varnish = volume.layers().active_holds() == Holds::Finish;
         // Pressure is in the gain, once, and not in the reach as well.
-        let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, self.radius);
+        let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, brush.radius);
         let voxel_size = volume.voxel_size();
 
         // Every mean before any of them is written.
         let mut places = Vec::new();
         let mut visits: Vec<Visit<Reached>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
+        self.twins.start();
         for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
             let asks = Asks::of(&stamp, &twin, flip, voxel_size);
-            let Some(mean) = volume.mean_paint_under(self, &twin, &asks, varnish) else {
+            let pressed = Pressed::new(volume, brush, &twin, &asks, &mut self.twins);
+            let Some(mean) = volume.mean_paint_under(brush, &twin, &asks, &pressed, varnish) else {
                 continue;
             };
-            for (coord, lo, hi) in dab_bricks(volume, self, &twin, &asks) {
+            for (coord, lo, hi) in dab_bricks(volume, brush, &twin, &asks) {
                 let at = *visit_of.entry(coord).or_insert_with(|| {
                     visits.push(Visit { coord, lo, hi, state: Reached::default() });
                     visits.len() - 1
@@ -301,9 +311,9 @@ impl Brush {
             }
             places.push(Place {
                 asks,
-                within: dab_box(volume, self, &asks),
-                pressed: Pressed::new(self, &asks.stamp),
-                pattern: self.pattern.prepare(voxel_size, &asks.stamp),
+                within: dab_box(volume, brush, &asks),
+                pressed,
+                pattern: brush.pattern.prepare(voxel_size, &asks.stamp),
                 mean,
             });
         }
@@ -323,7 +333,7 @@ impl Brush {
                     }
                     let position = place.asks.position(voxel, position, voxel_size);
                     let slope = || place.asks.slope(slope.read());
-                    let share = place.pressed.lays(position, slope) * free;
+                    let share = place.pressed.lays(voxel, position, slope) * free;
                     (share > 0.0).then(|| (share * place.pattern.weight(position)).clamp(0.0, 1.0))
                 };
                 let mut film = None;

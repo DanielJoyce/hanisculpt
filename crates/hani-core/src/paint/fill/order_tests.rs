@@ -152,7 +152,7 @@ fn the_same_fill_of_the_same_body_is_the_same_paint() {
         body.add_layer("second", Blend::Normal);
         let begin = on_the_shell(&body).expect("a shell").as_vec3() * VOXEL;
         let pigment =
-            Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 1.0, mode: Mode::Paint };
+            Pigment { colour: [200, 30, 20], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
         let shown = |volume: &Volume| painted_cells(volume, volume.paint());
         let pour = |volume: &mut Volume| {
             volume.begin_stroke();

@@ -45,14 +45,17 @@ the kind asked for is Varnish.
 
 ## Thin parts and edges
 
-A stroke of paint stays on the side of the model it is pressed on: the back
-of an ear, a cloak or a leaf keeps the paint it had, however large the brush.
-It goes round an edge, on to a rim or down the walls of a groove, as far as
-the brush reaches, and fades out just past where the surface turns away from
-the brush. So a steep far side of a ridge wants a stroke of its own. Which way
-a pen leans makes no difference to that. A wall about one voxel thick can show
-some of the paint on its other side, or stay partly covered on the side you
-paint. *finer*, in RESOLUTION, gives such a part more voxels.
+A stroke of paint stays on the side of the model it is pressed on: the back of
+an ear, a cloak or a leaf keeps the paint it had, but for some by a rim, where
+it is under about 2 mm thick. It goes round an edge, on to a rim, over a low
+ridge and down its far side, or down the walls of a groove, as far as the brush
+reaches. Of a cloak in folds it takes the side you paint and the crests; where
+the folds are sharp, the far side of each wants a stroke of its own, and a
+little can reach the lining. The far side of a tall ridge steeper than about 55
+degrees wants its own stroke too. Which way a pen leans makes no difference to
+that. A wall about one voxel thick can show some of the paint on its other side,
+or stay partly covered on the side you paint. *finer*, in RESOLUTION, gives such
+a part more voxels.
 
 ## Blending paint
 
@@ -120,18 +123,21 @@ Varnish layer:
 
 Each point of a Varnish layer holds one finish. On bare surface, or over
 the same finish, every touch lays the varnish and builds it up. Over
-another finish, a touch takes a point only where it lays more than is left
-of the one under: half a coat or more, over a whole coat. So the soft edge
-of a stroke of gloss over matte is gloss or matte, never satin, and a
-light spray of the airbrush over a whole coat of another finish leaves it
-as it was, however long it is held. A fill of a varnish runs over the
+another finish it gathers, unseen, until there is more of it than is left
+showing of the one under, and then that point turns to it: one touch of
+half a coat over a whole coat does it, and so do several lighter ones. So
+the soft edge of a stroke of gloss over matte is gloss or matte, never
+satin, and a light spray of the airbrush held over another finish turns it
+after a while. Erasing takes off what has gathered with the rest. A fill of a varnish runs over the
 finish it starts on and stops at another, however faint, unless *Runs over
 paint within* is at its most, 255. Begun on bare surface, it also covers a
 finish whose coverage is no more than *Runs over paint within*.
 
 With a varnish in hand on its Varnish layer, the *Decal* touch's stamps
 stamp the varnish's finish in the stamp's shape on that layer, as a gloss
-stencil goes on a matte model; it is drawn pale while it is dragged. With
+stencil goes on a matte model. While it is dragged it is drawn pale where
+the varnish will show, which over another finish is less than its whole
+shape where the stamp is grey. With
 a paint in hand, a stamp is that paint on a decal layer of its own. A
 decal's picture goes on in its own colours, on a decal layer, whatever is
 in hand. A varnish is not taken up in the *Decal* touch, having no colour
@@ -139,6 +145,10 @@ for a decal's slot.
 
 A varnish's picture on the rack is a slate grey ball varnished with it: a
 gloss one glossy, a matte one flat.
+
+A layer's *Blend* in LAYERS can be made Varnish, or a Varnish layer given
+another blend, while there is nothing on the layer. With paint or varnish
+on it the menu offers only the blends that keep what it is.
 
 ## Choosing a layer
 
@@ -194,3 +204,15 @@ and says why on the status line.
 What a flatten does not keep: a wash's, a contrast's or a glaze's pooling.
 They are put together as if the surface were flat, their colour and how
 much of a metal under them they hide alike, as a merge does.
+
+## Merging painted bodies
+
+A body merged into another, or added to one by a bake, keeps the look of
+its paint: the colour, the metal, the chrome and the varnish. Each goes on
+a layer of the other body that is of that kind, shown, unlocked and at full
+opacity, the active one first, and on a new one where none lies in the
+right order: "Paint", "Metal", "Chrome", "Varnish". Where the body that comes in is
+painted its look is the only one there, whatever layers the other has;
+where it is bare the other's paint stays. A hidden layer does not come in.
+A merge or a bake that may need more layers than a body holds is refused,
+and the status line says so. Pooling is not kept, as it is not in a flatten.

@@ -10,6 +10,8 @@ use super::*;
 use crate::brush::{BrushDirection, BrushKind};
 use crate::mask::PROTECTED;
 use crate::paint::field::BARE;
+use crate::paint::layers::Blend;
+use crate::paint::stroke::PaintStroke;
 use crate::pattern::{Pattern, PatternKind};
 use crate::testing::{assert_same_bits, float_in};
 
@@ -46,7 +48,7 @@ fn at(centre: Vec3) -> Stamp {
 }
 
 fn smooth(volume: &mut Volume, brush: &Brush, stamp: &Stamp) {
-    brush.smooth_paint_symmetric(volume, stamp, Symmetry::OFF, Vec3::ZERO);
+    PaintStroke::new().smooth_symmetric(volume, brush, stamp, Symmetry::OFF, Vec3::ZERO);
 }
 
 /// Every voxel of the box the balls here are in.
@@ -200,7 +202,13 @@ fn a_mirrored_stamp_leaves_the_mirror_image() {
     for x in [5.0_f32, 1.0] {
         let mut volume = ball(RADIUS, stripes);
         let stamp = at(Vec3::new(x, 1.0, 6.0).normalize() * RADIUS);
-        brush(3.0, 0.7).smooth_paint_symmetric(&mut volume, &stamp, Symmetry::X, Vec3::ZERO);
+        PaintStroke::new().smooth_symmetric(
+            &mut volume,
+            &brush(3.0, 0.7),
+            &stamp,
+            Symmetry::X,
+            Vec3::ZERO,
+        );
         let mut changed = 0;
         for voxel in voxels() {
             let here = volume.paint().at(voxel);
@@ -221,7 +229,13 @@ fn a_twin_mixes_what_is_under_it_and_not_what_is_under_the_other() {
     let mut volume = ball(RADIUS, |voxel| if voxel.x < 0 { RED } else { BLUE });
     let before = paint_of(&volume);
     let stamp = at(Vec3::new(5.0, 1.0, 6.0).normalize() * RADIUS);
-    brush(3.0, 0.7).smooth_paint_symmetric(&mut volume, &stamp, Symmetry::X, Vec3::ZERO);
+    PaintStroke::new().smooth_symmetric(
+        &mut volume,
+        &brush(3.0, 0.7),
+        &stamp,
+        Symmetry::X,
+        Vec3::ZERO,
+    );
     assert!(paint_of(&volume) == before);
 }
 
@@ -361,7 +375,7 @@ proptest! {
 #[test]
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_a_stamp_of_smooth_costs() {
-    use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
+    use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
     for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
         let mut volume = Volume::new(voxel);
         volume.seed_sphere(Vec3::ZERO, 30.0);
@@ -384,16 +398,17 @@ fn what_a_stamp_of_smooth_costs() {
             times[10]
         };
         let one = time_of(&mut volume, &mut |volume| {
-            brush.smooth_paint_symmetric(volume, &stamp, Symmetry::OFF, Vec3::ZERO);
+            PaintStroke::new().smooth_symmetric(volume, &brush, &stamp, Symmetry::OFF, Vec3::ZERO);
         });
         let mirrored = time_of(&mut volume, &mut |volume| {
-            brush.smooth_paint_symmetric(volume, &stamp, Symmetry::X, Vec3::ZERO);
+            PaintStroke::new().smooth_symmetric(volume, &brush, &stamp, Symmetry::X, Vec3::ZERO);
         });
         let loaded = time_of(&mut volume, &mut |volume| {
             let lay = Lay::loaded(Pigment {
-                lays: Lays::Colour([200, 30, 20]),
+                colour: [200, 30, 20],
                 opacity: 0.8,
                 mode: Mode::Paint,
+                ..Pigment::PLAIN
             });
             PaintStroke::new().stamp(volume, &brush, &stamp, &lay);
         });
@@ -426,7 +441,8 @@ fn the_mean_under_a_twin_is_the_mean_under_the_stamp() {
             .stamps(&stamp)
             .map(|(flip, twin)| {
                 let asks = Asks::of(&stamp, &twin, flip, voxel);
-                volume.mean_paint_under(&brush, &twin, &asks, false).expect("paint")
+                let pressed = Pressed::new(&volume, &brush, &twin, &asks, &mut Default::default());
+                volume.mean_paint_under(&brush, &twin, &asks, &pressed, false).expect("paint")
             })
             .collect();
         assert_eq!(means.len(), 2);

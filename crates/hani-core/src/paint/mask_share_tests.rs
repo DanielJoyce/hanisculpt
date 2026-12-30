@@ -77,7 +77,7 @@ fn ball(protection: u8, inverted: bool) -> Volume {
     volume
 }
 
-/// The share of what it lays with no mask that `tool` lays under a mask of
+/// The share of the paint it lays with no mask that `tool` lays under a mask of
 /// `protection` everywhere: what the mask leaves free, and for a Fill begun
 /// inside the masked region, at half protection (128) or more, nothing.
 /// The line is written out here, not asked of `masked`, so that the test
@@ -177,7 +177,13 @@ fn every_paint_tool_lays_the_share_the_mask_leaves_free() {
             let masked = laid_under(tool, protection, false);
             let mut parted = 0;
             for (with, without) in masked.iter().zip(&open) {
-                let wanted = f32::from(without[3]) * share;
+                let whole = f32::from(without[3]) / 255.0;
+                // The mask holds off a share of the paint, and what the
+                // airbrush covers with it is `1 - exp(-paint)`.
+                let wanted = match tool {
+                    Tool::Airbrush => 255.0 * (1.0 - (1.0 - whole).powf(share)),
+                    _ => 255.0 * whole * share,
+                };
                 if (f32::from(with[3]) - wanted).abs() > 1.0 {
                     parted += 1;
                 }
@@ -314,6 +320,7 @@ fn a_ring_drawn_with_the_mask_brush_walls_a_fill_off() {
                         let wanted = crate::paint::stroke::laid(
                             crate::paint::field::BARE,
                             red,
+                            crate::paint::layers::Holds::Colour,
                             free(protection),
                         );
                         assert_eq!(
