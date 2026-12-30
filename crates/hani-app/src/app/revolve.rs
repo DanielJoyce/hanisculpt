@@ -431,7 +431,6 @@ impl Hani {
             bar_toggle(
                 "Edit",
                 settings.revolve_edit,
-                true,
                 Message::Sketch(SketchMessage::RevolveEdit(!settings.revolve_edit)),
                 "Keep the finished line up to move its points before it is spun",
                 None,

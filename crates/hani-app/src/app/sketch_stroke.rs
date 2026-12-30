@@ -67,9 +67,8 @@ use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::takes::Greyable;
 use super::{Drag, DragKind, Hani, Tool};
-use crate::message::{Message, PaintTouch, PointerButton, SketchMessage, Workspace};
+use crate::message::{Message, PointerButton, SketchMessage, Workspace};
 use crate::sketch::{self, Sketch};
-use hani_core::BrushKind;
 
 /// The longest step a sketched stroke's pointer takes along the line, in
 /// pixels: the lead's decision on issue 390. A stamp is laid a spacing of
@@ -116,29 +115,10 @@ impl Hani {
     /// Whether the brush in hand lays a run of stamps along a stroke, so
     /// that a line can be stroked: the Stroke strip can be pressed. The
     /// brush chosen, and not the one Shift makes of it, so that the strip
-    /// does not flicker with Shift.
+    /// does not flicker with Shift. A cable is a tube along a path, and a
+    /// sketch is a path (issue 571).
     pub(super) fn stroke_live(&self) -> bool {
-        if self.inserting() {
-            // A cable is a tube along a path, and a sketch is a path; a
-            // shape, a body or a model is one press dragged (issue 571).
-            return self.cable_in_hand();
-        }
-        if self.stamping() {
-            // A picture pressed once is one press dragged; a row of them is
-            // a run of stamps.
-            return self.studio.stamp_along > 0.0;
-        }
-        match self.brush.kind {
-            BrushKind::Move => false,
-            BrushKind::Paint => {
-                !self.painting.picking
-                    && !matches!(
-                        self.touch.kind,
-                        PaintTouch::Fill | PaintTouch::Decal | PaintTouch::Airbrush
-                    )
-            }
-            _ => true,
-        }
+        !self.painting.picking && self.tool_in_hand_shift_aside().lays_along()
     }
 
     /// Whether the bar shows the Stroke strip: the brush in hand, in Sculpt
@@ -151,6 +131,12 @@ impl Hani {
             && !self.revolve.armed
     }
 
+    /// Whether the strip is shown with a shape chosen on it: a brush that can
+    /// be laid along a line is.
+    pub(super) fn stroke_shape_shown(&self) -> bool {
+        self.sketch.stroke_shape.is_some() && self.stroke_strip_shown()
+    }
+
     /// The shapes the Stroke strip offers: the three lines for a brush,
     /// and with a cable in hand every shape, Freehand too, open or closed
     /// (`app/sketch_tube.rs`).
@@ -161,7 +147,7 @@ impl Hani {
     /// Whether a press of the brush draws a sketch to stroke along rather
     /// than a stroke: a shape chosen on the strip, and the strip live.
     pub(super) fn stroke_sketches(&self) -> bool {
-        self.sketch.stroke_shape.is_some() && self.stroke_strip_shown() && self.stroke_live()
+        self.stroke_shape_shown() && self.stroke_live()
     }
 
     /// The brush laid along a finished sketch, as one stroke: what a
@@ -266,20 +252,19 @@ impl Hani {
     /// chosen its Edit. Greyed, not hidden, for a brush that lays no run of
     /// stamps (issue 333).
     pub(super) fn stroke_sketch_bar(&self) -> Vec<Element<'_, Message>> {
-        let live = self.stroke_live();
+        let greyed = self.greyed_why(!self.stroke_live(), Greyable::StrokeShape);
         let shape = self.sketch.stroke_shape;
         let cable = self.cable_in_hand();
         let offered = self.stroke_offer().shapes;
         let choices = std::iter::once((None, "Drawn", "The brush as the pointer draws it")).chain(
             offered.iter().map(move |&each| (Some(each), each.name(), stroke_tip(each, cable))),
         );
-        let strip = if live {
-            crate::ui::segmented_tips(choices, shape, |shape| {
-                Message::Sketch(SketchMessage::StrokeShape(shape))
-            })
-        } else {
-            crate::ui::segmented_greyed(choices, shape, self.why_greyed(Greyable::StrokeShape))
-        };
+        let strip = crate::ui::segmented_unless(
+            choices,
+            shape,
+            |shape| Message::Sketch(SketchMessage::StrokeShape(shape)),
+            greyed,
+        );
         // The cut's strip is four wide; this one is Drawn and the shapes.
         let wide = STRIP_WIDTH * (offered.len() + 1) as f32 / 4.0;
         let mut controls: Vec<Element<'_, Message>> =
@@ -291,10 +276,9 @@ impl Hani {
         controls.push(bar_toggle(
             "Edit",
             edit,
-            live,
             Message::Sketch(SketchMessage::StrokeEdit(!edit)),
             "Keep the finished line up to move its points before the brush is laid along it",
-            Some(self.why_greyed(Greyable::StrokeShape)),
+            greyed,
         ));
         controls
     }

@@ -364,6 +364,20 @@ pub fn tool_button_lit_greyed(
     iced::widget::button::Style { background: Some(Color { a: 0.25, ..ACCENT }.into()), ..greyed }
 }
 
+/// A tick that can be greyed: the toolkit's own, with its label dimmed as
+/// the box is while it takes no press.
+pub fn tick(
+    theme: &iced::Theme,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox;
+    let own = checkbox::primary(theme, status);
+    match status {
+        checkbox::Status::Disabled { .. } => checkbox::Style { text_color: Some(TEXT_MUTE), ..own },
+        _ => own,
+    }
+}
+
 /// A greyed number's bar, in place of its slider (issue 333): the rail in
 /// the hairline, filled to the value in the dim text's grey.
 pub fn greyed_rail(_theme: &iced::Theme) -> iced::widget::progress_bar::Style {
@@ -656,5 +670,22 @@ pub fn body_thumbnail(_theme: &iced::Theme) -> iced::widget::container::Style {
         background: Some(BG_DEEP.into()),
         border: iced::Border { color: LINE, width: 1.0, radius: RADIUS_SM.into() },
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::checkbox::Status;
+
+    /// A greyed tick's label is dimmed, ticked or not, and a live one's is not.
+    #[test]
+    fn a_greyed_tick_s_label_is_dimmed() {
+        let label = |status| tick(&iced::Theme::Dark, status).text_color;
+        for is_checked in [true, false] {
+            assert_eq!(label(Status::Disabled { is_checked }), Some(TEXT_MUTE));
+            assert_eq!(label(Status::Active { is_checked }), None);
+            assert_eq!(label(Status::Hovered { is_checked }), None);
+        }
     }
 }

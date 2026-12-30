@@ -44,6 +44,7 @@ use web_time::Instant;
 use super::part_tool::CutDrag;
 use super::shift_smooths::Begun;
 use super::sketch_twin::SketchTwin;
+use super::takes::Greyable;
 use super::{CLICK_SLOP_PX, Hani, Tool};
 use crate::message::{Message, SketchMessage};
 use crate::sketch::{self, Event, Offer, Shape, Sketcher, Undrawn};
@@ -804,10 +805,21 @@ impl Hani {
         self.sketch.settings.cut_shape != Shape::Line && !self.sketch.flip
     }
 
+    /// Whether the shape on the strip of the tool in hand, the mask's or the
+    /// cut's, is a Line: why its Through is greyed, where it is.
+    pub(super) fn sketches_a_line(&self) -> bool {
+        let settings = &self.sketch.settings;
+        let shape = match self.tool {
+            Tool::Mask => settings.mask_shape,
+            _ => Some(settings.cut_shape),
+        };
+        shape == Some(Shape::Line)
+    }
+
     /// The cut's controls on the bar, Part's Line's, the mask's, or
     /// nothing.
     pub(super) fn sketch_bar(&self) -> Vec<Element<'_, Message>> {
-        let switch = |label, on, message, says| bar_toggle(label, on, true, message, says, None);
+        let switch = |label, on, message, says| bar_toggle(label, on, message, says, None);
         let settings = self.sketch.settings;
         let mut controls: Vec<Element<'_, Message>> = Vec::new();
         let what = match self.tool {
@@ -854,10 +866,9 @@ impl Hani {
             controls.push(bar_toggle(
                 "Through",
                 settings.cut_through,
-                self.through_is_live(),
                 Message::Sketch(SketchMessage::Through(!settings.cut_through)),
                 "A closed shape cuts all the way through, not only to behind what it circles",
-                None,
+                self.greyed_why(!self.through_is_live(), Greyable::Through),
             ));
         } else {
             controls.push(switch(
@@ -916,29 +927,25 @@ impl Hani {
     }
 }
 
-/// A toggle of the sketch's bar, with its tip: lit when on, and greyed
-/// when it cannot be pressed now but can be again in this workspace.
-/// Greyed, it says `why` on hover, the reason [`Hani::why_greyed`] gives
-/// where it is greyed for the tool in hand; a toggle greyed for another
-/// cause gives `None` and says `says` (issue 564).
+/// A toggle of the sketch's bar, with its tip: lit when on, and greyed,
+/// saying `greyed` on hover, when given a reason ([`Hani::greyed_why`]).
 pub(super) fn bar_toggle<'a>(
     label: &'static str,
     on: bool,
-    live: bool,
     message: Message,
     says: &'static str,
-    why: Option<&'static str>,
+    greyed: Option<&'static str>,
 ) -> Element<'a, Message> {
     crate::ui::tip_unless(
         button(text(label).size(theme::LABEL_SIZE))
             .padding(theme::PAD_CHOICE)
-            .style(match (on, live) {
-                (true, false) => theme::tool_button_lit_greyed,
+            .style(match (on, greyed) {
+                (true, Some(_)) => theme::tool_button_lit_greyed,
                 (on, _) => theme::tool_toggle(on).0,
             })
-            .on_press_maybe(live.then_some(message)),
+            .on_press_maybe(greyed.is_none().then_some(message)),
         says,
-        why.filter(|_| !live),
+        greyed,
     )
 }
 

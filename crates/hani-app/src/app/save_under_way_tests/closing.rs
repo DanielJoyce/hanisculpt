@@ -1,49 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A close that waits for a disk that does not answer
-//! (`app/close_waits.rs`, issue 747). The disk is the writing thread held
+//! (`app/save_waits.rs`, issue 747). The disk is the writing thread held
 //! back; the wait is put in the past, and only the one test that is about
 //! giving up on a disk waits for it.
 
 use super::*;
-use crate::app::close_waits::{CloseWaits, PATIENCE, READING};
 use crate::app::pressing::{Screen, Window, stands_down};
-use crate::message::CloseChoice;
+use crate::app::save_waits::{PATIENCE, READING, SaveWaits};
+use crate::message::WaitChoice;
 
 /// The timer rings as long after the close was asked for as it waits, and
 /// again once the card can have been read.
-fn a_long_wait(it: &mut Running) {
+pub(super) fn a_long_wait(it: &mut Running) {
     until_the_card(it);
     until_it_is_read(it);
 }
 
 /// The timer rings, and the card comes up.
-fn until_the_card(it: &mut Running) {
+pub(super) fn until_the_card(it: &mut Running) {
     // A picture of a row waits for the hand to be still, by the same timer.
     it.app.thumbnails = false;
-    let CloseWaits::Since(since) = it.app.saves.close else {
-        panic!("no close waits: {:?}", it.app.saves.close);
+    let SaveWaits::Since(since) = it.app.saves.waits else {
+        panic!("nothing waits: {:?}", it.app.saves.waits);
     };
     assert_eq!(it.app.next_due(), Some(since + PATIENCE), "nothing wakes the window for it");
     update(&mut it.app, Message::Wake);
-    assert!(!it.app.offers_to_close(), "offered at once");
-    it.app.saves.close = CloseWaits::Since(since - PATIENCE);
+    assert!(!it.app.offers_to_go_on(), "offered at once");
+    it.app.saves.waits = SaveWaits::Since(since - PATIENCE);
     update(&mut it.app, Message::Wake);
-    assert!(it.app.offers_to_close() && it.app.modal_open(), "nothing was offered");
+    assert!(it.app.offers_to_go_on() && it.app.modal_open(), "nothing was offered");
 }
 
-/// The timer rings, and the card can close the window.
+/// The timer rings, and the card can be told to go on.
 fn until_it_is_read(it: &mut Running) {
-    let CloseWaits::Offered(up) = it.app.saves.close else {
-        panic!("the card is not just up: {:?}", it.app.saves.close);
+    let SaveWaits::Offered(up) = it.app.saves.waits else {
+        panic!("the card is not just up: {:?}", it.app.saves.waits);
     };
     assert_eq!(it.app.next_due(), Some(up + READING), "nothing draws the button live");
     update(&mut it.app, Message::Wake);
-    assert_eq!(it.app.saves.close, CloseWaits::Offered(up), "live at once");
-    it.app.saves.close = CloseWaits::Offered(up - READING);
+    assert_eq!(it.app.saves.waits, SaveWaits::Offered(up), "live at once");
+    it.app.saves.waits = SaveWaits::Offered(up - READING);
     update(&mut it.app, Message::Wake);
-    assert_eq!(it.app.saves.close, CloseWaits::Answerable);
-    assert!(it.app.offers_to_close());
+    assert_eq!(it.app.saves.waits, SaveWaits::Answerable);
+    assert!(it.app.offers_to_go_on());
     assert_eq!(it.app.next_due(), None, "it wakes the window again");
 }
 
@@ -55,8 +55,8 @@ fn closes(task: iced::Task<Message>) -> bool {
 }
 
 /// Answer the card, and whether that closes the window.
-fn answered(it: &mut Running, choice: CloseChoice) -> bool {
-    closes(it.app.update(Message::CloseAnswered(choice)))
+fn answered(it: &mut Running, choice: WaitChoice) -> bool {
+    closes(it.app.update(Message::WaitAnswered(choice)))
 }
 
 /// What the window left to be written is written, before its folder goes.
@@ -97,7 +97,7 @@ fn a_close_that_waits_long_can_go_ahead() {
             it.send(message);
         }
         a_long_wait(&mut it);
-        assert!(answered(&mut it, CloseChoice::Close), "{road}: the window did not close");
+        assert!(answered(&mut it, WaitChoice::GoOn), "{road}: the window did not close");
         assert!(!path.exists(), "{road}: the disk came back by itself");
         assert!(net.is_file(), "{road}: the net went, with the save not down");
         the_disk_is_back(&it, held);
@@ -131,7 +131,7 @@ fn the_card_says_what_is_not_written() {
     it.save_to(&path);
     it.save_to(&second);
     it.send(Message::CloseRequested(iced::window::Id::unique()));
-    assert!(it.app.close_offer_card().is_none());
+    assert!(it.app.wait_card().is_none());
     a_long_wait(&mut it);
     let not_written = it.app.saves.not_written();
     assert!(not_written.contains("sculpt.hani") && not_written.contains("second.hani"));
@@ -139,13 +139,48 @@ fn the_card_says_what_is_not_written() {
     let said = format!("Not written yet: {not_written}. Closing now may lose that work.");
     assert!(screen.shows(&said), "{:?}", screen.words());
     for (label, choice) in
-        [("Keep waiting", CloseChoice::Wait), ("Close without waiting", CloseChoice::Close)]
+        [("Keep waiting", WaitChoice::Wait), ("Close without waiting", WaitChoice::GoOn)]
     {
         let sent = screen.press(label);
-        assert!(matches!(sent[..], [Message::CloseAnswered(sent)] if sent == choice), "{sent:?}");
+        assert!(matches!(sent[..], [Message::WaitAnswered(sent)] if sent == choice), "{sent:?}");
     }
     drop(screen);
     the_disk_is_back(&it, held);
+}
+
+/// A press beside the card, by the mouse or a finger, is no answer to it: the
+/// card stays and the close still waits. A menu that was open under it goes, as
+/// at any press elsewhere (`ui/presses.rs`).
+#[test]
+fn a_press_beside_the_card_leaves_it_up() {
+    if stands_down("a press beside the card of a close that waits") {
+        return;
+    }
+    for finger in [false, true] {
+        let mut it = Running::new("close-beside");
+        let path = it.path.clone();
+        let held = HeldBack::of(&it.app);
+        it.save_to(&path);
+        it.send(Message::CloseRequested(iced::window::Id::unique()));
+        a_long_wait(&mut it);
+        for menu in [None, Some(crate::message::TopMenu::File)] {
+            it.app.top_menu = menu;
+            let mut window = Window::new(iced::Size::new(1280.0, 800.0));
+            let update = |app: &mut Hani, message: Message| drop(app.update(message));
+            // The foot of the rail.
+            let at = iced::Point::new(40.0, 700.0);
+            let sent = if finger {
+                window.touch_at(&mut it.app, Hani::view, update, at)
+            } else {
+                window.press_at(&mut it.app, Hani::view, update, at)
+            };
+            assert!(!sent.iter().any(|sent| matches!(sent, Message::WaitAnswered(_))), "{sent:?}");
+            assert!(it.app.offers_to_go_on(), "finger: {finger}, {menu:?}: the card is gone");
+            assert!(it.app.saves.under_way() && it.app.saves.held().len() == 1);
+            assert_eq!(it.app.top_menu, None, "finger: {finger}");
+        }
+        the_disk_is_back(&it, held);
+    }
 }
 
 /// *Save* pressed over and over at the prompt, on a disk that is slow, does
@@ -173,7 +208,7 @@ fn save_pressed_again_is_not_a_close_as_the_card_comes_up() {
         let mut closed = false;
         let update = |app: &mut Hani, message: Message| {
             // The task of a save under way ends with the disk.
-            let answers = matches!(message, Message::CloseAnswered(_));
+            let answers = matches!(message, Message::WaitAnswered(_));
             let task = app.update(message);
             closed |= answers && closes(task);
         };
@@ -188,11 +223,11 @@ fn save_pressed_again_is_not_a_close_as_the_card_comes_up() {
     until_the_card(&mut it);
     let (sent, closed) = press(&mut it);
     let answers =
-        |sent: &Message| matches!(sent, Message::CloseAnswered(_) | Message::ConfirmAnswered(_));
-    assert!(!sent.iter().any(answers) && !closed && it.app.offers_to_close(), "{sent:?}");
+        |sent: &Message| matches!(sent, Message::WaitAnswered(_) | Message::ConfirmAnswered(_));
+    assert!(!sent.iter().any(answers) && !closed && it.app.offers_to_go_on(), "{sent:?}");
     until_it_is_read(&mut it);
     let (sent, closed) = press(&mut it);
-    assert!(matches!(sent[..], [Message::CloseAnswered(CloseChoice::Close)]), "{sent:?}");
+    assert!(matches!(sent[..], [Message::WaitAnswered(WaitChoice::GoOn)]), "{sent:?}");
     assert!(closed, "the window did not close");
     the_disk_is_back(&it, held);
 }
@@ -232,19 +267,19 @@ fn a_close_told_to_wait_closes_once_the_save_is_down() {
             let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
             let _ = it.app.on_key(key, iced::keyboard::Modifiers::empty());
         } else {
-            assert!(!answered(&mut it, CloseChoice::Wait), "it closed");
+            assert!(!answered(&mut it, WaitChoice::Wait), "it closed");
         }
-        assert!(!it.app.offers_to_close(), "escape {escape}: the card stayed");
+        assert!(!it.app.offers_to_go_on(), "escape {escape}: the card stayed");
         update(&mut it.app, Message::Wake);
-        assert!(!it.app.offers_to_close(), "escape {escape}: it came back unasked");
+        assert!(!it.app.offers_to_go_on(), "escape {escape}: it came back unasked");
         it.send(Message::NewSculpt);
-        assert!(!it.app.offers_to_close(), "escape {escape}: New closes nothing");
+        assert!(!it.app.offers_to_go_on(), "escape {escape}: New closes nothing");
         it.send(Message::CloseRequested(id));
-        assert!(it.app.offers_to_close(), "escape {escape}: asked again, it was not offered");
+        assert!(it.app.offers_to_go_on(), "escape {escape}: asked again, it was not offered");
         drop(held);
         it.run();
         assert!(it.closed && path.is_file(), "escape {escape}: {}", it.app.status);
-        assert_eq!(it.app.saves.close, CloseWaits::Not);
+        assert_eq!(it.app.saves.waits, SaveWaits::Not);
     }
 }
 
@@ -258,17 +293,17 @@ fn the_prompt_is_there_again_once_told_to_wait() {
     it.send(Message::CloseRequested(iced::window::Id::unique()));
     it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
     a_long_wait(&mut it);
-    assert!(!answered(&mut it, CloseChoice::Wait) && it.app.confirm.is_some());
+    assert!(!answered(&mut it, WaitChoice::Wait) && it.app.confirm.is_some());
     it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
-    assert!(it.app.offers_to_close(), "asked again, it was not offered");
-    assert!(!answered(&mut it, CloseChoice::Wait));
+    assert!(it.app.offers_to_go_on(), "asked again, it was not offered");
+    assert!(!answered(&mut it, WaitChoice::Wait));
     it.send(Message::ConfirmAnswered(ConfirmChoice::Cancel));
-    assert!(!answered(&mut it, CloseChoice::Close), "a close called off went ahead");
+    assert!(!answered(&mut it, WaitChoice::GoOn), "a close called off went ahead");
     the_disk_is_back(&it, held);
 }
 
 /// The save's answer takes the card away, a failure too, which stops the
-/// close; and what puts another document in place raises none.
+/// close. The wait is counted from the first that was asked for.
 #[test]
 fn the_answer_takes_the_card_away() {
     let mut it = Running::new("close-save-fails");
@@ -276,15 +311,17 @@ fn the_answer_takes_the_card_away() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     it.send(Message::NewSculpt);
-    assert_eq!(it.app.saves.close, CloseWaits::Not, "New closes nothing");
+    let since = it.app.saves.waits;
+    assert_ne!(since, SaveWaits::Not);
     it.send(Message::CloseRequested(iced::window::Id::unique()));
+    assert_eq!(it.app.saves.waits, since);
     a_long_wait(&mut it);
     block_the_rename(&path);
     drop(held);
     it.run();
-    assert!(!it.closed && !it.app.offers_to_close(), "{}", it.app.status);
+    assert!(!it.closed && !it.app.offers_to_go_on(), "{}", it.app.status);
     assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
-    assert!(!answered(&mut it, CloseChoice::Close), "an old card closed the window");
+    assert!(!answered(&mut it, WaitChoice::GoOn), "an old card closed the window");
 }
 
 /// With a document that has outgrown the room beside its save's copy, a
@@ -301,7 +338,7 @@ fn a_close_makes_no_room_beside_a_save() {
     update(&mut it.app, Message::WindowClose);
     it.send(Message::CloseRequested(iced::window::Id::unique()));
     a_long_wait(&mut it);
-    assert!(answered(&mut it, CloseChoice::Close));
+    assert!(answered(&mut it, WaitChoice::GoOn));
     assert!(!over.load(Ordering::Acquire), "the disk was waited for");
     it.app.autosave.writer.settle_or_fail();
 }

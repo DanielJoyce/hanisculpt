@@ -112,7 +112,7 @@ use rayon::prelude::*;
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, NARROW_BAND, brick_index};
 use crate::brush::Flip;
 use crate::clip::{ClipCounts, ClipPlane, Cut, cut_voxel};
-use crate::mask::{MaskField, UNMASKED};
+use crate::mask::MaskField;
 use crate::outline::{EdgeTree, Nearest, Node, contains, edges, segment_distance_squared};
 use crate::progress::{Shared, Told};
 use crate::shell::settled;
@@ -947,7 +947,7 @@ impl Volume {
             // As the convex cut: a drop cannot be done by halves, so a brick
             // the mask has anything to say about is resolved voxel by voxel.
             if verdict == Cut::Removes
-                && mask.is_some_and(|mask| mask.protection_fill(coord) != Some(UNMASKED))
+                && Freedom::resolve(mask, coord).uniform_read_through() != Some(1.0)
             {
                 verdict = Cut::Crosses;
             }
@@ -1018,7 +1018,7 @@ impl Volume {
         let voxel_size = self.voxel_size();
         sweep.fill_brick(coord.origin(), voxel_size, reach, values, work);
         let freedom = Freedom::resolve(mask, coord);
-        let uniform = freedom.uniform();
+        let uniform = freedom.uniform_read_through();
         // Fully protected, it is left where it is, and counted as spared only
         // when the cut would have moved a voxel.
         let protected = uniform.is_some_and(|free| free <= 0.0);

@@ -36,6 +36,7 @@ use iced::widget::container;
 use super::cutting::Depth;
 use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
+use super::takes::Greyable;
 use super::{BodyInHand, Hani, Tool};
 use crate::message::{Message, SketchMessage};
 use crate::settings::{Described, MASK_FEATHER, MASK_THROUGH};
@@ -163,7 +164,6 @@ impl Hani {
             controls.push(bar_toggle(
                 "Through",
                 through,
-                true,
                 Message::Sketch(SketchMessage::MaskBrushThrough(!through)),
                 "Mask both sides of a thin part. Off: only the side the brush is on",
                 None,
@@ -173,7 +173,6 @@ impl Hani {
         controls.push(bar_toggle(
             "Edit",
             settings.mask_edit,
-            true,
             Message::Sketch(SketchMessage::MaskEdit(!settings.mask_edit)),
             "Keep the finished line up to move its points before it masks",
             None,
@@ -182,7 +181,6 @@ impl Hani {
         controls.push(bar_toggle(
             "Flip",
             flip,
-            true,
             Message::Sketch(SketchMessage::MaskFlip(!flip)),
             "Mask the other side of the line",
             None,
@@ -190,10 +188,9 @@ impl Hani {
         controls.push(bar_toggle(
             "Through",
             settings.mask_through,
-            self.mask_through_is_live(),
             Message::Sketch(SketchMessage::MaskThrough(!settings.mask_through)),
             "A closed shape masks all the way through, not only to behind what it circles",
-            None,
+            self.greyed_why(!self.mask_through_is_live(), Greyable::Through),
         ));
         let feather = self.settings.get(&MASK_FEATHER);
         controls.push(

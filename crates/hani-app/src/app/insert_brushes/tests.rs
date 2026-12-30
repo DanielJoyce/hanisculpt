@@ -424,6 +424,28 @@ fn a_model_s_picture_is_drawn_from_it() {
     );
 }
 
+/// A picture of a model kept as a project goes by the ceiling as it is now:
+/// not shown once the ceiling is under what the model is charged, shown again
+/// when it is raised, and drawn once for as long as it does not change (issue
+/// 607).
+#[test]
+fn a_kept_model_s_pictures_follow_the_ceiling() {
+    let mut app = app();
+    // A body no other test keeps: the library is one for them all, and gives
+    // the same bytes the name they were kept under first.
+    let before = solid_voxels(&app);
+    drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
+    assert_ne!(solid_voxels(&app), before, "the body is the one every test begins with");
+    new_brush(&mut app, "Pictured under a ceiling");
+    send(&mut app, ModelsMessage::BodyAdded);
+    let Some(Insert::Model(name)) = app.inserts.what else { panic!("the body was not added") };
+    let shown = |room| picture(Model::Kept(name), room, (52, 40)).map(|handle| handle.id());
+    let high = shown(ROOMY).expect("a picture under the shipped ceiling");
+    assert_eq!(shown(ROOMY), Some(high), "the picture was drawn twice");
+    assert_eq!(shown(ReadRoom::under(1)), None, "a model past the ceiling shows its picture");
+    assert!(shown(ROOMY).is_some(), "raised again, the ceiling shows no picture");
+}
+
 /// The pictures to look at: a row of models, written where
 /// `HANI_DUMP_FRAMES` says as `models-<name>.png`, and a gear set down on
 /// the ball written there as `gear-on-the-ball.hani` for the offscreen

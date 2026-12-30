@@ -27,8 +27,9 @@ use crate::brick::{Packs, Stored};
 use crate::paint::field::Rgba;
 
 /// Bricks packed at each asking where there is no thread to do it on, the
-/// browser. An arithmetic guess, not measured there: a brick of a soft mask
-/// takes about 80 microseconds on one core of the build machine.
+/// browser: in all, however many bodies' parts the entry has (issue 758). An
+/// arithmetic guess, not measured there: a brick of a soft mask takes about 80
+/// microseconds on one core of the build machine.
 const BRICKS_AT_A_TIME: usize = 16;
 
 /// The prior contents of what lies beside the field.
@@ -95,14 +96,15 @@ impl Sides {
         self.settled < self.len()
     }
 
-    /// Pack the next `most` bricks that are still to be packed.
-    fn pack(&mut self, most: usize) {
+    /// Pack the next `most` bricks that are still to be packed, and say how
+    /// many it packed.
+    fn pack(&mut self, most: usize) -> usize {
         fn tighten<T: Packs>(brick: &mut Option<Stored<T>>) -> usize {
             brick.as_mut().map_or(0, Stored::tighten)
         }
-        for _ in 0..most {
+        for packed in 0..most {
             if !self.is_loose() {
-                return;
+                return packed;
             }
             self.bytes -= match self.next() {
                 Next::Mask(brick) => tighten(brick),
@@ -111,6 +113,7 @@ impl Sides {
             self.settled += 1;
             self.skip_settled();
         }
+        most
     }
 }
 
@@ -190,7 +193,9 @@ impl History {
             let (send, back) = std::sync::mpsc::channel();
             let thread = std::thread::Builder::new().name("undo packing".to_string());
             let started = thread.spawn(move || {
-                sides.iter_mut().for_each(|sides| sides.pack(usize::MAX));
+                for sides in &mut sides {
+                    sides.pack(usize::MAX);
+                }
                 // Nobody is waiting if the history has gone.
                 let _ = send.send(sides);
             });
@@ -202,9 +207,15 @@ impl History {
         self.pack_here(serial, BRICKS_AT_A_TIME);
     }
 
-    /// Pack up to `most` bricks of each body's part of an entry, here and now.
+    /// Pack up to `most` bricks of an entry, here and now: each body's part of
+    /// it is given what the parts before it left.
     fn pack_here(&mut self, serial: u64, most: usize) {
-        self.change_sides(serial, |entry| entry.sides_mut().for_each(|sides| sides.pack(most)));
+        self.change_sides(serial, |entry| {
+            let mut left = most;
+            for sides in entry.sides_mut() {
+                left -= sides.pack(left);
+            }
+        });
     }
 
     /// Change how an entry holds its sides, if it is still here, and weigh it

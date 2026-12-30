@@ -3510,7 +3510,8 @@ worst) and 463.52 ms for the large (609.82). A copy could take the
 document's own memory again while it is written, so a document over half the
 memory ceiling is saved as before, in one call on the drawing thread. (With
 all the bricks shared it takes only what is changed meanwhile. Such a save goes
-by the same road since 2026-12-24, and the window waits for it: issue 661.)
+by the same road since 2026-12-24: issue 661. The window waited for it until
+2026-12-29: "A save that lets its copy go", below.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -3927,7 +3928,7 @@ asked against what the charge rose by, on the same machine (load 6.04,
 Saying which bricks the sponge lays before it lays them means running its
 dabs, which is most of the coat's own time (hundreds of milliseconds to
 seconds, against an ask of a tenth of a millisecond), so the estimate is
-kept and said: a spongechop is refused early by up to a quarter of what
+kept and said: a spongechop is refused early by about a quarter of what
 it adds. The coat's own time is the coat's, not the ask's, and is not
 changed here.
 
@@ -6127,9 +6128,8 @@ one of 1.8 GB (measured, "Press" in the table of what the ceiling asks costs).
 **The save of a document past half the memory ceiling** goes by the same road,
 and the window waits for it, as it did. It was not measured.
 
-Not done: that wait. To let the window live on, every road that changes the
-document would have to wait for the save, or the ceiling to allow for what is
-changed meanwhile. And a stroke taken back while a copy made in its middle
+That wait was taken out on 2026-12-29: "A save that lets its copy go", below.
+Not done: a stroke taken back while a copy made in its middle
 shares its bricks still copies each once more than it need (item 3 of issue
 661).
 
@@ -6544,6 +6544,28 @@ to 3.0:
 So a masked Move is about three times one without, and the 20 ms that the ticket
 aims at for 6 mm is not met. The run on one thread was stopped at 200 s, before
 its 20 mm.
+
+### A save that lets its copy go (2026-12-29, issue 747)
+
+A save writes from a copy of the document, and a change that the memory ceiling
+has no room for beside the copy waits. It waited until the file was down; it now
+waits until the writer has read the last of the copy and let it go, which is
+before the file is synced, read back and renamed. And only that change waits:
+the save of a document past half the ceiling no longer holds the window.
+
+`what_a_save_holds`, release, 12 threads, load 0.94 before it, the median of 11
+and the worst, in ms:
+
+| Document | Charged | File | The press | Until the copy is let go | Until the file is down |
+|---|---:|---:|---:|---:|---:|
+| A painted ball | 62.5 MB | 5.2 MB | 0.27 | **13.80 (18.19)** | 18.02 (27.67) |
+| The same at a third of the voxel | 531.7 MB | 49.1 MB | 4.66 | **144.20 (148.01)** | 152.70 (155.98) |
+
+So on a disk that answers it is 4 to 9 ms less. What it is for is a disk that
+does not: the sync is the part that hangs.
+
+Not done: a disk that stops while the file is still being written, with the copy
+held, is waited for by such a change as before.
 
 ## One table of sections (issue 436, 2026-12-17)
 

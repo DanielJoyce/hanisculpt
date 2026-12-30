@@ -1113,7 +1113,7 @@ impl Hani {
         } else {
             "none".to_string()
         });
-        let plateau = plateau.greyed_because(greyed);
+        let plateau = plateau.greyed(greyed);
         column![
             crate::ui::sub_label("Profile"),
             crate::ui::segmented_unless(
@@ -1158,7 +1158,7 @@ impl Hani {
             } else {
                 format!("{value:.2}")
             })
-            .greyed_because(greyed)
+            .greyed(greyed)
         };
         // A stamp moves the surface a voxel at most, so the push and the
         // inflation share one: the one being moved takes what it is given
@@ -1522,7 +1522,7 @@ impl Hani {
                 crate::message::Workspace::Paint => (
                     "PAINTS",
                     column![self.rack_swatches(POPUP_ACROSS + 2), self.touch_picker(false),]
-                        .push(self.takes().radius.sizes.card.drawn().map(|greyed| {
+                        .push(self.takes().radius.sizes.menu.drawn().map(|greyed| {
                             self.paint_sizes(self.greyed_why(greyed, Greyable::Radius))
                         }))
                         .spacing(theme::S2)
@@ -1674,7 +1674,7 @@ impl Hani {
                 "a line".to_string()
             })
             .unit(" wide")
-            .greyed_because(greyed),
+            .greyed(greyed),
         ]
         .spacing(theme::S2)
         .into()
@@ -1743,7 +1743,7 @@ impl Hani {
                         move |share| changed(StudioMessage::StampHeightChanged(share)),
                     )
                     .step(0.01)
-                    .greyed_because(greyed),
+                    .greyed(greyed),
                 )
                 .push(crate::ui::toggle_unless(
                     "Along the stroke",
@@ -1769,7 +1769,7 @@ impl Hani {
                     .step(0.1)
                     .shown(format!("{:.1}", self.studio.stamp_along))
                     .unit(" wide")
-                    .greyed_because(greyed),
+                    .greyed(greyed),
                 );
             }
         }
@@ -1811,7 +1811,7 @@ impl Hani {
                     "off".to_string()
                 })
                 .unit(" px")
-                .greyed_because(self.greyed_why(greyed, Greyable::Lazy)),
+                .greyed(self.greyed_why(greyed, Greyable::Lazy)),
             );
         }
         if let Some(greyed) = takes.size_from_pressure.on.dock.drawn() {
@@ -1824,7 +1824,7 @@ impl Hani {
                     SIZE_RANGE,
                     move |share| changed(StudioMessage::SizeFromPressureChanged(share)),
                 )
-                .greyed_because(self.greyed_why(greyed, Greyable::SizeFromPressure)),
+                .greyed(self.greyed_why(greyed, Greyable::SizeFromPressure)),
             );
         }
         panel.into()

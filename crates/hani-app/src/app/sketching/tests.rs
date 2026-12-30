@@ -6,6 +6,7 @@
 //! is `app/cut_tests.rs`'s and `app/sketch_cut_tests.rs`'s.
 
 use super::*;
+use crate::app::takes::why;
 use crate::app::test_support::*;
 use crate::message::{PointerButton, PointerEvent, RingMessage, Workspace};
 use iced::Vector;
@@ -178,11 +179,21 @@ fn part_s_line_has_edit_on_its_bar_and_the_ring_has_none() {
 #[test]
 fn through_is_greyed_for_a_line_and_with_flip_on() {
     let mut app = cut_with(Shape::Line);
+    // Greyed, it says which of the two it is greyed for.
+    let said = |app: &Hani| {
+        crate::ui::greyed_tips_drawn_by(|| app.sketch_bar())
+            .into_iter()
+            .map(|greyed| greyed.why)
+            .collect::<Vec<_>>()
+    };
     assert!(!app.through_is_live(), "Through is live for a Line");
+    assert_eq!(said(&app), [why::A_LINE_GOES_THROUGH]);
     update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
     assert!(app.through_is_live(), "Through is greyed for Freehand");
+    assert!(said(&app).is_empty());
     update(&mut app, Message::Sketch(SketchMessage::Flip(true)));
     assert!(!app.through_is_live(), "Through is live with Flip on");
+    assert_eq!(said(&app), [why::THE_OUTSIDE_GOES_THROUGH]);
     // Flip is not kept: put the cut down and take it up, and it is off.
     update(&mut app, Message::ToolChanged(Tool::Sculpt));
     update(&mut app, Message::ToolChanged(Tool::Cut));

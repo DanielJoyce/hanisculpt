@@ -10,7 +10,7 @@ use proptest::prelude::*;
 use super::charge::{BrickOf, Charge};
 use super::{
     Charged, MAX_DOCUMENT_BYTES, Progress, ProjectError, ProjectState, Result, Section, Source,
-    read_within, refuse_bytes, write,
+    charged, charged_body, read_within, refuse_bytes, write,
 };
 use crate::body::Document;
 use crate::brick::{Brick, BrickCoord};
@@ -555,5 +555,26 @@ proptest! {
             other => return Err(TestCaseError::fail(format!("the reader: {:?}", other.err()))),
         };
         prop_assert_eq!(writer, reader);
+    }
+}
+
+/// A document is charged its bodies and nothing beside, each its field, its
+/// mask and its paint with what its layers are put together into: so a door
+/// that asks what one body adds, and the writer that adds them up, are one
+/// measure (issue 607).
+#[test]
+fn a_document_is_charged_the_sum_of_its_bodies() {
+    let doc = painted_and_stacked();
+    let of: Vec<_> = doc.bodies().map(|(_, volume)| charged_body(volume)).collect();
+    assert_eq!(of.iter().map(|body| body.total()).sum::<u64>(), charged(&doc));
+    let [painted, stacked] = of[..] else { panic!("two bodies, not {}", of.len()) };
+    let mask = BrickOf::Mask.bytes(true) + BrickOf::Mask.bytes(false);
+    assert_eq!((painted.mask, stacked.mask), (mask, 0));
+    let paint = 2 * BrickOf::Paint.bytes(true) + 4 * BrickOf::Paint.bytes(false);
+    let composed = (4 + 3) * BrickOf::Paint.bytes(true);
+    assert_eq!(stacked.paint, paint + composed, "the layers, and what they are put together into");
+    for body in of {
+        assert!(body.field > 0);
+        assert_eq!(body.without_its_mask() + body.mask, body.total());
     }
 }

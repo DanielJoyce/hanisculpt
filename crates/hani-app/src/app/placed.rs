@@ -105,7 +105,7 @@ impl Hani {
     /// The furthest from its middle a shape set down by a drag may reach,
     /// in millimetres: see the module's documentation.
     pub(super) fn largest_insert_mm(&self) -> f32 {
-        let room = (self.ceiling as f64 - self.doc_stats.resident_bytes as f64).max(0.0) / 16.0;
+        let room = self.ceiling.saturating_sub(self.charged()) as f64 / 16.0;
         let across = hani_core::BRICK_DIM as f64 * f64::from(self.doc.voxel_size());
         let half = across * (room / (48.0 * DENSE_BRICK_BYTES)).sqrt();
         // Never less than a brush: a shape the size of the largest brush
@@ -139,7 +139,7 @@ impl Hani {
         else {
             return;
         };
-        self.make_room_to_change(made.stats().resident_bytes as u64);
+        self.make_room_to_change(hani_core::project::charged_body(&made).total());
         let id = self.doc.insert_body(at + 1, depth, name.clone(), made);
         changes.push(Change::NodeAdded { at: at + 1, id });
         changes.extend(

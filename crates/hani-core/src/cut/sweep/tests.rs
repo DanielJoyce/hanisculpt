@@ -1057,9 +1057,8 @@ fn a_mask_through_a_sweep_spares_exactly_what_it_protects() {
     let small: Vec<Vec2> = outline.iter().map(|point| *point * 0.5 + Vec2::new(4.0, 4.0)).collect();
     let masking =
         Sweep::new(&small, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
-    // As drawn, and collapsed to tiles as a merge leaves it: only a tile is
-    // seen as wholly protected, and only a wholly protected brick is counted
-    // as spared, on the plane path as on this one.
+    // As drawn, and collapsed to tiles as a merge leaves it: a brick wholly
+    // protected is spared in the one as in the other (issue 394).
     let masked = |collapsed: bool| {
         let mut volume = ball(voxel, Vec3::ZERO, 20.0);
         let mut mask = volume.cutters_mask(&[Cutter::Sweep(masking.clone())], 3.0 * voxel);
@@ -1070,12 +1069,17 @@ fn a_mask_through_a_sweep_spares_exactly_what_it_protects() {
         volume
     };
     let mut drawn = masked(false);
-    assert!(drawn.clip_sweep(&column).changed > 0);
+    drawn.begin_stroke();
+    let by_voxel = drawn.clip_sweep(&column);
+    let kept = drawn.end_stroke().map(|edit| edit.bytes());
     assert_cut_is_the_value(&masked(false), &drawn, &column, "under a sweep's mask as drawn");
     let before = masked(true);
     let mut after = masked(true);
+    after.begin_stroke();
     let counts = after.clip_sweep(&column);
+    assert_eq!(kept, after.end_stroke().map(|edit| edit.bytes()));
     assert!(counts.changed > 0 && counts.spared_by_mask > 0, "{counts:?}");
+    assert_eq!(by_voxel, counts, "as drawn, and in tiles");
     assert_cut_is_the_value(&before, &after, &column, "under a sweep's mask in tiles");
     assert!(after.sample_world(Vec3::new(4.0, 4.0, 0.0)) < 0.0, "the masked middle was cut");
     assert!(after.sample_world(Vec3::new(-8.0, -8.0, 0.0)) > 0.0, "the unmasked corner was spared");
