@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f4f563b8060b9b98cd37ed0ad30b65def73290f5201db4a01098b6c26a515e01 # shrinks to points = [(-2.1623878, 0.11008453, 2.5869293), (-16.960812, -3.932829, 8.92104), (18.722816, 18.84742, 10.590971)], radius = 2.7892404, closed = false
+cc 30259643205c1337f7d7a541c0a542fec64633d377b88cfeea26d53beffa4078 # shrinks to points = [(-3.621233, 10.900219, 6.7147026), (-20.0, -18.608458, -20.0), (1.1752224, -15.262892, -16.889828), (5.299761, 10.013037, 14.71698), (-20.0, -1.5995636, 0.26148605), (-20.0, -20.0, -14.3714905)], radius = 4.434093, closed = true
+cc 5a99b553ccb5f9ebd9ee7c989496d0e4e95b568ef83c145e1ed627f458238bba # shrinks to points = [(-0.2066822, 2.5332413, 6.022703), (9.735134, -19.293158, 12.656052), (-19.89932, 12.642136, 7.8154144)], radius = 2.3296514, closed = false

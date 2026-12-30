@@ -358,8 +358,16 @@ as it was. A number typed and not entered is not in use yet.
     is laid on the model under the line, and not where the cable would
     hang.
   - A closed line makes a loop, with no ends.
-  - What is drawn is the cable's centre and radius; the *Soft join*
-    where it meets the model is not drawn.
+  - What is drawn is what **Apply** adds, with the *Soft join* where it
+    meets the model. Where the model is masked the whole cable is drawn,
+    and Apply adds what the mask lets through. Copies of a long thin
+    cable, by a mirror or radial symmetry, are each drawn whole and without
+    the join, which Apply makes; where there are very many, not all of them
+    are drawn, and Apply adds them all.
+    With the invert key held it is the cable that is taken away, in red,
+    without the join.
+  - A hung cable that you have just added can still be moved. Beginning
+    the next line joins it to the model.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name,
   which goes on being the name of the brush *Save* writes over: Draw with
@@ -645,8 +653,11 @@ A model is kept exactly as it came: the file itself, or for a body, its
 shape as a HaniSculpt file. Each time it is set down it is made from that,
 at the size you drag it to, so it never wears. A mesh file bigger than 64 MB,
 or a body bigger than 256 MB, is refused, and the status line says how big
-it was. A large mesh takes a few seconds to make ready the first time it is
-used. Your insert brushes are
+it was. A large mesh takes a moment to make ready the first time it is
+used, and again each time it is set down at a new size. You can go on
+working meanwhile: the shape stays drawn where you let it go until it is
+there, and *Stop* beside the status line gives it up. The next one can be
+dragged out once it is there. In a browser the page waits instead. Your insert brushes are
 brush files like the others, and their models are in the library beside
 your pictures, so a brush works in every sculpt. In a browser they last
 until the page is closed.

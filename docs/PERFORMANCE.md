@@ -3239,6 +3239,68 @@ A laid cable costs about twice a hung one: each sample of its line is
 cast onto the model. Uploading the mesh to the graphics card is not in
 these numbers (the build machine draws offscreen in the tests, not here).
 
+### The cable's preview is its surface (2026-12-30, issue 592)
+
+Not a change made for speed: the tube of a cable is no longer swept along
+its path but is the surface of what Apply adds, soft join and mirrors with
+it (`app/insert_preview.rs`). What a move costs, one pointer event and the
+frame after it: `what_a_move_of_a_knot_costs` as above, and
+`what_a_long_freehand_cable_costs`, a Freehand scribble of 5,083 pixels over
+the ball in 300 moves, no mirror (both in `app/sketch_tube_tests.rs`,
+ignored). One run each in release on a container of 4 processors, not the
+machine of the tables above; load (`uptime`) 2 to 3, the tests' own. The
+mesher is parallel, and had the three threads `scripts/cargo-serial.sh`
+gives a `cargo test` there; the sweep had one.
+
+| A move, at the worst | swept | the surface |
+|---|---|---|
+| A knot, laid, 3 mm | 1.5 ms | 7.5 ms |
+| A knot, laid, 12 mm | 1.8 ms | 4.1 ms |
+| A knot, hung, 3 mm | 0.5 ms | 5.5 ms |
+| A knot, hung, 12 mm | 0.8 ms | 2.4 ms |
+| The scribble, laid, 0.25 mm | 16.2 ms (mean 5.5) | 21.1 ms (mean 12.4) |
+| The scribble, laid, 1 mm | 5.6 ms (mean 3.2) | 17.6 ms (mean 8.2) |
+| The scribble, hung, 0.25 mm | 5.2 ms (mean 2.0) | 8.7 ms (mean 5.3) |
+| The scribble, hung, 1 mm | 1.7 ms (mean 0.7) | 5.6 ms (mean 3.1) |
+
+Of a laid scribble's move 5 to 7 ms at the end is the line dropped onto the
+model, as before; that, and Apply's 0.2 to 0.5 s, are issue 586's. A shape
+dragged out (`what_a_move_of_an_insert_costs`) is drawn by the same mesher,
+and a move of a ball or a box went from 4.6 to 7.8 ms to 1.9 to 2.8, because
+the grid is made only near the surface.
+
+What it took, on the thin scribble laid at half the length: 118 ms with every
+run near a block asked of each corner it reads; 58 with nearly straight runs
+drawn as one and what is hidden in the body left alone; 23 with a row of
+corners asked at once (`Solid::lower`) and the cells with no surface passed
+over; 8 with cells no finer than such a line can show.
+
+**On one thread**, as in a browser (a native build with
+`RAYON_NUM_THREADS=1`, not a browser): the scribble laid at 0.25 mm 56.1 ms at
+the worst, mean 28.4; at 1 mm 28.6 and 16.2; hung 22.4 and 14.1, 14.6 and 8.0.
+
+**With radial copies.** Each copy meshed where it is was found in review to
+cost more than the sweep. Past 30,000 cells in all one is meshed and the
+others are that mesh carried, without the join. One picture of a laid line of
+477 mm, 0.25 mm voxels, join at its softest but where said; the first two
+columns are the reviewer's, on the same container:
+
+| Radius, copies besides the first | swept | each meshed, 4 threads / 1 | now, 4 threads / 1 |
+|---|---|---|---|
+| 0.25 mm, 1 | 5 ms | 42 / 122 ms | 11 / 23 ms |
+| 0.25 mm, 15 | 61 ms | 354 / 1,306 ms | 31 / 54 ms |
+| 0.25 mm, 31 | 116 ms | 586 / 2,268 ms | 55 / 105 ms |
+| 0.25 mm, 119 | 379 ms | 1,941 / 7,776 ms | 56 / 96 ms, 33 of the 120 drawn |
+| 1 mm, 15, join 1 | 12 ms | 33 / 119 ms | 16 / 29 ms |
+| 1 mm, 119, join 1 | 111 ms | 187 / 771 ms | 41 / 63 ms |
+
+The cells are sized for all the copies together, and no more than two million
+triangles are drawn. Without that the 120 places of a 1 mm cable 113 mm long
+were 3.4 million, which the overlay's one buffer cannot hold (256 MiB by wgpu's
+default, 28 bytes a vertex, and it grew to a power of two), and wgpu panicked,
+as the sweep's did from 477 mm. The buffer is held to the device's limit now
+as well, and says once in the log when it leaves something out.
+
 ### A closed sketch shades what goes (2026-12-21, issue 399)
 
 Not a change made for speed: the layer of a closed sketch in perspective
@@ -7045,6 +7107,32 @@ whose first sweep over the edges is about four fifths of it and the next two
 most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12
 mm and at three tolerances). The percentage on the status line is told by those
 shares.
+
+### A model made ready, beside the window (issue 230, 2026-12-30)
+
+The time went to the operation's own work, reading, parsing and voxelising a
+mesh, all of it in one call on the thread that draws; the mend is the way the
+long works go, and nothing was made quicker. `what_a_model_holds`
+(`app/models/tests.rs`, ignored), release, on a cloud container of four threads,
+load about 3, one run of each: a mesh of 303,420 triangles, a binary STL of 14.5
+MB, taken in hand and dragged out on the starting ball at 0.25 mm. "Longest" is
+the longest of the release and the frames after it, the landing among them; a
+frame here is what the application does for one and not the drawing of it.
+
+| | Held as it is taken in hand | Ready after | Longest, set down | Down after |
+|---|---:|---:|---:|---:|
+| Its own body, 16 mm, before | 576 ms | 577 ms | 501 ms | 501 ms |
+| now | under 1 ms | 617 ms | 8 ms | 583 ms |
+| Its own body, 35 mm, before | 516 ms | 517 ms | 822 ms | 822 ms |
+| now | under 1 ms | 727 ms | 11 ms | 896 ms |
+| Placed, 16 mm, before | 539 ms | 540 ms | 498 ms | 498 ms |
+| now | under 1 ms | 525 ms | 6 ms | 603 ms |
+| Placed, 35 mm, before | 525 ms | 526 ms | 868 ms | 868 ms |
+| now | under 1 ms | 563 ms | 13 ms | 869 ms |
+
+What is left of the longest is the landing: the undo entry, the meshes handed
+on, and for one that is placed the join drawn. It grows with the shape, and a
+shape larger than 35 mm or at a finer voxel was not timed.
 
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 

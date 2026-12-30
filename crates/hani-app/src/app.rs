@@ -30,6 +30,8 @@ pub(crate) use radial::RadialMessage;
 // A shape set down in Sculpt, placed and joined when done. See
 // `app/placed.rs`.
 mod placed;
+// What a drag of an insert made, put in the document: `app/set_down.rs`.
+mod set_down;
 pub(crate) use booleans::BooleanMessage;
 mod cards;
 // The gizmo on a folder. See `app/group_gizmo.rs`.
@@ -135,6 +137,9 @@ mod part_tool;
 // Work on the document longer than a frame, beside the window:
 // `app/long_work.rs`.
 mod long_work;
+// The models of the insert brushes made ready, beside it too:
+// `app/making.rs`.
+mod making;
 // An export, which is such work: `app/exporting.rs`.
 mod exporting;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
@@ -1197,6 +1202,7 @@ pub struct Hani {
     facing: facing::FacingChoice,
     /// The work being done beside the window. See `app/long_work.rs`.
     long_work: long_work::LongWork,
+    makings: making::Makings,
     /// The export among it. See `app/exporting.rs`.
     exports: exporting::Exports,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
@@ -2623,6 +2629,7 @@ impl Hani {
             deform: deform::DeformState::default(),
             facing: facing::FacingChoice::default(),
             long_work: long_work::LongWork::default(),
+            makings: making::Makings::default(),
             exports: exporting::Exports::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
@@ -2961,8 +2968,15 @@ impl Hani {
         // `app/sketch_tube.rs`.
         self.tube_follows_the_sketch();
         self.after_a_message(before);
+        // The models that are wanted and not ready, and one that has landed. See
+        // `app/making.rs` and `app/set_down.rs`.
+        self.forget_what_came();
+        let making = self.go_on_making();
         self.lend_the_document();
-        task
+        match making {
+            Some(making) => Task::batch([task, making]),
+            None => task,
+        }
     }
 
     /// Handle one message.

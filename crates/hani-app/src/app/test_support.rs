@@ -362,8 +362,8 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
 
-/// The button let go, and what that began beside the window, a cut or a
-/// revolve, in place.
+/// The button let go, and what that began beside the window, a cut, a
+/// revolve or a model, in place.
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
     land_what_was_begun(app);

@@ -532,16 +532,23 @@ fn a_close_can_be_told_not_to_wait_for_the_export() {
     assert!(app.offers_to_go_on() && app.wait_card().is_some(), "no card is up");
     app.offer_to_go_on(long + READING);
     let export = app.long_work.watched().expect("the export runs");
+    // Its file is of the press: what is changed since is in no file, and the
+    // card's words are not of that.
+    app.unsaved = true;
+    let says = app.close_card_says();
+    assert!(says.contains("model.stl") && says.ends_with("Closing now stops that."), "{says}");
+    // The thread goes on once it is stopped, and the close waits for it.
+    let stopped = Arc::clone(&export);
+    let goes_on = std::thread::spawn(move || {
+        while !stopped.is_stopped() {
+            std::thread::yield_now();
+        }
+        drop(hold);
+    });
     update(&mut app, Message::WaitAnswered(WaitChoice::GoOn));
     assert!(app.is_leaving(), "it waits still: {}", app.status);
     assert!(export.is_stopped());
-    drop(hold);
-    drop(app);
-    waited_for("the thread's end", move || {
-        while Arc::strong_count(&export) > 1 {
-            std::thread::yield_now();
-        }
-    });
+    goes_on.join().expect("it let go");
     assert!(files_in(&folder) == older, "it left something behind");
 }
 
@@ -555,8 +562,8 @@ fn a_slow_write(app: &mut Hani, folder: &Path, past_stopping: bool) {
         let ready = part(&to, &Steps::new(progress.whole(), 1), |out| out.write_all(b"new"));
         assert!(!past_stopping || progress.commit());
         say.send(()).expect("the test waits");
-        // What a slow disk would take. Nothing is decided by it: with the close
-        // not waiting it is what makes that seen.
+        // What a slow disk would take: it is what makes a close that does not
+        // wait seen. One that does has a minute for it here.
         std::thread::sleep(Duration::from_millis(100));
         if past_stopping {
             ready.expect("written").put().expect("put in place");
@@ -586,6 +593,8 @@ fn a_close_lets_an_export_past_stopping_finish() {
     older_files(&folder, ExportFormat::Stl);
     let mut app = with_ball(6.0);
     a_slow_write(&mut app, &folder, true);
+    let says = app.close_card_says();
+    assert!(says.ends_with("Closing now waits a few seconds more for it."), "{says}");
     app.leave_the_export();
     assert_eq!(files_in(&folder)["model.stl"], b"new", "the window closed before it was there");
     assert!(no_part_in(&folder));

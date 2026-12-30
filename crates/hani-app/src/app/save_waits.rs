@@ -265,12 +265,22 @@ impl Hani {
                 return Some(question_card(title, text, [keep_waiting(wait)]));
             }
         };
+        let (title, text) = self.what_going_on_does(doing);
+        Some(question_card(title, text, [wait, go_on]))
+    }
+
+    /// The card's title, and what it says of `doing` it now, "Closing" or
+    /// "Going on".
+    fn what_going_on_does(&self, doing: &str) -> (&'static str, String) {
         // An export is waited for by nothing but a close.
         let exporting = !self.saves.under_way() && !self.saves.any_left();
-        let (title, now) = if exporting {
+        let (title, now) = if !exporting {
+            ("Still saving", "may lose that work")
+        } else if self.long_work.may_be_stopped().is_some() {
             ("Still exporting", "stops that")
         } else {
-            ("Still saving", "may lose that work")
+            // `Hani::leave_the_export` waits for it.
+            ("Still exporting", "waits a few seconds more for it")
         };
         // Lowered at the press of Save, so it is what came after.
         let since = if self.document_marked() && !exporting {
@@ -278,10 +288,12 @@ impl Hani {
         } else {
             ""
         };
-        Some(question_card(
-            title,
-            format!("Not written yet: {}. {doing} now {now}.{since}", self.not_written()),
-            [wait, go_on],
-        ))
+        (title, format!("Not written yet: {}. {doing} now {now}.{since}", self.not_written()))
+    }
+
+    /// What the card over a close says.
+    #[cfg(test)]
+    pub(super) fn close_card_says(&self) -> String {
+        self.what_going_on_does("Closing").1
     }
 }

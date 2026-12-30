@@ -56,6 +56,7 @@ use crate::brick::{
 };
 use crate::export::ExportMesh;
 use crate::import::ImportError;
+use crate::progress::{Progress, Steps, Stretch};
 use crate::volume::Volume;
 
 /// Longest dimension, in millimetres, below which a model is assumed to be in
@@ -405,12 +406,25 @@ pub fn voxelise(
     mesh: &ExportMesh,
     options: &VoxeliseOptions,
 ) -> Result<(Volume, VoxeliseReport), ImportError> {
+    let made = voxelise_telling(mesh, options, Progress::default().whole())?;
+    Ok(made.expect("nobody has this progress to stop it by"))
+}
+
+/// [`voxelise`], telling how far the first attempt is, which is the only one
+/// unless it refines. `None` if it was stopped.
+pub fn voxelise_telling(
+    mesh: &ExportMesh,
+    options: &VoxeliseOptions,
+    stretch: Stretch<'_>,
+) -> Result<Option<(Volume, VoxeliseReport)>, ImportError> {
     let requested = options.voxel_size;
     let mut attempt = *options;
     let mut best: Option<(Volume, VoxeliseReport)> = None;
 
     for step in 0..=MAX_REFINE_STEPS {
-        let (volume, mut report) = voxelise_once(mesh, &attempt)?;
+        let Some((volume, mut report)) = voxelise_once(mesh, &attempt, stretch)? else {
+            return Ok(None);
+        };
 
         // The ceilings pushed back. Whatever we already have is the best this
         // machine can do, and re-refining would only ask the same question.
@@ -431,13 +445,14 @@ pub fn voxelise(
         attempt.voxel_size = finer;
     }
 
-    Ok(best.expect("the loop always runs at least once and keeps its result"))
+    Ok(Some(best.expect("the loop always runs at least once and keeps its result")))
 }
 
 fn voxelise_once(
     mesh: &ExportMesh,
     options: &VoxeliseOptions,
-) -> Result<(Volume, VoxeliseReport), ImportError> {
+    stretch: Stretch<'_>,
+) -> Result<Option<(Volume, VoxeliseReport)>, ImportError> {
     if mesh.triangles.is_empty() {
         return Err(ImportError::Empty);
     }
@@ -497,16 +512,28 @@ fn voxelise_once(
         options.repair_broken_scan_lines,
     );
     report.repaired_scan_lines = sign.broken_lines;
+    if stretch.is_stopped() {
+        return Ok(None);
+    }
     let bins = bin_triangles(&corners, lattice_min, lattice_max, voxel_size);
 
     let flips = std::sync::atomic::AtomicUsize::new(0);
+    let steps = Steps::new(stretch, bins.runs().len());
     let mut built: Vec<(BrickCoord, Brick)> = bins
         .runs()
         .par_iter()
         .filter_map(|(coord, triangles)| {
-            fill_brick(*coord, triangles, &corners, &sign, voxel_size, &flips)
+            if !steps.goes_on() {
+                return None;
+            }
+            let brick = fill_brick(*coord, triangles, &corners, &sign, voxel_size, &flips);
+            steps.step(1);
+            brick
         })
         .collect();
+    if !steps.goes_on() {
+        return Ok(None);
+    }
     report.isolated_sign_flips = flips.into_inner();
 
     // Everything the triangles did not reach is homogeneous, and which of the
@@ -531,6 +558,7 @@ fn voxelise_once(
     if !any_inside {
         // Not one negative voxel anywhere. That is an open sheet -- a scan
         // patch, a plane, a surface with no thickness -- rather than a solid.
+        // Or it is a solid so thin that no voxel's middle falls inside it.
         // Note it still produces plenty of dense bricks, because a distance
         // field forms around the sheet; only the sign says it encloses nothing.
         // Refuse by name rather than swapping an empty model over the user's
@@ -538,7 +566,12 @@ fn voxelise_once(
         // result would report "0 triangles, NOT watertight: 0 holes", which is
         // actively misleading as an import failure.
         return Err(ImportError::Malformed(
-            "there is no enclosed volume in it, only an open surface".into(),
+            if is_closed(&corners) {
+                "it is too thin at this size: nothing would be left of it"
+            } else {
+                "there is no enclosed volume in it, only an open surface"
+            }
+            .into(),
         ));
     }
 
@@ -568,13 +601,32 @@ fn voxelise_once(
     volume.mark_everything_dirty();
 
     report.lost_triangles = count_lost_surface(&volume, &corners, voxel_size);
-    Ok((volume, report))
+    Ok(Some((volume, report)))
 }
 
 // --- placement ---------------------------------------------------------------
 
 /// Every triangle as three world space corners, after placement.
 type Corners = Vec<[Vec3; 3]>;
+
+/// Whether every edge is gone along as often one way as the other, corners at
+/// one place being one corner. Asked only of a mesh that is refused.
+fn is_closed(corners: &Corners) -> bool {
+    // Adding zero makes a negative zero the positive one.
+    let place = |at: Vec3| (at + Vec3::ZERO).to_array().map(f32::to_bits);
+    let mut edges = rustc_hash::FxHashMap::<_, i32>::default();
+    for triangle in corners {
+        for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+            let (from, to) = (place(triangle[from]), place(triangle[to]));
+            if from < to {
+                *edges.entry((from, to)).or_default() += 1;
+            } else if to < from {
+                *edges.entry((to, from)).or_default() -= 1;
+            }
+        }
+    }
+    edges.values().all(|along| *along == 0)
+}
 
 fn bounds(corners: &Corners) -> (Vec3, Vec3) {
     let mut minimum = Vec3::splat(f32::INFINITY);
@@ -2102,7 +2154,11 @@ mod tests {
         let mesh = thin_wedge(0.05);
 
         // The control: told not to refine, it loses the plate's surface.
-        let asked = VoxeliseOptions { refine_to_resolve: false, ..VoxeliseOptions::at(VOXEL) };
+        let asked = VoxeliseOptions {
+            centre: false,
+            refine_to_resolve: false,
+            ..VoxeliseOptions::at(VOXEL)
+        };
         let (_, coarse) = voxelise(&mesh, &asked).expect("the plate should voxelise");
         let lost = coarse.lost_triangles as f64 / coarse.triangles.max(1) as f64;
         assert!(
@@ -2643,15 +2699,46 @@ mod tests {
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             slots: Vec::new(),
         };
-        assert!(
-            voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).is_err(),
-            "a flat sheet produced a model rather than an error"
-        );
+        let refused = voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).err().expect("a flat sheet");
+        assert!(refused.to_string().contains("only an open surface"), "{refused}");
+    }
+
+    /// A closed plate between two layers of voxels is not called open.
+    #[test]
+    fn a_plate_too_thin_for_the_voxel_is_refused_as_that() {
+        let plate = cube(Vec3::new(-5.0, 0.1 * VOXEL, -5.0), Vec3::new(5.0, 0.3 * VOXEL, 5.0));
+        let options = VoxeliseOptions {
+            centre: false,
+            refine_to_resolve: false,
+            ..VoxeliseOptions::at(VOXEL)
+        };
+        let refused = voxelise(&plate, &options).err().expect("nothing is left of it");
+        assert!(refused.to_string().contains("too thin at this size"), "{refused}");
     }
 
     #[test]
     fn an_empty_mesh_is_refused() {
         assert!(voxelise(&ExportMesh::default(), &VoxeliseOptions::at(VOXEL)).is_err());
+    }
+
+    /// Stopped before it or in the middle of it, it gives nothing; left alone,
+    /// it tells all of its part.
+    #[test]
+    fn a_stopped_making_gives_nothing() {
+        let mut ball = Volume::new(0.5);
+        ball.seed_sphere(Vec3::ZERO, 20.0);
+        let (mesh, _) = ball.export_mesh();
+        let options = VoxeliseOptions::at(0.5);
+        let whole = Progress::default();
+        assert!(voxelise_telling(&mesh, &options, whole.whole()).expect("made").is_some());
+        assert_eq!(whole.thousandths(), 1000);
+        let before = Progress::default();
+        before.stop();
+        let halfway = Progress::that_stops_at(500);
+        for progress in [before, halfway] {
+            assert!(voxelise_telling(&mesh, &options, progress.whole()).expect("read").is_none());
+            assert!(progress.thousandths() < 1000, "it was done to the end");
+        }
     }
 
     /// Rayon splits the work differently from run to run, so a `min` that

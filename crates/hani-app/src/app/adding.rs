@@ -40,17 +40,18 @@ use glam::{Vec2, Vec3};
 use hani_core::solid::{
     self, BuiltInMap, Draped, End, Form, How, Join, Lent, Lift, Mirrored, Placed, Solid, Step,
 };
-use hani_core::{BrushDirection, Change, Entry, NodeId, Volume};
+use hani_core::{BrushDirection, NodeId, Volume};
 use iced::widget::{button, column, row, text};
 use iced::{Element, Length};
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::Hani;
 use super::insert_brushes::Group;
 use super::maps::{self, MapName, MapOf};
 use super::models::{Fineness, Model, Ready};
-use super::{BodyInHand, Hani};
+use super::set_down::{Goes, OnItsWay};
 use crate::message::{AddMessage, MapsMessage, Message, PanelSection};
 use crate::theme;
 
@@ -93,6 +94,12 @@ pub(super) const SOFT_JOIN_TIP: &str = "How far the shape is rounded where it me
 /// What the status line says while a map or a picture stamp is dragged out
 /// past the largest it can be set down at, and is held there (issue 277).
 pub(super) const AT_ITS_LARGEST: &str = "At its largest: drag back in to make it smaller";
+
+/// The prompt while the model in hand is made ready.
+pub(super) const MAKING_READY: &str = "The model is being made ready";
+
+/// The prompt while the model last let go is on its way.
+pub(super) const SETTING_DOWN: &str = "The model is being set down";
 
 /// The prompt while a shape placed in Sculpt waits to be joined. It said
 /// "move it with the Transform tool", which Sculpt's rail does not have
@@ -301,7 +308,7 @@ impl Setup {
 /// One piece of what a gesture has set down: kept so that the same pieces
 /// can be built as a body of their own when the button comes up.
 #[derive(Debug, Clone, Copy)]
-enum Piece {
+pub(super) enum Piece {
     Placed(Placed),
     Step(Step),
     /// The body lent, set down here: its seat is a ball of the size and
@@ -334,6 +341,8 @@ pub(super) struct AddState {
     /// very one it was lent from. For a model of an insert brush, the
     /// model made ready for the drag (`app/models.rs`).
     pub(super) lent: Option<Arc<Ready>>,
+    /// The model last let go, until it is in the document.
+    pub(super) on_its_way: Option<OnItsWay>,
     /// The insert brush in hand and its models, when what is in hand is
     /// one of them or it has none. See `app/insert_brushes.rs`.
     pub(super) group: Option<Group>,
@@ -353,10 +362,10 @@ pub(super) struct AddState {
     /// What the gesture has set down so far.
     pieces: Vec<Piece>,
     /// Whether the gesture in progress takes its shape out of the body.
-    cut: bool,
+    pub(super) cut: bool,
     /// Whether the map being dragged is held at the largest it can be
     /// stamped at, the drag having gone on past it. See `adding/fit.rs`.
-    held: bool,
+    pub(super) held: bool,
     /// Whether the drag in progress was begun beside the model, and joined
     /// nothing there: its release says that nothing was set down.
     beside: bool,
@@ -391,6 +400,7 @@ impl Default for AddState {
             end: End::Round,
             sag: 0.15,
             lent: None,
+            on_its_way: None,
             group: None,
             hands: HashMap::new(),
             model_name: None,
@@ -503,8 +513,14 @@ impl AddState {
     }
 }
 
+/// Why a drag set nothing down that would have set something down larger: by
+/// itself, or `held` to what the memory has room for.
+pub(super) fn too_small(held: bool) -> &'static str {
+    if held { TOO_SLIGHT } else { DRAG_FURTHER }
+}
+
 /// The pieces of a gesture, and their mirrors, as solids.
-fn with_solids<R>(
+pub(super) fn with_solids<R>(
     pieces: &[Piece],
     source: Option<&Ready>,
     flips: &[hani_core::Flip],
@@ -588,7 +604,9 @@ impl Hani {
             }
             AddMessage::Chosen(Some(what)) => {
                 let had = state.what.is_some();
-                state.lent = None;
+                // Nothing of what is in hand is changed until nothing more
+                // can be refused: a refusal leaves it as it was.
+                let mut lent = None;
                 if let Insert::Body(id) = what {
                     // The copy and the box are found once, here, and not on
                     // every move of the pointer.
@@ -600,22 +618,26 @@ impl Hani {
                         self.status = "that body has nothing in it to lend".to_string();
                         return;
                     };
-                    state.lent = Some(Arc::new(ready));
+                    lent = Some(Arc::new(ready));
                 }
                 // A model of an insert brush is made ready the first time
                 // it is taken up, from its exemplar, and one that cannot be
-                // is not taken up. See `app/models.rs`.
+                // is not taken up. See `app/models.rs`. Beside the window,
+                // where there are threads: it is in hand meanwhile, and put
+                // away if it cannot be. See `app/making.rs`.
                 if let Insert::Model(name) = what {
-                    match super::models::ready(name, Fineness::Preview, room) {
-                        Ok(ready) => state.lent = Some(ready),
-                        Err(why) => {
-                            self.status = format!("{}: {why}", name.as_str());
-                            return;
+                    if self.makings.beside {
+                        lent = super::models::held(name, room);
+                    } else {
+                        match super::models::ready(name, Fineness::Preview, room) {
+                            Ok(ready) => lent = Some(ready),
+                            Err(why) => {
+                                self.status = format!("{}: {why}", name.as_str());
+                                return;
+                            }
                         }
                     }
                 }
-                // The insert brush it is one of. See `app/insert_brushes.rs`.
-                state.hold_group_for(what);
                 // A map is made a shape the first time it is taken up,
                 // and one that cannot be is not taken up.
                 if let Insert::Map(map) = what
@@ -624,6 +646,13 @@ impl Hani {
                     self.status = why;
                     return;
                 }
+                // One that is not ready yet itself is nothing to go back to.
+                if state.waits_for().is_none() {
+                    self.makings.before = state.what;
+                }
+                state.lent = lent;
+                // The insert brush it is one of. See `app/insert_brushes.rs`.
+                state.hold_group_for(what);
                 state.what = Some(what);
                 // The next press is the part's, and not a point of a
                 // measurement.
@@ -700,6 +729,16 @@ impl Hani {
                 self.status = "add a model to this insert brush first".to_string();
             }
             return;
+        }
+        // Nor has a model that is not made ready, as the prompt says. And one
+        // that could not be set down at the release, because another long work
+        // is under way, is not dragged out to be lost.
+        if let Insert::Model(_) = what {
+            let waits = self.inserts.waits_for().is_some();
+            if waits || start && self.still_at_long_work() {
+                self.inserts.press = None;
+                return;
+            }
         }
         if start {
             // The shape placed by the last drag is done: joined now. See
@@ -913,23 +952,45 @@ impl Hani {
     }
 
     /// Draw a cable of the brush's radius through `points`, and its
-    /// mirrors, without touching the body: its tube swept along the path
-    /// and its ends on the coarse grid. See `app/insert_preview.rs`.
+    /// mirrors, without touching the body: the surface of the very pieces
+    /// that are set down, and, added to the body in hand, its soft join.
+    /// See `app/insert_preview.rs`.
     pub(super) fn preview_cable(&mut self, points: &[Vec3], closed: bool) {
-        let mut mesh = super::insert_preview::tube_mesh(points, self.brush.radius, closed);
-        for end in self.cable_ends(points, closed) {
-            mesh.extend(super::insert_preview::coarse_mesh(&[&end]));
-        }
+        use super::insert_preview::{
+            Onto, cable_cell, carried_cell, copied, straightened, surface_of, too_many_copies,
+        };
+        let radius = self.brush.radius;
+        // To a fiftieth of the radius, which is not to be seen.
+        let pieces = self.cable_pieces(&straightened(points, radius * 0.02), closed);
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
-        let one = mesh.len();
-        for flip in twins.copies() {
-            for index in 0..one {
-                let mirrored = mesh[index].map(|corner| flip.point(corner));
-                mesh.push(mirrored);
-            }
-        }
-        self.inserts.preview = mesh;
+        let long: f32 = points.windows(2).map(|run| run[0].distance(run[1])).sum();
+        let all = long * (twins.copies().len() + 1) as f32;
+        // Many copies of a long thin cable are too much to mesh each where it
+        // is at every move. One is meshed and the others are drawn from it,
+        // without the join, which is not the same at each.
+        let repeated = !twins.copies().is_empty() && too_many_copies(radius, all);
+        let cell = if repeated { carried_cell(radius, long, all) } else { cable_cell(radius, all) };
+        // A body of its own joins nothing, and what a cut takes is the
+        // cable's own shape inside the body.
+        let joins = !self.inserts.separate && !self.preview_cuts() && !repeated;
+        let onto =
+            joins.then(|| Onto { body: self.doc.active_volume(), blend: self.inserts.blend });
+        let drawn = |flips: &[hani_core::brush::Flip]| {
+            with_solids(&pieces, None, flips, |solids| surface_of(solids, cell, onto))
+        };
+        self.inserts.preview =
+            if repeated { copied(drawn(&[]), twins.copies()) } else { drawn(twins.copies()) };
         self.refresh_overlay();
+    }
+
+    /// Whether what is drawn now takes away: a drag's as it was begun, and
+    /// one along a sketch by the invert key as it would be at Apply.
+    pub(super) fn preview_cuts(&self) -> bool {
+        if self.inserts.press.is_some() {
+            self.inserts.cut
+        } else {
+            self.stroke_direction() == BrushDirection::Subtract
+        }
     }
 
     /// A cable in hand set down along `points` at once, as a drag that
@@ -964,7 +1025,7 @@ impl Hani {
         } else {
             self.inserts.pieces = pieces;
         }
-        self.set_down(what);
+        self.set_down(what, Vec::new());
         self.finish_stroke();
         self.refresh_overlay();
     }
@@ -973,17 +1034,20 @@ impl Hani {
     /// take away. A drag's, or a cable's along a sketch, whose invert key
     /// is read as it would be at Apply.
     pub(super) fn add_insert_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        let cut = if self.inserts.press.is_some() {
-            self.inserts.cut
-        } else if self.inserts.sketched.is_some() {
-            self.stroke_direction() == BrushDirection::Subtract
-        } else {
-            return;
+        let mut draw = |shown: &[[Vec3; 3]], cut: bool| {
+            let colour = if cut { [0.8, 0.12, 0.08, 0.35] } else { [1.0, 0.2, 0.05, 0.3] };
+            for [a, b, c] in shown {
+                batch.push_triangle(*a, *b, *c, colour);
+            }
         };
-        let colour = if cut { [0.8, 0.12, 0.08, 0.35] } else { [1.0, 0.2, 0.05, 0.3] };
-        for [a, b, c] in &self.inserts.preview {
-            batch.push_triangle(*a, *b, *c, colour);
+        // A model let go and not in the document yet. See `app/set_down.rs`.
+        if let Some((shown, cut)) = self.on_its_way() {
+            draw(shown, cut);
         }
+        if self.inserts.press.is_none() && self.inserts.sketched.is_none() {
+            return;
+        }
+        draw(&self.inserts.preview, self.preview_cuts());
     }
 
     /// The map `relief` with this seat, to be set down here and in each mirror
@@ -1103,10 +1167,11 @@ impl Hani {
         }
         // What was previewed is set down now, once. See
         // `app/insert_preview.rs`.
+        let mut shown = Vec::new();
         if !self.inserts.preview.is_empty()
             || matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Model(_) | Insert::Hung)
         {
-            self.inserts.preview.clear();
+            shown = std::mem::take(&mut self.inserts.preview);
             self.refresh_overlay();
         }
         if what == Insert::Laid
@@ -1123,14 +1188,15 @@ impl Hani {
             self.add_piece(Piece::Placed(end));
             self.remesh_dirty();
         }
-        self.set_down(what);
+        self.set_down(what, shown);
         self.inserts.held = false;
     }
 
     /// What a gesture that adds has set down, once it is whole: baked in,
     /// left for the stroke to finish; placed; or made a body of its own,
-    /// with the body in hand put back as it was.
-    fn set_down(&mut self, what: Insert) {
+    /// with the body in hand put back as it was. `shown` is how the drag had
+    /// it drawn.
+    fn set_down(&mut self, what: Insert, shown: Vec<[Vec3; 3]>) {
         // In Sculpt a shape, a body or a hung cable is placed: a body of its
         // own in a folder that joins it to the body in hand, to be moved and
         // then joined when done. See `app/placed.rs`.
@@ -1178,51 +1244,7 @@ impl Hani {
         if pieces.is_empty() {
             return;
         }
-        if self.doc.body_count() >= hani_core::MAX_BODIES
-            || self.doc.node_count() >= hani_core::MAX_NODES
-        {
-            self.status = "could not add a body: the document holds as many as it can".to_string();
-            return;
-        }
-        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
-        let voxel_size = self.doc.voxel_size();
-        let room = self.read_room();
-        // A model made from a mesh is set down made again from its
-        // exemplar at the size it was dragged to, one of its voxels to one
-        // of the document's; what the drag was shown with stays in hand for
-        // the next drag. See `app/models.rs`.
-        let exact = match (what, self.inserts.lent.as_ref()) {
-            (Insert::Model(name), Some(ready)) if ready.meshed => {
-                let half = pieces.iter().find_map(|piece| match piece {
-                    Piece::Lent(seat) => Some(seat.half),
-                    _ => None,
-                });
-                let made = half.filter(|half| *half > 0.0).map(|half| {
-                    super::models::ready(name, ready.fineness_for(half, voxel_size), room)
-                });
-                match made {
-                    Some(Ok(made)) => Some(made),
-                    Some(Err(why)) => {
-                        self.status = format!("{}: {why}", name.as_str());
-                        return;
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
-        };
-        let source = exact.as_deref().or(self.inserts.lent.as_deref());
-        let made = stamped.unwrap_or_else(|| {
-            with_solids(&pieces, source, twins.copies(), |solids| solid::body(voxel_size, solids))
-        });
-        if made.world_bounds().is_none() {
-            self.status = match (only_lowers, self.inserts.cut) {
-                (false, _) if self.inserts.held => TOO_SLIGHT,
-                (false, _) => DRAG_FURTHER,
-                (true, false) => ONLY_LOWERS,
-                (true, true) => TURNED_ONLY_RAISES,
-            }
-            .to_string();
+        if self.has_no_room_for("a body") {
             return;
         }
         let name = match what {
@@ -1232,31 +1254,34 @@ impl Hani {
             Insert::Laid | Insert::Hung => "Cable".to_string(),
             Insert::Map(map) => map.label().to_string(),
         };
-        let name = hani_core::name_that_fits(&name).to_string();
-        if placed {
-            let cut = self.inserts.cut;
-            self.place(made, name, cut);
+        let goes = Goes {
+            name: hani_core::name_that_fits(&name).to_string(),
+            on: self.doc.active(),
+            separate: !placed,
+            cut: self.inserts.cut,
+            blend: self.inserts.blend,
+        };
+        // A model takes longer than a frame. See `app/set_down.rs`.
+        if let Insert::Model(model) = what {
+            self.set_down_beside(model, pieces, shown, goes);
             return;
         }
-        // Directly below the body it was set down on, at its depth.
-        let active = self.doc.active();
-        let (at, depth) = match (self.doc.index_of(active), self.doc.node(active)) {
-            (Some(at), Some(node)) => (at + 1, node.depth()),
-            _ => (self.doc.node_count(), 0),
-        };
-        self.make_room_to_change(hani_core::project::charged_body(&made).total());
-        let id = self.doc.insert_body(at, depth, name.clone(), made);
-        // Its planes through its own middle. See `app/symmetry_frame.rs`.
-        self.frame_at_middle(id);
-        let done = format!("added {name}");
-        // A folder in hand is put down, as by any body added (issue 364). The
-        // body it was set down on stays in hand, for the next drag on it.
-        self.body_picked();
-        let in_hand = BodyInHand::Was(active);
-        self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), in_hand, done);
-        self.status = format!("{name} added as a body of its own");
-        self.remesh_dirty();
-        self.refresh_overlay();
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
+        let voxel_size = self.doc.voxel_size();
+        let source = self.inserts.lent.as_deref();
+        let made = stamped.unwrap_or_else(|| {
+            with_solids(&pieces, source, twins.copies(), |solids| solid::body(voxel_size, solids))
+        });
+        if made.world_bounds().is_none() {
+            self.status = match (only_lowers, self.inserts.cut) {
+                (false, _) => too_small(self.inserts.held),
+                (true, false) => ONLY_LOWERS,
+                (true, true) => TURNED_ONLY_RAISES,
+            }
+            .to_string();
+            return;
+        }
+        self.put_down(goes, made, None);
     }
 
     /// What is in hand to add, for the panel's heading.
@@ -1384,6 +1409,16 @@ impl Hani {
         let dragging = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(..)));
         if self.inserts.held && self.inserts.press.is_some() && dragging {
             return Some(AT_ITS_LARGEST);
+        }
+        // A press of a model does nothing yet. See `app/making.rs` and
+        // `app/set_down.rs`.
+        if let Insert::Model(_) = what {
+            if self.inserts.waits_for().is_some() {
+                return Some(MAKING_READY);
+            }
+            if self.on_its_way().is_some() {
+                return Some(SETTING_DOWN);
+            }
         }
         // A shape placed and not yet joined. See `app/placed.rs`.
         if self.waiting_shape().is_some() && self.inserts.press.is_none() {
