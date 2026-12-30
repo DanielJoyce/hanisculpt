@@ -33,9 +33,14 @@ status line says how far it is, and **Stop** beside it gives it up and leaves
 the model as it was. Changing the model before it is done, or while *Split*
 asks whether to go on, gives it up too, and the status line says so. A revolve is given up only if the whole model is
 replaced, turned or scaled: its new body comes beside whatever else you did
-meanwhile. A line drawn for a cut or a revolve that is given up is gone; one
-kept up by *Edit* stays while another work has to end first. In the browser
-each is done at once, and there is no Stop.
+meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
+written while you go on too, one at a time with the others. The file is of the
+model as it was when you asked for it, whatever you change, open or begin
+meanwhile. Nothing is put in place of an older file until every file of the
+export is written, its pictures too: stopped before that, or with the disk full,
+it leaves the older ones as they were. A line drawn for a cut or a revolve that
+is given up is gone; one kept up by *Edit* stays while another work has to end
+first. In the browser each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -701,10 +706,9 @@ the map is draped down it.
   dragged leaves no body: drag it out further. A map none of whose
   heights is above zero only lowers the surface, and leaves none however
   far it is dragged, nor with Ctrl or Alt
-  held, which turns it inside out to raise it. (Over a surface already
-  shaped with a brush, one under a voxel can still leave a thin body.) A
-  part of a map that does, however low, is in the body wherever the
-  surface under it lies.
+  held, which turns it inside out to raise it. A part of a map that does
+  rise by one is in the body wherever the surface under it lies, unless it
+  is a crumb of up to three voxels beside a larger part.
 
 ## Preferences
 
@@ -800,7 +804,10 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   *saving* until it is down, and the `*` in the title, which marks work in
   no file, goes only then, and stays if you have changed something since.
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
-  the save; if it fails, they do not go ahead.
+  the save; if it fails, they do not go ahead. Quitting and that restart wait
+  for an export as well, and the card below can end that: *Close without
+  waiting* stops it and leaves the older file as it was, unless the new one is
+  being put in its place just then, which is let finish.
 - **A disk that does not answer.** If a save has kept one of those waiting
   for five seconds, a card names what is not written, and you can *Keep
   waiting* or go on without it. *Close without waiting* leaves the last

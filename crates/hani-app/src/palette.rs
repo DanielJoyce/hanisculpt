@@ -67,6 +67,14 @@ pub(crate) struct Palette {
     pub slots: Vec<Slot>,
 }
 
+impl Palette {
+    /// The colour of each slot.
+    pub(crate) fn swatches(&self) -> Vec<[u8; 3]> {
+        let bytes = |slot: &Slot| slot.colour.swatch().into_rgba8();
+        self.slots.iter().map(bytes).map(|[red, green, blue, _]| [red, green, blue]).collect()
+    }
+}
+
 impl Default for Palette {
     /// **Derived from [`Filaments::default`], not restated.**
     ///

@@ -30,6 +30,12 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
 }
 
+/// Export to `path`, and wait until the file is there or was refused.
+pub(super) fn export_to(app: &mut Hani, format: ExportFormat, path: &std::path::Path) {
+    app.export(format, path);
+    settle_long_work(app);
+}
+
 /// [`settle_long_work`] for a press that may have begun none, and with nothing
 /// else a frame does but what follows every message.
 pub(super) fn land_what_was_begun(app: &mut Hani) {

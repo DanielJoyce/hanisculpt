@@ -53,7 +53,7 @@ fn an_export_is_centred_on_the_plate_of_the_slicer_it_finds() {
     let path = root.join("placed.3mf");
     std::fs::create_dir_all(&root).expect("a scratch folder");
 
-    app.export(ExportFormat::ThreeMf, &path);
+    export_to(&mut app, ExportFormat::ThreeMf, &path);
     assert!(placed(&path).iter().all(|(moved, ..)| *moved == 0.0), "moved with no plate known");
 
     let presets = root.join("presets/OrcaSlicer");
@@ -66,7 +66,7 @@ fn an_export_is_centred_on_the_plate_of_the_slicer_it_finds() {
     let conf = app.places.config_file("slicer.conf").expect("a scratch folder");
     lay(&conf, &format!("datadir = {}\n", presets.display()));
 
-    app.export(ExportFormat::ThreeMf, &path);
+    export_to(&mut app, ExportFormat::ThreeMf, &path);
     for ((moved, low, high), centre) in placed(&path).into_iter().zip([100.0, 50.0]) {
         let middle = (low + high) / 2.0 + moved;
         assert!((middle - centre).abs() < 1.0e-2, "centred on {middle} and not on {centre}");
@@ -91,7 +91,21 @@ fn the_slicer_opened_is_one_of_the_applications_own_places() {
         let installed = root_of(&app).join("machine/usr/bin/orca-slicer");
         std::fs::create_dir_all(installed.parent().unwrap()).expect("a scratch tree");
         std::os::unix::fs::symlink("/usr/bin/true", &installed).expect("a link");
+        // Stopped, it hands nothing over.
+        let hold = app.long_work.hold_the_next();
         update(&mut app, Message::OpenInSlicer);
+        update(&mut app, Message::LongWorkStopped);
+        assert_eq!(app.status, "not opened in OrcaSlicer: stopped");
+        drop(hold);
+        assert!(!staged.exists(), "a stopped export was put in place");
+        // Nor what could not be written.
+        std::fs::create_dir_all(&staged).expect("a folder in the file's way");
+        update(&mut app, Message::OpenInSlicer);
+        settle_long_work(&mut app);
+        assert!(app.status.starts_with("could not write"), "{}", app.status);
+        std::fs::remove_dir(&staged).expect("an empty folder");
+        update(&mut app, Message::OpenInSlicer);
+        settle_long_work(&mut app);
         assert_eq!(
             app.status,
             format!("opened in {}", crate::files::shown_path(&installed)),

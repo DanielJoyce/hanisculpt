@@ -196,8 +196,17 @@ impl Volume {
         if !self.has_drifted() {
             return None;
         }
-        let coords = self.dense_bricks();
+        Some(self.redistance_bricks(&self.dense_bricks(), stop_when_settled))
+    }
 
+    /// The pass over the bricks at `coords`, each one held in full, and no
+    /// other. A brick beside them is a distance to solve from, as it is: for a
+    /// caller that knows where its field is none (`solid/lifted.rs`).
+    pub(crate) fn redistance_bricks(
+        &mut self,
+        coords: &[BrickCoord],
+        stop_when_settled: bool,
+    ) -> RedistanceReport {
         // **Two phases, because a block-wise Eikonal solve needs its halo.**
         //
         // Phase one writes the interface seeds -- and only those -- into the
@@ -242,9 +251,13 @@ impl Volume {
         }
         for (coord, own) in coords.iter().zip(&mut pending) {
             for (face, step) in FACES.into_iter().enumerate() {
-                if let Some(Brick::Uniform(value)) = self.brick(BrickCoord(coord.0 + step))
-                    && in_band(*value)
-                {
+                let beside = BrickCoord(coord.0 + step);
+                let solved_from = match self.brick(beside) {
+                    Some(Brick::Uniform(value)) => in_band(*value),
+                    Some(Brick::Dense(_)) => !place.contains_key(&beside),
+                    None => false,
+                };
+                if solved_from {
                     take_in(own, face ^ 1, &[u32::MAX; BRICK_DIM]);
                 }
             }
@@ -325,7 +338,7 @@ impl Volume {
                 break;
             }
         }
-        Some(RedistanceReport { bricks: coords.len(), corrected })
+        RedistanceReport { bricks: coords.len(), corrected }
     }
 
     /// Write bricks where they lie, each with what is given for it, across the
