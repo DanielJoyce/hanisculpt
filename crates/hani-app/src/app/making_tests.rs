@@ -230,7 +230,9 @@ fn a_model_changed_on_the_disk_is_refused_until_it_is_taken_in_again() {
     assert!(models::ready_to_picture(gear, &asking).is_err());
     asking.beside = true;
     assert!(!models::is_yet_to_be_made(gear, &asking), "it is read at every drawing");
-    let why = models::ready(gear, Fineness::Preview, asking.room).err().expect("refused");
+    let Err(why) = models::ready(gear, Fineness::Preview, asking.room) else {
+        panic!("the changed file was made ready");
+    };
     assert!(why.ends_with("changed on the disk since it was taken in"), "{why}");
     assert_eq!(kept("Gear changed", 22), gear);
     models::ready(gear, Fineness::Preview, asking.room).expect("it was put right");
