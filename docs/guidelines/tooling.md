@@ -24,5 +24,5 @@ paths:
 - **The stash is shared by every worktree:** no bare `git stash`. Uncommitted work in a worktree is invisible to others; `agent-stop.py` sends an agent back once to commit it.
 - **The screen is the maintainer's:** no screen capture.
 - **What an agent is told lives in three places, each said once:** `CLAUDE.md` (what holds everywhere), `docs/guidelines/` (what holds in one component, shown by `.claude/hooks/guide-on-read.py` when a file there is first opened), and `.claude/agents/` and `.claude/skills/` (how a role works). `docs/AGENT-WORKFLOW.md` says why each part is there. A rule added to one is not repeated in another.
-- **A guide is checked:** `.claude/hooks/guide-on-read.py --check` fails on a guide too long to be shown whole, with no `paths`, or naming a file that is not there.
+- **A guide is checked:** that hook's `--check` fails on one too long to be shown whole, with no `paths`, or naming a file that is not there.
 - **Scripts are bash with `set -euo pipefail`** (`gate.sh` leaves out `-e`, to run every step and count), and a wrapper takes the arguments of what it wraps. `scripts/test-sign-release.sh` (minisign 2) is not in the gate.
