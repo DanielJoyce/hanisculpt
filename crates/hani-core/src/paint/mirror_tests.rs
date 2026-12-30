@@ -113,6 +113,11 @@ fn stroke_by(
     let _ = volume.end_stroke();
 }
 
+/// The stamp a hand presses where `flip` carries `stamp`: one of its own.
+fn pressed_at(flip: Flip, stamp: &Stamp) -> Stamp {
+    Stamp { twin: Flip::IDENTITY, ..flip.carry(stamp) }
+}
+
 fn voxels() -> impl Iterator<Item = IVec3> {
     let out = -OUT..=OUT;
     out.clone().flat_map(move |z| {
@@ -214,7 +219,7 @@ static PITTED: LazyLock<Volume> = LazyLock::new(|| {
 fn a_twin_over_another_shape_reads_its_own() {
     let stamps = along_y(&PITTED, Vec3::ZERO, 4.0);
     let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
-    let images: Vec<Stamp> = stamps.iter().map(|stamp| flip.carry(stamp)).collect();
+    let images: Vec<Stamp> = stamps.iter().map(|stamp| pressed_at(flip, stamp)).collect();
     // The second touch goes over the first, on bodies whose relief is rolled.
     let mut mirrored = PITTED.duplicated(IVec3::ZERO);
     let mut alone = PITTED.duplicated(IVec3::ZERO);
@@ -260,7 +265,7 @@ fn a_twin_reads_its_own_beside_a_shape_that_is_not_the_stamps() {
     let radius = 3.0;
     let stamps: Vec<Stamp> = along_y(&body, Vec3::Y * (radius + 2.0 + VOXEL), 4.0);
     let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
-    let images: Vec<Stamp> = stamps[..1].iter().map(|stamp| flip.carry(stamp)).collect();
+    let images: Vec<Stamp> = stamps[..1].iter().map(|stamp| pressed_at(flip, stamp)).collect();
     let (mut mirrored, mut alone) = (body.duplicated(IVec3::ZERO), body.duplicated(IVec3::ZERO));
     for lay in plain_catches() {
         stroke(&mut mirrored, radius, Some(&lay), &stamps[..1], Symmetry::X, Vec3::ZERO);
@@ -402,14 +407,14 @@ fn a_twin_asks_at_the_very_place_the_stamp_does() {
     let voxel = 0.3;
     let flip = Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::X * 3.0 * voxel);
     let stamp = Stamp::new(Vec3::ONE, Vec3::Z, BrushDirection::Add);
-    let asks = Asks::of(&stamp, &flip.carry(&stamp), flip, voxel);
+    let asks = Asks::of(&stamp, &flip.carry(&stamp), voxel);
     let image = asks.flip.expect("voxels to voxels");
     let mut rounded = 0;
     for at in (0..200).map(|x| IVec3::new(x, 7, -x)) {
         let twin = image.image(at).as_vec3() * voxel;
         let asked = asks.position(image.image(at), twin, voxel);
         assert_eq!(asked, at.as_vec3() * voxel);
-        rounded += usize::from(flip.source_of(twin) != asked);
+        rounded += usize::from(flip.inverse().point(twin) != asked);
     }
     assert!(rounded > 20, "{rounded} places are rounded on the way back");
 }
@@ -483,4 +488,15 @@ fn nothing_further_than_it_is_asked_moves_what_a_ball_finds() {
         }
     }
     assert!(furthest > 0.5, "the changes moved nothing: {furthest}");
+}
+
+/// A twin is asked for of the stroke's own stamp, never of another twin: the
+/// copy between two twins is not the one either carries.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a stamp a symmetry carried is no stroke's own")]
+fn a_twin_given_as_the_stroke_s_own_stamp_is_refused() {
+    let stamp = Stamp::new(Vec3::splat(2.0), Vec3::Y, BrushDirection::Add);
+    let twin = Symmetry::X.twins(Vec3::ZERO).copies()[0].carry(&stamp);
+    let _ = Asks::of(&twin, &twin, VOXEL);
 }

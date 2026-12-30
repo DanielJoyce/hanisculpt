@@ -50,7 +50,7 @@ impl Brush {
         scratch: &mut BrushScratch,
         skipping: Skipping,
     ) {
-        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+        for twin in symmetry.twins(centre).stamps(stamp) {
             self.stamp(volume, &twin, scratch, skipping);
         }
     }
