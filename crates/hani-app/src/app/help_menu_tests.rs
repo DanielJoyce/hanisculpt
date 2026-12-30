@@ -6,6 +6,8 @@
 
 use super::test_support::*;
 use super::*;
+use crate::links::Answer;
+use crate::message::{HelpMessage, SnipMessage};
 
 /// The issue message hands the opener the tracker's address, once, and
 /// closes the menu.
@@ -16,8 +18,8 @@ fn the_issue_tracker_is_handed_to_the_opener() {
     update(&mut app, Message::TopMenuToggled(TopMenu::Help));
     update(&mut app, Message::IssueOpened);
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
-    // The opener cannot say whether a browser came up, so the address is
-    // given even when it is opened.
+    // A pop-up blocked says nothing, so the address is given even when it
+    // is opened.
     assert_eq!(app.status, format!("opened the issue tracker at {}", crate::links::ISSUES));
     assert_eq!(app.top_menu, None);
 }
@@ -27,16 +29,82 @@ fn the_issue_tracker_is_handed_to_the_opener() {
 #[test]
 fn where_nothing_opens_it_the_address_is_said() {
     let mut app = app();
-    crate::links::fail_opening(Some("nothing would open the link (no handler)"));
+    crate::links::opener_answers(Answer::Fails("no handler"));
     update(&mut app, Message::IssueOpened);
-    crate::links::fail_opening(None);
+    crate::links::opener_answers(Answer::Opened);
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
-    assert_eq!(
-        app.status,
-        format!(
-            "could not open the issue tracker: nothing would open the link (no handler); it is \
-             at {}",
-            crate::links::ISSUES
-        )
-    );
+    let said = format!("nothing would open {} (no handler)", crate::links::ISSUES);
+    assert_eq!(app.status, said);
+}
+
+/// Every press that opens a link says so where nothing opened it, with the
+/// address, whether the opener is not there or ends later without opening
+/// it. A bug report says that its text is on the clipboard besides.
+#[test]
+fn every_road_to_a_link_says_that_it_was_not_opened() {
+    use crate::links::{ISSUES, REPOSITORY};
+    type Press = fn(&mut Hani) -> Task<Message>;
+    let roads: [(&str, Press, &str, &str); 5] = [
+        ("a link", |app| app.update(Message::LinkOpened(REPOSITORY.into())), REPOSITORY, ""),
+        (
+            "Help",
+            |app| app.update(Message::Help(HelpMessage::Link(REPOSITORY.into()))),
+            REPOSITORY,
+            "",
+        ),
+        ("the tracker", |app| app.update(Message::IssueOpened), ISSUES, ""),
+        (
+            "a bug report",
+            |app| {
+                update(app, Message::BugReportOpened);
+                let typed = std::sync::Arc::new("It broke.".to_string());
+                let paste = iced::widget::text_editor::Edit::Paste(typed);
+                let typing = iced::widget::text_editor::Action::Edit(paste);
+                update(app, Message::BugReportEdited(typing));
+                app.update(Message::BugReportSubmitted)
+            },
+            ISSUES,
+            "; the report is on the clipboard",
+        ),
+        (
+            "a snip",
+            |app| {
+                let window = vec![255; 40 * 20 * 4];
+                let size = iced::Size::new(40, 20);
+                let window = iced::window::Screenshot::new(window, size, 1.0);
+                for message in [
+                    SnipMessage::Started,
+                    SnipMessage::Captured(window),
+                    SnipMessage::Corner(iced::Point::new(2.0, 2.0)),
+                    SnipMessage::Dragged(iced::Point::new(30.0, 15.0)),
+                    SnipMessage::Chosen,
+                ] {
+                    update(app, Message::Snip(message));
+                }
+                app.update(Message::Snip(SnipMessage::IssueOpened))
+            },
+            ISSUES,
+            "",
+        ),
+    ];
+    for (road, press, address, besides) in roads {
+        let said = format!("nothing would open {address} (no handler){besides}");
+        let mut app = app();
+        crate::links::opener_answers(Answer::Fails("no handler"));
+        drop(press(&mut app));
+        assert_eq!(app.status, said, "{road}, at once");
+
+        crate::links::opener_answers(Answer::FailsLater("no handler"));
+        app.status.clear();
+        let task = press(&mut app);
+        assert_ne!(app.status, said, "{road}: said before the opener ended");
+        for answer in answers_of(task) {
+            if let iced_runtime::Action::Output(message) = answer {
+                update(&mut app, message);
+            }
+        }
+        assert_eq!(app.status, said, "{road}, later");
+        crate::links::opener_answers(Answer::Opened);
+    }
+    drop(crate::links::opened());
 }

@@ -189,10 +189,8 @@ impl Hani {
         let (at, kept) = self.painting.rack.keep_paint(designer.editing, paint);
         self.painting.designer = None;
         self.rack_changed(crate::message::RackMessage::Picked(at));
-        self.status = match kept {
-            Ok(()) => format!("{name} is on the rack"),
-            Err(why) => format!("the racks were not saved: {why}"),
-        };
+        self.status = format!("{name} is on the rack");
+        self.say_whether_the_racks_are_kept(kept);
     }
 
     /// The card.

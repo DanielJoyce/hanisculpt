@@ -391,7 +391,7 @@ impl Hani {
         self.refresh_gizmo();
         // See `app/group_gizmo.rs`.
         if self.gizmo_on_folder(&gizmo) {
-            return self.disarm_group(commit, gizmo.placement);
+            return self.disarm_group(gizmo.body, commit, gizmo.placement);
         }
         if self.gizmo_base.is_none() {
             // Armed and never baked, or baked and then returned to the identity

@@ -289,7 +289,7 @@ const NOT_HERE: &str = "there is no browser storage here";
 
 /// What a refused promise said, as text.
 #[cfg(target_arch = "wasm32")]
-fn said(error: wasm_bindgen::JsValue) -> String {
+pub(crate) fn said(error: wasm_bindgen::JsValue) -> String {
     js_sys::Reflect::get(&error, &wasm_bindgen::JsValue::from_str("message"))
         .ok()
         .and_then(|message| message.as_string())
