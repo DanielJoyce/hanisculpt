@@ -50,15 +50,14 @@ impl Camera {
 }
 
 /// Render `volume` and `overlay` from `camera` and write the picture to
-/// `<HANI_DUMP_PREVIEW>/<name>.png`. Nothing where there is no adapter or
-/// no directory.
+/// `<HANI_DUMP_PREVIEW>/<name>.png`. Nothing where there is no directory,
+/// or no adapter and none is required.
 fn picture(name: &str, volume: &Volume, overlay: &OverlayBatch, camera: &Camera) {
     let Some(directory) = std::env::var_os("HANI_DUMP_PREVIEW") else {
         eprintln!("HANI_DUMP_PREVIEW is not set: no picture of {name}");
         return;
     };
-    let Some(gpu) = hani_gpu::testing::device() else {
-        eprintln!("no adapter: no picture of {name}");
+    let Some(gpu) = hani_gpu::testing::device_or_skip(&format!("picture of {name}")) else {
         return;
     };
     let (device, queue) = (gpu.device(), gpu.queue());

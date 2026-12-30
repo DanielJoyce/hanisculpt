@@ -117,19 +117,18 @@ impl OverlayBatch {
     }
 }
 
-/// Per frame constants. Must match `Uniforms` in `overlay.wgsl` byte for byte.
+/// Per frame constants, of `overlay.wgsl` and of `reference.wgsl`. Must match
+/// `Uniforms` in both byte for byte, which `uniform_tests.rs` holds them to:
+/// the spare words too, each by its name there.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct OverlayUniforms {
     pub view_projection: [[f32; 4]; 4],
     pub srgb_target: u32,
-    pub padding: [u32; 3],
+    pub _pad0: u32,
+    pub _pad1: u32,
+    pub _pad2: u32,
 }
-
-const _: () = assert!(
-    size_of::<OverlayUniforms>() == 80,
-    "OverlayUniforms must stay 80 bytes to match the WGSL struct in overlay.wgsl"
-);
 
 /// A vertex buffer that grows to fit and never shrinks.
 ///
@@ -358,7 +357,9 @@ impl OverlayRenderer {
             bytemuck::bytes_of(&OverlayUniforms {
                 view_projection: view_projection.to_cols_array_2d(),
                 srgb_target: u32::from(self.srgb_target),
-                padding: [0; 3],
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
             }),
         );
         self.lines.write(device, queue, &batch.lines);

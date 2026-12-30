@@ -464,15 +464,28 @@ pub mod uinput {
 
     /// Whether the test called `test` may make a virtual device: only when
     /// `set`, what the test reads [`VARIABLE`] to be, is `1` (issue 194). When
-    /// it may not, says so, and how to ask.
+    /// it may not, says so, and how to ask: when it is `0`, nothing or not
+    /// set. Any other value is refused, as `hani_gpu::testing` refuses one of
+    /// `HANI_REQUIRE_ADAPTER` and in its words (issue 483).
     ///
     /// On a desktop where `/dev/uinput` is writable, which membership of the
     /// `input` group or a seat's ACL makes it, the device is a real one: the
     /// session's compositor sees it, and the running application, if there is
     /// one, adopts it. CI sets the variable, on a runner that is thrown away
     /// after.
+    ///
+    /// # Panics
+    ///
+    /// When `set` says neither yes nor no.
     pub fn asked_for(test: &str, set: Option<OsString>) -> bool {
-        let asked = set.is_some_and(|value| value == "1");
+        let set = set.unwrap_or_default();
+        let asked = match set.to_str() {
+            Some("1") => true,
+            Some("0" | "") => false,
+            _ => {
+                panic!("{VARIABLE} is {set:?}: set it to 1 for yes, and to 0 or to nothing for no")
+            }
+        };
         if !asked {
             skipping(
                 test,
@@ -727,6 +740,26 @@ mod tests {
         let said = String::from_utf8_lossy(&run.stderr);
         assert!(run.status.success(), "{said}");
         assert!(said.contains(&format!("skipping {PEN_TEST}: ")), "{said:?}");
+    }
+
+    /// What asks for a device, what does not, and what is refused by the
+    /// variable's name. The words are those of `hani_gpu::testing`'s
+    /// `a_value_that_says_neither_yes_nor_no_is_refused`.
+    #[test]
+    fn the_variable_is_one_or_nought_or_nothing_and_else_refused() {
+        let asked = |value: &str| uinput::asked_for("a test", Some(value.into()));
+        assert!(asked("1"));
+        assert!(!asked("0") && !asked("") && !uinput::asked_for("a test", None));
+        for value in ["true", "yes", "01", "1 "] {
+            let why = std::panic::catch_unwind(|| asked(value)).expect_err("it was not refused");
+            assert_eq!(
+                why.downcast_ref::<String>().unwrap(),
+                &format!(
+                    "HANI_TEST_UINPUT is {value:?}: set it to 1 for yes, and to 0 or to nothing \
+                     for no"
+                )
+            );
+        }
     }
 
     /// A real device, if this machine lets one be made and the test is

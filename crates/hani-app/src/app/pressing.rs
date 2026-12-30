@@ -541,7 +541,13 @@ mod tests {
         if stands_down("a device beside iced's") {
             return;
         }
-        assert!(hani_gpu::testing::device().is_some(), "no device beside iced's");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "there is an adapter, iced's: with no device beside it this fails, \
+                      where `device_or_skip` would skip"
+        )]
+        let beside = hani_gpu::testing::device();
+        assert!(beside.is_some(), "no device beside iced's");
     }
 
     /// The helper on a view of its own making: each button sends its own,

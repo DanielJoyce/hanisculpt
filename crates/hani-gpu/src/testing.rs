@@ -68,8 +68,9 @@
 //! another test's thread ending through the thread-local destructors of
 //! NVIDIA's EGL library; that is still open there. And a clone:
 //! `wgpu::Device` and `wgpu::Queue` are counted handles, and one cloned out
-//! of a [`TestDevice`] and kept past it is destroyed outside any turn.
-//! Nothing refuses that: a clone must not outlive its `TestDevice`.
+//! of a [`TestDevice`] and kept past it is destroyed outside any turn, and
+//! so is one kept by what was made from it, a buffer or a renderer. That is
+//! seen where the `TestDevice` is dropped, and fails the test ([`Last`]).
 //!
 //! **What it costs, and where it no longer applies.** Under `cargo test` the
 //! tests that draw run one after another within a binary: `tests/offscreen.rs`
@@ -83,7 +84,8 @@
 //! that makes two devices in one process, and for a run by `cargo test`.
 
 use std::cell::Cell;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::ffi::OsStr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 /// Held by whichever test is talking to the graphics loader.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -176,9 +178,44 @@ fn instance(_turn: &Turn) -> wgpu::Instance {
 
 /// What [`device`] makes.
 struct Made {
+    // In this order: `_last` is dropped after the two it asks about.
     device: wgpu::Device,
     queue: wgpu::Queue,
+    _last: Last,
     adapter: wgpu::AdapterInfo,
+}
+
+/// Whether a device is gone, asked where this is dropped: after its
+/// [`TestDevice`]'s own handles, and before the turn is given back.
+///
+/// wgpu counts a device's handles and does not say the count. But a device
+/// owns the callback it is given for its loss, and drops it when it goes
+/// itself, so while what the callback holds is alive the device is. A test
+/// that sets a callback of its own takes this one's place, and is not asked.
+struct Last(Weak<()>);
+
+impl Last {
+    fn of(device: &wgpu::Device) -> Self {
+        let alive = Arc::new(());
+        let last = Self(Arc::downgrade(&alive));
+        device.set_device_lost_callback(move |_, _| {
+            let _ = &alive;
+        });
+        last
+    }
+}
+
+impl Drop for Last {
+    fn drop(&mut self) {
+        // A test that failed already says why itself; a second panic in the
+        // midst of the first would end the process with neither read.
+        assert!(
+            self.0.strong_count() == 0 || std::thread::panicking(),
+            "a clone of this test's device or queue, or something made from it, outlives its \
+             `TestDevice`, and would be destroyed outside the turn: declare it after the \
+             `TestDevice`, or drop it first"
+        );
+    }
 }
 
 /// A device and its queue, and the turn they were made in, which is given
@@ -188,7 +225,8 @@ struct Made {
 /// made from the device (a renderer, a texture) after this, to be dropped
 /// first. And a clone of the device or of the queue must not outlive this:
 /// both are counted handles, the device is destroyed where the last one is
-/// dropped, and past this that is outside the turn. Nothing checks either.
+/// dropped, and past this that is outside the turn. Either fails the test
+/// where this is dropped.
 pub struct TestDevice(InTurn<Made>);
 
 impl TestDevice {
@@ -225,23 +263,32 @@ pub fn device() -> Option<TestDevice> {
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
                 .inspect_err(|why| eprintln!("no device from {info:?}: {why}"))
                 .ok()?;
-        Some(Made { device, queue, adapter: info })
+        let _last = Last::of(&device);
+        Some(Made { device, queue, _last, adapter: info })
     })
     .map(TestDevice)
 }
 
 /// A device, or `None` on a machine that has no adapter, where the test
 /// returns: see [`no_adapter`] for when it fails instead.
+///
+/// # Panics
+///
+/// Where [`REQUIRE_ADAPTER`] is `1` and there is none, or is a value that
+/// says neither yes nor no, whether there is one or not.
+#[expect(clippy::disallowed_methods, reason = "this is the door clippy.toml sends a test to")]
 pub fn device_or_skip(what: &str) -> Option<TestDevice> {
+    let required = adapter_required();
     let device = device();
     if device.is_none() {
-        no_adapter(what);
+        stand_down(what, required);
     }
     device
 }
 
 /// The environment variable that says a graphics adapter is required here.
-/// CI and `scripts/gate.sh` set it to `1` for every test they run.
+/// CI and `scripts/gate.sh` set it to `1` for every test they run. `0`,
+/// nothing or no variable is no, and any other value is refused.
 pub const REQUIRE_ADAPTER: &str = "HANI_REQUIRE_ADAPTER";
 
 /// What a test that needs an adapter does when it found none: the one rule
@@ -255,14 +302,29 @@ pub const REQUIRE_ADAPTER: &str = "HANI_REQUIRE_ADAPTER";
 ///
 /// # Panics
 ///
-/// Where [`REQUIRE_ADAPTER`] is `1`.
+/// Where [`REQUIRE_ADAPTER`] is `1`, or says neither yes nor no.
 pub fn no_adapter(what: &str) {
-    stand_down(what, required(std::env::var_os(REQUIRE_ADAPTER).as_deref()));
+    stand_down(what, adapter_required());
 }
 
-/// Whether the value of [`REQUIRE_ADAPTER`] asks for an adapter.
-fn required(value: Option<&std::ffi::OsStr>) -> bool {
-    value.is_some_and(|value| value == "1")
+fn adapter_required() -> bool {
+    is_one(REQUIRE_ADAPTER, std::env::var_os(REQUIRE_ADAPTER).as_deref())
+}
+
+/// Whether the variable `name`, set to `value`, says yes: `1` does, and `0`,
+/// nothing or no variable says no. `true` was once read as no, so that who
+/// set it had the skips they asked not to have (issue 483).
+///
+/// `hani_evdev::uinput` has the same rule in the same words for
+/// `HANI_TEST_UINPUT`. It is in no crate that both could ask: that one
+/// stands on `libc` alone and is not a crate of tests.
+fn is_one(name: &str, value: Option<&OsStr>) -> bool {
+    let value = value.unwrap_or_default();
+    match value.to_str() {
+        Some("1") => true,
+        Some("0" | "") => false,
+        _ => panic!("{name} is {value:?}: set it to 1 for yes, and to 0 or to nothing for no"),
+    }
 }
 
 /// [`no_adapter`], with whether an adapter is required already read.
@@ -364,13 +426,79 @@ mod tests {
     }
 
     /// And where none is required it returns, so that the tests still run
-    /// on a machine with no adapter. Only `1` asks, as `HANI_TEST_UINPUT`.
+    /// on a machine with no adapter.
     #[test]
     fn where_none_is_required_a_test_without_one_returns() {
         stand_down("mesh pool", false);
-        assert!(required(Some(std::ffi::OsStr::new("1"))));
-        for value in [None, Some(""), Some("0"), Some("true")] {
-            assert!(!required(value.map(std::ffi::OsStr::new)), "{value:?} asked for an adapter");
+        assert!(is_one(REQUIRE_ADAPTER, Some(OsStr::new("1"))));
+        for value in [None, Some(""), Some("0")] {
+            assert!(!is_one(REQUIRE_ADAPTER, value.map(OsStr::new)), "{value:?} said yes");
+        }
+    }
+
+    /// What a panic of `may` says, or nothing.
+    fn refusal(may: impl FnOnce()) -> String {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(may));
+        let Err(why) = caught else { return String::new() };
+        why.downcast_ref::<String>().cloned().unwrap_or_else(|| {
+            why.downcast_ref::<&str>().map(ToString::to_string).unwrap_or_default()
+        })
+    }
+
+    /// Any other value is refused, by the variable's name. The words are
+    /// those of `hani-evdev`'s
+    /// `the_variable_is_one_or_nought_or_nothing_and_else_refused`.
+    #[test]
+    fn a_value_that_says_neither_yes_nor_no_is_refused() {
+        for value in ["true", "yes", "01", "1 "] {
+            let said = refusal(|| {
+                is_one(REQUIRE_ADAPTER, Some(OsStr::new(value)));
+            });
+            assert_eq!(
+                said,
+                format!(
+                    "HANI_REQUIRE_ADAPTER is {value:?}: set it to 1 for yes, and to 0 or to \
+                     nothing for no"
+                )
+            );
+        }
+    }
+
+    /// A handle of the device kept past its `TestDevice` fails the test,
+    /// inside the turn: the device's own, the queue's, or a buffer's. One
+    /// let go of first does not, nor does work the card still has.
+    #[test]
+    fn a_device_kept_past_its_turn_fails_the_test() {
+        type Keep = fn(&TestDevice) -> Box<dyn std::any::Any>;
+        let buffer: Keep = |gpu| {
+            Box::new(gpu.device().create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }))
+        };
+        let ways: [(&str, Keep); 3] = [
+            ("device", |gpu| Box::new(gpu.device().clone())),
+            ("queue", |gpu| Box::new(gpu.queue().clone())),
+            ("buffer", buffer),
+        ];
+        for (what, keep) in ways {
+            let Some(gpu) = device_or_skip("device kept past its turn") else {
+                return;
+            };
+            let kept = keep(&gpu);
+            let said = refusal(|| drop(gpu));
+            assert!(said.contains("outlives its `TestDevice`"), "a {what} kept: {said:?}");
+            assert!(!the_turn_is_mine(), "a {what} kept has the turn still");
+            drop(kept);
+
+            let gpu = device_or_skip("device let go of in its turn").expect("there was one");
+            let kept = keep(&gpu);
+            let encoder = gpu.device().create_command_encoder(&Default::default());
+            gpu.queue().submit([encoder.finish()]);
+            drop(kept);
+            drop(gpu);
         }
     }
 }
