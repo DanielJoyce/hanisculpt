@@ -179,8 +179,9 @@ impl BodyCache {
 
 impl BodyData {
     fn new(volume: Volume) -> Self {
-        let cache = BodyCache { bounds: volume.world_bounds() };
-        Self { volume, cache }
+        let mut data = Self { volume, cache: BodyCache::default() };
+        data.recompute_bounds();
+        data
     }
 
     /// Recompute the box from scratch, for the operations that rewrite the
@@ -191,6 +192,7 @@ impl BodyData {
     /// world, so growing the old box would be growing the wrong box.
     fn recompute_bounds(&mut self) {
         self.cache.bounds = self.volume.world_bounds();
+        self.volume.bounds_measured();
     }
 
     /// The body at `factor` times its size, no voxel changed.

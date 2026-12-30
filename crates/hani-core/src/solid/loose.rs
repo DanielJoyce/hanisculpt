@@ -40,7 +40,7 @@ fn solid(brick: Option<&Brick>) -> Lines {
         None => {}
         Some(Brick::Uniform(value)) => lines.fill(if *value < 0.0 { u32::MAX } else { 0 }),
         Some(Brick::Dense(values)) => {
-            for (line, values) in lines.iter_mut().zip(values.chunks_exact(DIM)) {
+            for (line, values) in lines.iter_mut().zip(values.as_chunks::<DIM>().0) {
                 *line = (values.iter().enumerate())
                     .fold(0, |bits, (x, value)| bits | u32::from(*value < 0.0) << x);
             }

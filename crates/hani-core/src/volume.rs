@@ -1965,7 +1965,7 @@ impl Volume {
     /// low faces, so those with voxels are not all of them.
     pub fn mark_where_it_was(&mut self, was: impl IntoIterator<Item = BrickCoord>) {
         for coord in was {
-            self.mark_brick_and_neighbours_dirty(coord);
+            self.dirty.unwritten(coord.origin(), coord.max_voxel());
         }
     }
 
@@ -1985,7 +1985,7 @@ impl Volume {
     /// It is proportional to the whole volume and so must never run per frame.
     pub fn mark_everything_dirty(&mut self) {
         for coord in self.bricks.keys() {
-            self.dirty.changed(coord.origin(), coord.max_voxel());
+            self.dirty.unwritten(coord.origin(), coord.max_voxel());
         }
     }
 
@@ -2021,9 +2021,16 @@ impl Volume {
         }
     }
 
-    /// The lowest and the highest brick marked since the last drain, each way.
+    /// The lowest and the highest brick marked by a change since the last
+    /// drain, or since the bounds were measured, each way.
     pub(crate) fn dirty_over(&self) -> Option<(BrickCoord, BrickCoord)> {
         self.dirty.over()
+    }
+
+    /// Whoever keeps [`Volume::world_bounds`] has just asked for them: what is
+    /// marked so far is in them.
+    pub(crate) fn bounds_measured(&mut self) {
+        self.dirty.forget_over();
     }
 
     // ------------------------------------------------------------------ editing
