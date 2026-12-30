@@ -1087,9 +1087,12 @@ canvas paths costs 6.
 ## Checking it
 
 ```fish
-cargo test --workspace
+cargo nextest run --workspace # each test a process of its own
 cargo bench -p hani-core # budget gate; exits non-zero when one is blown
 ```
+
+The tests run under [cargo-nextest](https://nexte.st)
+(`cargo install cargo-nextest --locked`); `.config/nextest.toml` says how.
 
 The tests worth knowing about:
 
@@ -1115,11 +1118,11 @@ The tests worth knowing about:
   count as passed. CI sets it. To run them:
 
   ```fish
-  env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test --workspace a_virtual_
+  env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh nextest run --workspace a_virtual_
   ```
 
-  (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude
-  session.) They also need write access to `/dev/uinput`, usually through the
+  (`cargo nextest run` in place of `scripts/cargo-serial.sh nextest run`
+  outside a Claude session.) They also need write access to `/dev/uinput`, usually through the
   `input` group.
 - **The tests that draw need a graphics adapter**, Mesa's lavapipe on CI.
   Without one they print that they skipped, and count as passed, unless
@@ -1142,7 +1145,7 @@ The tests worth knowing about:
 To look at what the offscreen tests rendered:
 
 ```fish
-env HANI_DUMP_FRAMES=/tmp cargo test -p hani-gpu --test offscreen
+env HANI_DUMP_FRAMES=/tmp cargo nextest run -p hani-gpu --test offscreen
 ```
 
 [`docs/`](docs/) is the long version: a guide to each part of the code
