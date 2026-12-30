@@ -328,11 +328,10 @@ fn swap_bundle(
         )));
     }
     if let Err(why) = std::fs::rename(&expanded, bundle) {
-        let _ = std::fs::rename(&old, bundle);
+        let back = std::fs::rename(&old, bundle);
         cleanup(&work);
-        return Err(Refusal::CannotReplace(format!(
-            "could not install the new application, so the old one was put back ({why})"
-        )));
+        let why = format!("could not install the new application ({why})");
+        return Err(after_putting_back(&why, back, &old, &note));
     }
     cleanup(&work);
     Ok(())
@@ -575,7 +574,34 @@ const ASIDE_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(any(windows, test))]
 const INTO_PLACE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(any(windows, test))]
+const READ_BACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+#[cfg(any(windows, test))]
 const BACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What is said of an install that failed for `why` with the old build moved
+/// aside to `old`, given what came of putting it back.
+///
+/// Back in place, the recovery `note` goes, for the file it names has moved.
+/// Not back and still there, the note is right and stays. Gone, it would send
+/// its reader to a file that is not there, and goes too.
+#[cfg(any(windows, target_os = "macos", test))]
+fn after_putting_back(why: &str, back: std::io::Result<()>, old: &Path, note: &Path) -> Refusal {
+    let said = match back {
+        Ok(()) => format!("{why}, so the old build was put back"),
+        Err(not) if std::fs::symlink_metadata(old).is_ok() => {
+            return Refusal::CannotReplace(format!(
+                "{why}, and the old build could not be put back ({not}): it is {}",
+                old.display()
+            ));
+        }
+        Err(_) => format!(
+            "{why}, and the old build is gone from {}: download HaniSculpt again",
+            old.display()
+        ),
+    };
+    let _ = std::fs::remove_file(note);
+    Refusal::CannotReplace(said)
+}
 
 /// Whether the staged file can be opened for exclusive access yet.
 ///
@@ -684,26 +710,9 @@ fn swap_windows(
         Refusal::CannotReplace(format!("could not move the running build aside ({why})"))
     })?;
 
-    // From here every failure puts the old build back, and says so, or says
-    // that it could not and where the old build is. The note goes with it: it
-    // would send its reader to a file that is no longer there.
-    let restore = |why: String| -> Refusal {
-        let back = retry(BACK_BUDGET, || {
-            let _ = std::fs::remove_file(&target.path);
-            let _ = std::fs::remove_dir_all(&target.path);
-            std::fs::rename(&old, &target.path)
-        });
-        Refusal::CannotReplace(match back {
-            Ok(()) => {
-                let _ = std::fs::remove_file(target.recovery_note());
-                format!("{why}, so the old build was put back")
-            }
-            Err(not) => format!(
-                "{why}, and the old build could not be put back ({not}): it is {}",
-                old.display()
-            ),
-        })
-    };
+    // From here every failure puts the old build back, and what came of that
+    // is said.
+    let restore = |why: String| put_back(target, &why, BACK_BUDGET);
 
     // 4. Rename the new one into place. **This is the only moment the app has no
     //    binary at its own path.** On failure the aside goes straight back.
@@ -722,7 +731,10 @@ fn swap_windows(
     //    something unusable at the target path -- the precise state this whole
     //    sequence exists to avoid, reached by the error handling rather than by
     //    the error. A test that renamed a directory into place caught it.
-    match crate::sha256::of_file(&target.path) {
+    //
+    //    Read again for a moment if it cannot be: a scanner may hold a file
+    //    that has just appeared, and that is no reason to take it away.
+    match retry(READ_BACK_BUDGET, || crate::sha256::of_file(&target.path)) {
         Ok(installed) if installed == *signed => {}
         Ok(_) => return Err(restore("the installed file is not the one that was signed".into())),
         Err(why) => {
@@ -833,6 +845,23 @@ pub fn relaunch_within(
             }
         }
     }
+}
+
+/// Put the old build back over what landed, for `why`, and say what came of it.
+///
+/// The rename takes the place of what landed, so nothing is taken away unless
+/// the old build is there to replace it; only a folder is cleared first.
+#[cfg(any(windows, test))]
+fn put_back(target: &Target, why: &str, budget: std::time::Duration) -> Refusal {
+    let old = target.old();
+    let back = retry(budget, || {
+        std::fs::symlink_metadata(&old)?;
+        if target.path.is_dir() {
+            std::fs::remove_dir_all(&target.path)?;
+        }
+        std::fs::rename(&old, &target.path)
+    });
+    after_putting_back(why, back, &old, &target.recovery_note())
 }
 
 /// Retry a filesystem operation until it works or the budget runs out.
@@ -1755,6 +1784,39 @@ mod tests {
         );
         assert_eq!(std::fs::read(&target.path).unwrap(), before, "the old build is not back");
         assert!(!target.old().exists() && !target.recovery_note().exists(), "a trace is left");
+    }
+
+    /// Putting the old build back takes nothing away unless there is one to
+    /// put back, and says so where there is none.
+    #[test]
+    fn what_landed_stays_where_there_is_no_old_build_to_put_back() {
+        let dir = Scratch::new("apply-win-gone");
+        let target = fake_target(&dir);
+        let landed = std::fs::read(&target.path).unwrap();
+        std::fs::write(target.recovery_note(), "a note").expect("writable");
+        let said = put_back(&target, "it is damaged", std::time::Duration::ZERO).to_string();
+        assert!(said.contains("is gone from") && said.contains("download"), "{said}");
+        assert_eq!(std::fs::read(&target.path).unwrap(), landed, "it was taken away");
+        assert!(!target.recovery_note().exists(), "the note names a file that is not there");
+    }
+
+    /// And it is tried again where it does not go at once.
+    #[test]
+    fn an_old_build_that_is_not_to_be_had_at_once_is_put_back() {
+        let dir = Scratch::new("apply-win-again");
+        let target = fake_target(&dir);
+        let old = target.old();
+        let said = std::thread::scope(|threads| {
+            threads.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                // Whole from the first, as a scanner lets go of a file.
+                std::fs::write(dir.join("held"), b"the old build").expect("writable");
+                std::fs::rename(dir.join("held"), &old).expect("a rename");
+            });
+            put_back(&target, "it is damaged", std::time::Duration::from_secs(60)).to_string()
+        });
+        assert!(said.contains("was put back"), "{said}");
+        assert_eq!(std::fs::read(&target.path).unwrap(), b"the old build");
     }
 
     #[test]

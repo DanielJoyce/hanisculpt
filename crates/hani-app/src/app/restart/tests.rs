@@ -437,6 +437,74 @@ fn going_back_names_and_skips_the_build_it_takes_out() {
     }
 }
 
+/// A copy whose offer is from before another copy installed a newer build is
+/// refused as it installs, and the newer one stays.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn an_offer_older_than_what_another_copy_installed_is_refused() {
+    let scratch = Scratch::new("restart-older");
+    let target = Target { path: scratch.join("hanisculpt"), directory: scratch.to_path_buf() };
+    std::fs::write(&target.path, b"build 1017").expect("the target");
+    let install = |build: u64, seq: u64| {
+        let bytes = format!("build {build}");
+        let staged = scratch.join("staged");
+        std::fs::write(&staged, &bytes).expect("the staged file");
+        let offer = crate::update::Offer {
+            build,
+            version: None,
+            running: 1017,
+            known_bad: false,
+            requires_reinstall: false,
+            payload: Some(crate::update::Payload {
+                name: "hanisculpt".to_string(),
+                size: bytes.len() as u64,
+                sha256: crate::sha256::Hash::of(bytes.as_bytes()),
+            }),
+            seq,
+            key_epoch: 0,
+        };
+        let swap = Swap { staged, offer, target: target.clone() };
+        put_in_place_of(swap, Some(1017), "abcdef0")
+    };
+    assert_eq!(install(1019, 7), Ok(1019));
+    let refused = install(1018, 6).expect_err("an older build was put over a newer one");
+    assert!(refused.contains("already accepted 7"), "{refused}");
+    assert_file_holds(&target.path, b"build 1019", "the target");
+    assert_eq!(crate::update::installed_build(), Some(1019));
+}
+
+/// After an install that failed, Install is offered again only while the file
+/// is there to install; else the card offers the download.
+#[test]
+fn a_failed_install_offers_again_only_what_is_still_there() {
+    let scratch = Scratch::new("restart-consumed");
+    for there in [true, false] {
+        let (mut app, _) = installing(&scratch);
+        let staged = scratch.join("staged");
+        if there {
+            std::fs::write(&staged, b"new").expect("the staged file");
+        } else {
+            let _ = std::fs::remove_file(&staged);
+        }
+        update(&mut app, Message::UpdateInstalled(Id::unique(), Err("refused".to_string())));
+        let (label, _) = app.update_button().expect("a button");
+        assert_eq!(label.starts_with("Install"), there, "{label}");
+    }
+}
+
+/// A damaged record of what was installed is said on the welcome card as well
+/// as on the status line, which the card is over at a start.
+#[test]
+fn a_damaged_floor_is_said_on_the_card() {
+    let mut app = app();
+    let floor = crate::update::Floor { epoch: 0, seq: 7 };
+    assert_eq!(app.floor_or_said(Ok(floor)), Some(floor));
+    assert_eq!(app.update_failure, None);
+    let damaged = crate::update::Refusal::FloorUnreadable;
+    assert_eq!(app.floor_or_said(Err(damaged.clone())), None);
+    assert_eq!(app.update_failure, Some(damaged.to_string()));
+}
+
 /// A quit while an update installs does what was asked and no more, however it
 /// is answered: it closes once, starts nothing, and writes no net afterwards
 /// (issues 823, 580).

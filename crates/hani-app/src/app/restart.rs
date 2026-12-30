@@ -118,9 +118,11 @@ impl Drop for UnderWay {
 pub(crate) const AT_THE_END: Duration = Duration::from_secs(120);
 
 /// How long it waits as it ends for a panic, with its window still there and
-/// not answering: more than the moves themselves are given. Before them
-/// nothing has moved, and an install ended there leaves the old build whole.
-pub(crate) const AT_A_PANIC: Duration = Duration::from_secs(10);
+/// not answering: more than the moves themselves are given, which is 11 s, a
+/// read of what landed and a move back in them (`update/apply.rs`). Before
+/// them nothing has moved, and an install ended there leaves the old build
+/// whole.
+pub(crate) const AT_A_PANIC: Duration = Duration::from_secs(20);
 
 /// Before this process ends: let an install that is under way finish, so that
 /// none is ended between taking the old file away and putting the new one
@@ -180,9 +182,18 @@ struct Swap {
 /// Which build is in place, or why none is.
 ///
 /// Every refusal is written down here, where it is raised. Everything before
-/// the rename in [`apply::install`] destroys nothing, so a refusal leaves the
-/// old build as it was.
-fn put_in_place(Swap { staged, offer, target }: Swap) -> Result<u64, String> {
+/// the rename in [`apply::install`] destroys nothing, and a refusal after it
+/// puts the old build back, or says that it could not.
+fn put_in_place(swap: Swap) -> Result<u64, String> {
+    put_in_place_of(swap, build_number(), build_commit())
+}
+
+/// [`put_in_place`], of the build `running`, made from `commit`.
+fn put_in_place_of(
+    Swap { staged, offer, target }: Swap,
+    running: Option<u64>,
+    commit: &str,
+) -> Result<u64, String> {
     let build = Some(offer.build);
     let refused = |why: crate::update::Refusal| {
         let why = why.to_string();
@@ -192,7 +203,9 @@ fn put_in_place(Swap { staged, offer, target }: Swap) -> Result<u64, String> {
     // Never waited on: another copy mid-apply means this one says so rather
     // than blocking behind someone else's 33 MB.
     let lock = apply::lock().map_err(refused)?;
-    apply::gates(&target, build_number(), build_commit()).map_err(refused)?;
+    apply::gates(&target, running, commit).map_err(refused)?;
+    // Another copy may have installed a newer one since this was offered.
+    offer.still_admitted().map_err(refused)?;
     // What was staged is this payload: there is no file without one.
     let signed = offer
         .payload
@@ -302,6 +315,21 @@ impl Hani {
         }
     }
 
+    /// The floor updates are looked for above, or none, and that said where it
+    /// is read: the welcome card is over the status line at a start, and
+    /// HaniSculpt would otherwise never look again and say nothing.
+    pub(super) fn floor_or_said(
+        &mut self,
+        floor: Result<crate::update::Floor, crate::update::Refusal>,
+    ) -> Option<crate::update::Floor> {
+        floor
+            .map_err(|why| {
+                log::warn!("{why}");
+                self.update_shows(why.to_string());
+            })
+            .ok()
+    }
+
     /// Whether nothing is downloaded, nor installed already, and that said.
     pub(super) fn has_nothing_to_install(&mut self) -> bool {
         let nothing =
@@ -399,6 +427,9 @@ impl Hani {
             // Written to the journal already by the task that raised it.
             Err(why) => {
                 self.restart.install = Install::None;
+                // Where the file went with the attempt there is nothing to
+                // install again, and the card offers the download.
+                self.downloaded_update = self.downloaded_update.take().filter(|it| it.exists());
                 let stays = self.replace_now(LetGoFor::ARestart, None);
                 self.update_shows(why);
                 stays

@@ -263,9 +263,11 @@ pub enum Refusal {
     BelowFloor { seq: u64, floor: u64 },
     /// Signed by a key this install has already superseded.
     EpochBelowFloor { epoch: u32, floor: u32 },
-    /// What this install has accepted is written down and cannot be read, so
+    /// What this install has accepted was written down and is damaged, so
     /// nothing says which update would be a step back.
     FloorUnreadable,
+    /// The file it is written in could not be read this time, with the reason.
+    FloorNotRead(String),
     /// Implausible ordinal; see [`MAX_SEQ`].
     SeqImplausible(u64),
     /// The payload was not the length the signed manifest declared. Named
@@ -325,6 +327,11 @@ impl fmt::Display for Refusal {
                 f,
                 "not looking for updates: update.state, which says what this install has \
                  accepted, cannot be read; delete it to look again"
+            ),
+            Self::FloorNotRead(why) => write!(
+                f,
+                "not looking for updates: update.state, which says what this install has \
+                 accepted, could not be opened ({why})"
             ),
             Self::SeqImplausible(seq) => {
                 write!(f, "the update claims an implausible number ({seq})")
@@ -586,16 +593,25 @@ fn valid_payload_name(name: &str) -> bool {
 /// Verification asks *who signed this*; this asks *may they still*. A leaked key
 /// stays compiled in until a new binary ships, so its signatures go on verifying
 /// for ever -- this is what refuses them.
+///
+/// Asked as an update is offered, and again as it is put in place
+/// ([`Offer::still_admitted`]): another copy may have installed a newer one
+/// between the two.
 pub fn admissible(manifest: &Manifest, floor: Floor) -> Result<(), Refusal> {
-    if manifest.key_epoch < floor.epoch {
-        return Err(Refusal::EpochBelowFloor { epoch: manifest.key_epoch, floor: floor.epoch });
+    above(Floor { epoch: manifest.key_epoch, seq: manifest.seq }, floor)
+}
+
+/// Whether an update numbered `it` is above the floor.
+fn above(it: Floor, floor: Floor) -> Result<(), Refusal> {
+    if it.epoch < floor.epoch {
+        return Err(Refusal::EpochBelowFloor { epoch: it.epoch, floor: floor.epoch });
     }
     // Only compared within the same epoch. A higher epoch that verifies is a
     // rotation, and a rotation resets the seq floor to zero -- the epoch bump is
     // itself the anti-rollback guarantee from that point, since `floor_epoch`
     // has advanced and nothing below it will ever verify again.
-    if manifest.key_epoch == floor.epoch && manifest.seq <= floor.seq {
-        return Err(Refusal::BelowFloor { seq: manifest.seq, floor: floor.seq });
+    if it.epoch == floor.epoch && it.seq <= floor.seq {
+        return Err(Refusal::BelowFloor { seq: it.seq, floor: floor.seq });
     }
     Ok(())
 }
@@ -759,6 +775,14 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// Whether this may still be put in place: [`admissible`], asked of the
+    /// floor as it is now. Under the update's lock, so that it stays so.
+    pub fn still_admitted(&self) -> Result<(), Refusal> {
+        above(Floor { epoch: self.key_epoch, seq: self.seq }, floor()?)
+    }
+}
+
+impl Offer {
     /// What the build on offer is called: `0.2.0 (build 1018)`, or
     /// `build 1018` where its version is not known.
     pub fn name(&self) -> String {
@@ -881,22 +905,28 @@ pub fn store(settings: &Settings) -> Result<(), String> {
 
 /// The floor `update.state` holds.
 ///
-/// A file with no floor in it, or no file, is a zero floor: that is the
-/// documented reset, "delete `update.state`". A floor that is there and cannot
-/// be read is refused, and is not begun again from zero, for the floor is what
-/// stops an older signed build being installed.
+/// Every such file has both lines of it from the first ([`NO_FLOOR_YET`]), so
+/// one without them is damaged, whatever became of them, and is refused. It is
+/// not begun again from zero, for the floor is what stops an older signed
+/// build being installed. No file at all is a zero floor ([`floor`]): that is
+/// the documented reset, "delete `update.state`".
 pub fn floor_from(text: &str) -> Result<Floor, Refusal> {
-    let mut floor = Floor::default();
+    let value = |name: &str| {
+        crate::paths::entries(text)
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+            .ok_or(Refusal::FloorUnreadable)
+    };
     let unreadable = |_| Refusal::FloorUnreadable;
-    for (key, value) in crate::paths::entries(text) {
-        match key {
-            "floor_epoch" => floor.epoch = value.parse().map_err(unreadable)?,
-            "floor_seq" => floor.seq = value.parse().map_err(unreadable)?,
-            _ => {}
-        }
-    }
-    Ok(floor)
+    Ok(Floor {
+        epoch: value("floor_epoch")?.parse().map_err(unreadable)?,
+        seq: value("floor_seq")?.parse().map_err(unreadable)?,
+    })
 }
+
+/// What a state file begins with, whoever writes the first line of it: the
+/// floor of an install that has accepted nothing.
+const NO_FLOOR_YET: &str = "floor_epoch = 0\nfloor_seq = 0\n";
 
 /// What the updater remembers between runs: `update.state`, a line a field.
 ///
@@ -907,12 +937,12 @@ fn state_file() -> Option<std::path::PathBuf> {
     crate::paths::state_file("update.state")
 }
 
-/// The state file's text: nothing where there is none. A byte that is not
-/// UTF-8 spoils the value it is in and no other.
+/// The state file's text: [`NO_FLOOR_YET`] where there is none. A byte that is
+/// not UTF-8 spoils the value it is in and no other.
 fn state_text(path: &std::path::Path) -> std::io::Result<String> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(NO_FLOOR_YET.to_string()),
         Err(why) => Err(why),
     }
 }
@@ -1115,7 +1145,7 @@ pub fn floor() -> Result<Floor, Refusal> {
     let Some(path) = state_file() else {
         return Ok(Floor::default());
     };
-    floor_from(&state_text(&path).map_err(|_| Refusal::FloorUnreadable)?)
+    floor_from(&state_text(&path).map_err(|why| Refusal::FloorNotRead(why.to_string()))?)
 }
 
 /// How many redirects to follow. GitHub currently uses exactly one.
@@ -2342,7 +2372,8 @@ mod tests {
         let kept = Hash::of(b"the build being replaced");
         record_previous_at(&path, &kept);
         record_applied_at(&path, Floor { epoch: 0, seq: 7 }, 1019);
-        // A copy with an offer from before installs after it: the floor stays.
+        // One that is older is refused as it is put in place
+        // (`Offer::still_admitted`); were it not, the floor stays.
         record_applied_at(&path, Floor { epoch: 0, seq: 6 }, 1018);
         let after = state_text(&path).unwrap();
         let after = after.as_str();
@@ -2419,15 +2450,31 @@ mod tests {
         assert_eq!(settings_from("").skip_build, None);
     }
 
-    /// The documented reset is "delete `update.state`", so a file with no floor
-    /// in it is a zero one. A floor that is there and cannot be read is refused.
+    /// The documented reset is "delete `update.state`", so no file is a zero
+    /// floor. A file has a floor in it whatever was written first, so one
+    /// without, or with one that cannot be read, is damaged and refused.
     #[test]
-    fn a_missing_floor_is_none_and_a_broken_one_is_refused() {
-        assert_eq!(floor_from(""), Ok(Floor::default()));
-        assert_eq!(floor_from("garbage\n\n#comment"), Ok(Floor::default()));
+    fn no_state_file_is_no_floor_and_a_damaged_one_is_refused() {
+        let places = crate::paths::Places::of_this_test();
+        let path = places.state_file("update.state").expect("a state folder");
+        assert_eq!(floor_from(&state_text(&path).unwrap()), Ok(Floor::default()));
+        record_previous_at(&path, &Hash::of(b"a first install, which then fails"));
+        assert_eq!(floor_from(&state_text(&path).unwrap()), Ok(Floor::default()));
+
         assert_eq!(floor_from("floor_epoch = 1\nfloor_seq = 42"), Ok(Floor { epoch: 1, seq: 42 }));
-        for broken in ["floor_seq = banana", "floor_seq =", "floor_epoch = 4294967296"] {
-            assert_eq!(floor_from(broken), Err(Refusal::FloorUnreadable), "{broken}");
+        for broken in [
+            "",
+            "\0\0\0\0",
+            "garbage\n\n#comment",
+            "floor_epoch = 1\n",
+            "floor_seq = 7\n",
+            "floor_epoch = 1\nfloor_s\u{fffd}q = 7\ninstalled_build = 1019",
+            "floor_epoch 1\nfloor_seq 7\ninstalled_build = 1019",
+            "floor_epoch = 1\nfloor_seq = banana",
+            "floor_epoch = 1\nfloor_seq =",
+            "floor_epoch = 4294967296\nfloor_seq = 7",
+        ] {
+            assert_eq!(floor_from(broken), Err(Refusal::FloorUnreadable), "{broken:?}");
         }
     }
 

@@ -2400,18 +2400,11 @@ impl Hani {
         app.update_settings = settings.clone();
         let running = build_number();
         if settings.when == crate::update::When::Always {
-            match crate::update::floor() {
-                Ok(floor) => boot.push(Task::perform(
+            if let Some(floor) = app.floor_or_said(crate::update::floor()) {
+                boot.push(Task::perform(
                     async move { crate::update::check(running, &settings, floor).ok().flatten() },
                     Message::UpdateChecked,
-                )),
-                // Said, for it would otherwise never look again and say nothing.
-                Err(why) => {
-                    log::warn!("{why}");
-                    if app.status.is_empty() {
-                        app.status = why.to_string();
-                    }
-                }
+                ));
             }
         }
         (app, Task::batch(boot))

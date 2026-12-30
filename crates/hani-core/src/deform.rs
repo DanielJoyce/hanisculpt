@@ -664,13 +664,17 @@ mod tests {
 
     /// Pull request 715: what is read between voxels reaches one past the
     /// last of them, and a body that ends on a brick's side is worked out in
-    /// the brick past it too. Without that voxel 103 of these are unlike.
+    /// the brick past it too. Without that voxel on either side 103 of the
+    /// first are unlike, and without it on the high side alone 206 of the
+    /// second.
     #[test]
     fn a_body_that_ends_at_a_brick_s_side_is_whole() {
         let size = Vec3::new(28.0, 20.0, 24.0);
-        let body = block(Vec3::splat(2.0) - size * 0.5, size);
         let how = Deformation { kind: DeformKind::Taper, axis: Axis::Y, amount: 4.0 };
-        assert_eq!(unlike_every_voxel(&body, how), 0);
+        for middle in [2.0, -2.0] {
+            let body = block(Vec3::splat(middle) - size * 0.5, size);
+            assert_eq!(unlike_every_voxel(&body, how), 0, "a body about {middle}");
+        }
     }
 
     /// A place in the box of `size` from `low` that a deform takes, or says
