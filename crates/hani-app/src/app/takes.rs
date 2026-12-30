@@ -577,7 +577,7 @@ impl Hani {
         } else {
             Weighs::Strength
         };
-        let weight_on = everywhere(brush(reads.weight));
+        let weight_on = everywhere(brush(reads.weight && !self.varnishes_at_full_strength()));
         let weight = Weight {
             shown,
             number: Number {
@@ -799,35 +799,42 @@ impl Greyable {
 
 /// The one table of why a control is greyed, each reason written once and
 /// asked for by every control greyed for it (issue 443).
-mod why {
-    pub(super) const SHAPE_HAS_NO_BRUSH: &str =
+pub(super) mod why {
+    pub(in crate::app) const SHAPE_HAS_NO_BRUSH: &str =
         "A shape masks what it takes, with no radius, strength or falloff";
-    pub(super) const SHAPE_LAYS_NO_PATTERN: &str = "A shape masks what it takes, with no pattern";
-    pub(super) const PART_HAS_NO_BRUSH: &str =
+    pub(in crate::app) const SHAPE_LAYS_NO_PATTERN: &str =
+        "A shape masks what it takes, with no pattern";
+    pub(in crate::app) const PART_HAS_NO_BRUSH: &str =
         "A part in hand goes on whole: it has no strength or falloff";
-    pub(super) const PART_LAYS_NO_PATTERN: &str =
+    pub(in crate::app) const PART_LAYS_NO_PATTERN: &str =
         "A part in hand goes on whole: it lays no pattern";
-    pub(super) const PART_LAYS_NO_BRUSH: &str =
+    pub(in crate::app) const PART_LAYS_NO_BRUSH: &str =
         "A part in hand goes on whole: it lays no brush's make-up";
-    pub(super) const FILL_HAS_NO_RADIUS: &str = "A Fill floods the region under the press";
-    pub(super) const STAMP_HAS_NO_RADIUS: &str = "A stamp set down once is as big as its drag";
-    pub(super) const OWN_COLOURS_UNWEIGHED: &str =
+    pub(in crate::app) const FILL_HAS_NO_RADIUS: &str = "A Fill floods the region under the press";
+    pub(in crate::app) const STAMP_HAS_NO_RADIUS: &str =
+        "A stamp set down once is as big as its drag";
+    pub(in crate::app) const OWN_COLOURS_UNWEIGHED: &str =
         "A decal in its own colours lays them as they are";
-    pub(super) const NO_PATTERN_CHOSEN: &str = "Choose a pattern first";
-    pub(super) const LAID_TAKES_NO_LEAD: &str = "A stroke laid along a sketch takes no lead";
-    pub(super) const LAID_TAKES_NO_PEN: &str = "A stroke laid along a sketch takes no pen";
-    pub(super) const LAYS_NO_COLOUR: &str =
+    pub(in crate::app) const VARNISH_UNWEIGHED: &str =
+        "A varnish goes on and comes off at full strength";
+    pub(in crate::app) const NO_PATTERN_CHOSEN: &str = "Choose a pattern first";
+    pub(in crate::app) const LAID_TAKES_NO_LEAD: &str =
+        "A stroke laid along a sketch takes no lead";
+    pub(in crate::app) const LAID_TAKES_NO_PEN: &str = "A stroke laid along a sketch takes no pen";
+    pub(in crate::app) const LAYS_NO_COLOUR: &str =
         "Smooth blends the paint that is there and lays no colour";
-    pub(super) const NO_RADIUS: &str = "The tool in hand has no radius";
-    pub(super) const NO_WEIGHT: &str = "The tool in hand has no strength or opacity";
-    pub(super) const NO_FALLOFF: &str = "The tool in hand has no falloff";
-    pub(super) const NO_PATTERN: &str = "The tool in hand lays no pattern";
-    pub(super) const NO_MAKE_UP: &str = "The tool in hand lays no brush's make-up";
-    pub(super) const NO_LEAD: &str = "The tool in hand takes no lead";
-    pub(super) const NO_SIZE_FROM_PRESSURE: &str = "The tool in hand takes no size from pressure";
-    pub(super) const DOES_NOT_STAMP: &str = "The tool in hand does not stamp";
-    pub(super) const NOT_MIRRORED: &str = "The tool in hand is not mirrored";
-    pub(super) const NO_RUN_OF_STAMPS: &str = "The tool in hand lays no run of stamps to stroke";
+    pub(in crate::app) const NO_RADIUS: &str = "The tool in hand has no radius";
+    pub(in crate::app) const NO_WEIGHT: &str = "The tool in hand has no strength or opacity";
+    pub(in crate::app) const NO_FALLOFF: &str = "The tool in hand has no falloff";
+    pub(in crate::app) const NO_PATTERN: &str = "The tool in hand lays no pattern";
+    pub(in crate::app) const NO_MAKE_UP: &str = "The tool in hand lays no brush's make-up";
+    pub(in crate::app) const NO_LEAD: &str = "The tool in hand takes no lead";
+    pub(in crate::app) const NO_SIZE_FROM_PRESSURE: &str =
+        "The tool in hand takes no size from pressure";
+    pub(in crate::app) const DOES_NOT_STAMP: &str = "The tool in hand does not stamp";
+    pub(in crate::app) const NOT_MIRRORED: &str = "The tool in hand is not mirrored";
+    pub(in crate::app) const NO_RUN_OF_STAMPS: &str =
+        "The tool in hand lays no run of stamps to stroke";
 }
 
 impl Hani {
@@ -849,6 +856,7 @@ impl Hani {
             (G::Radius, T::Stamp) => why::STAMP_HAS_NO_RADIUS,
             (G::Weight, T::Decal { as_stamp: false }) => why::OWN_COLOURS_UNWEIGHED,
             // Read, and greyed for another reason.
+            (G::Weight, _) if reads.weight => why::VARNISH_UNWEIGHED,
             (G::PatternNumber, _) if reads.pattern => why::NO_PATTERN_CHOSEN,
             (G::Lazy, _) if reads.lazy => why::LAID_TAKES_NO_LEAD,
             (G::SizeFromPressure, _) if reads.size_from_pressure => why::LAID_TAKES_NO_PEN,

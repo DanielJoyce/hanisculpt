@@ -2908,6 +2908,8 @@ impl Hani {
         // A sketch up for a tool no longer in hand goes. See
         // `app/sketching.rs`.
         self.sketch_follows_the_tool();
+        // So does an armed eyedropper. See `app/painting.rs`.
+        self.eyedropper_follows_the_tool();
         // And the preview of a cable along it follows the sketch. See
         // `app/sketch_tube.rs`.
         self.tube_follows_the_sketch();
