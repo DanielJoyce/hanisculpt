@@ -84,7 +84,7 @@
 //! the value, that takes no event. [`segmented_greyed`] is the same for
 //! a choice of a few (issue 333). A control greyed says on hover why it
 //! is, in place of what it does: the reason is given with the greying
-//! (`Number::greyed_because`, [`tip_greyed`]), and a greyed control has
+//! (`Number::greyed`, [`tip_greyed`]), and a greyed control has
 //! no form without one (issue 443).
 
 use std::collections::BTreeMap;
@@ -347,7 +347,7 @@ thread_local! {
 }
 
 /// A control drawn greyed, saying `why` on hover in place of `name`, its
-/// own tip, as a greyed number does (`Number::greyed_because`). It is
+/// own tip, as a greyed number does (`Number::greyed`). It is
 /// still found by `name`: what walks the widgets is told it
 /// (`named::Named`), and a test build records it among the tips drawn and
 /// among the greyed (`greyed_tips_drawn_by`).
@@ -957,7 +957,7 @@ pub struct Number<'a> {
     tip: Option<&'static str>,
     inline: bool,
     slider: bool,
-    greyed: bool,
+    greyed: Option<&'static str>,
     on_change: Rc<dyn Fn(f32) -> Message + 'a>,
 }
 
@@ -983,7 +983,7 @@ pub fn number<'a>(
         tip: None,
         inline: false,
         slider: true,
-        greyed: false,
+        greyed: None,
         on_change: Rc::new(on_change),
     }
 }
@@ -1031,20 +1031,13 @@ impl<'a> Number<'a> {
         self
     }
 
-    /// Shown where it is, with its value, and taking nothing: no typing,
-    /// no drag, no message (issue 333).
-    pub fn greyed(mut self, greyed: bool) -> Self {
-        self.greyed = greyed;
+    /// Greyed (issue 333) when given a reason: shown where it is, with its
+    /// value, taking nothing, no typing, no drag and no message, and saying
+    /// the reason on hover in place of its own tip, as every other greyed
+    /// control does ([`tip_greyed`]).
+    pub fn greyed(mut self, why: Option<&'static str>) -> Self {
+        self.greyed = why;
         self
-    }
-
-    /// Greyed, saying `why` on hover in place of its own tip, when given
-    /// a reason; as it is otherwise (issue 443).
-    pub fn greyed_because(self, why: Option<&'static str>) -> Self {
-        match why {
-            Some(why) => self.greyed(true).tip(why),
-            None => self,
-        }
     }
 
     /// Something beside the field, such as an Apply button.
@@ -1057,7 +1050,7 @@ impl<'a> Number<'a> {
 impl Number<'_> {
     /// Whether it is drawn greyed, taking nothing (`Number::greyed`).
     pub fn is_greyed(&self) -> bool {
-        self.greyed
+        self.greyed.is_some()
     }
 
     /// The name its draft is kept under (`Message::FieldEdited`).
@@ -1143,8 +1136,8 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
                 key: number.field.name,
                 field: number.field,
                 range: number.range.clone(),
-                greyed: number.greyed,
-                said: number.tip,
+                greyed: number.greyed.is_some(),
+                said: number.greyed.or(number.tip),
             })
         });
         let Number {
@@ -1163,6 +1156,8 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             greyed,
             on_change,
         } = number;
+        let hover = greyed.or(hover);
+        let greyed = greyed.is_some();
         let shown = shown.unwrap_or_else(|| format!("{value:.2}"));
         let draft = drafts.over(at, value).filter(|_| !greyed);
         if draft.is_some() {

@@ -235,9 +235,9 @@ fn while_shift_is_held_the_hand_is_smooths() {
         let mut app = opened();
         take_up(&mut app, what);
         let (in_hand, prompt) = (app.tool_in_hand(), app.prompt());
-        assert_ne!(in_hand, ToolInHand::Field, "{what:?}");
+        assert_ne!(in_hand, ToolInHand::Field { laid: false }, "{what:?}");
         keys(&mut app, true);
-        assert_eq!(app.tool_in_hand(), ToolInHand::Field, "{what:?}");
+        assert_eq!(app.tool_in_hand(), ToolInHand::Field { laid: false }, "{what:?}");
         assert_eq!(app.live_tool_label(), "SMOOTH", "{what:?}");
         assert_eq!(app.prompt(), None, "{what:?}: the prompt of the thing in hand stayed");
         keys(&mut app, false);
@@ -561,7 +561,7 @@ fn shift_smooths_at_the_size_of_the_tool_in_hand_where_it_has_one() {
         }
         let size = app.brush.radius;
         keys(&mut app, true);
-        assert_eq!(app.tool_in_hand(), ToolInHand::Field, "{what:?}");
+        assert_eq!(app.tool_in_hand(), ToolInHand::Field { laid: false }, "{what:?}");
         assert_eq!(app.effective_brush().radius, smooths_at, "{what:?}: Shift's size");
         drag(&mut app, &across(), 1);
         keys(&mut app, false);

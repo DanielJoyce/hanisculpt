@@ -240,7 +240,12 @@ entered is not in use yet.
     of them.
   - *Feature size* and *Depth*, while the pattern is None.
 
-  Flatten and Clay level to a plane and take no tilt from the pen.
+  - *Pick from model*, until the press that takes the colour: all of the
+    brush's controls. That press paints nothing.
+
+  A brush that levels to a plane takes no tilt from the pen: Flatten, Clay,
+  and any of your own with *Level* above zero in EFFECT. Under the mask the
+  tilt turns the pattern, so it does nothing while the pattern is None.
 
   In Transform and Print the brush's controls are not shown at all.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
@@ -575,6 +580,11 @@ touch or not. Press the chip again to put them away.
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
 moving that body alone.
+
+A drag of the gizmo goes in steps: a move in whole voxels, a turn in quarter
+turns, and a scale in twentieths of the size. Hold **Shift** to go freely. A
+move or a turn in steps keeps the surface exactly as it is; the status line
+says *exact*, or *will resample*, as you drag.
 
 **+**, **−** and **∩** in COMBINE, on the Model tab of Sculpt, Transform
 and Print, put the active body and
