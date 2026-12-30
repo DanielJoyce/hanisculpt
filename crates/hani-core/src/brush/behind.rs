@@ -40,7 +40,7 @@ use rustc_hash::FxHashMap;
 
 use super::facing::Side;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::paint::field::{PaintField, bricks_between, can_hold_paint};
+use crate::paint::field::{PaintField, can_hold_paint};
 use crate::paint::mirror::{Alike, VoxelFlip};
 use crate::surface::{self, Foot};
 use crate::volume::{Bits, NO_BITS, Volume};
@@ -164,7 +164,7 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
             let Some(of) = VoxelFlip::between(one.flip, self.flip) else {
                 continue;
             };
-            if alike.round(self.volume, of, &field.coords(), 0).into_iter().all(|image| image) {
+            if alike.round(self.volume, of, &[field.read_from()], 1.0) == [true] {
                 let marks = Arc::clone(one.marks.as_ref()?);
                 return Some(Behind { marks, of: Some(of) });
             }
@@ -567,9 +567,11 @@ impl<'a> Field<'a> {
         Self { flip, lo, hi, first, count, bricks, steps }
     }
 
-    /// The bricks it is read in.
-    fn coords(&self) -> Vec<BrickCoord> {
-        bricks_between(self.first, self.first + self.count - IVec3::ONE).collect()
+    /// The box of the model it is read from. A slope is read a voxel past it.
+    fn read_from(&self) -> (IVec3, IVec3) {
+        let (one, other) =
+            self.flip.map_or((self.lo, self.hi), |flip| (flip.image(self.lo), flip.image(self.hi)));
+        (one.min(other), one.max(other))
     }
 
     /// The field at a voxel, and outside past the box: by the box and not by

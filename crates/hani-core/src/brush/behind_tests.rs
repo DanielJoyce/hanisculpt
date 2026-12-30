@@ -470,6 +470,45 @@ fn marks_are_shared_of_one_question_alone() {
     assert_eq!(marks(Some(1.0), at, one, true), own(at, one), "of an earlier stamp");
 }
 
+/// A twin follows its stamp's marks past a change to one side of the body that
+/// they were not read from, and works out its own round one that they were: to
+/// the voxel, a slope being read a voxel past the box.
+#[test]
+fn marks_are_followed_round_what_they_are_read_from() {
+    let pleats = |at: Vec3| {
+        let along = at.x.abs().rem_euclid(4.0);
+        (at.z.abs() - 1.0 - 1.25 * along.min(4.0 - along)) / 1.6
+    };
+    let (at, way, radius) = (Vec3::new(1.2, 0.8, 2.5), Vec3::new(-1.25, 0.0, 1.0), 3.0);
+    let across = VoxelFlip::of(Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO), VOXEL)
+        .expect("voxels to voxels");
+    for (past, followed) in [(ROUND, false), (ROUND + 1, false), (ROUND + 2, true)] {
+        let mut volume = solid(VOXEL, false, pleats, |_| BARE);
+        let (lo, hi) = volume.voxel_bounds(at - radius, at + radius);
+        // In the body beside the twin's box, along y, which the mirror keeps.
+        let changed = across.image(IVec3::new((lo.x + hi.x) / 2, hi.y + past, 0));
+        let place = changed.as_vec3() * VOXEL;
+        volume.edit_box(place - VOXEL * 0.1, place + VOXEL * 0.1, |at, held| {
+            if at.distance(place) < VOXEL * 0.5 { held + 0.25 } else { held }
+        });
+        let stamp = super::super::facing::on_its_side(&volume, &on(at, way.normalize()), radius);
+        let mut twins = Twins::default();
+        for flip in [None, Some(across)] {
+            let (one, other) = flip.map_or((lo, hi), |flip| (flip.image(lo), flip.image(hi)));
+            let (first, last) = (one.min(other), one.max(other));
+            let (from, to) = (BrickCoord::containing(first).0, BrickCoord::containing(last).0);
+            let bricks: Vec<_> = crate::paint::field::bricks_between(from, to)
+                .map(|coord| (coord, first.max(coord.origin()), last.min(coord.max_voxel())))
+                .collect();
+            let within = |to: Vec3, times: f32| to.distance(at) <= radius * times;
+            let found = Under { flip, ..under(&volume, &bricks, at, (lo, hi), within) }
+                .behind(&[stamp.surface], &mut twins);
+            assert!(found.is_some(), "the fixture");
+        }
+        assert_eq!(twins.known.len() == 1, followed, "changed {past} voxels past the stamp's box");
+    }
+}
+
 /// Smooth on the near side of a fold mixes no paint of its back in and leaves
 /// it as it was.
 #[test]
