@@ -7755,7 +7755,7 @@ of the first twin round which the model is the same to the bit, so it is worked
 out once for a form that is mirrored, and again for each twin where it is not.
 Whether it is, is found once for a brick and kept while the shape stays as it
 is: by the stroke, of paint, of Smooth and of the mask. **Not met:** 15 to 20 ms
-a stamp at a radius of 100 voxels on such shapes.
+a stamp at a radius of 100 voxels on such shapes. The next part halves it.
 
 **Tried on the way:** the first form asked each voxel by itself and took 109 ms
 on the wall at 48 and 464 at 100, and 1282 on the saw at 100. A cell of the
@@ -7765,6 +7765,43 @@ asked at all brought it here.
 A flat wall was asked too, 32.7 ms a stamp at 100 voxels, until it was seen that
 of two surfaces back to back one is always more than 60 degrees from the stamp or
 turned right about and got to over one that is not.
+
+**Kept from stamp to stamp (issue 839, 2026-12-30).** Neither paint, Smooth nor the
+mask changes the shape, so what the shape alone says is kept: which cell of the
+surface a voxel is of, and where the line in from it comes out
+(`brush/behind/kept.rs`). What a stamp reaches is found by rows of 32 cells
+(`brush/behind/reached.rs`). `what_ridges_cost`, a stroke of 8 stamps 0.15 of a
+radius apart, 0.1 mm a voxel, release, medians of 5 strokes, two runs of each by
+turns, 4 cores and no graphics card, load 3.1 to 4.0. The stamps after the first, in
+ms:
+
+| Radius 100 voxels | Flat, before | After | Ridges of 66 degrees, before | After | Saw, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Loaded | 21.5 to 22.5 | 20.7 to 22.0 | 137 to 148 | 68 to 78 | 115 to 118 | 53 to 63 |
+| Loaded, X and Y | 76 to 89 | 70 to 76 | 399 to 427 | 199 to 233 | 309 to 339 | 167 to 188 |
+| Smooth | 29.6 to 31.0 | 25.9 to 27.5 | 154 to 157 | 83 to 88 | 118 to 128 | 66 to 78 |
+| Drybrush | 35.4 to 35.7 | 34.4 to 35.2 | 177 to 198 | 103 to 116 | 141 to 165 | 83 to 93 |
+
+| Loaded | Flat, before | After | Ridges, before | After | Saw, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Radius 12 | 0.5 to 0.6 | 0.5 | 3.1 to 3.4 | 2.1 to 2.3 | 1.6 to 1.7 | 1.6 to 1.9 |
+| Radius 48 | 4.4 to 4.7 | 3.6 to 4.4 | 38.6 to 40.5 | 17.0 to 20.9 | 26.4 to 26.9 | 12.8 to 15.2 |
+
+The first stamp of a stroke has nothing kept, and is as it was at 100 voxels: 96 to
+103 ms on the saw and 93 to 109 now. At 12 it is dearer, 1.5 to 1.7 ms and 2.9 to
+3.6 now, as what is kept is found of whole bricks. HELD
+
+**Where the time went:** of some 95 ms in the question on the saw at 100 voxels 19
+were what is reached, on one core. The rest was some 300 ms of processor time, of
+which the lines were only about 125 and finding each voxel's cell most of what was
+left. **Not met:** within 20 ms of open ground. It is 32 to 41 over. In a run of the
+release build with a print round each part some 7 ms of a later stamp were what is
+reached and 15 to 24 the marks. The rest, some 30, is the painter's own, which has
+more surface under the brush there than on the flat.
+
+**Tried on the way:** asking whether the brush gets to a voxel before which way it
+faces was slower, as nine in ten do. A voxel as near to two cells was first asked
+again at every stamp, which on ridges along the lattice is many: both are kept now.
 
 **The search for paint to carry on one core.** A few bricks shared out across the
 cores cost more than looking through them. A coated ball at 0.1 mm a voxel, three
