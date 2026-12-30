@@ -17,12 +17,13 @@
 //!
 //! **The meshes are kept on disk, the ball in memory.** Under cargo-nextest,
 //! which the tests run under since 2026-12-29, each test is a process, and
-//! what is kept in memory lasts one test. 1,454 tests start an application
-//! over this ball, and each meshed it again, for 0.07 s of processor time
-//! (docs/PERFORMANCE.md, "A process a test"). So the meshes are kept in a
+//! what is kept in memory lasts one test. 1,451 tests start an application
+//! over this ball, and each meshed it again. So the meshes are kept in a
 //! file beside the test binary, which one process makes and the rest read
-//! (`on_disk.rs`, issue 840). The ball itself is still seeded in each
-//! process, 16 ms; keeping its 40 MB on disk was not tried.
+//! (`on_disk.rs`, issue 840): 0.045 s of processor time a test less, 63 s
+//! over the run (docs/PERFORMANCE.md, "The starting ball's meshes on
+//! disk"). The ball itself is still seeded in each process; keeping its
+//! 40 MB on disk was not tried.
 
 use glam::Vec3;
 use hani_core::Volume;

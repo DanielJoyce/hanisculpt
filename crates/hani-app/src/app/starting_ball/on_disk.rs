@@ -8,7 +8,8 @@
 //! binary ([`this_build`]): its path, its length and when it was written,
 //! one look at its entry and no reading of it. A file with another stamp is
 //! made again. Hashing the binary was measured and dropped: 1.0 s of
-//! processor time for its 750 MB, where meshing the ball takes 0.07.
+//! processor time for its 750 MB, where meshing the ball costs a test about
+//! 0.045.
 //!
 //! **One process makes it.** A process reads under a share of a lock beside
 //! the file ([`crate::files::Lock`]). One that finds the file missing or
