@@ -7893,3 +7893,39 @@ shading landed in 28 to 48 in a hundred more frames (no mirror, load about 3).
 On one thread, which is what the browser has, the shading lands in about 0.7
 to 5.5 s at 60 frames a second (arithmetic from the frames). It was not run in
 a browser.
+
+### A map released as a body that is a distance (issues 284, 286, 313 and 316, 2026-12-30)
+
+Not a change made for speed: the sides of a map's own body are put right by the
+brushes' redistance, and a piece is kept by its true distance from the body before.
+`solid::lifted` alone, a release build on 4 processors, the best of 3, a ball of
+radius 200 voxels, milliseconds, what is added and what is taken:
+
+| Map | Voxels across | Before | After |
+|---|---:|---:|---:|
+| Stud | 128 | 5.4, 4.2 | 12.3, 8.4 |
+| Horn | 128 | 2.1, 2.7 | 6.4, 7.0 |
+| Shingle | 128 | 2.7, 3.9 | 12.9, 16.5 |
+| Stud | 240 | 19.1, 20.8 | 25.7, 28.4 |
+| Horn | 240 | 9.4, 10.5 | 24.0, 27.4 |
+| Shingle | 240 | 15.1, 15.0 | 45.7, 47.1 |
+
+Most of it is the redistance of the bricks that the band round a side reaches. A
+first cut solved only those with a side in them, and the Shingle at 240 was 39.6 and
+40.8. What brought it there, each read on that map: a brick read a line at a time
+took the build from 20 to 30 ms to 6 to 10; the bricks at a side solved and no
+others; and a brick's pieces found by runs of bits and not voxel by voxel
+(`label_dense`, which Split has as well, with the same labels), which took the pieces
+from 6 ms to 2. How far a point is off the body before is 1 to 2 ms.
+
+With the redistance left out a release is 12 to 21 ms at 240, no more than before. A
+ray meets the body as well then, but on a ball of radius 40 with maps 64 across 164
+to 936 voxels a map read over 0.75 of a voxel further than they are. With it, 240
+bodies seated at random have 99 such voxels between them, in 9 bodies; the first cut
+had 383, in 30. Of 480 at other seats 64, in 14, and 2.0 at the most. Those left are
+where two sides meet in a voxel, which is where the pass starts from, or in a brick no
+side comes within a voxel of. A side taken anywhere in the band leaves 87, in 6, and
+was 57 and 64 ms for the Stud.
+
+**Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
+given: whole bricks are solved, where only the band about a side needs it.
