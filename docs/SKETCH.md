@@ -823,16 +823,31 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   (`Hani::sketch_anchor`, as a cut's outline is put), with no sag.
 - A closed sketch is a loop, with a last run back to the first point and
   no ends.
-- The tube is drawn from the very points and radius Apply joins
-  (`Hani::preview_cable`, which the hung drag uses too): a mesh swept
-  round the path (`insert_preview::tube_mesh`, 16 sides, the rings
-  turned by parallel transport, extra rings at a turn), the ends on the
-  coarse grid as before, mirrored as the symmetry says, and red with
-  the invert key down. It is made again only when what it is made from
-  changes (`Sketched`: the sketch, the view and the viewport, the radius,
-  *Held off*, *Sag*, the ends, the symmetry, the active body and the
-  history's revision), after every message. A knot dragged moves it at
-  the next frame, as the line itself moves.
+- The tube is the surface of the very pieces Apply joins, their mirrors
+  among them (`Hani::preview_cable`, which the hung drag uses too), and
+  not a mesh swept along the path, which folded through itself at a sharp
+  turn and a crossing (issue 592): surface nets on a grid that is only
+  where the surface is (`insert_preview::surface_of`). Where the cable is
+  added to the body in hand its distance is eased into the body's by the
+  join's own formula (`solid::nearer`), so the soft join is drawn, and what
+  lies inside the body is left out. A hung cable that still waits is joined
+  when the next line is begun (`Hani::sketch_pressed`), as at the press of
+  a drag, so the tube is drawn on the body Apply finds. Under a mask the
+  whole cable is drawn. A cable whose copies are too many to mesh each where
+  it is (`insert_preview::too_many_copies`: a long thin one, mirrored) is
+  meshed once without the join, and the others are that mesh carried
+  (`copied`), through each other where they cross. The cells are sized for
+  all the copies together (`carried_cell`), and past two million triangles
+  no more copies are drawn (`MOST_CARRIED`). A body of its own, and a cable taken
+  away with the invert key (drawn red), are drawn whole and with no join.
+  Runs that are straight on to a fiftieth of the radius are drawn as one,
+  and a cell is a quarter of the radius, up to three quarters for a very
+  long cable. It is made again only when what it is made from changes
+  (`Sketched`: the sketch, the view and the viewport, the radius, *Held
+  off*, *Sag*, the ends, *Soft join*, whether it is a body of its own or
+  taken away, the symmetry, the active body and the history's revision),
+  after every message. A knot dragged moves it at the next frame, as the
+  line itself moves.
 - Apply (Enter) is `Hani::lay_cable`: the drag's own pieces, join and
   setting down (`set_down`, taken out of `add_released` without change),
   so one gesture and one undo entry. Escape adds nothing.
@@ -844,17 +859,15 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   rule's home, and the line goes to `lay_stroke_along`, which lays it as
   a Shift drag along it would, the Smooth brush at the cable's
   thickness, setting nothing down. No tube is drawn while it is held.
-- A move of a knot remakes the tube in 1 to 2.5 ms in release, measured
-  with `what_a_move_of_a_knot_costs` on a Curve of twelve knots; the
-  table and the load are under "A move of a knot with a cable in hand"
-  in [`PERFORMANCE.md`](PERFORMANCE.md). Well within 15 to 20 ms. The
-  cable added at Apply costs what it did before this stage.
+- A move of a knot remakes the tube in 2 to 7.5 ms in release at the
+  worst, and a move of a Freehand line of 5,083 pixels in 6 to 21; the
+  tables are under "The cable's preview is its surface" in
+  [`PERFORMANCE.md`](PERFORMANCE.md).
 
-Not done: the soft join is not drawn by the tube, as for every insert;
-where a path doubles back tighter than the radius, or crosses itself,
-the tube's mesh overlaps itself (what is added is right); a cable is
-held in Sculpt only (Paint puts it down), so a cable along a line is in
-Sculpt only. It was not seen on a screen.
+Not done: under a mask the tube shows the whole cable, of which Apply adds
+what the mask lets through; a shape, a body or a map being dragged out is
+drawn without its soft join; a cable is held in Sculpt only (Paint puts it
+down), so a cable along a line is in Sculpt only.
 
 ## 7. Not in any stage
 
