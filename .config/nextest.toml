@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# How cargo-nextest runs the workspace's tests: CI, `scripts/gate.sh` and a
+# run by hand (`scripts/cargo-serial.sh nextest run -p hani-core`). Asked for
+# by the maintainer on 2026-12-29: "lets move to nextest".
+#
+# nextest runs each test in a process of its own. A test that crashes its
+# process (a SIGSEGV in a driver) fails alone and by name, where the test
+# harness lost every test of its binary with it; and the tests that draw no
+# longer share one Vulkan loader, whose list of instances two tests in one
+# process could tear (`hani_gpu::testing` says how), so they need not wait
+# for one another. What a process each costs is in docs/PERFORMANCE.md, "A
+# process a test".
+#
+# **The tests that draw have no group of their own.** The maintainer, the same
+# day: "then we can adjust threads for the GPU tests. I think we can run more
+# than 1 at a time." They run as many at once as any test, which is nextest's
+# count of the processors. The 50 offscreen tests on four processors with
+# lavapipe took 97, 51, 32 and 32 s by the clock at 1, 2, 4 and 8 at a time,
+# and 112, 113, 114 and 118 s of processor time: a test group with a lower
+# `max-threads` would only make them slower.
+
+[profile.default]
+# Every test to its end. The gate counts what failed, and CI shows it all:
+# a run that stopped at the first failure said nothing of the rest.
+fail-fast = false

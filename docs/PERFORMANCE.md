@@ -4822,6 +4822,100 @@ What is dearest now, in thousands of millions: `brush/stamp.rs`, some 575
 the test above), `rebuild/sides/tests.rs` 101 and `brush/move_grids_tests.rs`
 98. None of these but that test was changed.
 
+### A process a test (2026-12-29)
+
+Asked for by the maintainer: "lets move to nextest, and then we can adjust
+threads for the GPU tests. I think we can run more than 1 at a time." The
+tests run under cargo-nextest, each in a process of its own
+(`.config/nextest.toml`), in CI and in `scripts/gate.sh`.
+
+**What was measured, and with what.** A four-core container (Intel Xeon
+Processor at 2.10 GHz, 15 GiB), lavapipe (Mesa 25.2.8), the dev profile,
+four tests at a time and four rayon threads (as CI's four-core runner has
+them), one run each. Processor time is each test binary's under `cargo
+test`, and the sum over its tests' processes under nextest, both by
+`wait4`.
+
+| binary | tests | `cargo test` | nextest | |
+|---|---|---|---|---|
+| `hanisculpt` (the application) | 2,391 | 572 s processor, 167 s clock | 801 s processor, 236 s clock | 1.40 and 1.41 times |
+| `hani_core` | 1,754 | 312 s processor, 90 s clock | 321 s processor | 1.03 times |
+| `offscreen` | 50 | 128 s processor, 106 s clock | 118 s processor, 31 s clock | 0.92 times, a third of the clock |
+| `hostile_meshes` | 7 | 16.0 s processor | 15.0 s processor | |
+
+**Where the application's goes.** A test process that builds nothing costs
+about 3 ms (723 of the application's tests cost under 20 ms). One that
+starts an application costs about 0.1 s more than it did: under `cargo
+test` the starting ball and its meshes were made once for the run
+(`app/starting_ball.rs`, issue 631) and every later start took copies,
+where each process now makes them for itself. Callgrind of one such test,
+`m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone`, has 65 in a
+hundred of its instructions in `MeshedAhead::of` meshing the ball. Some
+1,700 tests start an application, which at 0.1 s each is about the 229 s
+that the application's tests gained (arithmetic).
+
+**Where the clock is won.** The tests that draw had waited for one another
+within their binary, by the turn of `hani_gpu::testing` (issues 493 and
+247): the Vulkan loader's list of instances is the process's, and two tests
+at once could tear it. Each process has its own, so they draw side by side,
+and the 50 offscreen tests took 31 s for 106. Over the whole workspace the
+clock came out about even on this machine: 374 s under nextest (138 for the
+engine and the renderer, 236 for the application) against 365 s under
+`cargo test` (90, 106 and 167, and the renderer's library), where the
+offscreen tests' third of it now runs beside the rest.
+
+**On GitHub's runner** it came out otherwise for the tests that draw. One job
+each way on an EPYC 9V74 (main's at 6bb739c under `cargo test`, pull request
+838's under nextest), by `scripts/test_cost.py`:
+
+| binary | `cargo test` | nextest | |
+|---|---|---|---|
+| `hanisculpt` | 587 s | 982 s | 1.67 times |
+| `hani_core` | 403 s | 438 s | 1.09 times |
+| `offscreen` | 132 s | 160 s | 1.21 times |
+| `hostile_meshes` | 18 s | 21 s | 1.17 times |
+
+The container's offscreen figure, 0.92 times, had lowered that cap, and the
+first job of the pull request went over it: a cap is for the runners and is
+set from them. The tests' whole run took 479 s by the clock on the runner.
+
+**How many tests that draw at once.** Asked for with the move: "then we can
+adjust threads for the GPU tests. I think we can run more than 1 at a time."
+The 50 offscreen tests alone on the container (`nextest run -p hani-gpu
+--test offscreen`, four rayon threads, one run each):
+
+| at once | clock | processor time | the dearest test |
+|---|---|---|---|
+| 1 | 97 s | 112 s | 13.7 s |
+| 2 | 51 s | 113 s | 14.1 s |
+| 4 | 32 s | 114 s | 14.2 s |
+| 8 | 32 s | 118 s | 14.6 s |
+
+The clock halves at each doubling up to the processors, and the processor
+time hardly moves: lavapipe's threads in one process do not fight another's.
+So the tests that draw are given no group of their own in
+`.config/nextest.toml`, and run as many at once as nextest runs any test,
+one a processor.
+
+**Not rayon's threads.** Four tests at a time with a pool of four rayon
+threads each is sixteen threads on four processors, and the gate here runs
+one a test (`scripts/cargo-serial.sh`). On the container, one rayon thread a
+test took the application's tests to 754 s from 801, and the offscreen tests'
+to 114 from 118: a twentieth, against the four tenths the starting ball
+costs. CI keeps rayon's own count.
+
+**The caps.** CI holds each binary's processor time to a cap
+(`scripts/test_cost.py`, "A cap on what the tests cost" above), measured
+under `cargo test`. Each is its old one times the runner's factor above, so
+that it keeps the room it had (arithmetic): the application's 800 s to
+1,340, the engine's 450 to 490, the offscreen tests' 122 to 148 and
+hostile_meshes' 24 to 28.
+
+Not done: the ball is meshed again by every test that starts an
+application. Meshing it lazily, or reading it from where a first process
+left it, would take most of the 229 s back; neither was tried here. Issue
+840 holds it.
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
