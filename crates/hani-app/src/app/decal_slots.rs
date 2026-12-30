@@ -885,7 +885,9 @@ mod through_the_application {
         update(&mut app, Message::Layers(LayersMessage::Metal(2, false)));
         assert_eq!(over_the_paint(&app)[1].0, "Gold, metallic", "the user's name was changed");
 
+        // The slot given above was kept, and is there at this start.
         let mut app = self::app();
+        update(&mut app, Message::Decal(DecalMessage::SlotsReset));
         update(&mut app, Message::Layers(LayersMessage::Added));
         let mine = "Decal: mine, metallic";
         update(&mut app, Message::Layers(LayersMessage::Renamed(1, mine.into())));

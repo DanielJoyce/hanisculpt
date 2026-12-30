@@ -920,7 +920,8 @@ mod tests {
             ("a mode", Message::Painting(PaintingMessage::Mode(PaintMode::Erase)), true),
         ];
         for (what, message, stays) in ways {
-            let mut app = app();
+            // Not `app`, which leaves the paint brush in hand in Sculpt.
+            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
             set(&mut app, PaintingMessage::PickArmed);
             assert!(app.painting.picking, "{what}: not armed");

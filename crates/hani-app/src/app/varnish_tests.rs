@@ -544,7 +544,7 @@ fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     press(&mut app, CENTRE);
     release(&mut app);
     let count = |app: &Hani, finish: Finish| {
-        painted(app).iter().filter(|rgba| rgba[0] == finish.code()).count()
+        painted(app).iter().filter(|rgba| Finish::held(**rgba) == Some(finish)).count()
     };
     let matte = count(&app, Finish::Matte);
     assert!(matte > 500 && matte == painted(&app).len(), "the matte coat laid {matte}");

@@ -107,7 +107,7 @@ impl Finish {
     /// The finish a voxel of a Varnish layer holds, `None` where it holds
     /// none: the one reader of it (`paint/varnish.rs`). What of another has
     /// gathered over it is not seen.
-    pub(crate) fn held(rgba: field::Rgba) -> Option<Self> {
+    pub fn held(rgba: field::Rgba) -> Option<Self> {
         varnish::Varnished::read(rgba).map(|held| held.finish)
     }
 
