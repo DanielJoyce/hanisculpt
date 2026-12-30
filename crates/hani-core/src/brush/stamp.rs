@@ -74,7 +74,10 @@
 //! its stamp shifts the voxel and both take the furthest, so they agree and
 //! the order they are written in does not show. How far, and not how high the
 //! picture is there: a voxel deep under one twin's face is not that twin's,
-//! which shifts nothing so deep (issue 291).
+//! which shifts nothing so deep (issue 291). And a twin moves nothing outside
+//! its own box, as a stamp with no mirror does not: over the other's box it
+//! had no copy to read from, and wrote the rim of its own there, which put a
+//! hole in a wall across a gap (issue 690).
 //!
 //! Two twins on faces that look apart, or at each other over a gap, are over
 //! each other's voxels all through ([`BACK_TO_BACK`]). There the nearer face
@@ -95,16 +98,15 @@
 //! undo nor written, when every voxel of it would be written with the value
 //! it holds:
 //!
-//! - **It is under no twin's stamp**, or deeper than any reaches: off the
+//! - **It is not under the stamp**, or deeper than it reaches: off the
 //!   square the image is nothing, and below the fade so is the shift. Asked
-//!   of the brick's own corners against each twin's square and depth, a
-//!   voxel wider than it is.
+//!   of the brick's own corners against the square and the depth, a voxel
+//!   wider than it is. Asked of each twin for its own box alone: a brick
+//!   under another's is in that one's box, and is visited for it there.
 //! - **Or it held one value throughout when the copy was taken, and so did
 //!   every brick a read from it can land in.** A voxel is written with the
 //!   copy read at most a stamp's height away, and between samples that are
-//!   all one value that is the value. (The read has to land inside the
-//!   copy it is made of for this to be so: where a twin's stamp passes over
-//!   a brick out past that twin's own copy, the brick is visited.)
+//!   all one value that is the value.
 //!
 //! Above the stamp there is no such limit as below it: everything over the
 //! image is carried up with it, so a brick there is passed over only by
@@ -125,8 +127,7 @@
 //! the box**: round the square however it is turned about its normal, from
 //! where the shift ends below it to the top of the box ([`swept`]). Nothing
 //! outside that is read, since nothing outside it is visited. With a mirror
-//! the copies are of the boxes, as they were: one twin's stamp can pass
-//! over another's box, and what is read there was never looked into.
+//! the copies are of the boxes.
 //!
 //! The same field and the same undo entry as visiting every voxel of every
 //! brick from copies of the whole boxes, to the bit:
@@ -229,39 +230,28 @@ impl Twin {
         (self.lo.max(coord.origin()), self.hi.min(coord.max_voxel()))
     }
 
-    /// Whether a press could change a voxel of the inclusive range `lo` to
-    /// `hi`, a brick's part of this twin's box. `false` is a promise that
-    /// every voxel of it would be written with the value the copy holds
-    /// for it. See the module documentation.
-    fn reaches(&self, twins: &[Twin], lo: IVec3, hi: IVec3, press: &Press) -> bool {
-        // Where a read from the range can land, for every stamp over any
-        // of it: from a voxel under the stamp, a height away, and the
-        // voxels either side of that.
-        let mut reads: Option<(IVec3, IVec3)> = None;
-        let mut reads_are_of_the_field = true;
-        for twin in twins {
-            let prism = twin.prism(press);
-            if !prism.over(lo, hi, press.voxel_size) {
-                continue;
-            }
-            let (least, most) = swept(&prism, lo, hi, press.voxel_size);
-            let (least, most) =
-                (least - IVec3::splat(press.reads), most + IVec3::splat(press.reads));
-            // A read past the edge of a copy is answered by its rim, which
-            // is not what the field held there.
-            let (stored_lo, stored_hi) = twin.locked.bounds();
-            reads_are_of_the_field &= least.cmpge(stored_lo).all() && most.cmple(stored_hi).all();
-            reads = Some(match reads {
-                Some((lo, hi)) => (lo.min(least), hi.max(most)),
-                None => (least, most),
-            });
-        }
-        let Some((read_lo, read_hi)) = reads else {
+    /// Whether a voxel is in this twin's box: what its stamp may move.
+    fn has(&self, voxel: IVec3) -> bool {
+        voxel.cmpge(self.lo).all() && voxel.cmple(self.hi).all()
+    }
+
+    /// Whether this twin's press could change a voxel of the inclusive range
+    /// `lo` to `hi`, a brick's part of its box. `false` is a promise that it
+    /// would write every voxel of it with the value the copy holds for it.
+    /// What another twin moves there is in that one's box too, and is asked
+    /// of it there. See the module documentation.
+    fn reaches(&self, lo: IVec3, hi: IVec3, press: &Press) -> bool {
+        let prism = self.prism(press);
+        if !prism.over(lo, hi, press.voxel_size) {
             return false;
-        };
-        if !reads_are_of_the_field {
-            return true;
         }
+        // Where a read from the range can land: from a voxel under the stamp,
+        // a height away, and the voxels either side of that.
+        let (least, most) = swept(&prism, lo, hi, press.voxel_size);
+        let pad = IVec3::splat(press.reads);
+        let (read_lo, read_hi) = (least - pad, most + pad);
+        // A brick the copy has none of holds no value it knows (`Fills::at`),
+        // so one that reads there is visited.
         match self.fills.at(BrickCoord::containing(lo).0) {
             Some(value) => !self.fills.all_hold(read_lo, read_hi, value),
             None => true,
@@ -290,14 +280,14 @@ impl Twin {
 
     /// Work out, for each brick of the box, whether `press` could change
     /// it, into `out`.
-    fn reaching_into(&self, twins: &[Twin], press: &Press, out: &mut Vec<bool>) {
+    fn reaching_into(&self, press: &Press, out: &mut Vec<bool>) {
         let (min, size) = self.bricks();
         out.clear();
         for z in 0..size.z {
             for y in 0..size.y {
                 for x in 0..size.x {
                     let (lo, hi) = self.part_of(BrickCoord(min + IVec3::new(x, y, z)));
-                    out.push(self.reaches(twins, lo, hi, press));
+                    out.push(self.reaches(lo, hi, press));
                 }
             }
         }
@@ -799,8 +789,7 @@ impl StampGesture {
         // Which bricks of each twin's box this press can change.
         let mut reaching = std::mem::take(&mut self.reaching);
         for index in 0..self.count {
-            let twins = &self.twins[..self.count];
-            twins[index].reaching_into(twins, &press, &mut reaching);
+            self.twins[index].reaching_into(&press, &mut reaching);
             std::mem::swap(&mut self.twins[index].reaching, &mut reaching);
         }
         self.reaching = reaching;
@@ -810,14 +799,14 @@ impl StampGesture {
         let (radius, height) = (placement.radius, placement.height);
         // Which twin moves a voxel, and how far: see the module
         // documentation.
-        let moved_by = |position: Vec3, free: f32| {
+        let moved_by = |voxel: IVec3, position: Vec3, free: f32| {
             if free <= 0.0 {
                 return None;
             }
             let (mut most, mut nearest) = (0.0_f32, f32::INFINITY);
             let alike = height.abs() * ALIKE;
             let mut by = None;
-            for twin in twins {
+            for twin in twins.iter().filter(|twin| twin.has(voxel)) {
                 let offset = position - twin.centre;
                 let level =
                     alpha.sample(offset.dot(twin.right) / radius, offset.dot(twin.up) / radius);
@@ -845,7 +834,7 @@ impl StampGesture {
             let own = &twin.locked;
             let edit = |voxel: IVec3, position: Vec3, _: f32, free: f32| {
                 let was = own.get(voxel);
-                let Some((by, shift)) = moved_by(position, free) else {
+                let Some((by, shift)) = moved_by(voxel, position, free) else {
                     return was;
                 };
                 let from = position - by.normal * shift;
@@ -1726,7 +1715,7 @@ mod tests {
     #[test]
     fn a_taller_stamp_in_the_same_box_gets_a_copy_that_reaches_far_enough() {
         let dome = Alpha::built_in(BuiltIn::Dome);
-        let dragged = |stamps: &[(f32, f32)]| {
+        let dragged = |stamps: &[(f32, f32)], symmetry: Symmetry| {
             let mut volume = plate();
             let mut gesture = StampGesture::new();
             gesture.begin();
@@ -1736,8 +1725,8 @@ mod tests {
                         BrushScratch::new().settle(&mut volume),
                         &dome,
                         &on_the_plate(*radius, *height),
-                        Symmetry::OFF,
-                        Vec3::ZERO,
+                        symmetry,
+                        Vec3::X,
                     )
                     .unwrap();
             }
@@ -1746,10 +1735,11 @@ mod tests {
         };
         // The second is taller than the plate is thick, so its reads come
         // from the air on the far side by way of everything between.
-        for tall in [(2.0, 4.0), (2.0, -4.0)] {
+        for (tall, symmetry) in [(4.0, Symmetry::OFF), (-4.0, Symmetry::OFF), (-4.0, Symmetry::X)] {
+            let tall = (2.0, tall);
             assert_same_field(
-                &dragged(&[(8.0, 0.1), tall]),
-                &dragged(&[tall]),
+                &dragged(&[(8.0, 0.1), tall], symmetry),
+                &dragged(&[tall], symmetry),
                 "a tall stamp after a low wide one is not the tall stamp",
             );
         }
@@ -1782,7 +1772,7 @@ mod tests {
             volume.take_dirty(&mut Vec::new());
             volume
         };
-        let dragged = |stamps: &[(f32, f32)]| {
+        let dragged = |stamps: &[(f32, f32)], symmetry: Symmetry| {
             let mut volume = under_a_ceiling();
             let mut gesture = StampGesture::new();
             gesture.begin();
@@ -1792,8 +1782,8 @@ mod tests {
                         BrushScratch::new().settle(&mut volume),
                         &dome,
                         &on_the_plate(*radius, *height),
-                        Symmetry::OFF,
-                        Vec3::ZERO,
+                        symmetry,
+                        Vec3::X,
                     )
                     .unwrap();
             }
@@ -1801,11 +1791,15 @@ mod tests {
             volume
         };
         let deep = (2.0, -4.0);
-        assert_same_field(
-            &dragged(&[(8.0, -0.1), deep]),
-            &dragged(&[deep]),
-            "a deep engraving after a shallow wide one is not the deep engraving",
-        );
+        // With a mirror the copies are of whole boxes, and it is the height
+        // they were taken for that says they are too small.
+        for symmetry in [Symmetry::OFF, Symmetry::X] {
+            assert_same_field(
+                &dragged(&[(8.0, -0.1), deep], symmetry),
+                &dragged(&[deep], symmetry),
+                "a deep engraving after a shallow wide one is not the deep engraving",
+            );
+        }
     }
 
     /// The mask holds a stamp off, as it does every other edit.
@@ -2455,32 +2449,44 @@ mod tests {
         }
     }
 
-    /// One twin's stamp over a brick of another's box that holds one value,
-    /// out past the first twin's own copy: the brick is visited, since
-    /// what is read for it is the copy's rim and not the field. Two walls
-    /// further apart than a box is wide, a stamp on one mirrored onto the
-    /// other, each over whole bricks of the other's inside.
-    ///
-    /// (What is written there is the rim of the wrong copy, on `main` as
-    /// here: a fault of the mirrored stamp, not of passing over bricks,
-    /// and kept to the bit until it is mended.)
+    /// A twin moves nothing outside its own box: two walls further apart than
+    /// a box is wide, and a stamp that leans on one, so that the column over
+    /// it goes through whole bricks of the other's inside in the other's box.
+    /// Those stay solid. They were written with the rim of the wrong copy,
+    /// which is the air between the walls.
     #[test]
-    fn a_brick_a_far_twins_stamp_is_over_is_visited_where_the_read_is_past_its_copy() {
+    fn a_stamp_moves_nothing_of_a_wall_past_its_own_box() {
         let rivet = Alpha::built_in(BuiltIn::Rivet);
-        // The fixture: a brick of one wall's inside, under the column of
-        // the stamp on the other, is a tile.
-        let inside = BrickCoord::containing(IVec3::new(-112, -8, -8));
-        assert_eq!(far_walls().brick_fill(inside), Some(INSIDE), "the fixture's wall has no tiles");
-        let press = |size: f32| {
-            Do::Press(Placement {
-                centre: Vec3::new(12.0, 0.5, -0.5),
-                normal: -Vec3::X,
-                up: Vec3::Y,
-                radius: size,
-                height: size * 0.35,
-            })
+        let within = IVec3::new(-68, 56, 0);
+        assert_eq!(
+            far_walls().brick_fill(BrickCoord::containing(within)),
+            Some(INSIDE),
+            "the fixture's wall has no tiles"
+        );
+        let press = |size: f32| Placement {
+            centre: Vec3::new(12.0, 0.5, -0.5),
+            normal: Vec3::new(-0.85, 0.527, 0.0),
+            up: Vec3::Z,
+            radius: size,
+            height: size * 0.35,
         };
-        both_ways(&far_walls, &rivet, &[press(4.0), press(3.0)], Symmetry::X, "walls far apart");
+        let mut volume = far_walls();
+        let mut gesture = StampGesture::new();
+        gesture.begin();
+        let mut scratch = BrushScratch::new();
+        let settled = scratch.settle(&mut volume);
+        gesture.apply(settled, &rivet, &press(4.0), Symmetry::X, Vec3::ZERO).expect("a press");
+        for (twin, other) in [(0, 1), (1, 0)] {
+            let (twin, other) = (&gesture.twins[twin], &gesture.twins[other]);
+            let mirrored = IVec3::new(within.x * twin.centre.x.signum() as i32, within.y, within.z);
+            assert!(other.has(mirrored) && !twin.has(mirrored), "the fixture's boxes");
+            let along = twin.along_if_over(mirrored.as_vec3() * 0.25, 4.0);
+            assert!(along.is_some_and(|along| along > 0.0), "the fixture's column");
+            assert_eq!(volume.sample_voxel(mirrored), INSIDE, "a hole in the wall at {mirrored}");
+        }
+        gesture.end();
+        let presses = [Do::Press(press(4.0)), Do::Press(press(3.0))];
+        both_ways(&far_walls, &rivet, &presses, Symmetry::X, "walls far apart");
     }
 
     /// A press that fits the box the last one's copy was taken for, and
@@ -2592,6 +2598,8 @@ mod tests {
         presses: usize,
         mirrors: u8,
         elsewhere: (f32, f32, f32),
+        /// A picture white to its very edges, in place of a rivet.
+        white: bool,
     }
 
     /// The rule of [`passing_over_bricks_changes_nothing_of_a_press`], of
@@ -2609,6 +2617,7 @@ mod tests {
             presses,
             mirrors,
             elsewhere,
+            white,
         } = drawn;
         const BALL: f32 = 14.0;
         let out = Vec3::from(out);
@@ -2677,8 +2686,14 @@ mod tests {
                 height: sizes[0] * shares[0],
             }));
         }
-        let rivet = Alpha::built_in(BuiltIn::Rivet);
-        both_ways(make, &rivet, &steps, symmetry, "a press on a body");
+        // White to its very edges by turns: a rivet is black from 0.85 of
+        // its half side, and hides a bound that is short by less.
+        let image = if white {
+            Alpha::from_heights(2, 2, &[1.0; 4]).expect("a square of heights")
+        } else {
+            Alpha::built_in(BuiltIn::Rivet)
+        };
+        both_ways(make, &image, &steps, symmetry, "a press on a body");
         Ok(())
     }
 
@@ -2714,6 +2729,7 @@ mod tests {
             presses in 1_usize..=3,
             mirrors in 0_u8..8,
             elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            white in any::<bool>(),
         ) {
             passes_over_nothing_it_changes(Drawn {
                 body,
@@ -2727,6 +2743,7 @@ mod tests {
                 presses,
                 mirrors,
                 elsewhere,
+                white,
             })?;
         }
     }
@@ -2747,6 +2764,7 @@ mod tests {
             presses: 3,
             mirrors: 0,
             elsewhere: none,
+            white: false,
         }
     }
 
@@ -2843,6 +2861,12 @@ mod tests {
         assert!(lines.iter().any(|line| *line != 0), "one stamp leaves nothing unvisited");
     }
 
+    /// How far across a square, and as often as not by its side: a bound is
+    /// shortest at the corners, where a point drawn evenly hardly ever is.
+    fn part_across() -> impl Strategy<Value = f32> {
+        prop_oneof![2 => -1.0_f32..1.0, 1 => Just(-0.99), 1 => Just(0.99)]
+    }
+
     proptest! {
         /// A voxel under a stamp is in no range, and at no place of a line,
         /// that is said to have none: asked of the stamp's own bounds, up to
@@ -2853,9 +2877,9 @@ mod tests {
             centre in (-8.0_f32..8.0, -8.0_f32..8.0, -8.0_f32..8.0),
             normal in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
             up in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
-            radius in 1.0_f32..9.0,
-            depth in 0.0_f32..4.0,
-            at in (-1.0_f32..1.0, -1.0_f32..1.0, 0.0_f32..1.0),
+            radius in 1.0_f32..30.0,
+            depth in 0.0_f32..20.0,
+            at in (part_across(), part_across(), 0.0_f32..1.0),
             before in (0_i32..4, 0_i32..4, 0_i32..4),
             after in (0_i32..4, 0_i32..4, 0_i32..4),
             place in 0_i32..BRICK_DIM as i32,
@@ -2879,6 +2903,51 @@ mod tests {
             prop_assert!(prism.over(lo, hi, VOXEL), "{voxel} of {lo} to {hi}");
             let line = prism.along_line(voxel - IVec3::X * place, VOXEL);
             prop_assert!(line & (1 << place) != 0, "{voxel}, {place} along {line:032b}");
+            let (least, most) = swept(&prism, lo, hi, VOXEL);
+            prop_assert!(
+                voxel.cmpge(least).all() && voxel.cmple(most).all(),
+                "{voxel} is not in what is swept, {least} to {most}"
+            );
+        }
+
+        /// Everything a press writes is in the box it asks for, and what each
+        /// reads in the copy as it is padded: asked of the arithmetic, up to the
+        /// corners of the square, since a box that is short is short for the
+        /// press that visits all of it as well, and the presses above compare
+        /// the two. At `at` across the square and up it, and at `up` of the way
+        /// from where the shift comes to nothing to a band over the top.
+        #[test]
+        fn what_a_press_writes_and_reads_is_in_what_it_asks_for(
+            at in (part_across(), part_across()),
+            up in prop_oneof![2 => 0.0_f32..=1.0, 1 => Just(0.0_f32), 1 => Just(1.0)],
+            normal in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            radius in prop_oneof![0.5_f32..3.0, 0.5_f32..20.0],
+            height in -10.0_f32..10.0,
+            voxel in (-40_i32..40, -40_i32..40, -40_i32..40),
+            level in 0.0_f32..=1.0,
+        ) {
+            let normal = Vec3::from(normal);
+            prop_assume!(normal.length() > 0.2);
+            let normal = normal.normalize();
+            let band = (NARROW_BAND + 1.0) * VOXEL;
+            let depth = depth_of(height, VOXEL);
+            prop_assert!(near(-depth, height, band, VOXEL) < 1.0e-5, "shifted at {depth} deep");
+
+            // Down to where nothing is shifted, up to a band over the top.
+            let along = -depth + up * (depth + height.max(0.0) + band);
+            let off = Vec3::new(at.0 * radius, at.1 * radius, along).length();
+            let reach = reach_of(radius, height.abs(), VOXEL);
+            prop_assert!(off <= reach, "{off} from the middle, and the box is {reach}");
+
+            // The eight voxels a read is made of, as the copy is asked for them.
+            let voxel = IVec3::from(voxel);
+            let from = voxel.as_vec3() - normal * (height * level / VOXEL);
+            let low = from.floor().as_ivec3();
+            let reads = IVec3::splat(reads_of(height.abs(), VOXEL));
+            prop_assert!(
+                low.cmpge(voxel - reads).all() && (low + 1).cmple(voxel + reads).all(),
+                "{voxel} reads at {from}, past {reads}"
+            );
         }
     }
 

@@ -247,6 +247,8 @@ pub struct Layer {
     /// Where the last stamp of a line was put down: the stroke's own, and
     /// each of its mirrors'.
     last: [Option<Vec3>; Symmetry::MAX_TWINS],
+    /// The widest any stamp of the stroke may be: see [`Layer::up_to`].
+    widest: f32,
     /// What each voxel the stroke has covered was left holding by the
     /// layer before any of it was smoothed, as the bits of an `f32`, by
     /// brick, and [`UNLAID`] for a voxel that has not been laid on; and
@@ -265,6 +267,7 @@ impl Default for Layer {
             coverage: FxHashMap::default(),
             line: false,
             last: [None; Symmetry::MAX_TWINS],
+            widest: 0.0,
             plain: FxHashMap::default(),
             smoothing: LaidScratch::default(),
         }
@@ -283,7 +286,25 @@ impl Layer {
         self.coverage.clear();
         self.line = line;
         self.last = [None; Symmetry::MAX_TWINS];
+        self.widest = 0.0;
         self.plain.clear();
+    }
+
+    /// Say how wide a stamp of this stroke may be, for one whose stamps are
+    /// not all of a size: a pen that sizes them by how hard it is pressed.
+    ///
+    /// A stamp leaves out the voxels too deep for it to change, and with them
+    /// what it would have given them. A wider one after it moves the surface
+    /// further, and then wrote there what the harder stamp before it should
+    /// have kept it from: a shell of material, with a gap of the depth the
+    /// narrow one had stopped at under it (issue 565).
+    pub fn up_to(&mut self, radius: f32) {
+        self.widest = self.widest.max(radius);
+    }
+
+    /// How wide a stamp of this stroke has been said to be able to be.
+    pub fn widest(&self) -> f32 {
+        self.widest
     }
 
     /// How many bricks the stroke has covered any of.
@@ -332,8 +353,6 @@ struct Reach {
     bricks: Vec<OnceLock<Box<[AtomicU32]>>>,
     /// What was laid, for a brush that smooths: see [`Layer::plain`].
     plain: Vec<OnceLock<Box<[AtomicU32]>>>,
-    /// Which of them the stroke had covered before this stamp.
-    covered: Vec<bool>,
     /// Which of them this stamp has given a voxel more than it had.
     won: Vec<AtomicBool>,
 }
@@ -350,7 +369,6 @@ impl Reach {
             size,
             bricks: Vec::with_capacity(count),
             plain: Vec::with_capacity(count),
-            covered: Vec::new(),
             won: (0..count).map(|_| AtomicBool::new(false)).collect(),
         };
         for index in 0..count {
@@ -366,7 +384,6 @@ impl Reach {
             reach.bricks.push(cell);
             reach.plain.push(plain);
         }
-        reach.covered = reach.bricks.iter().map(|cell| cell.get().is_some()).collect();
         reach
     }
 
@@ -395,11 +412,6 @@ impl Reach {
     fn index(&self, coord: BrickCoord) -> usize {
         let at = coord.0 - self.lo;
         (at.x + self.size.x * (at.y + self.size.y * at.z)) as usize
-    }
-
-    /// Whether the stroke had covered any of a brick before this stamp.
-    fn was_covered(&self, coord: BrickCoord) -> bool {
-        self.covered[self.index(coord)]
     }
 
     /// Whether anything has been laid on a brick by a brush that smooths.
@@ -677,8 +689,16 @@ impl Compound {
         };
 
         let pull = PINCH_PULL_VOXELS * LAYER_STAMPS;
-        let reach_voxels = gain
-            * (actions.push.abs() * depth + (actions.pinch.abs() + actions.gather.abs()) * pull);
+        // How far from itself a voxel is read under a brush of `radius` at
+        // this stamp's gain, in voxels.
+        let reads_to = |radius: f32| {
+            let radius = radius / voxel_size;
+            let share = super::GATHER * LAYER_STAMPS * gain * actions.gather.abs();
+            let gathered = super::gather_reach(radius, share, pull);
+            let pushed = actions.push.abs() * radius * LAYER_DEPTH;
+            gain * (pushed + actions.pinch.abs() * pull) + gathered
+        };
+        let reach_voxels = reads_to(radius);
         let reach = reach_voxels * voxel_size;
         let within = radius * REACH;
         let extent = Vec3::splat(within);
@@ -701,15 +721,13 @@ impl Compound {
         let pattern = self.pattern.prepare(voxel_size, stamp);
         let slope = self.profile.slope();
         let frame = Frame::of(stamp);
-        let read_voxels = (reach / voxel_size).ceil() as i32 + 1;
 
         let around = IVec3::splat(margin);
         let taken = Reach::take(layer, lo - around, hi + around);
         let covering = &taken;
 
         // Which bricks of the box can change at all: the generic brush's
-        // own answer, less the plane, and one thing more: a brick the
-        // stroke has covered is done in full. See `brush/skip.rs`.
+        // own answer, less the plane. See `brush/skip.rs`.
         //
         // No plane: a stamp writes a voxel only where it gives more than
         // any stamp before it, so a stamp that leaves a voxel out must
@@ -718,7 +736,6 @@ impl Compound {
         // left out because this stamp's plane lies beyond it is not one:
         // a weaker stamp after it, its plane tilted to reach the brick,
         // would write what the stroke with nothing left out would not.
-        let covered = |coord| covering.was_covered(coord);
         let verdict = Stamped {
             skipping,
             voxel_size,
@@ -728,7 +745,7 @@ impl Compound {
             reach: within + stepped,
             alone: actions.alone(direction),
             plane: None,
-            covered: Some(&covered),
+            layer: true,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
 
@@ -741,7 +758,17 @@ impl Compound {
         // which stamp came first. (Held to a brick's width by the volume,
         // which is short of this for a brush over 40 voxels at full
         // strength.)
-        let near = read_voxels + if smooths { margin + OUTSIDE as i32 } else { 0 };
+        //
+        // Asked of the widest stamp of the stroke and not of this one: a
+        // voxel left out has not been given its weight, and a wider stamp
+        // after it, reading from further, would write there under it
+        // ([`Layer::up_to`]). But at this stamp's gain: a stamp pressed
+        // harder reads from further only where it weighs more than this one
+        // can anywhere, and there it has the voxel either way.
+        let widest = radius.max(layer.widest);
+        let read_voxels = reads_to(widest).ceil() as i32 + 1;
+        let near = read_voxels
+            + if smooths { laid_margin(widest / voxel_size) + OUTSIDE as i32 } else { 0 };
         let within_squared = within * within;
         volume.edit_voxels_where(
             lo,
@@ -822,6 +849,12 @@ impl Compound {
                                 .clamp(-super::MOST_GATHER, super::MOST_GATHER);
                         from += (across * share).clamp_length_max(pull * voxel_size);
                     }
+                    // Or the read is off the edge of the copy.
+                    debug_assert!(
+                        from.distance(position) <= reach * 1.001 + voxel_size * 1.0e-3,
+                        "a read {} off, of a reach of {reach}",
+                        from.distance(position)
+                    );
                     held = region.sample(from / voxel_size);
                 }
                 if actions.inflate != 0.0 {
