@@ -68,7 +68,8 @@ fn a_press_elsewhere_puts_a_card_away_and_acts() {
     }
 }
 
-/// A press on nothing, beside a control, puts a card away as well.
+/// A press on nothing, beside a control, puts a card away as well, and so
+/// does a finger's.
 #[test]
 fn a_press_on_nothing_puts_a_card_away() {
     if stands_down("a press on nothing") {
@@ -80,6 +81,9 @@ fn a_press_on_nothing_puts_a_card_away() {
         let at = Point::new(40.0, 700.0);
         super::pressing::Window::new(WINDOW).press_at(&mut app, |app| app.view(), update, at);
         assert!(!app.a_card_is_up(), "{up:?}");
+        let mut app = with(up);
+        super::pressing::Window::new(WINDOW).touch_at(&mut app, |app| app.view(), update, at);
+        assert!(!app.a_card_is_up(), "{up:?} is up after a finger's press");
     }
 }
 
