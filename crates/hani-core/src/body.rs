@@ -1566,14 +1566,33 @@ impl Document {
             if !visible.get(index).copied().unwrap_or(false) {
                 continue;
             }
-            // Never further than the nearest hit so far. A body behind one
-            // already found cannot win, and the march is the expensive part.
-            let reach = best.map_or(far, |(_, hit)| hit.distance);
-            if let Some(hit) = self.march(node, origin, direction, reach) {
-                best = Some((node.id, hit));
-            }
+            best = self.nearer(best, node.id, origin, direction, far);
         }
         best
+    }
+
+    /// The nearer of `best`, the nearest hit so far, and what the ray meets of
+    /// body `id` within `far`.
+    ///
+    /// The march ends at the nearest hit so far: a body behind it cannot win,
+    /// and the march is the expensive part. It ends `A_TIE` of a voxel short
+    /// of it, so that where two bodies have one surface, as a copy has with
+    /// what it was made from, the first asked keeps it and rounding does not
+    /// choose.
+    pub fn nearer(
+        &self,
+        best: Option<(NodeId, Hit)>,
+        id: NodeId,
+        origin: Vec3,
+        direction: Vec3,
+        far: f32,
+    ) -> Option<(NodeId, Hit)> {
+        /// Of a voxel: more than two marches to one surface differ by.
+        const A_TIE: f32 = 0.02;
+        let Some(node) = self.node(id) else { return best };
+        let voxel = node.volume().map_or(0.0, Volume::voxel_size);
+        let reach = best.map_or(far, |(_, hit)| hit.distance - A_TIE * voxel);
+        self.march(node, origin, direction, reach).map(|hit| (id, hit)).or(best)
     }
 
     /// The surface one named body's ray meets, gated and advanced exactly as
@@ -4119,6 +4138,20 @@ mod tests {
                 let body = picked.map(|(body, _)| body);
                 assert_eq!(body, Some(near), "{behind} in front, from {}", from.z);
             }
+        }
+    }
+
+    /// Where a copy has the surface of what it was made from, the press is the
+    /// first body's, wherever the ray begins.
+    #[test]
+    fn a_surface_two_bodies_share_is_the_first_one_s() {
+        let (mut doc, first, _) = two_balls();
+        let copy = doc.volume(first).expect("a ball").shape_only();
+        doc.add_body("Copy", copy);
+        for step in 0..200 {
+            let from = Vec3::new(step as f32 * 0.035, 1.3, 200.0 - step as f32 * 0.17);
+            let picked = doc.pick(from, Vec3::NEG_Z, 1000.0, &all_shown(&doc));
+            assert_eq!(picked.map(|(body, _)| body), Some(first), "from {from}");
         }
     }
 
